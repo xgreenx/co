@@ -353,18 +353,23 @@ fn a_member_s_card_is_served_at_main_s_head_and_its_path_printed() -> Outcome {
     Ok(())
 }
 
-/// A member whose role main's head has no prompt for is refused. Break: print the path of a card that is not there.
+/// Main's head has no prompt for the member's role, then none at all. Breaks: print the path of a card that is not
+/// there; or take a pin that did not serve for one that has the card.
 #[test]
 fn a_card_that_main_s_head_lacks_is_refused() -> Outcome {
     let world = World::open()?;
     world.hire_as("architect", "arch-1", "dev")?;
-    let refused = world.co(&["roles", "card"])?;
-    assert_eq!((refused.code, refused.stdout.as_str()), (Some(1), ""), "{refused}");
-    assert!(
-        refused.stderr.contains("has no .claude/agents/architect.md"),
-        "{refused}"
-    );
-    Ok(())
+    let refused = |why: &str| -> Outcome {
+        let ran = world.co(&["roles", "card"])?;
+        assert_eq!((ran.code, ran.stdout.as_str()), (Some(1), ""), "{ran}");
+        assert!(ran.stderr.contains(why), "{ran}");
+        Ok(())
+    };
+    refused("has no .claude/agents/architect.md")?;
+    world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
+    world.root.run(&["commit", "-qm", "no prompts"]);
+    world.root.run(&["fetch", "-q", "origin"]);
+    refused(&format!(".claude/agents is missing at {}", &world.root.head()[..7]))
 }
 
 /// A pin without role prompts serves none: the sync names what main lacks and says of no folder that it holds them.

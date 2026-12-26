@@ -460,15 +460,19 @@ impl Run<'_, '_> {
             .ok_or_else(|| Run::refuse("your session is no standing member's: your brief names your card"))?;
         let head = MainHead::of(self.company.env(), self.root).pin()?;
         let commit: Sha = head.parse().map_err(Run::refuse)?;
-        let mut dropped = io::stderr();
-        for problem in self.keep(&commit, &member.name, &mut dropped)?.problems {
-            writeln!(dropped, "co roles: {problem}").ok();
-        }
+        let mut stderr = io::stderr();
+        let mut problems = self.keep(&commit, &member.name, &mut stderr)?.problems;
         let pin = TaskPin::new(self.root, &commit);
-        if let Some(lacks) = pin.lacks(&member.role) {
-            return Err(Run::refuse(lacks));
+        problems.extend(pin.lacks(&member.role));
+        let card = pin.card(&member.role);
+        // A pin that failed to serve has no folder, and its reason stands among the problems.
+        if !card.is_file() {
+            return Err(Run::refuse(problems.join("\n")));
         }
-        out.print(format_args!("{}\n", pin.card(&member.role).display()))?;
+        for problem in problems {
+            writeln!(stderr, "co roles: {problem}").ok();
+        }
+        out.print(format_args!("{}\n", card.display()))?;
         Ok(ExitCode::SUCCESS)
     }
 
