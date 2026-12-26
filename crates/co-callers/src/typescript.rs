@@ -140,10 +140,6 @@ impl Reader for TypeScript<'_> {
             && paths.iter().any(|path| is_script(path))
     }
 
-    fn heads_whole(&self) -> bool {
-        false
-    }
-
     fn index(&self, at: &Files<'_>) -> Result<Index, Refusal> {
         let paths = at.paths()?;
         let files: Vec<&str> = paths

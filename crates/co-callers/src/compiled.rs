@@ -247,10 +247,6 @@ impl Reader for Build<'_> {
             .any(|path| path == "Cargo.toml" || path.ends_with("/Cargo.toml"))
     }
 
-    fn heads_whole(&self) -> bool {
-        false
-    }
-
     fn index(&self, at: &Files<'_>) -> Result<Index, Refusal> {
         let index = self.run(at).and_then(|compiled| {
             Ok(Index::of_compiled(
