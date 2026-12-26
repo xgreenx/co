@@ -1,4 +1,4 @@
-- **The index of who calls whom comes from the compiler:** `co-callers compile <folder> <commit> <index>` builds a Rust
+- **The index of who calls whom can come from the compiler:** `co-callers compile <folder> <commit> <index>` builds a Rust
   repository and has the compiler write down each function's calls, constants and types. Tests are built too, so that an
   entry point is told as tested by real calls. The folder keeps the build, and the next commit builds again what it
   reaches.
