@@ -33,6 +33,7 @@ use crate::at_work::Known;
 use crate::beside::{Area, Group};
 use crate::free::FreeRow;
 use crate::holds::{Holds, TellsStages};
+use crate::last_row::Open;
 use crate::live::ReadFirst;
 use crate::plan::{HandFile, Planned, Rewrite};
 use crate::sets::QuestionsError;
@@ -259,32 +260,121 @@ pub struct Company<'a, S = Store> {
     pub stages: Box<dyn TellsStages + 'a>,
 }
 
-/// The questions that rows wait for, of whoever tells them.
-pub trait Named: TellsQuestions {
-    /// How the questions stand that the open ones of `tasks`, all of `store`, wait for, which every wait of a row reads.
-    /// Asked before a write, which holds the store while it lasts, and only where one of them has a row that names a
-    /// question.
-    fn named_in(&self, store: &ReadStore, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
+/// Which open tasks' questions must be asked of the daemon before a write.
+pub(crate) trait QuestionTasks: Tasks {
+    /// The open tasks of `tasks` whose questions a row waits for; empty when no open task has a left row or a row
+    /// waiting on a question.
+    fn question_tasks(&self, tasks: &[Arc<Task>]) -> Result<Vec<TaskId>, CompanyError> {
         let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
         let mut named = false;
         for task in &open {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
-            let rows = store.plan(&task.id)?.rows();
+            let rows = self.plan(&task.id)?.rows();
             named = !task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
                 break;
             }
         }
         if !named {
-            return Ok(TaskQuestions::default());
+            return Ok(Vec::new());
         }
         // A question's id does not say which task it was asked in.
-        let open: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        Ok(open.iter().filter_map(|task| task.id.parse().ok()).collect())
+    }
+}
+
+impl<T: Tasks + ?Sized> QuestionTasks for T {}
+
+/// The questions that rows wait for, of whoever tells them.
+pub trait Named: TellsQuestions {
+    /// How the questions stand that the open ones of `tasks`, all of `store`, wait for, which every wait of a row reads.
+    /// Asked before a write, which holds the store while it lasts, and only where one of them has a row that names a
+    /// question.
+    fn named_in(&self, store: &ReadStore, tasks: &[Arc<Task>]) -> Result<TaskQuestions, CompanyError> {
+        let open = store.question_tasks(tasks)?;
+        if open.is_empty() {
+            return Ok(TaskQuestions::default());
+        }
         Ok(self.of(&open)?)
     }
 }
 
 impl<T: TellsQuestions + ?Sized> Named for T {}
+
+/// Why a locked write stops before committing: either it needs open questions asked outside the lock, or it failed.
+pub(crate) enum AskFirst {
+    /// Ask the daemon for these tasks' questions outside the lock, then try again.
+    Questions(Vec<TaskId>),
+    /// The write failed.
+    Error(CompanyError),
+}
+
+impl From<StoreError> for AskFirst {
+    fn from(error: StoreError) -> AskFirst {
+        AskFirst::Error(error.into())
+    }
+}
+
+impl From<CompanyError> for AskFirst {
+    fn from(error: CompanyError) -> AskFirst {
+        AskFirst::Error(error)
+    }
+}
+
+impl From<LoadError> for AskFirst {
+    fn from(error: LoadError) -> AskFirst {
+        AskFirst::Error(error.into())
+    }
+}
+
+impl From<Refusal> for AskFirst {
+    fn from(error: Refusal) -> AskFirst {
+        AskFirst::Error(error.into())
+    }
+}
+
+/// The open questions already asked outside the lock for a retryable write.
+#[derive(Default)]
+pub(crate) struct AskedQuestions {
+    ids: Vec<TaskId>,
+    questions: TaskQuestions,
+}
+
+impl AskedQuestions {
+    /// The questions for `needed`, or [`AskFirst::Questions`] when a task in `needed` was not asked yet.
+    pub(crate) fn for_tasks(&self, needed: Vec<TaskId>) -> Result<TaskQuestions, AskFirst> {
+        if needed.is_empty() {
+            return Ok(TaskQuestions::default());
+        }
+        match needed.iter().all(|id| self.ids.contains(id)) {
+            true => Ok(self.questions.clone()),
+            false => Err(AskFirst::Questions(needed)),
+        }
+    }
+}
+
+impl Company<'_> {
+    /// Runs `decide` under the store lock, supplying any open questions the daemon must answer outside the lock first.
+    /// A pass that needs questions returns [`AskFirst::Questions`] before writing anything, so the lock drops without
+    /// committing and `decide` runs again with those questions.
+    pub(crate) fn write_with_questions<T>(
+        &mut self,
+        mut decide: impl FnMut(&mut Self, &mut Write<'_>, &AskedQuestions) -> Result<T, AskFirst>,
+    ) -> Result<T, CompanyError> {
+        let store = self.store;
+        let mut asked = AskedQuestions::default();
+        loop {
+            match store.write(|write| decide(self, write, &asked)) {
+                Ok(done) => return Ok(done),
+                Err(AskFirst::Questions(ids)) => {
+                    let questions = self.questions.of(&ids)?;
+                    asked = AskedQuestions { ids, questions };
+                }
+                Err(AskFirst::Error(error)) => return Err(error),
+            }
+        }
+    }
+}
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// [`Named::named_in`], as whoever tells the company its questions knows them.
@@ -691,27 +781,38 @@ impl Company<'_> {
         }
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
-        let session = &member.session;
-        if let Some(ended) = self.awaiting_fresh(&roster, Some(session))?.get(session) {
-            return Err(Refusal::new(format!(
-                "you ended row {} of {}: begin an empty conversation first, then take the next row.",
-                ended.row, ended.task
-            ))
-            .into());
-        }
-        let store = self.store;
-        let known = self.known_now()?;
-        store.write(|write| {
-            let board = self.board_in(write, &roster, known)?;
+        let stages = self.stages.stages();
+        self.write_with_questions(|co, write, asked| {
+            let open = Open::of(write)?;
+            let questions = asked.for_tasks(write.question_tasks(open.tasks())?)?;
+            let ended = co
+                .fresh_start(&roster, None)
+                .ended_in(&write.tasks()?.tasks)
+                .remove(&member.session);
+            let known = Known {
+                questions,
+                stages: stages.clone(),
+            };
+            let mut board = co.board_of(write, open, &roster, known)?;
+            if let Some(ended) = ended {
+                let fresh = co.fresh_start(&roster, None);
+                if !board.without_hold(|past| fresh.keeps_memory(past, &member.session, false)) {
+                    return Err(Refusal::new(format!(
+                        "you ended row {} of {}: begin an empty conversation first, then take the next row.",
+                        ended.row, ended.task
+                    ))
+                    .into());
+                }
+            }
             let taking = Taking {
                 member,
                 limits: &limits,
-                staff: self.sharing(&roster, write.now()),
+                staff: co.sharing(&roster, write.now()),
                 wanted: &wanted,
                 waits: &board.waits,
                 board: Some(&board),
             };
-            self.take_in(write, task_id, &taking)
+            Ok(co.take_in(write, task_id, &taking)?)
         })
     }
 

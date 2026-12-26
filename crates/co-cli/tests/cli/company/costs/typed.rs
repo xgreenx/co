@@ -77,11 +77,6 @@ const NAMED: Grows = grows(
 const LOGS: Grows = grows(What::Files, 1, "each task's log");
 const PLANS: Grows = grows(What::Files, 2, "each task's log and plan");
 const STAMPS: Grows = grows(What::Looks, 1, "the time of each task's log");
-const STAMPS_TWICE: Grows = grows(
-    What::Looks,
-    2,
-    "breach: the time of each task's log is asked for twice in one command",
-);
 const NAME_AND_ADDRESS: Grows = grows(
     What::Programs,
     0,
@@ -124,28 +119,12 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "order").may(&[LOGS, STAMPS]),
     typed("developer", "order --all").may(&[PLANS, STAMPS]),
     typed("developer", "order $TASK").may(&[NAMED]),
-    typed("developer", "task show $TASK").may(&[LOGS, STAMPS_TWICE]),
+    typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
-    typed("developer", "pr link $TASK $PR").may(&[PLANS, STAMPS_TWICE]),
+    typed("developer", "pr link $TASK $PR").may(&[NAMED]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),
-    typed("developer", "take $TASK Bar")
-        .may(&[
-            PLANS,
-            grows(
-                What::Looks,
-                4,
-                "breach: the time of each task's log is asked for four times in one take",
-            ),
-        ])
-        .then(&[
-            PLANS,
-            grows(
-                What::Looks,
-                3,
-                "breach: the time of each task's log is asked for three times before the take is refused",
-            ),
-        ]),
+    typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     typed(
         "developer",
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
