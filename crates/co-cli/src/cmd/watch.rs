@@ -6,14 +6,16 @@ use co_core::daemon::StoreId;
 use co_core::{Refusal, daemon};
 use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
+use co_review::joined::Joined;
 use co_store::raised::TaskQuestions;
+use co_store::task::Tasks as _;
 use co_watch::conflicts::ConflictsTold;
 use co_watch::costs::{Hours, Table};
 use co_watch::duty::Records;
 use co_watch::githubcalls::{CallLog, Report};
 use co_watch::hook::{Deadlines, Listener, PORT, Secret};
 use co_watch::next::{Next, NextRoute, Reads};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -24,6 +26,9 @@ use crate::{Checked, Command, Company, Context};
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
 
+/// How far back `costs` counts what was joined.
+const JOINED: SignedDuration = SignedDuration::from_hours(7 * 24);
+
 /// `next`, `costs`, `github` and `webhook`.
 #[derive(Debug, Subcommand)]
 pub enum WatchArgs {
@@ -31,7 +36,9 @@ pub enum WatchArgs {
     /// failed at their head.
     Next,
     /// What co itself costs: its daemon by part and its commands by name, in the last full hour, the dearest first, and
-    /// what costs clearly more than in the version before.
+    /// what costs clearly more than in the version before. Then what joining pull requests spared in the last seven days, a
+    /// line for each repository: every piece that went into a request after its link counts as one that would have had the
+    /// same reviews and one run of ci in a request of its own.
     Costs,
     /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
     /// beside what GitHub says is used of its limits.
@@ -76,7 +83,7 @@ impl Company<'_> {
         Err(Refusal::new(format!("co webhook: 127.0.0.1:{PORT}: {stopped}")))
     }
 
-    /// Prints the newest version's last full hour, or its first while that goes on.
+    /// Prints the newest version's last full hour, or its first while that goes on, and what joining spared.
     fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let hours = Hours::of(self.home()?);
         let Some(hour) = hours.newest()? else {
@@ -85,6 +92,11 @@ impl Company<'_> {
         let compared = hours.compared(&hour.version)?;
         let table = Table { hour, compared };
         out.print(table)?;
+        let since = Timestamp::now() - JOINED;
+        let joined = Joined::of(&self.reader()?.tasks()?.tasks, since.into());
+        if !joined.0.is_empty() {
+            out.print(format_args!("\njoined in the last seven days\n{joined}"))?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 
