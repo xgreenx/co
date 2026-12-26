@@ -436,9 +436,9 @@ impl Turn {
                     .arg(&what.clone)
                     .arg("--")
                     .args(&words)
+                    .envs(Env::current().without_builds().0)
                     .env(PLACE, self.entry.place.unwrap_or(1).to_string())
                     .env(WAITS, self.runs.waits(self.entry.id))
-                    .envs(Env::current().without_builds().0)
                     .current_dir(&what.clone);
                 command
             }
