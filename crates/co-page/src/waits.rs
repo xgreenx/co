@@ -8,7 +8,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, His, Hold};
 use co_core::{At, Blocker, Build, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
 use co_ledger::Projects;
-use co_ledger::decisions::{Decision, Ledger};
+use co_ledger::decisions::{Decision, KeptLedger};
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::members::KeptStaff;
@@ -17,7 +17,6 @@ use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_messages::word::{Answered, Words};
 use co_shown::{Held, Line, Screens};
-use co_store::store::ReadStore;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
@@ -244,8 +243,8 @@ pub enum WaitingHold {
 
 /// The `page.waits` route's handler.
 pub struct OwnerWaits {
-    /// The store, for the decisions that an answer ends.
-    pub store: Arc<ReadStore>,
+    /// The decisions, one of which an answer may end.
+    pub ledger: Arc<KeptLedger>,
     /// The mailroom that holds the owner's list.
     pub room: Arc<Room>,
     /// The owner's words, for the answers to the items.
@@ -303,7 +302,7 @@ impl OwnerWaits {
         if ids.peek().is_none() {
             return Ok(Settled::new());
         }
-        let ledger = Ledger::of(&*self.store)?;
+        let ledger = self.ledger.read()?.ledger;
         Ok(ids.filter_map(|id| Some((id, ledger.recorded(id)?.clone()))).collect())
     }
 }

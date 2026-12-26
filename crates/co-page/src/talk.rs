@@ -11,7 +11,7 @@ use co_core::{
     At, Build, Clock, DecisionId, MemberName, Presence, PullRequestRef, Refusal, Repo, StaffRoute, StaffRow, TaskId,
     Told, WordId,
 };
-use co_ledger::decisions::{Decision, Ledger, RowName, Saying};
+use co_ledger::decisions::{Decision, KeptLedger, RowName, Saying};
 use co_ledger::{Day, Projects};
 use co_messages::files::Attached;
 use co_messages::members::KeptStaff;
@@ -215,8 +215,10 @@ impl Stands {
 
 /// The `page.talk` route's handler, over the handler of the staff list.
 pub struct TaskTalk<S> {
-    /// The store, for the sayings and the decisions.
+    /// The store, for the sayings.
     pub store: Arc<ReadStore>,
+    /// The decisions.
+    pub ledger: Arc<KeptLedger>,
     /// The owner's words.
     pub words: Arc<Words>,
     /// The mailroom that holds their messages and the answers.
@@ -261,7 +263,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             Some(task) => Saying::all(&self.store.text(task.as_str(), TaskFile::Intake)?),
             None => Vec::new(),
         };
-        let ledger = Ledger::of(&*self.store)?;
+        let ledger = self.ledger.read()?.ledger;
         let words = self.words.all()?;
         let pieces = Pieces {
             task: task.as_ref(),

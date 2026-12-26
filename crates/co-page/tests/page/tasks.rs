@@ -67,6 +67,7 @@ impl Page {
             screens: Arc::clone(&self.days.screens),
             build: Build::at(self.home.path().join("build")),
             written: Arc::default(),
+            ledger: self.ledger(),
         }
     }
 }

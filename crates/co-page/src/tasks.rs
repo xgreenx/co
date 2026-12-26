@@ -11,7 +11,7 @@ use std::sync::Arc;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, MemberName, Orbit, Refusal, Repo, TaskId};
 use co_ledger::Projects;
-use co_ledger::decisions::{Ledger, Moment};
+use co_ledger::decisions::{KeptLedger, Moment};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::goal::Goal;
@@ -253,6 +253,8 @@ pub struct OpenTasks {
     pub build: Build,
     /// When the lines of the plans were written.
     pub written: Arc<Written>,
+    /// The decisions.
+    pub ledger: Arc<KeptLedger>,
 }
 
 impl Serves for OpenTasks {
@@ -294,13 +296,15 @@ impl Serves for OpenTasks {
         let shown: Vec<Head> = shown.collect();
         self.written
             .begin(&self.store, &shown.iter().map(|head| &head.id).collect::<Vec<_>>());
-        let ledger = Ledger::of(&*self.store)
+        let ledger = self
+            .ledger
+            .read()
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
         let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date()).knowing(stand);
         let standing = ledger
             .as_ref()
-            .map(|ledger| ledger.standing_by_task(&moment))
+            .map(|read| read.ledger.standing_by_task(&moment))
             .zip(places);
         let tasks = self.staff.read(|index, _| index.shared())?;
         let specs = Specs::of(&self.store, shown.iter().map(|head| &head.id), &tasks)

@@ -237,6 +237,7 @@ impl Told {
         let Told { company, desk, .. } = self;
         TaskTalk {
             store: Arc::clone(company.store().reading()),
+            ledger: company.ledger(),
             words: Arc::clone(&desk.mail.words),
             room: Arc::clone(&desk.mail.room),
             staff: company.staff(),

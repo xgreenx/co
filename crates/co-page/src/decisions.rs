@@ -1,18 +1,16 @@
 //! `page.decisions`: every decision of the owner, and what replaced it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::iter;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{Build, DecisionId, Refusal, Repo, TaskId};
-use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach, Wanted};
+use co_ledger::decisions::{Decision, Ends, KeptLedger, Level, Reach, Wanted};
 use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::index::Index;
-use co_store::store::ReadStore;
-use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
 use crate::reader::{Links as _, Reader};
@@ -73,8 +71,8 @@ pub struct OwnerSaid {
 
 /// The `page.decisions` route's handler.
 pub struct EveryDecision {
-    /// The store, for the decisions.
-    pub store: Arc<ReadStore>,
+    /// The decisions.
+    pub ledger: Arc<KeptLedger>,
     /// The tasks.
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
@@ -91,7 +89,7 @@ impl Serves for EveryDecision {
     /// replaced: it would stand as one that holds.
     fn serve(&self, ask: Ask) -> Result<Decisions, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let ledger = Ledger::of(&*self.store)?;
+        let ledger = self.ledger.read()?.ledger;
         let projects = Projects::of(&self.build)?;
         self.staff.read(|index, _| {
             let places = Places::of(index, projects);
@@ -138,8 +136,9 @@ impl Places {
     /// Those of the tasks of `index`, and of the projects `projects`.
     pub(crate) fn of(index: &Index, projects: Projects) -> Places {
         let tasks: HashMap<String, Vec<Repo>> = index.tasks().map(|task| (task.id.clone(), task.repos())).collect();
-        let linked = index.tasks().flat_map(Task::requests).map(|pr| pr.repo.clone());
-        let known = tasks.values().flatten().cloned().chain(linked).collect();
+        let linked = index.tasks().flat_map(|task| &task.pr_repos);
+        let known: HashSet<&Repo> = tasks.values().flatten().chain(linked).collect();
+        let known = known.into_iter().cloned().collect();
         Places { tasks, known, projects }
     }
 

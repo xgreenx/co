@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::{BOARD_ACCOUNTS, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{Build, LauncherRoots, Refusal, SessionRecords, System, SystemClock};
 use co_github::{Gh, KeptCarry};
+use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Identify;
 use co_messages::members::{KeptStaff, Walk};
 use co_messages::messages::room::Room;
@@ -80,6 +81,8 @@ pub struct Common<'d> {
     pub seen: Arc<Seen>,
     /// When the lines of the plans were written.
     pub written: Arc<Written>,
+    /// The decisions, as the page reads them.
+    pub ledger: Arc<KeptLedger>,
     /// The pinned versions.
     pub versions: Arc<Versions<Gh>>,
     /// Who wrote to whom, as the page shows it.
@@ -222,6 +225,7 @@ impl<'d> Common<'d> {
             words: Arc::new(words),
             seen: Arc::new(seen),
             written: Arc::default(),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
             tally: Arc::new(tally),
             identify: Arc::new(Walk::of(callers, staff.clone())),
             deliveries: Arc::new(deliveries),

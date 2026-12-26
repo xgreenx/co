@@ -325,6 +325,24 @@ fn each_write_leaves_the_status_the_task_reads() {
     assert_eq!(event.at.to_string(), AT);
 }
 
+/// Breaks: note the repository of a link alone, or of a verdict alone.
+#[test]
+fn a_task_knows_the_repositories_of_what_it_links_and_judges() {
+    let folder = TaskFolder::open();
+    let developer = session("local_dev");
+    let task = folder.create("One", &session("local_m"));
+    let link = PrLinked {
+        url: pull("https://github.com/acme-labs/browser-tests/pull/3"),
+        author: String::new(),
+    };
+    for body in [link.into(), verdict("developer", Decision::Approve)] {
+        folder.append(&task.id, &developer, body, None).expect("an event");
+    }
+    let read = folder.store().load(&task.id).expect("the task");
+    let repos: Vec<String> = read.pr_repos.iter().map(ToString::to_string).collect();
+    assert_eq!(repos, [ADDED, REPO]);
+}
+
 /// A message or a verdict on a PR the task links appends its entry to the PR's thread; the first opens it with the
 /// PR's title line; a verdict on a subject the task does not link writes no thread. Breaks: leave the checks out of
 /// `Task::heading`; write one as it is given, and its second line opens an entry of its own.
