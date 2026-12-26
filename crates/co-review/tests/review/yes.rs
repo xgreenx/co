@@ -12,6 +12,7 @@ use co_ledger::Signature;
 use co_ledger::decisions::{Ends, Ledger, Level};
 use co_review::merge::{Files, HeadFiles, MergeRequest, Merging, Reading};
 
+use crate::decided::Decided as _;
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
 use crate::merge::{Merges as _, OLD, github, joining, with};
 use crate::merges::DAY;
@@ -276,7 +277,8 @@ fn a_company_without_an_architect_asks_the_security_auditor_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks, each in turn: take a decision nobody recorded, one that is over, one for another task or another repository.
+/// Breaks, each in turn: take a decision nobody recorded, one that is over, one for another task or another repository, or
+/// one nobody sorted.
 #[test]
 fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
     let desk = Desk::asking()?;
@@ -313,6 +315,9 @@ fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
         let refused = tried(desk.decision(TODAY, level, ends)?)?.unwrap_err();
         assert!(refused.contains("it holds for something else"), "{refused}");
     }
+    store.root().decide(&desk.task, &[("P-0009", URL, None)])?;
+    let refused = tried("P-0009".parse()?)?.unwrap_err();
+    assert!(refused.contains("nobody has said for whom it holds"), "{refused}");
     Ok(())
 }
 
