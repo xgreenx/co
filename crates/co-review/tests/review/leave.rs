@@ -561,7 +561,31 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     assert!(own.contains("another member than you"), "{own}");
     let stranger = give(Some("dev-99"))?.refused();
     assert!(stranger.contains("dev-99 is no member of the staff"), "{stranger}");
+    desk.hire("arch-1", "architect", "claude")?;
+    let other = give(Some("arch-1"))?.refused();
+    assert!(other.contains("`co take` does not give them row A"), "{other}");
     let (task, _) = give(Some("dev-10"))??;
     assert_eq!(kept(&task)?, (why, BTreeMap::from([(url, "dev-10".to_owned())])));
+    Ok(())
+}
+
+/// Breaks: write the member's own name back, and nobody else hears of the row; or free a row that the plan gives that
+/// member alone.
+#[test]
+fn a_row_meant_for_its_member_is_free_for_its_role_once_given_back() -> Outcome {
+    let desk = desk()?;
+    let rows = "| C. the bell | dev-9 | open | 1 |\n| D. the roof | only dev-9 | open | 1 |\n";
+    let plan = desk.file("plan.md");
+    fs::write(desk.path("plan.md"), format!("{plan}{rows}"))?;
+    let back = || Leaving::back("The door comes first.".to_owned(), None);
+    desk.co("dev-9").take(desk.id(), also("C"))?;
+    let (_, row) = desk.co("dev-9").leave(desk.id(), "C", back()?)?;
+    assert_eq!(row.owner, "free (developer)");
+    let mut roof = also("D");
+    roof.said.alone = Some("the bell was given back".to_owned());
+    desk.co("dev-9").take(desk.id(), roof)?;
+    let alone = desk.co("dev-9").leave(desk.id(), "D", back()?).refused();
+    assert!(alone.contains("row D of"), "{alone}");
+    assert!(alone.contains("is yours alone"), "{alone}");
     Ok(())
 }

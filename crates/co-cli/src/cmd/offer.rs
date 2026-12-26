@@ -247,6 +247,7 @@ impl LiveOffers {
         let others: Vec<&Member> = takers
             .iter()
             .filter(|member| Some(member.name.as_str()) != lost)
+            .filter(|member| !one.task.gave_back(one.row.id(), &member.name))
             .collect();
         if let ([], Some(lost)) = (&others[..], lost) {
             return Offer::Nobody(Some(format!("Only {lost} could, who had it last.")));

@@ -181,8 +181,12 @@ impl Post {
         Resolved::Sent(sent)
     }
 
-    /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key.
-    fn take(&self, outgoing: Outgoing) -> SentTo {
+    /// Takes `outgoing`, numbered from `M-0001`, as sent to the member its address names, `dry-` and its key; a bare name is
+    /// its own key.
+    fn take(&self, mut outgoing: Outgoing) -> SentTo {
+        if !outgoing.address.starts_with("local_") {
+            outgoing.address.insert_str(0, "local_");
+        }
         let mut taken = self.0.lock().expect("the notices");
         taken.push(outgoing.clone());
         let recipient = Recipient {

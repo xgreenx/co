@@ -202,9 +202,13 @@ impl BackArgs {
             None => leaving,
         };
         let (_, row) = co.leave(&id, &row.to_string(), leaving)?;
+        let next = match row.free_for() {
+            Some(_) => "it is offered now".to_owned(),
+            None => format!("its owner cell reads '{}' again", row.owner),
+        };
         let row = row.id();
         post.out
-            .print(format_args!("{id} row {row} is given back, and it is offered now.\n"))?;
+            .print(format_args!("{id} row {row} is given back, and {next}.\n"))?;
         if let Some(member) = request {
             let text = format!(
                 "{id} row {row} was given back: {why}\nYou were named to go on with its open request: `co take {id} {row}` \

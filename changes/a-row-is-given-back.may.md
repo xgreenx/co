@@ -2,3 +2,4 @@
   to others than the one who gave it back, and the next member reads why.
 - **`--request <member>` names who goes on with your open request** for the row, and that member gets a message. Without it
   such a row is not given back.
+- **A row that the plan meant for you** is free for your role once you gave it back, and it is not offered to you again.

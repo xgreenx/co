@@ -9,10 +9,11 @@ use std::time::Duration;
 use co_core::{
     At, Command, CommandRunner, Env, Left, PrRowLeft, PullRequestRef, PushRef, QuestionId, Refusal, Repo, TaskId,
 };
+use co_store::called::called;
 use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{LastPlanned, Plan, Row};
+use co_store::{LastPlanned, OwnerCell, Plan, Row};
 
 use crate::company::{Company, CompanyError};
 
@@ -282,10 +283,21 @@ impl Company<'_> {
                 "your request {pr} for row {row} is open: name who goes on with it, --request <member>."
             ))),
             (Some(_), Some(name)) => match roster.member(&name) {
-                Some(member) if member.session != self.session.id => {
-                    Ok(mine.into_iter().map(|pr| (pr.clone(), name.clone())).collect())
+                Some(member) if member.session == self.session.id => {
+                    Err(Refusal::new("--request names another member than you."))
                 }
-                Some(_) => Err(Refusal::new("--request names another member than you.")),
+                // Whoever took the row has the role it is for.
+                Some(member)
+                    if roster
+                        .by_session(&self.session.id)
+                        .is_some_and(|own| own.role != member.role) =>
+                {
+                    Err(Refusal::new(format!(
+                        "{name} is a {}, and `co take` does not give them row {row}: name a member of your own role.",
+                        called(&member.role)
+                    )))
+                }
+                Some(_) => Ok(mine.into_iter().map(|pr| (pr.clone(), name.clone())).collect()),
                 None => Err(Refusal::new(format!("{name} is no member of the staff."))),
             },
         }
@@ -308,10 +320,33 @@ impl Company<'_> {
         })
     }
 
+    /// The owner cell of `row` once the member `name`, whose take replaced the cell `was`, gave it back: one that was meant
+    /// for that member is free for its role. Refused where the row is that member's alone.
+    fn given_back(roster: &Roster, task_id: &TaskId, row: &Row, was: &str, name: &str) -> Result<String, Refusal> {
+        let cell = OwnerCell::try_from(was).ok();
+        Ok(match cell.filter(|cell| cell.begun_by(name)) {
+            Some(OwnerCell::Wish(_)) => {
+                let member = roster
+                    .member(name)
+                    .ok_or_else(|| Refusal::new(format!("{name} is no member.")))?;
+                OwnerCell::Free(&member.role).to_string()
+            }
+            Some(_) => {
+                return Err(Refusal::new(format!(
+                    "row {} of {task_id} is yours alone, as its owner cell says: '{was}'. Ask a team lead to give it to \
+                     somebody else.",
+                    row.id()
+                )));
+            }
+            None => was.to_owned(),
+        })
+    }
+
     /// Writes the let-go `left` of the open row that its `row` names by the first words of its label.
     fn let_go(&mut self, write: &mut Write<'_>, task_id: &TaskId, left: Left) -> Result<(Task, Row), CompanyError> {
         let words: Vec<&str> = left.row.split_whitespace().collect();
         let last = LastPlanned::of(self.store, task_id.as_str())?;
+        let roster = self.staff()?;
         let file = TaskFile::Plan;
         let restore = |text: &str| {
             let plan = Plan::from(text);
@@ -319,7 +354,11 @@ impl Company<'_> {
             if let Some(refusal) = last.refusal(text) {
                 return Err(refusal);
             }
-            Ok(plan.with_owners(&HashMap::from([(row.line, was)])))
+            let owner = match left.back {
+                Some(_) => Company::given_back(&roster, task_id, &row, &was, &left.name)?,
+                None => was,
+            };
+            Ok(plan.with_owners(&HashMap::from([(row.line, owner)])))
         };
         let (_, after) = write.replace(
             task_id.as_str(),
