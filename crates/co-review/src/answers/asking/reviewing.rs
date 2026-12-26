@@ -47,7 +47,10 @@ use crate::{
         Company,
         CompanyError,
     },
-    outside::QuestionName,
+    outside::{
+        ChangedFile,
+        QuestionName,
+    },
     scope::InScope,
     sets::Questions,
     verdict::Judgment,
@@ -537,6 +540,14 @@ impl Company<'_, Store> {
 }
 
 impl Questions {
+    /// What a reviewer in `role` is asked about a change of `files` that nobody in the role looked at before; empty where
+    /// the settings ask the role nothing.
+    pub fn first_look(&self, role: &RoleKey, files: &[ChangedFile<'_>]) -> String {
+        let scopes = InScope::of(&self.touched(files));
+        let of_role = self.of_role(role, &scopes);
+        of_role.map_or(String::new(), |of_role| self.listed(&of_role.first_look()))
+    }
+
     /// What a reviewer reads of the questions `asked`; empty for none.
     fn listed(&self, asked: &[Picked<'_>]) -> String {
         match asked {

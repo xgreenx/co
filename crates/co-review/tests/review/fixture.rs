@@ -249,7 +249,7 @@ impl TellsQuestions for AskedOf {
 /// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
-    build: Build,
+    pub(crate) build: Build,
     config: Config,
     /// The holds on the pull requests.
     pub(crate) holds: Told,

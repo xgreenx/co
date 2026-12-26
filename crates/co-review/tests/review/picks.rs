@@ -15,9 +15,13 @@ use co_fixtures::tasks::{
     URL,
     pull,
 };
-use co_review::answers::{
-    AskedAt,
-    NoCallers,
+use co_review::{
+    answers::{
+        AskedAt,
+        NoCallers,
+    },
+    outside::ChangedFile,
+    sets::Questions,
 };
 
 use crate::{
@@ -136,18 +140,19 @@ impl Case {
 
     /// The names of the questions `key` is asked about `url` at the head of the change.
     fn names(&self, key: &str, url: &str) -> Outcome<Vec<String>> {
+        Ok(names(&self.said(key, url)?))
+    }
+
+    /// What `key` is asked about `url` at the head of the change.
+    fn said(&self, key: &str, url: &str) -> Outcome<String> {
         let at = AskedAt {
             task_id: &self.desk.task,
             pr: &pull(url),
             sha: &self.head,
             callers: &NoCallers,
         };
-        let said = self
-            .desk
-            .co(key)
-            .ask_reviewer(&self.github, at, None)?
-            .ok_or("nothing")?;
-        Ok(names(&said))
+        let asked = self.desk.co(key).ask_reviewer(&self.github, at, None)?;
+        Ok(asked.ok_or("nothing")?)
     }
 
     /// The approve of `key` on PR 9 at `sha`, on record without an answer.
@@ -176,6 +181,27 @@ fn a_first_review_is_asked_the_role_s_first_then_what_fits_the_change() -> Outco
         case.names("peer", URL)?,
         ["caller", "same", "shape", "claim"]
     );
+    Ok(())
+}
+
+/// Breaks: order a first look by lines of its own; leave out the scopes of the change.
+#[test]
+fn a_first_look_without_a_store_asks_what_the_first_review_is_asked() -> Outcome {
+    let case = Case::picks()?;
+    let asked = case.said("peer", URL)?;
+    let questions = Questions::of(&case.desk.build)?.ok_or("no questions")?;
+    let change = SHAPE.join("\n");
+    let patch = format!("@@ -0,0 +1,{} @@\n+{}", SHAPE.len(), SHAPE.join("\n+"));
+    let file = ChangedFile {
+        path: "src/net.rs",
+        patch: &patch,
+        text: &change,
+    };
+
+    let first = questions.first_look(&"developer".into(), &[file]);
+
+    assert_eq!(names(&first), ["caller", "same", "shape", "claim"]);
+    assert!(asked.contains(&first), "{asked}\n---\n{first}");
     Ok(())
 }
 
