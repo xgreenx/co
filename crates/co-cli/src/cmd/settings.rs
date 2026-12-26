@@ -69,6 +69,7 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_reader::ReaderToml;
+use co_research::ResearchToml;
 use co_review::{
     fresh_reviews::FreshReviews,
     outside::OutsideCalls,
@@ -461,6 +462,8 @@ pub enum Setting {
     Reader,
     /// The company's own texts that `co recall` searches.
     Recall,
+    /// Where `co research` keeps its researches, and what they may cost.
+    Research,
     /// The task that takes the review requests.
     Reviews,
     /// Who reads a request again after a push.
@@ -502,7 +505,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 41] = [
+    pub const ALL: [Setting; 42] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -531,6 +534,7 @@ impl Setting {
         Setting::Questions,
         Setting::Reader,
         Setting::Recall,
+        Setting::Research,
         Setting::Reviews,
         Setting::Roles,
         Setting::Routing,
@@ -577,6 +581,7 @@ impl Setting {
             Setting::Questions => "questions.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
+            Setting::Research => ResearchToml::FILE,
             Setting::Reviews => "reviews.toml",
             Setting::SecondLook => SecondLook::FILE,
             Setting::Roles => "roles.toml",
@@ -611,6 +616,7 @@ impl Setting {
             | Setting::Projects
             | Setting::Questions
             | Setting::Recall
+            | Setting::Research
             | Setting::Scopes
             | Setting::Shell
             | Setting::Slack
@@ -688,7 +694,10 @@ impl Setting {
             Setting::Acts => drop(Acts::of(&build.path().join("acts"), build)?),
             Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
-            Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
+            Setting::Approvals => drop(Config::load(build)?),
+            Setting::Routing | Setting::Scopes => {
+                Scopes::check(build, &Config::load(build)?.routing)?
+            }
             Setting::Asks => drop(AsksToml::of(build)?),
             Setting::Aws => drop(AwsAccounts::of(build)?),
             Setting::Budget => drop(Budget::of(build)?),
@@ -708,7 +717,6 @@ impl Setting {
             Setting::Names => drop(NamesFile::of(build)?),
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
-            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Page => {
                 PageList::of(build)?;
                 PageLook::of(build)?;
@@ -717,6 +725,7 @@ impl Setting {
             Setting::Questions => drop(Questions::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
+            Setting::Research => drop(ResearchToml::of(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),

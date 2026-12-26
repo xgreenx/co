@@ -97,11 +97,20 @@ impl<G: GitHub> Teller<G> {
             return Ok(());
         };
         self.complete.complete(pr);
-        let left = format!(
-            "Every review is in. Left: `{} msg send {to} --merge {pr} --sha {} --body-file -`.",
-            self.co.display(),
-            ci.head
-        );
+        // A request that a person outside the company opened is theirs to merge: what is left of ours is the App's
+        // approve, which its merger gives. A bot's, such as Dependabot's, is ours to merge.
+        let left = match ci.opener.opened_outside(ci.opener.is_bot()) {
+            false => format!(
+                "Every review is in. Left: `{} msg send {to} --merge {pr} --sha {} --body-file -`.",
+                self.co.display(),
+                ci.head
+            ),
+            true => format!(
+                "Every review is in. Left: the App's approve, which {to} gives with `gh pr review {pr} --approve`; {}, its \
+                 author, merges it.",
+                ci.opener
+            ),
+        };
         self.say(
             linked,
             &pr.to_string(),

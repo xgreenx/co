@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::{
     GateName,
+    InScope,
     PrState,
     Refusal,
     RoleKey,
@@ -47,8 +48,11 @@ use crate::{
         Company,
         CompanyError,
     },
-    outside::QuestionName,
-    scope::InScope,
+    outside::{
+        ChangedFile,
+        QuestionName,
+    },
+    scope::Touched,
     sets::Questions,
     verdict::Judgment,
 };
@@ -232,7 +236,7 @@ impl Company<'_, Store> {
             return Ok(String::new());
         }
         // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
-        if let Some(files) = texts.files(questions)? {
+        if let Some(files) = texts.files(|path| questions.reads(path))? {
             let files: Vec<String> = files
                 .iter()
                 .flat_map(FileDiff::paths)
@@ -539,6 +543,14 @@ impl Company<'_, Store> {
 }
 
 impl Questions {
+    /// What a reviewer in `role` is asked about a change of `files` that nobody in the role looked at before; empty where
+    /// the settings ask the role nothing.
+    pub fn first_look(&self, role: &RoleKey, files: &[ChangedFile<'_>]) -> String {
+        let scopes = Touched::scopes(&self.touched(files));
+        let of_role = self.of_role(role, &scopes);
+        of_role.map_or(String::new(), |of_role| self.listed(&of_role.first_look()))
+    }
+
     /// What a reviewer reads of the questions `asked`; empty for none.
     fn listed(&self, asked: &[Picked<'_>]) -> String {
         match asked {

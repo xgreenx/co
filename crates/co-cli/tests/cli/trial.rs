@@ -151,10 +151,10 @@ fn a_trial_reads_the_records_of_the_version_that_serves() {
 }
 
 /// macOS starts no sandbox inside another one. The one around lets `ps` go, which the trial's member needs and no sandbox
-/// starts otherwise. Break: take the sandbox for there where its program lies.
+/// starts otherwise. Breaks: take the sandbox for there where its program lies; or let a trial pass that left a step out.
 #[cfg(target_os = "macos")]
 #[test]
-fn a_trial_inside_a_sandbox_reads_no_record_and_says_so() {
+fn a_trial_inside_a_sandbox_names_the_step_it_left_out_and_does_not_pass() {
     let tried = Tried::open();
     tried.serves();
 
@@ -171,10 +171,11 @@ fn a_trial_inside_a_sandbox_reads_no_record_and_says_so() {
 
     let said = String::from_utf8_lossy(&ran.stdout);
     let why = String::from_utf8_lossy(&ran.stderr);
-    assert!(
-        said.ends_with("/bin/co passed its trial and read no record, for no sandbox for the duties starts here\n"),
-        "{said}{why}"
-    );
+    assert!(!ran.status.success(), "{said}{why}");
+    assert!(!said.contains("passed its trial"), "{said}");
+    assert!(why.contains("not tried: the records"), "{why}");
+    assert!(why.contains("Each other step passed"), "{why}");
+    assert!(why.contains("outside the lock"), "{why}");
 }
 
 /// Break: copy the program over what stands there.

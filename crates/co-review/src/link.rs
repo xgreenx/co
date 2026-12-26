@@ -15,6 +15,7 @@ use co_core::{
     PullRequestRef,
     PushCounts,
     Refusal,
+    ScopePlaces,
     Sha,
     ShortSha as _,
     TEAM_LEAD,
@@ -438,20 +439,43 @@ impl Company<'_> {
                 url: pr.clone(),
                 importance: importance.to_owned(),
                 groups: groups.clone(),
+                holds: ScopePlaces::default(),
             };
             self.append(write, &task.id, tagged.into(), None)
         })
     }
 
-    /// Takes a tag back from an open PR, for its task's team lead: that importance's review groups leave it.
+    /// Takes a tag back from an open PR, for its task's team lead: that importance's review groups leave it. One that is
+    /// there for what the change holds goes only for a `reason`, and also for a member of a role it called who is not the
+    /// PR's author.
     pub fn untag(
         &mut self,
         pr: &PullRequestRef,
         importance: &str,
+        reason: Option<&str>,
     ) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let task = self.taggable(write, pr)?;
+            let task = self.of_open_pr(write, pr)?;
+            let called_for = task.called_by_content(pr, importance);
+            let lead = self.config.roles.holder(TEAM_LEAD);
+            let mut roles = vec![lead];
+            if task.self_reviewer(pr) != Some(task.member_id(&self.session.id)) {
+                let groups = called_for.into_iter().flatten().flatten();
+                roles.extend(groups.map(String::as_str));
+            }
+            self.member(&task, &roles)?;
+            let reason = reason.map(|why| {
+                let words: Vec<&str> = why.split_whitespace().collect();
+                words.join(" ")
+            });
+            let reason = reason.filter(|why| !why.is_empty());
+            if called_for.is_some() && reason.is_none() {
+                return Err(Refusal::new(format!(
+                    "{pr} carries '{importance}' for what its change holds: say why it needs none, with `--reason`."
+                ))
+                .into());
+            }
             let tags = task.tags.get(pr).map_or(&[][..], Vec::as_slice);
             if !tags.iter().any(|tag| tag == importance) {
                 let tags = if tags.is_empty() {
@@ -467,6 +491,7 @@ impl Company<'_> {
             let untagged = PrUntagged {
                 url: pr.clone(),
                 importance: importance.to_owned(),
+                reason,
             };
             self.append(write, &task.id, untagged.into(), None)
         })
@@ -476,6 +501,17 @@ impl Company<'_> {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The open task an open PR belongs to, for its team lead.
     fn taggable(
+        &self,
+        write: &Write<'_>,
+        pr: &PullRequestRef,
+    ) -> Result<Task, CompanyError> {
+        let task = self.of_open_pr(write, pr)?;
+        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
+        Ok(task)
+    }
+
+    /// The open task an open PR belongs to.
+    fn of_open_pr(
         &self,
         write: &Write<'_>,
         pr: &PullRequestRef,
@@ -490,9 +526,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         };
-        let task = write.load(&owner.id)?;
-        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
-        Ok(task)
+        Ok(write.load(&owner.id)?)
     }
 
     /// Refused where only the owner's account moves a base in the PR's repo and the repo's opener account opened it on
@@ -519,7 +553,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Refused where a review group `pr` needs has staffed members and `author` is every one of them: the author's
     /// verdict is a self-review, so nobody would be left to give it. An outside author's PR has no self-review, so its
     /// linker's verdict counts and neither link nor tag asks.
-    fn only_reviewer(
+    pub(crate) fn only_reviewer(
         &self,
         write: &Write<'_>,
         pr: &PullRequestRef,

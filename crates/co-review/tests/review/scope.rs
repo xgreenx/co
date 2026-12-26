@@ -2,11 +2,13 @@
 
 use std::fs;
 
-use co_core::Build;
+use co_core::{
+    Build,
+    ScopeName,
+};
 use co_review::{
     outside::ChangedFile,
     scope::{
-        ScopeName,
         Scopes,
         Touched,
     },

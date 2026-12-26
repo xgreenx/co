@@ -22,6 +22,7 @@ use co_core::{
     Command,
     CommandRunner,
     Config,
+    Created,
     Decision,
     Done,
     Joined,
@@ -435,7 +436,16 @@ impl Folder {
             carry: &mut NoCarry,
         };
         let task = self.store.write(|write| {
-            write.create(title, &[repo.into()], writer.again(), &self.build)
+            write.create(
+                Created {
+                    title: title.to_owned(),
+                    repos: vec![repo.into()],
+                    differs: None,
+                },
+                "",
+                writer.again(),
+                &self.build,
+            )
         })?;
         Ok(task.id)
     }

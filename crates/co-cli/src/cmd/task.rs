@@ -49,6 +49,7 @@ use co_store::{
         BoardRoute,
         Form,
     },
+    goal::Goal,
     origin::Origin,
     publish::{
         AppLogin,
@@ -164,7 +165,8 @@ pub struct CopyArgs {
     pub to: PathBuf,
 }
 
-/// `co task new <title> --repo <owner/name>… [--pin <commit>] [--slack <S-…>]`.
+/// `co task new <title> --repo <owner/name>… --goal <what it is for> [--differs <…>] [--into <task>] [--pin <commit>]
+/// [--slack <S-…>]`.
 #[derive(Debug, Args)]
 pub struct NewArgs {
     /// the task's title
@@ -178,12 +180,33 @@ pub struct NewArgs {
     /// the task from Slack it is, by its number: its thread hears of it from then on
     #[arg(long, value_name = "S-…")]
     pub slack: Option<ChatTaskId>,
+    /// what the task is for, in the owner's words: its intake's Goal, held against the open tasks and rows
+    #[arg(long, value_name = "words")]
+    pub goal: Option<String>,
+    /// what differs from the open tasks and rows its goal is near to
+    #[arg(long, value_name = "words")]
+    pub differs: Option<String>,
+    /// the open task that takes the Slack message in place of a new task
+    #[arg(
+        long,
+        value_name = "T-…",
+        conflicts_with = "differs",
+        requires = "slack"
+    )]
+    pub into: Option<String>,
 }
 
 impl NewArgs {
     /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
     /// returns it with its pin.
     fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
+        let Some(goal) = self.goal.as_deref().and_then(Goal::said) else {
+            return Err(Refusal::new(format!(
+                "a new task says what it is for, in the owner's words: {}",
+                self.again("--goal")
+            )));
+        };
+        let again = self.again("--differs");
         let main = company.main_checkout()?;
         let head = MainHead::of(company.env(), &main);
         let pin = match self.pin {
@@ -198,9 +221,42 @@ impl NewArgs {
             repos: &self.repos,
             pin: &pin,
             chatted: chatted.as_ref(),
+            goal: &goal,
+            differs: self.differs.as_deref(),
+            into: self.into.as_deref(),
+            again: &again,
         };
         let task = co.new_task(&new, head.git(), &main)?;
         Ok((task, pin))
+    }
+
+    /// This command as typed, `flag` given last with a place for its words.
+    fn again(&self, flag: &str) -> String {
+        let mut words = vec![
+            "co".to_owned(),
+            "task".to_owned(),
+            "new".to_owned(),
+            self.title.clone(),
+        ];
+        for repo in &self.repos {
+            words.extend(["--repo".to_owned(), repo.clone()]);
+        }
+        let given = [
+            ("--goal", self.goal.clone()),
+            (
+                "--pin",
+                self.pin.as_ref().map(|pin| pin.commit().to_string()),
+            ),
+            ("--slack", self.slack.as_ref().map(ToString::to_string)),
+        ];
+        for (name, value) in given {
+            if let Some(value) = value.filter(|_| name != flag) {
+                words.extend([name.to_owned(), value]);
+            }
+        }
+        let typed = shlex::try_join(words.iter().map(String::as_str))
+            .unwrap_or_else(|_| words.join(" "));
+        format!("`{typed} {flag} \"<…>\"`")
     }
 }
 
@@ -632,18 +688,22 @@ impl Command for TaskArgs {
             }
             TaskArgs::Task(TaskCommand::New(new)) => {
                 let store = ctx.company.store(&checked)?;
+                let into = new.into.is_some();
                 let (task, pin) = new.write(&ctx.company, store)?;
                 let folder = store.root().join(&task.id);
+                let said = match into {
+                    true => {
+                        format!("{}  takes the message; no task was opened\n", task.id)
+                    }
+                    false => format!(
+                        "{}  {}  pinned at {}\n",
+                        task.id,
+                        folder.display(),
+                        pin.commit()
+                    ),
+                };
                 ctx.out
-                    .write_all(
-                        format!(
-                            "{}  {}  pinned at {}\n",
-                            task.id,
-                            folder.display(),
-                            pin.commit()
-                        )
-                        .as_bytes(),
-                    )
+                    .write_all(said.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }

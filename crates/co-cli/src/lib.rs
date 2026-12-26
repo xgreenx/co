@@ -43,6 +43,7 @@ pub mod cmd {
     pub mod prs;
     pub mod question;
     pub mod reading;
+    pub mod research;
     pub mod roles;
     pub mod run;
     pub mod self_merge;
@@ -146,6 +147,7 @@ use cmd::{
         AnswerArgs,
         AskArgs,
     },
+    research::ResearchCommand,
     roles::RolesArgs,
     run::{
         RunCommand,
@@ -633,6 +635,7 @@ impl Cli {
                 )
                 | Area::Start(_)
                 | Area::Agent(_)
+                | Area::Research(ResearchCommand::Run { .. })
                 | Area::Watch(WatchArgs::Webhook)
                 | Area::Msg(MsgArgs::Msg(
                     MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))
@@ -796,6 +799,10 @@ pub enum Area {
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
+    /// A research on which text makes an agent do better: its plan, its rounds
+    /// of agents with a judge for each answer, and the table of what each text reached.
+    #[command(subcommand)]
+    Research(ResearchCommand),
     /// `memory`: the notes members write for each other.
     #[command(flatten)]
     Memory(MemoryArgs),
@@ -842,6 +849,7 @@ impl Command for Area {
             Area::Run(args) => args.queue(),
             Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
+            Area::Research(args) => args.queue(),
             Area::Memory(args) => args.queue(),
         }
     }
@@ -905,6 +913,7 @@ impl Command for Area {
             Area::Run(args) => checked.hand(ctx, args),
             Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
+            Area::Research(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
         }
     }

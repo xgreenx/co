@@ -170,6 +170,7 @@ fn task(bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Task {
     let created = Created {
         title: "T-0196".into(),
         repos: vec![REPO.into()],
+        differs: None,
     };
     let mut head = vec![(MGR, Body::from(created))];
     for (role, member, name) in [
