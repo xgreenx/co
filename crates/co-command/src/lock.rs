@@ -67,6 +67,22 @@ pub struct Lock {
     /// one whose keys the lock closes. A command can set another value.
     #[serde(default)]
     pub vars: BTreeMap<Variable, OnePath>,
+    /// The lock of those that `who` leaves out: it closes reading alone, so they can still switch the lock off.
+    pub readers: Option<Readers>,
+}
+
+/// `[lock.readers]`: what the members that `who` leaves out read in the places all the same, and start.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Readers {
+    /// What in the places their commands still read: each lies in a place and holds no `*`.
+    pub open: Vec<LockedPath>,
+    /// The programs their commands do not start, beside none of `outside`.
+    #[serde(default)]
+    pub outside: Vec<LockedPath>,
+    /// The programs that start without the lock for them, beside `free_programs`.
+    #[serde(default)]
+    pub free_programs: Vec<OnePath>,
 }
 
 /// The name of a variable of the environment.
@@ -552,6 +568,23 @@ impl Lock {
     /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
     /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
     pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
+        let open = self.readers.iter().flat_map(|readers| &readers.open);
+        for path in open {
+            let held = self
+                .places
+                .iter()
+                .any(|place| place.holds(&path.spelled(home), home));
+            // A place with a `*` closes again behind the open paths, so it would close this one too.
+            let starred = self.places.iter().any(|place| {
+                place.0.contains('*') && place.holds(&path.spelled(home), home)
+            });
+            if path.0.contains('*') || !held || starred {
+                let why = format!(
+                    "`{path}` of `[lock.readers] open` holds a `*`, lies in no place or in one with a `*`"
+                );
+                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            }
+        }
         let mut said = Vec::new();
         let mut places = Vec::new();
         for place in self.places {
@@ -568,23 +601,36 @@ impl Lock {
             places.push(place);
         }
         self.places = places;
-        for paths in [&mut self.kept, &mut self.outside] {
+        let readers = self
+            .readers
+            .iter_mut()
+            .flat_map(|readers| [&mut readers.open, &mut readers.outside]);
+        for paths in [&mut self.kept, &mut self.outside]
+            .into_iter()
+            .chain(readers)
+        {
             let mut real = Vec::new();
             for path in paths.iter() {
                 real.extend(path.real(home, &path.stands(home)?)?);
             }
             paths.extend(real);
         }
-        let mut free = Vec::new();
-        for OnePath(path) in &self.free_programs {
-            for real in path.real(home, &path.stands(home)?)? {
-                let one = OnePath::try_from(real);
-                free.push(
-                    one.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
-                );
+        let readers = self
+            .readers
+            .iter_mut()
+            .map(|readers| &mut readers.free_programs);
+        for programs in [&mut self.free_programs].into_iter().chain(readers) {
+            let mut free = Vec::new();
+            for OnePath(path) in programs.iter() {
+                for real in path.real(home, &path.stands(home)?)? {
+                    let one = OnePath::try_from(real);
+                    free.push(
+                        one.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?,
+                    );
+                }
             }
+            programs.extend(free);
         }
-        self.free_programs.extend(free);
         Ok((self, said))
     }
 
@@ -637,7 +683,7 @@ pub enum Idle {
         "the lock is switched off, though its table says it is on: `co lock on` puts it back"
     )]
     Off,
-    /// The daemon has written no list of sessions.
+    /// The daemon has written no list of sessions, or none of the readers where the table has them.
     #[error(
         "no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute"
     )]
@@ -654,6 +700,10 @@ pub struct Turned {
 
 /// The file of the paths that stood when the lock was laid, a line each.
 const STOOD: &str = "stood";
+
+/// The signs, each a file that the profiles below it close: a line runs under that lock already where it does not read.
+/// The whole lock closes both, the reading one its own alone, so a member's line in a reader's is locked whole.
+const SIGNS: [&str; 2] = ["sign", "sign-read"];
 
 /// The folder of the lock's files on this machine.
 #[derive(Clone, Debug)]
@@ -686,7 +736,7 @@ impl LockFolder {
     }
 
     /// Each file co lays there for `lock`: its name, its text and its mode.
-    fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 3] {
+    fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 5] {
         // Neither a name nor a path can hold a quote.
         let vars = lock.vars.iter().map(|(Variable(name), OnePath(path))| {
             let path = path.spelled(&self.home);
@@ -697,7 +747,9 @@ impl LockFolder {
             .replace("@VARS@\n", &vars.collect::<String>());
         [
             ("profile.sb", self.profile(lock), 0o600),
-            ("sign", "read outside the lock alone\n".to_owned(), 0o600),
+            ("profile-read.sb", self.reading(lock), 0o600),
+            (SIGNS[0], "read outside the lock alone\n".to_owned(), 0o600),
+            (SIGNS[1], "read outside the lock alone\n".to_owned(), 0o600),
             ("run", script, 0o700),
         ]
     }
@@ -751,6 +803,7 @@ impl LockFolder {
         Ok(match lock.on {
             true if stands("off")? => Some(Idle::Off),
             true if !stands("sessions")? => Some(Idle::Unlisted),
+            true if lock.readers.is_some() && !stands("readers")? => Some(Idle::Unlisted),
             _ => None,
         })
     }
@@ -760,13 +813,16 @@ impl LockFolder {
         let mut unlike = Vec::new();
         for (name, text, mode) in self.files(lock) {
             let path = self.folder.join(name);
-            let stands = match fs::read(&path).if_there()? {
-                Some(bytes) => {
-                    bytes == text.as_bytes()
-                        && fs::metadata(&path)?.permissions().mode() & 0o777 == mode
-                }
-                None => false,
+            let Some(meta) = fs::metadata(&path).if_there()? else {
+                unlike.push(path);
+                continue;
             };
+            // A sign does not read under a lock, so its length stands for its text.
+            let text_stands = match SIGNS.contains(&name) {
+                true => meta.len() == text.len() as u64,
+                false => fs::read(&path)? == text.as_bytes(),
+            };
+            let stands = text_stands && meta.permissions().mode() & 0o777 == mode;
             if !stands {
                 unlike.push(path);
             }
@@ -776,8 +832,22 @@ impl LockFolder {
 
     /// Writes down the sessions whose commands are locked, by their ids.
     pub fn sessions<'s>(&self, ids: impl IntoIterator<Item = &'s str>) -> io::Result<()> {
+        self.list("sessions", ids)
+    }
+
+    /// Writes down the sessions whose commands start under the lock that closes reading alone, by their ids.
+    pub fn readers<'s>(&self, ids: impl IntoIterator<Item = &'s str>) -> io::Result<()> {
+        self.list("readers", ids)
+    }
+
+    /// Writes the list `name` of session ids, where it stands otherwise.
+    fn list<'s>(
+        &self,
+        name: &str,
+        ids: impl IntoIterator<Item = &'s str>,
+    ) -> io::Result<()> {
         let lines: String = ids.into_iter().map(|id| format!("{id}\n")).collect();
-        let path = self.folder.join("sessions");
+        let path = self.folder.join(name);
         if fs::read(&path)
             .if_there()?
             .is_some_and(|stands| stands == lines.as_bytes())
@@ -814,16 +884,88 @@ impl LockFolder {
         }
     }
 
+    /// The filters of a profile that hold `paths` and all below them, each after a space.
+    fn filters<'p>(&self, paths: impl IntoIterator<Item = &'p LockedPath>) -> String {
+        paths
+            .into_iter()
+            .map(|path| format!(" {}", path.filter(&self.home)))
+            .collect()
+    }
+
+    /// The text of the profile that closes reading alone: no file in a place is read but those `[lock.readers]` opens.
+    /// Folders stay listed, so a look through the places still goes. Nothing in a place, nor a folder above one, is
+    /// renamed, removed or given a second name, so no file leaves a place to be read elsewhere; all else is written,
+    /// the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open ones, with the
+    /// folders above it.
+    fn reading(&self, lock: &Lock) -> String {
+        let none = Readers {
+            open: Vec::new(),
+            outside: Vec::new(),
+            free_programs: Vec::new(),
+        };
+        let readers = lock.readers.as_ref().unwrap_or(&none);
+        let places = self.filters(&lock.places);
+        let free = [
+            self.filters(lock.free_programs.iter().map(|OnePath(path)| path)),
+            self.filters(readers.free_programs.iter().map(|OnePath(path)| path)),
+        ]
+        .concat();
+        let rule = |verb: &str, filters: &str| match filters {
+            "" => String::new(),
+            _ => format!("({verb}{filters})\n"),
+        };
+        let files = |filters: String| match filters.as_str() {
+            "" => String::new(),
+            _ => {
+                format!(" (require-all (vnode-type REGULAR-FILE) (require-any{filters}))")
+            }
+        };
+        let home = &self.home;
+        let inside = |place: &LockedPath| {
+            let opens = |open: &LockedPath| {
+                open != place && open.holds(&place.spelled(home), home)
+            };
+            place.0.contains('*') || readers.open.iter().any(opens)
+        };
+        let shut: Vec<&LockedPath> =
+            lock.places.iter().filter(|place| inside(place)).collect();
+        let again = self.filters(shut.iter().copied());
+        let above = |paths: &[&LockedPath]| -> String {
+            let above: BTreeSet<String> =
+                paths.iter().flat_map(|path| path.above(home)).collect();
+            above.iter().map(|filter| format!(" {filter}")).collect()
+        };
+        let again_above = above(&shut);
+        let above = above(&lock.places.iter().collect::<Vec<_>>());
+        let open = self.filters(&readers.open);
+        [
+            "(version 1)\n(allow default)\n".to_owned(),
+            rule("deny file-read-data", &files(places.clone())),
+            rule(
+                "deny file-write-unlink file-link",
+                &format!("{places}{above}"),
+            ),
+            rule("allow file-read-data file-write-unlink file-link", &open),
+            rule("deny file-read-data", &files(again.clone())),
+            rule(
+                "deny file-write-unlink file-link",
+                &format!("{again}{again_above}"),
+            ),
+            format!(
+                "(deny file-read-data (literal \"{}/{}\"))\n",
+                self.folder.display(),
+                SIGNS[1]
+            ),
+            rule("deny process-exec*", &self.filters(&readers.outside)),
+            rule("allow process-exec* (with no-sandbox)", &free),
+        ]
+        .concat()
+    }
+
     /// The text of the profile for `lock`.
     fn profile(&self, lock: &Lock) -> String {
-        let filters = |paths: &mut dyn Iterator<Item = &LockedPath>| -> String {
-            paths
-                .map(|path| format!(" {}", path.filter(&self.home)))
-                .collect()
-        };
-        let each = |paths: &[LockedPath]| filters(&mut paths.iter());
-        let deep = filters(&mut lock.places.iter().filter(|place| place.is_deep()));
-        let places = filters(&mut lock.places.iter().filter(|place| !place.is_deep()));
+        let deep = self.filters(lock.places.iter().filter(|place| place.is_deep()));
+        let places = self.filters(lock.places.iter().filter(|place| !place.is_deep()));
         let own = self.folder.display();
         // No folder above a closed or kept place is renamed or removed, so each path stays its path.
         let mut above: BTreeSet<String> = lock
@@ -860,11 +1002,14 @@ impl LockFolder {
             rule("deny file* file-write* file-read-metadata", &places),
             rule(
                 "deny file-write*",
-                &format!(" (subpath \"{own}\"){}", each(&lock.kept)),
+                &format!(" (subpath \"{own}\"){}", self.filters(&lock.kept)),
             ),
             rule("deny file-write-unlink", &above),
-            format!("(deny file-read-data (literal \"{own}/sign\"))\n"),
-            rule("deny process-exec*", &each(&lock.outside)),
+            format!(
+                "(deny file-read-data (literal \"{own}/{}\") (literal \"{own}/{}\"))\n",
+                SIGNS[0], SIGNS[1]
+            ),
+            rule("deny process-exec*", &self.filters(&lock.outside)),
             // A shell that this machine's own sign-in starts stands outside the lock. `localhost` is each address of it but
             // for an IPv4 one written as IPv6, which only `*` matches: so port 22 is closed over IPv6 to other machines too.
             "(deny network-outbound (remote ip \"localhost:22\"))\n".to_owned(),
@@ -873,7 +1018,7 @@ impl LockFolder {
             rule("allow appleevent-send", &steered),
             rule(
                 "allow process-exec* (with no-sandbox)",
-                &filters(&mut lock.free_programs.iter().map(|OnePath(path)| path)),
+                &self.filters(lock.free_programs.iter().map(|OnePath(path)| path)),
             ),
         ]
         .concat()
