@@ -269,7 +269,7 @@ mod jobs {
             ),
         ];
         for (case, gate, answers, tested) in cases {
-            let answers: Vec<Answer> = answers.iter().map(|answer| Answer::ok(answer)).collect();
+            let answers: Vec<Answer> = answers.iter().map(|answer| Answer::ok(*answer)).collect();
             let script = ScriptedGh::new(&answers);
             let jobs = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
             assert_eq!(Gate(gate).tested(1, &jobs), tested, "{case}");
