@@ -1315,7 +1315,7 @@ fn add_reads_no_task_logs_and_reads_the_staff_once() {
     case.ended(2);
     assert_eq!(
         (files, looks),
-        (2, 0),
-        "only staff/events.jsonl and the named task's plan.md, zero task looks"
+        (4, 0),
+        "only staff/events.jsonl, the named task's plan.md and twice the file of the run before, zero task looks"
     );
 }

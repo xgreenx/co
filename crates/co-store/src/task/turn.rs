@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::iter;
 use std::ptr;
+use std::rc::Rc;
 use std::str::FromStr;
 
 use co_core::{
@@ -12,6 +13,7 @@ use co_core::{
     Refusal, RoleKey, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use co_github::Step;
+use co_sys::Used;
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
@@ -610,7 +612,11 @@ impl Task {
 
     /// Reads the task's PRs with the carries that decide which earlier verdicts count at a commit.
     pub fn turns<'c, C: Carries + ?Sized>(&self, carry: &'c mut C) -> Turns<'_, 'c, C> {
-        Turns { task: self, carry }
+        Turns {
+            task: self,
+            carry,
+            tallies: HashMap::new(),
+        }
     }
 }
 
@@ -620,7 +626,12 @@ impl Task {
 pub struct Turns<'t, 'c, C: Carries + ?Sized> {
     pub(crate) task: &'t Task,
     carry: &'c mut C,
+    /// What was counted already: neither the task nor what the carry read changes meanwhile.
+    tallies: HashMap<Asked, Rc<Tally<'t>>>,
 }
+
+/// What a tally is of: a subject at a commit, with its thread up to an entry.
+type Asked = (Subject, Option<Sha>, Option<usize>);
 
 /// The verdicts that count, each by its member and position.
 type Ballots<'t> = IndexMap<(&'t str, &'t str), &'t Verdict>;
@@ -663,7 +674,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     ) -> Result<Ballots<'t>, C::Error> {
         let tally = self.tally(subject, sha, until)?;
         if tally.stepped.is_empty() {
-            return Ok(tally.whole);
+            return Ok(tally.whole.clone());
         }
         let looks = self.recalls(&tally, (subject, sha), until).looks();
         let stand = looks.into_iter().filter(|look| look.recall.is_none());
@@ -671,17 +682,29 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             .map(|look| ((look.member, look.verdict.role.as_str()), look.verdict))
             .collect();
         // Given before those at the head.
-        Ok(stand.into_iter().chain(tally.whole).collect())
+        let whole = tally.whole.iter().map(|(seat, verdict)| (*seat, *verdict));
+        Ok(stand.into_iter().chain(whole).collect())
     }
 
     /// The verdicts that count by what was read, and the approves of members whose last verdict was given at another
-    /// commit.
+    /// commit; counted once, however many of the reads here rest on them.
     pub(crate) fn tally(
         &mut self,
         subject: &Subject,
         sha: Option<&Sha>,
         until: Option<usize>,
-    ) -> Result<Tally<'t>, C::Error> {
+    ) -> Result<Rc<Tally<'t>>, C::Error> {
+        let asked = (subject.clone(), sha.cloned(), until);
+        if let Some(tally) = self.tallies.get(&asked) {
+            return Ok(Rc::clone(tally));
+        }
+        let tally = Rc::new(self.count(subject, sha, until)?);
+        self.tallies.insert(asked, Rc::clone(&tally));
+        Ok(tally)
+    }
+
+    fn count(&mut self, subject: &Subject, sha: Option<&Sha>, until: Option<usize>) -> Result<Tally<'t>, C::Error> {
+        Used::tally();
         let task = self.task;
         let linked = subject.pull_request().filter(|pr| task.prs.contains_key(*pr));
         let named = linked.zip(sha);

@@ -1,6 +1,7 @@
 //! What a change adds, read from the text at its head: the index does not know it yet.
 
 use crate::Place;
+use crate::script;
 use crate::symbol::bare;
 use co_core::pattern;
 use co_core::regex::Regex;
@@ -23,14 +24,19 @@ pub(crate) struct Added {
     pub(crate) last: u32,
     /// Whether it is a type or a trait.
     pub(crate) is_type: bool,
+    /// Whether it is a function that other crates may call.
+    pub(crate) is_offered: bool,
     /// The type of the `impl` around it.
     pub(crate) of: Option<String>,
     /// The trait of that `impl`.
     pub(crate) implements: Option<String>,
 }
 
-/// The name of the function, the constant or the type that begins on `line`.
-pub(crate) fn defines(line: &str) -> Option<&str> {
+/// The name of the function, the constant or the type that begins on `line` of `file`.
+pub(crate) fn defines<'l>(file: &str, line: &'l str) -> Option<&'l str> {
+    if script::is_script(file) {
+        return script::defines(line).map(|(name, _)| name);
+    }
     Some(ITEM.captures(line)?.get(2)?.as_str())
 }
 
@@ -39,14 +45,17 @@ impl Added {
     pub(crate) fn read(file: &str, lines: &[&str], line: u32) -> Option<Added> {
         let at = line.checked_sub(1)? as usize;
         let text = lines.get(at)?;
-        let own = defines(text)?;
+        if script::is_script(file) {
+            return Added::of_script(file, lines, line);
+        }
+        let own = defines(file, text)?;
         let indent = indent(text);
         let one_line = text.trim_end().ends_with([';', '}']);
         let more = lines.iter().skip(at + 1).position(|line| {
             let closes = line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
             closes && self::indent(line) <= indent
         });
-        let first = line - u32::try_from(above(lines.get(..at)?)).ok()?;
+        let first = line - u32::try_from(above(file, lines.get(..at)?)).ok()?;
         let last = if one_line { at } else { at + 1 + more? };
         let around = lines
             .iter()
@@ -66,15 +75,51 @@ impl Added {
             first,
             last: u32::try_from(last + 1).ok()?,
             is_type: ITEM.captures(text)?.get(1).is_some(),
+            is_offered: is_public(text) && text.contains("fn "),
             of,
             implements: implements.flatten(),
         })
+    }
+
+    /// The same in a script.
+    fn of_script(file: &str, lines: &[&str], line: u32) -> Option<Added> {
+        let at = line.checked_sub(1)? as usize;
+        let (own, is_type) = script::defines(lines.get(at)?)?;
+        let comment = |line: &&&str| line.trim_start().starts_with(['/', '*']);
+        let above = lines.iter().take(at).rev().take_while(comment).count();
+        Some(Added {
+            name: format!("{}::{own}", file.replace('/', "::")),
+            at: Place {
+                file: file.to_owned(),
+                line,
+            },
+            first: line - u32::try_from(above).ok()?,
+            last: u32::try_from(script::last(lines, at) + 1).ok()?,
+            is_type,
+            // A page is no library.
+            is_offered: false,
+            of: None,
+            implements: None,
+        })
+    }
+}
+
+/// Whether the line that names an item makes it public.
+pub(crate) fn is_public(line: &str) -> bool {
+    line.trim_start().starts_with("pub ")
+}
+
+/// The folder of the crate that `file` belongs to; empty for one at the top of the repository.
+pub(crate) fn crate_folder(file: &str) -> &str {
+    match file.split_once("src/") {
+        Some((folder, _)) if folder.is_empty() || folder.ends_with('/') => folder,
+        _ => "",
     }
 }
 
 /// How many of the last of `lines` are the documentation and the attributes of the item that follows them, an attribute
 /// over several lines whole.
-fn above(lines: &[&str]) -> usize {
+fn above(file: &str, lines: &[&str]) -> usize {
     let mut rest = lines;
     while let Some((last, before)) = rest.split_last() {
         let last = last.trim();
@@ -82,7 +127,7 @@ fn above(lines: &[&str]) -> usize {
             rest = before;
             continue;
         }
-        let inside = |line: &&&str| !line.trim().is_empty() && defines(line).is_none();
+        let inside = |line: &&&str| !line.trim().is_empty() && defines(file, line).is_none();
         let opens = before.iter().rev().take_while(inside);
         let opens = opens
             .map(|line| line.trim_start())

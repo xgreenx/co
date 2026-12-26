@@ -1,8 +1,10 @@
 //! The index joined with what a change does to it.
 
-use crate::added::{Added, defines};
-use crate::change::{Change, Hunk};
+use crate::added::{Added, crate_folder, defines};
+use crate::change::{Change, Hunk, runs_nothing};
+use crate::doors::is_called_there;
 use crate::index::{How, Index, Item};
+use crate::script;
 use crate::testcode::TestCode;
 use crate::texts::Texts;
 use crate::{Kind, Place};
@@ -156,7 +158,10 @@ impl<'i> Graph<'i> {
     /// is no gap in a crate that was read, and an index made without the compiler read every file.
     fn unread(&self, file: &str) -> Option<String> {
         let hunks = self.change.files.get(file)?;
-        if !file.ends_with(".rs") || self.tests.is_file(file) || !hunks.parts.iter().any(Hunk::changes_code) {
+        if !file.ends_with(".rs")
+            || self.tests.is_file(file)
+            || !hunks.parts.iter().any(|hunk| hunk.changes_code(false))
+        {
             return None;
         }
         let outside = self.index.outside.as_ref()?;
@@ -168,7 +173,7 @@ impl<'i> Graph<'i> {
             ));
         }
         let lines = self.lines.get(file)?;
-        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(line).is_some());
+        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(file, line).is_some());
         defined.find(|(line, _)| !self.tests.holds(file, *line))?;
         let new = matches!(hunks.parts.as_slice(), [all] if all.removed.is_empty() && all.added.len() == lines.len());
         (!new).then(|| format!("The code of `{file}` was not read: it is in no crate that was compiled."))
@@ -190,7 +195,7 @@ impl<'i> Graph<'i> {
                     let was = |hunk: &Hunk<'_>| {
                         hunk.removed
                             .iter()
-                            .any(|line| defines(line) == Some(own(self.name(number))))
+                            .any(|line| defines(&place.file, line) == Some(own(self.name(number))))
                     };
                     hunks.parts.iter().any(|hunk| whole(hunk) && !was(hunk))
                 })
@@ -244,8 +249,27 @@ impl<'i> Graph<'i> {
             return Some((*kind, name, item.tested));
         }
         let added = self.added(number)?;
-        let (of, implements) = (added.of.as_ref()?, added.implements.as_ref()?);
-        let (_, kind) = self.index.traits.iter().find(|(name, _)| name == implements)?;
+        let Some((of, implements)) = added.of.as_ref().zip(added.implements.as_ref()) else {
+            let is_used = self.calls.contains_key(&number) || self.index.used.contains(crate_folder(&added.at.file));
+            let is_test = self.tests.holds(&added.at.file, added.at.line);
+            return (added.is_offered && !is_used && !is_test).then_some((Kind::Public, &added.name, false));
+        };
+        let Some((_, kind)) = self.index.traits.iter().find(|(name, _)| name == implements) else {
+            let known = (0..self.known()).filter_map(|number| self.item(number));
+            let types = known.filter(|item| item.is_type).map(|item| item.name.as_str());
+            let mut types = types.chain(
+                self.added
+                    .iter()
+                    .filter(|added| added.is_type)
+                    .map(|added| added.name.as_str()),
+            );
+            let there = is_called_there(implements) && !self.calls.contains_key(&number);
+            return (there && !types.any(|name| own(name) == implements)).then_some((
+                Kind::Handler,
+                &added.name,
+                false,
+            ));
+        };
         let tested = self
             .texts
             .iter()
@@ -406,7 +430,7 @@ impl<'i> Graph<'i> {
     /// What is defined in `file` at the head outside tests.
     fn definitions(&self, file: &str) -> Vec<Definition> {
         let lines = self.lines.get(file).map_or(&[][..], Vec::as_slice);
-        let defined = (1..).zip(lines).filter(|(_, text)| defines(text).is_some());
+        let defined = (1..).zip(lines).filter(|(_, text)| defines(file, text).is_some());
         defined
             .filter(|(line, _)| !self.tests.holds(file, *line))
             .filter_map(|(line, _)| Added::read(file, lines, line))
@@ -419,14 +443,17 @@ impl<'i> Graph<'i> {
     fn start(&mut self, touched: &Touched<'i>, own: &Change<'_>) {
         let mut starts = BTreeSet::new();
         for (file, hunks) in &own.files {
+            let (is_script, imports) = (script::is_script(file), self.imports(file));
             let code = |line: &u32| {
                 let text = self
                     .lines
                     .get(file)
                     .and_then(|lines| lines.get(line.checked_sub(1)? as usize));
-                text.is_some_and(|text| text.is_code()) && !self.tests.holds(file, *line)
+                text.is_some_and(|text| text.is_code(is_script))
+                    && !imports.contains(line)
+                    && !self.tests.holds(file, *line)
             };
-            for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code()) {
+            for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code(is_script)) {
                 let before = starts.len();
                 starts.extend(
                     hunk.new
@@ -435,7 +462,7 @@ impl<'i> Graph<'i> {
                         .filter_map(|line| self.innermost(file, line)),
                 );
                 // Lines are taken out of the item that goes on after them.
-                let took = hunk.removed.iter().any(|text| text.is_code());
+                let took = hunk.removed.iter().any(|text| text.is_code(is_script));
                 let around = [hunk.new.start.saturating_sub(1), hunk.new.end].map(|line| self.innermost(file, line));
                 let first = self.innermost(file, hunk.new.start).filter(|_| !hunk.new.is_empty());
                 match around {
@@ -443,7 +470,7 @@ impl<'i> Graph<'i> {
                         starts.insert(one);
                     }
                     // Attributes stand above their item, which begins right after them.
-                    [_, Some(below)] if hunk.bares() && starts.len() == before => {
+                    [_, Some(below)] if hunk.bares(file) && starts.len() == before => {
                         starts.insert(below);
                     }
                     _ => starts.extend(first.filter(|_| took)),
@@ -451,11 +478,12 @@ impl<'i> Graph<'i> {
             }
         }
         for (file, hunks) in &self.change.files {
+            let is_script = script::is_script(file);
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code()) {
+            for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code(is_script)) {
                 for (number, item) in hunk.innermost(items) {
                     // One that a macro makes has no definition: it stays where the macro's call still names it.
-                    let defined = hunk.removed.iter().any(|line| defines(line) == Some(item.own()));
+                    let defined = hunk.removed.iter().any(|line| defines(file, line) == Some(item.own()));
                     let named = hunk.added.iter().any(|line| line.holds(item.own()));
                     let goes = hunk.old.contains(&item.at.line) && (defined || !named);
                     if !item.test && !goes && !self.places.contains_key(&number) {
@@ -465,6 +493,12 @@ impl<'i> Graph<'i> {
             }
         }
         self.starts = starts;
+    }
+
+    /// The lines of `file` at the head that bring names in, where it is a script.
+    fn imports(&self, file: &str) -> BTreeSet<u32> {
+        let text = self.texts.get(file).filter(|_| script::is_script(file));
+        text.map(|text| script::imports(text)).unwrap_or_default()
     }
 
     /// The innermost item that holds the line `line` of `file` at the head.
@@ -492,9 +526,10 @@ impl<'i> Graph<'i> {
             .keys()
             .filter(|file| !self.tests.is_file(file))
             .map(|file| {
-                let code = self
-                    .new_lines(file)
-                    .filter(|(line, text)| !text.trim_start().starts_with("//") && !self.tests.holds(file, *line));
+                let (is_script, imports) = (script::is_script(file), self.imports(file));
+                let code = self.new_lines(file).filter(|(line, text)| {
+                    !runs_nothing(text, is_script) && !self.tests.holds(file, *line) && !imports.contains(line)
+                });
                 (*file, code.collect())
             })
             .collect();
@@ -529,7 +564,7 @@ impl<'i> Graph<'i> {
                 let named: Vec<(&str, &Vec<Meant<'_>>)> = text
                     .words()
                     .filter_map(|(at, word)| Some((text.get(..at)?, wanted.get(word)?)))
-                    .filter(|(before, _)| !before.ends_with("fn "))
+                    .filter(|(before, _)| !before.ends_with("fn ") && !before.ends_with("function "))
                     .collect();
                 if named.is_empty() {
                     continue;
@@ -776,13 +811,13 @@ trait Words {
     }
 
     /// Whether it says more than a comment or the end of a block.
-    fn is_code(&self) -> bool;
+    fn is_code(&self, is_script: bool) -> bool;
 }
 
 impl Words for str {
-    fn is_code(&self) -> bool {
+    fn is_code(&self, is_script: bool) -> bool {
         let text = self.trim();
-        !text.starts_with("//") && text.contains(|c: char| !"{}()[];,".contains(c))
+        !runs_nothing(text, is_script) && text.contains(|c: char| !"{}()[];,".contains(c))
     }
 
     fn words(&self) -> impl Iterator<Item = (usize, &str)> {
@@ -808,8 +843,15 @@ impl Hunk<'_> {
             .copied()
             .collect();
         let holds = |outer: &Item, inner: &Item| {
+            // A script with one function has its lines.
+            let below = || {
+                inner
+                    .name
+                    .strip_prefix(&outer.name)
+                    .is_some_and(|rest| rest.starts_with("::"))
+            };
             let (outer, inner) = ((outer.first, outer.last), (inner.first, inner.last));
-            outer.0 <= inner.0 && inner.1 <= outer.1 && outer != inner
+            outer.0 <= inner.0 && inner.1 <= outer.1 && (outer != inner || below())
         };
         let whole = |item: &Item| self.old.start >= item.first && self.old.end <= item.last + 1;
         let hidden = |item: &Item| met.iter().any(|(_, inner)| holds(item, inner) && whole(inner));

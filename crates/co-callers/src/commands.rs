@@ -19,10 +19,24 @@ impl<'c, 's> Commands<'c, 's> {
             seen: BTreeSet::new(),
         };
         // One that a test defines may read a part of the commands as if it were all.
-        for parser in code.derives("Parser").filter(|parser| !code.is_test(parser)) {
+        let parsers = || code.derives("Parser").filter(|parser| !code.is_test(parser));
+        // One that another type holds is reached through that one, which knows its word.
+        let held: BTreeSet<&str> = parsers()
+            .chain(code.derives("Subcommand"))
+            .flat_map(|holds| code.types_in(holds).filter(move |held| *held != holds))
+            .collect();
+        let (inner, outer): (Vec<_>, Vec<_>) = parsers().partition(|parser| held.contains(parser));
+        for parser in outer.into_iter().chain(inner) {
             commands.follow(parser, "");
         }
         commands.words
+    }
+
+    /// Whether the type `symbol` is a list of commands: each of its variants is one.
+    fn lists(&self, symbol: &str) -> bool {
+        let is = |wanted: &str| self.code.derives(wanted).any(|known| known == symbol);
+        let head = || self.code.head(symbol);
+        is("Subcommand") || is("Parser") && head().lines().last().is_some_and(|line| line.contains("enum "))
     }
 
     /// Takes in the commands below `words`, whose arguments the type `symbol` holds.
@@ -31,12 +45,10 @@ impl<'c, 's> Commands<'c, 's> {
             return;
         }
         let code = self.code;
-        if !code.derives("Subcommand").any(|known| known == symbol) {
+        if !self.lists(symbol) {
             self.words.insert(symbol, words.to_owned());
-            for inner in code
-                .types_in(symbol)
-                .filter(|inner| code.derives("Subcommand").any(|known| known == *inner))
-            {
+            let inner: Vec<_> = code.types_in(symbol).filter(|inner| self.lists(inner)).collect();
+            for inner in inner {
                 self.follow(inner, words);
             }
             return;
@@ -57,7 +69,7 @@ impl<'c, 's> Commands<'c, 's> {
                 .lines()
                 .any(|line| line.trim_start().starts_with(&format!("{name}(")));
             for inner in code.types_in(variant) {
-                if holds_one || code.derives("Subcommand").any(|known| known == inner) {
+                if holds_one || self.lists(inner) {
                     self.follow(inner, own);
                 }
             }

@@ -121,6 +121,10 @@ impl CallKind {
             Kind::Route => "route",
             Kind::Button => "button",
             Kind::FileForm => "file-form",
+            Kind::Task => "task",
+            Kind::Handler => "handler",
+            Kind::Export => "exported-function",
+            Kind::Public => "public-function",
         })
     }
 }
