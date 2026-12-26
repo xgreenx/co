@@ -123,8 +123,8 @@ impl Job {
     }
 
     /// What brings this job the settings that stand, where a find that it noted in `bin` now reads otherwise; none where
-    /// each reads the same or is read at each use. A job without notes that read has to start anew. `now` says what a read of a path from a source finds now, in the kind of the
-    /// note; none where it cannot tell.
+    /// each reads the same or is read at each use. A job without notes that read has to start anew. `now` says what a
+    /// read of a path from a source finds now, in the kind of the note; none where it cannot tell.
     pub(crate) fn unsettled(self, bin: &Path, now: impl Fn(Source, &Path, &Found) -> Option<Found>) -> Option<Read> {
         let Some(noted) = Noted::of(&bin.join(self.notes())) else {
             return Some(Read::AtTheStart);
