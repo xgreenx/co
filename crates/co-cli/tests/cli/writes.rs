@@ -8,8 +8,12 @@ use std::{
     },
 };
 
-use co_cli::cmd::daemon::writes::Writes;
+use co_cli::{
+    Lands,
+    cmd::daemon::writes::Writes,
+};
 use co_core::{
+    Env,
     Refusal,
     daemon::{
         Caller,
@@ -39,6 +43,7 @@ use co_store::{
     store::{
         Hand,
         Handed,
+        REPAIR,
         Store,
         StoreError,
         Way,
@@ -149,4 +154,21 @@ fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     assert!(matches!(nobody, Applied::Refused(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
     assert_eq!(lines.lines().count(), 1);
+}
+
+/// Breaks: let a command write by itself in a store that holds something; ask the daemon for a new store's first write;
+/// take an empty reason for a repair; or let any member repair.
+#[test]
+fn the_daemon_lands_all_but_a_new_stores_first_write_and_a_repair() {
+    let env = |why: &str| Env([(REPAIR.into(), why.into())].into());
+    let unasked = || panic!("nobody asks who repairs");
+    let lands = |new, env: &Env| Lands::of(new, env, unasked).expect("no repair");
+    assert_eq!(lands(false, &Env::default()), Lands::ByDaemon);
+    assert_eq!(lands(false, &env("")), Lands::ByDaemon);
+    assert_eq!(lands(true, &Env::default()), Lands::Here);
+
+    let repair = |lead| Lands::of(false, &env("a cut line"), || Ok(lead));
+    assert_eq!(repair(true).expect("a lead's repair"), Lands::Here);
+    let refused = repair(false).expect_err("a member's repair").to_string();
+    assert!(refused.contains(REPAIR), "{refused}");
 }

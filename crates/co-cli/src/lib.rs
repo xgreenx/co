@@ -323,7 +323,10 @@ impl Clock for Shared {
     }
 }
 
-pub use gate::Checked;
+pub use gate::{
+    Checked,
+    Lands,
+};
 
 /// What refuses a caller's forward step.
 struct Held {

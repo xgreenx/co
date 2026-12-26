@@ -23,6 +23,7 @@ use crate::{
     landing::Landing,
 };
 use co_core::{
+    Env,
     System,
     daemon::ask,
 };
@@ -201,6 +202,39 @@ impl Context<'_> {
     }
 }
 
+/// Who lands what a command writes to the company's store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lands {
+    /// The daemon, to which the command hands it.
+    ByDaemon,
+    /// The command itself, under the store's lock.
+    Here,
+}
+
+impl Lands {
+    /// The daemon, but for the first write of a `new` store, which comes before its daemon, and for a repair, whose reason
+    /// [`REPAIR`] holds in `env`. A repair is refused to whoever is no `lead` and at no terminal.
+    pub fn of(
+        new: bool,
+        env: &Env,
+        lead: impl FnOnce() -> Result<bool, Refusal>,
+    ) -> Result<Lands, Refusal> {
+        let why = env.0.get(OsStr::new(REPAIR));
+        if why.is_none_or(|why| why.is_empty()) {
+            return Ok(match new {
+                true => Lands::Here,
+                false => Lands::ByDaemon,
+            });
+        }
+        match lead()? {
+            true => Ok(Lands::Here),
+            false => Err(Refusal::new(format!(
+                "{REPAIR}: a team lead or the manager repairs the task store"
+            ))),
+        }
+    }
+}
+
 /// The company's store, opened on first use in each of its two modes, which stay apart: a read run inside a
 /// writing command, or after one, still gets the store open to read.
 #[derive(Default)]
@@ -259,9 +293,15 @@ impl Company<'_> {
             ),
         };
         store.start()?;
-        let store = match own && !store.is_new()? && !self.repairs()? {
-            true => store.handing(ToDaemon(self.socket()?.clone())),
-            false => store,
+        let lands = match own {
+            true => {
+                Lands::of(store.is_new()?, self.env(), || self.is_lead_or_terminal())?
+            }
+            false => Lands::Here,
+        };
+        let store = match lands {
+            Lands::ByDaemon => store.handing(ToDaemon(self.socket()?.clone())),
+            Lands::Here => store,
         };
         // The publisher's log is named by the store's folder, which has to stand.
         let store = match own.then(|| self.publish(store.root())).flatten() {
@@ -270,24 +310,6 @@ impl Company<'_> {
         };
         let store = Arc::new(store.with_clock(Shared(Arc::clone(&self.clock))));
         Ok(self.stores.writer.get_or_init(|| store))
-    }
-
-    /// Whether the command writes past the daemon: a repair that [`REPAIR`] gives the reason of.
-    fn repairs(&self) -> Result<bool, Refusal> {
-        if self
-            .env()
-            .0
-            .get(OsStr::new(REPAIR))
-            .is_none_or(|why| why.is_empty())
-        {
-            return Ok(false);
-        }
-        if !self.is_lead_or_terminal()? {
-            return Err(Refusal::new(format!(
-                "{REPAIR}: a team lead or the manager repairs the task store"
-            )));
-        }
-        Ok(true)
     }
 
     /// The main checkout, whose store this build may open.
