@@ -662,6 +662,7 @@ impl fmt::Display for Found {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // A reader's error may have several lines.
         let below = |line: &String| line.trim_end().replace('\n', "\n  ");
+        writeln!(f, "Read in {}.", self.root.display())?;
         self.wrong
             .iter()
             .try_for_each(|line| writeln!(f, "- {}", below(line)))?;
