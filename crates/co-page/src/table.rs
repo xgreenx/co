@@ -28,6 +28,7 @@ use co_ledger::{
         StagesRoute,
         Standing,
         StepsDone,
+        TimeUsed,
     },
 };
 use co_messages::word::Said;
@@ -218,6 +219,9 @@ pub struct RowFacts {
     pub waits: Option<Vec<Awaited>>,
     /// How many of its steps are done; none for a row without steps.
     pub steps: Option<StepsDone>,
+    /// Its time, what that went to, and the wait since its last merge; none for one that nobody took or whose points give
+    /// no time.
+    pub time: Option<TimeUsed>,
     /// When something of it last changed.
     pub moved: Option<At>,
     /// Its requests that are open or merged, the open ones first.
@@ -590,6 +594,7 @@ impl<'t> Open<'t> {
             }),
             waits: words.filter(|words| words.lists).map(|_| self.awaited(row)),
             steps: standing.and_then(|standing| standing.steps),
+            time: standing.and_then(|standing| standing.time),
             moved: standing.and_then(|standing| standing.moved),
             requests: standing.map_or_else(Vec::new, |standing| self.requests(standing)),
             plain: row.plain.as_ref().and_then(|plain| self.plain(plain)),
