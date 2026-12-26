@@ -7,18 +7,24 @@ use std::{
     fs,
     path::PathBuf,
     slice,
+    time::Duration,
 };
 
 use co_core::{
     Env,
     Home,
+    RunError,
     System,
-    company::CHECKOUT,
+    company::{
+        CHECKOUT,
+        WAKE_MODEL,
+    },
 };
 use co_fixtures::Program;
 use co_staff::agent::{
     AgentError,
     Answer,
+    Cents,
     Folders,
     Job,
     Model,
@@ -199,6 +205,50 @@ fn a_web_job_on_the_searching_model_gets_the_web_tools_and_none_that_read_its_fo
         argv.windows(2)
             .any(|pair| pair == ["--allowedTools", "WebSearch"]),
         "{argv:?}"
+    );
+}
+
+#[test]
+fn a_job_in_a_member_s_role_gets_its_card_the_member_s_model_and_the_limit_of_its_money()
+{
+    let desk = Desk::new();
+    let job = Job::of(
+        "which guard is missing?".to_owned(),
+        Model::Member,
+        false,
+        desk.folders(&["repo-a"]),
+    )
+    .expect("a job")
+    .system("You are the architect.".to_owned())
+    .at_most(Cents(105));
+
+    desk.answer(&job).expect("an answer");
+
+    let argv = desk.argv();
+    for pair in [
+        ["--model", &*WAKE_MODEL],
+        ["--system-prompt", "You are the architect."],
+        ["--max-budget-usd", "1.05"],
+    ] {
+        assert!(argv.windows(2).any(|had| had == pair), "{pair:?}: {argv:?}");
+    }
+}
+
+#[test]
+fn a_job_past_the_time_its_caller_set_is_ended() {
+    let desk = Desk::new();
+    let claude = desk.root.path().join("bin/claude");
+    claude
+        .script("#!/bin/sh\nexec sleep 60\n")
+        .expect("the claude script");
+    let within = Duration::from_millis(200);
+
+    let ended = desk.answer(&desk.job("find the lock").within(within));
+
+    let ended = ended.expect_err("no answer");
+    assert!(
+        matches!(&ended, AgentError::Run(RunError::Timeout { deadline, .. }) if *deadline == within),
+        "{ended:?}"
     );
 }
 
