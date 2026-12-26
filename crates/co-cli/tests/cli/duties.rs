@@ -178,7 +178,7 @@ mod sandboxed {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    use co_cli::cmd::update::duties::{Company, Fault, PROFILE, Pace, Rehearsed};
+    use co_cli::cmd::update::duties::{Company, Fault, Handover, PROFILE, Pace, Rehearsed};
     use co_core::{Home, Refusal};
     use co_fixtures::Program as _;
     use co_fixtures::github::Repo as _;
@@ -314,5 +314,63 @@ mod sandboxed {
         let staff = fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
         assert!(staff.contains("\"lifted\""), "{staff}");
         assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
+    }
+
+    /// A record that this build's daemon left, as an older one may have written it, stops the next one's trial by its
+    /// duty's name; those left as they were read all. Breaks: take a duty whose turn failed for
+    /// one that read; or count nothing.
+    #[test]
+    fn a_version_reads_the_records_that_the_one_before_left_or_says_whose_it_can_not() {
+        let company = Renamed::open().expect("a company");
+        let program = company.at("bin/co");
+        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        let (home, store) = (short_home(), store());
+        let folder = home.path().join("r");
+        let handover = Handover {
+            home: &Home::at(home.path()),
+            store: store.path(),
+            turns: Duration::from_secs(5),
+        };
+
+        let left = handover.left_by(&program, &program, &folder).expect("its records");
+        assert!(left.read().expect("they read") > 3);
+        assert!(!folder.exists());
+
+        let left = handover.left_by(&program, &program, &folder).expect("its records");
+        let record = left.records().join("reminders.json");
+        assert!(record.exists());
+        fs::write(record, r#"{"told":7,"posted":[]}"#).expect("a record of another shape");
+        let why = left.read().expect_err("it does not read").to_string();
+        assert!(
+            why.contains("the turn of reminders failed") && why.contains("invalid type"),
+            "{why}"
+        );
+        assert!(folder.exists());
+    }
+
+    /// The version before runs by its own settings: a key that only the next one's settings hold stops no trial there.
+    /// Here both are this build, so the second daemon refuses the key. Break: give both the next one's settings.
+    #[test]
+    fn the_version_before_reads_no_setting_of_the_next_one() {
+        let (serves, next) = (Renamed::open().expect("a company"), Renamed::open().expect("a company"));
+        let [before, program] = [&serves, &next].map(|company| company.at("bin/co"));
+        for program in [&before, &program] {
+            program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        }
+        let routing = next.at("build/routing.toml");
+        let known = fs::read_to_string(&routing).expect("the settings");
+        fs::write(routing, format!("unheard = true\n{known}")).expect("a key more");
+        let (home, store) = (short_home(), store());
+        let handover = Handover {
+            home: &Home::at(home.path()),
+            store: store.path(),
+            turns: Duration::from_secs(5),
+        };
+
+        let left = handover
+            .left_by(&before, &program, &home.path().join("r"))
+            .expect("its records");
+        let why = left.read().expect_err("a key that it does not know").to_string();
+        assert!(why.contains("unheard"), "{why}");
     }
 }

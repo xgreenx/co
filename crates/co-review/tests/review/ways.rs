@@ -77,10 +77,12 @@ fn way(name: &str, line: u32, callers: &[&str]) -> Way {
 fn index(ways: Vec<Way>) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
+        gaps: Vec::new(),
         behind: 0,
         changed: vec![Changed {
             name: "net::go".to_owned(),
             new: false,
+            off: false,
             at: at(1),
             body: 1..9,
             callers: Vec::new(),
@@ -190,6 +192,7 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
     let changed = changed.iter().map(|(name, ways)| Changed {
         name: (*name).to_owned(),
         new: false,
+        off: false,
         at: Place {
             file: "src/net.rs".to_owned(),
             line: 1,
@@ -201,6 +204,7 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
     });
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
+        gaps: Vec::new(),
         behind: 0,
         changed: changed.collect(),
     }))

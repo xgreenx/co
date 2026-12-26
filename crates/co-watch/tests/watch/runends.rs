@@ -9,7 +9,7 @@ use co_core::At;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Part;
-use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, What};
+use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, SlowServer, What};
 use co_watch::duty::{Duty as _, Passed};
 use co_watch::runends::RunEnds;
 use jiff::{SignedDuration, Timestamp};
@@ -324,6 +324,88 @@ fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
         assert_eq!(case.told(), expected, "{lane}, quiet {quiet}, {minutes} minutes");
         assert_eq!(case.told(), []);
     }
+}
+
+/// Breaks: tell a run under ten minutes; take another command's time for its own; count a quiet run; or tell it at each
+/// pass.
+#[test]
+fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
+    for (before, usual, quiet, minutes, told) in [
+        (5, 4, false, 12, true),
+        (5, 4, false, 11, false),
+        (5, 1, false, 9, false),
+        (5, 4, true, 60, false),
+        (4, 4, false, 60, false),
+    ] {
+        let case = Case::new();
+        let went = |place: &Place, minutes: i64| {
+            let mut entry: Entry = place.entry().clone();
+            entry.started = Some((Timestamp::from(now()) - SignedDuration::from_mins(minutes)).into());
+            entry.quiet = quiet;
+            entry
+        };
+        let write = |entry: &Entry| {
+            let file = case.folder.path().join(format!("{}.json", entry.id));
+            fs::write(file, serde_json::to_string(entry).expect("a document")).expect("its file");
+        };
+        for (command, minutes) in [("test", usual), ("bench", 60)]
+            .into_iter()
+            .flat_map(|one| vec![one; before])
+        {
+            let place = case.add_command(ADA, &["cargo", command]);
+            write(&Entry {
+                ended: Some(now()),
+                end: Some(End::Passed),
+                ..went(&place, minutes)
+            });
+            case.runs.leaves(place);
+        }
+        let run = case.add(ADA);
+        write(&went(&run, minutes));
+        let texts: Vec<String> = case.told().into_iter().map(|(_, text)| text).collect();
+        let slow = format!(
+            "**Run {} is slow:** it has gone for {minutes} minutes, and the same command usually takes {usual} minutes here.",
+            run.id()
+        );
+        let of = format!("{before} of {usual} minutes before, quiet {quiet}, {minutes} minutes: {texts:?}");
+        assert_eq!(texts.iter().any(|text| text.starts_with(&slow)), told, "{of}");
+        assert_eq!(texts.len(), usize::from(told), "{of}");
+        assert_eq!(case.told(), [], "{of}");
+    }
+}
+
+/// Breaks: tell of the same server at each run; or of a second one never.
+#[test]
+fn a_lead_hears_once_of_each_cache_on_the_slow_cores() {
+    let case = Case::new();
+    case.desk.hire("local_lead", "dry-lead", "team-lead");
+    let passes_by = |pid| {
+        let run = case.add(ADA);
+        let mut entry: Entry = run.entry().clone();
+        entry.slow_server = Some(SlowServer {
+            port: 4228,
+            pid,
+            since: Some(now()),
+            taken: 4229,
+        });
+        let file = case.folder.path().join(format!("{}.json", entry.id));
+        fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
+        let told = case.told();
+        (run, told)
+    };
+    let (_first, told) = passes_by(71);
+    let text = format!(
+        "**The compiler's cache on port 4228 is in the background class,** so all it compiles goes on the slow cores: \
+         process 71, started at {}. Run 1 took port 4229 in its place, as each run does while it stands. Whoever started it \
+         ends it.",
+        now()
+    );
+    let [(_, said)] = &told[..] else { panic!("{told:?}") };
+    assert_eq!(*said, text);
+    let (_second, told) = passes_by(71);
+    assert_eq!(told, []);
+    let (_third, told) = passes_by(72);
+    assert_eq!(told.len(), 1, "{told:?}");
 }
 
 #[test]

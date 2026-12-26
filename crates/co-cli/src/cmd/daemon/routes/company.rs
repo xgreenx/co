@@ -11,6 +11,7 @@ use co_messages::msg::notices::WatcherSends;
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
+use co_page::gripes::GripeList;
 use co_page::look::Looks;
 use co_page::notes::LiveNotes;
 use co_page::roles::{Commits, RoleSetups};
@@ -60,6 +61,11 @@ impl Common<'_> {
             settings: self.daemon.settings.clone(),
         };
         let standings = self.daemon.standings(&self.room);
+        let gripes = GripeList {
+            store: Arc::clone(store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let learned = LiveNotes {
             store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
@@ -100,6 +106,7 @@ impl Common<'_> {
             Arc::new(self.request_merges()),
             Arc::new(queues),
             Arc::new(standings),
+            Arc::new(gripes),
             Arc::new(learned),
             Arc::new(decisions),
             Arc::new(days),

@@ -18,10 +18,63 @@ pub struct DiffAsk<'a> {
     pub pr: &'a PullRequest,
     /// A clone of its repository holding its head.
     pub clone: &'a Checkout,
+    /// Its whole change, read from that clone.
+    pub whole: &'a Whole,
     /// Only the change since the head of the member's own last typed verdict on it.
     pub since: bool,
     /// The manager's subagent's position, whose verdicts `since` and the printed findings follow.
     pub on_behalf: Option<&'a str>,
+}
+
+/// The whole change of a PR, read once for all that is said of it.
+#[derive(Clone, Debug)]
+pub struct Whole {
+    /// The commit of its base that GitHub named.
+    pub(crate) base: Sha,
+    /// Its head, in full.
+    pub(crate) head: String,
+    /// Where the head left the base's branch.
+    pub(crate) start: String,
+    /// The paths it changes, one a line.
+    pub(crate) files: String,
+    /// Its tree diff.
+    pub(crate) diff: Vec<u8>,
+}
+
+impl Whole {
+    /// That of `pr`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
+    pub fn of(pr: &PullRequest, clone: &Checkout) -> Result<Whole, Refusal> {
+        let Some(base_sha) = &pr.base_sha else {
+            return Err(Refusal::new(format!(
+                "GitHub named no base commit of {}: ask again",
+                pr.reference
+            )));
+        };
+        let unfetched = |why: ChangeError| match why {
+            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
+                "{why}: {}",
+                clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
+            )),
+            other => Refusal::of(other),
+        };
+        let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
+        let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
+        let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
+        let diff = clone.resolved_diff(&[start.clone(), head.clone()]).map_err(|why| {
+            Refusal::new(format!(
+                "{} cannot give the change {start}..{head}: {why}",
+                clone.path().display()
+            ))
+        })?;
+        let files = clone.files(&start, &head).map_err(Refusal::from)?;
+        Ok(Whole {
+            base: base_sha.clone(),
+            head,
+            start,
+            files,
+            diff,
+        })
+    }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
@@ -34,22 +87,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let DiffAsk {
             pr,
             clone,
+            whole:
+                Whole {
+                    base: base_sha,
+                    head,
+                    start,
+                    files,
+                    diff,
+                },
             since,
             on_behalf,
         } = *asked;
-        let Some(base_sha) = &pr.base_sha else {
-            return Err(Refusal::new(format!("GitHub named no base commit of {}: ask again", pr.reference)).into());
-        };
-        let unfetched = |why: ChangeError| match why {
-            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
-                "{why}: {}",
-                clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
-            )),
-            other => Refusal::of(other),
-        };
-        let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
-        let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
-        let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
         let mut lines = vec![
             format!("base: {} {}", pr.base, base_sha),
             format!("head: {head}"),
@@ -89,17 +137,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         }
         let whole = step.is_none();
-        let (files, diff) = match step {
-            Some(step) => (step.files, step.diff),
-            None => {
-                let diff = clone.tree_diff(&start, &head).map_err(|why| {
-                    Refusal::new(format!(
-                        "{} cannot give the change {start}..{head}: {why}",
-                        clone.path().display()
-                    ))
-                })?;
-                (clone.files(&start, &head).map_err(Refusal::from)?, diff)
-            }
+        let (files, diff) = match &step {
+            Some(step) => (&step.files, &step.diff),
+            None => (files, diff),
         };
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
         if let Some(Reviewer { task, member, role }) = &reviewer {
@@ -117,7 +157,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             lines.extend(Self::others(reviewer, &pr.reference, &pr.head_sha));
         }
         lines.push(String::new());
-        lines.push(String::from_utf8_lossy(&diff).into_owned());
+        lines.push(String::from_utf8_lossy(diff).into_owned());
         Ok(lines.join("\n"))
     }
 

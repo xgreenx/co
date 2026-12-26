@@ -26,7 +26,7 @@ use co_cli::cmd::settings::{Read, Setting};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
-use co_cli::cmd::update::trial::Tries;
+use co_cli::cmd::update::trial::{Passed, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
@@ -1957,7 +1957,8 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(checkout.builds(), 1);
 }
 
-/// Break: mark every job once any noted setting changed, and a new limit starts the page anew.
+/// Breaks: mark every job once any noted setting changed, and a new limit starts the page anew; or leave out the file that
+/// did it.
 #[test]
 fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     let checkout = Checkout::open();
@@ -1980,6 +1981,9 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
         "{}",
         ran.out
     );
+    let limits = checkout.root.join("build/limits.toml");
+    let why = format!("{} read {} as it no longer is\n", Job::Daemon, limits.display());
+    assert!(ran.out.contains(&why), "{}", ran.out);
 }
 
 /// Breaks, each in turn: look at each file the daemon noted, and a new question starts it anew; leave out the same files
@@ -4075,11 +4079,11 @@ impl Versions {
 
 impl Tries for Versions {
     /// Notes the program, and passes unless the trial is to fail.
-    fn run(&self, program: &Path) -> Result<(), Refusal> {
+    fn run(&self, program: &Path) -> Result<Passed, Refusal> {
         self.tried.lock().whole().push(program.to_owned());
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
-            false => Ok(()),
+            false => Ok(Passed::Read(3)),
         }
     }
 }
@@ -4161,6 +4165,25 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
 
     let opened = versions.go("0.3.0").expect("a request");
 
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+}
+
+/// Another program of the company fetches main at the same push, so git gives the ref up. Break: end at a fetch that
+/// failed though the ref moved.
+#[test]
+fn a_version_goes_on_where_another_fetch_moved_main_under_its_own() {
+    let versions = Versions::open("trial = []\n");
+    let git = versions.checkout._folder.path().join("tools/git");
+    // The first fetch of main finds the ref changed under it.
+    git.script(
+        "#!/bin/sh\nmet=\"${0%/*}/met\"\ncase \"$*\" in\n*fetch*:refs/remotes/origin/main)\n  if [ ! -e \"$met\" ]; then\n    : > \"$met\"\n    \
+         /usr/bin/git update-ref -d refs/remotes/origin/main\n    echo 'cannot lock ref' >&2\n    exit 1\n  fi ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+    )
+    .expect("a git");
+
+    let opened = versions.go("0.3.0").expect("a request");
+
+    assert!(git.with_file_name("met").exists());
     assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
 }
 
