@@ -387,7 +387,7 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
     assert_eq!(log.lines().count(), 4);
 }
 
-/// Breaks: write over an order that the owner has not read; or put a row that is over.
+/// Breaks: write over an order that the owner has not read; put a row that is over; or take back a place that none has.
 #[test]
 fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
     let desk = Desk::open();
@@ -407,6 +407,14 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
     assert_eq!(place(2, "B"), Ok(Applied::Order));
     let old = "the order changed since you read it; the list shows it as it is now".to_owned();
     assert_eq!(place(3, "A"), Err(old));
+    let unset = Word::UnsetRow {
+        task: desk.task.clone(),
+        row: "B".parse().expect("a row"),
+        base: Base::default(),
+    };
+    let said = desk.words.press("this Mac, Safari", 4, unset).expect("a word");
+    let refused = desk.applied(&said).map_err(|why| why.to_string());
+    assert_eq!(refused, Err(format!("{}/B has no place of its own", desk.task)));
 }
 
 /// The daemon can end between the word and its change, so the page sends the form again. Break: change whatever the log
