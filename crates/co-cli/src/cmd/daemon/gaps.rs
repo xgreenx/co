@@ -28,7 +28,7 @@ use sha2::{
 };
 
 use crate::cmd::{
-    hook::repaired::ShellToml,
+    hook::shelltoml::ShellToml,
     lock::Ways,
 };
 

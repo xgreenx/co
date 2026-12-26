@@ -27,7 +27,7 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::cmd::hook::repaired::{
+use crate::cmd::hook::shelltoml::{
     FILE,
     ShellToml,
 };

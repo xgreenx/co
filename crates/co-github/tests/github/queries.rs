@@ -1355,6 +1355,30 @@ fn a_head_passes_once_each_of_its_workflows_ended() {
     );
 }
 
+/// Right after a push GitHub may leave a suite of the head empty: that request is not told yet, and the others are. Breaks:
+/// refuse the whole answer; or pass over the empty suite, and a head whose workflow starts reads as passed.
+#[test]
+fn a_suite_without_an_answer_leaves_its_own_request_untold() {
+    let prs = [61, 62, 63, 64, 65, 66, 68]
+        .map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
+    // The request whose checks all passed.
+    let id = TO_COME.find("\"s-640\"").expect("its suite");
+    let from = TO_COME[..id].rfind('{').expect("its start");
+    let to = id + TO_COME[id..].find('}').expect("its end") + 1;
+    let answer = [&TO_COME[..from], "null", &TO_COME[to..]].concat();
+    let script = ScriptedGh::new(&[Answer::ok(&answer)]);
+
+    let (told, unread) = script.gh().checks(&prs).expect("the checks").apart();
+
+    let empty = &prs[3];
+    let others: Vec<_> = prs.iter().filter(|pr| *pr != empty).collect();
+    assert_eq!(told.keys().collect::<Vec<_>>(), others);
+    assert_eq!(unread.prs().collect::<Vec<_>>(), [empty]);
+    let why = unread.why(empty).expect("why");
+    assert_eq!(why.to_string(), "GitHub has not told it yet");
+    assert!(!why.answered(), "it is asked again");
+}
+
 /// A check of another app may end before GitHub has made the push's first workflow. Break: call a head without a
 /// workflow passed while its checks are fresh; or wait for a workflow for ever.
 #[test]
