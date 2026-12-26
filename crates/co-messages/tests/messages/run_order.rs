@@ -183,7 +183,6 @@ fn unknown() -> Seen {
     }
 }
 
-/// The order `does` on `run`, in answer to `re`.
 /// The usual doers, in a company whose acts.toml lets a manager stop the runs of `run()`'s repository.
 fn stopping() -> Acts {
     let folder = TempDir::new().expect("a folder");
@@ -192,6 +191,7 @@ fn stopping() -> Acts {
     Acts::read(folder.path(), true).expect("the usual doers")
 }
 
+/// The order `does` on `run`, in answer to `re`.
 fn ordered(does: OnRun, run: Option<RunRef>, re: Option<MessageId>) -> RunOrder {
     RunOrder { does, run, re }
 }
