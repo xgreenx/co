@@ -155,8 +155,7 @@ impl Linter {
     /// index the other lints' words stand.
     fn uncalled(&self, repo: &Repo, asked: &Asked<'_>, linted: &mut Linted) {
         let name = Lint::NO_CALLER.name;
-        let shelf = Shelf::of(&self.state, repo);
-        match shelf.uncalled(asked, &System::default()) {
+        match Shelf::of(&self.state, repo).uncalled(asked, &System::default()) {
             Ok(Some(uncalled)) => {
                 let finds = uncalled.into_iter().map(|Uncalled { name, at, left }| {
                     let says = match left {
@@ -170,13 +169,9 @@ impl Linter {
                 });
                 linted.over_change(&Lint::NO_CALLER, finds);
             }
-            Ok(None) => linted.unread.push(match shelf.missing() {
-                Ok(Some(missing)) => format!("{name}: no call paths: {}", missing.why),
-                Ok(None) => {
-                    format!("{name}: no index of who calls whom in {repo} is kept")
-                }
-                Err(error) => format!("{name}: {error}"),
-            }),
+            Ok(None) => linted.unread.push(format!(
+                "{name}: no index of who calls whom in {repo} is kept"
+            )),
             Err(error) => linted.unread.push(format!("{name}: {error}")),
         }
     }

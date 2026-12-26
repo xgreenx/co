@@ -400,13 +400,7 @@ fn a_shelf_answers_by_the_nearest_index_before_the_base() {
     let answer = shelf
         .reaches(&asked, &System::default())
         .expect("an answer");
-    assert_eq!(
-        answer,
-        Answer::NoIndex {
-            base: base.clone(),
-            why: None
-        }
-    );
+    assert_eq!(answer, Answer::NoIndex { base: base.clone() });
 
     shelf.keep(&post.index).expect("kept");
     let Answer::Reaches(reaches) = shelf
@@ -559,6 +553,17 @@ fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
         )
     );
 
+    shelf
+        .keep_branch(&post.indexed(&head, &scip()).expect("an index"))
+        .expect("kept");
+    let by_head = callers(
+        shelf
+            .reaches(&asked, &System::default())
+            .expect("an answer"),
+    );
+    assert_eq!(by_head, (head.clone(), 0, vec!["checked".into()]));
+
+    // Of a commit that main has too.
     let merged = tempfile::tempdir().expect("a folder");
     let shelf_of_main =
         Shelf::of(merged.path(), &"a/post".parse().expect("a repository"));
@@ -571,7 +576,13 @@ fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
             .reaches(&asked, &System::default())
             .expect("an answer"),
     );
-    assert_eq!(by_main, (head.clone(), 0, vec!["checked".into()]));
+    assert_eq!(by_main, by_head);
+
+    shelf
+        .keep_branches(&[post.base.clone()].into())
+        .expect("let go");
+    assert!(!shelf.holds(&head).expect("a look"));
+    assert!(shelf.holds(&post.base).expect("a look"), "main's stays");
 }
 
 /// Break: answer by an index that a member made as by one of a run.

@@ -1,5 +1,4 @@
-//! The indexes on disk, packed, one file for each commit of main of the last days, and beside them why the newest one is
-//! missing.
+//! The indexes on disk, packed, one file for each commit: those of main of the last days, and one for each branch under review.
 
 use crate::{
     Answer,
@@ -28,13 +27,11 @@ use flate2::{
     read::GzDecoder,
     write::GzEncoder,
 };
-use jiff::Timestamp;
-use serde::{
-    Deserialize,
-    Serialize,
-};
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs::{
         self,
         File,
@@ -68,19 +65,6 @@ const GIT: Duration = Duration::from_secs(10);
 const TRACES: &str = ".json.gz";
 /// The ending of every index's file, whatever its form.
 const ENDING: &str = ".gz";
-/// The file that says why no newer index is there.
-const MISSING: &str = "missing.json";
-
-/// Why a repository's newest commit has no index.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Missing {
-    /// The commit; none where the repository is not compiled at all.
-    pub commit: Option<Sha>,
-    /// When that was found.
-    pub at: Timestamp,
-    /// Why, in one sentence.
-    pub why: String,
-}
 
 /// The file of an index, in the order in which they were written.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -142,41 +126,27 @@ impl Shelf {
         }
     }
 
-    /// Whether it has the index of `commit`.
+    /// The indexes of branches, which stand apart from those of main.
+    fn branches(&self) -> Shelf {
+        Shelf {
+            folder: self.folder.join("branches"),
+            source: self.source,
+        }
+    }
+
+    /// Whether it has the index of `commit`, a branch's too.
     pub fn holds(&self, commit: &Sha) -> Result<bool, ShelfError> {
-        let path = self.path(commit);
-        path.try_exists().map_err(failed(&path))
+        for path in [self.path(commit), self.branches().path(commit)] {
+            if path.try_exists().map_err(failed(&path))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
-    /// Whether it has no index at all.
-    pub fn is_empty(&self) -> Result<bool, ShelfError> {
-        Ok(self.kept()?.is_empty())
-    }
-
-    /// Keeps why the newest commit has no index, until one is kept.
-    pub fn keep_missing(&self, missing: &Missing) -> Result<(), ShelfError> {
-        self.folder.make_own().map_err(failed(&self.folder))?;
-        let path = self.folder.join(MISSING);
-        let text = serde_json::to_vec(missing).map_err(garbled(&path))?;
-        path.replace_with(&text).map_err(failed(&path))
-    }
-
-    /// Why the newest commit has no index; none where it has one or nobody tried yet.
-    pub fn missing(&self) -> Result<Option<Missing>, ShelfError> {
-        let path = self.folder.join(MISSING);
-        let text = fs::read(&path).if_there().map_err(failed(&path))?;
-        text.map(|text| serde_json::from_slice(&text).map_err(garbled(&path)))
-            .transpose()
-    }
-
-    /// Keeps `index`, and lets go of those that are too old or take too much room.
+    /// Keeps `index`, one of main, and lets go of those that are too old or take too much room.
     pub fn keep(&self, index: &Index) -> Result<(), ShelfError> {
-        self.folder.make_own().map_err(failed(&self.folder))?;
-        self.path(index.commit()).pack(index.written())?;
-        let missing = self.folder.join(MISSING);
-        fs::remove_file(&missing)
-            .if_there()
-            .map_err(failed(&missing))?;
+        self.put(index)?;
         self.drop_other_forms()?;
         let mut kept: Vec<Kept> = self.kept()?.into_values().collect();
         kept.sort_unstable();
@@ -195,6 +165,27 @@ impl Shelf {
         Ok(())
     }
 
+    /// Keeps `index`, one of a branch, until [`Shelf::keep_branches`] lets it go.
+    pub fn keep_branch(&self, index: &Index) -> Result<(), ShelfError> {
+        self.branches().put(index)
+    }
+
+    /// Lets go of the index of each branch whose head is none of `heads`.
+    pub fn keep_branches(&self, heads: &BTreeSet<Sha>) -> Result<(), ShelfError> {
+        self.branches().drop_other_forms()?;
+        for (commit, Kept { path, .. }) in self.branches().kept()? {
+            if !heads.contains(&commit) {
+                fs::remove_file(&path).if_there().map_err(failed(&path))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn put(&self, index: &Index) -> Result<(), ShelfError> {
+        self.folder.make_own().map_err(failed(&self.folder))?;
+        self.path(index.commit()).pack(index.written())
+    }
+
     /// What `asked` reaches, by the index of its head, else of its base or of the nearest commit before that has one.
     pub fn reaches(
         &self,
@@ -205,7 +196,6 @@ impl Shelf {
             Some(index) => Answer::Reaches(index.reaches(asked, runner)?),
             None => Answer::NoIndex {
                 base: asked.base.clone(),
-                why: self.missing()?.map(|missing| missing.why),
             },
         })
     }
@@ -278,11 +268,15 @@ impl Shelf {
         }
     }
 
-    /// The index of `commit`; none where none is kept.
+    /// The index of `commit`, a branch's too; none where none is kept.
     fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
-        let index = self.path(commit).unpack(Index::read)?;
-        let source = self.source;
-        Ok(index.map(|index| Index { source, ..index }))
+        for path in [self.path(commit), self.branches().path(commit)] {
+            if let Some(index) = path.unpack(Index::read)? {
+                let source = self.source;
+                return Ok(Some(Index { source, ..index }));
+            }
+        }
+        Ok(None)
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {
@@ -412,7 +406,10 @@ impl Packed for PathBuf {
     }
 
     fn pack(&self, bytes: serde_json::Result<Vec<u8>>) -> Result<(), ShelfError> {
-        let bytes = bytes.map_err(garbled(self))?;
+        let bytes = bytes.map_err(|source| ShelfError::Garbled {
+            path: self.clone(),
+            source,
+        })?;
         let mut packed = GzEncoder::new(Vec::new(), Compression::default());
         let packed = packed.write_all(&bytes).and_then(|()| packed.finish());
         self.replace_with(&packed.map_err(failed(self))?)
@@ -430,7 +427,12 @@ impl Packed for PathBuf {
         GzDecoder::new(BufReader::new(file))
             .read_to_end(&mut bytes)
             .map_err(failed(self))?;
-        read(&bytes).map(Some).map_err(garbled(self))
+        read(&bytes)
+            .map(Some)
+            .map_err(|source| ShelfError::Garbled {
+                path: self.clone(),
+                source,
+            })
     }
 }
 
@@ -438,10 +440,4 @@ impl Packed for PathBuf {
 fn failed(path: &Path) -> impl FnOnce(io::Error) -> ShelfError {
     let path = path.to_owned();
     move |source| ShelfError::File { path, source }
-}
-
-/// The error of the file `path`, whose text is not what stands there.
-fn garbled(path: &Path) -> impl FnOnce(serde_json::Error) -> ShelfError {
-    let path = path.to_owned();
-    move |source| ShelfError::Garbled { path, source }
 }
