@@ -1,0 +1,12 @@
+; What a stranger's Mac has, for the program under proof and all it starts: macOS, Apple's command line tools and the
+; stranger's own home. HOME is that home, without a symbolic link in it.
+(version 1)
+(allow default)
+
+(deny network*)
+(allow network* (local unix-socket (subpath (param "HOME"))) (remote unix-socket (subpath (param "HOME"))))
+
+; So no `gh` and nothing else that somebody installed.
+(deny process-exec*)
+(allow process-exec* (subpath (param "HOME")) (subpath "/bin") (subpath "/sbin") (subpath "/usr/bin") (subpath "/usr/sbin")
+  (subpath "/usr/libexec") (subpath "/Library/Developer") (regex #"^/Applications/Xcode[^/]*\.app/"))
