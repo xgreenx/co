@@ -199,7 +199,7 @@ impl Reader {
             question,
             program: maybe(note.form.program.as_ref().map(|program| program.does.as_str()))?,
             learned_in: maybe(note.form.learned_in.as_deref())?,
-            source: maybe(note.form.source.found_at().as_deref())?,
+            source: maybe(note.form.source.found_at(note.at).as_deref())?,
             shown: showings.into(),
         })
     }
