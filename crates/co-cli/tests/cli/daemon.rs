@@ -12,6 +12,7 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
@@ -768,6 +769,25 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
         logged,
         [message(&one, "before the restart"), message(&two, "after the restart")]
     );
+}
+
+/// Break: leave the limit of open files as the daemon finds it.
+#[test]
+fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
+    let lab = Lab::open();
+    let _serving = Serving::spawn(
+        Command::new("/bin/sh")
+            .args(["-c", "ulimit -S -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
+            .arg(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
+            .arg(RESTART)
+            .env(SERVE_HOME, lab.home.path())
+            .env(SERVE_TASKS, lab.store.root()),
+    );
+    let held: Vec<UnixStream> = (0..100)
+        .map(|_| UnixStream::connect(&lab.socket).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert_eq!(lab.send("beside a hundred connections").to.len(), 1);
+    drop(held);
 }
 
 /// A daemon ended by SIGTERM, as launchd ends it to restart it, saves its transcript reads before it exits, for the next
