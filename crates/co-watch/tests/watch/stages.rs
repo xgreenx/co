@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, Sha, StaffLimits, TakeSaid, Taken, Verdict};
+use co_core::{Build, Decision, PrRow, PrSettled, PrState, Sha, StaffLimits, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Brought, Carry, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
@@ -140,9 +141,8 @@ impl Epic {
             store,
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::clone(&github),
-            config: Config::load(&Build::compiled()).expect("the build's tables"),
+            settings: settings(StaffLimits::default()),
             build: Build::at(self._kept.path()),
-            limits: Arc::new(StaffLimits::default()),
             room,
             program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
@@ -163,7 +163,7 @@ impl Epic {
         let github = Arc::clone(&reads.github);
         let looks = RequestSources {
             store: Arc::clone(&reads.store),
-            merge: reads.config.approvals.merge.clone(),
+            settings: reads.settings.clone(),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(
                 github.clone(),

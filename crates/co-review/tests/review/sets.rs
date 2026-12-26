@@ -61,8 +61,6 @@ fn sets_that_do_not_fit_together_are_refused() -> Outcome {
     assert_eq!(refused("any = true", "any = false")?, when);
     let scope = "questions.toml: stored names the scope sql, which scopes.toml does not hold";
     assert_eq!(refused("[\"stored-shape\"]", "[\"sql\"]")?, scope);
-    let nobody = "questions.toml: general has `each_review = true` and no role, so no review is asked it";
-    assert_eq!(refused("any = true", "any = true\neach_review = true")?, nobody);
     let review = refused("lines = 100", "lines = 100, review = \"most\"")?;
     assert!(
         review.contains("`review` is a number of questions or \"half\""),

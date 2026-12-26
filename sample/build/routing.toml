@@ -2,7 +2,7 @@
 asks_split = false
 # Whether a new row of a plan comes with the steps in which it is built; one without them is then offered to nobody.
 asks_steps = false
-# The members that hear of their next piece of work as a turn ends: a list of names, or "all".
+# The members that hear of their next piece of work as a turn ends: a list of names and roles, or "all".
 next_piece = []
 # From when a row that names one member is open to the others of its role. Without the line it waits for that member.
 # named_rows_free = "2030-01-01T09:00:00+00:00"

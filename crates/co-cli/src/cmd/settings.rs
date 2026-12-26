@@ -238,7 +238,7 @@ impl Command for SettingsArgs {
                 )
                 .ok();
             }
-            if setting.at_start() {
+            if setting.when_read() != Read::AtEachUse {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
         }
@@ -343,6 +343,17 @@ pub enum Setting {
     Wake,
 }
 
+/// When a service reads a change of a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Read {
+    /// It reads the file at each use.
+    AtEachUse,
+    /// `co daemon` takes it with the others of this kind, as one set, once `co update` asks. Another service starts anew.
+    AsItRuns,
+    /// It reads the file at its start alone, so a change takes a new start.
+    AtTheStart,
+}
+
 impl Setting {
     /// Every one of them.
     pub const ALL: [Setting; 38] = [
@@ -430,30 +441,46 @@ impl Setting {
         }
     }
 
-    /// Whether `co daemon`, `co msg ring` or `co page` reads a part of it at its start and never again, so a change of it takes
-    /// a restart. The others are read at each use.
-    pub fn at_start(self) -> bool {
-        !matches!(
-            self,
+    /// When a service reads a change of it.
+    pub fn when_read(self) -> Read {
+        match self {
             Setting::Asks
-                | Setting::Buttons
-                | Setting::Consents
-                | Setting::Disk
-                | Setting::Harness
-                | Setting::Lanes
-                | Setting::Memory
-                | Setting::Names
-                | Setting::Notes
-                | Setting::Outside
-                | Setting::Projects
-                | Setting::Questions
-                | Setting::Recall
-                | Setting::Scopes
-                | Setting::Shell
-                | Setting::Slack
-                | Setting::Times
-                | Setting::Triggers
-        )
+            | Setting::Buttons
+            | Setting::Consents
+            | Setting::Disk
+            | Setting::Harness
+            | Setting::Lanes
+            | Setting::Memory
+            | Setting::Names
+            | Setting::Notes
+            | Setting::Outside
+            | Setting::Projects
+            | Setting::Questions
+            | Setting::Recall
+            | Setting::Scopes
+            | Setting::Shell
+            | Setting::Slack
+            | Setting::Times
+            | Setting::Triggers => Read::AtEachUse,
+            Setting::Approvals | Setting::Limits | Setting::Routing => Read::AsItRuns,
+            Setting::Acts
+            | Setting::Alerts
+            | Setting::App
+            | Setting::Budget
+            | Setting::Checks
+            | Setting::Deploys
+            | Setting::Docker
+            | Setting::Fresh
+            | Setting::Issues
+            | Setting::Page
+            | Setting::Reader
+            | Setting::Reviews
+            | Setting::Roles
+            | Setting::Runs
+            | Setting::SecondLook
+            | Setting::Version
+            | Setting::Wake => Read::AtTheStart,
+        }
     }
 
     /// Whether the services start only with the file there, or a command refuses without it; without another one, its

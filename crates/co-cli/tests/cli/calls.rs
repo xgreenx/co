@@ -14,9 +14,10 @@ use std::time::{Duration, Instant};
 use co_cli::cmd::daemon::calls::{Calls, REFUSED, Refusals};
 use co_cli::cmd::daemon::installed::Installed;
 use co_core::daemon::Caller;
-use co_core::{Clock as _, Refusal};
+use co_core::{Clock as _, Refusal, StaffLimits};
 use co_fixtures::Program as _;
 use co_fixtures::clock::Hands;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::TaskFolder;
 use co_messages::answer::{Asking, Identify};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -57,7 +58,7 @@ fn refusals(folder: &Path) -> Outcome<(Refusals, Arc<Room>, TaskFolder)> {
             room: Arc::clone(&room),
             staff: Arc::clone(store.reading()) as Arc<_>,
             clock: Arc::new(clock),
-            limits: Arc::default(),
+            settings: settings(StaffLimits::default()),
         },
         told: AtomicBool::new(false),
     };

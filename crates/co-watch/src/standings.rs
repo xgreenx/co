@@ -17,6 +17,7 @@ use co_github::{Activity, ByPr, Carried, Ci, FileDiff, GitHub, GitHubError, Kept
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::requests::Stood;
+use co_store::settings::Settings;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{
     Ahead as _, Carries, ChangedPaths, FilesAt, Judge, KeptFiles, Listing, MergeState, Merger, NoReviews, Said, Task,
@@ -299,6 +300,17 @@ impl Told {
         let standing = self.of(pr)?;
         let since = self.at?.min(standing.read()?);
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
+    }
+
+    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own; none while one
+    /// of them is not read yet.
+    pub(crate) fn heads(&self, repo: &Repo) -> Option<BTreeSet<Sha>> {
+        self.at?;
+        let open = |one: &Standing| one.told().is_none_or(|(state, _)| state.state == PrState::Open);
+        let requests = self.requests.iter().filter(|(pr, one)| pr.repo == *repo && open(one));
+        let read: Option<Vec<_>> = requests.map(|(_, one)| one.ci.as_ref()).collect();
+        let own = read?.into_iter().filter(|ci| !ci.draft && !ci.cross);
+        Some(own.map(|ci| ci.head.clone()).collect())
     }
 
     /// Whether an open task links `pr`, so that [`Told::carried`] tells of its verdicts.
@@ -657,7 +669,7 @@ pub struct RequestSources {
     /// The company's store.
     pub store: Arc<ReadStore>,
     /// Who merges each repo's requests.
-    pub merge: MergeTable,
+    pub settings: Settings,
     /// GitHub.
     pub github: Arc<dyn GitHub + Send + Sync>,
     /// What the daemon has read of GitHub to tell which earlier verdicts count.
@@ -732,9 +744,10 @@ impl OpenRequests {
             looks.carry.read_ahead(&looks.store)?;
         }
         let moved = mem::take(&mut *self.moved.lock().whole());
+        let set = looks.settings.now();
         let outside = Outside {
             store: &looks.store,
-            merge: &looks.merge,
+            merge: &set.config.approvals.merge,
             github: &*looks.github,
             files,
             checks: &*looks.checks,

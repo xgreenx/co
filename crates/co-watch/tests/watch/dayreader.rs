@@ -5,8 +5,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Build, Config, Env, Home, System};
+use co_core::{Build, Env, Home, StaffLimits, System};
 use co_fixtures::Program as _;
+use co_fixtures::settings::settings;
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_reader::{DayReader, ReaderToml};
@@ -120,7 +121,7 @@ impl Office {
                 program: self.at("claude"),
                 env: Env::current(),
                 folder: self.home.path().to_owned(),
-                approvals: Config::load(&Build::compiled()).unwrap().approvals,
+                settings: settings(StaffLimits::default()),
             },
         };
         assert_eq!(duty.pass(&mut self.told, now.parse().unwrap()).unwrap(), []);

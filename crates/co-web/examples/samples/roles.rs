@@ -4,10 +4,12 @@ use std::fs;
 use std::path::Path;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, PathRule, Routing};
+use co_core::{Build, Config, PathRule, StaffLimits};
 use co_fixtures::github::Repo as _;
+use co_fixtures::settings::configured;
 use co_fixtures::store;
 use co_page::roles::{Commits, RoleSetups, Setups};
+use co_store::settings::Settings;
 
 use crate::{Company, Member, Outcome};
 
@@ -50,8 +52,9 @@ impl Checkout<'_> {
 }
 
 /// Every pull request takes the reviewer; what touches money or a sign-in takes the reviewer or the auditor.
-fn routing() -> Outcome<Routing> {
-    let mut routing = Config::load(&Build::compiled())?.routing;
+fn reviewed() -> Outcome<Settings> {
+    let mut config = Config::load(&Build::compiled())?;
+    let routing = &mut config.routing;
     let reviewer = "reviewer".to_owned();
     routing.always = vec![vec![reviewer.clone()]];
     routing.importance.clear();
@@ -62,7 +65,7 @@ fn routing() -> Outcome<Routing> {
         globs: vec!["pay/**".to_owned(), "login/**".to_owned()].try_into()?,
         importance: "security".into(),
     }];
-    Ok(routing)
+    Ok(configured(config, StaffLimits::default()))
 }
 
 /// One developer read the prompt of today, one an earlier one, and one that nobody knows.
@@ -87,7 +90,7 @@ pub(crate) fn sample() -> Outcome<Setups> {
     )?;
     let route = RoleSetups {
         main: home.to_owned(),
-        routing: routing()?,
+        settings: reviewed()?,
         build: company.build(),
         skills: home.join("skills"),
         staff: company.staff(),

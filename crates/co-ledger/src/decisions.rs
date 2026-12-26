@@ -45,6 +45,7 @@ use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Ref
 use co_store::log::LogRow;
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -94,6 +95,15 @@ pub struct Decision {
     /// which a search finds it by. No row holds it.
     #[serde(skip)]
     pub asked: Option<String>,
+}
+
+impl Decision {
+    /// The owner said the words before this moment: before the end of the minute or the day the decision names, and before
+    /// the ledger recorded it.
+    pub fn said_before(&self) -> Timestamp {
+        let recorded = Timestamp::from(self.at);
+        self.said.end().map_or(recorded, |end| end.min(recorded))
+    }
 }
 
 /// A decision as `co decision add` takes it, before it has an id.
@@ -699,11 +709,16 @@ impl Ledger {
         task: &TaskId,
         moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Result<&Decision, Refusal> {
-        let decision = self.known(id)?;
-        let level = decision.reach.as_ref().map(Reach::level);
+        let level = self.known(id)?.reach.as_ref().map(Reach::level);
         if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty()) {
             return Err(Refusal::new(format!("{id} is no decision for the whole of {task}")));
         }
+        self.in_force(id, moment)
+    }
+
+    /// The decision `id`, sorted or not; refused where it is over at `moment`.
+    pub fn in_force(&self, id: DecisionId, moment: &Moment<'_, impl Tasks + ?Sized>) -> Result<&Decision, Refusal> {
+        let decision = self.known(id)?;
         match self.hold(decision, moment) {
             Hold::Over(over) => Err(Refusal::new(format!("{id} is over: {over}"))),
             Hold::Holds | Hold::Unsorted => Ok(decision),

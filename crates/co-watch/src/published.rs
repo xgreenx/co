@@ -5,11 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{MANAGER, Published, ReleaseRef, Routing};
+use co_core::{MANAGER, Published, ReleaseRef};
 use co_github::{GitHub, GitHubError};
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
+use co_store::settings::Settings;
 use co_store::store::Store;
 use co_store::task::{LoadError, Tasks as _};
 use co_store::{Need, Needed, Stands, What};
@@ -30,7 +31,7 @@ pub struct Releases<G> {
     /// The company's messages, whose asks may be parked until a release.
     pub room: Arc<Room>,
     /// The company's routes, as each write to a task takes them.
-    pub routing: Routing,
+    pub settings: Settings,
 }
 
 impl<G> Releases<G> {
@@ -93,7 +94,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                 }
                 Ok(true) => {
                     hidden.remove(&release);
-                    self.store.came(&task, Published { release }.into(), &self.routing)?;
+                    self.store
+                        .came(&task, Published { release }.into(), &self.settings.now().config.routing)?;
                 }
                 Err(GitHubError::Unreadable { repo }) => {
                     if hidden.insert(release.clone()) {

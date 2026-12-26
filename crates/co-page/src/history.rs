@@ -259,6 +259,7 @@ impl Reader {
             EndedBy::Item(Ending::Removed(_)) => Outcome::Removed,
             EndedBy::Press(Act::StartWorkflow { .. } | Act::Rerun { .. }) => Outcome::Started,
             EndedBy::Press(Act::PublishRelease { .. }) => Outcome::Published,
+            EndedBy::Press(Act::Cancel { .. }) => Outcome::Ran { conclusion: None },
             EndedBy::Run(RunEnding::Ended(how)) => Outcome::Ran {
                 conclusion: self.line(how, repos),
             },

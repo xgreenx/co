@@ -83,7 +83,7 @@ impl Company {
             programs: Programs {
                 folder: self.home.path().join("acts"),
                 home: self.home.path().to_owned(),
-                approvals: &self.approvals,
+                approvals: self.approvals.clone(),
             },
             locks: self.home.path().join("locks"),
             again: AskAgain {

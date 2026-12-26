@@ -1,0 +1,116 @@
+//! A repository of `co`'s own that borrows a clone's objects.
+
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use co_core::{Command, CommandRunner, Done, Env, RunError, Sha};
+use tempfile::TempDir;
+
+/// An empty bare repository that borrows the objects of a clone. Git reads none of the clone's settings, attributes and
+/// hooks there, so no program that they name starts, and it needs no sandbox: macOS allows none inside another.
+pub struct LentRepo<'a> {
+    runner: &'a dyn CommandRunner,
+    deadline: Duration,
+    /// The repository, one for all that lend to it.
+    own: Rc<TempDir>,
+    /// What git reads of the clone, by the variables that name it.
+    lent: Vec<(OsString, OsString)>,
+}
+
+/// Why there is none.
+#[derive(Debug, thiserror::Error)]
+pub enum LentError {
+    /// Its folder is not made.
+    #[error("no folder for an empty repository: {0}")]
+    Folder(#[from] io::Error),
+    /// Git does not make it, or does not answer in the clone.
+    #[error(transparent)]
+    Git(#[from] RunError),
+    /// The clone names no index and no objects.
+    #[error("git does not tell where it keeps its files")]
+    Untold,
+}
+
+impl<'a> LentRepo<'a> {
+    /// One that borrows nothing yet; git has `deadline` for each question.
+    pub fn empty(runner: &'a dyn CommandRunner, deadline: Duration) -> Result<LentRepo<'a>, LentError> {
+        let repo = LentRepo {
+            runner,
+            deadline,
+            own: Rc::new(tempfile::tempdir()?),
+            lent: Vec::new(),
+        };
+        repo.git(&["init", "--quiet", "--bare", "--template=", "."])?
+            .checked()?;
+        Ok(repo)
+    }
+
+    /// The same one, borrowing from the folder `objects`.
+    pub fn borrows(&self, objects: &Path) -> LentRepo<'a> {
+        LentRepo {
+            own: Rc::clone(&self.own),
+            lent: vec![("GIT_ALTERNATE_OBJECT_DIRECTORIES".into(), objects.into())],
+            ..*self
+        }
+    }
+
+    /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit; none before its first.
+    /// It lists the files of the clone's index, which git only reads.
+    pub fn borrows_of(&self, top: &Path) -> Result<(LentRepo<'a>, Option<Sha>), LentError> {
+        let git = format!("--git-dir={}", top.join(".git").display());
+        let paths = ["--path-format=absolute", "--git-path", "index", "--git-path", "objects"];
+        let asked = [&[git.as_str(), "rev-parse"], &paths[..], &["--default", "HEAD"]].concat();
+        let done = self.asks(&asked, top, &[]);
+        let done = self.runner.run(&done)?.checked()?;
+        let told = String::from_utf8_lossy(&done.stdout).into_owned();
+        let mut told = told.lines();
+        let (Some(index), Some(objects)) = (told.next(), told.next()) else {
+            return Err(LentError::Untold);
+        };
+        let head = told.next().map(str::parse).transpose();
+        let head = head.map_err(|_| LentError::Untold)?;
+        let mut repo = self.borrows(Path::new(objects));
+        repo.lent.push(("GIT_INDEX_FILE".into(), PathBuf::from(index).into()));
+        Ok((repo, head))
+    }
+
+    /// What git answers to `words`.
+    pub fn git(&self, words: &[&str]) -> Result<Done, RunError> {
+        self.fed(words, "")
+    }
+
+    /// What git answers to `words` with `input` on its standard input.
+    pub fn fed(&self, words: &[&str], input: &str) -> Result<Done, RunError> {
+        let own = self.own.path();
+        let more = [&self.lent[..], &[("GIT_DIR".into(), own.into())]].concat();
+        self.runner.run(&self.asks(words, own, &more).input(input))
+    }
+
+    /// A question to git in `folder`, with the same switches wherever it is asked: it takes no variable of the caller's
+    /// that git reads but `more`, fetches nothing, runs no hook and takes no replacement of an object.
+    fn asks(&self, words: &[&str], folder: &Path, more: &[(OsString, OsString)]) -> Command<'static> {
+        let mut env = Env::current().real().own_git();
+        for (name, value) in [
+            ("GIT_NO_LAZY_FETCH", "1"),
+            ("GIT_NO_REPLACE_OBJECTS", "1"),
+            ("GIT_OPTIONAL_LOCKS", "0"),
+        ] {
+            env.0.insert(name.into(), value.into());
+        }
+        env.0.extend(more.iter().cloned());
+        let settings = [
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.allow=never",
+        ];
+        Command::git(settings.iter().chain(words), self.deadline)
+            .cwd(folder)
+            .env(env)
+    }
+}

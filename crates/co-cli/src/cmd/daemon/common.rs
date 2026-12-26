@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::{Build, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Build, LauncherRoots, Refusal, SessionRecords, System, SystemClock};
 use co_github::{Gh, KeptCarry};
 use co_messages::answer::Identify;
 use co_messages::members::{KeptStaff, Walk};
@@ -18,6 +18,7 @@ use co_messages::word::Words;
 use co_page::seen::Seen;
 use co_store::roster::Callers;
 use co_usage::{Places, Tally};
+use co_watch::callersindex::{IndexHeard, IndexNews};
 use co_watch::calls::{CallBoard, CallNews};
 use co_watch::conflicts::{ConflictNews, ConflictsHeard};
 use co_watch::crowded::{Crowd, OpenPulls};
@@ -63,8 +64,6 @@ pub struct Common<'d> {
     pub deliveries: Arc<Deliveries>,
     /// The judgements of members' stops.
     pub hearing: Arc<StoreHearing>,
-    /// What the members never take.
-    pub limits: Arc<StaffLimits>,
     /// What the routes have read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
@@ -93,6 +92,10 @@ pub struct Common<'d> {
     pub conflicts: Arc<ConflictNews>,
     /// What it heard, for the duty.
     pub conflicts_heard: ConflictsHeard,
+    /// What hears of a run that made an index of callers.
+    pub indexes: Arc<IndexNews>,
+    /// What it heard, for the duty.
+    pub indexes_heard: IndexHeard,
     /// What hears of a release's workflow and of a push that may name another version.
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
@@ -136,6 +139,7 @@ impl<'d> Common<'d> {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let (indexes, indexes_heard) = IndexNews::of();
         let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, Release::workflow(), REPOSITORY.parse()?);
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
@@ -149,7 +153,6 @@ impl<'d> Common<'d> {
             daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),
             daemon.home.claude_projects(),
         );
-        let limits = Arc::new(daemon.limits()?);
         let folder = daemon.home.words_dir(&daemon.id);
         let seen = Seen::open(&folder, Arc::clone(&room), clock.clone());
         let words = Words::open(
@@ -157,10 +160,10 @@ impl<'d> Common<'d> {
             Arc::new(Now {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
-                limits: Arc::clone(&limits),
+                settings: daemon.settings.clone(),
                 build: daemon.build.clone(),
             }),
-            daemon.config.approvals.clone(),
+            daemon.settings.clone(),
             clock.clone(),
         );
         let versions = Versions::of(
@@ -206,6 +209,8 @@ impl<'d> Common<'d> {
             underway,
             conflicts: Arc::new(conflicts),
             conflicts_heard,
+            indexes: Arc::new(indexes),
+            indexes_heard,
             train: Arc::new(train),
             train_heard,
             main: Arc::new(main),
@@ -223,7 +228,6 @@ impl<'d> Common<'d> {
             github,
             clock,
             hearing: Arc::new(hearing),
-            limits,
             screens,
             begun: Arc::default(),
             daemon,
@@ -235,7 +239,7 @@ impl<'d> Common<'d> {
         Now {
             room: Arc::clone(&self.room),
             staff: Arc::clone(&self.staff),
-            limits: Arc::clone(&self.limits),
+            settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
         }
     }
@@ -244,13 +248,12 @@ impl<'d> Common<'d> {
     pub fn questioning(&self) -> Questioning {
         let decides = LedgerDecides {
             store: Arc::clone(&self.daemon.store),
-            config: self.daemon.config.clone(),
+            settings: self.daemon.settings.clone(),
             build: self.daemon.build.clone(),
         };
         Questioning {
             sending: self.sending(),
             store: Arc::clone(self.daemon.store.reading()),
-            routing: self.daemon.config.routing.clone(),
             build: self.daemon.build.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(decides), Arc::clone(&self.words))),
         }
@@ -261,12 +264,11 @@ impl<'d> Common<'d> {
         Sending {
             room: self.room.clone(),
             staff: self.staff.clone(),
-            secrets: Arc::new(self.daemon.config.approvals.clone()),
+            secrets: Arc::new(self.daemon.settings.clone()),
             settlements: Arc::new(GitHubSettlements(self.github.clone())),
             hearing: self.hearing.clone(),
             clock: self.clock.clone(),
-            limits: self.limits.clone(),
-            roles: Arc::new(self.daemon.config.roles.clone()),
+            settings: self.daemon.settings.clone(),
         }
     }
 }

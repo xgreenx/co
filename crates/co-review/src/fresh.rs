@@ -289,7 +289,7 @@ impl FreshStart<'_> {
     fn since(&self) -> BTreeMap<&str, At> {
         let FreshStart { served, roster, .. } = *self;
         let members = roster.members().iter().filter(|member| {
-            let named = served.serves(&member.name);
+            let named = served.serves(&member.name, &member.role);
             named && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
         });
         let since =
@@ -347,7 +347,7 @@ impl FreshStart<'_> {
             let named = self
                 .roster
                 .by_session(session)
-                .is_some_and(|member| rule.members.serves(&member.name));
+                .is_some_and(|member| rule.members.serves(&member.name, &member.role));
             if named
                 && !over.contains_key(session)
                 && let Some(reviews) = judged.over(rule)

@@ -310,3 +310,24 @@ fn an_asked_row_names_its_paths_in_one_way() {
         toml::from_str::<MergeTable>(&TWICE.replace(globs, row)).expect_err(row);
     }
 }
+
+/// Breaks: name a check for a path that is the owner's in any case; for one of another repository.
+#[test]
+fn a_path_names_the_checks_that_its_merge_waits_for() {
+    let table = table();
+    let asks = |repo: &str, path: &str| -> Vec<(String, String)> {
+        let repo = repo.parse().expect("a repo");
+        let asks = table.asks(&repo, path);
+        asks.map(|(role, check)| (role.to_owned(), check.to_owned())).collect()
+    };
+
+    let auditor = ("security-auditor".to_owned(), "not-critical".to_owned());
+    assert_eq!(asks(ENGINE, ".github/workflows/ci.yml"), [auditor]);
+    for (repo, path) in [
+        (ENGINE, ".github/CODEOWNERS"),
+        (ENGINE, "src/lib.rs"),
+        (INFRA, ".github/workflows/ci.yml"),
+    ] {
+        assert_eq!(asks(repo, path), [], "{path}");
+    }
+}

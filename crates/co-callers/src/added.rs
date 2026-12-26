@@ -1,0 +1,125 @@
+//! What a change adds, read from the text at its head: the index does not know it yet.
+
+use crate::Place;
+use crate::symbol::bare;
+use co_core::pattern;
+use co_core::regex::Regex;
+use std::sync::LazyLock;
+
+static ITEM: LazyLock<Regex> = pattern!(
+    r"^\s*(?:pub(?:\([^)]*\))? )?(?:(?:const )?(?:async )?(?:unsafe )?fn|const|static(?: mut)?|(struct|enum|union|trait|type)) (\w+)"
+);
+
+/// A function, a constant or a type that a change adds.
+#[derive(Debug)]
+pub(crate) struct Added {
+    /// Its name below its package, as the index will write it.
+    pub(crate) name: String,
+    /// Where it stands at the head.
+    pub(crate) at: Place,
+    /// Its first line there, its comment's.
+    pub(crate) first: u32,
+    /// Its last line there.
+    pub(crate) last: u32,
+    /// Whether it is a type or a trait.
+    pub(crate) is_type: bool,
+    /// The type of the `impl` around it.
+    pub(crate) of: Option<String>,
+    /// The trait of that `impl`.
+    pub(crate) implements: Option<String>,
+}
+
+/// The name of the function, the constant or the type that begins on `line`.
+pub(crate) fn defines(line: &str) -> Option<&str> {
+    Some(ITEM.captures(line)?.get(2)?.as_str())
+}
+
+impl Added {
+    /// What begins on the line `line` of `file`, whose text at the head is `lines`.
+    pub(crate) fn read(file: &str, lines: &[&str], line: u32) -> Option<Added> {
+        let at = line.checked_sub(1)? as usize;
+        let text = lines.get(at)?;
+        let own = defines(text)?;
+        let indent = indent(text);
+        let one_line = text.trim_end().ends_with([';', '}']);
+        let more = lines.iter().skip(at + 1).position(|line| {
+            let closes = line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
+            closes && self::indent(line) <= indent
+        });
+        let above = lines.iter().take(at).rev().take_while(|line| {
+            let line = line.trim_start();
+            line.starts_with("///") || line.starts_with("#[")
+        });
+        let first = line - u32::try_from(above.count()).ok()?;
+        let last = if one_line { at } else { at + 1 + more? };
+        let around = lines
+            .iter()
+            .take(at)
+            .rev()
+            .find(|line| !line.trim().is_empty() && self::indent(line) < indent);
+        let (of, implements) = around.and_then(|line| header(line)).unzip();
+        let mut name = module(file);
+        name.extend(of.clone());
+        name.push(own.to_owned());
+        Some(Added {
+            name: name.join("::"),
+            at: Place {
+                file: file.to_owned(),
+                line,
+            },
+            first,
+            last: u32::try_from(last + 1).ok()?,
+            is_type: ITEM.captures(text)?.get(1).is_some(),
+            of,
+            implements: implements.flatten(),
+        })
+    }
+}
+
+/// How far `line` is set in.
+pub(crate) fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// The type and the trait of the `impl` that `line` opens, or the trait that it defines.
+fn header(line: &str) -> Option<(String, Option<String>)> {
+    let line = line.trim().trim_end_matches('{');
+    let line = line.strip_prefix("unsafe ").unwrap_or(line);
+    if let Some(rest) = line.strip_prefix("impl") {
+        let rest = past_generics(rest);
+        let rest = rest.split(" where ").next().unwrap_or(rest);
+        return Some(match rest.split_once(" for ") {
+            Some((implements, of)) => (bare(of.trim()).to_owned(), Some(bare(implements.trim()).to_owned())),
+            None => (bare(rest.trim()).to_owned(), None),
+        });
+    }
+    let name = line.split_once("trait ")?.1;
+    let end = name
+        .find(|c: char| !c.is_alphanumeric() && c != '_')
+        .unwrap_or(name.len());
+    Some((name.get(..end)?.to_owned(), None))
+}
+
+/// `text` without the `<...>` that it begins with.
+fn past_generics(text: &str) -> &str {
+    let mut open = 0_usize;
+    for (at, letter) in text.char_indices() {
+        match letter {
+            '<' => open += 1,
+            '>' if !text.get(..at).is_some_and(|before| before.ends_with('-')) => open = open.saturating_sub(1),
+            _ => {}
+        }
+        if open == 0 {
+            return text.get(at + usize::from(letter == '>')..).unwrap_or_default();
+        }
+    }
+    text
+}
+
+/// The modules of `file` below its package.
+fn module(file: &str) -> Vec<String> {
+    let path = file.split_once("src/").map_or(file, |(_, path)| path);
+    let path = path.trim_end_matches(".rs").trim_end_matches("/mod");
+    let parts = path.split('/').filter(|part| !matches!(*part, "lib" | "main"));
+    parts.map(str::to_owned).collect()
+}

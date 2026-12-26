@@ -1,0 +1,7 @@
+# The words that make an ask its reader's alone, whole words in capitals or small letters: such an ask is offered to nobody
+# else of the role. Without the line the program's own list holds, which these are.
+alone = [
+  "fund", "funds", "credential", "credentials", "password", "passwords", "passkey", "passkeys", "secret", "secrets",
+  "private key", "private keys",
+]
+

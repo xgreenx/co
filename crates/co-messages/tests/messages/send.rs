@@ -12,9 +12,12 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{At, Build, Clock, CompanyRoles, CompanySession, Limit, Never, PullRequestRef, Refusal, StaffLimits};
+use co_core::{
+    At, Build, Clock, CompanyRoles, CompanySession, Config, Limit, Never, PullRequestRef, Refusal, StaffLimits,
+};
 use co_fixtures::clock::Hands;
 use co_fixtures::member_name;
+use co_fixtures::settings::configured;
 use co_messages::answer::{Asking, Served};
 use co_messages::doubles::OpenPrs;
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
@@ -203,6 +206,7 @@ impl Desk {
         })));
         let clock = Arc::new(Hands::at(at));
         let hearing = Arc::new(Ear::default());
+        let config = Config::load(&Build::compiled()).expect("the settings");
         let sending = Sending {
             room: Arc::clone(&room),
             staff: staff.clone(),
@@ -210,8 +214,7 @@ impl Desk {
             settlements: Arc::new(OpenPrs),
             hearing: hearing.clone(),
             clock: clock.clone(),
-            limits: Arc::new(limits),
-            roles: Arc::new(roles),
+            settings: configured(Config { roles, ..config }, limits),
         };
         Desk {
             _folder: folder,
@@ -856,6 +859,7 @@ fn a_review_ask_passes_over_a_member_that_takes_no_reviews() {
     let review = "please review https://github.com/o/r/pull/7";
     let desk = Desk::limited(StaffLimits {
         limits: vec![limit("dev-a", Never::Reviews), limit("me", Never::Anything)],
+        ..StaffLimits::default()
     });
     desk.ask("dev-b", "first, this one").unwrap_or_else(|e| panic!("{e}"));
     let over = vec!["dev-a takes no reviews (a test)".to_owned()];
@@ -883,6 +887,7 @@ fn a_message_on_a_fenced_repository_passes_over_its_member() {
     let fenced = || Never::Repos(vec!["o/deployment".parse().unwrap_or_else(|e| panic!("{e}"))]);
     let desk = Desk::limited(StaffLimits {
         limits: vec![limit("dev-a", fenced()), limit("me", Never::Anything)],
+        ..StaffLimits::default()
     });
     desk.ask("dev-b", "first, this one").unwrap_or_else(|e| panic!("{e}"));
     for text in [
@@ -900,6 +905,7 @@ fn a_message_on_a_fenced_repository_passes_over_its_member() {
     );
     let none = Desk::limited(StaffLimits {
         limits: vec![limit("rev-1", fenced())],
+        ..StaffLimits::default()
     });
     assert_eq!(
         none.ask("reviewer", "look at o/deployment").map(|_| ()),
@@ -918,6 +924,7 @@ fn a_message_on_a_fenced_repository_passes_over_its_member() {
 fn a_message_to_a_member_that_is_off_is_refused_with_the_reason() {
     let desk = Desk::limited(StaffLimits {
         limits: ["dev-a", "rev-1", "me"].map(|name| limit(name, Never::Anything)).into(),
+        ..StaffLimits::default()
     });
     let before = desk.room.read(Mailroom::next_id);
     for (address, name) in [("dev-a", "dev-a"), ("reviewer", "rev-1")] {

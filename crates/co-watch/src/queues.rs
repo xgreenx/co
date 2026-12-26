@@ -3,9 +3,10 @@
 use std::fmt;
 use std::sync::Arc;
 
+use co_core::PullRequestRef;
 use co_core::daemon::{Route, Serves};
-use co_core::{PullRequestRef, StaffLimits};
 use co_store::queue::{Queue, QueueError};
+use co_store::settings::Settings;
 use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +52,7 @@ pub struct Queues {
     /// What GitHub last told of the open requests, which earlier verdicts count among it.
     pub standings: Arc<OpenRequests>,
     /// What the standing members never take.
-    pub limits: StaffLimits,
+    pub settings: Settings,
 }
 
 impl Serves for Queues {
@@ -65,7 +66,7 @@ impl Serves for Queues {
             ci.is_some_and(|ci| ci.draft)
         };
         Ok(Queued {
-            queue: Queue::read(&self.store, &self.limits, &mut told.carried(), &draft)?,
+            queue: Queue::read(&self.store, &self.settings.now().limits, &mut told.carried(), &draft)?,
             behind: Behind::of(&told, self.store.now()),
         })
     }
