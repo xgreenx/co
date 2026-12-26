@@ -55,7 +55,7 @@ const WORKFLOWS: &str = ".github/";
 pub struct Hosted {
     /// The files that hold such tests, below the clone. Only their tests for macOS alone count.
     files: BTreeSet<String>,
-    /// How the branch of a run begins: the run's number ends it.
+    /// How the branch of a run begins: the start of its commit ends it.
     branch: String,
     /// The jobs whose log lists each test, in the order in which one stands in for another.
     pub jobs: Vec<String>,
