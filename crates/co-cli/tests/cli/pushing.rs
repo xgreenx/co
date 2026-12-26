@@ -175,7 +175,10 @@ fn a_workflow_that_a_merge_takes_back_to_an_older_version_is_named() {
     git(&pair.clone(), &["push", "-q", "origin", "HEAD:main"]);
     git(&pair.clone(), &["switch", "-q", "fix"]);
     git(&pair.clone(), &["merge", "-q", "--no-commit", "main"]);
-    git(&pair.clone(), &["checkout", &wider.to_string(), "--", ".github/workflows/ci.yml"]);
+    git(
+        &pair.clone(),
+        &["checkout", &wider.to_string(), "--", ".github/workflows/ci.yml"],
+    );
     git(&pair.clone(), &["commit", "-q", "-m", "merge"]);
     let sha = pair.at(&pair.clone(), "HEAD");
     let shown = pair.show(&sha).expect("shown").1.expect("a change");
