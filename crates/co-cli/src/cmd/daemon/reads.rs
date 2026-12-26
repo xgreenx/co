@@ -48,7 +48,7 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
                 tracing::warn!(%asker, %whose, %words, %error, "co daemon: a read on the owner's login is refused");
                 match error.spent() {
                     true => Ok(Answered::Spent(error.to_string())),
-                    false => Err(Refusal::new(error.to_string())),
+                    false => Err(error.into()),
                 }
             }
         }

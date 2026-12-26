@@ -1010,3 +1010,36 @@ fn a_closed_login_leaves_a_read_the_app_s() {
         }
     }
 }
+
+/// gh reads the branch's settings before its name. Break: hand on the name alone.
+#[test]
+fn a_branch_names_its_pull_request_as_gh_has_it() {
+    let folder = GhFolder::new(None);
+    let at = folder.dir.path();
+    at.init("main");
+    at.run(&["remote", "add", "origin", "https://github.com/o/r.git"]);
+    let path = env::var("PATH").expect("a PATH");
+    let env = Env([(OsString::from("PATH"), OsString::from(path))].into());
+    let (real, cwd) = (folder.gh.display().to_string(), at.display().to_string());
+    let shim = Shim {
+        real: &real,
+        env: &env,
+        cwd: &cwd,
+        public: None,
+        acts: &Acts::read(Path::new("no folder"), true),
+    };
+    for (merges, word) in [
+        (None, Some("main")),
+        (Some("refs/heads/main"), Some("main")),
+        (Some("refs/pull/9/head"), Some("9")),
+        (Some("refs/heads/another"), None),
+    ] {
+        if let Some(merges) = merges {
+            at.run(&["config", "branch.main.merge", merges]);
+        }
+        let args = ["pr", "view"].map(str::to_owned);
+        let read = shim.owners_read(&args).expect("a call").expect("a read of the owner's");
+        let last = read.as_ref().ok().and_then(|read| read.args().pop());
+        assert_eq!(last.as_deref(), word, "{merges:?}: {read:?}");
+    }
+}

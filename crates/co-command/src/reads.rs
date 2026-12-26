@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{Clock, Command, CommandRunner, Env, Repo, RunError, Whole as _, pattern};
+use co_core::{Clock, Command, CommandRunner, Env, Refuses, Repo, RunError, Whole as _, pattern};
 use jiff::{SignedDuration, Timestamp};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -20,11 +20,19 @@ use crate::shim::{GhCall, ShimEnv as _};
 /// How long one read may take, all its pages included.
 pub const DEADLINE: Duration = Duration::from_secs(60);
 /// How long a call waits for the daemon's answer: longer than the daemon takes at most.
-pub const ANSWER: Duration = DEADLINE.saturating_mul(2).saturating_add(Duration::from_secs(5));
+pub const ANSWER: Duration = DEADLINE.saturating_mul(3).saturating_add(Duration::from_secs(5));
 /// How many reads a member has in [`HOUR`]. GitHub gives the login 5,000, which merges and approvals share.
 pub const READS: usize = 600;
 /// What a read through all pages counts as: gh asks for each page by itself and has no option for the most.
 pub const PAGED: usize = 10;
+/// The entries of a page.
+const PAGE: usize = 100;
+/// The most entries a list gives.
+pub const MOST: usize = 1000;
+/// What members leave of the login's limit in an hour, for merges and approvals.
+pub const RESERVE: u32 = 1000;
+/// How long the login's limit is taken to stand as GitHub told it.
+const TOLD: SignedDuration = SignedDuration::from_mins(1);
 /// How many reads of a member run at once: each holds one of the daemon's connections.
 pub const AT_ONCE: usize = 8;
 /// The time that [`READS`] counts in, and that a public repository is taken for public.
@@ -39,6 +47,9 @@ const PATH: &str = "/usr/bin:/bin";
 /// A link to a pull request or an issue on GitHub, whole.
 static NUMBER_LINK: LazyLock<Regex> =
     pattern!(r"(?i)^https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)(?:[/?#].*)?$");
+
+/// The number of a pull request or an issue, whole.
+static NUMBER: LazyLock<Regex> = pattern!(r"^#?\d+$");
 
 /// The name of an account, whole.
 static ACCOUNT: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9-]*$");
@@ -119,7 +130,7 @@ pub enum NoRead {
 pub trait Here {
     /// Its repository.
     fn repo(&self) -> Option<Repo>;
-    /// The branch it stands on.
+    /// What names the pull request of the branch it stands on: the branch, or a number that the branch is set to.
     fn branch(&self) -> Option<String>;
 
     /// `route` with its repository in the places gh fills in.
@@ -158,6 +169,10 @@ enum Takes {
     Header,
     /// The method.
     Method,
+    /// How many entries, which gh asks for a hundred at a time.
+    Limit,
+    /// A branch.
+    Branch,
 }
 
 /// A flag a read may have: its short name, its long one and what it takes.
@@ -224,7 +239,7 @@ static FORMS: [Form; 10] = [
             (Some('d'), "draft", Takes::Nothing),
             (Some('H'), "head", Takes::Filter),
             (Some('l'), "label", Takes::Filter),
-            (Some('L'), "limit", Takes::Text),
+            (Some('L'), "limit", Takes::Limit),
             (Some('S'), "search", Takes::Filter),
             (Some('s'), "state", Takes::Filter),
         ],
@@ -244,7 +259,7 @@ static FORMS: [Form; 10] = [
             (Some('a'), "assignee", Takes::Filter),
             (Some('A'), "author", Takes::Filter),
             (Some('l'), "label", Takes::Filter),
-            (Some('L'), "limit", Takes::Text),
+            (Some('L'), "limit", Takes::Limit),
             (None, "mention", Takes::Filter),
             (Some('m'), "milestone", Takes::Filter),
             (Some('S'), "search", Takes::Filter),
@@ -264,7 +279,7 @@ static FORMS: [Form; 10] = [
         flags: &[
             (None, "exclude-drafts", Takes::Nothing),
             (None, "exclude-pre-releases", Takes::Nothing),
-            (Some('L'), "limit", Takes::Text),
+            (Some('L'), "limit", Takes::Limit),
             (Some('O'), "order", Takes::Text),
         ],
     },
@@ -272,7 +287,7 @@ static FORMS: [Form; 10] = [
         command: "repo",
         verb: Some("view"),
         names: Names::Repo,
-        flags: &[(Some('b'), "branch", Takes::Text)],
+        flags: &[(Some('b'), "branch", Takes::Branch)],
     },
     Form {
         command: "repo",
@@ -282,7 +297,7 @@ static FORMS: [Form; 10] = [
             (None, "archived", Takes::Nothing),
             (None, "fork", Takes::Nothing),
             (Some('l'), "language", Takes::Filter),
-            (Some('L'), "limit", Takes::Text),
+            (Some('L'), "limit", Takes::Limit),
             (None, "no-archived", Takes::Nothing),
             (None, "source", Takes::Nothing),
             (None, "topic", Takes::Filter),
@@ -338,6 +353,35 @@ pub enum Of {
     Nobody,
 }
 
+/// A text that gh or GitHub reads as steps between slashes.
+struct Steps<'a>(&'a str);
+
+impl Steps<'_> {
+    /// Whether each step stays where it stands, read as GitHub does, which takes the escapes out once: none is empty,
+    /// leads up, or holds what ends a path or is read once more.
+    fn stay(&self) -> bool {
+        self.0.split('/').all(|step| {
+            let step = percent_decode_str(step).decode_utf8_lossy();
+            let up = step.split('/').any(|part| part == "." || part == "..");
+            !step.is_empty()
+                && !up
+                && !step.contains(['%', '\\', '{', '}', '#', '?'])
+                && !step.contains(char::is_control)
+        })
+    }
+
+    /// Whether they are a name in git, as a branch or a tag has it. It holds no `:`, so gh reads no address in it.
+    fn name_a_ref(&self) -> bool {
+        let part = |part: &str| !part.starts_with('.') && !part.ends_with(['.', ' ']) && !part.ends_with(".lock");
+        self.stay()
+            && self.0.split('/').all(part)
+            && !self.0.contains([' ', '~', '^', ':', '*', '[', '%'])
+            && !self.0.starts_with('-')
+            && !self.0.contains("..")
+            && !self.0.contains("@{")
+    }
+}
+
 impl Of {
     /// Whose data the REST route `route` shows. A full address, a route that GitHub or gh may read otherwise and one that
     /// names neither a repository nor an account are refused.
@@ -345,23 +389,19 @@ impl Of {
         let strange = || NoRead::Strange(route.to_owned());
         let path = route.split('?').next().unwrap_or_default();
         let path = path.strip_prefix('/').unwrap_or(path);
-        let leaves = |step: &str| {
-            let step = percent_decode_str(step).decode_utf8_lossy();
-            let within = step.split('/').any(|part| part == "." || part == "..");
-            step.is_empty() || within || step.contains(['%', '\\', '{', '}', '#']) || step.contains(char::is_control)
-        };
-        if path.split('/').any(leaves) || route.contains(['#', '\\']) || route.contains(char::is_control) {
+        if !Steps(path).stay() || route.contains(['#', '\\']) || route.contains(char::is_control) {
             return Err(strange());
         }
         let mut steps = path.split('/');
-        match (steps.next(), steps.next(), steps.next()) {
-            (Some("repos"), Some(owner), Some(name)) => {
+        match (steps.next(), steps.next(), steps.next(), steps.next()) {
+            (Some("repos"), Some(owner), Some(name), _) => {
                 Ok(Of::Repo(format!("{owner}/{name}").parse().map_err(|_| strange())?))
             }
-            (Some("orgs" | "users"), Some(account), _) if ACCOUNT.is_match(account) => {
+            // What else stands below an account can show what the login alone may see elsewhere, such as its events.
+            (Some("orgs" | "users"), Some(account), None | Some("repos"), None) if ACCOUNT.is_match(account) => {
                 Ok(Of::Account(account.to_lowercase()))
             }
-            (Some("rate_limit"), None, None) => Ok(Of::Nobody),
+            (Some("rate_limit"), None, None, None) => Ok(Of::Nobody),
             _ => Err(strange()),
         }
     }
@@ -403,7 +443,7 @@ impl Read {
                 None => (Of::Repo(named.map_or_else(folder, Ok)?), None),
             },
             Names::Release => {
-                let word = word.map(Words::no_link).transpose()?;
+                let word = word.map(|tag| Words::named(tag, form.names)).transpose()?;
                 (Of::Repo(named.map_or_else(folder, Ok)?), word)
             }
             Names::Pull | Names::Issue => match word {
@@ -412,7 +452,10 @@ impl Read {
                         let repo = link[1].parse().map_err(|_| NoRead::Strange(word.clone()))?;
                         (Of::Repo(repo), Some(link[2].to_owned()))
                     }
-                    None => (Of::Repo(named.map_or_else(folder, Ok)?), Some(Words::no_link(word)?)),
+                    None => (
+                        Of::Repo(named.map_or_else(folder, Ok)?),
+                        Some(Words::named(word, form.names)?),
+                    ),
                 },
                 // As gh has it: the folder's branch counts in the folder's own repository alone.
                 None if form.names == Names::Pull && named.is_none() => {
@@ -445,12 +488,14 @@ impl Read {
         &self.of
     }
 
-    /// What it counts as among a member's reads.
+    /// What it counts as among a member's reads: the pages it asks for.
     fn counts(&self) -> usize {
-        match self.flags.iter().any(|(flag, _)| *flag == "paginate") {
-            true => PAGED,
-            false => 1,
-        }
+        let pages = self.flags.iter().filter_map(|(flag, value)| match *flag {
+            "paginate" => Some(PAGED),
+            "limit" => Some(value.as_ref()?.parse::<usize>().ok()?.div_ceil(PAGE)),
+            _ => None,
+        });
+        pages.max().unwrap_or(1)
     }
 
     /// gh's arguments.
@@ -568,12 +613,15 @@ impl Words {
         Some(Some(value.strip_prefix('=').unwrap_or(value).to_owned()))
     }
 
-    /// `word`, which names something in a repository by itself and is no address.
-    fn no_link(word: String) -> Result<String, NoRead> {
-        match word.is_empty() || word.contains("://") {
-            true => Err(NoRead::Strange(word)),
-            false => Ok(word),
-        }
+    /// `word`, a number or, but for an issue, the name of a tag or a branch: gh puts it into a route as it stands, and
+    /// takes one that looks like an address for a link.
+    fn named(word: String, names: Names) -> Result<String, NoRead> {
+        let number = NUMBER.is_match(&word);
+        let named = match names {
+            Names::Issue => number,
+            _ => number || Steps(&word).name_a_ref(),
+        };
+        named.then_some(word.clone()).ok_or(NoRead::Strange(word))
     }
 
     fn no_flag(&self, flag: &str) -> NoRead {
@@ -635,6 +683,8 @@ impl Takes {
                 name.is_some_and(|name| HEADERS.contains(&name.as_str())) && !value.contains(char::is_control)
             }
             Takes::Method => value == "GET",
+            Takes::Limit => value.parse::<usize>().is_ok_and(|limit| (1..=MOST).contains(&limit)),
+            Takes::Branch => Steps(value).name_a_ref(),
         }
     }
 }
@@ -651,6 +701,12 @@ pub enum ReadError {
     /// As many of the member's reads run as may at once.
     #[error("{AT_ONCE} of your reads on the owner's GitHub login run at once already: wait for one to end")]
     AtOnce,
+    /// What is left of the login's limit is for merges and approvals.
+    #[error(
+        "the owner's GitHub login has fewer than {RESERVE} calls left, which merges and approvals need: members read \
+         on it again from {0}"
+    )]
+    Reserved(Timestamp),
     /// The company's App is not on the account, and the repository is not public.
     #[error("{0} is no public repository, and the company's App is not on its account")]
     Private(Repo),
@@ -668,10 +724,12 @@ pub enum ReadError {
     NoText,
 }
 
+impl Refuses for ReadError {}
+
 impl ReadError {
     /// Whether the member has no read left for now, whatever it reads.
     pub fn spent(&self) -> bool {
-        matches!(self, ReadError::Spent(_) | ReadError::AtOnce)
+        matches!(self, ReadError::Spent(_) | ReadError::AtOnce | ReadError::Reserved(_))
     }
 }
 
@@ -712,6 +770,25 @@ pub struct OwnersGh<R, C> {
     members: Mutex<HashMap<String, Spent>>,
     /// When each repository outside the App's accounts was seen to be public.
     public: Mutex<HashMap<Repo, Timestamp>>,
+    /// The login's limit, and when GitHub told it.
+    left: Mutex<Option<(Timestamp, Limits)>>,
+}
+
+/// GitHub's two limits of the login.
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct Limits {
+    /// Of the REST API.
+    core: Limit,
+    /// Of GraphQL.
+    graphql: Limit,
+}
+
+/// One of them.
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct Limit {
+    remaining: u32,
+    /// When it is whole again, in seconds since 1970.
+    reset: i64,
 }
 
 impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
@@ -724,12 +801,16 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             home,
             members: Mutex::default(),
             public: Mutex::default(),
+            left: Mutex::default(),
         }
     }
 
     /// What gh prints for `read`, which `member` asks; `installed` tells whether the company's App is on an account.
     pub fn read(&self, member: &str, read: &Read, installed: impl Fn(&str) -> bool) -> Result<Shown, ReadError> {
         let running = self.spend(member, read.counts())?;
+        if *read.whose() != Of::Nobody {
+            self.leaves_enough()?;
+        }
         match read.whose() {
             Of::Nobody => {}
             Of::Account(account) if installed(account) => {}
@@ -767,6 +848,37 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             members: &self.members,
             member,
         })
+    }
+
+    /// Refuses where less than [`RESERVE`] is left of a limit of the login, as GitHub told it within [`TOLD`]. The look
+    /// itself counts against none; where it fails, GitHub's own limit holds.
+    fn leaves_enough(&self) -> Result<(), ReadError> {
+        let now = self.clock.now();
+        // Held through the look, so that reads side by side take one.
+        let mut left = self.left.lock().whole();
+        let known = left.filter(|(at, _)| now.duration_since(*at) < TOLD);
+        let limits = match known {
+            Some((_, limits)) => limits,
+            None => {
+                let ask = ["api", "--method=GET", "--jq=.resources", "--", "rate_limit"].map(str::to_owned);
+                let told = self.run(ask.into())?;
+                let Ok(limits) = serde_json::from_str::<Limits>(&told.out) else {
+                    return Ok(());
+                };
+                *left = Some((now, limits));
+                limits
+            }
+        };
+        drop(left);
+        let spent = [limits.core, limits.graphql]
+            .into_iter()
+            .filter(|limit| limit.remaining < RESERVE)
+            .map(|limit| limit.reset)
+            .max();
+        match spent.map(Timestamp::from_second) {
+            Some(Ok(reset)) if reset > now => Err(ReadError::Reserved(reset)),
+            _ => Ok(()),
+        }
     }
 
     /// Whether everybody may read `repo`, as GitHub said within the last hour.
