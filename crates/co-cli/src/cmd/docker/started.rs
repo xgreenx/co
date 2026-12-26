@@ -54,7 +54,7 @@ impl Started<'_, '_> {
     fn container(&self, env: &Env) -> Result<DockerWords, Refusal> {
         let build = self.company.build();
         if let Some(rules) = DockerRules::of(build)? {
-            let help = co_core::Command::new(["docker", "run", "--help"], HELP).env(env.clone());
+            let help = co_core::Command::new(["docker", "run", "--help"].map(str::to_owned), HELP).env(env.clone());
             let help = System::default()
                 .run(&help)
                 .and_then(Done::checked)

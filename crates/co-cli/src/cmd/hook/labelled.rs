@@ -65,7 +65,7 @@ impl<'l> Unlabelled<'l> {
 
     /// What the member reads of a container labelled as a test of `task`.
     pub fn told(&self, task: &str) -> String {
-        let Labels { test_of, keep } = self.labels;
+        let Labels { test_of, keep, .. } = self.labels;
         format!(
             "Its container got `--label {test_of}={task}`, so it may be removed once {task} is closed. One that is to \
              stay starts with `--label {keep}=<why>`."
