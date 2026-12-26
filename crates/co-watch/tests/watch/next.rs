@@ -28,13 +28,16 @@ use co_github::{
 use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
+use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record, Wake};
 use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
+use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
-use co_store::roster::FOLDER;
+use co_store::roster::{Change, Except, FOLDER};
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said, Tasks as _};
+use co_sys::Used;
 use co_watch::callersindex::{Reviewed as _, UnderReview};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
@@ -142,6 +145,7 @@ impl Desk {
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.folder.store(),
+            staff: None,
             told,
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
@@ -400,6 +404,7 @@ fn every() -> Next {
         conflicts: Vec::new(),
         conflicts_unread: false,
         behind: Some(Behind::Minutes(7)),
+        hold: None,
     }
 }
 
@@ -850,6 +855,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let standings = Arc::new(OpenRequests::of(room(cache.path())));
     let nexts = Nexts {
         store: Arc::clone(desk.folder.shared().reading()),
+        staff: Arc::new(KeptStaff::of(Arc::clone(desk.folder.shared().reading()))),
         standings: standings.clone(),
         holds: Arc::new(Items(Vec::new())),
         items: Arc::new(Items(vec![item("M-0008", true)])),
@@ -892,6 +898,14 @@ fn an_ask_after_a_look_asks_github_nothing() {
     github.asked.lock().expect("the reads").clear();
     github.batched.lock().expect("the reads").clear();
     let first = next(&nexts);
+    let looks_before = Used::so_far().looks;
+    let again = next(&nexts);
+    assert_eq!(
+        Used::so_far().looks,
+        looks_before,
+        "unchanged store needs no stamp look"
+    );
+    assert_eq!(again, first);
     assert_eq!(
         (&first.moves, first.questions.len(), first.asks.len()),
         (&alone.moves, 1, 0)
@@ -1108,6 +1122,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
     let desk = Desk::open();
     let reads = Reads {
         store: desk.folder.store(),
+        staff: None,
         told: None,
         conflicts: Some(&ConflictsTold::default()),
         ledger: None,
@@ -1839,4 +1854,88 @@ fn a_look_tells_the_reviews_at_a_head_nobody_wrote_of() {
         .reviews(&pr, Some(&head))
         .map(|reviews| reviews.len());
     assert_eq!(reviews, Ok(0));
+}
+
+/// Break: read every open task's plan for a developer who cannot receive the idle-rows move, skip a task's plan for its
+/// lead while a request is unsettled, or drop the owner's hold from [`Next`].
+#[test]
+fn developer_next_reads_no_plan_and_carries_the_hold() {
+    let desk = Desk::open();
+    let plan = "| task | owner | state |\n|---|---|---|\n| A | free (developer) | open |\n";
+    std::fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan).expect("a plan");
+    let hold = Change::Held {
+        at: AT.parse().expect("a moment"),
+        entry: "W-0001".to_owned(),
+        words: "stop all work".to_owned(),
+        except: Except::default(),
+    };
+    let line = hold.line().expect("a line");
+    desk.folder
+        .store()
+        .write(|write| write.add_lines(FOLDER, &[line], "staff"))
+        .expect("a hold");
+
+    let staff = KeptStaff::of(Arc::clone(desk.folder.shared().reading()));
+    staff.members().expect("warm staff");
+    let reads = Reads {
+        store: desk.folder.store(),
+        staff: Some(&staff),
+        told: None,
+        conflicts: Some(&ConflictsTold::default()),
+        ledger: None,
+        holds: &|_| Ok(Vec::new()),
+        questions: &|_| Ok(TaskQuestions::default()),
+    };
+
+    // While PR 9 is still unsettled: developer reads no plan.md, lead still reads plan.md.
+    let before = Used::so_far();
+    let dev = Next::of("local_developer", &reads, Vec::new()).expect("developer next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(after.files - before.files, 0, "developer reads no plan.md");
+    assert!(
+        dev.hold
+            .as_deref()
+            .is_some_and(|text| text.starts_with("held by Ada since ")),
+        "{:?}",
+        dev.hold
+    );
+
+    let before = Used::so_far();
+    Next::of("local_team-lead", &reads, Vec::new()).expect("lead next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(
+        after.files - before.files,
+        1,
+        "lead reads plan.md even with an open request"
+    );
+
+    // Once PR 9 settles: developer still reads no plan.md, lead receives the idle-rows move.
+    desk.write(
+        "manager",
+        PrSettled {
+            url: pull(URL),
+            state: PrState::Merged,
+        },
+    );
+    staff.members().expect("refresh staff");
+
+    let before = Used::so_far();
+    Next::of("local_developer", &reads, Vec::new()).expect("developer next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(after.files - before.files, 0, "developer reads no plan.md");
+
+    let before = Used::so_far();
+    let lead = Next::of("local_team-lead", &reads, Vec::new()).expect("lead next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    let moves = &lead.moves;
+    assert!(
+        moves
+            .iter()
+            .any(|m| m.why.iter().any(|why| why.contains("close or move on plan rows"))),
+        "{moves:?}"
+    );
 }

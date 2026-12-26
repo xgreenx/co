@@ -112,7 +112,7 @@ impl Sending {
             own,
             files: Vec::new(),
         });
-        let mut logged = self.send(asking, answer, resolves)?;
+        let mut logged = self.send(asking, answer, resolves, Some(reach))?;
         logged.sent.question = self.room.read(|mailroom| mailroom.question_of(item));
         Ok(match logged.resolved || own {
             true => Resolved::Sent(logged.sent),
@@ -144,7 +144,8 @@ impl Sending {
                     "{item} is no word of the owner's to you, and he reads nothing else"
                 ))
             })?;
-        if let Some(name) = self.answers_instead(asking.member.as_str(), word)? {
+        let (instead, reach) = self.answers_instead(asking.member.as_str(), word)?;
+        if let Some(name) = instead {
             return Err(Refusal::new(format!(
                 "{name} answers {word}, and the owner gets one answer: write to {name} what it should say"
             )));
@@ -155,13 +156,13 @@ impl Sending {
             own: true,
             files,
         };
-        self.send(asking, answer, Some(resolves))
+        self.send(asking, answer, Some(resolves), reach)
             .map(|logged| Resolved::Sent(logged.sent))
     }
 
     /// The name of the member whom `word` asks in `member`'s place; none where it asks `member` or nobody, or where
-    /// whom it asks left the staff or is off.
-    fn answers_instead(&self, member: &str, word: WordId) -> Result<Option<String>, Refusal> {
+    /// whom it asks left the staff or is off. Returns the staff snapshot read when it had to consult it.
+    fn answers_instead(&self, member: &str, word: WordId) -> Result<(Option<String>, Option<Reach>), Refusal> {
         let (sent, _) = self.room.read(|mailroom| mailroom.word_lines(word));
         let sent = sent.iter().map(Line::message).collect::<Result<Vec<Sent>, _>>()?;
         let asked: Vec<&str> = sent
@@ -170,15 +171,17 @@ impl Sending {
             .flat_map(|sent| sent.to.iter().map(String::as_str))
             .collect();
         if asked.contains(&member) {
-            return Ok(None);
+            return Ok((None, None));
         }
-        let directory = self.staff.reach()?.directory;
+        let reach = self.staff.reach()?;
+        let directory = &reach.directory;
         let limits = &self.settings.now().limits;
         let answers = |asked: &&str| directory.left(asked).is_none() && limits.off(directory.label(asked)).is_none();
-        Ok(asked
+        let instead = asked
             .into_iter()
             .find(answers)
-            .map(|asked| directory.label(asked).to_owned()))
+            .map(|asked| directory.label(asked).to_owned());
+        Ok((instead, Some(reach)))
     }
 
     /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
@@ -229,7 +232,8 @@ impl Sending {
             own: false,
             files: Vec::new(),
         };
-        self.send(asking, handed, Some(resolves)).map(|logged| logged.sent)
+        self.send(asking, handed, Some(resolves), Some(reach))
+            .map(|logged| logged.sent)
     }
 
     /// The caller's ask `item` parked until `until`, for `reason`: out of its queue until the event comes. A time

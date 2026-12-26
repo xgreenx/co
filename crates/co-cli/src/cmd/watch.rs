@@ -7,7 +7,6 @@ use co_core::{Refusal, daemon};
 use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
 use co_store::raised::TaskQuestions;
-use co_store::roster::Standing;
 use co_watch::conflicts::ConflictsTold;
 use co_watch::costs::{Hours, Table};
 use co_watch::duty::Records;
@@ -101,10 +100,11 @@ impl Company<'_> {
 
     /// Prints the owner's hold while one stands, then what waits on the caller.
     fn print_next(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        if let Standing::Held(hold) = Standing::of(&**self.reader()?) {
+        let next = self.next()?;
+        if let Some(hold) = &next.hold {
             out.print(format_args!("{hold}\n"))?;
         }
-        out.print(self.next()?)?;
+        out.print(next)?;
         Ok(ExitCode::SUCCESS)
     }
 
@@ -119,6 +119,7 @@ impl Company<'_> {
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.reader()?,
+            staff: None,
             told: None,
             conflicts: Some(&ConflictsTold::default()),
             holds: &|_| Ok(Vec::new()),
