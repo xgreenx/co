@@ -11,7 +11,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use co_command::git::GitCall;
-use co_core::{GitDir, PullRequestRef, Refusal, Repo};
+use co_core::{PullRequestRef, Refusal, Repo};
 use co_github::{GitHub as _, GitHubError, GitReads as _};
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
@@ -214,8 +214,10 @@ impl Held {
         };
         let repo = match push.remote.as_deref() {
             Some(url) if url.contains(':') || url.contains('/') => Repo::of_remote(url),
-            Some("origin") | None => GitDir::of(&push.folder).and_then(|git| git.origin()),
-            Some(_) => None,
+            named => {
+                let address = company.git()?.push_address(&push.folder, named)?;
+                address.and_then(|address| Repo::of_remote(&address))
+            }
         };
         let Some(repo) = repo else {
             return Ok(Some(Held::Unplaced(

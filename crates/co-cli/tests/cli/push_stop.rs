@@ -226,6 +226,36 @@ fn a_push_is_refused_while_gh_s_login_is_closed() {
     assert!(refused.contains("nothing was sent"), "{refused}");
 }
 
+/// Break: place a push by `origin` alone.
+#[test]
+fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    let clone = case.path("clone");
+    let engine = "https://github.com/ada/engine.git";
+    clone.run(&["remote", "set-url", "origin", "https://github.com/ada/shed.git"]);
+    clone.run(&["remote", "add", "engine", engine]);
+    clone.run(&["remote", "add", "split", "https://github.com/ada/shed.git"]);
+    clone.run(&["remote", "set-url", "--push", "split", engine]);
+    let ends = "is for rows Lights of";
+    for remote in ["engine", "split"] {
+        let refused = case.refused("ada", &["push", remote, "lights"]);
+        assert!(refused.contains(ends), "{remote}: {refused}");
+    }
+    assert_eq!(
+        case.goes("ada", &["push", "origin", "lights"]),
+        "",
+        "nothing is held in the shed"
+    );
+    assert_eq!(case.goes("ada", &["push"]), "");
+    fs::write(clone.join("a.txt"), "one\n").expect("a file");
+    clone.commit_paths(&["a.txt"], "one");
+    clone.run(&["config", "remote.pushDefault", "engine"]);
+    assert!(case.refused("ada", &["push"]).contains(ends));
+    let told = case.goes("ada", &["push", "nowhere", "lights"]);
+    assert!(told.contains("its remote is no GitHub repository co knows"), "{told}");
+}
+
 /// A gh that fails, and leaves the file `asked` beside itself.
 const FAILS: &str = "#!/bin/sh\ntouch \"$0.asked\"\necho 'gh: Server Error (HTTP 500)' >&2\nexit 1\n";
 

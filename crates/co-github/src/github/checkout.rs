@@ -59,6 +59,28 @@ impl Git {
         self.git.command(args).cwd(cwd)
     }
 
+    /// The address that a push from `cwd` goes to: that of the remote `named`, else of the one that git's settings choose
+    /// for the current branch. None without such a remote.
+    pub fn push_address(&self, cwd: &Path, named: Option<&str>) -> Result<Option<String>> {
+        let remote = match named {
+            Some(remote) => remote.to_owned(),
+            None => self.push_remote(cwd)?,
+        };
+        let told = self
+            .command(cwd, &["remote", "get-url", "--push", "--", &remote])
+            .within(&self.git.process)?;
+        Ok(told.ok().then(|| told.stdout.trim().to_owned()))
+    }
+
+    /// The remote that a push from `cwd` goes to where nobody names one: `origin` without a setting.
+    fn push_remote(&self, cwd: &Path) -> Result<String> {
+        let branch = format!("refs/heads/{}", self.current_branch(cwd)?);
+        let asks = ["for-each-ref", "--format=%(push:remotename)", &branch];
+        let told = self.command(cwd, &asks).answer(&self.git.process)?;
+        let remote = told.lines().next().map(str::trim).filter(|remote| !remote.is_empty());
+        Ok(remote.unwrap_or("origin").to_owned())
+    }
+
     fn pin_once(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
         if self.commit(cwd, commit.as_str())?.as_ref() != Some(commit) {
             return Ok(PinState::Unknown);
