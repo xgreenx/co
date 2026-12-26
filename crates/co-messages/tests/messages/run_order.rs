@@ -271,16 +271,24 @@ fn a_member_who_is_no_manager_orders_nothing() {
     assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
 }
 
-/// A company that names no repository in `stops_runs` has no run stopped, and GitHub is not asked.
+/// A company that names no repository in `stops_runs` has no run stopped, and GitHub is not asked; a start again
+/// needs no such word.
 ///
-/// Break: stop a run wherever a manager orders it.
+/// Break: stop a run wherever a manager orders it, or refuse a start again there too.
 #[test]
 fn a_stop_needs_the_company_s_word() {
     let desk = Desk::new();
-    let github = ScriptedGh::new(&[]);
+    let origin = Origin::with(&[CI]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
     let hands = Hands::showing(runs());
-    let mut orders = desk.orders(&github, &hands, nowhere());
-    orders.acts = Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers"));
+    let unnamed = || {
+        let mut orders = desk.orders(&github, &hands, origin.copies());
+        orders.acts = Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers"));
+        orders
+    };
+    let started = desk.order(unnamed(), BOSS, &ordered(OnRun::Again, Some(run()), None));
+    assert_eq!((started, hands.started().len()), (Ok(runs()), 1));
+    let orders = unnamed();
     let refused = desk.order(orders, BOSS, &ordered(OnRun::Stop, Some(run()), None));
     assert_eq!(
         refused,
@@ -289,7 +297,7 @@ fn a_stop_needs_the_company_s_word() {
                 .to_owned()
         )
     );
-    assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
+    assert_eq!(hands.started().len(), 1, "the stop started nothing");
 }
 
 /// A start again and a stop go by the login the company merges with, which the App's rights don't widen.
