@@ -14,4 +14,5 @@ permissions:
 # The called workflow stops an older run by itself. A `concurrency` here with its group would make the run wait for itself.
 jobs:
   callers:
+    # It gets no secret: it builds and runs a program from the main branch of that repository.
     uses: <program>/.github/workflows/callers.yml@main
