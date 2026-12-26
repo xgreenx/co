@@ -50,7 +50,7 @@ impl Seal {
     /// This seal with the bar of `plan` and `cases` of it under it too; refused where one that it holds has changed since.
     pub fn over<'p>(
         &self,
-        plan: &Plan,
+        plan: &'p Plan,
         cases: impl IntoIterator<Item = &'p Case>,
     ) -> Result<Seal, Broken> {
         let mut seal = self.clone();
