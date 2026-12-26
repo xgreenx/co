@@ -1149,6 +1149,14 @@ impl Task {
             })
     }
 
+    /// The newest note that answers why `row` took longer than its time.
+    pub fn late_answer(&self, row: &str) -> Option<Note<'_>> {
+        let answers = self
+            .notes()
+            .filter(|note| note.told.late.as_ref().is_some_and(|late| late.row == row));
+        answers.last()
+    }
+
     /// The assigned session id `session` runs as.
     pub fn member_of(&self, session: &Session) -> Option<&str> {
         if let Some((member, _)) = self.members.get_key_value(&session.id) {

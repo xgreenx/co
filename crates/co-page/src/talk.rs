@@ -13,6 +13,7 @@ use co_core::{
     Build,
     Clock,
     DecisionId,
+    Late,
     MemberName,
     Presence,
     PullRequestRef,
@@ -184,6 +185,9 @@ pub enum What {
         text: Option<Passage>,
         /// The files it carries.
         files: Vec<Attached>,
+        /// The row whose time ran out that it answers for, and the part of that time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        late: Option<Late>,
     },
     /// A question of the task that waits on the owner. It leaves the talk once it ends.
     Question {
@@ -589,6 +593,7 @@ impl Judge<'_> {
             by: self.reader.member(by),
             files: self.files(text.as_ref(), &told.files),
             text,
+            late: told.late.clone(),
         }
     }
 

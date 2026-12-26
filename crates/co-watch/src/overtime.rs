@@ -13,7 +13,9 @@ use std::{
 };
 
 use co_core::{
+    At,
     Build,
+    MANAGER,
     TaskId,
 };
 use co_ledger::{
@@ -103,7 +105,25 @@ pub struct OvertimeTold {
     /// asks nobody.
     #[serde(default)]
     asks: Option<BTreeSet<MessageId>>,
+    /// The questions at the end of a time whose answer the row's talk does not hold yet, by take.
+    #[serde(default)]
+    unanswered: BTreeMap<String, Unanswered>,
 }
+
+/// A question at the end of a take's time that waits for its answer in the talk of one of its rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Unanswered {
+    task: String,
+    rows: Vec<String>,
+    /// The member asked.
+    member: String,
+    at: Timestamp,
+    /// Whether the task's lead heard that it waits.
+    lead: bool,
+}
+
+/// How long a question at the end of a time waits for its answer before the task's lead hears of it.
+const ANSWER_WITHIN: SignedDuration = SignedDuration::from_mins(10);
 
 /// What one take gave, against its time.
 struct Used {
@@ -140,7 +160,10 @@ impl fmt::Display for Used {
             )?,
             Gone::All => write!(
                 f,
-                "The time of {names} is over: {used} used of {given}. What held it up?"
+                "The time of {names} is over: {used} used of {given}. What held it up? Answer in the row's talk: `co \
+                 tell {} --row {} --part <work|reviews|queues> --body-file -`; until then this stands, and in ten \
+                 minutes the task's lead hears of it.",
+                row.task, row.row
             )?,
         }
         write!(
@@ -305,7 +328,7 @@ impl Duty for Overtime {
                 if last.is_some_and(|last| last >= gone) {
                     continue;
                 }
-                asked.insert(key, gone);
+                asked.insert(key.clone(), gone);
                 if told.asked.is_none() {
                     continue;
                 }
@@ -320,14 +343,32 @@ impl Duty for Overtime {
                     clock: clock(longest, self.runs.turns(task, longest.id())?),
                     gone,
                 };
-                tells.push(Tell::notice(
-                    take.name.clone(),
-                    used.to_string(),
-                    Wake::Ride,
-                ));
+                let text = used.to_string();
+                tells.push(match gone {
+                    Gone::Half => Tell::notice(take.name.clone(), text, Wake::Ride),
+                    Gone::All => {
+                        told.unanswered.insert(
+                            key,
+                            Unanswered {
+                                task: task.id.clone(),
+                                rows: own.iter().map(|row| row.id().to_owned()).collect(),
+                                member: take.name.clone(),
+                                at: now,
+                                lead: false,
+                            },
+                        );
+                        Tell::owed(take.name.clone(), text, Wake::Now)
+                    }
+                });
             }
         }
         told.asked = Some(asked);
+        tells.extend(Overtime::unanswered(
+            &mut told.unanswered,
+            &all,
+            &look.roster,
+            now,
+        ));
         let stopped = look
             .roster
             .hold
@@ -341,6 +382,41 @@ impl Duty for Overtime {
 }
 
 impl Overtime {
+    /// Forgets each of `unanswered` that a row's talk in `tasks` answers, or whose task closed, and tells the lead of each
+    /// that waits [`ANSWER_WITHIN`] at `now`, once.
+    fn unanswered(
+        unanswered: &mut BTreeMap<String, Unanswered>,
+        tasks: &[Arc<Task>],
+        roster: &Roster,
+        now: Timestamp,
+    ) -> Vec<Tell> {
+        let mut tells = Vec::new();
+        unanswered.retain(|_, waits| {
+            let Some(task) = tasks.iter().find(|task| task.id == waits.task && task.open())
+            else {
+                return false;
+            };
+            let answered = waits.rows.iter().filter_map(|row| task.late_answer(row));
+            if answered.into_iter().any(|note| Timestamp::from(note.at) >= waits.at) {
+                return false;
+            }
+            if !waits.lead && now.duration_since(waits.at) >= ANSWER_WITHIN {
+                waits.lead = true;
+                let lead = task.standing_lead(roster).unwrap_or(MANAGER);
+                let rows = waits.rows.join(", ");
+                let text = format!(
+                    "co asked {} at {} why {rows} of {} ran over its time, and the row's talk holds no answer yet.",
+                    waits.member,
+                    At::from(waits.at),
+                    waits.task
+                );
+                tells.push(Tell::owed(lead, text, Wake::Now));
+            }
+            true
+        });
+        tells
+    }
+
     /// The question to each member of the staff whose asks had `given` and are in its hands still at `now`, but for those `told`.
     fn late(
         &self,

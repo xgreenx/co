@@ -9,6 +9,7 @@ use co_core::{
     At,
     PullRequestRef,
     TaskId,
+    TimePart,
     daemon::Route,
 };
 use co_store::{
@@ -111,6 +112,9 @@ pub struct Standing {
     /// What the owner reads of it; none in the answer of an older daemon.
     #[serde(default)]
     pub for_owner: Option<OwnerWords>,
+    /// The newest answer in its talk to why its time ran out; none while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<LateAnswer>,
     /// How many of its requests merged.
     pub merged: usize,
     /// Its requests that are open or merged, the open ones first.
@@ -164,6 +168,7 @@ impl Standing {
             time,
             next: stood.next.to_string(),
             for_owner: Some(stood.next.for_owner()),
+            late: None,
             merged: stood.merged,
             drafts: drafts.map(|one| one.pr.clone()).collect(),
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
@@ -181,6 +186,9 @@ impl fmt::Display for Standing {
         }
         if let Some(time) = &self.time {
             write!(f, ", {time}")?;
+        }
+        if let Some(late) = &self.late {
+            write!(f, ", {late}")?;
         }
         write!(f, ": {}", self.next)?;
         let all = self.requests.len();
@@ -263,6 +271,23 @@ impl fmt::Display for Counted {
     }
 }
 
+/// A member's answer in a row's talk to why its time ran out. It reads as `late for reviews: "<what it says>"`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateAnswer {
+    /// The part of the time it is about.
+    pub part: TimePart,
+    /// What it says, on one line.
+    pub text: String,
+    /// When it was written.
+    pub at: At,
+}
+
+impl fmt::Display for LateAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "late for {}: {:?}", self.part, self.text)
+    }
+}
+
 /// The time a row has and what it used of it, from its take to its last merge. It reads as `40 min of 55 min used: 25 min
 /// of work, 10 min for reviews, 5 min in queues; 15 min left`, and goes on with `; merged 30 min ago` for one whose
 /// requests all merged.
@@ -302,15 +327,15 @@ impl TimeParts {
         }
     }
 
-    /// The name of the part that took the most of the time used.
-    pub fn longest(&self) -> &'static str {
+    /// The part that took the most of the time used.
+    pub fn longest(&self) -> TimePart {
         let parts = [
-            (self.work, "work"),
-            (self.reviews, "reviews"),
-            (self.queue, "queues"),
+            (self.work, TimePart::Work),
+            (self.reviews, TimePart::Reviews),
+            (self.queue, TimePart::Queues),
         ];
         let longest = parts.iter().max_by_key(|(minutes, _)| *minutes);
-        longest.map_or("work", |(_, name)| name)
+        longest.map_or(TimePart::Work, |(_, part)| *part)
     }
 }
 

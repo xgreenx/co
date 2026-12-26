@@ -1025,6 +1025,7 @@ fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
         let told = Told {
             text: text.into(),
             files: vec![file("oven.png"), file("T-0008.png")],
+            late: None,
         };
         said.page.log("T-0001", second, "local_dev", told.into());
         match said.of("T-0001").entries.remove(0).what {

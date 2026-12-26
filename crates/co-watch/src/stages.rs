@@ -25,6 +25,7 @@ use co_core::{
     At,
     Build,
     Clock,
+    OneLine as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -42,6 +43,7 @@ use co_github::{
 use co_ledger::{
     stages::{
         Ask,
+        LateAnswer,
         Stages,
         StagesRoute,
         Standing,
@@ -585,7 +587,15 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
-            rows_told.insert(key, Standing::of(&stood, &requests, steps, used));
+            let mut standing = Standing::of(&stood, &requests, steps, used);
+            standing.late = task.late_answer(row.id()).and_then(|note| {
+                Some(LateAnswer {
+                    part: note.told.late.as_ref()?.part,
+                    text: note.told.text.one_line(),
+                    at: note.at,
+                })
+            });
+            rows_told.insert(key, standing);
         }
         Ok(Stages {
             before: self.last.keep(ask.task.as_ref(), &rows_told, &left_out),

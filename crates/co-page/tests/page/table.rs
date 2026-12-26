@@ -103,6 +103,7 @@ pub(crate) fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing 
         time: None,
         next: next.to_owned(),
         for_owner: None,
+        late: None,
         merged: 0,
         requests: requests.collect(),
         drafts: Vec::new(),

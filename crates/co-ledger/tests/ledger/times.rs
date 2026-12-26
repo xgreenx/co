@@ -5,7 +5,10 @@ use std::{
     fs,
 };
 
-use co_core::Build;
+use co_core::{
+    Build,
+    TimePart,
+};
 use co_ledger::{
     gripes::Minutes,
     stages::{
@@ -121,5 +124,5 @@ fn a_row_s_time_tells_its_parts() {
         time.to_string(),
         "1 h 10 min of 55 min used: 25 min of work, 40 min for reviews, 5 min in queues; 15 min over; merged 8 h ago"
     );
-    assert_eq!(parts.longest(), "reviews");
+    assert_eq!(parts.longest(), TimePart::Reviews);
 }

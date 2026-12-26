@@ -114,6 +114,24 @@ impl Desk {
 
     /// What a pass at `clock` asked the cook, where one point has 15 minutes and three have 40.
     fn asks(&self, clock: &str) -> Vec<String> {
+        let sent = self.sends(clock).into_iter();
+        sent.map(|(to, _, text)| {
+            assert_eq!(to, [COOK]);
+            text
+        })
+        .collect()
+    }
+
+    /// The cook answers in the talk of `row` why its time ran out, about `part`.
+    fn answers(&self, clock: &str, row: &str, part: &str) {
+        let late = format!(
+            r#""text":"The reviews came late.","late":{{"row":"{row}","part":"{part}"}}"#
+        );
+        self.logs(clock, "told", &late);
+    }
+
+    /// What a pass at `clock` sent, each with its readers and whether it is a notice.
+    fn sends(&self, clock: &str) -> Vec<(Vec<String>, bool, String)> {
         self.at(&format!("2026-12-17T{clock}:00Z"));
         let [build, queue] = ["build", "queue"].map(|name| self.tasks.root().join(name));
         for folder in [&build, &queue] {
@@ -134,11 +152,7 @@ impl Desk {
             panic!("the turn did not run")
         };
         let sent = ids.into_iter().map(|id| self.room.logged(id));
-        sent.map(|sent| {
-            assert_eq!((sent.to, sent.notice), (vec![COOK.to_owned()], true));
-            sent.text
-        })
-        .collect()
+        sent.map(|sent| (sent.to, sent.notice, sent.text)).collect()
     }
 }
 
@@ -250,7 +264,55 @@ fn a_member_is_asked_once_at_half_of_the_time_and_once_at_its_end() {
         ),
         "{end:?}"
     );
-    assert_eq!(desk.asks("12:00"), [""; 0]);
+    let later = desk.sends("12:00");
+    assert!(later.iter().all(|(to, ..)| *to != [COOK]), "{later:?}");
+}
+
+/// The question at the end stands until the row's talk answers it, and names how to answer. Breaks: send it as a notice;
+/// or leave out the command that answers it.
+#[test]
+fn the_question_at_the_end_waits_for_its_answer() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    assert!(desk.sends("10:20")[0].1);
+    let end = desk.sends("10:40");
+    assert_eq!(
+        (&end[0].0, end[0].1),
+        (&vec![COOK.to_owned()], false),
+        "{end:?}"
+    );
+    assert!(
+        end[0].2.contains(
+            "`co tell T-0001 --row Oven --part <work|reviews|queues> --body-file -`"
+        ),
+        "{end:?}"
+    );
+}
+
+/// Without an answer in the row's talk the task's lead hears of it once, ten minutes after the question; an answer
+/// before that ends it. Breaks: tell the lead before the ten minutes, again at each pass, or beside an answer.
+#[test]
+fn the_lead_hears_of_a_question_at_the_end_that_nobody_answers() {
+    let desk = Desk::kitchen(&[OVEN]);
+    desk.takes("10:00", "Oven");
+    desk.sends("10:20");
+    desk.sends("10:40");
+    assert_eq!(desk.sends("10:49"), []);
+    let lead = desk.sends("10:50");
+    assert_eq!(lead.len(), 1, "{lead:?}");
+    assert_ne!(lead[0].0, [COOK]);
+    assert!(
+        lead[0].2.starts_with("co asked cook at 2026-12-17T10:40:00+00:00 why Oven of T-0001 ran over its time"),
+        "{lead:?}"
+    );
+    assert_eq!(desk.sends("11:00"), []);
+
+    let answered = Desk::kitchen(&[OVEN]);
+    answered.takes("10:00", "Oven");
+    answered.sends("10:20");
+    answered.sends("10:40");
+    answered.answers("10:45", "Oven", "reviews");
+    assert_eq!(answered.sends("10:50"), []);
 }
 
 /// Breaks: ask at half beside an open request; or hold the end back for it.

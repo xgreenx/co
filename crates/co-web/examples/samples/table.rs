@@ -158,6 +158,7 @@ pub(crate) fn sample() -> Outcome<Table> {
                 says: "waits for".to_owned(),
                 lists: true,
             }),
+            late: None,
             merged: 0,
             requests: Vec::new(),
             drafts: Vec::new(),

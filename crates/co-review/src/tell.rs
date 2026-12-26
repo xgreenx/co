@@ -1,6 +1,7 @@
 //! `co tell`: what a member that works on a task tells the owner, in the task's talk on the page.
 
 use co_core::{
+    Late,
     Refusal,
     Told,
     attached::Attached,
@@ -21,17 +22,20 @@ use crate::company::{
 
 impl Company<'_> {
     /// Writes `text` into the log of an open task, with what `files` stores for it: nothing is stored for a note that is
-    /// refused. Whether this session's member told the owner something there on the same day already, in UTC.
+    /// refused; `late` names the row whose time ran out that it answers for. Whether this session's member told the owner
+    /// something there on the same day already, in UTC, answers about time aside.
     pub fn tell_owner(
         &mut self,
         task_id: &str,
         text: String,
+        late: Option<Late>,
         files: impl FnOnce() -> Result<Vec<Attached>, Refusal>,
     ) -> Result<bool, CompanyError> {
         let store = self.store;
         let bare = Told {
             text,
             files: Vec::new(),
+            late,
         };
         self.takes_note(&store.as_ref().load(task_id)?, &bare)?;
         let told = Told {
@@ -43,9 +47,13 @@ impl Company<'_> {
             self.takes_note(&task, &told)?;
             let today = write.now().utc_day();
             let member = task.member_of(&self.session);
-            let again = task.notes().any(|note| {
-                Some(note.by) == member && Timestamp::from(note.at).utc_day() == today
-            });
+            // An answer about a row's time is no note of the day's work.
+            let again = told.late.is_none()
+                && task.notes().any(|note| {
+                    Some(note.by) == member
+                        && note.told.late.is_none()
+                        && Timestamp::from(note.at).utc_day() == today
+                });
             self.append(write, task_id, told.into(), None)?;
             Ok(again)
         })
@@ -65,6 +73,17 @@ impl Company<'_> {
             return Err(
                 Refusal::new("the note is empty: say what the owner is to know.").into(),
             );
+        }
+        if let Some(late) = told
+            .late
+            .as_ref()
+            .filter(|late| !task.row_takes.contains_key(&late.row))
+        {
+            let why = format!(
+                "{} has no row `{}` that somebody took: its time ran out for nobody.",
+                task.id, late.row
+            );
+            return Err(Refusal::new(why).into());
         }
         let names = told.files.iter().map(|file| file.name.to_string());
         let mut texts = names.chain([told.text.clone()]);
