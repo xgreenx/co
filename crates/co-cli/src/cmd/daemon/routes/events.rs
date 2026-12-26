@@ -22,7 +22,7 @@ use co_store::publish::Logs;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::Arrivals;
 use co_watch::prs::{Hears, Prs};
-use co_watch::stages::StageReads;
+use co_watch::stages::{LastTold, StageReads};
 use co_watch::standings::RequestSources;
 use co_watch::waiting::WaitingSources;
 
@@ -100,6 +100,7 @@ impl Common<'_> {
             program: self.program.clone(),
             held: Mutex::default(),
             line: self.crowd.line.clone(),
+            last: LastTold::open(home.state_dir(id).join(LastTold::FILE)),
             clock: self.clock.clone(),
         };
         let stages = Arc::new(stages);

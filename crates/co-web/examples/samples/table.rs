@@ -109,7 +109,8 @@ pub(crate) fn sample() -> Outcome<Table> {
     let mut stages = Stages {
         rows: [].into(),
         failed: Some("https://github.com/acme/app/pull/8 is not read yet".to_owned()),
-        at: "2026-05-04T09:41:00+00:00".parse()?,
+        before: [].into(),
+        at: Some("2026-05-04T09:41:00+00:00".parse()?),
     };
     for (key, stage, next, moved, links) in ROWS {
         let mut standing = Standing {

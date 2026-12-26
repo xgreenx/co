@@ -23,8 +23,8 @@ use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, commit_id, pull, se
 use co_github::github::pull_request::Account;
 use co_github::{
     ActionsRun, Activity, Asked, Association, Carry, CheckStands, Ci, Compare, Conclusion, GitHubReview, Head,
-    HeadCheck, Issue, IssueText, KeptCarry, Known, Login, MainRow, Note, Outcome, PostId, ReviewState, RollupState,
-    RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement, Title,
+    HeadCheck, Issue, IssueText, KeptCarry, Known, Login, Note, Outcome, PostId, ReviewState, RollupState, RunEvent,
+    RunStand, RunStatus, SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -46,6 +46,7 @@ use co_watch::hook::{
     Reviews, RoomNotices, Settles, TaskSettles, Unlinked, WorkerReads,
 };
 use co_watch::mergelooks::HearsComplete;
+use co_watch::watched::LiveRows;
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
@@ -286,7 +287,7 @@ pub(crate) struct Ground {
     reach: Arc<dyn Reach>,
     limits: StaffLimits,
     claude: Prints,
-    pub(crate) mains: Vec<MainRow>,
+    pub(crate) mains: LiveRows,
     roles: CompanyRoles,
     build: Build,
 }
@@ -304,7 +305,7 @@ impl Ground {
             reach: Arc::new(Lost::default()),
             limits: StaffLimits::default(),
             claude: Prints::default(),
-            mains: Vec::new(),
+            mains: LiveRows::default(),
             roles: Build::compiled().roles().expect("the roles"),
             build: Build::compiled(),
         }

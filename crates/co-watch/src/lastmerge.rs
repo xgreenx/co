@@ -271,10 +271,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
     }
 
     fn pass(&mut self, told: &mut LastMergeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
-        let (merged, hold): (Vec<Merged>, _) = self.staff.read(|index, roster| {
-            let merged = index.tasks().filter_map(Merged::of).collect();
-            (merged, roster.hold.clone())
-        })?;
+        let (tasks, hold) = self.staff.read(|index, roster| (index.shared(), roster.hold.clone()))?;
+        let merged: Vec<Merged> = tasks.iter().filter_map(|task| Merged::of(task)).collect();
         let directory = self.staff.reach()?.directory;
         let of_co = merged.iter().flat_map(|merged| merged.of_co(told.0.get(&merged.task)));
         let unknown: BTreeSet<PullRequestRef> = of_co.filter(|pr| !self.holds.contains_key(*pr)).cloned().collect();
@@ -293,10 +291,19 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
                     told.0.get(&id).cloned().unwrap_or_default()
                 }
             };
-            for (row, ask) in &mut asks {
+            let due = asks.iter_mut().filter(|(row, ask)| {
                 let held = hold.as_ref().is_some_and(|hold| hold.holds(&id, row));
-                if ask.looks_again(now) && !held && self.all_but_live(&id, row) {
-                    ask.looked = Some(now.into());
+                ask.looks_again(now) && !held
+            });
+            let due: Vec<(&String, &mut Ask)> = due.collect();
+            if !due.is_empty()
+                && let Some(steps) = self.steps(&id, &tasks)
+            {
+                for (row, ask) in due {
+                    // Nothing is left of the row but the look at it live: no step of it that builds something is open.
+                    if steps.of_row(row).is_none_or(|steps| steps.to_build().is_none()) {
+                        ask.looked = Some(now.into());
+                    }
                 }
             }
             wanted.insert(id, asks);
@@ -362,13 +369,14 @@ impl<G: GitHub> LastMerge<G> {
         Ok(())
     }
 
-    /// Whether nothing is left of `row` of `task` but the look at it live: no step of it that builds something is open.
-    fn all_but_live(&self, task: &str, row: &str) -> bool {
-        match RowSteps::of(&*self.store, task) {
-            Ok(steps) => steps.of_row(row).is_none_or(|steps| steps.to_build().is_none()),
+    /// The steps of the rows of the task `id`, one of `tasks`; none where they do not read.
+    fn steps(&self, id: &str, tasks: &[Arc<Task>]) -> Option<RowSteps> {
+        let task = tasks.iter().find(|task| task.id == id)?;
+        match RowSteps::among(&*self.store, task, tasks) {
+            Ok(steps) => Some(steps),
             Err(error) => {
-                tracing::warn!(%task, %error, "co_watch::lastmerge: the steps did not read");
-                false
+                tracing::warn!(task = %id, %error, "co_watch::lastmerge: the steps did not read");
+                None
             }
         }
     }

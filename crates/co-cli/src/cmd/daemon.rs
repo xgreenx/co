@@ -502,7 +502,12 @@ impl Daemon {
         let known = Known::new(state).compared_by(Arc::new(copies));
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::logged(), Counts::default());
-        let github = Arc::new(serves.github(&main, &refused, &asked));
+        let parts = match serves {
+            Serves::Company => Parts::of(&Build::at(main.join(BUILD))).with_app(build),
+            Serves::Copy(_) => Parts::default(),
+            Serves::Rehearsal(_) => Parts::rehearsed(&Build::at(main.join(BUILD))),
+        };
+        let github = Arc::new(serves.github(&main, &parts.watched, &refused, &asked));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
@@ -516,11 +521,7 @@ impl Daemon {
             settings,
             store,
             id,
-            parts: match serves {
-                Serves::Company => Parts::of(&Build::at(main.join(BUILD))).with_app(build),
-                Serves::Copy(_) => Parts::default(),
-                Serves::Rehearsal(_) => Parts::rehearsed(&Build::at(main.join(BUILD))),
-            },
+            parts,
             main,
             serves,
         })
@@ -712,7 +713,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, &staff, clock.clone())?,
-            mains: self.parts.mains.clone(),
+            mains: self.parts.watched.clone(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
@@ -953,7 +954,7 @@ impl Daemon {
             // A verdict waits for no limit of the App's.
             github: self
                 .serves
-                .github(&self.main, &self.refused, &self.asked)
+                .github(&self.main, &self.parts.watched, &self.refused, &self.asked)
                 .with_reserve(),
             build: Build::at(self.main.join(BUILD)),
             installed: Installed { identify },
@@ -962,7 +963,10 @@ impl Daemon {
 
     /// GitHub, as what it serves may reach it.
     pub fn github(&self) -> Arc<Gh> {
-        Arc::new(self.serves.github(&self.main, &self.refused, &self.asked))
+        Arc::new(
+            self.serves
+                .github(&self.main, &self.parts.watched, &self.refused, &self.asked),
+        )
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such
