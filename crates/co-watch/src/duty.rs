@@ -81,7 +81,7 @@ impl Tell {
     }
 
     /// `text` as a notice that wakes the manager and the team leads now.
-    pub(crate) fn leads(text: &str) -> [Tell; 2] {
+    pub fn leads(text: &str) -> [Tell; 2] {
         [MANAGER, TEAM_LEAD].map(|address| Tell::notice(address, text, Wake::Now))
     }
 

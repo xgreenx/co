@@ -1046,6 +1046,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "settings check folder",
                 "settings lay folder",
                 "settings web folder",
+                "lock check",
                 "lock off",
                 "lock on",
                 "staff card",

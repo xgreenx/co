@@ -1260,7 +1260,8 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     Ok(())
 }
 
-/// Break: lay the lock without its switch, compare nothing in `settings check`, or leave out a place that is not there.
+/// The place holds a folder that nobody may list, so whatever goes through it fails. Breaks: lay the lock without its
+/// switch, compare nothing in `settings check` or go through the places there, or leave out a place that is not there.
 #[test]
 fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1295,13 +1296,28 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
         "{said}"
     );
     symlink("/", home.path().join("shut/out"))?;
-    let laid = Command::new(installed.program()?)
-        .args(["settings", "lay", "--lock"])
-        .args(root)
-        .env("HOME", home.path())
-        .output()?;
-    assert_eq!(laid.status.code(), Some(1), "a link leads out");
-    assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
+    let run = |args: &[&str], root: Option<&Path>| {
+        let mut run = Command::new(installed.program()?);
+        run.args(args).args(root).env("HOME", home.path());
+        Ok::<_, Box<dyn Error>>(run.output()?)
+    };
+    let laid = run(&["settings", "lay", "--lock"], root)?;
+    let said = String::from_utf8(laid.stderr)?;
+    assert!(
+        laid.status.code() == Some(1) && said.contains("leads out of it"),
+        "{said}"
+    );
+    let nobodys = home.path().join("shut/nobodys");
+    fs::create_dir(&nobodys)?;
+    fs::set_permissions(&nobodys, fs::Permissions::from_mode(0o000))?;
+    let said = co(&["settings", "check"], root)?.0;
+    fs::set_permissions(&nobodys, fs::Permissions::from_mode(0o700))?;
+    assert!(
+        said.contains("the lock: ~/gone is not there")
+            && !said.contains("~/shut")
+            && !said.contains("the lock is not checked"),
+        "{said}"
+    );
     let profile = fs::read_to_string(parts.join("profile.sb"))?;
     assert!(
         profile.contains("/shut\")") && profile.contains("/gone\")"),
@@ -1312,6 +1328,43 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
         assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
     }
+    Ok(())
+}
+
+/// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
+/// is found; or go through them with nothing said where none is.
+#[test]
+fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let shut = home.path().join("shut");
+    fs::create_dir(&shut)?;
+    fs::write(shut.join("word"), "made up")?;
+    let installed = Installed::with(&settings("office"))?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
+    let build = installed.0.path().join("build");
+    fs::create_dir(&build)?;
+    fs::write(build.join("shell.toml"), table)?;
+    Origin::git(installed.0.path(), &["init", "--quiet"])?;
+    let co = |act: &str| -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let ran = Command::new(installed.program()?)
+            .args(["lock", act])
+            .env("HOME", home.path())
+            .output()?;
+        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
+        Ok((ran.status.code(), said))
+    };
+    let none = "nothing in the closed places reads under the lock\n".to_owned();
+    assert_eq!(co("check")?, (Some(0), none));
+
+    fs::hard_link(shut.join("word"), home.path().join("copy"))?;
+    symlink("/", shut.join("out"))?;
+    let found = |said: &str| said.contains("word has a second name") && said.contains("out leads out of it");
+    let (code, said) = co("check")?;
+    assert!(code == Some(3) && found(&said), "{code:?}: {said}");
+    co("off")?;
+    let (code, said) = co("on")?;
+    assert!(code == Some(0) && found(&said), "{code:?}: {said}");
+    assert!(!home.path().join(".local/state/co/lock/off").exists());
     Ok(())
 }
 

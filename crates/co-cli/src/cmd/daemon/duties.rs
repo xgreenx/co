@@ -21,6 +21,7 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
+mod lock_gaps;
 mod locked;
 mod lost_entries;
 mod note_sources;
@@ -115,6 +116,7 @@ impl<'c> Starting<'c> {
         starting.left_approvals()?;
         starting.left_free()?;
         starting.left_rows()?;
+        starting.lock_gaps()?;
         starting.locked()?;
         starting.lost_entries()?;
         starting.note_sources()?;
