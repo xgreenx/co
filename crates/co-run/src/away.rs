@@ -3,7 +3,10 @@
 //! words. The files go there with the words, so what nobody released yet stays.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     num::NonZeroUsize,
     path::{
         Path,
@@ -29,6 +32,7 @@ use crate::{
 
 mod door;
 mod git;
+mod hosted;
 mod machine;
 mod macos;
 mod seen;
@@ -41,6 +45,11 @@ pub use door::{
 use git::{
     Change,
     Git,
+};
+pub use hosted::{
+    Branches,
+    Hosted,
+    Tests,
 };
 pub use machine::{
     Machine,
@@ -93,12 +102,20 @@ pub struct Leaves {
     /// The names of the files that say which packages a run needs: that machine holds those of `main` alone.
     #[serde(default)]
     pins: BTreeSet<String>,
+    /// The tests of each repository that GitHub's macOS machines run.
+    #[serde(default)]
+    hosted: BTreeMap<Repo, Hosted>,
 }
 
 impl Leaves {
     /// Whether the changes of `repo` may go before they are pushed.
     pub fn changes_of(&self, repo: &Repo) -> bool {
         self.unpushed.contains(repo)
+    }
+
+    /// The tests of `repo` that GitHub's macOS machines run.
+    pub fn hosted(&self, repo: &Repo) -> Option<&Hosted> {
+        self.hosted.get(repo)
     }
 
     /// Whether nobody outside may see `branch` yet.
@@ -169,6 +186,8 @@ pub struct Job {
     pub shown: Option<Sha>,
     /// The words of the command.
     pub command: Vec<String>,
+    /// Whether GitHub's macOS machines run it, once the commit is pushed to a branch of its own.
+    pub hosted: bool,
 }
 
 impl Job {
@@ -252,30 +271,40 @@ impl Away<'_> {
             address: self.github,
             runner: self.runner,
         };
-        let shown = match look {
-            Some(look) => look.came(),
-            None => github.shown(&git, repo),
-        }?;
-        let files = Files {
-            own: git.beyond(commit, &shown.heads)?,
-            git: &git,
-            commit,
-            tree,
-            since,
-            shown,
+        let hosted = match self.leaves.hosted(repo) {
+            Some(hosted) => hosted.picked(&git, tree, &what.command)?,
+            None => None,
         };
-        self.unseen(&files)?;
-        let public = files.public()?;
-        let shows = git.tree_of(&public)? == *tree;
-        let goes = match shows {
-            true => public,
-            false if !self.leaves.changes_of(repo) => {
-                return Err(Stays::Here(format!(
-                    "what {repo} holds no pushed commit of stays on this machine: git push"
-                )));
-            }
-            false => self.changes(&files, &public)?,
+        let files = || {
+            let shown = match look {
+                Some(look) => look.came(),
+                None => github.shown(&git, repo),
+            }?;
+            Ok(Files {
+                own: git.beyond(commit, &shown.heads)?,
+                git: &git,
+                commit,
+                tree,
+                since,
+                shown,
+            })
         };
+        if let Some(tests) = hosted {
+            let pushed = || {
+                let files = files()?;
+                let (goes, _) = self.leaving(repo, &files)?;
+                Hosted::commit(&git, &files.shown.main, &goes, &tests)
+            };
+            return Ok(Job {
+                repo: repo.clone(),
+                commit: pushed().map_err(|why| Hosted::held(&why))?,
+                shown: None,
+                command,
+                hosted: true,
+            });
+        }
+        let files = files()?;
+        let (goes, shows) = self.leaving(repo, &files)?;
         if self.pinned(&git, &goes)? != self.pinned(&git, &files.shown.main)? {
             return Err(Stays::here(
                 "it names other packages or submodules than main, and the other machine holds those of main",
@@ -292,7 +321,38 @@ impl Away<'_> {
             commit: goes,
             shown: shows.then_some(files.shown.main),
             command,
+            hosted: false,
         })
+    }
+
+    /// The commit of `files` that may leave, and whether GitHub shows it.
+    fn leaving(&self, repo: &Repo, files: &Files<'_>) -> Result<(Sha, bool), Stays> {
+        self.unseen(files)?;
+        let public = files.public()?;
+        if files.git.tree_of(&public)? == *files.tree {
+            return Ok((public, true));
+        }
+        if !self.leaves.changes_of(repo) {
+            return Err(Stays::Here(format!(
+                "what {repo} holds no pushed commit of stays on this machine: git push"
+            )));
+        }
+        Ok((self.changes(files, &public)?, false))
+    }
+
+    /// Whether a test that `what` picks starts a sandbox, so that GitHub's macOS machines run it.
+    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
+        let (Some(repo), Some(tree)) = (&what.repo, &what.tree) else {
+            return Ok(false);
+        };
+        let Some(hosted) = self.leaves.hosted(repo) else {
+            return Ok(false);
+        };
+        let git = Git {
+            clone: &what.clone,
+            runner: self.runner,
+        };
+        Ok(hosted.picked(&git, tree, &what.command)?.is_some())
     }
 
     /// The words that the other machine gets: `what`'s own, in its folder.

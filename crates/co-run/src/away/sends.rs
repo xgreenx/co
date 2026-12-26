@@ -24,9 +24,14 @@ use super::{
     Parcel,
     Search,
     Stays,
+    Tests,
     git::{
         Git,
         Objects,
+    },
+    hosted::{
+        Branch,
+        Hosted,
     },
 };
 use crate::entry::What;
@@ -44,6 +49,8 @@ pub struct Sends<'a> {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The other machine, or why there is none.
     pub machine: Result<Machine, Stays>,
+    /// Who hears what GitHub says of a commit that a run pushed.
+    pub tests: &'a dyn Tests,
 }
 
 impl Sends<'_> {
@@ -64,26 +71,76 @@ impl Sends<'_> {
         what: &What,
         since: At,
         look: Option<Look>,
-    ) -> Result<(&Machine, Job), Stays> {
-        let machine = self.machine.as_ref().map_err(Stays::clone)?;
-        let away = Away {
+    ) -> Result<(Result<&Machine, Stays>, Job), Stays> {
+        let machine = self.machine.as_ref().map_err(Stays::clone);
+        // GitHub's machines answer also while the other one is silent.
+        if let Err(why) = &machine
+            && !self.hosts(what)?
+        {
+            return Err(why.clone());
+        }
+        Ok((machine, self.away().job(what, since, look)?))
+    }
+
+    fn away(&self) -> Away<'_> {
+        Away {
             leaves: &self.leaves,
             github: self.github,
             search: self.search,
             runner: &*self.runner,
-        };
-        Ok((machine, away.job(what, since, look)?))
+        }
     }
 
-    /// Runs `what`, added at `since`, over there and gives its exit code. `waits` stands while it waits for a place.
+    /// Whether a test that `what` picks starts a sandbox, so that GitHub's macOS machines run it.
+    pub fn hosts(&self, what: &What) -> Result<bool, Stays> {
+        self.away().hosts(what)
+    }
+
+    /// Has GitHub's machines run `job` for run `id`, by a branch that ends with it.
+    fn hosted(
+        &self,
+        (id, what): (u64, &What),
+        hosted: &Hosted,
+        job: &Job,
+        log: &mut impl Write,
+    ) -> Result<i32, Stays> {
+        let name = hosted.branch(id);
+        let address = format!("{}/{}", self.github, job.repo);
+        let branch = Branch::of(
+            what,
+            Arc::clone(&self.runner),
+            address.clone(),
+            name.clone(),
+            &job.commit,
+        )?;
+        let push = || {
+            let git = Git {
+                clone: &what.clone,
+                runner: &*self.runner,
+            };
+            // The lease says that no such branch is there yet.
+            let lease = format!("--force-with-lease={name}:");
+            let to = format!("{}:{name}", job.commit);
+            git.read(&["push", &lease, &address, &to]).map(drop)
+        };
+        let ended = self.tests.ended(hosted, job, log, &push);
+        branch.ends();
+        ended
+    }
+
+    /// Runs run `id`, which is `what`, added at `since`, over there and gives its exit code. `waits` stands while it waits for a place.
     pub(crate) fn run(
         &self,
-        what: &What,
+        (id, what): (u64, &What),
         since: At,
         waits: &Path,
         log: &mut impl Write,
     ) -> Result<i32, Stays> {
         let (machine, job) = self.job(what, since, None)?;
+        if let Some(hosted) = self.leaves.hosted(&job.repo).filter(|_| job.hosted) {
+            return self.hosted((id, what), hosted, &job, log);
+        }
+        let machine = machine?;
         let runner = &*self.runner;
         let git = Git {
             clone: &what.clone,

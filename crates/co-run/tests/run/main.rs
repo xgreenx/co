@@ -204,6 +204,11 @@ fn a_run() {
             .ok()
             .filter(|_| turn.lane() == Lane::Away);
         let github = there.as_ref().map(|there| format!("file://{there}/github"));
+        let at = there.as_ref().map(PathBuf::from).unwrap_or_default();
+        let hears = away::Github {
+            shown: at.join("github/acme/tool"),
+            line: Some(at.join("pushed")).filter(|line| line.exists()),
+        };
         let starts = match (&there, &github) {
             (Some(there), Some(github)) => {
                 let lanes = Lanes::of(&Build::at(there)).expect("the settings");
@@ -218,6 +223,7 @@ fn a_run() {
                         silent: Duration::from_secs(20),
                         kept: 2_000_000,
                     }),
+                    tests: &hears,
                 }))
             }
             _ => std::env::var_os(script)

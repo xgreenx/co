@@ -1,0 +1,244 @@
+//! A run that GitHub's macOS machines test: macOS starts no sandbox inside another, so a test that starts one of its own
+//! fails in a locked session. Its files go to a branch of the run's own, which ends with the run.
+
+use std::{
+    collections::BTreeSet,
+    io::Write,
+    path::Path,
+    process,
+    sync::Arc,
+    thread::{
+        self,
+        JoinHandle,
+    },
+};
+
+use co_core::{
+    CommandRunner,
+    Sha,
+};
+use serde::Deserialize;
+use signal_hook::{
+    consts::SIGTERM,
+    iterator::{
+        Handle,
+        Signals,
+    },
+};
+
+use super::{
+    Job,
+    Leaves,
+    Stays,
+    git::Git,
+    macos::MacCode,
+};
+use crate::{
+    entry::What,
+    lanes::NamedTests,
+    runs::{
+        Runs,
+        RunsError,
+    },
+};
+
+/// The file of a pushed commit that lists the tests to run, a line each: `suite <name>` or `name <part of a name>`.
+const LIST: &str = "macos-tests.txt";
+/// The folder that says what GitHub's machines do.
+const WORKFLOWS: &str = ".github/";
+
+/// `[leaves.hosted."<owner>/<repository>"]` of `lanes.toml`: the tests of a repository that start a sandbox.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hosted {
+    /// The files that hold such tests, below the clone. Only their tests for macOS alone count.
+    files: BTreeSet<String>,
+    /// How the branch of a run begins: the run's number ends it.
+    branch: String,
+    /// The jobs whose log lists each test, in the order in which one stands in for another.
+    pub jobs: Vec<String>,
+}
+
+/// What GitHub says of a commit that was pushed for a run.
+pub trait Tests {
+    /// Has `push` push once GitHub's word on the commit of `job` would be heard, waits until `hosted` lists how the tests
+    /// ended that the job's command picks, writes that to `log` and gives the exit code.
+    fn ended(
+        &self,
+        hosted: &Hosted,
+        job: &Job,
+        log: &mut dyn Write,
+        push: &dyn Fn() -> Result<(), Stays>,
+    ) -> Result<i32, Stays>;
+}
+
+impl Hosted {
+    /// The tests that `command` picks, where one of them starts a sandbox: `tree` holds the run's files.
+    pub(crate) fn picked(
+        &self,
+        git: &Git<'_>,
+        tree: &Sha,
+        command: &[String],
+    ) -> Result<Option<NamedTests>, Stays> {
+        let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty())
+        else {
+            return Ok(None);
+        };
+        let all = git.files(tree)?;
+        let own: Vec<(&String, &String)> = self
+            .files
+            .iter()
+            .filter_map(|file| all.get_key_value(file))
+            .collect();
+        let texts = git.held(own.iter().map(|(_, id)| id.as_str()))?;
+        let code = MacCode::of(git, tree)?;
+        let picks = own.iter().zip(texts).any(|((file, _), text)| {
+            let text = String::from_utf8_lossy(&text);
+            code.runs_in(file, &text, &tests)
+        });
+        Ok(picks.then_some(tests))
+    }
+
+    /// The commit of the run's files `on`, with the list of `tests` beside them. Refused where they change what GitHub's
+    /// machines do since `main`: a push of that has reviews of its own.
+    pub(crate) fn commit(
+        git: &Git<'_>,
+        main: &Sha,
+        on: &Sha,
+        tests: &NamedTests,
+    ) -> Result<Sha, Stays> {
+        let base = git.read(&["merge-base", main.as_str(), on.as_str()])?;
+        let changed = git.changed(&Git::id(&base)?, on)?;
+        if let Some(change) = changed
+            .iter()
+            .find(|change| change.path.starts_with(WORKFLOWS))
+        {
+            return Err(Stays::Amiss(format!(
+                "it changes {}, which GitHub's machines would act on at once: leave that out of these files",
+                change.path
+            )));
+        }
+        let suites = tests.suites.iter().map(|suite| format!("suite {suite}\n"));
+        let names = tests.names.iter().map(|name| format!("name {name}\n"));
+        let list: String = suites.chain(names).collect();
+        let tree = git.with(&git.tree_of(on)?, LIST, &list)?;
+        git.commit(on, &tree)
+    }
+
+    /// The branch of run `id`.
+    pub(crate) fn branch(&self, id: u64) -> String {
+        format!("refs/heads/{}run-{id}", self.branch)
+    }
+
+    /// Why a run of `why` waits for GitHub alone.
+    pub(crate) fn held(why: &Stays) -> Stays {
+        match why {
+            Stays::Here(why) => Stays::Amiss(format!(
+                "a test of it starts a sandbox, which GitHub's Mac runs from a public branch, and {why}. Where it may not \
+                 be public yet, ask a team lead, who runs it with `--mac unpublished`"
+            )),
+            other => other.clone(),
+        }
+    }
+}
+
+/// A branch that one run pushed, and that is taken away again as the run ends, also where somebody ends it.
+pub(crate) struct Branch {
+    /// What deletes it.
+    delete: Arc<dyn Fn() + Send + Sync>,
+    signals: Handle,
+    ends: JoinHandle<()>,
+}
+
+impl Branch {
+    /// Hears from now on who ends the run, and then deletes the branch `name` of `address`, where it holds `commit`.
+    pub(crate) fn of(
+        what: &What,
+        runner: Arc<dyn CommandRunner + Send + Sync>,
+        address: String,
+        name: String,
+        commit: &Sha,
+    ) -> Result<Branch, Stays> {
+        let clone = what.clone.clone();
+        let lease = format!("--force-with-lease={name}:{commit}");
+        let delete = Arc::new(move || {
+            let git = Git {
+                clone: &clone,
+                runner: &*runner,
+            };
+            // One that was never pushed, or holds something else, stays as it is.
+            let gone = git.read(&["push", &lease, &address, &format!(":{name}")]);
+            if let Err(why) = gone {
+                tracing::warn!(%name, %why, "co run: the branch of a run is not deleted");
+            }
+        });
+        let mut heard = Signals::new([SIGTERM])
+            .map_err(|error| Stays::Shut(format!("no signal is heard: {error}")))?;
+        let signals = heard.handle();
+        let ends = Arc::clone(&delete);
+        let ends = thread::spawn(move || {
+            if heard.forever().next().is_some() {
+                ends();
+                process::exit(128 + SIGTERM);
+            }
+        });
+        Ok(Branch {
+            delete,
+            signals,
+            ends,
+        })
+    }
+
+    /// Deletes it, as the run is over.
+    pub(crate) fn ends(self) {
+        self.signals.close();
+        // One that hears of an end meanwhile deletes it itself and ends the process.
+        let _ = self.ends.join();
+        (self.delete)();
+    }
+}
+
+/// The branches that runs pushed for GitHub's macOS machines, as somebody beside those runs sees them.
+pub struct Branches<'a> {
+    /// The settings.
+    pub leaves: &'a Leaves,
+    /// Where the repositories are: [`GITHUB`](super::GITHUB).
+    pub github: &'a str,
+    /// Any repository of git: a push needs one to start in.
+    pub clone: &'a Path,
+    /// What runs git.
+    pub runner: &'a dyn CommandRunner,
+}
+
+impl Branches<'_> {
+    /// Deletes each one whose run is over, or that no run of `runs` has: a run whose process died leaves its own.
+    pub fn clear(&self, runs: &Runs) -> Result<(), Stays> {
+        let git = Git {
+            clone: self.clone,
+            runner: self.runner,
+        };
+        for (repo, hosted) in &self.leaves.hosted {
+            let address = format!("{}/{repo}", self.github);
+            let begins = format!("refs/heads/{}run-", hosted.branch);
+            let told = git.read(&["ls-remote", &address, &format!("{begins}*")])?;
+            for line in told.lines() {
+                let Some((commit, name)) = line.split_once('\t') else {
+                    continue;
+                };
+                // Somebody's own branch may begin alike.
+                let id = name.strip_prefix(&begins).map(str::parse);
+                let Some(Ok(id)) = id else {
+                    continue;
+                };
+                match runs.one(id) {
+                    Ok(seen) if seen.state.open() => continue,
+                    Ok(_) | Err(RunsError::Unknown(_)) => {}
+                    Err(error) => return Err(Stays::Shut(error.to_string())),
+                }
+                let lease = format!("--force-with-lease={name}:{commit}");
+                git.read(&["push", &lease, &address, &format!(":{name}")])?;
+            }
+        }
+        Ok(())
+    }
+}

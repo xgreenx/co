@@ -13,14 +13,26 @@ use co_github::{
     RunEvent,
     RunStatus,
 };
-use co_run::Ci;
+use co_run::{
+    Ci,
+    Hosted,
+    Job,
+    Runs,
+};
 use co_watch::{
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears as _,
     runqueue::{
         Answer,
         Asked,
         Said,
     },
     runwatch::Results,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 
 const REPO: &str = "ada/engine";
@@ -319,4 +331,114 @@ fn an_answer_names_the_first_tests_and_counts_the_rest() {
         "on GitHub, on Linux, with the commit merged into its base, these passed: engine a, engine b, engine c and 2 more: {link}"
     );
     assert_eq!(answer.to_string(), said);
+}
+
+/// The jobs of `macos.yml` that stand in for one another.
+const FIRST: &str = "Tests on macOS";
+const SECOND: &str = "Tests on macOS, second try";
+
+impl Case {
+    /// What the jobs on GitHub's Mac say of the tests that `command` picks.
+    fn pushed(&self, command: &str) -> Said {
+        let hosted: Hosted = toml::from_str(&format!(
+            "files = []\nbranch = \"macos/\"\njobs = [\"{FIRST}\", \"{SECOND}\"]"
+        ))
+        .expect("settings");
+        let job = Job {
+            repo: self.repo.clone(),
+            commit: self.commit.clone(),
+            shown: None,
+            command: command.split_whitespace().map(str::to_owned).collect(),
+            hosted: true,
+        };
+        Said::of_pushed(&hosted, &job, &self.github).expect("an answer")
+    }
+}
+
+/// Breaks: read a pull request's jobs; take a commit without a run for one that passed; say "on Linux".
+#[test]
+fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
+    let mut case = Case::new();
+    assert_eq!(case.pushed(NAMED), Said::Unseen);
+    case.run(7, RunEvent::Other, &[(FIRST, 1, Some(Conclusion::Failure))]);
+    case.log(7, LOG);
+
+    let Said::Answered(answer) = case.pushed(NAMED) else {
+        panic!("{:?}", case.pushed(NAMED));
+    };
+    assert!(!answer.passed());
+    let told = answer.ended().to_string();
+    assert!(
+        told.starts_with("these failed: ") && told.contains("turns::second"),
+        "{told}"
+    );
+
+    let Said::Answered(answer) = case.pushed("cargo test --test suite brakes") else {
+        panic!("the tests that failed are not picked");
+    };
+    assert!(answer.passed());
+    // A test that the log lacks did not pass.
+    assert!(matches!(
+        case.pushed("cargo test --test suite wings"),
+        Said::Silent(_)
+    ));
+}
+
+/// Break: take the first try's end for the answer, though it had no machine.
+#[test]
+fn a_try_without_a_machine_leaves_the_answer_to_the_next() {
+    let mut case = Case::new();
+    case.run(
+        7,
+        RunEvent::Other,
+        &[(FIRST, 1, Some(Conclusion::Cancelled)), (SECOND, 1, None)],
+    );
+    let jobs = case.github.attempts.get_mut(&(REPO.to_owned(), 7));
+    let [first, second] = &mut jobs.expect("the jobs")[..] else {
+        panic!("two jobs");
+    };
+    (first.machine, second.machine) = (false, false);
+    assert_eq!(case.pushed(NAMED), Said::Going(case.link(7)));
+}
+
+/// Breaks: write for a commit that no run waits for; write of a run that goes on.
+#[test]
+fn the_end_of_a_workflow_run_wakes_the_run_that_pushed_its_commit() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let runs = Runs::at(folder.path()).expect("the queue");
+    let commit: Sha = COMMIT.parse().expect("a commit");
+    let ended = |going| GitHubEvent {
+        delivery: None,
+        kind: Kind::WorkflowRun,
+        repo: REPO.parse().expect("a repository"),
+        number: None,
+        head: Some(commit.clone()),
+        outside: None,
+        going,
+        change: None,
+        branch: None,
+        workflow: Some("macos.yml".to_owned()),
+        base: None,
+    };
+    runs.hear(&ended(false));
+    assert!(!runs.github(&commit).exists());
+
+    let news = runs.hears_of(&commit).expect("the file");
+    let told = || {
+        std::fs::read_to_string(&news)
+            .expect("its text")
+            .lines()
+            .count()
+    };
+    runs.hear(&ended(true));
+    assert_eq!(told(), 0);
+    runs.hear(&ended(false));
+    assert_eq!(told(), 1);
+
+    let in_days = |days: i64| {
+        let now = Timestamp::now() + SignedDuration::from_hours(24 * days);
+        runs.drop_unheard(now.into()).expect("the folder");
+        news.exists()
+    };
+    assert!(in_days(6) && !in_days(8));
 }

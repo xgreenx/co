@@ -10,14 +10,18 @@ use std::{
 };
 
 use co_core::{
+    Build,
     Clock as _,
+    System,
     SystemClock,
 };
 use co_fixtures::Program as _;
 use co_run::{
+    Branches,
     End,
     GRACE,
     Lane,
+    Lanes,
     Out,
     State,
     What,
@@ -34,6 +38,7 @@ use super::{
         Bench,
         Outcome,
         TEST,
+        sandboxes,
     },
 };
 
@@ -364,4 +369,86 @@ fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
         fs::remove_file(format!("{git}/info/attributes"))?;
     }
     Ok(())
+}
+
+/// The words of a run whose test starts a sandbox.
+const BOXED: [&str; 5] = ["cargo", "test", "--test", "cli", "boxed"];
+
+/// Breaks: ask the other machine for it; leave the branch at the end.
+#[test]
+fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcome {
+    let (queue, bench) = (Queue::new(), sandboxes()?);
+    let what = What {
+        server: Some("it starts a sandbox".to_owned()),
+        ..bench.run(&BOXED)?
+    };
+    let id = sent(&queue, &bench, what, "exit 255")?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let said = format!("refs/heads/macos/run-{id} runs suite cli, name boxed");
+    assert!(queue.output(id).contains(&said), "{}", queue.output(id));
+    assert_eq!(branches(&bench)?, "refs/heads/main");
+    Ok(())
+}
+
+/// Break: hear no signal, and the branch of a run that somebody took out stays.
+#[test]
+fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
+    let (queue, bench) = (Queue::new(), sandboxes()?);
+    let line = bench.folder().join("pushed");
+    mkfifo(&line, Mode::S_IRWXU)?;
+    let id = sent(&queue, &bench, bench.run(&BOXED)?, "exit 255")?;
+    let mut told = String::new();
+    fs::File::open(&line)?.read_to_string(&mut told)?;
+    assert!(branches(&bench)?.contains(&format!("refs/heads/macos/run-{id}")));
+
+    let out = Out {
+        by: "Ada".to_owned(),
+        why: "no longer needed".to_owned(),
+        at: SystemClock.now().into(),
+    };
+    assert!(queue.runs.take_out(id, &out, GRACE)?);
+    assert_eq!(branches(&bench)?, "refs/heads/main");
+    Ok(())
+}
+
+/// Breaks: delete the branch of a run that goes on, or one that no run names.
+#[test]
+fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
+    let (queue, bench) = (Queue::new(), sandboxes()?);
+    let id = sent(&queue, &bench, bench.run(&TEST)?, "exit 255")?;
+    queue.ended(id);
+    let lanes = Lanes::of(&Build::at(bench.folder()))?;
+    let github = format!("file://{}", bench.folder().join("github").display());
+    for branch in [
+        format!("macos/run-{id}"),
+        "macos/run-mine".to_owned(),
+        "macos/door".to_owned(),
+    ] {
+        bench.push(&branch)?;
+    }
+    Branches {
+        leaves: lanes.leaving().ok_or("nothing leaves")?,
+        github: &github,
+        clone: bench.folder().join("clone").as_path(),
+        runner: &System::default(),
+    }
+    .clear(&queue.runs)?;
+    assert_eq!(
+        branches(&bench)?,
+        "refs/heads/macos/door\nrefs/heads/macos/run-mine\nrefs/heads/main"
+    );
+    Ok(())
+}
+
+/// The branches that the bench's GitHub holds.
+fn branches(bench: &Bench) -> Outcome<String> {
+    Bench::git_in(
+        &bench.shown(),
+        &["for-each-ref", "--format=%(refname)", "refs/heads"],
+    )
 }

@@ -39,6 +39,7 @@ pub mod lastmerge;
 pub mod leadlast;
 pub mod leadless;
 pub mod leftapprovals;
+pub mod leftbranches;
 pub mod leftrows;
 pub mod lints;
 pub mod listed;
