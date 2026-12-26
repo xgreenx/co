@@ -229,7 +229,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         store.write(|write| {
             let notes = Notes::of(write)?;
             let moving = Moving {
-                to,
+                to: to.clone(),
                 because: &because,
             };
             let signature = Signature {

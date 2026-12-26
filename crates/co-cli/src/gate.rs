@@ -19,6 +19,7 @@ use crate::{
         Reads,
         Show,
     },
+    handing::ToDaemon,
     landing::Landing,
 };
 use co_core::{
@@ -256,6 +257,13 @@ impl Company<'_> {
             ),
         };
         store.start()?;
+        // The company's daemon applies its commands' writes; it starts again by itself, so nobody waits for it here.
+        let store = match own.then(|| self.socket()).transpose()? {
+            Some(socket) => {
+                store.handing(ToDaemon(socket.clone().restarting_within(Duration::ZERO)))
+            }
+            None => store,
+        };
         // The publisher's log is named by the store's folder, which has to stand.
         let store = match own.then(|| self.publish(store.root())).flatten() {
             Some(publish) => store.publishing(publish),

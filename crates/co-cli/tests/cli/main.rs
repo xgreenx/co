@@ -91,3 +91,4 @@ mod watch;
 mod whole_task;
 mod word;
 mod write;
+mod writes;

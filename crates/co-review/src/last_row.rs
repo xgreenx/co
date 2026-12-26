@@ -801,9 +801,9 @@ impl Company<'_> {
         store.write(|write| {
             let board = LastBoard {
                 task_id,
-                board: self.board_in(write, &roster, known)?,
+                board: self.board_in(write, &roster, known.clone())?,
                 roster: &roster,
-                limits,
+                limits: limits.clone(),
             };
             let busy = board.board.busy(&roster);
             let mut last = BTreeMap::new();
@@ -844,9 +844,9 @@ impl Company<'_> {
         store.write(|write| {
             let board = LastBoard {
                 task_id,
-                board: self.board_in(write, &roster, known)?,
+                board: self.board_in(write, &roster, known.clone())?,
                 roster: &roster,
-                limits,
+                limits: limits.clone(),
             };
             board.record(self, write, member, ended)
         })
