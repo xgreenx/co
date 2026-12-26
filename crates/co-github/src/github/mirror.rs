@@ -284,6 +284,14 @@ impl Mirror<'_> {
         }
     }
 
+    /// The same, each of its gits ended after `deadline`.
+    pub fn within(self, deadline: Duration) -> Self {
+        Self {
+            git: self.git.with_deadline(deadline),
+            ..self
+        }
+    }
+
     /// Fetches `commits` by their ids and holds them beside what it holds.
     pub fn hold(&self, commits: &[&Sha]) -> Result<()> {
         self.open()?;

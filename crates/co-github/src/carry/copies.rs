@@ -21,6 +21,9 @@ use crate::github::{GitHub, Result};
 /// seven seconds. It may hold the store meanwhile.
 const ANSWER: Duration = Duration::from_secs(20);
 
+/// How long a fetch may take: whoever compares in that repository waits for it.
+const FETCH: Duration = Duration::from_secs(60);
+
 /// Who tells what two commits differ by, in place of the GitHub at hand.
 pub trait TellsCompares: Debug + Send + Sync {
     /// The compare of the base and the head of `pair` in `repo`; asked of `github` where nobody else is there to tell it.
@@ -48,7 +51,7 @@ impl Copies {
     /// The compare of the base and the head of `pair` in `repo`.
     pub fn compared(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compare> {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
-        let copy = self.mirrors.of(repo);
+        let copy = self.mirrors.of(repo).within(FETCH);
         let reading = turn.read().whole();
         let held = copy.compare(base, head)?;
         drop(reading);

@@ -101,6 +101,9 @@ fn a_copy_tells_each_kind_of_change() {
     shelf.write("hidden.txt", "two");
     shelf.write(".gitattributes", "hidden.txt binary\n");
     shelf.write("diff --git a.txt", "diff --git a/x b/x\n@@ -1 +1 @@\n");
+    symlink("target", at.join("new link")).expect("a link");
+    shelf.write("new.sh", "echo one\n");
+    fs::set_permissions(at.join("new.sh"), Permissions::from_mode(0o755)).expect("it runs");
     let head = shelf.commit("the change");
 
     let compare = shelf.compared(&base, &head).expect("the copy tells");
@@ -119,7 +122,7 @@ fn a_copy_tells_each_kind_of_change() {
         } = file(name);
         (status.as_str(), previous_filename.as_deref(), *changes, patch.is_some())
     };
-    assert_eq!(compare.files.len(), 10, "{compare:?}");
+    assert_eq!(compare.files.len(), 12, "{compare:?}");
     assert_eq!(told("edited.txt"), ("modified", None, 2, true));
     assert_eq!(
         file("edited.txt").patch.as_deref(),
@@ -140,6 +143,8 @@ fn a_copy_tells_each_kind_of_change() {
             .is_some_and(|patch| patch.ends_with("+two\n\\ No newline at end of file"))
     );
     assert_eq!(told("diff --git a.txt"), ("added", None, 2, true));
+    assert_eq!(told("new link"), ("added as 120000", None, 1, true));
+    assert_eq!(told("new.sh"), ("added as 100755", None, 1, true));
 
     let same = shelf.compared(&head, &head).expect("the copy tells");
     assert_eq!((same.files.len(), same.merge_base.as_str()), (0, head.as_str()));

@@ -254,7 +254,8 @@ impl fmt::Display for MergeMethod {
 pub struct FileDiff {
     /// Its path.
     pub filename: String,
-    /// GitHub's status: added, removed, modified, renamed, changed.
+    /// GitHub's status: added, removed, modified, renamed, changed; from a copy, `added as` its mode for a link or a
+    /// program.
     pub status: String,
     /// The old path of a rename.
     pub previous_filename: Option<String>,

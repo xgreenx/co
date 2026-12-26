@@ -29,6 +29,8 @@ pub(crate) const DIFF: [&str; 19] = [
 
 /// The mode of a file on the side where there is none.
 const NO_FILE: &str = "000000";
+/// The mode of a plain file.
+const PLAIN: &str = "100644";
 
 impl Compare {
     /// What [`DIFF`] `printed` between `merge_base` and a head; none where it reads otherwise.
@@ -79,7 +81,8 @@ impl<'p> Patch<'p> {
 
 impl FileDiff {
     /// The file of `entry`, git's line for it, whose paths come next in `fields` and its patch next in `patches`. One whose
-    /// mode or type changes has no patch: its lines alone would hide that.
+    /// mode or type changes has no patch: its lines alone would hide that. An added one that is a link or a program says so
+    /// in its status, as its lines would be those of a plain file.
     fn printed<'p>(
         entry: &[u8],
         fields: &mut impl Iterator<Item = &'p [u8]>,
@@ -114,7 +117,11 @@ impl FileDiff {
         let signed = |text: &String| text.split('\n').filter(|line| line.starts_with(['+', '-'])).count() as u64;
         Some(FileDiff {
             filename,
-            status: if same_mode { status } else { "changed" }.to_owned(),
+            status: match (status, is) {
+                _ if !same_mode => "changed".to_owned(),
+                ("added", mode) if mode != PLAIN => format!("added as {mode}"),
+                _ => status.to_owned(),
+            },
             previous_filename,
             blob: Some(if status == "removed" { old } else { new }.to_owned()),
             changes: patch.as_ref().map_or(0, signed),
