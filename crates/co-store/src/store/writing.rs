@@ -10,7 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use co_core::{Approvals, Clock, CommandRunner, Fold as _, IfThere as _, RunError};
 use co_sys::FileLock;
