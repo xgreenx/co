@@ -82,7 +82,7 @@ impl OpenPull {
         if drafts.is_empty() {
             return Ok(open);
         }
-        let checks = github.checks(&drafts)?;
+        let checks = github.checks(&drafts)?.whole()?;
         for one in open.iter_mut().filter(|one| one.draft) {
             let tested = |ci: &Ci| ci.outcome() == Some(Outcome::Passed);
             one.passed.take_if(|_| !checks.get(&one.pr).is_some_and(tested));

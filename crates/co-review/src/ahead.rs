@@ -93,10 +93,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let asked = (At::from(self.store.as_ref().now()), Instant::now());
         let read = github.checks(prs).and_then(|checks| Ok((checks, github.looks(prs)?)));
         match read {
+            // One that was not read is asked for alone, as one that is not here.
             Ok((checks, looks)) => Ahead {
                 asked: Some(asked),
-                checks,
-                looks,
+                checks: checks.apart().0,
+                looks: looks.apart().0,
                 ..Ahead::default()
             },
             Err(error) => {

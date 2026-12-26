@@ -74,6 +74,11 @@ impl Case {
     /// A program built at `program` serves, on a GitHub where request `url` merged as `merge`, a commit that the
     /// program's history holds where `holds` says so.
     fn serves(&mut self, program: &str, url: &str, merge: Option<&str>, holds: bool) {
+        self.duty = Case::duty(&self.desk, Case::telling(program, url, merge, holds), Some(program));
+    }
+
+    /// The GitHub that [`Case::serves`] asks.
+    fn telling(program: &str, url: &str, merge: Option<&str>, holds: bool) -> FakeGitHub {
         let mut github = FakeGitHub::new();
         let settled = Settlement {
             state: PrState::Merged,
@@ -100,7 +105,7 @@ impl Case {
                 false => github.lacks.insert(asked),
             };
         }
-        self.duty = Case::duty(&self.desk, github, Some(program));
+        github
     }
 
     fn plan(&self, row: &str) {
@@ -429,4 +434,22 @@ fn a_row_that_changes_no_program_is_ended_without_a_look() {
         ),
         "{told:?}"
     );
+}
+
+/// Break: end the pass with an error where the limit of the account of co's code is used up, or ask as if that merge
+/// were live.
+#[test]
+fn a_merge_that_was_not_read_is_asked_about_once_its_accounts_limit_is_back() {
+    let url = &program();
+    let mut case = Case::new();
+    case.links(url);
+    case.settles(url, PrState::Merged);
+    let mut github = Case::telling("bb", url, Some("cc"), true);
+    github
+        .paused
+        .extend(PROGRAM_REPOSITORY.split('/').next().map(str::to_owned));
+    case.duty = Case::duty(&case.desk, github, Some("bb"));
+    assert_eq!(case.told(), []);
+    case.serves("bb", url, Some("cc"), true);
+    assert_eq!(case.told().len(), 1);
 }

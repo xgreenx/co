@@ -7,7 +7,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{At, Changed, Conclusion, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_fixtures::tasks::commit_id;
-use co_github::{Commit, Compare, FileDiff, GitHub, GitHubError, Opened, PullRequest, PushKind, SearchKind};
+use co_github::{Answers, Commit, Compare, FileDiff, GitHub, GitHubError, Opened, PullRequest, PushKind, SearchKind};
 
 use crate::{repo, sha};
 
@@ -72,7 +72,7 @@ mod reads {
 
         gh.heads(&pr).expect_err("a refusal");
 
-        assert_eq!(gh.heads(&pr).expect("an answer").len(), 0);
+        assert_eq!(gh.heads(&pr).and_then(Answers::whole).expect("an answer").len(), 0);
     }
 
     /// Break: pause on each failure, and one repository GitHub does not show stops every read.
@@ -459,7 +459,11 @@ mod times {
         );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
         let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
-        let found = script.gh().settlements(&prs).expect("the settlements");
+        let found = script
+            .gh()
+            .settlements(&prs)
+            .and_then(Answers::whole)
+            .expect("the settlements");
         assert_eq!(
             found.get(&prs[0]),
             Some(&Settlement {

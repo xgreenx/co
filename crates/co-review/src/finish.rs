@@ -335,7 +335,7 @@ impl States {
             }
         }
         if let Some(github) = github.filter(|_| !unknown.is_empty()) {
-            let read = github.pr_states(&unknown)?;
+            let read = github.pr_states(&unknown)?.whole()?;
             settled.extend(unknown.into_iter().filter_map(|pr| {
                 let state = *read.get(&pr)?;
                 Some((pr, state))

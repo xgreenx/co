@@ -247,7 +247,7 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
                 None => return Ok(Some(format!("{} came to main through no pull request", one.commit))),
             }
         }
-        let settled = self.github.settlements(&prs)?;
+        let settled = self.github.settlements(&prs)?.whole()?;
         for pr in &prs {
             let Some(merge) = settled.get(pr) else {
                 return Ok(Some(format!("GitHub did not say how {pr} merged")));

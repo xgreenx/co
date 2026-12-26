@@ -33,6 +33,7 @@ pub use edits::Step;
 pub use lent::{CarryAnswer, CarryAsk, CarryQuestion, CarryRoute, Lent};
 pub use second_look::SecondLook;
 
+use crate::github::answers::Answers;
 use crate::github::beside::Beside as _;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{Base, Compare, Tips};
@@ -304,7 +305,7 @@ pub struct Carry<'a> {
 }
 
 /// Each answer by what was asked, with when it was read.
-type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
+type Answered<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 
 /// A PR's [`Base`], or why the read did not tell it.
 type KnownBase = Result<Base, Arc<GitHubError>>;
@@ -323,10 +324,10 @@ struct Read {
     /// What GitHub's events told; nothing in a carry that hears none.
     announced: Mutex<Announced>,
     /// Each commit GitHub did not find in a branch, by repository and branch.
-    apart: Answers<(Repo, String, Sha), ()>,
-    heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
+    apart: Answered<(Repo, String, Sha), ()>,
+    heads: Answered<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
-    failed: Answers<(PullRequestRef, Sha), CarryError>,
+    failed: Answered<(PullRequestRef, Sha), CarryError>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
     below: Mutex<LruCache<(PullRequestRef, Sha, Sha), Vec<Below>>>,
     /// Each commit found in a branch or below a head, by repository and that branch or head: it stays there.
@@ -1076,20 +1077,19 @@ impl<'a> Carry<'a> {
             .filter(|pr| self.known_base(&bases, pr, now).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let answer = self.github.tips(&asked).map_err(Arc::new);
-        for (pr, tips) in answer.iter().flatten() {
+        let (named, unread) = Answers::of(self.github.tips(&asked), &asked).apart();
+        for (pr, tips) in &named {
             self.keep_parents(&pr.repo, tips);
         }
         let at = (self.clock)();
-        let told = |pr: &PullRequestRef| match &answer {
+        let told = |pr: &PullRequestRef| match (named.get(pr), unread.why(pr)) {
+            (Some(tips), _) => Ok(tips.base.clone()),
+            (None, Some(error)) => Err(Arc::clone(error)),
             // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-            Ok(named) => named.get(pr).map(|tips| tips.base.clone()).ok_or_else(|| {
-                Arc::new(GitHubError::Failed {
-                    command: "gh api graphql".to_owned(),
-                    stderr: format!("GitHub names no base of {pr}"),
-                })
-            }),
-            Err(error) => Err(error.clone()),
+            (None, None) => Err(Arc::new(GitHubError::Failed {
+                command: "gh api graphql".to_owned(),
+                stderr: format!("GitHub names no base of {pr}"),
+            })),
         };
         bases.retain(|_, (at, _)| self.held || now.saturating_sub(*at) < STANDS);
         // What an event moves during the read is read again; how long a failure stands counts from its answer.

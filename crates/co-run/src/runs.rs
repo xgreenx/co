@@ -41,6 +41,8 @@ const OUTPUT: u64 = 4 << 20;
 /// How many ends say how long a command usually takes, and with how few nothing says it.
 const USUAL_OF: usize = 20;
 const USUAL_FROM: usize = 5;
+/// Among how many of the newest numbers they are looked for: each is a file to read.
+pub const USUAL_BACK: u64 = 2_000;
 /// The queue's folder, among the members' clones.
 const FOLDER: &str = "runs";
 
@@ -529,11 +531,13 @@ impl Runs {
     }
 
     /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same
-    /// repository, lane and words that came to an end of their own, quiet ones aside; none with fewer than
-    /// [`USUAL_FROM`].
+    /// repository, lane and words that came to an end of their own, quiet ones aside. None with fewer than
+    /// [`USUAL_FROM`] of them within the last [`USUAL_BACK`] numbers.
     pub fn usual(&self, what: &What) -> Result<Option<SignedDuration>, RunsError> {
         let mut took = Vec::new();
-        for id in self.ids()?.into_iter().rev() {
+        let ids = self.ids()?;
+        let newest = ids.last().copied().unwrap_or_default();
+        for id in ids.into_iter().rev().take_while(|id| id + USUAL_BACK > newest) {
             match Runs::read::<Entry>(&self.file(id, "json")) {
                 Ok(entry) => took.extend(entry.and_then(|entry| entry.took_as(what))),
                 Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::usual: a run is left out"),

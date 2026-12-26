@@ -20,6 +20,7 @@ use crate::act::workflow::OnRun;
 use crate::act::{
     Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Prepared, Ready, Rules, Seen, Stood, WaitsOn,
 };
+use crate::github::answers::Answers;
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::reader::AppLogin;
@@ -317,8 +318,20 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     /// How `pr` stands before the rules of its branch; none where GitHub doesn't say.
     fn rules(&self, pr: &PullRequestRef) -> Option<Rules> {
         let one = slice::from_ref(pr);
-        let checks = self.github.checks(one).ok()?.get(pr)?.required_checks();
-        let decision = self.github.merge_states(one).ok()?.get(pr)?.decision;
+        let checks = self
+            .github
+            .checks(one)
+            .and_then(Answers::whole)
+            .ok()?
+            .get(pr)?
+            .required_checks();
+        let decision = self
+            .github
+            .merge_states(one)
+            .and_then(Answers::whole)
+            .ok()?
+            .get(pr)?
+            .decision;
         Some(Rules { checks, decision })
     }
 

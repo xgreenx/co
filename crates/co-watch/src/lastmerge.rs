@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{At, PullRequestRef};
-use co_github::{GitHub, GitHubError};
+use co_github::{Answers, GitHub, GitHubError};
 use co_ledger::Reminders;
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
@@ -383,7 +383,10 @@ impl<G: GitHub> LastMerge<G> {
         if prs.is_empty() {
             return Ok(());
         }
-        let settled = self.github.settlements(prs)?;
+        let (settled, unread) = Answers::past_limit(self.github.settlements(prs), prs)?.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::lastmerge: they are asked about at the next pass");
+        }
         for pr in prs {
             let Some(commit) = settled.get(pr).and_then(|settled| settled.commit.as_ref()) else {
                 continue;
