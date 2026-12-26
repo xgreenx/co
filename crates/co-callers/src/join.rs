@@ -370,9 +370,9 @@ type Asked = (usize, Vec<String>, Vec<String>);
 struct Seen {
     /// The paths, which ends a circle of `use …::*`.
     asked: HashSet<Asked>,
-    /// Each `use` and other name, by its crate, module, name and number there. `use cup::cup` leads to itself by a path
-    /// that grows, so each is followed once.
-    used: HashSet<(usize, Vec<String>, String, usize)>,
+    /// Each `use` and other name that it is inside of, by its crate, module, name and number there; the name of a
+    /// `use …::*` is `*`. `use cup::cup` leads to itself by a path that grows.
+    inside: HashSet<(usize, Vec<String>, String, usize)>,
 }
 
 /// The crates of a repository.
@@ -471,25 +471,45 @@ impl Crates<'_> {
                     {
                         let more = other.iter().skip(1).chain(rest).cloned().collect();
                         self.follow((library, Vec::new(), more), seen, found);
-                    } else if seen.used.insert((number, module.clone(), first.clone(), at)) {
-                        let more = [&other[..], rest].concat();
-                        self.follow((number, module.clone(), more), seen, found);
+                    } else {
+                        let own = (number, module.clone(), first.clone(), at);
+                        self.follow_use(own, [&other[..], rest].concat(), seen, found);
                     }
                 }
             }
         }
-        if found.len() > known {
+        let outside = names.is_none() && !rest.is_empty() && self.is_outside(first);
+        if found.len() > known || outside {
             return;
         }
-        for glob in here.into_iter().flat_map(|here| &here.globs) {
-            let more = [&glob[..], &path[..]].concat();
-            self.follow((number, module.clone(), more), seen, found);
+        for (at, glob) in here.into_iter().flat_map(|here| &here.globs).enumerate() {
+            let own = (number, module.clone(), "*".to_owned(), at);
+            self.follow_use(own, [&glob[..], &path[..]].concat(), seen, found);
         }
         if found.len() == known
             && let Some(library) = self.library(first)
         {
             self.follow((library, Vec::new(), rest.to_vec()), seen, found);
         }
+    }
+
+    /// Goes on along the path that the `use` or other name `own` leads to, unless the lookup is inside of it.
+    fn follow_use(
+        &self,
+        own: (usize, Vec<String>, String, usize),
+        path: Vec<String>,
+        seen: &mut Seen,
+        found: &mut Vec<Found>,
+    ) {
+        if seen.inside.insert(own.clone()) {
+            self.follow((own.0, own.1.clone(), path), seen, found);
+            seen.inside.remove(&own);
+        }
+    }
+
+    /// Whether `name` is the crate of another repository.
+    fn is_outside(&self, name: &str) -> bool {
+        matches!(name, "std" | "core" | "alloc") || self.packages.contains_key(name) && self.library(name).is_none()
     }
 
     /// The library of the repository that code names `name`.

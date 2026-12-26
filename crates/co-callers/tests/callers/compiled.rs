@@ -153,6 +153,11 @@ pub mod brew {
 }
 pub use brew::brew;
 
+pub use std::cmp::*;
+pub fn least(one: u8) -> u8 {
+    min(one, 120)
+}
+
 pub fn leftmost() -> u8 {
     left::Kept(1).read()
 }
@@ -167,6 +172,7 @@ const MAIN: &str = "fn main() {
     shop::turned();
     shop::leftmost();
     shop::brew();
+    shop::least(1);
 }
 ";
 
@@ -363,6 +369,14 @@ fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {
 fn a_function_named_like_its_module_is_reached() -> Outcome {
     let found = way("shop/src/lib.rs", "        110\n", "        111\n")?;
     assert_eq!(found, is("brew::brew", "Command shop: main"));
+    Ok(())
+}
+
+/// Break: look for the crate of a `use …::*` through that `use` itself.
+#[test]
+fn a_function_beside_the_names_of_another_crate_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "min(one, 120)", "min(one, 121)")?;
+    assert_eq!(found, is("least", "Command shop: main"));
     Ok(())
 }
 
