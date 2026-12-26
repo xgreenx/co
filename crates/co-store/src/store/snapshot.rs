@@ -176,6 +176,24 @@ impl Tasks for Snapshot<'_> {
         Ok(commit.read.borrow().get(path).cloned())
     }
 
+    /// Files of the commit, those not read yet in one git.
+    fn read_many(&self, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>, StoreError> {
+        if let Record::Commit(commit) = &self.record {
+            let wanted: Vec<&str> = {
+                let read = commit.read.borrow();
+                paths
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|path| commit.blobs.contains_key(*path) && !read.contains_key(*path))
+                    .collect()
+            };
+            if !wanted.is_empty() {
+                commit.fetch(self.store, &self.place(), &wanted)?;
+            }
+        }
+        paths.iter().map(|path| self.read(path)).collect()
+    }
+
     fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
         match &self.record {
             Record::Folder => self.store.folders(),

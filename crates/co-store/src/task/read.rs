@@ -89,6 +89,12 @@ pub trait Tasks {
     /// A file's content; none when there is none.
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError>;
 
+    /// The contents of `paths`, in their order; none for one that is missing. A store that can read many at once asks
+    /// once for all of them.
+    fn read_many(&self, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>, StoreError> {
+        paths.iter().map(|path| self.read(path)).collect()
+    }
+
     /// The folders that hold an event log.
     fn folders(&self) -> Result<BTreeSet<String>, StoreError>;
 

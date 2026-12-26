@@ -219,7 +219,8 @@ impl Company<'_, Store> {
         }
         // The answers it gave stand for the verdict given anew, which then needs only the open ones.
         if !rows.is_empty() {
-            self.store.write(|write| write.add_answers(at.task_id, &rows, "review-answered"))?;
+            self.store
+                .write(|write| write.add_answers(at.task_id, &rows, "review-answered"))?;
         }
         let refused = format!(
             "{said}no verdict is recorded: {} question(s) of your role have no answer. \"cannot\" with its reason is \

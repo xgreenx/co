@@ -387,10 +387,7 @@ impl AnswerLog {
     /// The lines on `pr` in the folder of `task_id`, without a last line cut short: its own file's, else those of
     /// `answers.jsonl`.
     fn of(tasks: &(impl Tasks + ?Sized), task_id: &str, pr: &PullRequestRef) -> Result<AnswerLog, LogError> {
-        if let Some(rows) = AnswerLog::read_own(tasks, task_id, pr)? {
-            return Ok(AnswerLog(rows));
-        }
-        let mut rows = AnswerLog::shared(tasks, task_id)?;
+        let mut rows = AnswerLog::rows(tasks, task_id, [pr])?;
         rows.retain(|row| row.url == *pr);
         Ok(AnswerLog(rows))
     }
@@ -402,31 +399,22 @@ impl AnswerLog {
         task_id: &str,
         prs: impl IntoIterator<Item = &'p PullRequestRef>,
     ) -> Result<Vec<AnswerRow>, LogError> {
-        let mut rows = Vec::new();
+        let prs: Vec<&PullRequestRef> = prs.into_iter().collect::<IndexSet<_>>().into_iter().collect();
+        let mut paths = vec![format!("{task_id}/{}", TaskFile::Answers.name())];
+        paths.extend(prs.iter().map(|pr| format!("{task_id}/{}", AnswerLog::file(pr))));
+        let mut files = tasks.read_many(&paths)?.into_iter();
+        let shared = files.next().flatten().unwrap_or_default();
+        let mut rows = AnswerLog::parse(&String::from_utf8_lossy(&shared), TaskFile::Answers.name())?;
         let mut owned = HashSet::new();
-        for pr in prs.into_iter().collect::<IndexSet<_>>() {
-            if let Some(own) = AnswerLog::read_own(tasks, task_id, pr)? {
-                owned.insert(pr.clone());
-                rows.extend(own);
-            }
+        let mut own = Vec::new();
+        for (pr, file) in prs.into_iter().zip(files) {
+            let Some(file) = file else { continue };
+            owned.insert(pr);
+            own.extend(AnswerLog::parse(&String::from_utf8_lossy(&file), OWN_FILES)?);
         }
-        let mut shared = AnswerLog::shared(tasks, task_id)?;
-        shared.retain(|row| !owned.contains(&row.url));
-        shared.extend(rows);
-        Ok(shared)
-    }
-
-    /// The lines of the file of `pr` alone; none where it has none.
-    fn read_own(
-        tasks: &(impl Tasks + ?Sized),
-        task_id: &str,
-        pr: &PullRequestRef,
-    ) -> Result<Option<Vec<AnswerRow>>, LogError> {
-        let path = format!("{task_id}/{}", AnswerLog::file(pr));
-        let Some(data) = tasks.read(&path)? else {
-            return Ok(None);
-        };
-        AnswerLog::parse(&String::from_utf8_lossy(&data), OWN_FILES).map(Some)
+        rows.retain(|row| !owned.contains(&row.url));
+        rows.extend(own);
+        Ok(rows)
     }
 
     /// The lines of `answers.jsonl`, which an older co wrote for every pull request of the task.
