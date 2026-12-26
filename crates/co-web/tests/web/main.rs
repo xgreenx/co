@@ -129,7 +129,6 @@ use co_page::{
         DecisionsRoute,
     },
     disk::{
-        AskDisk,
         DiskFacts,
         DiskRoute,
         DiskStands,
@@ -2429,9 +2428,9 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     drop(held);
 }
 
-/// Break: keep a copy of the answer, and the second press on "Look again" begins no look.
+/// Break: keep a copy of the answer, and a page shows an old free space.
 #[test]
-fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
+fn each_ask_of_the_disk_reaches_the_daemon() {
     let stands = DiskStands {
         facts: DiskFacts {
             looked_at: None,
@@ -2451,15 +2450,13 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
     let page = Page::of(company.clone());
 
     for _ in 0..2 {
-        let answer = page.get("/answers/disk.look?again=true");
+        let answer = page.get("/answers/disk.look");
         assert_eq!(
             serde_json::from_str::<DiskStands>(&answer.body).expect("the answer"),
             stands
         );
-        assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: true }]);
+        assert_eq!(company.asked::<DiskRoute>(), [()]);
     }
-    page.get("/answers/disk.look");
-    assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: false }]);
 }
 
 /// Break: end the server at the first accept that fails for want of a descriptor.
