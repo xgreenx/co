@@ -234,6 +234,12 @@ pub enum StoreError {
         /// The store.
         root: PathBuf,
     },
+    /// Commits that the last pushes did not bring to origin would lie in the store's folder alone.
+    #[error(
+        "{0}: the last pushes failed, so the task store stays where it is. `co publish` pushes, its log says why one fails; then \
+         run this again"
+    )]
+    Late(Unpublished),
     /// A fetch between the checkout's repository and the store's own left a ref behind.
     #[error("{} did not get {name} at {commit}: the task store stays where it was", to.display())]
     NotBrought {

@@ -51,6 +51,7 @@ use crate::{
         GRAPH,
         PUBLISHING,
         PUSHES,
+        UNPUBLISHED,
     },
 };
 
@@ -75,6 +76,7 @@ impl Store {
     pub fn own_repository(&self) -> Result<String, StoreError> {
         let shared = self.movable()?;
         if self.is_linked()? {
+            self.published()?;
             self.fetch_own(&shared)?;
             self.standing_still(|| self.change_to_own(&shared))?;
         }
@@ -102,6 +104,20 @@ impl Store {
         }
         self.come_back()?;
         self.tip()
+    }
+
+    /// Refuses while pushes fail: after the move the commits that origin lacks lie in the store's folder alone. What a push
+    /// brings within [`UNPUBLISHED`] stops nothing, nor does a store that was never published.
+    fn published(&self) -> Result<(), StoreError> {
+        if !self.has(SEEN)? {
+            return Ok(());
+        }
+        match self.unpublished()? {
+            Some(waiting) if waiting.age(self.now()) > UNPUBLISHED => {
+                Err(StoreError::Late(waiting))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The checkout's git folder, where this store is one that moves: on its branch, there, and written from here.

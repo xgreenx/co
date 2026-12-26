@@ -25,15 +25,22 @@ use co_core::{
     RunError,
     System,
 };
-use co_fixtures::store::{
-    Clones,
-    git,
+use co_fixtures::{
+    clock::StoppedAt,
+    store::{
+        Clones,
+        git,
+    },
 };
 use co_store::store::{
     MARK,
     Store,
     StoreError,
     Writers,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 
 /// The branch by its full name.
@@ -398,6 +405,25 @@ fn a_copy_in_another_repository_leaves_that_one_alone() {
         assert_eq!(Office::commits(&copy), commits);
         assert_eq!(Office::commits(&other).len(), 1);
     }
+}
+
+/// While pushes fail, the move waits: the store's folder would alone hold what origin lacks. Break: move whatever is
+/// unpublished.
+#[test]
+fn a_store_whose_pushes_fail_stays_where_it_is() {
+    let office = Office::open();
+    let later = Timestamp::now() + SignedDuration::from_mins(5);
+    let store = office
+        .clones
+        .store(&office.main, Writers::Any)
+        .with_clock(StoppedAt(later));
+    let refused = store.own_repository();
+    assert!(matches!(refused, Err(StoreError::Late(_))), "{refused:?}");
+    assert!(office.root().join(".git").is_file());
+
+    let seen = "refs/remotes/origin/tasks";
+    office.root().git_run(&["update-ref", seen, HEADS]);
+    store.own_repository().expect("the move once all is published");
 }
 
 /// Break: move a store that is a plain folder, or one that this checkout may not write.
