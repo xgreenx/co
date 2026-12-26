@@ -455,20 +455,19 @@ impl Way<'_> {
             let open = self.update.github.pull_request(Some(&request), None, main.main);
             let open = open.at(Stage::Request)?;
             let tried = self.proofs().tried(&next.commit).at(Stage::Merge)?;
-            if tried.is_none_or(|tried| tried.head != open.head_sha) {
+            let Some(tried) = tried.filter(|tried| tried.head == open.head_sha) else {
                 let why = format!(
                     "{request} stands at {}, which no trial of this machine passed: close it and call again",
                     open.head_sha
                 );
                 return Err(why).at(Stage::Merge);
-            }
+            };
             if args.by_itself && open.draft {
                 // As it was opened: the call that did ended before it told the daemon, which makes it ready.
                 out.print(format_args!("{request} is open and not offered yet\n"))?;
                 let trials = Trials::of(&Build::at(main.main.join(BUILT))).at(Stage::Request)?;
-                let laid = self.proofs().beside_pin(&open.head_sha).at(Stage::Request)?;
                 return Ok(End::Opened(Opened {
-                    laid,
+                    laid: tried.laid,
                     pr: open.reference,
                     head: open.head_sha,
                     passed: trials.commands(),
@@ -695,6 +694,7 @@ impl Way<'_> {
         let record = Tried {
             head: tried.clone(),
             back: matches!(next.made, Made::Merge(_)),
+            laid: laid.clone(),
         };
         self.proofs().passed(&next.commit, &record).at(Stage::Trial)?;
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
