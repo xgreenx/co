@@ -273,6 +273,40 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     );
 }
 
+/// Breaks: read a file of any length; read a whole repository of any size; or leave out without a word what was not read.
+#[test]
+fn what_is_too_large_is_not_read_and_said() {
+    let mut case = Case::new();
+    let build = case.root().join("build");
+    fs::create_dir_all(&build).expect("a folder");
+    fs::write(build.join("lints.toml"), "").expect("the settings");
+    let asks = Linter {
+        build: Build::at(build),
+        ..case.linter()
+    };
+    let mebibyte = " ".repeat(1024 * 1024 - 1);
+    let long = format!("pub fn next(row: &Row) {{}}\n{mebibyte}");
+    let linted = case.said_by(&asks, &case.push("onchain/long.rs", &long));
+    assert_eq!(linted.finds, []);
+    let said = ["onchain/long.rs was not read: it has over 1048576 bytes"];
+    assert_eq!(linted.unread, said);
+
+    for number in 0..64 {
+        case.write(&format!("onchain/large/{number}.sol"), &mebibyte);
+    }
+    case.base = case.push("onchain/large/last.sol", &mebibyte);
+    let linted = case.said_by(&asks, &case.push("onchain/Late.sol", "error Late();\n"));
+    assert_eq!(linted.finds, []);
+    let [unread] = linted.unread.as_slice() else {
+        panic!("one line: {linted:?}")
+    };
+    assert!(
+        unread.starts_with("the repository was not compared"),
+        "{unread}"
+    );
+    assert!(!linted.read.is_empty(), "no approve waits for it");
+}
+
 /// Breaks: leave the old name of a renamed file out.
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {

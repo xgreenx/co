@@ -17,7 +17,10 @@ use similar::{
 use crate::{
     change::Edited,
     project::Project,
-    words::Tongue,
+    words::{
+        LONGEST,
+        Tongue,
+    },
 };
 
 /// A repository at the head of a change.
@@ -47,6 +50,9 @@ impl<'c> Tree<'c> {
             projects: OnceCell::new(),
         }
     }
+
+    /// The longest file in bytes that a lint reads.
+    pub const LONGEST: u64 = LONGEST as u64;
 
     /// Whether the lints over a whole repository read the file at `path`.
     pub fn reads(path: &str) -> bool {
