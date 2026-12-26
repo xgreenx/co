@@ -1006,6 +1006,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg read M-0001",
                 "msg wait",
                 "msg ring",
+                "wait list",
                 "wait show 1",
                 "word show W-0001",
                 "callers of",
