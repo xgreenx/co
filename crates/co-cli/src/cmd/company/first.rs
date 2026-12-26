@@ -3,8 +3,8 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::Refusal;
 use co_core::daemon::ask;
+use co_core::{Refusal, Repo};
 use co_messages::queue::QueueCheck;
 use co_watch::crowded::{FirstRoute, PutFirst};
 
@@ -17,6 +17,9 @@ use crate::{Checked, Command, Context};
 pub struct FirstArgs {
     /// The branch, as it waits in line
     branch: String,
+    /// Its repository, where the branch waits in the lines of several
+    #[arg(long, value_name = "OWNER/NAME")]
+    repo: Option<Repo>,
     /// Why it cannot wait its turn
     #[arg(long)]
     because: String,
@@ -28,8 +31,8 @@ impl Command for FirstArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let FirstArgs { branch, because } = self;
-        let put = PutFirst { branch, because };
+        let FirstArgs { branch, repo, because } = self;
+        let put = PutFirst { branch, repo, because };
         let before = ask::<FirstRoute>(ctx.company.daemon()?, &put, ANSWER)?;
         let branch = &put.branch;
         ctx.out

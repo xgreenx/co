@@ -140,6 +140,8 @@ impl Route for FirstRoute {
 pub struct PutFirst {
     /// Its branch.
     pub branch: String,
+    /// Its repository; none where one line alone holds the branch.
+    pub repo: Option<Repo>,
     /// Why, for those it goes past.
     pub because: String,
 }
@@ -519,16 +521,8 @@ impl<G: GitHub + Send + Sync + 'static> Answer<FirstRoute> for Arc<Crowd<G>> {
             because: ask.because,
             told: false,
         };
-        self.line.put_first(&ask.branch, first).map_err(|waiting| {
-            let waiting = match waiting.as_slice() {
-                [] => "nothing waits".to_owned(),
-                waiting => format!("these wait: {}", waiting.join(", ")),
-            };
-            Refusal::new(format!(
-                "the branch {} waits in no line for a place: {waiting}",
-                ask.branch
-            ))
-        })
+        let put = self.line.put_first(&ask.branch, ask.repo.as_ref(), first);
+        put.map_err(|why| Refusal::new(format!("the branch {}: {why}", ask.branch)))
     }
 }
 

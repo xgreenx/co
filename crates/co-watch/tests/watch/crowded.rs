@@ -376,20 +376,24 @@ fn the_first_in_line_hears_of_a_free_place_and_then_the_next() {
     assert_eq!(in_line(&crowding), ["sign"]);
 }
 
-/// Breaks: call a branch whose commits another request brings; keep the place it was called for from that request; or let go
-/// one whose last commit no request has, or its own draft alone.
+/// Breaks: call a branch that another request took in; keep the place it was called for from that request; or let go one that
+/// a request merely stands on.
 #[test]
 fn a_branch_that_another_request_holds_leaves_the_line() {
     let brings = OpenPull {
         draft: true,
+        body: "Why.\n\n**Joined**\n\n- The oven, from the branch `oven`\n".to_owned(),
         commits: vec![
             "b".repeat(40).parse().expect("a commit"),
             "a".repeat(40).parse().expect("a commit"),
         ],
         ..open(9, "a.rs")
     };
+    // It stands on the branch `door`.
     let own = OpenPull {
-        commits: vec!["c".repeat(40).parse().expect("a commit")],
+        commits: ["d", "c"]
+            .map(|letter| letter.repeat(40).parse().expect("a commit"))
+            .into(),
         draft: true,
         ..open(12, "c.rs")
     };
@@ -695,6 +699,7 @@ fn a_team_lead_puts_a_change_first_in_line() {
         };
         let put = PutFirst {
             branch: branch.to_owned(),
+            repo: None,
             because: "each build waits for it.".to_owned(),
         };
         Answer::<FirstRoute>::answer(&crowding.judge.0, &asking, put).map_err(|why| why.to_string())
@@ -702,7 +707,7 @@ fn a_team_lead_puts_a_change_first_in_line() {
     let refused = first(&crowding, "developer", "sign").expect_err("no lead");
     assert!(refused.contains("team-lead's word"), "{refused}");
     let unknown = first(&crowding, "team-lead", "roof").expect_err("not in line");
-    assert!(unknown.contains("these wait: oven, door, sign"), "{unknown}");
+    assert!(unknown.contains("Those that wait: oven, door, sign"), "{unknown}");
     assert_eq!(first(&crowding, "team-lead", "sign"), Ok(0));
     assert_eq!(in_line(&crowding), ["sign", "oven", "door"]);
 
@@ -724,6 +729,13 @@ fn a_team_lead_puts_a_change_first_in_line() {
         ..waits(None, "mend")
     });
     assert_eq!(in_line(&crowding), ["mend", "sign", "oven", "door", "roof"]);
+
+    crowding.judge.0.line.join(Finished {
+        repo: HIDDEN.parse().expect("a repository"),
+        ..waits(None, "door")
+    });
+    let several = first(&crowding, "team-lead", "door").expect_err("in two lines");
+    assert!(several.contains(&format!("{REPO} and {HIDDEN}: name one")), "{several}");
 }
 
 /// Break: ring for each event, though nobody waits there; or for a check that ended.

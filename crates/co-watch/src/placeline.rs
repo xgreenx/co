@@ -13,6 +13,7 @@ use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::duty::{News, Tell};
 use crate::event::{GitHubEvent, PrChange};
@@ -41,6 +42,17 @@ pub struct First {
     pub because: String,
     /// Whether the authors it went past heard of it.
     pub told: bool,
+}
+
+/// Why no change was put first.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub(crate) enum NotFirst {
+    /// None of that name waits; those that do, by their branches.
+    #[error("it waits in no line for a place. Those that wait: {}", if .0.is_empty() { "none".to_owned() } else { .0.join(", ") })]
+    Unknown(Vec<String>),
+    /// One waits in each of these repositories.
+    #[error("it waits in {}: name one with `--repo`", .0.iter().map(Repo::to_string).collect::<Vec<_>>().join(" and "))]
+    Several(Vec<Repo>),
 }
 
 /// What goes before what in the line of a repository.
@@ -139,12 +151,13 @@ impl Finished {
         }
     }
 
-    /// Whether another of the `open` requests of its repository brings all its commits.
+    /// Whether one of the `open` requests of its repository took it in, as its text says, up to its last commit. One that
+    /// merely stands on it waits for it.
     fn is_brought(&self, open: &[OpenPull]) -> bool {
-        let others = open
+        let took = open
             .iter()
-            .filter(|one| Some(&one.pr) != self.own.as_ref() && (one.fork || one.branch != self.tip.branch));
-        others.flat_map(|one| &one.commits).any(|held| *held == self.tip.head)
+            .filter(|one| !one.fork && one.change().took_in(&self.tip.branch));
+        took.flat_map(|one| &one.commits).any(|held| *held == self.tip.head)
     }
 
     /// Whether its author heard of a place and let it go by.
@@ -356,17 +369,19 @@ impl PlaceLine {
         }
     }
 
-    /// Puts the change on `branch` before all of its repository that wait their turn, by the word `first`, and says how many
-    /// stand before it still. Where no such change waits, the error names the branches that do.
-    pub(crate) fn put_first(&self, branch: &str, first: First) -> Result<usize, Vec<String>> {
+    /// Puts the change on `branch`, of `repo` where that is named, before all of its repository that wait their turn, by
+    /// the word `first`, and says how many stand before it still.
+    pub(crate) fn put_first(&self, branch: &str, repo: Option<&Repo>, first: First) -> Result<usize, NotFirst> {
         let before = self.change(|line| {
-            let Some(at) = line
-                .iter()
-                .position(|one| one.tip.branch == branch && one.told.is_none())
-            else {
-                return Err(Finished::waiting(line)
-                    .map(|one| one.tip.branch.clone())
-                    .collect::<Vec<_>>());
+            let named = |one: &Finished| {
+                one.tip.branch == branch && one.told.is_none() && repo.is_none_or(|repo| one.repo == *repo)
+            };
+            let places: Vec<usize> = (0..line.len()).filter(|&at| named(&line[at])).collect();
+            let [at] = places[..] else {
+                return Err(match places.as_slice() {
+                    [] => NotFirst::Unknown(Finished::waiting(line).map(|one| one.tip.branch.clone()).collect()),
+                    several => NotFirst::Several(several.iter().map(|&at| line[at].repo.clone()).collect()),
+                });
             };
             let mut one = line.remove(at);
             one.first = Some(first);
