@@ -48,6 +48,7 @@ use co_cli::cmd::{
         locked::LockedSessions,
         staffed::StoreStaffed,
     },
+    hook::closed::Closed,
     msg::ANSWER,
 };
 use co_command::lock::LockFolder;
@@ -734,6 +735,7 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
     let mut duty = LockGaps {
         build: company.path("build"),
         home,
+        state: company.path("state"),
         looked: None,
     };
     let (mut told, start) = (BTreeSet::new(), Timestamp::UNIX_EPOCH);
@@ -773,6 +775,53 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
         told.len() == 2 && told.iter().all(|one| sum(one)),
         "{told:?}"
     );
+    Ok(())
+}
+
+/// Breaks: rest for a day though no walk looked for a place at any depth, or forget then what was told of.
+#[test]
+fn the_look_through_the_lock_waits_for_the_walk() -> Result<(), Box<dyn Error>> {
+    let company = Company::new();
+    let (shut, state) = (company.path("shut"), company.path("state"));
+    let secret = company.path("all/a/secret");
+    for folder in [&shut, &state, &company.path("all/a")] {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(shut.join("word"), "made up")?;
+    fs::hard_link(shut.join("word"), company.path("copy"))?;
+    fs::write(&secret, "made up")?;
+    fs::hard_link(&secret, company.path("second"))?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\", \"~/all/**/secret\"]\n";
+    Company::write(&company.path("build/shell.toml"), table);
+    let rules = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
+    Company::write(&company.path(".claude/settings.json"), rules);
+    let home = company.home.path().canonicalize()?;
+    let mut duty = LockGaps {
+        build: company.path("build"),
+        home: Home::at(&home),
+        state: state.clone(),
+        looked: None,
+    };
+    let (mut told, now) = (BTreeSet::new(), Timestamp::now());
+    let soon = now + SignedDuration::from_mins(10);
+    let new = "1 new way into closed places: `co lock check` prints them";
+    let tells = duty.pass(&mut told, now)?;
+    assert!(!tells.is_empty() && tells.iter().all(|tell| tell.text == new));
+    assert_eq!(duty.next(now), Some(soon));
+
+    Closed::of(&company.path(""), &home)?
+        .places(now)?
+        .save(&state)?;
+    let tells = duty.pass(&mut told, soon)?;
+    assert!(!tells.is_empty() && tells.iter().all(|tell| tell.text == new));
+    assert_eq!(told.len(), 2);
+
+    let next = soon + SignedDuration::from_hours(24);
+    assert_eq!(duty.next(soon), Some(next));
+
+    // By now the list is a day old.
+    assert_eq!(duty.pass(&mut told, next)?, []);
+    assert_eq!(told.len(), 2, "what stands still is told once");
     Ok(())
 }
 

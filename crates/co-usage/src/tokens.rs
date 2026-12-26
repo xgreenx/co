@@ -228,6 +228,13 @@ const LONG_PROMPT: &[(&str, u64, Card)] = &[(
 /// Every model's list price, a line each, with its page and the day it was read there; a second card has its own line.
 pub struct PriceList;
 
+impl PriceList {
+    /// Whether it lists `model`.
+    pub fn lists(model: &str) -> bool {
+        PRICES.iter().any(|(name, ..)| *name == model)
+    }
+}
+
 impl fmt::Display for PriceList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "USD per million tokens")?;

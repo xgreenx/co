@@ -545,6 +545,21 @@ fn a_run_of_nobody_on_the_staff_is_told_to_nobody() {
     assert_eq!(case.told(), []);
 }
 
+/// Break: tell the staff alone, and a session that a task names and nobody hired, as the first one of a new company,
+/// never hears how its runs ended.
+#[test]
+fn a_run_of_a_task_s_member_whom_nobody_hired_is_told_to_its_session() {
+    let case = Case::new();
+    for owner in ["dry-security-auditor", "local_security-auditor"] {
+        let place = case.add(owner);
+        case.told();
+        case.end(place, End::Passed);
+        let told = case.told();
+        assert_eq!(told.len(), 1, "{owner}: {told:?}");
+        assert_eq!(told[0].0, "local_security-auditor", "{owner}");
+    }
+}
+
 /// Breaks: name every test; leave out how many ran; or name a page's test by its file alone.
 #[test]
 fn a_failed_run_names_its_tests() {
