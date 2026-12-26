@@ -35,9 +35,17 @@ const STANDS: SignedDuration = SignedDuration::from_mins(15);
 /// The open requests of each repository as GitHub last told them, asked again only once an event of the repository came.
 pub struct OpenPulls<G> {
     github: Arc<G>,
-    told: Mutex<BTreeMap<Repo, (Timestamp, Arc<Vec<OpenPull>>)>>,
+    told: Mutex<BTreeMap<Repo, Told>>,
     /// The repositories an event came of since.
     moved: Mutex<BTreeSet<Repo>>,
+}
+
+/// What GitHub told of a repository.
+#[derive(Clone)]
+struct Told {
+    /// When.
+    at: Timestamp,
+    pulls: Arc<Vec<OpenPull>>,
 }
 
 impl<G: GitHub> OpenPulls<G> {
@@ -54,14 +62,18 @@ impl<G: GitHub> OpenPulls<G> {
     fn at(&self, repo: &Repo, now: Timestamp) -> Result<Arc<Vec<OpenPull>>, GitHubError> {
         let moved = self.moved.lock().whole().remove(repo);
         let told = self.told.lock().whole().get(repo).cloned();
-        if let Some((_, pulls)) = told.filter(|(read, _)| !moved && now.duration_since(*read) < STANDS) {
-            return Ok(pulls);
+        if let Some(told) = told.filter(|told| !moved && now.duration_since(told.at) < STANDS) {
+            return Ok(told.pulls);
         }
         let pulls = OpenPull::of(&*self.github, repo).inspect_err(|_| {
             self.moved.lock().whole().insert(repo.clone());
         })?;
         let pulls = Arc::new(pulls);
-        self.told.lock().whole().insert(repo.clone(), (now, pulls.clone()));
+        let told = Told {
+            at: now,
+            pulls: pulls.clone(),
+        };
+        self.told.lock().whole().insert(repo.clone(), told);
         Ok(pulls)
     }
 }
