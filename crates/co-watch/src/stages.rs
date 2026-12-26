@@ -599,6 +599,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 stood.next = Next::stopped(stood.next);
             }
             let mut standing = Standing::of(&stood, &requests, steps, used);
+            standing = standing.with_helps(tasks.iter().map(Arc::as_ref));
             standing.late = task.late_answer(row.id()).and_then(|note| {
                 Some(LateAnswer {
                     part: note.told.late.as_ref()?.part,

@@ -1713,6 +1713,132 @@ fn the_fifth_record_is_one_without_the_owners_words() -> Outcome {
     Ok(())
 }
 
+/// Each form in which the task files quote the owner counts as their words, dated on its line or not, and the day of the
+/// heading above prints behind its head; a mention counts as none. A record with the owner's words stands before a better
+/// match without them. Breaks: ask each quote for a date; count each quote behind the owner's name; leave the heading's
+/// day out.
+#[test]
+fn a_quote_that_names_the_owner_counts_without_a_date_on_its_line() -> Outcome {
+    let dated = format!(", {OWNER} 2026-11-26");
+    let answered = "## Q1 Where the oven stands (answered 2026-11-26 13:0x UTC)";
+    let by_owner = format!("## {OWNER}'s request (2026-11-26)");
+    let undated = "## Q1 Where the oven stands";
+    for (heading, line, said, day) in [
+        (
+            answered,
+            format!("- **Answer ({OWNER}):** \"oven by the door\". Must: there."),
+            true,
+            &*dated,
+        ),
+        (
+            answered,
+            format!("{OWNER}: \"oven by the door\""),
+            true,
+            &dated,
+        ),
+        (
+            answered,
+            format!("- **{OWNER}'s words:** \"oven by the door\""),
+            true,
+            &dated,
+        ),
+        (
+            answered,
+            format!("(P-0001, {OWNER} 11:25Z: \"oven by the door\")"),
+            true,
+            &dated,
+        ),
+        (
+            answered,
+            format!("- {OWNER}, 2026-11-27, chat: \"oven by the door\""),
+            true,
+            "",
+        ),
+        (
+            undated,
+            format!("- **Answer ({OWNER}):** \"oven by the door\""),
+            true,
+            "",
+        ),
+        (&by_owner, "> oven by the door".to_owned(), true, &dated),
+        (
+            &by_owner,
+            "\"oven by the door\", for both.".to_owned(),
+            true,
+            &dated,
+        ),
+        (answered, "> oven by the door".to_owned(), false, ""),
+        (
+            &by_owner,
+            "The lead reads it as an oven by the door.".to_owned(),
+            false,
+            "",
+        ),
+        (
+            answered,
+            format!("It waits for {OWNER}'s \"oven by the door\"."),
+            false,
+            "",
+        ),
+        (
+            answered,
+            format!("Asked {OWNER}. The oven says: \"by the door\""),
+            false,
+            "",
+        ),
+        (
+            answered,
+            format!("Asked {OWNER}; the baker: \"oven by the door\""),
+            false,
+            "",
+        ),
+    ] {
+        let mut records = Records::new();
+        let better = "| Oven by the door | oven |\n";
+        let questions = format!("# T-0003 Oven: questions\n\n{heading}\n{line}\n");
+        records.task(
+            "T-0003",
+            "Oven",
+            &[("plan.md", better), ("questions.md", &questions)],
+        );
+        let printed = records.best(1, &["oven", "door", "oven by the door |"], false)?;
+        let head = printed.lines().next().unwrap_or_default();
+        assert_eq!(head.contains("(questions.md)"), said, "{line}: {printed}");
+        if said {
+            let title = heading.trim_start_matches("## ");
+            let start = format!("T-0003 {title} (questions.md){day} [");
+            assert!(head.starts_with(&start), "{line}: {head}");
+        }
+    }
+    Ok(())
+}
+
+/// What a meeting says the owner decided is their words, item for item, with the day of the decision, until the next
+/// heading; another file's list below such a line is none. Breaks: count the line that names the owner alone; let it
+/// reach over the next heading.
+#[test]
+fn what_the_owner_decided_in_a_meeting_counts_as_their_words() -> Outcome {
+    let meeting = format!(
+        "## G-0001 The oven\n\n- **Decided** by lead-1 at 2026-11-12.\n\nG-0001 decided by {OWNER} (2026-11-13): draft 4.\n\
+         - **Burnt bread:** the baker's risk.\n\n## G-0002 The till\n\n- **Lost coins:** the baker's risk.\n"
+    );
+    let better = "| Baker's risk: burnt bread, lost coins | baker's risk |\n";
+    let first = |file: &str, term: &str| -> Result<String, Box<dyn Error>> {
+        let mut records = Records::new();
+        records.task("T-0003", "Oven", &[("plan.md", better), (file, &meeting)]);
+        let printed = records.best(1, &[term, "baker's risk |"], false)?;
+        Ok(printed.lines().next().unwrap_or_default().to_owned())
+    };
+    let burnt = first("meetings.md", "burnt bread baker's risk")?;
+    let head = format!("T-0003 G-0001 The oven (meetings.md), {OWNER} 2026-11-13 [");
+    assert!(burnt.starts_with(&head), "{burnt}");
+    let lost = first("meetings.md", "lost coins baker's risk")?;
+    assert!(!lost.contains("G-0002"), "{lost}");
+    let elsewhere = first("discovery.md", "burnt bread baker's risk")?;
+    assert!(elsewhere.contains("(plan.md)"), "{elsewhere}");
+    Ok(())
+}
+
 /// A row is found by its words whatever their endings. Break: compare the words as written.
 #[test]
 fn a_word_is_found_in_any_of_its_forms() -> Outcome {

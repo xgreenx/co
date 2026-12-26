@@ -6,7 +6,9 @@ use std::{
 };
 
 use co_core::{
+    At,
     Cell as _,
+    PrHelped,
     PullRequestRef,
     Routing,
     ShortSha,
@@ -48,6 +50,20 @@ impl Task {
         page.lines.join("\n") + "\n"
     }
 
+    /// A help in its PR's thread: when, who, how long and what; the file's title first in a new file.
+    pub(crate) fn help_entry(at: At, help: &PrHelped, new: bool) -> String {
+        let start = Task::thread_title(&help.url, new);
+        format!("{start}\n## {at} · helped by {help}\n")
+    }
+
+    /// The first line of the thread of `pr`, where its file is `new`.
+    fn thread_title(pr: &impl fmt::Display, new: bool) -> String {
+        match new {
+            true => format!("# {pr}\n"),
+            false => String::new(),
+        }
+    }
+
     /// One entry of a PR's thread: its header, then `text` as written; the file's title first in a new file.
     pub(crate) fn thread_entry(
         &self,
@@ -55,11 +71,7 @@ impl Task {
         text: &str,
         new: bool,
     ) -> String {
-        let start = if new {
-            format!("# {}\n", entry.subject())
-        } else {
-            String::new()
-        };
+        let start = Task::thread_title(entry.subject(), new);
         let header = self.heading(entry);
         // White space, and the four separators U+001C to U+001F, which Unicode does not count as white space.
         match text.trim_matches(|c: char| {

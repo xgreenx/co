@@ -221,12 +221,16 @@ fn main() -> Outcome<ExitCode> {
     let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
     let (disk, waits) = (disk::sample()?, waits::sample()?);
-    let changes = stream::sample(
-        company.crew(&room)?,
-        company.standing(&room)?,
-        waits.clone(),
-        disk.clone(),
-    )?;
+    // Each reading of the notes writes their showings, so they are read once.
+    let learned = company.learned()?;
+    let changes = stream::sample(stream::Sampled {
+        crew: company.crew(&room)?,
+        open: company.standing(&room)?,
+        waits: waits.clone(),
+        disk: disk.clone(),
+        learned: learned.clone(),
+        switches: empty.switches()?,
+    })?;
     let mut stale = false;
     let answers = [
         (MembersRoute::NAME, json(&company.crew(&room)?)?),
@@ -234,7 +238,7 @@ fn main() -> Outcome<ExitCode> {
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
         (GripesRoute::NAME, json(&gripes::sample()?)?),
-        (NotesRoute::NAME, json(&company.learned()?)?),
+        (NotesRoute::NAME, json(&learned)?),
         (DayRoute::NAME, json(&day::sample()?)?),
         (HistoryRoute::NAME, json(&history::sample()?)?),
         (TalkRoute::NAME, json(&talk::sample()?)?),

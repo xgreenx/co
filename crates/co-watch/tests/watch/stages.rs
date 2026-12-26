@@ -20,6 +20,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    PrHelped,
     PrJoined,
     PrRow,
     PrSettled,
@@ -701,6 +702,36 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
             work("0 min")
         ))
     );
+}
+
+/// Breaks: leave the help out of the row's line, or show it at another row.
+#[test]
+fn a_row_names_who_helped_with_its_request() {
+    let epic = Epic::open();
+    let help = PrHelped {
+        url: pull(URL),
+        name: "dry-peer".to_owned(),
+        what: "merged main in".to_owned(),
+        minutes: 10,
+    };
+    epic.folder
+        .append(&epic.task, &session("local_peer"), help.into(), None)
+        .expect("a help");
+
+    let stages = epic
+        .reads(github())
+        .serve(Ask::default())
+        .expect("the store reads");
+
+    let now = AT.parse().expect("a moment");
+    let helped = stages.all_shown().filter(|(_, shown)| {
+        shown
+            .at(now)
+            .to_string()
+            .contains("helped by dry-peer, 10 min: merged main in")
+    });
+    let helped: Vec<&str> = helped.map(|(key, _)| key.row.as_str()).collect();
+    assert_eq!(helped, ["Oven"]);
 }
 
 /// A row's time goes out as moments, so an answer a minute later, with nothing else changed, is the same; a reader counts
