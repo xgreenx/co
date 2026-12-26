@@ -527,14 +527,14 @@ impl Company<'_> {
     }
 
     /// Gives the look at `row` to `member`, a member of the staff that never took the row, in place of `from`, who had it
-    /// until now; none where nobody had. Refused where that is no longer so, and for a row that is held.
+    /// until now; none where nobody had. Answers who has it now. Refused where that is no longer so, and for a row that is held.
     pub fn give_look(
         &mut self,
         task_id: &TaskId,
         row: &str,
         member: &Member,
         from: Option<&Looker>,
-    ) -> Result<(), CompanyError> {
+    ) -> Result<Looker, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
@@ -557,8 +557,15 @@ impl Company<'_> {
                 member: member.session.clone(),
                 name: member.name.clone(),
             };
-            self.append(write, task_id.as_str(), given.into(), None)?;
-            Ok(())
+            let task = self.append(write, task_id.as_str(), given.into(), None)?;
+            let look = task.open_look(row.id());
+            let holder = look.and_then(|look| look.holder.clone());
+            Ok(holder.ok_or_else(|| {
+                Refusal::new(format!(
+                    "the look at row {} of {task_id} is over.",
+                    row.id()
+                ))
+            })?)
         })
     }
 
@@ -570,7 +577,7 @@ impl Company<'_> {
         staff: &Roster,
         free: &[Subtask],
     ) -> Result<bool, CompanyError> {
-        let (_, stands) = self.stands(staff, slice::from_ref(member))?;
+        let (_, stands) = self.members_on_board(staff, slice::from_ref(member))?;
         if !stands.values().all(Stand::at_rest) {
             return Ok(false);
         }

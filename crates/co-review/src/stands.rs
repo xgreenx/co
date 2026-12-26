@@ -80,7 +80,7 @@ pub struct MembersNow<'c> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The open tasks as the store has them, and how those of `members` stand on them, each by its session.
-    pub(crate) fn stands<'r>(
+    pub(crate) fn members_on_board<'r>(
         &self,
         roster: &'r Roster,
         members: &[Member],
@@ -109,7 +109,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &'c self,
         roster: &'c Roster,
     ) -> Result<MembersNow<'c>, CompanyError> {
-        let (board, stands) = self.stands(roster, roster.members())?;
+        let (board, stands) = self.members_on_board(roster, roster.members())?;
         Ok(MembersNow {
             stands,
             turns: board.turns(roster),

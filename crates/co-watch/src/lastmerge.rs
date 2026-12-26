@@ -7,7 +7,7 @@
 //!
 //! A ripe look is given to one member at rest, the oldest look first: never to one that ever took the row or has a look,
 //! release operators and assistants before developers, and of those whoever was given one longest ago. It is theirs from
-//! then on, by a line of the task's log, and the next pass tells them. A look that nobody settled in an hour goes to the
+//! then on, by a line of the task's log, and the pass that writes it tells them. A look that nobody settled in an hour goes to the
 //! next at rest, and whoever had it hears so; where there is none, it stays and is reminded of each hour. One that waits is
 //! given once it can be seen. Nobody hears of a look that is not ripe, of a row that the owner's stop or a person holds,
 //! and before the day that a member set for a later look.
@@ -29,6 +29,7 @@ use std::{
 
 use co_core::{
     At,
+    Body,
     DEVELOPER,
     LookOpened,
     PullRequestRef,
@@ -77,6 +78,7 @@ use jiff::{
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
 
 use crate::{
@@ -121,14 +123,15 @@ pub trait Looks: Send + 'static {
     /// Ends the look at `row` of `task`, which works by what was `seen`.
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal>;
 
-    /// Gives the look at `row` of `task` to `member`, in place of `from`, who has it; none where nobody has.
+    /// Gives the look at `row` of `task` to `member`, in place of `from`, who has it; none where nobody has. Answers who has
+    /// it now, as the task's log says it.
     fn give(
         &self,
         task: &TaskId,
         row: &str,
         member: &Member,
         from: Option<&Looker>,
-    ) -> Result<(), Refusal>;
+    ) -> Result<Looker, Refusal>;
 
     /// The members of the staff that have nothing to do now.
     fn at_rest(&self) -> Result<Vec<Member>, Refusal>;
@@ -185,10 +188,10 @@ pub struct LastMerge<G, L> {
 /// What was said of the merged rows.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct LastMergeTold {
-    /// To whom looks were given.
-    #[serde(default, rename = "offered")]
-    given: Given,
-    /// Of each row alone, by task and row, beside `offered`: so earlier versions wrote it.
+    /// To whom looks were given, as earlier versions kept it here: the tasks' logs say so.
+    #[serde(default, rename = "offered", skip_serializing)]
+    offered: IgnoredAny,
+    /// Of each row alone, by task and row.
     #[serde(flatten)]
     rows: BTreeMap<String, BTreeMap<String, Said>>,
 }
@@ -201,16 +204,6 @@ impl LastMergeTold {
             .filter(|text| !text.is_empty())
             .collect()
     }
-}
-
-/// To whom looks were given.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-struct Given {
-    /// None: a version that offered free looks to everybody reads no record without them.
-    #[serde(default)]
-    looks: BTreeSet<Subtask>,
-    /// Each member that was given one, with when it last was. Earlier versions kept here who heard of free ones.
-    heard: BTreeMap<String, At>,
 }
 
 /// What was said of one row.
@@ -320,26 +313,32 @@ impl Round {
         }
     }
 
-    /// Gives each of the `ripe` looks, the oldest first, to a member at rest that has none; `before` is to whom looks were
-    /// given.
+    /// Gives each of the `ripe` looks, the oldest first, to a member at rest that has none, and tells it; the logs of
+    /// `tasks` say who was given one when.
     fn gives(
         &mut self,
         mut ripe: Vec<Ripe<'_>>,
-        before: &Given,
+        tasks: &[Arc<Task>],
         looks: &impl Looks,
         now: Timestamp,
     ) {
-        self.said.given.clone_from(before);
         if ripe.is_empty() {
             return;
         }
         ripe.sort_by_key(|one| one.look.opened);
         let mut takers = self.at_rest(looks).to_vec();
         takers.retain(RipeLooks::are_for);
+        let mut given: BTreeMap<&str, At> = BTreeMap::new();
+        for event in tasks.iter().flat_map(|task| &task.events) {
+            if let Body::LookGiven(look) = &event.body {
+                let last = given.entry(&look.member).or_insert(event.at);
+                *last = event.at.max(*last);
+            }
+        }
         takers.sort_by_key(|one| {
             (
                 !RipeLooks::come_first(one),
-                before.heard.get(&one.session).copied(),
+                given.get(one.session.as_str()).copied(),
             )
         });
         for Ripe {
@@ -364,14 +363,17 @@ impl Round {
                 continue;
             };
             let Subtask { task, row } = &merged.subtask;
-            if let Err(error) = looks.give(task, row, &takers[next], from) {
-                tracing::warn!(%task, row, %error, "co_watch::lastmerge: a look is given at the next pass");
-                self.wakes(now + NOBODY);
-                if let Some((_, Some(said))) = holder {
-                    self.keeps(&merged, said);
+            let looker = match looks.give(task, row, &takers[next], from) {
+                Ok(looker) => looker,
+                Err(error) => {
+                    tracing::warn!(%task, row, %error, "co_watch::lastmerge: a look is given at the next pass");
+                    self.wakes(now + NOBODY);
+                    if let Some((_, Some(said))) = holder {
+                        self.keeps(&merged, said);
+                    }
+                    continue;
                 }
-                continue;
-            }
+            };
             let member = takers.remove(next);
             if let Some(from) = from {
                 let text = format!(
@@ -381,9 +383,7 @@ impl Round {
                 );
                 self.tells.push(Tell::notice(&from.member, text, Wake::Now));
             }
-            self.said.given.heard.insert(member.session, now.into());
-            // The next pass finds it in the log and tells the member.
-            self.wakes(now);
+            merged.has(look, &looker, None, self);
         }
     }
 }
@@ -700,7 +700,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             });
         }
         round.asks(now);
-        round.gives(ripe, &told.given, &self.looks, now);
+        round.gives(ripe, &tasks, &self.looks, now);
         self.ripe.leave(mem::take(&mut round.free));
         // One text stands at each of the rows that it asks about, and stays open while one of them has it.
         let stand = round.said.texts();

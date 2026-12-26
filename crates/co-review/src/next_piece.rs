@@ -277,7 +277,8 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
-        let (board, mut stands) = self.stands(&roster, slice::from_ref(member))?;
+        let (board, mut stands) =
+            self.members_on_board(&roster, slice::from_ref(member))?;
         let Some(stand) = stands.remove(&member.session) else {
             return Ok(None);
         };
