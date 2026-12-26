@@ -473,7 +473,7 @@ fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
     write(&[free("Cart"), free("Till")])?;
     assert_eq!(take("Cart")?, "Cart");
     let taken = row("Cart", "dev-9 (took; was free (developer))");
-    write(&[taken.clone(), free("Till"), free("Basket")])?;
+    write(&[taken, free("Till"), free("Basket")])?;
 
     let refused = take("Till").err().map(|why| why.to_string()).unwrap_or_default();
     assert!(refused.contains("Cart in work"), "{refused}");
