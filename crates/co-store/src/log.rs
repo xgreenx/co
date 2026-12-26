@@ -41,4 +41,9 @@ pub trait LogRow: Serialize {
 pub trait TaskRow: Serialize {
     /// Its file.
     const FILE: TaskFile;
+
+    /// The path of the file it goes into, in its task's folder: the type's own, unless the row names one of its own.
+    fn file(&self) -> String {
+        Self::FILE.name().to_owned()
+    }
 }

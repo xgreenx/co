@@ -5,10 +5,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{Acts, Build, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, TEAM_LEAD, WATCHER};
+use co_core::{Acts, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, StaffLimits, TEAM_LEAD, WATCHER};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Batch, FakeGitHub, nothing_before};
 use co_fixtures::pr;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
 use co_github::{Act, ActError, Acting, AskAgain, Before, HeldBack, MergeMethod, Seen};
 use co_messages::doubles::{OpenPrs, Password, Unasked};
@@ -226,8 +227,7 @@ impl Desk {
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(StoppedAt(now)),
-                limits: Arc::default(),
-                roles: Arc::new(Build::compiled().roles().expect("the roles")),
+                settings: settings(StaffLimits::default()),
             },
             staff,
             github: Arc::new(github),

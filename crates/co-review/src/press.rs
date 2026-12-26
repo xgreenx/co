@@ -177,7 +177,11 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 approves,
             } => (pr, head, Some((base, *how)), *approves),
             Act::Approve { pr, head } => (pr, head, None, true),
-            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::ApproveRun { .. } | Act::PublishRelease { .. } => {
+            Act::StartWorkflow { .. }
+            | Act::Rerun { .. }
+            | Act::Cancel { .. }
+            | Act::ApproveRun { .. }
+            | Act::PublishRelease { .. } => {
                 return Ok(None);
             }
         };

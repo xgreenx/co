@@ -6,7 +6,8 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::{Details, His};
-use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
+use co_core::{Blocker, Build, Clock, Created, DecisionId, StaffLimits, Way};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{assigned, linked, step};
 use co_ledger::decisions::{Draft, Ends, Level, Reach};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -172,9 +173,9 @@ impl Page {
 
     /// The owner's words as their log holds them, for a company with the owner's list of `room`.
     fn words(&self, room: &Arc<Room>) -> Words {
-        let Config { approvals, .. } = Config::load(&Build::compiled()).expect("the settings");
+        let settings = settings(StaffLimits::default());
         let folder = self.home.path().join("words");
-        Words::open(&folder, Arc::new(Everybody(Arc::clone(room))), approvals, Arc::new(Now))
+        Words::open(&folder, Arc::new(Everybody(Arc::clone(room))), settings, Arc::new(Now))
     }
 
     /// Has the owner answer `text` to `item` at [`NOW`].

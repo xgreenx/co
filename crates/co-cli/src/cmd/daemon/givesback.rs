@@ -7,7 +7,7 @@ use super::pressing::LiveLooks;
 
 impl TakesBack for LiveLooks {
     fn take_back(&self, task: &TaskId, taken: Option<At>, left: Left) -> Result<(), Refusal> {
-        self.company().take_back(task, taken, left)?;
+        self.company(&self.settings()).take_back(task, taken, left)?;
         Ok(())
     }
 }

@@ -55,7 +55,11 @@ impl Duty for LeftFree {
 
     fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let roster = self.offers.store.reading().roster()?;
-        let all = self.offers.looks.company().untaken(&roster)?;
+        let all = self
+            .offers
+            .looks
+            .company(&self.offers.looks.settings())
+            .untaken(&roster)?;
         let (due, waits): (Vec<Untaken>, Vec<Untaken>) = all.into_iter().partition(|one| one.due() <= now);
         self.next = waits.iter().map(Untaken::due).min();
         let mut tells = self.offers.to_others(&due)?;

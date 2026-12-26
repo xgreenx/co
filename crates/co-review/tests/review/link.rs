@@ -893,11 +893,11 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
     let task: TaskId = desk.task.parse()?;
     let plan = "| row | owner | files | state |\n|---|---|---|---|\n| A. work | dev-7 | a.rs | done |\n";
     fs::write(desk.path("plan.md"), plan)?;
-    let link = |url: &str| PrLinked {
-        url: pull(url),
+    let link = PrLinked {
+        url: pull(OTHER),
         author: String::new(),
     };
-    desk.write_as("peer", link(OTHER))?;
+    desk.write_as("peer", link)?;
     let mended = || desk.co("developer").mended(&task, &pull(OTHER));
     assert!(mended().refused().contains("is not merged"));
     let settled = PrSettled {
@@ -918,14 +918,13 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
         (["A".to_owned()].as_slice(), "local_peer")
     );
     assert!(
-        desk.co("developer")
+        desk.co("peer")
             .mends(&task, &pull(URL), &merged)
             .refused()
             .contains("links no"),
-        "its link comes first"
+        "another member linked it"
     );
 
-    desk.write_as("developer", link(URL))?;
     let own = PrRow {
         url: pull(URL),
         row: "B".into(),

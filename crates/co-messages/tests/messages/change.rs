@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState,
-    PullRequestRef, Refusal, Resumed, RowCancelled, RowMoved, TakeSaid, Taken, TaskId, WordId,
+    At, Body, Event, MemberName, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
+    Resumed, RowCancelled, RowMoved, StaffLimits, TakeSaid, Taken, TaskId, WordId,
 };
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
@@ -84,14 +85,13 @@ impl Desk {
         let start = AT.parse::<Timestamp>().expect("a moment");
         let mailroom = Mailroom::start(&log.path().join("messages"), &history, start.into()).expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         Desk {
             tasks,
             task,
             words: Words::open(
                 log.path(),
                 Arc::new(Open(Arc::clone(&room))),
-                approvals,
+                settings(StaffLimits::default()),
                 Arc::new(Stopped),
             ),
             room,
@@ -144,7 +144,7 @@ impl Desk {
     fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
         let changes = Changes {
             store: self.tasks.store(),
-            routing: self.tasks.routing(),
+            settings: settings(StaffLimits::default()).now(),
             room: &self.room,
             words: &self.words,
         };
