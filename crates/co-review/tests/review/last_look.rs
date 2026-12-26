@@ -6,12 +6,14 @@ use std::{
 };
 
 use co_core::{
+    Assigned,
     Found,
     LookOpened,
     PrLinked,
     PrRow,
     PrSettled,
     PrState,
+    TEAM_LEAD,
     TakeSaid,
 };
 use co_fixtures::{
@@ -32,10 +34,7 @@ use co_store::{
         Orders,
         Subtask,
     },
-    task::{
-        Task,
-        Tasks as _,
-    },
+    task::Tasks as _,
 };
 
 use crate::fixture::{
@@ -102,10 +101,6 @@ fn works() -> Found {
     Found::Works(SEEN.into())
 }
 
-fn task(desk: &Desk) -> Outcome<Task> {
-    Ok(desk.store().load(&desk.task)?)
-}
-
 /// Breaks: let the builder take it; let a second member take it from the first.
 #[test]
 fn a_look_is_taken_by_one_member_that_did_not_build_the_row() -> Outcome {
@@ -131,6 +126,28 @@ fn a_look_is_taken_by_one_member_that_did_not_build_the_row() -> Outcome {
     Ok(())
 }
 
+/// Break: let a lead end the look at what it built itself.
+#[test]
+fn a_lead_ends_a_look_but_not_at_a_row_it_built() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let lead = Assigned {
+        role: TEAM_LEAD.into(),
+        member: "local_dev-9".into(),
+        name: "dev-9".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_as("manager", lead)?;
+    let own = desk
+        .co("dev-9")
+        .settle_look(desk.id(), "A", works())
+        .refused();
+    assert!(own.contains("nobody has the look at row A"), "{own}");
+    desk.co("team-lead").settle_look(desk.id(), "A", works())?;
+    assert_eq!(desk.store().load(&desk.task)?.look_at("A"), None);
+    Ok(())
+}
+
 /// Break: end the look and leave the row open, or leave out what was seen.
 #[test]
 fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
@@ -151,7 +168,7 @@ fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
         ),
         "{plan}"
     );
-    let task = task(&desk)?;
+    let task = desk.store().load(&desk.task)?;
     assert_eq!(task.look_at("A"), None);
     let again = desk
         .co("rel-1")
@@ -166,7 +183,7 @@ fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
 fn a_row_that_does_not_work_is_free_before_all_others_until_it_is_taken() -> Outcome {
     let desk = desk("free (developer)")?;
     let first = |desk: &Desk| -> Outcome<Option<Subtask>> {
-        let task = task(desk)?;
+        let task = desk.store().load(&desk.task)?;
         let rows = desk.store().plan(&desk.task)?.unfinished();
         let placed = Orders::default().placed_all([(&task, rows)]);
         Ok(placed.into_iter().next().map(|one| one.key))

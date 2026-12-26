@@ -43,6 +43,7 @@ use co_store::{
     Row,
     order::Subtask,
     roster::Member,
+    stamp::UtcDay as _,
     steps::RowSteps,
     store::ReadStore,
     task::{
@@ -52,7 +53,6 @@ use co_store::{
         Tasks as _,
     },
 };
-use co_usage::stamp::UtcDay as _;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -197,8 +197,14 @@ impl Merged<'_> {
         self.requests.iter().map(|pr| format!("- {pr}\n")).collect()
     }
 
-    /// What there is to see, as a line: the row's last step says it.
+    /// What there is to see, as a line: its builder said it with a request, else the row's last step does.
     fn sight(&self) -> String {
+        if let Some(look) = self.task.look_of(self.row.id()) {
+            return format!(
+                "How to see it: {}\nIt has to show: {}\n",
+                look.how, look.shows
+            );
+        }
         let steps = (self.steps)();
         let last = steps
             .as_ref()

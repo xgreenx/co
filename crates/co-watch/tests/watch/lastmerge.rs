@@ -17,6 +17,7 @@ use co_core::{
     LookOpened,
     LookTaken,
     LookWaits,
+    PrLook,
     PrRow,
     PrSettled,
     PrState,
@@ -562,6 +563,26 @@ fn developers_hear_of_a_look_at_once_where_nobody_helps() {
     case.rest(&[("dev-2", "developer")]);
     case.told();
     assert_eq!(case.hearers(), ["local_dev-2"]);
+}
+
+/// Break: show the row's last step where its builder said how to see it live.
+#[test]
+fn an_offer_says_how_to_see_it_in_the_builders_words() {
+    let mut case = Case::merged();
+    case.steps(&["Write the page", "live: the page is seen"], 1);
+    case.log(PrLook {
+        url: pull(URL),
+        row: "Menu".to_owned(),
+        how: "open /menu".to_owned(),
+        shows: "both dishes".to_owned(),
+    });
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    let told = case.told();
+    assert_eq!(told.len(), 1);
+    let words = "How to see it: open /menu\nIt has to show: both dishes\n";
+    assert!(told[0].1.contains(words), "{told:?}");
+    assert!(!told[0].1.contains("live: the page"), "{told:?}");
 }
 
 /// Breaks: remind at each pass; offer a look that somebody has; leave the reminder open after the look; or go on with one

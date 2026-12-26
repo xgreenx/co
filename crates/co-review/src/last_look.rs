@@ -83,8 +83,8 @@ impl Company<'_> {
         (own.to_owned(), task.name_of(own, staff).to_owned())
     }
 
-    /// Refuses this session a word on `look` at `row`: its holder says what it saw, or a lead, or the program that ran
-    /// what shows it.
+    /// Refuses this session a word on `look` at `row`: its holder says what it saw, or a lead that did not build the row,
+    /// or the program that ran what shows it.
     fn may_say(
         &self,
         task: &Task,
@@ -92,9 +92,10 @@ impl Company<'_> {
         row: &Row,
         look: &LastLook,
     ) -> Result<(), Refusal> {
-        let (own, _) = self.looker(task, staff);
+        let (own, name) = self.looker(task, staff);
+        let built = task.take_of(row).is_some_and(|take| take.name == name);
         let holds = look.holder.as_ref().is_some_and(|one| one.member == own);
-        let leads = matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER));
+        let leads = !built && matches!(self.role(task, staff), Some(TEAM_LEAD | MANAGER));
         if holds || leads || own == WATCHER {
             return Ok(());
         }

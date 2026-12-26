@@ -2,7 +2,10 @@
 //! the daemon's start takes. A call sleeps on it, never on a clock.
 
 use std::{
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     path::{
         Path,
         PathBuf,
@@ -22,7 +25,12 @@ pub struct Restart {
     path: PathBuf,
     /// When the restart's time passes; none for a span past the clock's range, which waits without bound.
     until: Option<Instant>,
+    /// Whether the caller was told that no daemon answers.
+    told: bool,
 }
+
+/// How long a call waits without a word for a daemon to bind: a restart takes about as long.
+const SILENT: Duration = Duration::from_secs(3);
 
 impl Restart {
     /// Watches `folder` from now, for `within` at most.
@@ -31,24 +39,49 @@ impl Restart {
             folder: kernel::Folder::of(folder)?,
             path: folder.to_owned(),
             until: Instant::now().checked_add(within),
+            told: false,
         })
     }
 
     /// Sleeps until the folder changes, true, or until the restart's time passes or the watch fails, false. A change
     /// before the call ends it at once; a wake the kernel gives for nothing reads as a change, and the caller asks
-    /// again and finds no daemon as before.
+    /// again and finds no daemon as before. A sleep past [`SILENT`] says on standard error, once, that no daemon
+    /// answers and how long it waits for one.
     pub fn wait(&mut self) -> bool {
-        let left = match self.until {
-            Some(until) => match until.left() {
-                Some(left) => Some(left),
-                None => return false,
-            },
-            None => None,
-        };
-        self.folder.wait(left).unwrap_or_else(|error| {
-            tracing::warn!(folder = %self.path.display(), %error, "the co daemon's socket folder's watch failed");
-            false
-        })
+        loop {
+            let left = match self.until {
+                Some(until) => match until.left() {
+                    Some(left) => Some(left),
+                    None => return false,
+                },
+                None => None,
+            };
+            let telling = !self.told && left.is_none_or(|left| left > SILENT);
+            match self.folder.wait(if telling { Some(SILENT) } else { left }) {
+                Ok(false) if telling => self.tell(left),
+                Ok(changed) => return changed,
+                Err(error) => {
+                    tracing::warn!(folder = %self.path.display(), %error, "the co daemon's socket folder's watch failed");
+                    return false;
+                }
+            }
+        }
+    }
+
+    /// Says that no daemon answers in its folder, and for how long a call waits for one: `left` before the sleep.
+    fn tell(&mut self, left: Option<Duration>) {
+        self.told = true;
+        let waits = left.map_or_else(
+            || "without end".to_owned(),
+            |left| format!("{} s more", left.saturating_sub(SILENT).as_secs()),
+        );
+        writeln!(
+            io::stderr(),
+            "co: no co daemon answers in {}; this waits {waits} for one to start. launchd starts the company's \
+             daemon at each login, as the README's setup says",
+            self.path.display()
+        )
+        .ok();
     }
 }
 

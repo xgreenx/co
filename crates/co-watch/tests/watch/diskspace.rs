@@ -16,6 +16,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     MANAGER,
     TEAM_LEAD,
 };
@@ -26,6 +27,8 @@ use co_watch::{
         DiskOf,
         DiskSpace,
         DiskSpaceTold,
+        Mark,
+        Room,
     },
     duty::{
         Duty,
@@ -43,6 +46,11 @@ use tempfile::TempDir;
 
 const GB: u64 = 1_000_000_000;
 const DAY: Duration = Duration::from_secs(24 * 3600);
+
+/// The room these tests ask for: marks at 54, 48, 40 and 20 GB.
+fn room() -> Room {
+    toml::from_str("update_gb = 43\nmarks_gb = [54, 48, 40, 20]").expect("a room")
+}
 
 /// A disk with so many bytes free.
 struct Free(u64);
@@ -67,6 +75,7 @@ impl Work {
         let mut duty = DiskSpace {
             disk: Free(free),
             work,
+            room: room(),
         };
         duty.pass(told, Timestamp::now()).expect("a pass")
     }
@@ -258,10 +267,71 @@ fn a_lost_folder_is_an_error() {
     let mut lost = DiskSpace {
         disk: Free(53 * GB),
         work: gone.clone(),
+        room: room(),
     };
     assert!(
         lost.pass(&mut DiskSpaceTold::default(), Timestamp::now())
             .is_err()
     );
     assert!(DiskOf(gone).free().is_err());
+}
+
+/// Break: read marks in another order or skip one, and the defaults or the set marks are told at the wrong bytes.
+#[test]
+fn the_room_is_set_in_gb_and_has_small_defaults() {
+    let defaults = Room::default();
+    assert_eq!(defaults.update(), 2 * GB);
+    assert_eq!(
+        [Mark::Low, Mark::Lower, Mark::Scarce, Mark::Critical]
+            .map(|mark| defaults.of(mark)),
+        [10 * GB, 5 * GB, 2 * GB, GB]
+    );
+    let set = room();
+    assert_eq!(set.update(), 43 * GB);
+    assert_eq!(
+        [Mark::Low, Mark::Lower, Mark::Scarce, Mark::Critical].map(|mark| set.of(mark)),
+        [54 * GB, 48 * GB, 40 * GB, 20 * GB]
+    );
+    let update_only: Room = toml::from_str("update_gb = 7").expect("a room");
+    assert_eq!(update_only.update(), 7 * GB);
+    assert_eq!(update_only.of(Mark::Low), 10 * GB);
+}
+
+/// Break: take marks that rise, repeat or end at 0, and a mark is never told or told at every pass.
+#[test]
+fn marks_that_do_not_fall_are_refused() {
+    for marks in ["[10, 5, 5, 1]", "[1, 2, 5, 10]", "[10, 5, 2, 0]"] {
+        let refused =
+            toml::from_str::<Room>(&format!("marks_gb = {marks}")).expect_err("refused");
+        assert!(
+            refused.to_string().contains("falls from mark to mark"),
+            "{refused}"
+        );
+    }
+    assert!(toml::from_str::<Room>("marks = [10, 5, 2, 1]").is_err());
+}
+
+/// Break: refuse an update for a file that the version about to serve reads, or take its default without a word.
+#[test]
+fn an_update_goes_on_by_the_defaults_where_the_checks_do_not_read() {
+    let work = Work::new();
+    let build = Build::at(work.0.path());
+    let file = work.0.path().join("checks.toml");
+    for (text, bytes, said) in [
+        ("[room]\nupdate_gb = 7\n", 7 * GB, None),
+        (
+            "[room]\nupdate_gb = 7\nof_tomorrow = 1\n",
+            2 * GB,
+            Some("of_tomorrow"),
+        ),
+        ("[[check]]\nname = 7\n", 2 * GB, Some("name")),
+    ] {
+        fs::write(&file, text).expect("the checks");
+        let mut told = Vec::new();
+        let room = Room::for_update(&build, &mut told);
+        let told = String::from_utf8(told).expect("its words");
+        assert_eq!(room.update(), bytes, "{text}");
+        assert_eq!(told.is_empty(), said.is_none(), "{told}");
+        assert!(told.contains(said.unwrap_or_default()), "{told}");
+    }
 }

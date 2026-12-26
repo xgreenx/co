@@ -82,6 +82,14 @@ pub static CHECKOUT: Setting = Setting(|settings| &settings.checkout);
 pub static WORK: Setting = Setting(|settings| &settings.work);
 /// The program co starts as Claude Code: a name on the PATH, or a path under the home folder.
 pub static CLAUDE_PROGRAM: Setting = Setting(|settings| &settings.claude_program);
+/// The model a woken member's session runs on.
+pub static WAKE_MODEL: Setting = Setting(|settings| &settings.wake_model);
+/// The model of a helper that reads, sums up and looks things up.
+pub static READ_MODEL: Setting = Setting(|settings| &settings.read_model);
+/// The model of a helper for a plain search.
+pub static SEARCH_MODEL: Setting = Setting(|settings| &settings.search_model);
+/// The model of the judge of a reply.
+pub static JUDGE_MODEL: Setting = Setting(|settings| &settings.judge_model);
 /// What the label of each launchd job starts with.
 pub static LAUNCHD_PREFIX: Setting = Setting(|settings| &settings.launchd_prefix);
 /// The label of the issues the board lists as blocking.
@@ -240,6 +248,10 @@ pub struct Settings {
     claude_program: String,
     /// The variables of `env` under `[claude]`, as written.
     pub claude_env: BTreeMap<String, String>,
+    wake_model: String,
+    read_model: String,
+    search_model: String,
+    judge_model: String,
     launchd_prefix: String,
     blocking_label: String,
     daily_alert: String,
@@ -249,6 +261,16 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Each key of `models` under `[claude]`, with the model it names.
+    pub fn models(&self) -> [(&'static str, &str); 4] {
+        [
+            ("wake", &self.wake_model),
+            ("read", &self.read_model),
+            ("search", &self.search_model),
+            ("judge", &self.judge_model),
+        ]
+    }
+
     /// Reads the settings: why this program does not know its company, which a caller asks before it uses the first.
     pub fn check() -> Result<(), &'static SettingsError> {
         HERE.as_ref().map(drop)
@@ -316,6 +338,10 @@ impl From<Document> for Settings {
             email: file.owner.email.map(|email| email.0),
             claude_program: file.claude.program.0,
             claude_env: file.claude.env,
+            wake_model: file.claude.models.wake.0,
+            read_model: file.claude.models.read.0,
+            search_model: file.claude.models.search.0,
+            judge_model: file.claude.models.judge.0,
             launchd_prefix: file.launchd.prefix.0,
             blocking_label: file.board.blocking.0,
             daily_alert: file.alerts.daily.0,
@@ -479,6 +505,34 @@ struct Claude {
     program: Text,
     #[serde(default)]
     env: BTreeMap<String, String>,
+    #[serde(default)]
+    models: Models,
+}
+
+/// The model of each kind of claude that co starts: `models` under `[claude]`, each key with its default.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Models {
+    /// A member's session that co wakes.
+    wake: Text,
+    /// A helper that reads, sums up and looks things up.
+    read: Text,
+    /// A helper for a plain search.
+    search: Text,
+    /// The judge of a reply.
+    judge: Text,
+}
+
+impl Default for Models {
+    fn default() -> Models {
+        let text = |model: &str| Text(model.to_owned());
+        Models {
+            wake: text("claude-opus-5-6"),
+            read: text("claude-sonnet-5-5"),
+            search: text("claude-haiku-5-5"),
+            judge: text("claude-opus-5-6"),
+        }
+    }
 }
 
 #[derive(Deserialize)]

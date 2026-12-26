@@ -730,6 +730,20 @@ pub struct PrMends {
     pub mends: PullRequestRef,
 }
 
+/// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
+/// reviewed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrLook {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
+    /// The command to run, or where to look.
+    pub how: String,
+    /// What it has to show.
+    pub shows: String,
+}
+
 /// The GitHub login of someone outside the company who opened a PR, read from GitHub for a link that recorded no author,
 /// whose linker the member who linked it stays, or for a row of the plan whose work is the PR's review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1184,8 +1198,8 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "pr-row-left" | "outside" | "settled" | "tagged"
-            | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "pr-look" | "outside" | "settled"
+            | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
             "held" => {
                 names_no::<PullRequestRef>(&named.url)
                     || names_no::<PullRequestRef>(&named.until)
@@ -1283,6 +1297,7 @@ bodies! {
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
     PrMends => "pr-mends",
+    PrLook => "pr-look",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",
