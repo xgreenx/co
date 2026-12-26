@@ -2158,6 +2158,32 @@ fn a_job_that_read_a_file_twice_restarts_when_either_text_is_gone() {
     assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
 }
 
+/// The daemon checks a commit's settings in a folder that it lays for that and takes away again. Break: note what a job
+/// reads outside its checkout.
+#[test]
+fn settings_read_in_a_folder_that_went_away_restart_nothing() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let laid = TempDir::new().expect("a folder");
+    let limits = laid.path().join("build").join("limits.toml");
+    let mut noted = Noted::new(checkout.bin.join(Job::Daemon.notes()));
+    noted
+        .note(
+            Source::Disk,
+            &checkout.root.join("build").join("none.toml"),
+            Found::Missing,
+        )
+        .expect("the daemon's notes");
+    noted
+        .note(Source::Disk, &limits, Found::text("one"))
+        .expect("the daemon's notes");
+    drop(laid);
+
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+}
+
 /// Break: ask the index for the settings, and the services restart for a change nobody committed.
 #[test]
 fn staged_settings_restart_nothing_until_they_are_committed() {
