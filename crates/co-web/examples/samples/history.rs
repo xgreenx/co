@@ -1,7 +1,5 @@
 //! `page.history`: what was done in a task.
 
-use std::sync::Arc;
-
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{PrLinked, PrSettled, PrState};
@@ -60,7 +58,7 @@ pub(crate) fn sample() -> Outcome<PartOf<Done>> {
         ending: Ending::Approved("ada".into()),
     };
     let route = TaskHistory {
-        store: Arc::clone(company.store().reading()),
+        ledger: company.ledger(),
         room: company.room(vec![asked.into(), Record::AwaitedDone(approved)])?,
         staff: company.staff(),
         screens: company.screens(),

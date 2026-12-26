@@ -35,13 +35,17 @@ fn company() -> Reach {
 }
 
 impl Page {
+    /// The decisions of this company, not read yet.
+    pub(crate) fn ledger(&self) -> Arc<KeptLedger> {
+        let store = ReadStore::folder(self.home.path().join("tasks"));
+        Arc::new(KeptLedger::of(Arc::new(store)))
+    }
+
     fn every_decision(&self) -> EveryDecision {
         let build = self.home.path().join("build");
         fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         EveryDecision {
-            ledger: Arc::new(KeptLedger::of(Arc::new(ReadStore::folder(
-                self.home.path().join("tasks"),
-            )))),
+            ledger: self.ledger(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(build),

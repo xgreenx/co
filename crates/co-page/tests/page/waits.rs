@@ -17,7 +17,6 @@ use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingAnswer, WaitingHold, WaitingItem};
 use co_shown::Line;
-use co_store::store::ReadStore;
 use co_store::task::Step;
 use jiff::Timestamp;
 
@@ -216,7 +215,7 @@ impl Page {
             Arc::new(buttons)
         });
         OwnerWaits {
-            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
+            ledger: self.ledger(),
             words: Arc::new(self.words(&room)),
             room,
             buttons,

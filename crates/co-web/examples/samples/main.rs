@@ -442,6 +442,10 @@ impl Company {
         Arc::new(Store::folder(self.tasks()))
     }
 
+    fn ledger(&self) -> Arc<KeptLedger> {
+        Arc::new(KeptLedger::of(Arc::clone(self.store().reading())))
+    }
+
     fn staff(&self) -> Arc<KeptStaff> {
         Arc::new(KeptStaff::of(Arc::clone(self.store().reading())))
     }
@@ -765,7 +769,7 @@ impl Company {
             build: self.build(),
             written: Arc::default(),
             store: Arc::clone(self.store().reading()),
-            ledger: Arc::new(KeptLedger::of(Arc::clone(self.store().reading()))),
+            ledger: self.ledger(),
         };
         Ok(route.serve(())?)
     }

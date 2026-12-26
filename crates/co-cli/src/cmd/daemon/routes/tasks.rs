@@ -21,7 +21,7 @@ impl Common<'_> {
     /// What waits for the owner, which says where `buttons` stand.
     pub fn waits(&self, buttons: Option<Arc<KeptButtons>>) -> OwnerWaits {
         OwnerWaits {
-            store: Arc::clone(self.daemon.store.reading()),
+            ledger: Arc::clone(&self.ledger),
             room: self.room.clone(),
             words: self.words.clone(),
             buttons,
@@ -48,7 +48,7 @@ impl Common<'_> {
             seen: Arc::clone(&self.seen),
         };
         let history = TaskHistory {
-            store: Arc::clone(store.reading()),
+            ledger: Arc::clone(&self.ledger),
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -88,6 +88,7 @@ impl Common<'_> {
     pub fn talk(&self) -> TaskTalk<Standings> {
         TaskTalk {
             store: Arc::clone(self.daemon.store.reading()),
+            ledger: Arc::clone(&self.ledger),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
