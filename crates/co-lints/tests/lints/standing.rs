@@ -52,7 +52,7 @@ fn a_name_whose_function_is_gone_leaves_the_list() {
 /// Break: leave out a function, or a file that has one, from the first list.
 #[test]
 fn the_first_list_takes_all_that_stand_and_passes() {
-    let first = Standing::default().taken_anew(FILES).expect("the files are Rust");
+    let first = Standing::first(FILES).expect("the files are Rust");
     let stand = "[standing]\n\"a.rs\" = [\"told\", \"told\", \"branch\"]\n\"b.rs\" = [\"ask\"]\n";
     assert_eq!(first, list(stand));
     assert!(first.judge(FILES).passes());
@@ -77,7 +77,9 @@ fn a_file_that_does_not_read_is_named_and_the_others_are_judged() {
         said.starts_with("a.rs, line 1: ") && said.contains("\nbad.rs, line 2: "),
         "{said}"
     );
-    let unread = list.taken_anew(files).expect_err("a list of half the files");
+    let unread = list.without_gone(files).expect_err("a list of half the files");
+    assert!(unread.to_string().starts_with("a.rs, line 1: "), "{unread}");
+    let unread = Standing::first(files).expect_err("a first list of half the files");
     assert!(unread.to_string().starts_with("a.rs, line 1: "), "{unread}");
 }
 
@@ -111,7 +113,15 @@ fn github_shows_each_thing_to_mend_at_its_line() {
 #[test]
 fn a_list_that_names_some_is_only_rid_of_what_is_gone() {
     let old = list("[standing]\n\"a.rs\" = [\"told\", \"old\"]\n\"c.rs\" = [\"old\"]\n");
-    let anew = old.taken_anew(FILES).expect("the files are Rust");
+    let anew = old.without_gone(FILES).expect("the files are Rust");
     assert_eq!(anew, list("[standing]\n\"a.rs\" = [\"told\"]\n"));
     assert_eq!(anew.judge(FILES).new.len(), 3);
+}
+
+/// Break: take the functions in wherever the list names none, and a repository that mended its last one takes the next.
+#[test]
+fn a_list_that_names_none_takes_nothing_in() {
+    let empty = Standing::default();
+    let anew = empty.without_gone(FILES).expect("the files are Rust");
+    assert_eq!(anew, empty);
 }
