@@ -493,12 +493,7 @@ impl Giver<'_> {
                     return Err(NotHanded::unknown(path));
                 }
             }
-            order::Change::FOLDER => {
-                if NotHanded::reads::<order::Change>(path, line)? == order::Change::Other
-                {
-                    return Err(NotHanded::unknown(path));
-                }
-            }
+            order::Change::FOLDER => drop(NotHanded::reads::<order::Change>(path, line)?),
             notes::Line::FOLDER => drop(NotHanded::reads::<notes::Line>(path, line)?),
             gripes::Line::FOLDER => drop(NotHanded::reads::<gripes::Line>(path, line)?),
             reminders::Line::FOLDER => {
