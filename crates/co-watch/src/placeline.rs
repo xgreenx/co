@@ -24,6 +24,9 @@ use crate::state::{StateError, StateFile};
 /// How long a free place is kept for whoever heard of it.
 const KEPT: SignedDuration = SignedDuration::from_mins(15);
 
+/// How long after a branch joined the line a team lead's word waits for its author to ask again.
+const WORD: SignedDuration = SignedDuration::from_hours(24);
+
 /// Where a branch stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tip {
@@ -94,12 +97,26 @@ pub struct Finished {
     /// Who put it first; none where it waits its turn.
     #[serde(default)]
     pub first: Option<First>,
+    /// Whether its author works on it again since a push: it waits for no place then, and keeps the word of a team lead
+    /// for the next time that they ask.
+    #[serde(default)]
+    pub works: bool,
 }
 
 impl Finished {
     /// Those of `line` whose author has not heard of a place.
     fn waiting(line: &[Finished]) -> impl Iterator<Item = &Finished> {
-        line.iter().filter(|one| one.told.is_none())
+        line.iter().filter(|one| one.waits())
+    }
+
+    /// Whether it waits for a place that its author has not heard of.
+    fn waits(&self) -> bool {
+        self.told.is_none() && !self.works
+    }
+
+    /// Whether the place that its author heard of, or the word of a team lead that waits for them, has run out.
+    fn is_over(&self, now: Timestamp) -> bool {
+        self.missed(now) || self.works && now.duration_since(self.since.into()) >= WORD
     }
 
     fn rank(&self) -> Rank {
@@ -121,7 +138,7 @@ impl Finished {
         let mut tells = Vec::new();
         for at in 0..line.len() {
             let (to, behind) = line.split_at_mut(at + 1);
-            let Some(one) = to.last_mut().filter(|one| one.repo == *repo) else {
+            let Some(one) = to.last_mut().filter(|one| one.repo == *repo && !one.works) else {
                 continue;
             };
             let Some(first) = one.first.as_mut().filter(|first| !first.told) else {
@@ -231,11 +248,11 @@ impl Places<'_> {
     /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
     /// for a while, whoever joins the line before it, and among the others whoever waits longer goes first. What mends the red main branch waits for the ready ones alone.
     fn taken(&self, line: &[Finished], own: Option<&PullRequestRef>, branch: Option<&str>) -> Taken {
+        let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
         let line = line
             .iter()
-            .filter(|one| one.repo == *self.repo && !one.missed(self.now));
+            .filter(|one| one.repo == *self.repo && (!one.works || is_own(one)) && !one.missed(self.now));
         let line: Vec<&Finished> = line.collect();
-        let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
         let at = line.iter().position(|one| is_own(one)).unwrap_or(line.len());
         let called = line.get(at).is_some_and(|one| one.told.is_some());
         let first = |(place, one): &(usize, &&Finished)| !is_own(one) && (one.told.is_some() || !called && *place < at);
@@ -309,7 +326,11 @@ impl PlaceLine {
             }
             at = finished.before(line).into_iter().chain(at).min();
             let at = at.unwrap_or(line.len());
-            let before = line.iter().take(at).filter(|one| one.repo == finished.repo).count();
+            let before = line
+                .iter()
+                .take(at)
+                .filter(|one| one.repo == finished.repo && !one.works);
+            let before = before.count();
             line.insert(at, finished);
             before
         });
@@ -373,9 +394,8 @@ impl PlaceLine {
     /// the word `first`, and says how many stand before it still.
     pub(crate) fn put_first(&self, branch: &str, repo: Option<&Repo>, first: First) -> Result<usize, NotFirst> {
         let before = self.change(|line| {
-            let named = |one: &Finished| {
-                one.tip.branch == branch && one.told.is_none() && repo.is_none_or(|repo| one.repo == *repo)
-            };
+            let named =
+                |one: &Finished| one.tip.branch == branch && one.waits() && repo.is_none_or(|repo| one.repo == *repo);
             let places: Vec<usize> = (0..line.len()).filter(|&at| named(&line[at])).collect();
             let [at] = places[..] else {
                 return Err(match places.as_slice() {
@@ -386,7 +406,11 @@ impl PlaceLine {
             let mut one = line.remove(at);
             one.first = Some(first);
             let at = one.before(line).unwrap_or(at);
-            let before = line.iter().take(at).filter(|other| other.repo == one.repo).count();
+            let before = line
+                .iter()
+                .take(at)
+                .filter(|other| other.repo == one.repo && !other.works);
+            let before = before.count();
             line.insert(at, one);
             Ok(before)
         })?;
@@ -437,13 +461,10 @@ impl PlaceLine {
                     .find(|pull| pull.draft && !pull.fork && pull.branch == one.tip.branch);
                 one.own = draft.map(|pull| pull.pr.clone());
             }
-            line.retain(|one| one.repo != *places.repo || one.is_left_out(open) && !one.missed(places.now));
+            line.retain(|one| one.repo != *places.repo || one.is_left_out(open) && !one.is_over(places.now));
             let mut tells = Finished::passed(line, places.repo);
             for at in 0..line.len() {
-                let Some(one) = line
-                    .get(at)
-                    .filter(|one| one.repo == *places.repo && one.told.is_none())
-                else {
+                let Some(one) = line.get(at).filter(|one| one.repo == *places.repo && one.waits()) else {
                     continue;
                 };
                 let taken = places.taken(line, one.own.as_ref(), Some(&one.tip.branch));
@@ -470,8 +491,8 @@ impl PlaceLine {
 }
 
 impl Hears for PlaceLine {
-    /// A push to a branch makes it work again, but one whose author heard of a place keeps that; and a request that
-    /// merged, closed or went back to a draft frees a place. The end of a run on a branch may be that of the red main one.
+    /// A push to a branch makes it work again, but one whose author heard of a place keeps that, and one that a team lead
+    /// put first keeps that word for when its author asks again; and a request that merged, closed or went back to a draft frees a place. The end of a run on a branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
         if let (Kind::Push, Some(branch), Some(head)) = (event.kind, &event.branch, &event.head) {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
@@ -480,7 +501,8 @@ impl Hears for PlaceLine {
                     line.retain_mut(|one| {
                         if moved(one) {
                             one.tip.head = head.clone();
-                            return one.told.is_some();
+                            one.works = one.told.is_none();
+                            return one.told.is_some() || one.first.is_some();
                         }
                         true
                     });

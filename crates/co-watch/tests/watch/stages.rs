@@ -262,6 +262,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         mends: None,
         room: false,
         first: None,
+        works: false,
     }
 }
 

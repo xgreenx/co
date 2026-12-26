@@ -407,6 +407,7 @@ impl<G: GitHub> Crowd<G> {
                     told: None,
                     mends,
                     room: false,
+                    works: false,
                     first: None,
                 });
                 let first = self.line.first(&ask.repo, &tip.branch).and_then(|one| {

@@ -21,7 +21,7 @@ use co_watch::crowded::{Crowd, CrowdAsk, CrowdRoute, Crowded, FirstRoute, OpenPu
 use co_watch::duty::{Duty as _, Passed};
 use co_watch::event::{GitHubEvent, PrChange};
 use co_watch::hook::Kind;
-use co_watch::placeline::{Finished, PlaceLine, Tip};
+use co_watch::placeline::{Finished, First, PlaceLine, Tip};
 use co_watch::prs::Hears as _;
 use jiff::Timestamp;
 
@@ -448,6 +448,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         mends: None,
         room: false,
         first: None,
+        works: false,
     }
 }
 
@@ -749,6 +750,53 @@ fn a_team_lead_puts_a_change_first_in_line() {
     });
     let several = first(&crowding, "team-lead", "door").expect_err("in two lines");
     assert!(several.contains(&format!("{REPO} and {HIDDEN}: name one")), "{several}");
+}
+
+/// Breaks: let the word of a team lead go at a push; let the branch hold a place while its author works on it; or keep the
+/// word past its time.
+#[test]
+fn a_push_keeps_the_word_that_put_a_branch_first() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    for branch in ["oven", "door", "sign"] {
+        crowding.judge.0.line.join(waits(None, branch));
+    }
+    let first = First {
+        by: "dry-team-lead".to_owned(),
+        because: "each build waits for it.".to_owned(),
+        told: true,
+    };
+    crowding.judge.0.line.join(Finished {
+        first: Some(first),
+        ..waits(None, "roof")
+    });
+    let push = |letter: &str| GitHubEvent {
+        branch: Some("roof".to_owned()),
+        head: Some(letter.repeat(40).parse().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    assert_eq!(in_line(&crowding), ["roof", "oven", "door", "sign"]);
+    crowding.judge.0.line.hear(&push("b"));
+    assert_eq!(in_line(&crowding), ["oven", "door", "sign"]);
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`oven`"), "{told:?}");
+
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    crowding
+        .judge
+        .0
+        .line
+        .leave(&REPO.parse().expect("a repository"), "oven");
+    let asks = |crowding: &Crowding, letter| crowding.judge.refused_at(None, &["c.rs"], "", tip("roof", letter));
+    let why = asks(&crowding, "b").expect("both places are taken");
+    assert!(why.contains("0 before it"), "{why}");
+    assert_eq!(in_line(&crowding), ["roof", "door", "sign"]);
+
+    crowding.judge.0.line.hear(&push("c"));
+    crowding.desk.at("2026-12-18T10:20:00Z");
+    assert_eq!(crowding.told(), []);
+    let why = asks(&crowding, "c").expect("both places are taken");
+    assert!(why.contains("2 before it"), "{why}");
 }
 
 /// Break: ring for each event, though nobody waits there; or for a check that ended.
