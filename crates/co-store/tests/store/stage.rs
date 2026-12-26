@@ -31,7 +31,11 @@ fn a_taken_row_is_as_far_as_its_requests() {
         (vec![], Stage::Working, "opens a request"),
         (vec![Requested::Draft], Stage::Working, "makes the draft ready"),
         (vec![Requested::InLine], Stage::Waiting, "a place among the ready"),
-        (vec![Requested::TakenIn], Stage::Waiting, "the draft that took it in"),
+        (
+            vec![Requested::TakenIn { draft: true }],
+            Stage::InReview,
+            "the request that took it in",
+        ),
         (
             vec![open(Checks::Failing, lead())],
             Stage::Working,
@@ -194,7 +198,7 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![Requested::Merged(Served::Lacking), Requested::Draft], true),
         (vec![Requested::InLine, Requested::Draft], true),
         (vec![Requested::InLine], false),
-        (vec![Requested::TakenIn], false),
+        (vec![Requested::TakenIn { draft: false }], false),
         (vec![open(Checks::Pending, lead())], false),
         (vec![open(Checks::Pending, Lacks::Nothing)], false),
         (vec![open(Checks::Passing, Lacks::Nothing)], false),

@@ -353,13 +353,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 requests: prs,
             } = &one;
             let known = |pr: &&PullRequestRef| match told.stands.get(*pr) {
-                Some(Requested::Draft) if one.is_taken_in(pr) => Ok(RowRequest {
-                    pr: (*pr).clone(),
-                    stands: Requested::TakenIn,
-                }),
                 Some(stands) => Ok(RowRequest {
                     pr: (*pr).clone(),
-                    stands: stands.clone(),
+                    stands: match one.is_taken_in(pr) {
+                        true => stands.clone().taken_in(),
+                        false => stands.clone(),
+                    },
                 }),
                 None if kept.of(pr).is_some() => Err(format!("GitHub tells nothing of the checks of {pr}")),
                 None => Err(format!("{pr} is not read yet")),

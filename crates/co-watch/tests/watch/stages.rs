@@ -11,7 +11,7 @@ use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Brought, Carry, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
+use co_github::{Brought, Carry, Ci, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
@@ -300,35 +300,45 @@ fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
     assert_eq!(stood(false, github(), others), works);
 }
 
-/// Breaks: leave the row with its member, who has nothing left to write in it; or free the author of the draft too.
+/// The author of the request has `Oven`, the member whose change it took in has `Door`. Breaks: leave `Door` with its member,
+/// who has nothing left to write; count a draft alone, and not a request with a red check or changes asked for; or free the
+/// author too.
 #[test]
-fn a_change_that_another_member_took_into_a_draft_leaves_nothing_to_write() {
-    let epic = Epic::open();
-    epic.takes("Oven");
-    let taken = Taken {
-        role: "developer".to_owned(),
-        member: "local_peer".to_owned(),
-        name: "dry-peer".to_owned(),
-        row: "Door".to_owned(),
-        repos: Vec::new(),
-        said: TakeSaid::default(),
+fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
+    let writes = |judged: Option<Verdict>, change: &dyn Fn(&mut Ci)| {
+        let epic = Epic::open();
+        epic.takes("Oven");
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_peer".to_owned(),
+            name: "dry-peer".to_owned(),
+            row: "Door".to_owned(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        let row = PrRow {
+            url: pull(URL),
+            row: "Oven".to_owned(),
+            beside: vec!["Door".to_owned()],
+        };
+        let judged = judged.map(|verdict| ("local_team-lead", verdict.into()));
+        let events = [("local_peer", taken.into()), (AUTHOR, row.into())];
+        for (by, body) in events.into_iter().chain(judged) {
+            epic.folder
+                .append(&epic.task, &session(by), body, None)
+                .expect("an event");
+        }
+        let mut github = github();
+        change(github.ci.get_mut(URL).expect("the request"));
+        let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
+        let rows = stages.rows.iter().filter(|(key, _)| key.row != "Sign");
+        rows.map(|(key, row)| (key.row.clone(), row.writes)).collect::<Vec<_>>()
     };
-    let row = PrRow {
-        url: pull(URL),
-        row: "Oven".to_owned(),
-        beside: vec!["Door".to_owned()],
-    };
-    for (by, body) in [("local_peer", taken.into()), (AUTHOR, row.into())] {
-        epic.folder
-            .append(&epic.task, &session(by), body, None)
-            .expect("an event");
-    }
-    let mut github = github();
-    github.ci.get_mut(URL).expect("the request").draft = true;
-    let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
-    let writes = stages.rows.iter().map(|(key, row)| (key.row.as_str(), row.writes));
-    let writes: Vec<_> = writes.filter(|(row, _)| *row != "Sign").collect();
-    assert_eq!(writes, [("Door", Some(false)), ("Oven", Some(true))]);
+    let authors_alone = [("Door".to_owned(), Some(false)), ("Oven".to_owned(), Some(true))];
+    assert_eq!(writes(None, &|ci| ci.draft = true), authors_alone);
+    assert_eq!(writes(None, &|ci| ci.state = Some(RollupState::Failure)), authors_alone);
+    let changes = verdict_of("team-lead", Decision::Changes);
+    assert_eq!(writes(Some(changes), &|_| {}), authors_alone);
 }
 
 /// The time counts from the take and stops with the last merge; a row that nobody took has none. Breaks: count on after the

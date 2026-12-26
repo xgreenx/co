@@ -66,8 +66,12 @@ pub enum Requested {
     Draft,
     /// It is a finished draft that waits for a place among the ready ones of its repository.
     InLine,
-    /// It is the draft of another member, who took this row's change in and finishes it.
-    TakenIn,
+    /// It is another member's, who took this row's change in and has to finish the request, or to mend or answer something
+    /// there.
+    TakenIn {
+        /// Whether it is a draft.
+        draft: bool,
+    },
     /// It is open for its reviewers.
     Open {
         /// How the checks at its head stand.
@@ -77,6 +81,25 @@ pub enum Requested {
     },
     /// It merged.
     Merged(Served),
+}
+
+impl Requested {
+    /// This, for a row whose change another member took into the request: what its author has to do there is not work of the
+    /// row's own member.
+    #[must_use]
+    pub fn taken_in(self) -> Requested {
+        match self {
+            Requested::Draft | Requested::InLine => Requested::TakenIn { draft: true },
+            Requested::Open {
+                checks: Checks::Failing,
+                ..
+            }
+            | Requested::Open {
+                lacks: Lacks::Changes, ..
+            } => Requested::TakenIn { draft: false },
+            stands => stands,
+        }
+    }
 }
 
 /// Whether what serves holds a merge.
@@ -118,7 +141,7 @@ pub enum Next {
     Finish,
     /// A place among the ready requests of its repository is free.
     Place,
-    /// Whoever took its change into a draft of theirs makes that ready.
+    /// Whoever took its change into a request of theirs finishes, mends or answers that.
     Theirs,
     /// Its member mends a check that failed.
     Mend,
@@ -234,10 +257,10 @@ impl Next {
     pub fn stage(&self) -> Stage {
         match self {
             Next::Lift(_) => Stage::Stopped,
-            Next::Come(_) | Next::Place | Next::Theirs => Stage::Waiting,
+            Next::Come(_) | Next::Place => Stage::Waiting,
             Next::Begin(_) => Stage::NotStarted,
             Next::Write | Next::Build(_) | Next::Finish | Next::Mend => Stage::Working,
-            Next::Answer | Next::Approve(_) | Next::Check => Stage::InReview,
+            Next::Answer | Next::Approve(_) | Next::Check | Next::Theirs => Stage::InReview,
             Next::Merge => Stage::ReadyToMerge,
             Next::Serve => Stage::Unreleased,
             Next::Confirm => Stage::Merged,
@@ -251,7 +274,7 @@ impl From<&Requested> for Next {
         match stands {
             Requested::Draft => Next::Finish,
             Requested::InLine => Next::Place,
-            Requested::TakenIn => Next::Theirs,
+            Requested::TakenIn { .. } => Next::Theirs,
             Requested::Open {
                 checks: Checks::Failing,
                 ..
@@ -287,7 +310,7 @@ impl fmt::Display for Next {
             Next::Build(step) => write!(f, "its member's next step: {step}"),
             Next::Finish => f.write_str("its member makes the draft ready"),
             Next::Place => f.write_str("finished, a place among the ready requests of its repository"),
-            Next::Theirs => f.write_str("finished, the author of the draft that took it in makes that ready"),
+            Next::Theirs => f.write_str("finished, the author of the request that took it in goes on with that"),
             Next::Mend => f.write_str("its member mends a failed check"),
             Next::Answer => f.write_str("its member answers the changes asked for"),
             Next::Approve(groups) if groups.is_empty() => f.write_str("a reviewer approves its newest version"),
