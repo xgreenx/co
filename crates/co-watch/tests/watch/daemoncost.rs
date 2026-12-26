@@ -13,6 +13,7 @@ use co_watch::checks::{Check, Checks, ChecksTold, Costs, OwnChecks, OwnCosts, Te
 use co_watch::costs::{Cost, Hour};
 use co_watch::duty::{Duty as _, RETRY};
 use jiff::Timestamp;
+use serde::Deserialize;
 
 const HOUR: u64 = 3600;
 const MIB: u64 = 1024 * 1024;
@@ -22,6 +23,8 @@ struct Spent {
     started: Timestamp,
     /// What it worked in the hours since it was last judged.
     worked: Worked,
+    /// Since when it was asked for that, each time.
+    since: Vec<Timestamp>,
     /// The memory at each of its next readings, in MB; none for one that does not read.
     memory: Vec<u64>,
     /// How long the check waited in all.
@@ -40,8 +43,11 @@ impl Costs for Daemon {
         Ok(self.with(|spent| spent.started))
     }
 
-    fn worked(&self, _since: Timestamp) -> io::Result<Worked> {
-        Ok(self.with(|spent| spent.worked))
+    fn worked(&self, since: Timestamp) -> io::Result<Worked> {
+        Ok(self.with(|spent| {
+            spent.since.push(since);
+            spent.worked
+        }))
     }
 
     fn memory(&self) -> io::Result<u64> {
@@ -71,6 +77,7 @@ impl Daemon {
             spent: Arc::new(Mutex::new(Spent {
                 started: at(0),
                 worked: Worked::default(),
+                since: Vec::new(),
                 memory: Vec::new(),
                 waited: Duration::ZERO,
             })),
@@ -199,6 +206,50 @@ fn too_few_commands_leave_the_bar_of_the_work_as_it_was() {
     assert_eq!(daemon.look_over(at(58), 1, 999, &memory).told, [""; 0]);
     let told = daemon.look_over(at(82), 25, 1000, &memory).told;
     assert!(told[0].contains("within its bar again: 25.0 s"), "{told:?}");
+}
+
+/// Break: count from the last look, and a company with few commands a day never has the work judged.
+#[test]
+fn work_that_was_too_little_to_judge_counts_at_the_next_look() {
+    let daemon = Daemon::new();
+    let mut told = 0;
+    for (day, commands) in [(1, 600), (2, 1200), (3, 600)] {
+        told += daemon.look_over(at(day * 24), 60, commands, &[100; 3]).told.len();
+    }
+    assert_eq!(told, 1, "the second look judged both days");
+    assert_eq!(daemon.with(|spent| spent.since.clone()), [at(0), at(0), at(48)]);
+}
+
+/// The record of this check as the version before reads it.
+#[derive(Debug, PartialEq, Deserialize)]
+struct Before {
+    judged: Timestamp,
+    started: Timestamp,
+    used_ms: u64,
+    memory_over: bool,
+    core_over: bool,
+}
+
+/// Break: leave out what that version needs, and after a step back it reads the record of no check.
+#[test]
+fn the_record_reads_in_the_version_before() {
+    let daemon = Daemon::new();
+    daemon.look(at(10), 341, &[300; 3]);
+    let record = daemon.record.lock().expect("the record").clone();
+    let kept = record
+        .find("{\"judged\"")
+        .and_then(|begin| record.get(begin..))
+        .expect("how it stood");
+    let kept = kept.split_inclusive('}').next().expect("its end");
+    let kept: Before = serde_json::from_str(kept).expect("it reads");
+    let stood = Before {
+        judged: at(10),
+        started: at(0),
+        used_ms: 0,
+        memory_over: true,
+        core_over: true,
+    };
+    assert_eq!(kept, stood);
 }
 
 /// The settings of an earlier version hold `percent` alone. Break: refuse them, and the daemon starts without its checks.

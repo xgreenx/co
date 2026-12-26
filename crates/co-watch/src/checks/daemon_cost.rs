@@ -162,6 +162,14 @@ impl Costs for OwnCosts {
 pub(crate) struct Judged {
     /// When.
     pub(crate) judged: Timestamp,
+    /// Since when its work counts: too little of it was not judged yet. None in the record of an earlier version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counted: Option<Timestamp>,
+    /// When that daemon started. An earlier version reads no record without it.
+    started: Timestamp,
+    /// What an earlier version counts on from while that daemon runs, and it needs it to read the record: always 0 here,
+    /// since the daemon of that version is another.
+    used_ms: u64,
     /// Whether its memory was over its bar, which is told already.
     memory_over: bool,
     /// Whether its processor time was.
@@ -184,8 +192,9 @@ struct Bar {
 }
 
 impl DaemonCost {
-    /// Judges the daemon by `costs` at `now`, after `last`: its memory, and its work in the hours that began since `last`
-    /// or its start. Too few commands since then leave the bar of its work as it was.
+    /// Judges the daemon by `costs` at `now`, after `last`: its memory, and its work in the hours that began since
+    /// that was judged, or since its start. Too few commands since then leave the bar of its work as it was, and count at
+    /// the next look too.
     pub(crate) fn judged(self, costs: &dyn Costs, last: Option<Judged>, now: Timestamp) -> io::Result<Looked> {
         let started = costs.started()?;
         let up = Duration::try_from(now.duration_since(started)).unwrap_or_default();
@@ -204,9 +213,13 @@ impl DaemonCost {
             text: format!("{mb:.0} MB of memory, the bar is {}", self.mb),
         }];
         let mut core_over = last.is_some_and(|last| last.core_over);
+        let mut counted = now;
         if let Some(bar) = self.thousand_commands {
-            let worked = costs.worked(last.map_or(started, |last| last.judged))?;
-            if worked.commands >= ENOUGH {
+            let since = last.map_or(started, |last| last.counted.unwrap_or(last.judged));
+            let worked = costs.worked(since)?;
+            if worked.commands < ENOUGH {
+                counted = since;
+            } else {
                 let over = worked.each_thousand() > bar;
                 bars.push(Bar {
                     over,
@@ -239,6 +252,9 @@ impl DaemonCost {
             text,
             Judged {
                 judged: now,
+                counted: Some(counted),
+                started,
+                used_ms: 0,
                 memory_over: mb > self.mb,
                 core_over,
             },
