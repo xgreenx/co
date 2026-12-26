@@ -32,6 +32,8 @@ pub enum Answer {
     NoIndex {
         /// The commit whose index is missing.
         base: Sha,
+        /// Why the newest commit has none either, where that is known.
+        why: Option<String>,
     },
 }
 
@@ -39,7 +41,7 @@ pub enum Answer {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
-    /// A run at GitHub that passed.
+    /// The daemon, from the main branch.
     #[default]
     Run,
     /// A member, by hand.

@@ -6,7 +6,10 @@ use std::{
         self,
         Write as _,
     },
-    fs,
+    fs::{
+        self,
+        File,
+    },
     iter,
     path::{
         Path,
@@ -23,6 +26,7 @@ use clap::{
 use co_callers::{
     Answer,
     Asked,
+    Build as Compiling,
     Caller,
     Changed,
     Found,
@@ -87,6 +91,9 @@ pub enum CallersArgs {
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
+    /// Compile a commit of the repository in this folder and write the index of who calls whom: the daemon starts it.
+    #[command(hide = true)]
+    Make(MakeArgs),
 }
 
 /// `co callers of [<head>] [--since <base>] [--most <n>]`
@@ -119,6 +126,17 @@ pub struct KeepArgs {
     scip: PathBuf,
     /// The commit it was made of.
     commit: Sha,
+}
+
+/// `co callers make <folder> <commit> <index>`
+#[derive(Debug, Args)]
+pub struct MakeArgs {
+    /// The folder that keeps the build for the next commit, and holds nothing else.
+    folder: PathBuf,
+    /// The commit.
+    commit: Sha,
+    /// The file the index goes into.
+    index: PathBuf,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -271,12 +289,17 @@ impl Here {
         Ok((base, head))
     }
 
-    fn no_index(base: &Sha) -> Refusal {
-        Refusal::new(format!(
-            "co callers: there is no index of {} nor of a commit shortly before it, so nobody can say who calls what \
-             changed",
+    /// Why nobody can say who calls what changed since `base`: the daemon's reason, where it knows one.
+    fn no_index(&self, base: &Sha, ctx: &Context<'_>) -> Result<Refusal, Refusal> {
+        let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
+        let why = daemon.missing()?.map_or_else(
+            || "the daemon makes one within minutes of the first open request".to_owned(),
+            |missing| missing.why,
+        );
+        Ok(Refusal::new(format!(
+            "co callers: no call paths at {}: {why}",
             base.short_sha()
-        ))
+        )))
     }
 
     /// The commit that git answers `args` with.
@@ -316,7 +339,7 @@ impl OfArgs {
             }
             .to_string());
         }
-        Err(Here::no_index(&asked.base))
+        Err(here.no_index(&asked.base, ctx)?)
     }
 }
 
@@ -333,6 +356,33 @@ impl KeepArgs {
             "The index of {} is kept for you alone.\n",
             self.commit.short_sha()
         ))
+    }
+}
+
+impl MakeArgs {
+    fn make(&self) -> Result<String, Refusal> {
+        let refused = |path: &Path| {
+            let path = path.display().to_string();
+            move |error| Refusal::new(format!("co callers: {path}: {error}"))
+        };
+        // One that a daemon started before its end may still compile here.
+        let lock = self.folder.join("lock");
+        let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
+        let held = held.map_err(refused(&lock))?;
+        let build = Compiling {
+            clone: Path::new("."),
+            folder: &self.folder.canonicalize().map_err(refused(&self.folder))?,
+            program: &env::current_exe().map_err(refused(Path::new("this program")))?,
+        };
+        let index = build
+            .index(&self.commit, &System::default())
+            .map_err(|error| Refusal::new(error.sentence()))?;
+        let index = index
+            .written()
+            .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;
+        fs::write(&self.index, index).map_err(refused(&self.index))?;
+        drop(held);
+        Ok(String::new())
     }
 }
 
@@ -353,6 +403,7 @@ impl Command for CallersArgs {
             }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
+            CallersArgs::Make(make) => make.make()?,
         };
         ctx.out
             .write_all(text.as_bytes())

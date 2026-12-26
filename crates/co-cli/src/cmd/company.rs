@@ -465,7 +465,7 @@ impl Post<'_, '_> {
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
         let text = format!("{}: {label} took row {}{with}.", task.id, row.id());
-        let above = Post::above(task, &staff, taker);
+        let above = task.above(&staff, taker);
         for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
         }
@@ -477,21 +477,6 @@ impl Post<'_, '_> {
             self.tell(member, format!("{text} It named you."), Kind::Notice)?;
         }
         Ok(())
-    }
-
-    /// The team leads of `task` but `writer`, else its managers, without those who have left.
-    fn above<'t>(task: &'t Task, roster: &Roster, writer: &str) -> Vec<&'t str> {
-        let holding = |role: &str| -> Vec<&'t str> {
-            let members = task.members.iter().filter(|(member, held)| {
-                *held == role && *member != writer && roster.left(member).is_none()
-            });
-            members.map(|(member, _)| member.as_str()).collect()
-        };
-        let leads = holding(TEAM_LEAD);
-        match leads.is_empty() {
-            true => holding(MANAGER),
-            false => leads,
-        }
     }
 
     /// Tells the team leads of `id`, else its managers, that `member` has no row left to start, once for its rows: in
@@ -550,7 +535,7 @@ impl Post<'_, '_> {
         if writer.leads {
             return self.out.print(format_args!("{text}\n"));
         }
-        for lead in Post::above(task, roster, &writer.session) {
+        for lead in task.above(roster, &writer.session) {
             self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())

@@ -86,7 +86,7 @@ impl TracesArgs {
                 return Ok(traces);
             }
         }
-        Err(Here::no_index(&asked.base))
+        Err(here.no_index(&asked.base, ctx)?)
     }
 
     fn write(&self, traces: &Traces, out: &mut dyn Write) -> io::Result<()> {

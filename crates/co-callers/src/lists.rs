@@ -18,13 +18,17 @@ use std::{
         OsString,
     },
     fs,
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     path::{
         Path,
         PathBuf,
     },
     process::{
         self,
+        ExitCode,
         ExitStatus,
     },
 };
@@ -99,6 +103,28 @@ impl Compile {
         Ok(Compile {
             compiler,
             args: words.collect(),
+        })
+    }
+
+    /// Compiles where cargo called this program in the compiler's place, and gives the compiler's own end; none where
+    /// somebody else called it.
+    pub fn asked() -> Option<ExitCode> {
+        env::var_os(FOLDER)?;
+        let ended =
+            Compile::of(env::args_os().skip(1).collect()).and_then(|call| call.run());
+        Some(match ended {
+            Ok(status) if status.success() => ExitCode::SUCCESS,
+            Ok(status) => ExitCode::from(
+                status
+                    .code()
+                    .and_then(|code| u8::try_from(code).ok())
+                    .unwrap_or(1),
+            ),
+            Err(error) => {
+                // Standard error may be closed; cargo reads the exit code.
+                writeln!(io::stderr(), "the list of calls: {error}").ok();
+                ExitCode::FAILURE
+            }
         })
     }
 
