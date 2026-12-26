@@ -66,7 +66,7 @@ pub enum Passed {
     Read(usize),
     /// None: no version serves here.
     NoneServes,
-    /// None: this system has no sandbox to run the duties in.
+    /// None: no sandbox to run the duties in starts here.
     NoSandbox,
 }
 
@@ -75,7 +75,7 @@ impl fmt::Display for Passed {
         match self {
             Passed::Read(records) => write!(f, "read the {records} records that the version before left"),
             Passed::NoneServes => f.write_str("read no record, for no version serves here"),
-            Passed::NoSandbox => f.write_str("read no record, for this system has no sandbox for the duties"),
+            Passed::NoSandbox => f.write_str("read no record, for no sandbox for the duties starts here"),
         }
     }
 }

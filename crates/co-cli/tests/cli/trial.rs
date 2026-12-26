@@ -53,6 +53,17 @@ impl Tried {
         tried
     }
 
+    /// Has a version serve the company: this build, by the name that is a link.
+    #[cfg(target_os = "macos")]
+    fn serves(&self) {
+        let at = |name: &str| self.company.at(name);
+        at("bin/co-7e57")
+            .copy_of(&at("bin/co"))
+            .expect("the version that serves");
+        fs::copy(at("bin/co.toml"), at("bin/co-7e57.toml")).expect("its settings");
+        symlink("co-7e57", at("bin/co-current")).expect("the name that serves");
+    }
+
     /// Tries it: why it failed.
     fn run(&self) -> Result<(), String> {
         self.run_with(GITHUB)
@@ -107,18 +118,37 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
 #[test]
 fn a_trial_reads_the_records_of_the_version_that_serves() {
     let tried = Tried::open();
-    let at = |name: &str| tried.company.at(name);
-    at("bin/co-7e57")
-        .copy_of(&at("bin/co"))
-        .expect("the version that serves");
-    fs::copy(at("bin/co.toml"), at("bin/co-7e57.toml")).expect("its settings");
-    symlink("co-7e57", at("bin/co-current")).expect("the name that serves");
+    tried.serves();
 
-    let trial = Trial::at(Home::at(tried.home.path()), &at(""));
-    let passed = trial.run(&at("bin/co")).map_err(|why| why.to_string());
+    let trial = Trial::at(Home::at(tried.home.path()), &tried.company.at(""));
+    let passed = trial.run(&tried.company.at("bin/co")).map_err(|why| why.to_string());
 
     assert!(matches!(passed, Ok(Passed::Read(records)) if records > 3), "{passed:?}");
     assert!(!tried.folder().exists());
+}
+
+/// macOS starts no sandbox inside another one. Break: take the sandbox for there where its program lies.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_trial_inside_a_sandbox_reads_no_record_and_says_so() {
+    let tried = Tried::open();
+    tried.serves();
+
+    let ran = Process::new("/usr/bin/sandbox-exec")
+        .args(["-p", "(version 1)(allow default)"])
+        .arg(tried.company.at("bin/co"))
+        .args(["update", "try", "co"])
+        .current_dir(tried.company.at("bin"))
+        .env("HOME", tried.home.path())
+        .output()
+        .expect("the command");
+
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let why = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        said.ends_with("/bin/co passed its trial and read no record, for no sandbox for the duties starts here\n"),
+        "{said}{why}"
+    );
 }
 
 /// Break: copy the program over what stands there.
