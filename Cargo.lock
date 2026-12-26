@@ -620,6 +620,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-growth"
+version = "0.1.0"
+dependencies = [
+ "co-growth",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "co-ledger"
 version = "0.1.0"
 dependencies = [
