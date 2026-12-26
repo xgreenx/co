@@ -10,9 +10,7 @@ use co_core::{Decision, IfThere as _, Repo as Name, Sha, Verdict};
 use co_fixtures::github::{FakeGitHub, REPO, Repo as _, TRUNK};
 use co_fixtures::tasks::{URL, commit_id, pull, verdict_of};
 use co_github::carry::KEPT_PATCHES;
-use co_github::{
-    Carry, Compare, Copies, FetchLogin, FileDiff, GitHub, GitHubError, Known, Mirrors, Source, TellsCompares,
-};
+use co_github::{Carry, Compare, Copies, FetchLogin, FileDiff, GitHubError, Known, Mirrors, Source, TellsCompares};
 use tempfile::TempDir;
 
 use crate::repo;
