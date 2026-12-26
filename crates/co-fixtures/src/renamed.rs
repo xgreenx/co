@@ -111,11 +111,20 @@ impl Renamed {
         Ok(company)
     }
 
-    /// Has a copy of `program` serve the company, as `co update` leaves a version: under a name of its own, with the
-    /// settings beside it, and `bin/co-current` a link to it.
+    /// Has a copy of `program` serve the company, as `co update` leaves a version: under a name of its own, with its
+    /// settings beside it, and `bin/co-current` a link to it. Its settings are the sample of its own version where that
+    /// lies beside it, `<program>.toml`, as a version reads only the keys it knows; else the company's.
     pub fn serves(&self, program: &Path) -> io::Result<()> {
         self.at("bin/co-serving").copy_of(program)?;
-        fs::copy(self.at("bin/co.toml"), self.at("bin/co-serving.toml"))?;
+        let own = program.with_extension("toml");
+        let settings = match fs::read_to_string(&own) {
+            Ok(sample) => sample.replacen("sample = true\n", "", 1),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::read_to_string(self.at("bin/co.toml"))?
+            }
+            Err(e) => return Err(e),
+        };
+        fs::write(self.at("bin/co-serving.toml"), settings)?;
         symlink("co-serving", self.at("bin/co-current"))
     }
 

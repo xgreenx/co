@@ -225,7 +225,7 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       - name: Restore the program of the version that serves
-        # Built once for each version: main saves it, and a request takes main's.
+        # Built once for each version, with its settings: main saves it, and a request takes main's.
         id: serving-cache
         if: matrix.id == 'tests'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -246,6 +246,8 @@ jobs:
           cargo build --locked --quiet --bin co --manifest-path "$SERVING/Cargo.toml" --target-dir target
           mkdir -p ~/.cache/co-serving
           mv target/debug/co ~/.cache/co-serving/co
+          # Its own version's settings: it refuses a key that a later version added.
+          cp "$SERVING/crates/co-fixtures/build/company.toml" ~/.cache/co-serving/co.toml
           mv "$RUNNER_TEMP/co-built" target/debug/co
 
       - name: Save the program of the version that serves

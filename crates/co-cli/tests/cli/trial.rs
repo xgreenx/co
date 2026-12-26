@@ -344,3 +344,23 @@ fn the_version_that_serves_fails_a_program_at_the_step_it_does_wrong() {
 
     assert!(!passed && said.contains("verdict: "), "{said}");
 }
+
+/// The version that serves reads the sample of its own version, which may lack a key that this build knows. Break: give it
+/// the company's settings; or leave the sample's mark in them.
+#[test]
+fn the_version_that_serves_reads_the_settings_of_its_own_version() {
+    let tried = Tried::open();
+    let serving = tried.home.path().join("co-older");
+    serving
+        .script("#!/bin/sh\ncat \"${0%/*}/co-serving.toml\" >&2\nexit 1\n")
+        .expect("the version that serves");
+    let sample = "# its own version's\nsample = true\nowner = \"older\"\n";
+    fs::write(serving.with_extension("toml"), sample).expect("its sample");
+
+    let (said, _) = tried.tried_by(&serving);
+
+    assert!(
+        said.contains("its own version's") && !said.contains("sample = true"),
+        "{said}"
+    );
+}
