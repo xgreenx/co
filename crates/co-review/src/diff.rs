@@ -42,6 +42,16 @@ pub struct Whole {
 }
 
 impl Whole {
+    /// Where the head left the base's branch, and the head: the two sides of the change.
+    pub fn sides(&self) -> (&str, &str) {
+        (&self.start, &self.head)
+    }
+
+    /// The paths it changes; a renamed file counts as a deletion and an addition.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.lines()
+    }
+
     /// That of `pr`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
     pub fn of(pr: &PullRequest, clone: &Checkout) -> Result<Whole, Refusal> {
         let Some(base_sha) = &pr.base_sha else {

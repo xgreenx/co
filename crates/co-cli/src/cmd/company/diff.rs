@@ -16,6 +16,7 @@ use co_store::store::ReadStore;
 
 use crate::cmd::callers::InClone;
 use crate::cmd::doers::FetchesAs as _;
+use crate::cmd::lints::LintsHere as _;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
 
@@ -91,14 +92,19 @@ impl DiffArgs {
         let pull = github.pull_request(Some(&pr.to_string()), None, cwd)?;
         let commits: Vec<&Sha> = [&pull.head_sha].into_iter().chain(&pull.base_sha).collect();
         let clone = AtHand::of(Checkout::at(clone), source, &pr.repo, &commits);
+        let whole = Whole::of(&pull, clone.checkout())?;
         let asked = DiffAsk {
             pr: &pull,
             clone: clone.checkout(),
-            whole: &Whole::of(&pull, clone.checkout())?,
+            whole: &whole,
             since,
             on_behalf: on_behalf.as_deref(),
         };
-        let change = co.diff(&asked)?;
+        let mut change = co.diff(&asked)?;
+        // The daemon parses no stranger's text, so the lint of a request from outside the company is read here.
+        if pull.outside() {
+            change.push_str(&whole.linted_here(clone.checkout().path()));
+        }
         // The change is read all the same where what it is for does not read.
         let change = match co.handed(&asked) {
             Ok(Some(handed)) => handed + &change,

@@ -1,15 +1,19 @@
 //! What the daemon's lint says of a member's pull request, and the process in which it reads the files.
 
+use std::env;
 use std::io;
+use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
-use co_core::Refusal;
 use co_core::daemon::ask;
+use co_core::{Refusal, Sha};
 use co_github::github::pull_request::PullRequest;
-use co_lints::Sides;
-use co_watch::lints::{LintAsk, LintRoute, Linted};
+use co_lints::{Program, Reader, Sides};
+use co_review::diff::Whole;
+use co_watch::lints::{LintAsk, LintRoute, Linted, Linter};
 
 use crate::{Checked, Command, Company, Context, QueueCheck};
 
@@ -22,6 +26,34 @@ impl Company<'_> {
         match LintAsk::of(pr) {
             Some(change) => Ok(ask::<LintRoute>(self.daemon()?, &change, JUDGED)?),
             None => Ok(None),
+        }
+    }
+}
+
+/// The lint over a request by a person outside the company, which the daemon does not parse: its reviewer's command
+/// reads it from the reviewer's clone.
+pub(crate) trait LintsHere {
+    /// The lines for the end of `co pr diff`: each free function that the change adds and that belongs on a type, and
+    /// each file that did not read. A process of its own parses the files, with a time limit, so a text that ends it
+    /// stops nothing; nothing of the change is built or run.
+    fn linted_here(&self, clone: &Path) -> String;
+}
+
+impl LintsHere for Whole {
+    fn linted_here(&self, clone: &Path) -> String {
+        let read = (|| {
+            let own = env::current_exe().map_err(|e| format!("this binary's path: {e}"))?;
+            let words = vec![own.display().to_string(), FreeFunctionsArgs::NAME.to_owned()];
+            let (start, head) = self.sides();
+            let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
+            let (start, head) = (sha(start)?, sha(head)?);
+            let sides = self.paths().map(|path| (path, path));
+            Linter::read(&Reader(Arc::new(Program(words))), clone, (&start, &head), sides).map_err(|e| e.to_string())
+        })();
+        match read.map(|added| added.to_string()) {
+            Ok(says) if says.is_empty() => "the lint finds no free function in the Rust this request adds\n".to_owned(),
+            Ok(says) => format!("what the lint finds in the Rust this request adds, to post with your review:\n{says}"),
+            Err(why) => format!("the lint did not read this request: {why}\n"),
         }
     }
 }

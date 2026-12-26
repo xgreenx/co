@@ -2,6 +2,7 @@
 //! changes from the daemon's copy, wherever they lie, and starts none of their code.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -52,31 +53,40 @@ impl Linter {
     /// The free functions that `head` adds to `repo` since it left `base`.
     pub fn added(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Added, LintError> {
         self.copies.reading(repo, (base, head), |clone, start, compare| {
-            let rust = compare.files.iter().filter(|file| file.filename.ends_with(RUST));
-            let sides: Vec<(&str, &str)> = rust
-                .map(|file| {
-                    let path = file.filename.as_str();
-                    (file.previous_filename.as_deref().unwrap_or(path), path)
-                })
-                .collect();
-            let runner = System::default();
-            let files = |commit| Files {
-                clone,
-                commit,
-                runner: &runner,
-            };
-            let before = files(start).texts(sides.iter().map(|(old, _)| *old))?;
-            let after = files(head).texts(sides.iter().map(|(_, new)| *new))?;
-            let edited: Vec<Edited<'_>> = sides
-                .iter()
-                .map(|(old, new)| Edited {
-                    path: new,
-                    before: before.get(*old).map(String::as_str),
-                    after: after.get(*new).map(String::as_str),
-                })
-                .collect();
-            Ok::<_, LintError>(self.reader.added(&edited)?)
+            let sides = compare.files.iter().map(|file| {
+                let path = file.filename.as_str();
+                (file.previous_filename.as_deref().unwrap_or(path), path)
+            });
+            Linter::read(&self.reader, clone, (start, head), sides)
         })?
+    }
+
+    /// The free functions that `head` adds in `clone` since `start`, by `sides`: the path of each changed file before
+    /// and after. Files that are not Rust are passed over.
+    pub fn read<'p>(
+        reader: &Reader,
+        clone: &Path,
+        (start, head): (&Sha, &Sha),
+        sides: impl IntoIterator<Item = (&'p str, &'p str)>,
+    ) -> Result<Added, LintError> {
+        let sides: Vec<(&str, &str)> = sides.into_iter().filter(|(_, new)| new.ends_with(RUST)).collect();
+        let runner = System::default();
+        let files = |commit| Files {
+            clone,
+            commit,
+            runner: &runner,
+        };
+        let before = files(start).texts(sides.iter().map(|(old, _)| *old))?;
+        let after = files(head).texts(sides.iter().map(|(_, new)| *new))?;
+        let edited: Vec<Edited<'_>> = sides
+            .iter()
+            .map(|(old, new)| Edited {
+                path: new,
+                before: before.get(*old).map(String::as_str),
+                after: after.get(*new).map(String::as_str),
+            })
+            .collect();
+        Ok(reader.added(&edited)?)
     }
 }
 
