@@ -22,6 +22,7 @@ use super::pressing::LiveLooks;
 use super::serves::Serves;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::live::CompanyRequests;
+use crate::cmd::update::number::NUMBERED;
 use crate::cmd::update::pin::{LOCKED, PIN};
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::{Trials, Way};
@@ -71,9 +72,7 @@ impl Drives for LiveDrives {
             .map(drop)
     }
 
-    fn offer(&self, Opened { pr, head, passed }: &Opened) -> Result<(), Refusal> {
-        self.looks.company().link_own(&self.row, pr)?;
-        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+    fn offer(&self, opened @ Opened { pr, passed, .. }: &Opened) -> Result<(), Refusal> {
         let trial: String = passed.iter().map(|command| format!("\n- `{command}`")).collect();
         let text = format!(
             "**The next version of co waits for its reviews:** {pr}\nWhat: every member works with the newest version of \
@@ -81,7 +80,26 @@ impl Drives for LiveDrives {
              passed:\n- its program on a store of its own{trial}"
         );
         // The pin is all that such a request changes, or it does not merge.
-        let unnamed = self.merges.unnamed_runs(&pr.repo, &[PIN, LOCKED], &text);
+        self.offers(opened, &[PIN, LOCKED], &text)
+    }
+
+    fn number(&self, opened: &Opened) -> Result<(), Refusal> {
+        let pr = &opened.pr;
+        let text = format!(
+            "**The next number of co's releases waits for its reviews:** {pr}\nWhat: whoever takes co from its releases \
+             gets what main has got since the last number.\nIt merges by itself once every review is in; `co pr hold \
+             {pr}` keeps it from that."
+        );
+        self.offers(opened, &NUMBERED, &text)
+    }
+}
+
+impl LiveDrives {
+    /// Links `opened`, a request that changes `files`, sends its merge line `text` and opens it to its reviewers.
+    fn offers(&self, Opened { pr, head, .. }: &Opened, files: &[&str], text: &str) -> Result<(), Refusal> {
+        self.looks.company().link_own(&self.row, pr)?;
+        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+        let unnamed = self.merges.unnamed_runs(&pr.repo, files, text);
         let line = MergeAsk {
             pr: pr.clone(),
             sha: head.to_string(),
@@ -90,7 +108,7 @@ impl Drives for LiveDrives {
             unnamed: Some(unnamed),
             by_itself: Some(ByItself { after: Vec::new() }),
         };
-        self.sends.merge_line(&line, &text).map_err(Refusal::of)?;
+        self.sends.merge_line(&line, text).map_err(Refusal::of)?;
         let env = Env::current();
         CompanyRequests {
             main: &self.main,
