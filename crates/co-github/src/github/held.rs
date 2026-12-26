@@ -71,7 +71,7 @@ impl Ends {
         pr: &PullRequestRef,
     ) -> Result<Vec<FileDiff>> {
         let pair = (&self.base, &self.head);
-        self.counted(copy.compare(&pr.repo, pair)?.files, pr)
+        self.counted(&copy.compare(&pr.repo, pair)?.files, pr)
     }
 
     /// The same without their lines, for who asks only which they are.
@@ -81,15 +81,11 @@ impl Ends {
         pr: &PullRequestRef,
     ) -> Result<Vec<FileDiff>> {
         let pair = (&self.base, &self.head);
-        self.counted(copy.listed(&pr.repo, pair)?.files, pr)
+        self.counted(&copy.listed(&pr.repo, pair)?.files, pr)
     }
 
     /// `files`, where they are as many as GitHub counts.
-    fn counted(
-        &self,
-        files: Vec<FileDiff>,
-        pr: &PullRequestRef,
-    ) -> Result<Vec<FileDiff>> {
+    fn counted(&self, files: &[FileDiff], pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
         if files.len() as u64 != self.files {
             return Err(GitHubError::Miscounted {
                 url: pr.to_string(),
@@ -99,7 +95,7 @@ impl Ends {
                 listed: files.len(),
             });
         }
-        Ok(files)
+        Ok(files.to_vec())
     }
 }
 
