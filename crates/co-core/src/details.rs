@@ -1,13 +1,12 @@
 //! All the owner needs to decide on what waits for them: the task and its step, the situation, what to do and what
 //! follows, what it takes, how it is undone, and what stands still until then.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{DecisionId, Fold as _, Lenient, MemberName, OneLine as _, PullRequestRef, Refuses, TaskId, TooLong};
+use crate::{DecisionId, Lenient, MemberName, OneLine as _, Refuses, TaskId, TooLong};
 
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,20 +58,6 @@ impl His {
     }
 }
 
-/// What may make the owner ask back about whole details.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Hint {
-    /// The step of this place, from 1, asks to read, open or approve, and no step has given a link by then.
-    #[error("step {0} says to read, open or approve something: give its link there")]
-    Unlinked(usize),
-    /// The steps link this many pull requests, and one answer is for all of them.
-    #[error("the steps link {0} pull requests: one answer is for all of them, so give each its own item")]
-    Several(usize),
-    /// A text sends the owner to the chat for a reason.
-    #[error("a text points to the chat: say it here in full")]
-    Elsewhere,
-}
-
 impl Details {
     /// Each text they hold: what a member wrote, and each task, row and member they name.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
@@ -102,30 +87,6 @@ impl Details {
             .chain(choices.flat_map(|choice| [choice.say.as_str(), &choice.then]))
             .chain(holds.iter().flat_map(Hold::texts))
             .chain(topic)
-    }
-
-    /// What may make the owner ask back.
-    pub fn hints(&self) -> Vec<Hint> {
-        let asks = |step: &str| {
-            let step = step.fold();
-            let mut words = step.split(|c: char| !c.is_alphanumeric());
-            words.any(|word| ["read", "open", "approve"].contains(&word))
-        };
-        let steps = (1..).zip(&self.act).take_while(|(_, step)| !step.contains("https://"));
-        let unlinked = steps.filter(|(_, step)| asks(step)).map(|(n, _)| Hint::Unlinked(n));
-        let linked: BTreeSet<String> = self
-            .act
-            .iter()
-            .flat_map(|step| PullRequestRef::linked(step))
-            .map(|pr| pr.to_string())
-            .collect();
-        let said = [&self.step, &self.why, &self.because].into_iter();
-        let mut said = said.chain(self.choices.iter().map(|choice| &choice.then));
-        let elsewhere = said.any(|text| text.fold().contains("in the chat"));
-        unlinked
-            .chain((linked.len() > 1).then_some(Hint::Several(linked.len())))
-            .chain(elsewhere.then_some(Hint::Elsewhere))
-            .collect()
     }
 }
 
@@ -432,18 +393,6 @@ impl Missing {
 }
 
 impl Draft {
-    /// Refused where one of its choices replaces a decision and none of `held` does: only the answer to a question is
-    /// recorded as a decision.
-    pub fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError> {
-        let known = held.into_iter().flat_map(|held| &held.choices);
-        let known: Vec<DecisionId> = known.filter_map(|choice| choice.replaces).collect();
-        let mut replaced = self.choices.iter().flatten().filter_map(|choice| choice.replaces);
-        match replaced.find(|id| !known.contains(id)) {
-            Some(id) => Err(DraftError::Replaces(id)),
-            None => Ok(()),
-        }
-    }
-
     /// Each text it gives.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         [&self.step, &self.why, &self.because, &self.takes, &self.by, &self.undo]

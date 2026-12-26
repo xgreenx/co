@@ -46,7 +46,7 @@ use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, WATCHER, Wakes,
+    StaffLimits, System, SystemClock, Wakes,
 };
 use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::members::KeptStaff;
@@ -137,10 +137,7 @@ impl TaskSettles for StoreSettles {
             config: &self.config,
             build: &self.build,
             store: self.store.as_ref(),
-            session: Session {
-                id: WATCHER.to_owned(),
-                claude: None,
-            },
+            session: Session::watcher(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             questions: Box::new(&*self.room),

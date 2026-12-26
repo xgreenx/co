@@ -12,6 +12,8 @@ use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refusal, Refuses, Re
 
 /// How long git has for each step.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
+/// The files that go though git does not know them: all but those that browser tests leave behind.
+const NEW: [&str; 2] = [".", ":(exclude,glob)**/test-results/**"];
 
 /// A clone's files at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +61,14 @@ impl What {
             &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
         )?;
         Ok((of.trim() == tree.as_str()).then_some(commit))
+    }
+
+    /// The clone's files that git does not know yet and that go with a run all the same: all but those it ignores and those
+    /// that browser tests left behind.
+    pub fn new_files(&self) -> Result<Vec<String>, TreeError> {
+        let list = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
+        let new = Files::git(&self.clone, None, &[&list[..], &NEW].concat())?;
+        Ok(new.split_terminator('\0').map(str::to_owned).collect())
     }
 }
 
@@ -133,9 +143,8 @@ impl Files {
         if let Some(index) = index {
             env.0.insert("GIT_INDEX_FILE".into(), index.to_owned());
         }
-        let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
         let done = System::default()
-            .run(&Command::new(argv, DEADLINE).cwd(clone).env(env))?
+            .run(&Command::git(args, DEADLINE).cwd(clone).env(env))?
             .checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }

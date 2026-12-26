@@ -12,7 +12,7 @@ use co_github::{Commit, CommitError, GitHub};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::fetch::{FetchError, Release, Sum};
+use super::fetch::{FetchError, Release, Sum, Version};
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
 pub(crate) const FOLDER: &str = "build/co";
@@ -109,6 +109,11 @@ impl Pin {
     /// The commit's 40 characters.
     pub(crate) fn rev(&self) -> &str {
         self.source.rev.as_str()
+    }
+
+    /// The version that holds its program; none where the manifest names none.
+    pub(crate) fn version(&self) -> Option<&Version> {
+        self.release.as_ref().map(|release| release.version())
     }
 
     /// What names its program: the commit and, where the manifest holds one of its program for this platform, the

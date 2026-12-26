@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use co_core::{Build, ConfigError, Refusal, Repo};
 use jiff::SignedDuration;
@@ -423,12 +423,25 @@ impl Lanes {
         self.leaves.as_ref()
     }
 
-    /// Whether `what` asks another machine first: its repository has a script for that, and nothing binds it to this
-    /// machine. A program is built where it is started: on this one, unless the code may run on another alone. The script
-    /// says no for files that may not go there.
+    /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
+    /// script sends them, or nothing does.
+    pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
+        let leaves = self
+            .leaves
+            .as_ref()
+            .filter(|leaves| leaves.repositories.contains(repo))?;
+        Some((leaves, leaves.machine.as_deref()))
+    }
+
+    /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A
+    /// program is built where it is started: on this one, unless the code may run on another alone. Files that may not go
+    /// there are found at the turn.
     pub fn leaves(&self, what: &What) -> bool {
-        let script = what.repo.as_ref().and_then(|repo| self.script(repo, Lane::Away));
-        script.is_some() && !what.alone && what.mac.is_none() && (what.server.is_some() || !what.builds())
+        let goes = |repo| self.sends(repo).is_some() || self.script(repo, Lane::Away).is_some();
+        what.repo.as_ref().is_some_and(goes)
+            && !what.alone
+            && what.mac.is_none()
+            && (what.server.is_some() || !what.builds())
     }
 
     /// Refuses a command the settings do not list, by its program and first word.
