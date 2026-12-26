@@ -192,6 +192,12 @@ impl<'s> Write<'s> {
         self.added.iter().map(|(path, _)| path.as_str())
     }
 
+    /// Each file whose text is another for this write than on the disk: it appends to it or writes it whole.
+    pub(crate) fn changed_paths(&self) -> impl Iterator<Item = &str> {
+        self.added_paths()
+            .chain(self.replaced.iter().map(|(path, ..)| path.as_str()))
+    }
+
     /// What this write added to `path`.
     pub(crate) fn added(&self, path: &str) -> Option<&[u8]> {
         self.added
@@ -250,6 +256,17 @@ impl<'s> Write<'s> {
             for (path, data) in &self.added {
                 if Store::owned(path) {
                     let base = self.before(path)?;
+                    if let Some(part) = store.closes(path, base.as_deref().unwrap_or_default())? {
+                        // The part comes first: a reader, or a writer cut here, still finds each line.
+                        let held = base.clone().unwrap_or_default();
+                        before.push((part.clone(), store.disk(&part)?));
+                        after.push((part.clone(), held.clone()));
+                        store.replace(&part, &held)?;
+                        before.push((path.clone(), base));
+                        after.push((path.clone(), data.clone()));
+                        store.replace(path, data)?;
+                        continue;
+                    }
                     after.push((
                         path.clone(),
                         [base.clone().unwrap_or_default().as_slice(), data].concat(),

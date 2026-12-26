@@ -1,0 +1,2 @@
+- **The daemon asks GitHub for the bases of all requests in one call** where it looks for approved requests, for those that wait for a team lead's approve and for those whose author is gone. It asked for each by a call of its own.
+- **At the level `debug` its log says what each turn of a duty asked of the system:** the programs started, the store's files read with their bytes, and the files looked at.

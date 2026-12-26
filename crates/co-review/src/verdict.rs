@@ -143,7 +143,7 @@ impl Word {
                 lead = called(lead),
             )));
         }
-        (task.self_reviewer(pr) == Some(from)).then(|| {
+        task.has_written(pr, from).then(|| {
             Refusal::new(format!(
                 "{} is from the author of {pr}, who decides no finding on it",
                 self.id
@@ -460,6 +460,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => task,
         };
         let member = task.member_id(&self.session.id).to_owned();
+        if let Some(on_pr) = &pr
+            && asked.on_behalf.is_none()
+            && task.self_reviewer(on_pr.url) != Some(&member)
+            && task.has_written(on_pr.url, &member)
+        {
+            return Err(Refusal::new(format!(
+                "you wrote a part of {}, so another member reviews it. Tell its author by message what you see.",
+                on_pr.url
+            ))
+            .into());
+        }
         let mut seated = match pr {
             Some(on_pr) => self.seated(&task, on_pr.url, role.as_str())?,
             None => false,

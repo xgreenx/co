@@ -9,7 +9,7 @@ use crate::cmd::daemon::staffed::StoreStaffed;
 
 impl Starting<'_> {
     /// Starts [`Stuck`].
-    pub fn stuck(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn stuck(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, room, staff, ..
         } = self.common;

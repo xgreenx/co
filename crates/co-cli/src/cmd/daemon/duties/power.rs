@@ -7,7 +7,7 @@ use crate::cmd::daemon::serves::Serves;
 
 impl Starting<'_> {
     /// Starts [`Power`], for the company's daemon on macOS alone.
-    pub fn power(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn power(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         if cfg!(target_os = "macos") && daemon.serves == Serves::Company {
             let supply = Pmset {

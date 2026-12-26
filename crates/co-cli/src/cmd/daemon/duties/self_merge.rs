@@ -8,7 +8,7 @@ use crate::cmd::daemon::serves::Serves;
 impl Starting<'_> {
     /// Starts what merges the complete lines, else [`Unmerged`], which says why none merges by itself; neither in a
     /// rehearsal.
-    pub fn self_merge(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn self_merge(&mut self) -> Result<(), Refusal> {
         let common = self.common;
         let Common {
             daemon,

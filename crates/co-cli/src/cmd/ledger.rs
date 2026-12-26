@@ -398,11 +398,7 @@ impl<'o> Office<'o> {
 impl Office<'_> {
     /// The caller's name on the staff, or its session when it is no member.
     pub fn caller(&self) -> Result<String, Refusal> {
-        let directory = Directory::load(self.store)?;
-        Ok(directory
-            .member(self.session)
-            .map_or(self.session.id.as_str(), |member| directory.label(member))
-            .to_owned())
+        Ok(Directory::caller(self.store, self.session)?)
     }
 
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
@@ -447,14 +443,7 @@ impl Office<'_> {
 
     /// Refuses a caller that manages no open task and is no standing manager: `what` belongs to the manager.
     fn managers(&self, what: &str) -> Result<(), Refusal> {
-        let directory = Directory::load(self.store)?;
-        let manages = directory.member(self.session).is_some_and(|me| {
-            directory
-                .roles
-                .get(MANAGER)
-                .is_some_and(|managers| managers.contains(me))
-        });
-        match manages {
+        match Directory::managed_by(self.store, self.session)? {
             true => Ok(()),
             false => Err(Refusal::new(format!("{what} to the {}", called(MANAGER)))),
         }

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use co_core::{At, PrRow};
+use co_core::{At, PrMends, PrRow};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{TaskFolder, linked, pull, session};
@@ -108,6 +108,19 @@ impl Case {
             .store()
             .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
             .expect("a write");
+    }
+
+    /// The row `row` is done.
+    fn ends(&self, row: &str) {
+        let done = |plan: &str| -> Result<String, StoreError> {
+            let line = |line: &str| match line.contains(row) {
+                true => line.replace("| open |", "| done |") + "\n",
+                false => format!("{line}\n"),
+            };
+            Ok(plan.lines().map(line).collect())
+        };
+        let write = |write: &mut Write<'_>| write.replace(&self.task, TaskFile::Plan, done, "plan");
+        self.folder.store().write(write).expect("a plan");
     }
 
     /// The owner stops all work but the rows `except` of the task.
@@ -260,6 +273,36 @@ fn a_push_of_a_request_whose_rows_go_on_goes() {
     let case = Case::new();
     case.holds_but(&["Lights"]);
     assert_eq!(case.goes("ada", &["push", "origin", "lights"]), "");
+}
+
+/// Break: judge the push by the pusher's own rows, or by those that are open.
+#[test]
+fn a_push_of_a_repair_goes_where_the_ended_row_that_it_repairs_goes_on() {
+    for (goes_on, passes) in [("Lights", true), ("Brakes", false)] {
+        let case = Case::new();
+        case.ends("Lights");
+        let ada = session("local_ada");
+        let row = PrRow {
+            url: pull(BRAKES),
+            row: "Lights".to_owned(),
+            beside: Vec::new(),
+        };
+        let mends = PrMends {
+            url: pull(BRAKES),
+            mends: pull(REQUEST),
+        };
+        for body in [linked(BRAKES), row.into(), mends.into()] {
+            case.folder.append(&case.task, &ada, body, None).expect("the repair");
+        }
+        case.holds_but(&[goes_on]);
+        let push = ["push", "origin", "brakes"];
+        if passes {
+            assert_eq!(case.goes("ada", &push), "");
+        } else {
+            let refused = case.refused("ada", &push);
+            assert!(refused.contains(&format!("{BRAKES} is for rows Lights")), "{refused}");
+        }
+    }
 }
 
 /// Break: answer none where no linked request has the branch.

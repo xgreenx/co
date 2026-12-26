@@ -9,7 +9,7 @@ use crate::cmd::daemon::staffed::StoreStaffed;
 
 impl Starting<'_> {
     /// Starts [`Deploys`], where the settings name a workflow that deploys.
-    pub fn deploys(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn deploys(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
             staff,

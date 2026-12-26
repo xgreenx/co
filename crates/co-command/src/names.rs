@@ -286,7 +286,8 @@ impl Names {
         let NamesFile { outside, instead } = NamesFile::of(build)?;
         let git = Git::new(env);
         let mut signers = vec![BOT_LOGIN.to_string()];
-        signers.extend(git.global("user.name")?);
+        let [name, owner] = git.user()?;
+        signers.extend(name);
         Ok(Names {
             words: Regex::new(&words).map_err(NamesError::Words)?,
             public: any(&public, format!(r"^(?i:{})(?:[^\w-]|$)", public.join("|")))?,
@@ -298,7 +299,7 @@ impl Names {
             outside,
             instead,
             skills: Names::skills(home)?,
-            owner: git.global("user.email")?,
+            owner,
             signers,
             git,
         })

@@ -327,17 +327,31 @@ impl Building {
         if self.open(task, &feature.name).next().is_some() {
             return FeatureState::Building;
         }
-        let said = self.said.get(task).and_then(|said| said.get(&feature.name));
-        let since = |built: &Built| match (built, said) {
-            (Built::Done(_), None) => true,
-            (Built::Done(Some(at)), Some(said)) => at > said,
-            (Built::Done(None), Some(_)) | (Built::Open, _) => false,
-        };
-        let built = self.rows_of(task, &feature.name).iter().any(|(_, built)| since(built));
-        match built || (feature.stood && said.is_none()) {
+        let stands = feature.stood && self.said_at(task, &feature.name).is_none();
+        match stands || self.done(task, &feature.name).is_some() {
             true => FeatureState::Done,
             false => FeatureState::Missing,
         }
+    }
+
+    /// The row that built the feature `name` of `task` as its sentence says now, the last one that ended, and when it
+    /// did; no moment where no log says it.
+    pub fn done(&self, task: &str, name: &str) -> Option<(&FeatureRow, Option<At>)> {
+        let said = self.said_at(task, name);
+        let done = self
+            .rows_of(task, name)
+            .iter()
+            .filter_map(|(row, built)| match (built, said) {
+                (Built::Done(at), None) => Some((row, *at)),
+                (Built::Done(Some(at)), Some(said)) if at > said => Some((row, Some(*at))),
+                _ => None,
+            });
+        done.max_by_key(|(_, at)| *at)
+    }
+
+    /// When the sentence of the feature `name` of `task` last changed; none where it never did.
+    fn said_at(&self, task: &str, name: &str) -> Option<&At> {
+        self.said.get(task)?.get(name)
     }
 
     /// Those of `spec`, the features of `task`, that nobody builds.

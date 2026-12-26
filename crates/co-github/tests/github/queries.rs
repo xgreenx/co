@@ -820,22 +820,50 @@ fn checks_whose_annotations_do_not_read_are_not_read() {
     script.gh().checks(&[pr]).expect_err("the annotations did not read");
 }
 
-/// Each PR's base branch and tip come from one query, and a PR GitHub does not resolve has none. Break: ask one PR at a
-/// time.
+/// The ends of each PR come from one query, and a PR GitHub does not resolve has none. Break: ask one PR at a time.
 #[test]
-fn the_bases_of_many_prs_are_one_query() {
+fn the_ends_of_many_prs_are_one_query() {
     let [one, gone] = [
         reference("https://github.com/acme/site/pull/1"),
         reference("https://github.com/acme/site/pull/2"),
     ];
-    let answer = r#"{"data": {"p0": {"pullRequest": {"baseRefName": "main", "baseRefOid": "c0ffee0000000000000000000000000000000000"}}, "p1": null}}"#;
+    let [tip, head, parent] = ["c0ffee", "beef", "f00d"].map(commit_id);
+    let answer = format!(
+        r#"{{"data": {{"p0": {{"pullRequest": {{"baseRefName": "main", "baseRefOid": "{tip}", "newest": {{"nodes":
+        [{{"commit": {{"oid": "{head}", "parents": {{"nodes": [{{"oid": "{parent}"}}]}}}}}}]}}}}}}, "p1": null}}}}"#
+    );
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
-    let bases = script.gh().bases(&[one.clone(), gone]).expect("the bases");
+    let read = script.gh().tips(&[one.clone(), gone]).expect("the ends");
     let base = Base {
         branch: "main".to_owned(),
-        tip: commit_id("c0ffee"),
+        tip,
     };
-    assert_eq!(bases, [(one, base)].into());
+    let parents = vec![parent];
+    assert_eq!(read, [(one, Tips { base, head, parents })].into());
+    assert_eq!(script.calls().len(), 1);
+}
+
+/// Break: give a renamed file by its new path alone, or the first hundred files as all of them.
+#[test]
+fn the_paths_of_many_prs_are_one_query_that_tells_which_it_cannot_list() {
+    let prs = [1, 2, 3, 4].map(|n| reference(&format!("https://github.com/acme/site/pull/{n}")));
+    let listed = |kind: &str, more: bool| {
+        format!(
+            r#"{{"pullRequest": {{"files": {{"nodes": [{{"path": "a.rs", "changeType": "ADDED"}},
+            {{"path": "b.rs", "changeType": "{kind}"}}], "pageInfo": {{"hasNextPage": {more}}}}}}}}}"#
+        )
+    };
+    let (plain, renamed, long) = (
+        listed("DELETED", false),
+        listed("RENAMED", false),
+        listed("DELETED", true),
+    );
+    let answer = format!(r#"{{"data": {{"p0": {plain}, "p1": {renamed}, "p2": {long}, "p3": null}}}}"#);
+    let script = ScriptedGh::new(&[Answer::ok(answer)]);
+    let read = script.gh().changed_paths(&prs).expect("the paths");
+    let [plain, renamed, long, _] = prs;
+    let whole = ["a.rs", "b.rs"].map(str::to_owned).to_vec();
+    assert_eq!(read, [(plain, Some(whole)), (renamed, None), (long, None)].into());
     assert_eq!(script.calls().len(), 1);
 }
 

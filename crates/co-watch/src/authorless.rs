@@ -149,6 +149,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
         let prs: Vec<PullRequestRef> = orphans.iter().map(|orphan| orphan.pr.clone()).collect();
         let (states, checks) = (self.github.merge_states(&prs)?, self.github.checks(&prs)?);
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        carry.expect(&prs.iter().collect::<Vec<_>>());
         let mut lines: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for orphan in orphans {
             let Some(state) = states.get(&orphan.pr) else {

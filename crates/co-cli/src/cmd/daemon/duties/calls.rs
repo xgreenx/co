@@ -10,7 +10,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Calls`], where the settings have reviewers called.
-    pub fn calls(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn calls(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
             staff,
