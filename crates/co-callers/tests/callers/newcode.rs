@@ -144,7 +144,7 @@ fn a_new_implementation_is_reached_by_its_trait() {
 }
 
 /// Both functions have the name, and another change moved the trait's. Break: look for the trait's function by the line of
-/// the call.
+/// the call, and it is told as gone.
 #[test]
 fn an_implementation_keeps_its_trait_when_that_moves() {
     let post = Post::new();
@@ -156,11 +156,13 @@ fn an_implementation_keeps_its_trait_when_that_moves() {
         ),
     ]);
     let head = post.change(&[("        2;", "        5;")]);
-    let changed = post.reaches(&base, head).changed;
+    let reaches = post.reaches(&base, head);
     assert_eq!(
-        ways(&changed, "Post::carry")[0],
+        ways(&reaches.changed, "Post::carry")[0],
         "Command look, untested: Carries::carry? < listed < WatchArgs::run"
     );
+    let gone = reaches.gaps.iter().find(|gap| gap.contains("gone"));
+    assert_eq!(gone, None, "the trait's function is there");
 }
 
 /// Break: say of new code what is said of old code that nothing reaches.
