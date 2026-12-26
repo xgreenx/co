@@ -101,6 +101,12 @@ pub enum StoreError {
         /// Why.
         source: serde_json::Error,
     },
+    /// A closed part of a task's log went while the log was read.
+    #[error("{path} is gone, a part of its task's log: run the command again")]
+    NoPart {
+        /// The part.
+        path: String,
+    },
     /// A hand file changed between the read a write decided from and its write.
     #[error("{} was edited while this write decided from it; nothing was written: run the command again", path.display())]
     EditedWhileDeciding {

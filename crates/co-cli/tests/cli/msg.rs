@@ -148,6 +148,8 @@ struct Ran {
 }
 
 static MEMBERS: AtomicUsize = AtomicUsize::new(0);
+/// Numbers the body files of this program.
+static BODIES: AtomicUsize = AtomicUsize::new(0);
 
 impl Member {
     fn with(daemon: Scripted) -> Member {
@@ -231,9 +233,10 @@ fn merges() -> Result<MergeTable, Refusal> {
 /// The test run the sample's table asks for.
 const RUN: &str = "cargo test -p company";
 
-/// A body file under the test target's scratch folder.
+/// A body file under the test target's scratch folder, its own also where two tests at once give the same `name`.
 fn body(name: &str, text: &str) -> BodyFile {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("msg-{}-{name}", std::process::id()));
+    let n = BODIES.fetch_add(1, Ordering::Relaxed);
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("msg-{}-{n}-{name}", std::process::id()));
     fs::write(&path, text).expect("the body file is written");
     BodyFile::Path(path)
 }

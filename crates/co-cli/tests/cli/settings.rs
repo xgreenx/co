@@ -573,12 +573,13 @@ fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
     Ok(())
 }
 
-/// The page is fetched from its repository, read and asked its samples. Breaks: read no page; or take one that has no
-/// samples.
+/// The page is fetched from its repository, read and asked its samples, and one git gives the content of all its files.
+/// Breaks: read no page; take one that has no samples; start a git for each file; or take a file whose content git
+/// lacks for an empty one.
 #[test]
 fn the_page_that_the_company_names_answers_this_program() -> Outcome {
     let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-web/answers");
-    let with = |list: &str, samples: bool| -> Result<Vec<String>, Box<dyn Error>> {
+    let with = |list: &str, samples: bool, lost: bool| -> Result<Vec<String>, Box<dyn Error>> {
         let checkout = Checkout::open()?;
         let page = checkout.0.path().join("example/page");
         fs::create_dir_all(page.join("page/answers"))?;
@@ -601,25 +602,38 @@ fn the_page_that_the_company_names_answers_this_program() -> Outcome {
         )?;
         fs::create_dir(checkout.0.path().join("tools"))?;
         let here = checkout.0.path().display();
+        let lose = match lost {
+            true => "case \"$*\" in *cat-file*) sed 's/$/ missing/'; exit ;; esac\n",
+            false => "",
+        };
         checkout.0.path().join("tools/git").script(&format!(
-            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nfor arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\necho \"$*\" >> \"{here}/tools/asked\"\n{lose}for arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
              arg=\"{here}/${{arg#https://github.com/}}\" ;; esac\n  set -- \"$@\" \"$arg\"\ndone\nexec git \"$@\"\n"
         ))?;
-        checkout.faults()
+        let faults = checkout.faults()?;
+        let asked = fs::read_to_string(checkout.0.path().join("tools/asked"))?;
+        assert_eq!(
+            asked.lines().filter(|line| line.contains("cat-file")).count(),
+            1,
+            "{asked}"
+        );
+        Ok(faults)
     };
     let list = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
-    let faults = with(list, true)?;
+    let faults = with(list, true, false)?;
     assert!(faults.is_empty(), "{faults:#?}");
-    let faults = with(list, false)?;
+    let faults = with(list, false, false)?;
     assert!(
         faults[0].contains("the page keeps no copy of the samples"),
         "{faults:#?}"
     );
-    let faults = with("{}", true)?;
+    let faults = with("{}", true, false)?;
     assert!(
         faults[0].starts_with("- build/web.toml: ") && faults.len() == 1,
         "{faults:#?}"
     );
+    let faults = with(list, true, true)?;
+    assert!(faults[0].contains("git holds no content of answers/"), "{faults:#?}");
     Ok(())
 }
 

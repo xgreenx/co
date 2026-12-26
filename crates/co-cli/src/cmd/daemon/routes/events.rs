@@ -152,6 +152,7 @@ impl Common<'_> {
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
+            self.carry.clone(),
             prs,
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),

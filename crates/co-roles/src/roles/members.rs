@@ -9,7 +9,7 @@ use co_core::{MANAGER, MemberName, RoleNames, Sha};
 use co_store::roster::{Directory, Roster};
 use co_store::store::ReadStore;
 use co_store::task::Task;
-use co_store::task::{LoadError, TaskFile, Tasks};
+use co_store::task::{LoadError, Tasks};
 
 use super::catalog::{Catalog, Role};
 use super::personality::{Checkout, PersonalityError};
@@ -162,7 +162,10 @@ impl Members<'_> {
             if let Some(error) = listing
                 .broken
                 .iter()
-                .find(|(id, _)| self.store.text(id, TaskFile::Log).is_ok_and(|text| named(&text)))
+                .find(|(id, _)| {
+                    let files = self.store.log(id).unwrap_or_default();
+                    files.iter().any(|file| named(&String::from_utf8_lossy(&file.data)))
+                })
                 .map(|(_, error)| error)
             {
                 return Err(WorkError::Held(error.clone()));
