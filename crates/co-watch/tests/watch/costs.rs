@@ -185,7 +185,10 @@ use co_watch::{
 };
 
 use crate::{
-    calls::Other,
+    calls::{
+        Other,
+        Sizes,
+    },
     crowded::{
         self,
         Judge,
@@ -674,6 +677,7 @@ impl Company {
                     .join(Pushes::FILE),
             ),
             sides: Arc::new(Other(Vec::new())),
+            sizes: Arc::new(Sizes::default()),
             looked: CallsLooked::default(),
         }
     }

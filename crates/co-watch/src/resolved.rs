@@ -95,6 +95,8 @@ pub enum Offer {
     /// These hear it; none where each member who can take it is at work or heard of enough others now: it hears of its
     /// next piece as its turn ends.
     Told(Vec<Tell>),
+    /// Nobody by itself: as many as may hear of it at a time have it beside another row that they hear of now.
+    Beside,
     /// No member of the staff can ever take it, with why, where there is more to say.
     Nobody(Option<String>),
 }
@@ -738,6 +740,7 @@ impl Look {
             let (task, id) = (one.task, one.row.id());
             match offer {
                 Offer::Told(heard) => tells.extend(heard),
+                Offer::Beside => {}
                 Offer::Nobody(why) => {
                     let why = why.map(|why| format!("\n{why}")).unwrap_or_default();
                     let text = format!(
