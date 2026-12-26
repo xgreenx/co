@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{
-    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
-    ShortSha as _, StaffRow, TEAM_LEAD,
+    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, RoleKey,
+    Sha, ShortSha as _, StaffRow, TEAM_LEAD,
 };
 use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry, Measured};
 use co_messages::members::{KeptStaff, Members};
@@ -150,6 +150,8 @@ pub enum CallsError {
 struct Vacant {
     group: Group,
     last: Option<Judged>,
+    /// Whose `changes` of an older commit stand for it, with findings another review can judge.
+    asking: Vec<String>,
 }
 
 /// The last verdict for a seat, given at an older commit.
@@ -157,8 +159,6 @@ struct Vacant {
 struct Judged {
     by: String,
     at: At,
-    /// Whether it asked for changes, which only its giver can lift.
-    binds: bool,
 }
 
 impl Vacant {
@@ -244,8 +244,8 @@ struct Round<'a> {
 /// Who gets the ask for a seat without a take.
 struct Given {
     to: String,
-    /// Whether nobody else can fill it: whoever asked for the changes that wait there, whom no other verdict lifts; or
-    /// the lead or the manager where no lead can judge. Any other is the last reader, while free.
+    /// Whether nobody else can fill it: the lead, or the manager, where no lead can judge. Any other is the last reader,
+    /// while free.
     alone: bool,
 }
 
@@ -321,8 +321,17 @@ impl Words {
                  no other call comes before your verdict.{until}"
             )
         };
+        let asking: Vec<&str> = vacant.asking.iter().map(|by| members.directory.label(by)).collect();
+        let lifts = match asking.as_slice() {
+            [] => String::new(),
+            by => format!(
+                " {} asked for changes that still stand: the same command shows the findings, and `lifts` in your file \
+                 ends another's.",
+                by.join(" and ")
+            ),
+        };
         Words {
-            first: ask("your review", ""),
+            first: ask("your review", "") + &lifts,
             again: ask("your review again, at a commit newer than your verdict", " --since"),
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. Everybody \
@@ -445,15 +454,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             given.next().map(|entry| Judged {
                 by: task.member_id(&entry.event.session).to_owned(),
                 at: entry.event.at,
-                binds: entry
-                    .counted()
-                    .is_some_and(|verdict| verdict.decision == Decision::Changes),
             })
+        };
+        let asking = |group: &Group| {
+            let standing = group
+                .iter()
+                .flat_map(|role| task.asking(pr, &RoleKey::from(role.as_str())));
+            let judged = standing.filter(|one| !one.verdict.findings.is_empty());
+            judged.map(|one| one.member.to_owned()).collect()
         };
         let unmet = cast.unmet(&groups, &[]).into_iter().filter(|group| !answered(group));
         Ok(unmet
             .map(|group| Vacant {
                 last: last(&group),
+                asking: asking(&group),
                 group,
             })
             .collect())
@@ -608,10 +622,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     fn given(&self, round: &Round<'_>, vacant: &Vacant, sitters: &Sitters) -> Option<Given> {
         if let Some(last) = &vacant.last {
             let to = last.by.clone();
-            if last.binds && sitters.able.contains(&to) && !round.off(&to) {
-                return Some(Given { to, alone: true });
-            }
-            if !last.binds && sitters.free.contains(&to) {
+            if sitters.free.contains(&to) {
                 return Some(Given { to, alone: false });
             }
         }
