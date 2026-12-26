@@ -394,10 +394,10 @@ impl Post {
         let mut scip = field(1, b"");
         let mut files = vec![(SPEC, test)];
         for (file, text, names) in scripts {
-            scip.extend(field(2, &document(file, text, names)));
+            scip.extend(field(2, &document(file, text, names, true)));
             files.push((file, text));
         }
-        scip.extend(field(2, &document(SPEC, test, &[])));
+        scip.extend(field(2, &document(SPEC, test, &[], true)));
         let page = Post::of(&files, &scip);
         Post {
             file: scripts[0].0,

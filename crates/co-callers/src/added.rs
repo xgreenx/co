@@ -100,6 +100,8 @@ impl Added {
             first: line - u32::try_from(above).ok()?,
             last: u32::try_from(script::last(lines, at) + 1).ok()?,
             is_type,
+            // A page is no library.
+            is_offered: false,
             of: None,
             implements: None,
         })
