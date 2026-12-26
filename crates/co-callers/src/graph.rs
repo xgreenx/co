@@ -160,7 +160,9 @@ impl<'i> Graph<'i> {
             return None;
         }
         let outside = self.index.outside.as_ref()?;
-        if let Some((_, package)) = outside.iter().find(|(folder, _)| Path::new(file).starts_with(folder)) {
+        // A folder sorts before those in it, so the last that holds the file is its own package's.
+        let mut folders = outside.iter().rev();
+        if let Some((_, package)) = folders.find(|(folder, _)| Path::new(file).starts_with(folder)) {
             return Some(format!(
                 "The code of `{package}` was not read: it is no member of the workspace."
             ));

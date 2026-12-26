@@ -109,9 +109,9 @@ pub struct FollowMain<F> {
     bell: MainBell,
     /// Whether the last look left the checkout behind main.
     behind: bool,
-    /// What held it back at the last look. GitHub may tell of a merge a little after its push, so a cause counts once it
-    /// stands at two looks in a row.
-    seen: Option<String>,
+    /// What held it back at the last look, and since when. GitHub may tell of a merge a little after its push, so a cause
+    /// counts once it has stood for [`AGAIN`], however often it was looked at meanwhile.
+    seen: Option<(String, Timestamp)>,
 }
 
 impl<F: Follows> FollowMain<F> {
@@ -142,7 +142,7 @@ impl<F: Follows> Duty for FollowMain<F> {
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
-    fn pass(&mut self, told: &mut FollowTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(&mut self, told: &mut FollowTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let followed = self.follows.follow()?;
         self.behind = followed != Followed::AtMain;
         let held = match followed {
@@ -153,9 +153,12 @@ impl<F: Follows> Duty for FollowMain<F> {
             }
             Followed::Held(why) => Some(why),
         };
-        let stood = held == self.seen;
-        self.seen.clone_from(&held);
-        if held.is_some() && !stood {
+        let since = match &self.seen {
+            Some((seen, since)) if held.as_ref() == Some(seen) => *since,
+            _ => now,
+        };
+        self.seen = held.clone().map(|why| (why, since));
+        if held.is_some() && now < since + AGAIN {
             return Ok(Vec::new());
         }
         let new = held.as_ref().filter(|why| told.held.as_ref() != Some(why));

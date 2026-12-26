@@ -886,7 +886,8 @@ impl Pot {
 }
 
 /// Breaks: expect a list of each crate that lies in the repository; tell of a crate that the change leaves alone; or tell
-/// nothing of one that no other uses, of a new file in one, or of lines that go; or tell of a comment.
+/// nothing of one that no other uses, of a new file in one, or of lines that go; tell of a comment; or name the package
+/// around the one that holds the file.
 #[test]
 fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outcome {
     let program = Program::new()?;
@@ -895,6 +896,12 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
         "[workspace]\nmembers = [\"shop\"]\nexclude = [\"lend\", \"alone\"]\nresolver = \"3\"\n",
     )?;
     program.write("alone/src/lib.rs", "pub fn alone() {\n    drop(1);\n}\n")?;
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+    let lend = format!("{}[dependencies]\nspoon = {{ path = \"spoon\" }}\n", package("lend"));
+    program.write("lend/Cargo.toml", &lend)?;
+    program.write("lend/spoon/Cargo.toml", &package("spoon"))?;
+    program.write("lend/spoon/src/lib.rs", "pub fn stir() {\n    drop(1);\n}\n")?;
+    program.lock()?;
     let index = program.indexed()?;
     let after = |base: &str, file: &str, text: &str| -> Outcome<Vec<String>> {
         let before = fs::read_to_string(program.clone.path().join(file)).ok();
@@ -918,6 +925,10 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     let inner = INNER.replace("self.0 + 20", "self.0 + 21");
     assert_eq!(gaps("lend/src/inner.rs", &inner)?, outside);
     assert_eq!(gaps("lend/src/new.rs", "pub fn new() {}\n")?, outside);
+    assert_eq!(
+        gaps("lend/spoon/src/lib.rs", "pub fn stir() {\n    drop(2);\n}\n")?,
+        ["The code of `spoon` was not read: it is no member of the workspace."]
+    );
     let shorter: String = INNER
         .split_inclusive('\n')
         .filter(|line| !line.contains("self.0 + 20"))

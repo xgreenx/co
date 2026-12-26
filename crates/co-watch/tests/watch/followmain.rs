@@ -36,13 +36,15 @@ fn a_lead_hears_once_of_each_cause_that_holds_the_checkout_back() {
     let (_, bell) = MainNews::of(repo("acme/company"));
     let mut duty = FollowMain::of(stands.clone(), bell);
     let mut told = FollowTold::default();
+    let (hour, soon) = (Duration::from_secs(3600), Duration::from_secs(300));
+    let mut now = Timestamp::UNIX_EPOCH;
     let mut pass = |followed: Followed| -> (Vec<Tell>, Duration) {
+        now += soon;
         *stands.0.lock().whole() = followed;
-        let tells = duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
-        (tells, duty.every(Timestamp::UNIX_EPOCH))
+        let tells = duty.pass(&mut told, now).expect("a pass");
+        (tells, duty.every(now))
     };
     let held = |why: &str| Followed::Held(why.to_owned());
-    let (hour, soon) = (Duration::from_secs(3600), Duration::from_secs(300));
 
     let version = || Followed::Waits("a version is on its way.".to_owned());
     let (by_hand, other) = ("a.toml was changed there.", "b.toml was changed there.");
@@ -67,6 +69,21 @@ fn a_lead_hears_once_of_each_cause_that_holds_the_checkout_back() {
     assert_eq!(pass(Followed::AtMain), (Vec::new(), hour));
     assert_eq!(pass(held(other)).0.len(), 0);
     assert_eq!(pass(held(other)).0.len(), 1);
+}
+
+/// A push and the end of a look for a version bring two looks a second apart, and GitHub may tell of the merge after both.
+/// Breaks: count the looks and not the time; or count from the last look, and a cause looked at often is never told.
+#[test]
+fn a_cause_is_told_once_it_has_stood_however_often_it_was_looked_at() {
+    let stands = Stands(Arc::new(Mutex::new(Followed::Held("Nobody merged it.".to_owned()))));
+    let (_, bell) = MainNews::of(repo("acme/company"));
+    let mut duty = FollowMain::of(stands, bell);
+    let mut told = FollowTold::default();
+    let tells = [0, 1, 2, 200, 299, 300, 301].map(|second| {
+        let now = Timestamp::UNIX_EPOCH + Duration::from_secs(second);
+        duty.pass(&mut told, now).expect("a pass").len()
+    });
+    assert_eq!(tells, [0, 0, 0, 0, 0, 1, 0]);
 }
 
 /// Breaks: ring at a push to another branch or repository; ring at none.
