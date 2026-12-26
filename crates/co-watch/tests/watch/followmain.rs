@@ -1,7 +1,8 @@
 //! The duty by which the main checkout follows main.
 
+use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::{Refusal, Repo, Whole as _};
 use co_watch::duty::{Duty as _, Tell};
@@ -87,4 +88,21 @@ fn a_push_to_the_companys_main_alone_rings() {
         drop(news);
         assert_eq!(bell.wait().is_ok(), rings, "{repository} {branch}");
     }
+}
+
+/// The look for a next version starts at the same push and holds the checkout back while it runs. Breaks: ring at its start;
+/// ring at none.
+#[test]
+fn the_end_of_a_look_for_a_version_rings() {
+    let (news, bell) = MainNews::of(repo("acme/company"));
+    let duty = FollowMain::of(Stands(Arc::new(Mutex::new(Followed::AtMain))), bell);
+    let mut bell = duty.news().expect("the news").expect("a bell");
+    let runs = Duration::from_millis(200);
+    let began = Instant::now();
+    let look = Command::new("sleep").arg(runs.as_secs_f64().to_string()).spawn();
+    Arc::new(news)
+        .after(look.expect("a look"))
+        .expect("somebody waits for its end");
+    bell.wait().expect("its end rings");
+    assert!(began.elapsed() >= runs, "it rang while the look ran");
 }
