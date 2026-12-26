@@ -118,6 +118,59 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
     assert_eq!(settled, Some(PrState::Merged));
 }
 
+/// A verdict on a commit that the request has left is refused, and what changed since stands above the refusal. Break:
+/// name the two commits alone, and the reviewer has to ask for what lies between; or tell a reader that closed the output
+/// of that alone, and it takes the verdict for recorded.
+#[test]
+fn a_verdict_on_an_old_head_prints_what_changed_since() {
+    let mut desk = Desk::new();
+    let clone = desk.case.home.path().join("tool");
+    clone.init("main");
+    let commit = |text: &str| {
+        fs::write(clone.join("a.txt"), text).expect("the file");
+        clone.commit_all(text)
+    };
+    let (read, next) = (commit("one"), commit("two"));
+    desk.github.prs.get_mut(URL).expect("the PR").head_sha = commit_id(&next);
+    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#;
+    let (typed, at) = (desk.case.saved("findings.json", whole), clone.display().to_string());
+    let mut out = Vec::new();
+    let args = [URL, "--sha", &read, "--findings", &typed, "--clone", &at];
+    let refused = desk
+        .verdict_into(&mut out, "peer", &args)
+        .expect_err("an old head")
+        .to_string();
+    assert!(
+        refused.contains(&format!("then approve with --sha {next}. It stands above.")),
+        "{refused}"
+    );
+    let out = String::from_utf8(out).expect("text");
+    assert!(
+        out.starts_with(&format!("since: {read}\nhead: {next}\nfiles:\na.txt\n")),
+        "{out}"
+    );
+    assert!(out.contains("-one") && out.contains("+two"), "{out}");
+
+    let refused = desk.verdict_into(&mut Closed, "peer", &args).expect_err("nobody reads");
+    assert!(
+        refused.to_string().ends_with(&format!("with --sha {next}")),
+        "{refused}"
+    );
+}
+
+/// An output whose reader is gone.
+struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
 /// without trimming, and a spaced list records ` lint`; print no `notify` line, and the writer wakes nobody; let the next
 /// verdict through without `--met`, or lose what it says, and nobody answers for what a review missed.

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use co_core::{Build, CompanySession, Presence, Refusal};
 use co_messages::messages::record::Wake;
 use co_review::allowance::InWork;
+use co_review::at_work::{AtRest, SENT_BACK};
 use co_review::company::Company;
 use co_review::free::FreeRow;
 use co_review::last_row::Turn;
@@ -33,6 +34,8 @@ const AT_ONCE: usize = 5;
 /// The offer of a freed row: the row, its role and its take line, then the row
 /// as written, then the small rows for the same pull request, and who else hears of it.
 pub struct Offered<'a> {
+    /// Why its reader is free, where that is known.
+    pub rest: Option<&'a AtRest>,
     /// The row's task.
     pub task: &'a str,
     /// The row, and who takes it.
@@ -48,6 +51,9 @@ pub struct Offered<'a> {
 impl fmt::Display for Offered<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (task, row) = (self.task, &self.freed.row);
+        if let Some(rest) = self.rest {
+            writeln!(f, "{rest}")?;
+        }
         write!(
             f,
             "{task} row {}{FREE}{}: run `{} take {task} {}{}`.\n{}",
@@ -77,7 +83,7 @@ impl fmt::Display for Offered<'_> {
         }
         write!(
             f,
-            "\nNot for you: `{} take {task} {} --not \"<why>\"`.",
+            "\nNot for you: `{} take {task} {} --not \"<why>\"`. {SENT_BACK}",
             self.co.display(),
             row.id()
         )
@@ -85,7 +91,7 @@ impl fmt::Display for Offered<'_> {
 }
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
-/// has open waits for somebody else. One hears a row that fits what it has in work, and one whose session is down with a row
+/// has open waits for somebody else. One whose session is down with a row
 /// to work on hears nothing, nor does one that has to begin an empty conversation first.
 pub struct Idle<'m> {
     /// What those have in work who have some.
@@ -122,13 +128,13 @@ impl<'m> Idle<'m> {
         })
     }
 
-    /// Whether an offer of `row` reaches `member`.
-    pub fn hears(&self, member: &Member, row: &Row) -> bool {
+    /// Whether an offer reaches `member`.
+    pub fn hears(&self, member: &Member) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
         let fits = self
             .in_work
             .get(&member.session)
-            .is_none_or(|in_work| in_work.fits(row));
+            .is_none_or(|in_work| in_work.is_empty());
         fits && !self.busy.contains(&member.session) && member.session.parse().is_ok_and(running)
     }
 }
@@ -159,6 +165,7 @@ impl Offering for LiveOffers {
             first: BTreeSet::new(),
             heard: BTreeMap::new(),
             given: BTreeSet::new(),
+            rest: company.at_rest(&roster)?,
         };
         let offers = rows
             .iter()
@@ -186,6 +193,8 @@ struct Round<'m> {
     heard: BTreeMap<String, usize>,
     /// The rows that went to a member beside another: its session, and the row behind the id of its task.
     given: BTreeSet<(String, (String, String))>,
+    /// Why each member is free, by session.
+    rest: BTreeMap<String, AtRest>,
 }
 
 impl Round<'_> {
@@ -194,7 +203,7 @@ impl Round<'_> {
         let key = (member.session.clone(), (one.task.id.clone(), one.row.id().to_owned()));
         let heard = self.given.contains(&key) || one.heard.contains(&member.session);
         let full = self.heard.get(&member.session).is_some_and(|rows| *rows >= AT_ONCE);
-        !heard && !full && self.idle.hears(member, one.row)
+        !heard && !full && self.idle.hears(member)
     }
 }
 
@@ -275,6 +284,7 @@ impl LiveOffers {
             round.given.extend(given.map(|row| (member.session.clone(), row)));
             *round.heard.entry(member.session.clone()).or_default() += 1;
             let text = Offered {
+                rest: round.rest.get(&member.session),
                 task: &one.task.id,
                 freed,
                 beside,

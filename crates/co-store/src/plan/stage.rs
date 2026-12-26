@@ -198,6 +198,23 @@ impl Next {
         }
     }
 
+    /// Whether it leaves the row's member something to write: a draft does while one of its `steps` before the merge is
+    /// open, and else waits as a request that is ready does.
+    pub fn writes(&self, steps: Option<&Steps>) -> bool {
+        match self {
+            Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => true,
+            Next::Finish => steps.and_then(Steps::to_write).is_some(),
+            Next::Lift(_)
+            | Next::Come(_)
+            | Next::Approve(_)
+            | Next::Check
+            | Next::Merge
+            | Next::Serve
+            | Next::Confirm
+            | Next::Look => false,
+        }
+    }
+
     /// The stage of a row that needs this next.
     pub fn stage(&self) -> Stage {
         match self {

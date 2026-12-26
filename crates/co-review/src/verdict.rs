@@ -23,7 +23,7 @@ use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
 use crate::lifts::Lifter;
-use crate::live::{Live, OnPr};
+use crate::live::{Live, OnPr, ReadFirst};
 use crate::step::Seen;
 
 /// A verdict as a member asks to record it.
@@ -559,7 +559,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     head: sha,
                     base_sha,
                 };
-                since = Some(at.measure(&task, &Checkout::at(clone)).map_err(Refusal::from)?);
+                let measured = at.measure(&task, &Checkout::at(clone));
+                since = Some(measured.map_err(|unmeasured| {
+                    match unmeasured.leaves_the_whole() {
+                        true => ReadFirst {
+                            why: unmeasured.into(),
+                            since: None,
+                        }
+                        .into(),
+                        false => CompanyError::from(Refusal::from(unmeasured)),
+                    }
+                })?);
             }
             let approver = Approver {
                 config: self.config,

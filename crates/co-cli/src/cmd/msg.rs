@@ -23,6 +23,7 @@ pub(crate) use wait::ANSWER_MARGIN;
 pub use wait::{Timeout, Wait};
 
 use crate::Company;
+use crate::piped::Piped;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
 use co_core::{
@@ -320,6 +321,6 @@ impl Print for dyn Write + '_ {
     fn print(&mut self, text: impl fmt::Display) -> Result<(), Refusal> {
         write!(self, "{text}")
             .and_then(|()| self.flush())
-            .map_err(|e| Refusal::new(format!("cannot write the output: {e}")))
+            .map_err(|e| Refusal::new(format!("{}{e}", Piped::UNWRITTEN)))
     }
 }

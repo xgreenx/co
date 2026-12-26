@@ -61,6 +61,7 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 pub mod about;
 mod landing;
 pub mod main_head;
+mod piped;
 pub mod provenance;
 mod row_runs;
 pub mod unwound;
@@ -103,6 +104,7 @@ use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
+use piped::Piped;
 use provenance::Provenance;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -833,7 +835,7 @@ pub struct Cli {
 
 impl Cli {
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
-    /// standard error when co refused it.
+    /// standard error when co refused it, and 1 without a word when whoever read its output closed that.
     pub fn run(self) -> ExitCode {
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
@@ -854,14 +856,18 @@ impl Cli {
         }
         .serve();
         let env = Env::current();
-        let mut out = io::stdout();
-        let mut ctx = Context {
+        let mut out = Piped::stdout();
+        let ran = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
             out: &mut out,
-        };
-        match ctx.run(self.command) {
+        }
+        .run(self.command);
+        match ran {
             Ok(code) => code,
             Err(refusal) => {
+                if out.ended_by(&refusal) {
+                    return ExitCode::FAILURE;
+                }
                 // Standard error may be closed; the exit code still says co refused.
                 writeln!(io::stderr(), "co: {refusal}").ok();
                 ExitCode::FAILURE

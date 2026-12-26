@@ -12,6 +12,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::at_rest::Moves;
+use crate::at_work::{AtRest, SENT_BACK};
 use crate::company::{Company, CompanyError};
 use crate::decided::WholeTask;
 use crate::free::FreeRow;
@@ -107,6 +108,8 @@ pub struct NextPiece {
     pub row: Row,
     /// What the owner decided for the whole of its task.
     pub decided: WholeTask,
+    /// Why its member is free.
+    pub rest: AtRest,
 }
 
 impl NextPiece {
@@ -126,8 +129,13 @@ impl NextPiece {
 
 impl fmt::Display for NextPiece {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let NextPiece { task, row, decided } = self;
-        f.write_str("Your next piece, which nothing holds: ")?;
+        let NextPiece {
+            task,
+            row,
+            decided,
+            rest,
+        } = self;
+        write!(f, "{rest}\nYour next piece, which nothing holds: ")?;
         match row.taker() {
             Some(_) => {
                 let label = Label::from(row.label.as_str());
@@ -143,9 +151,10 @@ impl fmt::Display for NextPiece {
             )?,
         }
         write!(f, "\n{decided}")?;
-        f.write_str(
+        write!(
+            f,
             "Go on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
-             named again today.",
+             named again today. {SENT_BACK}"
         )
     }
 }
@@ -257,7 +266,13 @@ impl Company<'_> {
             return Ok(None);
         };
         let decided = self.decided_for_all(&self.store.load(&task)?);
-        Ok(Some(NextPiece { task, row, decided }))
+        let rest = board.at_rest(member);
+        Ok(Some(NextPiece {
+            task,
+            row,
+            decided,
+            rest,
+        }))
     }
 
     /// Records that its member has `piece`, so it is named to that member no more today.

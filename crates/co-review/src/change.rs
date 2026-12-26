@@ -7,8 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Refuses, RoleKey, RunError, Sha, System};
-use co_github::{Ancestry, Fork, Holds, Merging};
+use co_core::{Command, CommandRunner, Done, Env, GitDir, Refuses, Repo, RoleKey, RunError, Sha, System};
+use co_github::{Ancestry, Fork, GitHubError, Holds, Merging, Source};
 use co_store::called::called;
 use tempfile::TempDir;
 use thiserror::Error;
@@ -68,6 +68,9 @@ pub enum ChangeError {
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The commits did not come from GitHub.
+    #[error(transparent)]
+    Fetch(#[from] GitHubError),
     /// The folder the diff's repository is made in.
     #[error("the diff's repository cannot be made: {0}")]
     Temp(#[from] io::Error),
@@ -262,6 +265,14 @@ impl Checkout {
         Ok(self.holds(newer, older)? == Holds::Yes)
     }
 
+    /// What changed from `since` to `head`, for a reviewer that read the change up to there.
+    pub fn since(&self, since: &Sha, head: &Sha) -> Result<String, ChangeError> {
+        let diff = self.tree_diff(since.as_str(), head.as_str())?;
+        let files = self.files(since.as_str(), head.as_str())?;
+        let diff = String::from_utf8_lossy(&diff);
+        Ok(format!("since: {since}\nhead: {head}\nfiles:\n{files}\n{diff}\n"))
+    }
+
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
     pub fn tree_diff(&self, base: &str, head: &str) -> Result<Vec<u8>, ChangeError> {
         let commits = [self.resolve(base)?, self.resolve(head)?];
@@ -453,6 +464,44 @@ impl Borrowed {
 
     fn checkout(&self) -> Checkout {
         Checkout::at(self.path())
+    }
+}
+
+/// A clone that holds the commits a change is read by, or a repository over it that does.
+pub struct AtHand {
+    checkout: Checkout,
+    /// Goes with this, and what was fetched into it.
+    _borrowed: Option<Borrowed>,
+}
+
+impl AtHand {
+    /// `clone` where it holds `commits`. Where it lacks one and is a clone of `repo`, a repository of its own that
+    /// borrows the clone's objects and into which `source` brings them: nothing is written to the clone, and no setting
+    /// of it says where they come from. The clone again where that fails, since its refusal names what it lacks.
+    pub fn of(clone: Checkout, source: &Source, repo: &Repo, commits: &[&Sha]) -> AtHand {
+        let missing = |commit: &&Sha| clone.resolve(commit.as_str()).is_err();
+        let same = || GitDir::of(clone.path()).and_then(|git| git.origin()).as_ref() == Some(repo);
+        let brought = || -> Result<Borrowed, ChangeError> {
+            let borrowed = clone.borrowed()?;
+            source.bring(repo, commits, &borrowed.path())?;
+            Ok(borrowed)
+        };
+        let borrowed = (commits.iter().any(missing) && same())
+            .then(brought)
+            .and_then(|brought| {
+                brought
+                    .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
+                    .ok()
+            });
+        AtHand {
+            checkout: borrowed.as_ref().map_or(clone, Borrowed::checkout),
+            _borrowed: borrowed,
+        }
+    }
+
+    /// Where the change is read.
+    pub fn checkout(&self) -> &Checkout {
+        &self.checkout
     }
 }
 
