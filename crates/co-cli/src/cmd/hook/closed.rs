@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
+use co_command::lock::rules::ToolRules;
 use co_core::{Globs, IfThere as _, Refusal, pattern};
 use co_usage::shell::{Heredoc, Ran, Script, Then};
 use jiff::Timestamp;
 use regex::{NoExpand, Regex};
-use serde::Deserialize;
 use thiserror::Error;
 
 mod find;
@@ -152,19 +152,6 @@ static ASKED: LazyLock<Regex> = pattern!(r"\$\(\s*pwd(?:\s+-[LP])?\s*\)|`\s*pwd(
 static TEXT: LazyLock<Regex> = pattern!(r#"["']([^"'\s]+)["']"#);
 /// What stands between two parts of a path, in code.
 static JOINT: LazyLock<Regex> = pattern!(r#"["']\s*[/,+]\s*["']"#);
-
-/// `.claude/settings.json`, the key read here.
-#[derive(Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    permissions: Permissions,
-}
-
-#[derive(Default, Deserialize)]
-struct Permissions {
-    #[serde(default)]
-    deny: Vec<String>,
-}
 
 /// One rule that closes paths.
 #[derive(Clone)]
@@ -326,11 +313,11 @@ impl Closed {
     pub fn of(main: &Path, home: &Path) -> Result<Closed, Refusal> {
         let file = main.join(SETTINGS);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let settings: Settings = match fs::read_to_string(&file)
+        let settings: ToolRules = match fs::read_to_string(&file)
             .if_there()
             .map_err(|e| unread(e.to_string()))?
         {
-            None => Settings::default(),
+            None => ToolRules::default(),
             Some(text) => serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?,
         };
         let rules = settings.permissions.deny.into_iter();
