@@ -51,6 +51,11 @@ pub struct Route {
     pub agree: Vec<String>,
 }
 
+/// Whether a rule that names the repo `rule`, or `*` for every repo, holds for `repo`.
+fn holds_for(rule: &str, repo: &str) -> bool {
+    rule == "*" || rule == repo
+}
+
 /// A rule giving the PRs that change some paths of a repo an importance.
 #[derive(Clone, Debug)]
 pub struct PathRule {
@@ -70,7 +75,7 @@ impl PathRule {
 
     /// Whether it is a rule of `repo`.
     pub(crate) fn covers(&self, repo: &str) -> bool {
-        self.repo == "*" || self.repo == repo
+        holds_for(&self.repo, repo)
     }
 }
 
@@ -88,7 +93,7 @@ pub struct ScopeRule {
 impl ScopeRule {
     /// Whether it is a rule of `repo`.
     pub fn covers(&self, repo: &str) -> bool {
-        self.repo == "*" || self.repo == repo
+        holds_for(&self.repo, repo)
     }
 }
 

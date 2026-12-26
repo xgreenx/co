@@ -920,19 +920,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
     /// links it.
-    pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<GivenIn, CompanyError> {
-        Ok(self.recorded(pr)?.0)
-    }
-
-    /// [`Company::reviews`], with a line for each tag of `pr` that its change called for and each that somebody took back.
-    fn recorded(
+    pub(crate) fn reviews(
         &self,
         pr: &PullRequestRef,
     ) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
         Ok(self.recorded(pr)?.reviews)
     }
 
-    /// Those of [`Company::reviews`], and what members did for `pr` beside a review and what is told of its tags, by one read of the store.
+    /// Those of [`Company::reviews`], what members did for `pr` beside a review and what is told of its tags, by one read of
+    /// the store.
     fn recorded(&self, pr: &PullRequestRef) -> Result<Recorded, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
