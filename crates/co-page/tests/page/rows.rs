@@ -134,7 +134,7 @@ fn a_row_waits_for_none_that_is_done_with_a_note() {
     let holds: Vec<Option<&str>> = card
         .rows
         .iter()
-        .map(|row| row.on_hold.as_ref().map(Line::as_str))
+        .map(|row| row.more.on_hold.as_ref().map(Line::as_str))
         .collect();
     assert_eq!(holds, [None; 4]);
 }
@@ -403,7 +403,7 @@ fn each_feature_says_how_far_it_is_and_the_counts_agree() {
         building: 2,
         missing: 2,
     };
-    assert_eq!(task.spec, Some(Told::Read(counts)));
+    assert_eq!(task.more.spec, Some(Told::Read(counts)));
 }
 
 /// Break: take a file that cannot be read for one without features, or lose the rows with it.
@@ -412,7 +412,7 @@ fn a_feature_file_that_cannot_be_read_says_so_and_keeps_the_rows() {
     let page = Page::open();
     page.write("T-0001", "plan.md", &serving(&["Cart | dev-1 | – | open"]));
     assert_eq!(page.plan_of("T-0001").expect("the rows").spec, None);
-    assert_eq!(page.standing().remove(0).spec, None);
+    assert_eq!(page.standing().remove(0).more.spec, None);
 
     page.write(
         "T-0001",
@@ -423,5 +423,5 @@ fn a_feature_file_that_cannot_be_read_says_so_and_keeps_the_rows() {
     let answer = page.plan_of("T-0001").expect("the rows");
     assert_eq!(answer.rows.len(), 1);
     assert_eq!(answer.spec, Some(Told::Unread(Unread::Unread)));
-    assert_eq!(page.standing().remove(0).spec, Some(Told::Unread(Unread::Unread)));
+    assert_eq!(page.standing().remove(0).more.spec, Some(Told::Unread(Unread::Unread)));
 }

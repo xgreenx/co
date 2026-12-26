@@ -5,12 +5,12 @@
 
 use std::collections::HashSet;
 
-use co_core::{Build, ConfigError, Refuses, RoleKey, checked_text};
+use co_core::{Build, ConfigError, Globs, Refuses, RoleKey, checked_text};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::answers::{AskedPlace, AskedPoint, Half, SetName, TouchedLine};
+use crate::answers::{AskedPlace, AskedPoint, SetName, TouchedLine};
 use crate::outside::{ChangedFile, Mode, OutsideCalls, OutsideCallsError, QuestionName};
 use crate::scope::{InScope, ScopeName, Scopes, Touched};
 
@@ -28,9 +28,6 @@ pub struct QuestionSets {
     reviewer: String,
     /// How many questions stand before an author at one time, those about calls among them.
     asked_at_once: AtOnce,
-    /// The lot that leaves half of the pull requests without the sets; none asks them of each.
-    #[serde(default)]
-    by_lot: Option<ByLot>,
     /// The question that ends every review, whatever its role; none for no such question.
     #[serde(default)]
     closing: Option<SetQuestion>,
@@ -40,6 +37,10 @@ pub struct QuestionSets {
     /// What a reviewer is asked about each trace from a changed function to an entry point; none for nothing.
     #[serde(default)]
     traces: Option<WaysAsked>,
+    /// What is asked about each name that the change takes away or alters and that is used outside the code; none for
+    /// nothing.
+    #[serde(default)]
+    uses: Option<UsesAsked>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
@@ -52,6 +53,19 @@ pub(crate) struct WaysAsked {
     /// About how many of them at most.
     pub(crate) most: usize,
     /// The question. One for a reviewer may name the ends of its trace: `{entry}` and `{changed}`.
+    pub(crate) question: SetQuestion,
+}
+
+/// What is asked about the names of a change that are used outside the code.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UsesAsked {
+    /// About how many of them at most.
+    pub(crate) most: usize,
+    /// The files, in any repository, that tell what was: a name taken away stands there rightly.
+    #[serde(default)]
+    pub(crate) past: Globs,
+    /// The question.
     pub(crate) question: SetQuestion,
 }
 
@@ -91,17 +105,6 @@ enum Part {
     Half,
 }
 
-/// Half of the pull requests, drawn by the names of their branches, are asked one question where the others are asked the
-/// sets that fit. A set with `both_halves` is asked of each.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ByLot {
-    /// That question.
-    text: String,
-    /// How many requests of each half are compared.
-    pub(crate) each: usize,
-}
-
 /// Questions asked together, once for a change.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,9 +120,6 @@ struct QuestionSet {
     /// Or of any change.
     #[serde(default)]
     any: bool,
-    /// The author is asked it in both halves of the lot.
-    #[serde(default)]
-    both_halves: bool,
     /// Each review that it fits is asked it, before all others: of its role, or of any where it names none.
     #[serde(default)]
     each_review: bool,
@@ -203,7 +203,8 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the ways, of the traces, of the lot or of the closing question.
+    /// Two sets have one name, or a set has that of the calls, of the ways, of the traces, of the uses or of the closing
+    /// question.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -252,7 +253,8 @@ impl Questions {
     /// The settings that ask something.
     fn on(calls: Option<OutsideCalls>, sets: Option<QuestionSets>, scopes: Option<Scopes>) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
-        let sets = sets.filter(|sets| !sets.set.is_empty() || sets.ways.is_some() || sets.traces.is_some());
+        let of_reach = |sets: &QuestionSets| sets.ways.is_some() || sets.traces.is_some() || sets.uses.is_some();
+        let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
         (calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes })
     }
 
@@ -277,16 +279,18 @@ impl Questions {
         self.sets.as_ref()?.traces.as_ref()
     }
 
-    /// The lot that is on.
-    pub(crate) fn by_lot(&self) -> Option<&ByLot> {
-        self.sets.as_ref()?.by_lot.as_ref()
+    /// What is asked about the names of a change that are used outside the code.
+    pub(crate) fn uses(&self) -> Option<&UsesAsked> {
+        self.sets.as_ref()?.uses.as_ref()
+    }
+
+    /// The files that tell what was, where a name taken away stands rightly.
+    pub fn past(&self) -> Globs {
+        self.uses().map(|uses| uses.past.clone()).unwrap_or_default()
     }
 
     /// The words of the question `name`.
     pub(crate) fn text(&self, name: &QuestionName) -> Option<&str> {
-        if *name == QuestionName::once_more() {
-            return self.by_lot().map(|lot| lot.text.as_str());
-        }
         let of_calls = self.calls.as_ref().and_then(|calls| calls.question.get(name));
         let mut of_sets = self
             .sets
@@ -294,7 +298,8 @@ impl Questions {
             .flat_map(|sets| &sets.set)
             .flat_map(|set| &set.question)
             .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
-            .chain(self.ways().map(|ways| &ways.question));
+            .chain(self.ways().map(|ways| &ways.question))
+            .chain(self.uses().map(|uses| &uses.question));
         of_calls
             .or_else(|| {
                 of_sets
@@ -372,10 +377,9 @@ impl Questions {
             .unwrap_or_default()
     }
 
-    /// What the author of the change of `files`, which `touched` puts in its scopes, is asked in `half` of the lot:
-    /// about each call first, then the sets that fit it, or those for both halves and the lot's one question in place of
-    /// the others.
-    pub(crate) fn points(&self, files: &[ChangedFile<'_>], touched: &[Touched], half: Option<Half>) -> Vec<AskedPoint> {
+    /// What the author of the change of `files`, which `touched` puts in its scopes, is asked:
+    /// about each call first, then the sets that fit it.
+    pub(crate) fn points(&self, files: &[ChangedFile<'_>], touched: &[Touched]) -> Vec<AskedPoint> {
         let calls = self.calls.iter().flat_map(|settings| {
             let calls = files.iter().flat_map(|file| settings.calls(file));
             calls.map(|call| AskedPoint {
@@ -387,28 +391,12 @@ impl Questions {
         let mut points: Vec<AskedPoint> = calls.collect();
         let sets = self.sets.iter().flat_map(|sets| &sets.set);
         let sets = sets.filter(|set| !set.asks_reviewers());
-        let once_more = half == Some(Half::OnceMore);
-        let mut fits = false;
         for set in sets {
             let Some(place) = set.fits(touched) else { continue };
-            fits = true;
-            if !once_more || set.both_halves {
-                points.push(AskedPoint {
-                    set: set.name.clone(),
-                    questions: set.question.iter().map(|question| question.name.clone()).collect(),
-                    place,
-                });
-            }
-        }
-        if once_more && fits {
             points.push(AskedPoint {
-                set: SetName::once_more(),
-                questions: vec![QuestionName::once_more()],
-                place: AskedPlace::Change {
-                    scopes: Vec::new(),
-                    touched: Vec::new(),
-                    lines: 0,
-                },
+                set: set.name.clone(),
+                questions: set.question.iter().map(|question| question.name.clone()).collect(),
+                place,
             });
         }
         points
@@ -431,11 +419,9 @@ impl QuestionSets {
 
     /// Refuses what a set can't mean beside the others, the questions of `calls` and `scopes`.
     fn check(&self, calls: Option<&OutsideCalls>, scopes: Option<&Scopes>) -> Result<(), QuestionsError> {
-        let once_more = QuestionName::once_more();
         let of_calls = calls.iter().flat_map(|calls| &calls.question);
         let (mut names, mut texts): (HashSet<&QuestionName>, HashSet<&str>) =
             of_calls.map(|(name, text)| (name, text.trim())).unzip();
-        names.insert(&once_more);
         if let Some(closing) = &self.closing
             && (!names.insert(&closing.name) || !texts.insert(closing.text.trim()))
         {
@@ -444,8 +430,12 @@ impl QuestionSets {
                 question: closing.name.clone(),
             });
         }
-        for (set, asked) in [(SetName::ways(), &self.ways), (SetName::traces(), &self.traces)] {
-            if let Some(WaysAsked { question, .. }) = asked
+        for (set, question) in [
+            (SetName::ways(), self.ways.as_ref().map(|ways| &ways.question)),
+            (SetName::traces(), self.traces.as_ref().map(|traces| &traces.question)),
+            (SetName::uses(), self.uses.as_ref().map(|uses| &uses.question)),
+        ] {
+            if let Some(question) = question
                 && (!names.insert(&question.name) || !texts.insert(question.text.trim()))
             {
                 return Err(QuestionsError::Twice {
@@ -456,10 +446,10 @@ impl QuestionSets {
         }
         let mut sets = HashSet::from([
             SetName::calls(),
-            SetName::once_more(),
             SetName::closing(),
             SetName::ways(),
             SetName::traces(),
+            SetName::uses(),
         ]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {

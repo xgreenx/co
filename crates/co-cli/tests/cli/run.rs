@@ -9,12 +9,13 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use co_cli::cmd::run::order::OrderArgs;
+use co_cli::cmd::run::start::QUEUED;
 use co_core::company::OWNER;
-use co_core::{At, Home, RunRef};
+use co_core::{At, Home, PrOutside, RunRef};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::renamed::Renamed;
-use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::tasks::{TaskFolder, pull, session};
 use co_github::Seen;
 use co_messages::envelope::MessageId;
 use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
@@ -151,6 +152,11 @@ impl Case {
                     | Brakes: its part | ada (took; was free (developer)) |  | 1 |  | open |\n\
                     | Wheels: its part | ada |  | 1 |  | open |\n\
                     | Lights: its part | grace |  | 1 |  | open |\n";
+        self.planned(plan);
+    }
+
+    /// The task's plan is `plan`.
+    fn planned(&self, plan: &str) {
         let store = self.folder.store();
         let write = |write: &mut Write<'_>| {
             write.replace(
@@ -671,6 +677,36 @@ fn a_run_of_a_member_with_a_row_that_goes_on_runs() {
     assert_eq!(case.journal(), "cargo test\ncargo check\ncargo test brakes\n");
 }
 
+/// Breaks: hold the run that the review of a request from outside needs; or let one go for a row that changes files.
+#[test]
+fn a_run_for_the_review_of_a_request_from_outside_goes_under_a_stop() {
+    let case = Case::new();
+    let theirs = "https://github.com/ada/engine/pull/1";
+    let plan = format!(
+        "| task | owner | files | after | points | feature | state |\n|---|---|---|---|---|---|---|\n\
+         | Brakes: its part | grace |  |  | 1 |  | open |\n\
+         | Theirs: the review of {theirs} | ada | ada/engine: none, a review |  | 1 |  | open |\n\
+         | Mends: what {theirs} lacks | ada | ada/engine: a.rs |  | 1 |  | open |\n"
+    );
+    case.planned(&plan);
+    let outside = PrOutside {
+        url: pull(theirs),
+        author: "hedy".to_owned(),
+    };
+    let lead = session("local_lead");
+    case.folder
+        .append(&case.task, &lead, outside.into(), None)
+        .expect("a write");
+    case.holds_but(&["Brakes"]);
+    let add = |row: &'static str| ["add", "--task", &case.task, "--row", row, "--", "cargo", "test"].map(str::to_owned);
+    let [theirs, mends] = ["Theirs", "Mends"].map(add);
+    case.passes("ada", &theirs.each_ref().map(String::as_str));
+    case.ended(1);
+    let refused = case.refused("ada", &mends.each_ref().map(String::as_str));
+    assert!(refused.contains("not queued: held by"), "{refused}");
+    assert_eq!(case.journal(), "cargo test\n");
+}
+
 #[test]
 fn a_reviewer_s_run_goes_for_a_task_with_a_row_that_goes_on_and_no_other() {
     let case = Case::new();
@@ -1053,7 +1089,8 @@ fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
 }
 
 /// Breaks: search nothing, and the push refuses the files after the wait; search a private repository too; hold up a test
-/// called by its name; or search what git ignores, which no push sends.
+/// called by its name; search what git ignores, which no push sends; or refuse what the public `main` holds already, or
+/// pass over a change of it.
 #[test]
 fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     let (company, case) = Case::copied("true");
@@ -1081,7 +1118,22 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
         let added = case.run_in(folder, "ada", command);
         assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
     }
-    for id in 1..=3 {
+
+    let merged = case.path("merged");
+    public.copy_to(&merged);
+    merged.run(&["add", "notes.md"]);
+    merged.run(&["commit", "-q", "-m", "Notes"]);
+    merged.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let added = case.run_in(&merged, "ada", &whole);
+    assert!(added.status.success(), "{}", String::from_utf8_lossy(&added.stderr));
+    fs::write(merged.join("notes.md"), "Lovelace said more.\n").expect("a change");
+    let refused = case.run_in(&merged, "ada", &whole);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && said.contains("notes.md:1: Lovelace"),
+        "{said}"
+    );
+    for id in 1..=4 {
         case.ended(id);
     }
 }
@@ -1237,6 +1289,34 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
         assert!(said.contains("acts in the owner's name"), "{words:?}: {said}");
     }
     assert_eq!(case.journal(), ran);
+}
+
+/// A stand-in's call whose run goes into the queue ends without success and says that no result is there yet, so a
+/// script stops; a light one ends with the program's own code. Breaks: end a stand-in's queued call with 0; or end a light
+/// one with the queue's code.
+#[test]
+fn a_stand_in_s_queued_call_ends_without_a_result_and_a_light_one_with_its_own() {
+    let case = Case::new();
+    let start = |args: &[&str]| {
+        let mut command = case.co(&case.path("clone"), "ada");
+        command
+            .arg("cargo")
+            .arg("--stand-in")
+            .args(args)
+            .output()
+            .expect("co runs")
+    };
+    let queued = start(&["t", "-p", "engine", "a_name"]);
+    assert_eq!(queued.status.code(), Some(i32::from(QUEUED)));
+    let said = String::from_utf8_lossy(&queued.stdout);
+    assert!(said.contains("cargo: no result yet"), "{said}");
+    case.ended(1);
+    let light = start(&["metadata", "--no-deps"]);
+    assert!(light.status.success(), "{}", String::from_utf8_lossy(&light.stderr));
+    assert_eq!(
+        case.journal(),
+        "cargo test -p engine a_name\ncargo metadata --no-deps\n"
+    );
 }
 
 /// Break: read every task's log to compute `caller.leads` during `co run add`, read the staff log more than once, or

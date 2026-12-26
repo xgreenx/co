@@ -77,8 +77,6 @@ pub struct OpenTask {
     pub id: TaskId,
     /// Its title.
     pub title: Option<Line>,
-    /// What it is for: the first sentence of its goal.
-    pub goal: Option<Line>,
     /// The step it is at.
     pub step: Step,
     /// Its place on the board, counted from 1 over every open task, those the page leaves out too.
@@ -90,21 +88,33 @@ pub struct OpenTask {
     /// Which order of its rows their places are of.
     #[serde(default)]
     pub base: Base,
+    /// Since when the owner has it paused; none while it goes on.
+    pub paused: Option<At>,
+    /// The open rows of its plan, in the plan's order.
+    pub rows: Vec<OpenRow>,
+    /// How much work its plan is, by the points of the rows that `filled` counts.
+    #[serde(default)]
+    pub points: Work,
+    /// When its log last grew.
+    pub last: At,
+    /// What the table does not say of it.
+    #[serde(flatten)]
+    pub more: TaskMore,
+}
+
+/// What an open task is beyond its [`EpicFacts`](crate::table::EpicFacts). A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskMore {
+    /// What it is for: the first sentence of its goal.
+    pub goal: Option<Line>,
     /// How soon it is wanted; none for one without a place.
     pub orbit: Option<Orbit>,
     /// Since when it stands on its orbit.
     pub placed: Option<At>,
-    /// Since when the owner has it paused; none while it goes on.
-    pub paused: Option<At>,
     /// Whether its pull requests merge without the owner.
     pub merges_without_owner: bool,
-    /// The open rows of its plan, in the plan's order.
-    pub rows: Vec<OpenRow>,
     /// How much of its plan is done; none for a plan without rows.
     pub filled: Option<Filled>,
-    /// How much work its plan is, by the points of the rows counted there.
-    #[serde(default)]
-    pub points: Work,
     /// How many of its features are how far; none where it has none.
     #[serde(default)]
     pub spec: Option<Told<FeatureCounts>>,
@@ -114,8 +124,6 @@ pub struct OpenTask {
     pub decisions: Vec<Decided>,
     /// Its open blockers, in the order raised.
     pub blockers: Vec<OpenBlocker>,
-    /// When its log last grew.
-    pub last: At,
 }
 
 /// An open row of a plan.
@@ -125,18 +133,10 @@ pub struct OpenRow {
     pub id: Option<Line>,
     /// Its name, as its label gives it.
     pub label: Option<Line>,
-    /// The first sentence on it, where that is short.
-    pub says: Option<Line>,
     /// The standing members that own it.
     pub owners: Vec<MemberName>,
-    /// Since when the member that took it holds it; none where the plan names its owner itself.
-    pub taken: Option<At>,
-    /// When its line in the plan was last written, a take of it included; none where the store cannot tell.
-    pub written: Option<At>,
     /// The role it is free for.
     pub free_for: Option<Line>,
-    /// What it waits for, where its state says so.
-    pub on_hold: Option<Line>,
     /// How the orders name it, `T-0001/Menu`; none for a second open row of the same first word.
     #[serde(default)]
     pub key: Option<Subtask>,
@@ -155,6 +155,22 @@ pub struct OpenRow {
     /// How much work it is; none where its plan says not.
     #[serde(default)]
     pub points: Option<Points>,
+    /// What the table does not say of it.
+    #[serde(flatten)]
+    pub more: RowMore,
+}
+
+/// What an open row is beyond its [`RowFacts`](crate::table::RowFacts).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowMore {
+    /// The first sentence on it, where that is short.
+    pub says: Option<Line>,
+    /// Since when the member that took it holds it; none where the plan names its owner itself.
+    pub taken: Option<At>,
+    /// When its line in the plan was last written, a take of it included; none where the store cannot tell.
+    pub written: Option<At>,
+    /// What it waits for, where its state says so.
+    pub on_hold: Option<Line>,
     /// Where it stands.
     #[serde(default)]
     pub state: Stand,
@@ -228,7 +244,7 @@ pub struct OpenTasks {
     /// The company's settings, for the repositories of a project.
     pub build: Build,
     /// When the lines of the plans were written.
-    pub written: Written,
+    pub written: Arc<Written>,
 }
 
 impl Serves for OpenTasks {
@@ -328,25 +344,27 @@ impl OpenTasks {
         let spot = lineup.task(&head.id);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
-            goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
             step: head.step,
             place: spot.map(|spot| spot.place),
             new: spot.is_some_and(|spot| spot.new),
             base: lineup.base(&head.id),
-            orbit: head.place.map(|place| place.orbit),
-            placed: head.place.map(|place| place.since),
             paused: head.paused,
-            merges_without_owner: head.merges_without_owner,
             rows,
-            filled,
             points,
-            spec: match specs {
-                Some(specs) => specs.counts(&head.id),
-                None => Some(Told::Unread(Unread::Unread)),
+            more: TaskMore {
+                goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
+                orbit: head.place.map(|place| place.orbit),
+                placed: head.place.map(|place| place.since),
+                merges_without_owner: head.merges_without_owner,
+                filled,
+                spec: match specs {
+                    Some(specs) => specs.counts(&head.id),
+                    None => Some(Told::Unread(Unread::Unread)),
+                },
+                decisions: decided.unwrap_or_default(),
+                prs: head.prs,
+                blockers: head.blockers,
             },
-            decisions: decided.unwrap_or_default(),
-            prs: head.prs,
-            blockers: head.blockers,
             last: head.last,
             id: head.id,
         };
@@ -481,18 +499,20 @@ impl Reader {
         OpenRow {
             id,
             label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
-            says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
-            taken: row.taken_in(&head.takes).map(|take| take.at),
-            written: *written,
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
-            on_hold: row.on_hold().and_then(|state| self.line(&unmarked(state), repos)),
             place: spot.map(|spot| spot.place),
             new: spot.is_some_and(|spot| spot.new),
             global: key.and_then(|key| lineup.global(key)),
             set: key.is_some_and(|key| lineup.orders.set.holds(key)),
             points: row.points,
-            state: lineup.now.stand(&head.id, row),
+            more: RowMore {
+                says: label.and_then(|label| self.line(&label.says?, repos)),
+                taken: row.taken_in(&head.takes).map(|take| take.at),
+                written: *written,
+                on_hold: row.on_hold().and_then(|state| self.line(&unmarked(state), repos)),
+                state: lineup.now.stand(&head.id, row),
+            },
             key: key.cloned(),
         }
     }

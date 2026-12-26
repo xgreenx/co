@@ -4,7 +4,7 @@ use co_core::{PullRequestRef, Refusal};
 use serde::{Deserialize, Serialize};
 
 /// A pull request.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PrLink {
     /// The account its repository belongs to.
     pub owner: String,

@@ -43,6 +43,28 @@ mod reads {
     /// GitHub's refusal of a call once a login's hourly limit is used up, as `gh` prints it.
     const LIMITED: &str = "gh: API rate limit already exceeded for user ID 1.";
 
+    /// A ruleset guards a branch not made yet; a protection one that is; a branch GitHub doesn't hold and no ruleset
+    /// names is free, and so is one of a private repository whose plan has no rulesets. Break: read the protection
+    /// alone, take its 404 for a refusal, or take any 403 for no rulesets.
+    #[test]
+    fn a_ruleset_or_a_protection_guards_a_branch() {
+        let o_r = repo("o/r");
+        let ruled = ScriptedGh::new(&[Answer::ok(r#"[{"type": "update"}]"#)]);
+        assert!(ruled.gh().guarded(&o_r, "new").expect("the rules"));
+        let protected = ScriptedGh::new(&[Answer::ok("[]"), Answer::ok(r#"{"protected": true}"#)]);
+        assert!(protected.gh().guarded(&o_r, "release").expect("the branch"));
+        let free = ScriptedGh::new(&[Answer::ok("[]"), Answer::failed("gh: Not Found (HTTP 404)")]);
+        assert!(!free.gh().guarded(&o_r, "fix").expect("no branch"));
+        let unruled = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
+        let private = ScriptedGh::new(&[Answer::failed(unruled), Answer::ok(r#"{"protected": false}"#)]);
+        assert!(!private.gh().guarded(&o_r, "fix").expect("no rulesets"));
+        let refused = ScriptedGh::new(&[
+            Answer::failed("gh: Resource not accessible (HTTP 403)"),
+            Answer::ok(r#"{"protected": false}"#),
+        ]);
+        assert!(refused.gh().guarded(&o_r, "fix").is_err());
+    }
+
     /// GraphQL and REST have a limit each, so the other one goes on. Break: ask GitHub at each call, or pause both.
     #[test]
     fn a_refusal_for_the_rate_limit_pauses_its_quota_alone() {

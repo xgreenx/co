@@ -198,7 +198,7 @@ impl Desk {
             acting: hands.clone(),
             acts: Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers")),
             deploys: BTreeSet::from([(run().repo, "deploy.yml".to_owned())]),
-            stops: BTreeSet::from([run().repo]),
+            stops: Arc::new(|| BTreeSet::from([(run().repo, "ci.yml".to_owned())])),
             again: AskAgain {
                 times: 0,
                 apart: Duration::ZERO,
@@ -263,7 +263,7 @@ fn a_member_who_is_no_manager_orders_nothing() {
     assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
 }
 
-/// A company that names no repository in `stops` of runs.toml has no run stopped, and GitHub is not asked; a start again
+/// A company that names no workflow of the repository in `[[stops]]` of runs.toml has no run stopped, and GitHub is not asked; a start again
 /// needs no such word.
 ///
 /// Break: stop a run wherever a manager orders it, or refuse a start again there too.
@@ -275,7 +275,7 @@ fn a_stop_needs_the_company_s_word() {
     let hands = Hands::showing(runs());
     let unnamed = || {
         let mut orders = desk.orders(&github, &hands, origin.copies());
-        orders.stops = BTreeSet::new();
+        orders.stops = Arc::new(BTreeSet::new);
         orders
     };
     let started = desk.order(unnamed(), BOSS, &ordered(OnRun::Again, Some(run()), None));
@@ -284,9 +284,32 @@ fn a_stop_needs_the_company_s_word() {
     let refused = desk.order(orders, BOSS, &ordered(OnRun::Stop, Some(run()), None));
     assert_eq!(
         refused,
-        Err("a run of ada/company is stopped only where `stops` in runs.toml names its repository".to_owned())
+        Err("a run of ada/company is stopped only where `[[stops]]` in runs.toml names its workflow".to_owned())
     );
     assert_eq!(hands.started().len(), 1, "the stop started nothing");
+}
+
+/// A stop of a run whose workflow `[[stops]]` doesn't name, as a release's, is refused before anything is cancelled,
+/// though its repository names others.
+///
+/// Break: name repositories alone in `stops`.
+#[test]
+fn a_stop_of_a_workflow_that_is_not_named_is_refused() {
+    let desk = Desk::new();
+    let origin = Origin::with(&[CI]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
+    let hands = Hands::showing(runs());
+    let mut orders = desk.orders(&github, &hands, origin.copies());
+    orders.stops = Arc::new(|| BTreeSet::from([(run().repo, "release.yml".to_owned())]));
+    let refused = desk.order(orders, BOSS, &ordered(OnRun::Stop, Some(run()), None));
+    assert_eq!(
+        refused,
+        Err(format!(
+            "{} is of ci.yml, which `[[stops]]` in runs.toml doesn't name: its owner stops it",
+            run()
+        ))
+    );
+    assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
 }
 
 /// A start again and a stop go by the login the company merges with, which the App's rights don't widen.

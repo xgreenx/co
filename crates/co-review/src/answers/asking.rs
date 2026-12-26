@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
-use std::path::Path;
 
 use co_callers::{Answer, Reaches};
 use co_core::{At, DEVELOPER, Decision, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};
@@ -17,8 +16,8 @@ use serde::Serialize;
 use super::given::Says;
 use super::traces::Reached;
 use super::{
-    AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Callers, Followed, GivenAnswers,
-    GivenGrounds, Grounds, Half, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, Waiting,
+    AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, AskedUse, Callers, Followed,
+    GivenAnswers, GivenGrounds, Grounds, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, Waiting,
 };
 use crate::company::{Company, CompanyError};
 use crate::findings::Line;
@@ -110,10 +109,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         log: &AnswerLog,
         reaches: Option<&Reaches>,
     ) -> Result<AskedHere, CompanyError> {
-        let mut asked = AskedHere {
-            half: self.half(questions, log)?,
-            ..AskedHere::default()
-        };
+        let mut asked = AskedHere::default();
         let Some(files) = self.github.whole_files(self.at.pr)? else {
             asked.unread.push("the files past the end of GitHub's list".to_owned());
             asked.scopes = Some(Vec::new());
@@ -150,11 +146,19 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             .map(|(path, patch, text)| ChangedFile { path, patch, text })
             .collect();
         let touched = questions.touched(&read);
-        asked.points = questions.points(&read, &touched, asked.half);
+        asked.points = questions.points(&read, &touched);
         if let Some(reaches) = reaches {
             let (points, followed) = Followed::of(reaches, questions.ways());
             asked.points.extend(points);
             asked.followed = Some(followed);
+        }
+        if let Some(uses) = questions.uses()
+            && let Some(found) = self.at.callers.uses(self.at.pr, self.at.sha, &uses.past)
+        {
+            let (points, past) = AskedUse::asked(&found.used, uses);
+            asked.points.extend(points);
+            asked.unasked_uses = past;
+            asked.too_many_names = found.too_many;
         }
         asked.scopes = Some(InScope::of(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
@@ -175,20 +179,6 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             }
         }
         Ok(asked)
-    }
-
-    /// The half of the lot the pull request is in: the one it was first asked in, else the one its branch draws.
-    fn half(&self, questions: &Questions, log: &AnswerLog) -> Result<Option<Half>, CompanyError> {
-        if questions.by_lot().is_none() {
-            return Ok(None);
-        }
-        if let Some(first) = log.first() {
-            return Ok(first.half);
-        }
-        let pr = self
-            .github
-            .pull_request(Some(&self.at.pr.to_string()), None, Path::new("."))?;
-        Ok(Some(Half::of(&pr.head_branch)))
     }
 
     /// The grounds `given` names, its shown line found at the head.
@@ -737,6 +727,16 @@ impl fmt::Display for AskedOfAuthor<'_> {
         }
         if let Some(followed) = &self.head.followed {
             followed.fmt(f)?;
+        }
+        if self.head.unasked_uses > 0 {
+            writeln!(
+                f,
+                "{} more names of the change are used outside the code: `co callers uses` tells them.",
+                self.head.unasked_uses
+            )?;
+        }
+        if let Some(names) = self.head.too_many_names {
+            writeln!(f, "who uses {names} of the change is not asked: they are too many.")?;
         }
         if self.questions.traces().is_some() {
             Unmarked(self).fmt(f)?;

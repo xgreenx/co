@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use co_core::{FileStamp, TaskId, Whole as _};
+use co_github::Beside as _;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::TaskFile;
 use jiff::Timestamp;
@@ -32,7 +33,7 @@ impl Written {
         drop(known);
         thread::scope(|scope| {
             for some in new.chunks(new.len().div_ceil(BESIDE).max(1)) {
-                scope.spawn(move || some.iter().for_each(|task| drop(self.lines(store, task))));
+                scope.beside(move || some.iter().for_each(|task| drop(self.lines(store, task))));
             }
         });
     }

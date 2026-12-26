@@ -1,7 +1,9 @@
 //! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
-use co_callers::{Answer, Changed, Entry, Kind, Place, Reaches, Source, Step, Way};
-use co_core::{PullRequestRef, Sha};
+use co_callers::{
+    Answer, Changed, Entry, Found, Kind, NameKind, Place, Reaches, Source, Step, TooManyNames, Use, Used, Way,
+};
+use co_core::{Globs, PullRequestRef, Sha};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
 use co_review::answers::{AskedAt, Callers, GivenAnswers};
 
@@ -40,9 +42,64 @@ const FILE: &[&str] = &["fn go() {}", "fn test_of_go() {}"];
 #[derive(Debug)]
 struct Index(Answer);
 
+/// One question about each of at most two names that are used outside the code.
+const USES: &str = r#"
+author = "Show each."
+asked_at_once = { small = 1, large = 1, lines = 10 }
+[uses]
+most = 2
+past = ["history.md"]
+[uses.question]
+name = "mended"
+text = "Was each place mended, or why not?"
+card = "cards/developer.md:4"
+"#;
+
+/// Tells the same uses of names for every change, and follows none.
+#[derive(Debug)]
+struct Names(Found);
+
+impl Callers for Names {
+    fn reaches(&self, _: &PullRequestRef, _: &Sha) -> Option<Answer> {
+        None
+    }
+
+    fn uses(&self, _: &PullRequestRef, _: &Sha, past: &Globs) -> Option<Found> {
+        assert!(past.holds("history.md"));
+        Some(self.0.clone())
+    }
+}
+
+/// The option `name`, declared at `line`, with `uses` lines of a script that use it.
+fn used(name: &str, line: u32, gone: bool, uses: u32) -> Used {
+    let script = |line| Use {
+        repo: (line > 1).then(|| "acme/scripts".parse().expect("a repository")),
+        at: Place {
+            file: "run.sh".to_owned(),
+            line,
+        },
+        text: format!("tool {name}"),
+    };
+    Used {
+        kind: NameKind::Option,
+        name: name.to_owned(),
+        of: "SendArgs".to_owned(),
+        gone,
+        at: Place {
+            file: "src/args.rs".to_owned(),
+            line,
+        },
+        uses: (1..=uses).map(script).collect(),
+    }
+}
+
 impl Callers for Index {
     fn reaches(&self, _: &PullRequestRef, _: &Sha) -> Option<Answer> {
         Some(self.0.clone())
+    }
+
+    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Found> {
+        None
     }
 }
 
@@ -104,7 +161,7 @@ impl Case {
     }
 
     /// What `co pr link` prints for its author by `index`, once `answers` are recorded.
-    fn follow(&self, index: &Index, answers: Option<&str>) -> Outcome<String> {
+    fn follow(&self, index: &dyn Callers, answers: Option<&str>) -> Outcome<String> {
         let given: Option<GivenAnswers> = answers.map(str::parse).transpose()?;
         let at = AskedAt {
             task_id: &self.desk.task,
@@ -186,6 +243,48 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
         places(&said),
         ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
     );
+    Ok(())
+}
+
+/// Breaks: ask about an altered name before one that is gone; leave out where it is used, or how many are not asked about;
+/// ask again at a later head, where the name's line is another one, what was answered; or keep it back that no command is
+/// looked for.
+#[test]
+fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcome {
+    let mut case = Case::of_ways()?;
+    case.set("questions.toml", USES)?;
+    let names = |used, too_many| Names(Found { used, too_many });
+    let all = names(
+        vec![
+            used("--all", 3, false, 1),
+            used("--foo", 9, true, 5),
+            used("--ink", 12, false, 1),
+        ],
+        None,
+    );
+    let said = case.follow(&all, None)?;
+    assert_eq!(
+        places(&said),
+        [
+            "1. the option `--foo` (src/args.rs:9) is gone, and used in run.sh:1, acme/scripts run.sh:2, acme/scripts \
+         run.sh:3 and 2 more: `co callers uses --name --foo`: mended",
+            "2. the option `--all` (src/args.rs:3) is altered, and used in run.sh:1: mended",
+        ]
+    );
+    let untold = "who uses the commands and the options of the change is not asked";
+    assert!(
+        said.contains("1 more names of the change are used") && !said.contains(untold),
+        "{said}"
+    );
+
+    let answer = r#"{"answers": [{"set": "uses", "place": 1, "question": "mended", "cannot": "The scripts go."}]}"#;
+    case.follow(&all, Some(answer))?;
+    case.push(LATER, FILE);
+    let said = case.follow(
+        &names(vec![used("--foo", 14, true, 4)], Some(TooManyNames::Commands)),
+        None,
+    )?;
+    assert!(said.contains("is answered") && said.contains(untold), "{said}");
     Ok(())
 }
 

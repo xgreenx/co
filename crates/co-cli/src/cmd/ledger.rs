@@ -15,18 +15,17 @@ use super::memory::propose::Told;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
-use co_core::company::BOARD_ACCOUNTS;
-use co_core::daemon::{Daemon, ask};
+use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, ask};
 use co_core::{
-    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, MergeTable, Refusal, ReminderId, Repo, Ruling,
-    ScopedAnswer as _, StoreJson, TaskId,
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, ScopedAnswer as _,
+    StoreJson, TaskId,
 };
-use co_github::GitHub;
 use co_ledger::decisions::{Asker, Hits, Ledger, Moment, Recall, Unit};
-use co_ledger::needs::{Needs, Reads};
 use co_ledger::{Day, Guide, Projects};
-use co_messages::awaited::{Item, ListRoute};
+use co_messages::answer::Identify;
+use co_messages::awaited::Item;
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
+use co_messages::messages::room::Room;
 use co_messages::queue::QueueCheck;
 use co_reader::Screen;
 use co_review::plan::Planned;
@@ -34,16 +33,19 @@ use co_store::called::called;
 use co_store::order::Subtask;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{Judge, Listing, NoReviews, Task, TaskFile, Tasks};
+use co_store::task::{Listing, Task, TaskFile, Tasks};
+use co_watch::waiting::Waiting;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::thread;
 
 use crate::about::About;
@@ -249,12 +251,7 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&reads()?)?,
             LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&reads()?)?,
             LedgerArgs::Recall(recall) => recall.run(&reads()?, company.daemon()?)?,
-            LedgerArgs::Needs(needs) => needs.run(
-                &reads()?,
-                &company.config()?.approvals.merge,
-                &company.github()?,
-                company.daemon()?,
-            )?,
+            LedgerArgs::Needs(needs) => needs.run(company.daemon()?)?,
             LedgerArgs::Remind(remind) => {
                 let reminded = remind.run(&writes()?)?;
                 let mut printed = reminded.to_string();
@@ -571,42 +568,94 @@ struct Pane<B> {
     board: B,
 }
 
-impl NeedsArgs {
-    /// What waits on the owner now, as JSON for the pane or as text for a chat: the owner's list, as `daemon` holds it,
-    /// first, then what `github` and the store say.
-    pub fn run(
-        self,
-        office: &Office<'_>,
-        table: &MergeTable,
-        github: &(dyn GitHub + Sync),
-        daemon: &dyn Daemon,
-    ) -> Result<String, Refusal> {
-        let reads = Reads {
-            store: office.store,
-            github,
-            accounts: &BOARD_ACCOUNTS,
+/// `needs.read`: what waits on the owner now, as `co needs` prints it.
+pub struct NeedsRoute;
+
+impl Route for NeedsRoute {
+    const NAME: &'static str = "needs.read";
+    type Ask = NeedsForm;
+    type Answer = String;
+    const WRITES: bool = false;
+}
+
+/// Which form of `co needs` to print.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedsForm {
+    /// The JSON document of the board's pane.
+    Json,
+    /// The text for a chat.
+    Text,
+}
+
+/// What `co needs` prints, from what the daemon keeps: it asks GitHub nothing.
+pub struct KeptNeeds {
+    /// What GitHub last told.
+    pub waiting: Arc<Waiting>,
+    /// The company's store.
+    pub store: Arc<ReadStore>,
+    /// The build, which names the tasks that stay with their members.
+    pub build: Build,
+}
+
+impl KeptNeeds {
+    /// It for the member with the id `reader`, `waits` being the owner's list, as JSON for the pane or as text. Without a
+    /// member no task that stays with its members shows a text.
+    pub fn told(&self, reader: Option<&str>, waits: Option<Vec<Item>>, form: NeedsForm) -> Result<String, Refusal> {
+        let staffed = Staffed::of(&self.store, &self.build)?;
+        let session = reader.map(|id| Session {
+            id: id.to_owned(),
+            claude: None,
+        });
+        let shows = |task: &str| match &session {
+            Some(session) => staffed.shows(task, session),
+            None => staffed.closed.named(task).is_none(),
         };
-        let staffed = Staffed::of(office.store, office.build)?;
-        let needs = Needs::of(&reads, office.now, |pr, said| {
-            Ok(Judge { table, github }.ruling(pr, said, &NoReviews)? != Ruling::Company)
-        })?
-        .shown(|task| staffed.shows(task, office.session));
-        let waits = ask::<ListRoute>(daemon, &(), ANSWER)
-            .inspect_err(|error| tracing::warn!(%error, "co needs: the owner's list was not read"))
-            .ok();
-        Ok(match self.json {
-            true => {
-                let pane = Pane {
-                    waits,
-                    board: needs.board(),
-                };
-                let written = StoreJson { ascii: false }.write(&pane);
-                format!(
-                    "{}\n",
-                    written.map_err(|error| Refusal::new(format!("the open items are no JSON: {error}")))?
-                )
-            }
-            false => format!("{}{}", Listed(waits.as_deref()), needs.text()),
+        let needs = self.waiting.needs(&self.store)?.shown(shows);
+        if form == NeedsForm::Text {
+            return Ok(format!("{}{}", Listed(waits.as_deref()), needs.text()));
+        }
+        let pane = Pane {
+            waits,
+            board: needs.board(),
+        };
+        let written = StoreJson { ascii: false }.write(&pane);
+        let written = written.map_err(|error| Refusal::new(format!("the open items are no JSON: {error}")))?;
+        Ok(format!("{written}\n"))
+    }
+}
+
+/// Answers [`NeedsRoute`]; one who is no member gets no list of the owner's.
+pub struct TellsNeeds {
+    /// What is told.
+    pub kept: KeptNeeds,
+    /// The messages, which hold the owner's list.
+    pub room: Arc<Room>,
+    /// Names the member who asks.
+    pub identify: Arc<dyn Identify>,
+}
+
+impl Handler for TellsNeeds {
+    fn routes(&self) -> &'static [&'static str] {
+        &[NeedsRoute::NAME]
+    }
+
+    fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+        NeedsRoute::reply(ask, |form| {
+            let reader = self.identify.asking(caller).ok();
+            let waits = reader
+                .as_ref()
+                .map(|_| self.room.read(|mailroom| mailroom.items().collect()));
+            let member = reader.as_ref().map(|reader| reader.member.as_str());
+            self.kept.told(member, waits, form)
         })
+    }
+}
+
+impl NeedsArgs {
+    /// What waits on the owner now, as JSON for the pane or as text for a chat, as `daemon` keeps it.
+    pub fn run(self, daemon: &dyn Daemon) -> Result<String, Refusal> {
+        let form = if self.json { NeedsForm::Json } else { NeedsForm::Text };
+        Ok(ask::<NeedsRoute>(daemon, &form, ANSWER)?)
     }
 }

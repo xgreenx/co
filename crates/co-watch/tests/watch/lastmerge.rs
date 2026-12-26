@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Body, PrRow, PrSettled, PrState, TakeSaid, Taken};
+use co_fixtures::cost::Cost;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, URL, commit_id, linked, pull, session};
@@ -404,6 +405,23 @@ fn the_look_at_a_live_row_is_asked_for_each_hour_until_the_row_ends() {
     case.plan("| Menu: the page | dry-peer (took; was free (developer)) | | done |");
     case.desk.at("2026-12-17T15:00:00Z");
     assert_eq!((case.told(), case.open()), (vec![], 0));
+}
+
+/// Break: read the task's log again at each pass where a look is due and a step is still to be built.
+#[test]
+fn a_look_that_waits_for_a_step_reads_the_steps_and_no_log() {
+    let mut case = Case::live(TAKEN);
+    assert_eq!(case.told().len(), 1);
+    case.answers();
+    case.steps(&["Write the page", "Print it", "live: the page is seen"], 1);
+    let files = |case: &mut Case| {
+        let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
+        assert_eq!(told, []);
+        cost.used.files
+    };
+    let early = files(&mut case);
+    case.desk.at("2026-12-17T13:00:00Z");
+    assert_eq!(files(&mut case), early + 1, "the steps alone, once the hour is over");
 }
 
 /// Breaks: ask each hour for a look whose day is still to come; leave the ask open that stands; take another row's look for

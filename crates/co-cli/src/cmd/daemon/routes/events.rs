@@ -9,10 +9,11 @@ use co_github::Gh;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::notices::WakeNotices;
 use co_messages::msg::traffic::Carried;
+use co_page::mail::Unread;
 use co_page::members::Crews;
 use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
-use co_page::stream::Streams;
+use co_page::stream::{OpenWork, Source, Streams};
 use co_page::table::WorkTable;
 use co_run::Runs;
 use co_shown::Line;
@@ -21,14 +22,16 @@ use co_store::publish::Logs;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::Arrivals;
 use co_watch::prs::{Hears, Prs};
-use co_watch::stages::StageReads;
+use co_watch::stages::{LastTold, StageReads};
 use co_watch::standings::RequestSources;
+use co_watch::waiting::WaitingSources;
 
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
 use crate::cmd::daemon::pressing::PressNews;
+use crate::cmd::ledger::{KeptNeeds, TellsNeeds};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
 use crate::main_head::MainSettings;
@@ -59,17 +62,20 @@ impl KnownChecks for LastChecks {
 
 impl Common<'_> {
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
-    /// of a wake's end, of the pinned versions, and of the titles of the requests the page lists.
+    /// of a wake's end, of the pinned versions, of the titles of the requests the page lists, and of the page's state, for
+    /// which `beside` tells the topics of other handlers.
     pub fn events(
         &self,
         arrived: SyncSender<()>,
         presses: Arc<PressNews>,
         buttons: Option<Arc<KeptButtons>>,
+        beside: Vec<Arc<dyn Source>>,
     ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
         let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
         self.follow_requests(checks.clone(), presses.clone())?;
+        self.follow_waiting()?;
         let route = self.daemon.notices(
             &self.room,
             staff.clone(),
@@ -94,6 +100,7 @@ impl Common<'_> {
             program: self.program.clone(),
             held: Mutex::default(),
             line: self.crowd.line.clone(),
+            last: LastTold::open(home.state_dir(id).join(LastTold::FILE)),
             clock: self.clock.clone(),
         };
         let stages = Arc::new(stages);
@@ -136,6 +143,7 @@ impl Common<'_> {
             self.carry.clone(),
             prs.clone(),
             self.standings.clone(),
+            self.waiting.clone(),
             presses,
             self.runs.clone(),
             self.conflicts.clone(),
@@ -159,11 +167,23 @@ impl Common<'_> {
         };
         let runs = Arc::new(runs);
         let crews = Arc::new(self.crews(Arc::clone(&runs)));
-        let streams = Streams::of(
-            vec![table.clone(), crews.clone()],
-            self.room.clone(),
-            self.clock.now().into(),
-        );
+        let work = OpenWork {
+            table: table.clone(),
+            open: Arc::new(self.open_tasks()),
+        };
+        let unread = Unread {
+            talk: Arc::new(self.talk()),
+            seen: Arc::clone(&self.seen),
+        };
+        let mut sources: Vec<Arc<dyn Source>> = vec![
+            Arc::new(work),
+            crews.clone(),
+            runs.clone(),
+            Arc::new(self.request_merges()),
+            Arc::new(unread),
+        ];
+        sources.extend(beside);
+        let streams = Streams::of(sources, self.room.clone(), self.clock.clone());
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
@@ -172,6 +192,15 @@ impl Common<'_> {
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),
             Arc::new(TellsOrders(pages)),
+            Arc::new(TellsNeeds {
+                kept: KeptNeeds {
+                    waiting: self.waiting.clone(),
+                    store: Arc::clone(store.reading()),
+                    build: self.daemon.build.clone(),
+                },
+                room: self.room.clone(),
+                identify: self.identify.clone(),
+            }),
             table,
             Arc::new(streams),
             self.versions.clone(),
@@ -197,6 +226,21 @@ impl Common<'_> {
         started.map_err(|error| {
             Refusal::new(format!(
                 "co daemon: the thread of the open requests did not start: {error}"
+            ))
+        })
+    }
+
+    /// Has the thread of what waits on the owner read it from now on.
+    fn follow_waiting(&self) -> Result<(), Refusal> {
+        let sources = WaitingSources {
+            store: Arc::clone(self.daemon.store.reading()),
+            settings: self.daemon.settings.clone(),
+            github: self.github.clone(),
+        };
+        let started = Arc::clone(&self.waiting).follow(sources);
+        started.map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: the thread of what waits on the owner did not start: {error}"
             ))
         })
     }

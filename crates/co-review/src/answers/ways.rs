@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use co_callers::{Answer, Changed, Kind, Reaches, Way};
-use co_core::{PullRequestRef, Sha};
+use co_callers::{Answer, Changed, Found, Kind, Reaches, Way};
+use co_core::{Globs, PullRequestRef, Sha};
 use serde::{Deserialize, Serialize};
 
 use super::traces::Reached;
@@ -20,6 +20,10 @@ const NAMED: usize = 4;
 pub trait Callers: fmt::Debug {
     /// What the change of `pr` at `head` reaches; none where nobody can follow it here.
     fn reaches(&self, pr: &PullRequestRef, head: &Sha) -> Option<Answer>;
+
+    /// The names of the change of `pr` at `head` that are used outside the code, but for the files that `past` names; none
+    /// where nobody can look here.
+    fn uses(&self, pr: &PullRequestRef, head: &Sha, past: &Globs) -> Option<Found>;
 }
 
 /// Follows no change: the command has no clone of the repository.
@@ -28,6 +32,10 @@ pub struct NoCallers;
 
 impl Callers for NoCallers {
     fn reaches(&self, _: &PullRequestRef, _: &Sha) -> Option<Answer> {
+        None
+    }
+
+    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Found> {
         None
     }
 }

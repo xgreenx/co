@@ -10,7 +10,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -1275,7 +1275,8 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
 }
 
 /// The place holds a folder that nobody may list, so whatever goes through it fails. Breaks: lay the lock without its
-/// switch, compare nothing in `settings check` or go through the places there, or leave out a place that is not there.
+/// switch, compare nothing in `settings check` or go through the places there, call a place without a rule nothing wrong, or
+/// leave out a place that is not there.
 #[test]
 fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1306,7 +1307,8 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     );
     let said = co(&["settings", "check"], root)?.0;
     assert!(
-        said.contains("\"Read(~/shut/**)\"")
+        said.contains("- .claude/settings.json: ~/shut is in `places` of the lock")
+            && said.contains("\"Read(~/shut/**)\"")
             && !said.contains(differs)
             && said.contains("the lock: ~/gone is not there"),
         "{said}"
@@ -1693,18 +1695,21 @@ fn a_check_waits_for_no_other_request_s() -> Outcome {
     let serves = serves.to_str().ok_or("a path in UTF-8")?;
     Origin::git(&checks.checkout, &["config", "remote.origin.uploadpack", serves])?;
 
-    thread::scope(|scope| -> Outcome {
+    let other = "https://github.com/your-login/your-company/pull/6".parse()?;
+    let (tell, told) = mpsc::channel();
+    let (held, told) = thread::scope(|scope| -> Result<_, Box<dyn Error>> {
         let held = scope.spawn(|| checks.at_merge(&COMPANY.parse().expect("a request"), Some((&first, &paths))));
         let gate = fs::File::options().write(true).open(&gate)?;
-        let other = "https://github.com/your-login/your-company/pull/6".parse()?;
-        let told = checks.at_merge(&other, Some((&second, &paths)))?.ok_or("the other's")?;
-        assert!(told.contains(second.as_str()), "{told}");
-        assert!(!held.is_finished());
+        scope.spawn(|| tell.send(checks.at_merge(&other, Some((&second, &paths)))));
+        let told = told.recv_timeout(Duration::from_secs(30));
         drop(gate);
-        let told = held.join().expect("the first check")?.ok_or("the first's")?;
-        assert!(told.contains(first.as_str()), "{told}");
-        Ok(())
-    })
+        Ok((held.join().expect("the first check"), told))
+    })?;
+    let told = told??.ok_or("the other's")?;
+    assert!(told.contains(second.as_str()), "{told}");
+    let told = held?.ok_or("the first's")?;
+    assert!(told.contains(first.as_str()), "{told}");
+    Ok(())
 }
 
 /// A head whose files are not read yet is told in the company's repository alone. Break: tell nothing.

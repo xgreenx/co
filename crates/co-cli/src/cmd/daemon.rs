@@ -63,7 +63,7 @@ use co_core::{
     At, Build, CLAUDE_CHILD, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal,
     SessionRecords, System, SystemClock, Wakes,
 };
-use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook, Work};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -312,6 +312,7 @@ impl Started {
         thread::Builder::new()
             .name("co log".to_owned())
             .spawn(move || {
+                Work::of_this_thread();
                 let opened: Result<(), Refusal> = panic::catch_unwind(AssertUnwindSafe(move || {
                     let opening = Instant::now();
                     room.open(log.open()?);
@@ -342,6 +343,7 @@ impl Started {
         thread::Builder::new()
             .name("co usage".to_owned())
             .spawn(move || {
+                Work::of_this_thread();
                 if let Err(e) = ThisThread::background() {
                     tracing::warn!("co daemon: the usage tally reads at the daemon's own priority: {e}");
                 }
@@ -502,7 +504,12 @@ impl Daemon {
         let known = Known::new(state).compared_by(Arc::new(copies));
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::logged(), Counts::default());
-        let github = serves.github(&main, &refused, &asked);
+        let parts = match serves {
+            Serves::Company => Parts::of(&Build::at(main.join(BUILD))).with_app(build),
+            Serves::Copy(_) => Parts::default(),
+            Serves::Rehearsal(_) => Parts::rehearsed(&Build::at(main.join(BUILD))),
+        };
+        let github = Arc::new(serves.github(&main, &parts.watched, &refused, &asked));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
@@ -516,11 +523,7 @@ impl Daemon {
             settings,
             store,
             id,
-            parts: match serves {
-                Serves::Company => Parts::of(&Build::at(main.join(BUILD))).with_app(build),
-                Serves::Copy(_) => Parts::default(),
-                Serves::Rehearsal(_) => Parts::rehearsed(&Build::at(main.join(BUILD))),
-            },
+            parts,
             main,
             serves,
         })
@@ -709,7 +712,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, &staff, clock.clone())?,
-            mains: self.parts.mains.clone(),
+            mains: self.parts.watched.clone(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
@@ -947,6 +950,11 @@ impl Daemon {
         OwnersReads {
             lead: Arc::new(lead),
             gh: (self.serves == Serves::Company).then_some(gh),
+            // A verdict waits for no limit of the App's.
+            github: self
+                .serves
+                .github(&self.main, &self.parts.watched, &self.refused, &self.asked)
+                .with_reserve(),
             build: Build::at(self.main.join(BUILD)),
             installed: Installed { identify },
         }
@@ -954,7 +962,10 @@ impl Daemon {
 
     /// GitHub, as what it serves may reach it.
     pub fn github(&self) -> Arc<Gh> {
-        self.serves.github(&self.main, &self.refused, &self.asked)
+        Arc::new(
+            self.serves
+                .github(&self.main, &self.parts.watched, &self.refused, &self.asked),
+        )
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

@@ -14,8 +14,8 @@ pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
-use co_core::{At, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
-use co_github::{Answers, Beside as _, GitHub, GitHubError, SearchKind};
+use co_core::{At, PrState, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
+use co_github::{Activity, Answers, Beside as _, GitHub, GitHubError, MergeState, SearchKind};
 use co_store::roster::RosterError;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Said, Tasks};
@@ -52,6 +52,14 @@ pub enum NeedsError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// Nobody asked GitHub yet.
+    #[error("GitHub has not told yet what is open: ask again in a minute")]
+    Untold,
+    /// GitHub was last read whole at this time, too long ago to pass for the present.
+    #[error(
+        "GitHub was last read whole at {0}, too long ago: ask again in a minute; the daemon's log says why a read failed"
+    )]
+    Behind(At),
     /// The store could not be read.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -72,10 +80,26 @@ impl Refuses for NeedsError {}
 pub struct Reads<'r> {
     /// The company's store.
     pub store: &'r ReadStore,
-    /// GitHub, asked from several threads at once.
-    pub github: &'r (dyn GitHub + Sync),
-    /// The accounts searched.
-    pub accounts: &'r [&'r str],
+    /// What GitHub says, asked from several threads at once.
+    pub github: &'r (dyn Tells + Sync),
+}
+
+/// Tells what GitHub says of the open PRs and issues that can wait on the owner.
+pub trait Tells {
+    /// The board's searches.
+    fn searches(&self) -> Result<Searches, NeedsError>;
+
+    /// The merge state of each of `prs`.
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError>;
+
+    /// The comments and reviews on each of `prs`.
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError>;
+
+    /// Whether each of `prs` is open, merged or closed.
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError>;
+
+    /// Whether the owner, rather than the company, merges `pr` at its merge turn, by the checks its approves say.
+    fn owner_merges(&self, pr: &PullRequestRef, said: &Said) -> Result<bool, GitHubError>;
 }
 
 /// What waits on the owner at one moment, section by section.
@@ -116,7 +140,8 @@ type Prs = Vec<(PullRequestRef, Item)>;
 
 /// The board's GitHub searches. None needs another's answer, so all five run at once: each is one `gh search` of
 /// about 1.5 s.
-struct Searches {
+#[derive(Clone, Debug, Default)]
+pub struct Searches {
     /// The company's open PRs, one list for each search of [`OURS`], in its order.
     ours: [Prs; OURS.len()],
     /// Open PRs GitHub reports approved.
@@ -128,10 +153,11 @@ struct Searches {
 }
 
 impl Searches {
-    /// Every search of `reads`, each on a thread of its own; the first error in field order, once all have ended.
-    fn of(reads: &Reads<'_>) -> Result<Searches, NeedsError> {
+    /// Every search of `accounts` on `github`, each on a thread of its own; the first error in field order, once all have
+    /// ended.
+    pub fn of(github: &(dyn GitHub + Sync), accounts: &[&str]) -> Result<Searches, NeedsError> {
         let found = |kind: SearchKind, flag: &str| -> Result<Vec<Item>, NeedsError> {
-            let hits = reads.github.search(kind, reads.accounts, &[flag])?;
+            let hits = github.search(kind, accounts, &[flag])?;
             let mut items: Vec<Item> = hits.into_iter().map(Item::from).collect();
             items.sort_by_key(Item::rank);
             Ok(items)
@@ -174,14 +200,9 @@ impl Needs {
         self
     }
 
-    /// What waits on the owner at `now`. `owner_merges` judges whether the owner, rather than the company, merges a PR at
-    /// its merge turn, by the checks its approves say.
-    pub fn of(
-        reads: &Reads<'_>,
-        now: At,
-        owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
-    ) -> Result<Needs, NeedsError> {
-        let searches = Searches::of(reads)?;
+    /// What waits on the owner at `now`.
+    pub fn of(reads: &Reads<'_>, now: At) -> Result<Needs, NeedsError> {
+        let searches = reads.github.searches()?;
         let every = reads.store.tasks()?;
         let company = Company::of(now, searches.ours.into_iter().flatten(), &every);
         let at_merge = company.at_merge();
@@ -196,7 +217,12 @@ impl Needs {
         let (states, unsettled) = Answers::past_limit(states, &asked)?.apart();
         let (activity, unheard) = Answers::past_limit(activity, &ready)?.apart();
         let mut unread: BTreeSet<PullRequestRef> = unsettled.prs().chain(unheard.prs()).cloned().collect();
-        let merge = at_merge.merge(&approved, &states, owner_merges, &mut unread)?;
+        let merge = at_merge.merge(
+            &approved,
+            &states,
+            |pr, said| reads.github.owner_merges(pr, said),
+            &mut unread,
+        )?;
         let waiting: BTreeSet<&PullRequestRef> = merge.iter().map(|(pr, _)| pr).collect();
         let approved = company.unmerged(reads, &waiting, &mut unread)?;
         let answer = company.answer(&activity);

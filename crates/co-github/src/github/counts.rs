@@ -75,11 +75,14 @@ impl Part {
 
     /// The part that runs here: the one the thread works for, else by the thread's name.
     pub fn here() -> Part {
-        PART.with_borrow(Option::clone).unwrap_or_else(|| {
-            let thread = thread::current();
-            let name = thread.name().unwrap_or("unnamed");
-            Part(name.strip_prefix("co ").unwrap_or(name).to_owned())
-        })
+        PART.with_borrow(Option::clone).unwrap_or_else(Part::of_thread)
+    }
+
+    /// The part that this thread's name says.
+    pub(crate) fn of_thread() -> Part {
+        let thread = thread::current();
+        let name = thread.name().unwrap_or("unnamed");
+        Part(name.strip_prefix("co ").unwrap_or(name).to_owned())
     }
 
     /// What `work` answers, its calls on this thread counted for this part.

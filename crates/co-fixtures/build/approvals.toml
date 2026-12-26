@@ -106,3 +106,11 @@ requires = [["release-operator"], ["manager"]]
 [gate.push]
 owners = ["manager"]
 requires = [["team-lead"], ["manager"]]
+
+# A push that changes these paths goes once an approve of `role` at the pushed commit carries `check`; any other file
+# below `.github/` needs the owner's decision.
+[[gate.push.asked]]
+repos = ["ada/company"]
+globs = [".github/workflows/**"]
+role = "security-auditor"
+check = "not-critical"
