@@ -169,7 +169,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "plan steps $TASK/Menu").may(&[NAMED]),
     typed("developer", "decision list $TASK").may(&[NAMED]),
     typed("developer", "recall what is a page")
-        .may(&[grows(What::Files, 6, "each file of each task is searched"), STAMPS]),
+        .may(&[grows(What::Files, 5, "each file of each task is searched"), STAMPS]),
     typed("developer", "tell $TASK --body-file -")
         .given("hello")
         .may(&[NAMED]),

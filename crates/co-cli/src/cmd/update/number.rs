@@ -45,6 +45,9 @@ pub(crate) const NUMBERED: [&str; 3] = [LOG, LOCKED, MANIFEST];
 struct Last {
     /// The day in UTC. It is kept before the number is cut, so that one that fails waits for the next day.
     day: Date,
+    /// The branch of its request; none in a record of an earlier version, which kept the day alone.
+    #[serde(default)]
+    branch: Option<String>,
 }
 
 /// The manifest's part that holds the number.
@@ -107,12 +110,36 @@ impl Number {
 }
 
 impl Way<'_> {
-    /// Opens the request of the day's number, where the settings ask for numbers and one is due.
+    /// Opens the request of the day's number, where the settings ask for numbers and one is due. That of a call that ended
+    /// before it told of it comes first.
     pub(crate) fn number(&self, stands: &Stands) -> Result<Option<Opened>, Halt> {
+        if let Some(opened) = self.untold(stands).at(Stage::Checks)? {
+            return Ok(Some(opened));
+        }
         match self.due(stands).at(Stage::Checks)? {
             Some(number) => self.cut(&number).at(Stage::Number).map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The open request of the last number while it is a draft, as it was opened: the daemon makes it ready once it hears of
+    /// it.
+    fn untold(&self, stands: &Stands) -> Result<Option<Opened>, Refusal> {
+        let Some(branch) = self.proofs().last_number()?.and_then(|last| last.branch) else {
+            return Ok(None);
+        };
+        let github = self.update.github;
+        let open = github.open_pr(&stands.named.repo, &branch).map_err(Refusal::of)?;
+        let Some(open) = open else {
+            return Ok(None);
+        };
+        let request = github.pull_request(Some(&open.to_string()), None, &self.update.checkout);
+        let request = request.map_err(Refusal::of)?;
+        Ok(request.draft.then(|| Opened {
+            pr: open,
+            head: request.head_sha,
+            passed: Vec::new(),
+        }))
     }
 
     /// The number that is due: none on a day that has one, while the last one is on its way, and where `main` got nothing
@@ -175,7 +202,10 @@ impl Way<'_> {
 
     /// Cuts `number` in a checkout of its own and opens its request.
     fn cut(&self, number: &Number) -> Result<Opened, Refusal> {
-        self.proofs().keep_number(&Last { day: number.day })?;
+        self.proofs().keep_number(&Last {
+            day: number.day,
+            branch: Some(number.branch()),
+        })?;
         let checkout = self.folder().join(CHECKOUT);
         self.leave(&checkout)?;
         let (history, shown) = (self.history(&number.of)?, checkout.display().to_string());
