@@ -152,7 +152,7 @@ impl Git<'_> {
         env.0
             .entry(OsString::from("GIT_SSH_COMMAND"))
             .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
-        let mut command = Command::git(args, DEADLINE).env(env);
+        let mut command = Command::git(&args, DEADLINE).env(env);
         if let Some(cwd) = self.cwd {
             command = command.cwd(cwd);
         }
