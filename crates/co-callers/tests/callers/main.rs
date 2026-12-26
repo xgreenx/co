@@ -670,6 +670,25 @@ fn an_attribute_that_goes_changes_the_item_below_it() {
     assert!(!names(&format!("{with}\n"), "").contains(&"SendArgs".to_owned()));
 }
 
+/// Break: count only the lines that begin as an attribute does as its item's, and see nothing of a change of the others.
+#[test]
+fn a_line_inside_an_attribute_is_of_the_item_below_it() {
+    let names = |old: &str, new: &str| {
+        let post = Post::new();
+        let wide = post.change(&[(
+            "#[derive(Parser)]",
+            "#[derive(\n    Parser,\n    Debug,\n)]\n#[must_use]",
+        )]);
+        let head = post.change(&[(old, new)]);
+        let changed = post.reaches(&wide, head).changed;
+        changed.into_iter().map(|one| one.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names("    Debug,\n", "    Clone,\n"), ["Cli"]);
+    assert_eq!(names("    Debug,\n", ""), ["Cli"]);
+    assert_eq!(names("    Debug,\n", "    Debug,\n    Clone,\n"), ["Cli"]);
+    assert_eq!(names("#[derive(\n    Parser,\n    Debug,\n)]\n", ""), ["Cli"]);
+}
+
 /// A direct call does not hide those who reach the function by the type, as `parse` does.
 #[test]
 fn who_names_the_type_is_told_beside_a_direct_call() {

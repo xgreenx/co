@@ -9,6 +9,7 @@ use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
 use co_core::{Build, Decision, PrRow, PrSettled, PrState, Sha, StaffLimits, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
+use co_fixtures::cost::Cost;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
@@ -521,6 +522,17 @@ fn a_start_asks_github_nothing_for_each_merge() {
     reads.learn().expect("the merges");
     assert_eq!(reads.held.lock().expect("what was told").len(), 40);
     assert!(reads.github.asked.lock().expect("the asks").is_empty());
+}
+
+/// Break: read a task's log for the steps of its rows, which the store holds already.
+#[test]
+fn an_ask_reads_the_steps_of_a_task_and_not_its_log() {
+    let epic = Epic::open();
+    let reads = epic.reads(github());
+    let first = reads.serve(Ask::default()).expect("the store reads");
+    let (again, cost) = Cost::of(&github(), || reads.serve(Ask::default()).expect("the store reads"));
+    assert_eq!(stage(&again, "Oven"), stage(&first, "Oven"));
+    assert_eq!(cost.used.files, 1, "its steps.jsonl");
 }
 
 /// Nothing here tells whether the merge of another repository serves, so its row is not live. Break: take it for one that

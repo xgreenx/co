@@ -288,7 +288,7 @@ impl Testnet {
                 store: Arc::new(ReadStore::folder("/nowhere")),
                 labels: Box::new(|| Ok(None)),
             },
-            costs: Box::new(OwnCosts),
+            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
             github: Arc::new(self.github()),
         };
         let checks = Check::all(&Build::at(root.path())).expect("the check");

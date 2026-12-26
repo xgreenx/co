@@ -506,8 +506,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.gathered(github, pr, ahead.stood(pr), || None)
     }
 
-    /// [`Company::state`] by what `stood` ahead, where it was read, with the pull request's `files` where they were asked for meanwhile; none where that read
-    /// failed, so that whoever needs them asks again.
+    /// [`Company::state`] by what `stood` ahead, where it was read, with the pull request's `files` where they were asked
+    /// for meanwhile; none where that read failed, so that whoever needs them asks again.
     fn gathered(
         &mut self,
         github: &impl GitHub,
