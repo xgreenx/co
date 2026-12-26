@@ -14,12 +14,12 @@ use std::sync::LazyLock;
 
 use co_core::{
     Assigned, Body, Build, CompanyRoles, Config, Decision, Event, Fix, GateName, Group, Joined, MANAGER, PrLinked,
-    PrState, PullRequestRef, SECURITY_AUDITOR, Scope, Sha, Subject, Tags, Trigger, Verdict,
+    PrState, PullRequestRef, Scope, Sha, Subject, Tags, Trigger, Verdict,
 };
 use co_fixtures::github::Repo as _;
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, subject};
+use co_fixtures::tasks::{BASE_TIP, HEAD, REPO, TaskFolder, URL, commit_id, pull, subject};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
 use co_github::{Carry, CarryError, Known, PullRequest};
@@ -30,7 +30,6 @@ use co_review::findings::Findings;
 use co_review::holds::Untold;
 use co_review::live::{AtHead, Live, Read, Reads};
 use co_review::verdict::{Judgment, Word};
-use co_store::called::called;
 use co_store::log::LogRow as _;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
@@ -1172,44 +1171,70 @@ fn a_push_s_self_review_is_the_developer_s_and_not_its_taken_up_conversation_s()
     Ok(())
 }
 
-/// A manager pushes a commit once its author and a security auditor approved it there and no reviewer's last verdict at
-/// it asks for changes; its author never does.
+/// A push goes once its author and the gate's groups approved its commit, no reviewer's last verdict there asks for
+/// changes, an owner of the gate pushes it, and each workflow it changes carries a security auditor's `not-critical`
+/// at that commit from a member who neither wrote nor pushes it, or the owner's decision names the push. Any member of
+/// the task sees where it stands.
 ///
-/// Break: let the push go without one group's approve, past a changes, by its author, by the author's approve alone,
-/// or by a decision nobody recorded or one that names neither the commit nor the push.
+/// Break: let it go without one group's approve, past a changes, by its author, with the auditor's mark at another
+/// commit, without the check or by the pusher, or by a decision nobody recorded or one that names neither the commit
+/// nor the push.
 #[test]
-fn a_manager_pushes_a_commit_its_author_and_the_gate_s_groups_approved() -> Outcome {
+fn a_push_goes_once_its_author_the_gate_and_an_auditor_s_mark_let_it() -> Outcome {
     let bench = Bench::seated(&[])?;
     let text = format!("push:{REPO}@t9");
     let on = subject(&text);
     let Subject::Push(push) = &on else { panic!("{on:?}") };
-    let judged = |key: &str, decision: Decision| {
+    let not_critical = ["not-critical".to_owned()];
+    let judged = |key: &str, decision: Decision, sha: &Sha, checks: &[String]| {
         bench.co(key).verdict(&Judgment {
             subject: &on,
             decision: Some(decision),
+            sha: Some(sha),
+            checks,
             note: "read",
             ..bench.ask()
         })
     };
     let workflow = [".github/workflows/ci.yml".to_owned()];
-    let pushable = |key: &str, decision: Option<&str>| {
+    let missing = |key: &str, files: &[String], decision: Option<&str>| {
         let decision = decision.map(str::parse).transpose().expect("a decision's id");
-        bench.co(key).pushable(push, &AT_HEAD, &workflow, decision)
+        bench
+            .co(key)
+            .push_standing(push, &AT_HEAD, files, decision)
+            .map(|standing| standing.missing.join("\n"))
     };
-    judged("developer", Decision::Approve)?;
-    let alone = pushable("manager", None).refused();
-    assert!(alone.contains("lacks the approve of another member"), "{alone}");
-    assert!(alone.contains(&called(SECURITY_AUDITOR).to_string()), "{alone}");
-    judged("security-auditor", Decision::Changes)?;
-    let changes = pushable("manager", None).refused();
-    assert!(changes.contains("asks for changes"), "{changes}");
-    for key in ["security-auditor", "team-lead", "manager", "peer"] {
-        judged(key, Decision::Approve)?;
+    judged("developer", Decision::Approve, &AT_HEAD, &[])?;
+    let alone = missing("manager", &workflow, None)?;
+    assert!(alone.contains("the approve of another member"), "{alone}");
+    assert!(alone.contains("ci.yml: an approve of"), "{alone}");
+    judged("security-auditor", Decision::Changes, &AT_HEAD, &[])?;
+    assert!(missing("manager", &workflow, None)?.contains("the changes asked"));
+    for key in ["team-lead", "manager", "peer"] {
+        judged(key, Decision::Approve, &AT_HEAD, &[])?;
     }
-    let pushed = pushable("manager", None)?;
-    assert_eq!(pushed.author, "local_developer");
-    assert!(pushable("developer", None).refused().starts_with("this belongs to"));
-    let unrecorded = pushable("manager", Some("P-9999")).refused();
+    judged(
+        "security-auditor",
+        Decision::Approve,
+        &commit_id(BASE_TIP),
+        &not_critical,
+    )?;
+    let elsewhere = missing("manager", &workflow, None)?;
+    assert!(elsewhere.contains("ci.yml: an approve of"), "{elsewhere}");
+    judged("security-auditor", Decision::Approve, &AT_HEAD, &[])?;
+    let unmarked = missing("manager", &workflow, None)?;
+    assert!(unmarked.contains("ci.yml: an approve of"), "{unmarked}");
+    judged("security-auditor", Decision::Approve, &AT_HEAD, &not_critical)?;
+    assert_eq!(missing("manager", &workflow, None)?, "");
+    let own = missing("security-auditor", &workflow, None)?;
+    assert!(own.contains("ci.yml: an approve of"), "{own}");
+    assert!(own.contains("an owner of [gate.push] pushes it"), "{own}");
+    let by_author = missing("developer", &workflow, None)?;
+    assert!(by_author.contains("another member than local_developer"), "{by_author}");
+    let owners = [".github/CODEOWNERS".to_owned()];
+    let unrowed = missing("manager", &owners, None)?;
+    assert!(unrowed.contains("CODEOWNERS: --decision"), "{unrowed}");
+    let unrecorded = missing("manager", &owners, Some("P-9999")).refused();
     assert!(unrecorded.contains("nobody recorded it"), "{unrecorded}");
     let company = || Reach::of(Level::Company, Ends::Replaced);
     let once = || Reach::of(Level::Company, Ends::Used);
@@ -1224,17 +1249,20 @@ fn a_manager_pushes_a_commit_its_author_and_the_gate_s_groups_approved() -> Outc
             ("P-0011", &format!("{} once", *AT_HEAD), Some(once()?)),
         ],
     )?;
-    let other = pushable("manager", Some("P-0007")).refused();
+    let other = missing("manager", &owners, Some("P-0007")).refused();
     assert!(
         other.contains(&format!("it names neither {} nor {text}", *AT_HEAD)),
         "{other}"
     );
-    assert_eq!(pushable("manager", Some("P-0008"))?.settles, Some(settles));
-    let longer = pushable("manager", Some("P-0009")).refused();
+    let decided = bench
+        .co("manager")
+        .push_standing(push, &AT_HEAD, &owners, Some("P-0008".parse()?))?;
+    assert_eq!((decided.settles, decided.missing.len()), (Some(settles), 0));
+    let longer = missing("manager", &owners, Some("P-0009")).refused();
     assert!(longer.contains("it names neither"), "{longer}");
-    let used = pushable("manager", Some("P-0010")).refused();
+    let used = missing("manager", &owners, Some("P-0010")).refused();
     assert!(used.contains("it was used"), "{used}");
-    pushable("manager", Some("P-0011"))?;
+    assert_eq!(missing("manager", &owners, Some("P-0011"))?, "");
     Ok(())
 }
 

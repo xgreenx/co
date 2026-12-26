@@ -22,12 +22,15 @@ const CALL: Duration = Duration::from_secs(120);
 /// Push a reviewed commit onto a branch of its repository: one its author cannot push, such as a change of
 /// `.github/workflows`, from the account gh is signed in as, by an owner of `[gate.push]` in approvals.toml who is not
 /// its author. Its author approves that commit, nobody asks for changes there, and others' approves meet the groups the
-/// gate and the paths ask for, a security auditor's among them for a file below `.github/`. The commit comes from
-/// `refs/heads/<branch>` of the author's clone and lands only as a fast-forward, never on the default branch or one a
-/// ruleset or protection guards. The first call prints the change and its digest; a second that names the digest in
-/// --seen pushes, then reads the branch back. A change is judged by all its lines: below `.github/`, a line other than a
-/// blank one, a comment, a plain name or a pin that moves to a full commit also needs --decision. It stops while the
-/// owner's stop of all work stands, and never reads a CO_STORE folder.
+/// gate and the paths ask for. The commit comes from `refs/heads/<branch>` of the author's clone and lands only as a
+/// fast-forward, never on the default branch or one a ruleset or protection guards. The first call prints the change and its digest; a second that names the digest in
+/// --seen pushes, then reads the branch back. Any member of the task may make the first call: it prints the change, each
+/// commit's own change of a file below `.github/` that several touch, and what the push still lacks. A file below
+/// `.github/` needs the approve its row of `[[gate.push.asked]]` asks for, a security auditor's that carries
+/// `not-critical`: the change does not affect production, and the workflow may run with the repository's secrets once
+/// it is pushed. That approve is at this commit, from a member who neither pushes nor asked for it; without it, or
+/// without a row, the file needs --decision. It stops while the owner's stop of all work stands, and never reads a
+/// CO_STORE folder.
 #[derive(Debug, Args)]
 pub struct PushArgs {
     /// `push:<owner>/<repo>@<branch>`: where the commit lands.
@@ -92,30 +95,29 @@ impl Command for PushArgs {
             config: &config,
             ..place.reviewing()?
         };
-        let pushable = reviewing.pushable(&push, &sha, &shown.files(), decision)?;
-        let told = || shown.told(&pushable.author, pushable.settles.as_deref(), decision.is_some());
-        match shown.next(seen.as_deref(), decision.is_some()) {
+        let standing = reviewing.push_standing(&push, &sha, &shown.files(), decision)?;
+        match shown.next(seen.as_deref()) {
             Next::Show => {
-                ctx.out.print(told())?;
+                ctx.out.print(shown.told(&standing))?;
                 return Ok(ExitCode::SUCCESS);
             }
             Next::Changed => {
-                ctx.out.print(told())?;
+                ctx.out.print(shown.told(&standing))?;
                 return Err(Refusal::new(
                     "nothing is pushed: --seen names another change than the one above.",
                 ));
             }
-            Next::Undecided(unsure) => {
+            Next::Push if !standing.missing.is_empty() => {
                 return Err(Refusal::new(format!(
-                    "nothing is pushed: these lines also need --decision, the owner's decision that names the push:\n{}",
-                    unsure.join("\n")
+                    "nothing is pushed, it lacks:\n- {}",
+                    standing.missing.join("\n- ")
                 )));
             }
             Next::Push => {}
         }
         git.push(&push.branch, &sha)?;
         ctx.out
-            .print(format!("Pushed {sha} of {} onto {push}.\n", pushable.author))?;
+            .print(format!("Pushed {sha} of {} onto {push}.\n", standing.author))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -197,36 +199,82 @@ impl Pushing {
             &from_base,
             &to,
         ];
-        // Each file a commit between touches, a merge's own resolutions among them, and each the whole diff changes:
-        // `--cc` leaves out a merge that keeps one side's older version. By the name git keeps, unquoted.
+        // Each file a commit between touches, a merge's own resolutions among them, each commit's after its full name,
+        // and each the whole diff changes: `--cc` leaves out a merge that keeps one side's older version. By the name
+        // git keeps, unquoted; a file's name holds any sign but NUL.
         let between = format!("{from_base}..{to}");
+        let full = self.git(&["log", "--format=%H", &between])?;
+        let full: Vec<&str> = full.lines().collect();
         let listed = self.git(&[
             "log",
             "--no-renames",
             "--cc",
             "--name-only",
             "-z",
-            "--format=",
+            "--format=%H",
             &between,
         ])?;
+        let mut each: Vec<Vec<&str>> = Vec::new();
+        for name in Pushing::names(&listed) {
+            match (full.contains(&name), each.last_mut()) {
+                (true, _) => each.push(Vec::new()),
+                (false, Some(touched)) => touched.push(name),
+                (false, None) => {}
+            }
+        }
         let changed = self.git(&["diff", "--no-renames", "--name-only", "-z", &from_base, &to])?;
-        let mut names: Vec<String> = [listed, changed]
+        let mut names: Vec<String> = each
             .iter()
-            .flat_map(|listed| listed.split('\0'))
-            .map(|name| name.trim_start_matches('\n'))
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
+            .flatten()
+            .chain(&Pushing::names(&changed))
+            .map(|name| (*name).to_owned())
             .collect();
         names.sort();
         names.dedup();
+        // The diff shows a file's last version alone: one that several commits touch below `.github/` is shown in each.
+        let retouched: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|name| name.starts_with(".github/"))
+            .filter(|name| each.iter().filter(|touched| touched.contains(name)).count() > 1)
+            .collect();
+        let between_diffs = match retouched.is_empty() {
+            true => String::new(),
+            false => {
+                let mut log = vec![
+                    "log",
+                    "--patch",
+                    "--no-renames",
+                    "--cc",
+                    "--text",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--format=commit %h %s",
+                    &between,
+                    "--",
+                ];
+                log.extend(&retouched);
+                self.git(&log)?
+            }
+        };
         let commits = self.git(&["log", "--format=%h %s", &between])?;
         Ok(Some(Shown {
             diff: self.git(&diff)?,
-            names,
             commits: commits.lines().map(str::to_owned).collect(),
+            between: between_diffs,
+            names,
             base,
             head: sha.clone(),
         }))
+    }
+
+    /// The names in `listed`, as `-z` separates them.
+    fn names(listed: &str) -> Vec<&str> {
+        listed
+            .split('\0')
+            .map(|name| name.trim_start_matches('\n'))
+            .filter(|name| !name.is_empty())
+            .collect()
     }
 
     /// Pushes `sha`, which [`Pushing::show`] fetched, onto `branch` without force, then reads the branch back.

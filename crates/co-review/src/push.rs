@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Decision, DecisionId, GateName, PushRef, Refusal, RoleKey, SECURITY_AUDITOR, Sha, Subject, Verdict};
+use co_core::{Decision, DecisionId, GateName, PushAsked, PushRef, Refusal, RoleKey, Sha, Subject, Verdict};
 use co_store::called::called;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
@@ -11,28 +11,32 @@ use sha2::{Digest as _, Sha256};
 
 use crate::company::{Company, CompanyError};
 
-/// What lets a push go: who asked for it, and what the owner's decision for it settles, where one is named.
+/// Where a push stands: who asked for it, what the owner's decision for it settles where one is named, and what it
+/// still lacks before it goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pushable {
+pub struct PushStanding {
     /// The member who asked for the push.
     pub author: String,
     /// What the named decision settles.
     pub settles: Option<String>,
+    /// What the push still lacks, each in a line; none where it goes.
+    pub missing: Vec<String>,
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// What lets the push of `sha`, which changes `files`, go onto `push`: while no stop of all work stands, this
-    /// session holds a position `[gate.push]` names as an owner in the task that holds its verdicts, and is not its
-    /// author; the author approves `sha`, nobody asks for changes there, and the approves of others meet each group the
-    /// gate and the paths ask for, a security auditor's among them where a file lies below `.github/`. `decision`, where
-    /// named, is the owner's and names the push. Refused with what is missing.
-    pub fn pushable(
+    /// Where the push of `sha`, which changes `files`, onto `push` stands, for any member of the task that holds its
+    /// verdicts while no stop of all work stands. It goes once this session holds a position `[gate.push]` names as an
+    /// owner and is not its author; the author approves `sha`, nobody asks for changes there, and the approves of others
+    /// meet each group the gate and the paths ask for. Each file below `.github/` needs the approve that its row of
+    /// `[[gate.push.asked]]` asks for, at `sha` and from a member who neither pushes it nor wrote it: who asked for it or
+    /// owns a row its branch is for. Else it needs `decision`, the owner's, which names the push.
+    pub fn push_standing(
         &self,
         push: &PushRef,
         sha: &Sha,
         files: &[String],
         decision: Option<DecisionId>,
-    ) -> Result<Pushable, CompanyError> {
+    ) -> Result<PushStanding, CompanyError> {
         let subject = Subject::Push(push.clone());
         let staff = self.staff()?;
         if let Some(hold) = staff.full_hold() {
@@ -46,16 +50,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         };
-        let gate = self.config.approvals.gate(GateName::Push);
-        let owners: Vec<&str> = gate
-            .map(|gate| gate.owners.iter().map(String::as_str).collect())
-            .unwrap_or_default();
-        self.member_in(task, &staff, &owners)?;
+        let role = self.member_in(task, &staff, &[])?;
         let author = task
             .requester(&subject)
             .ok_or_else(|| Refusal::new(format!("{subject} has no author's approve in {}.", task.id)))?;
-        if task.member_id(&self.session.id) == author {
-            return Err(Refusal::new(format!("{author} asked for {subject}: another member pushes it.")).into());
+        let pusher = task.member_id(&self.session.id);
+        let mut missing = Vec::new();
+        let owners: Vec<&str> = self
+            .config
+            .approvals
+            .gate(GateName::Push)
+            .map(|gate| gate.owners.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        if !owners.contains(&role) {
+            let called_owners: Vec<String> = owners.iter().map(|owner| called(owner).to_string()).collect();
+            missing.push(format!(
+                "an owner of [gate.push] pushes it, {}; this session is {}",
+                called_owners.join(" or "),
+                called(role)
+            ));
+        }
+        if pusher == author {
+            missing.push(format!("another member than {author}, who asked for it, pushes it"));
         }
         let mut last: BTreeMap<(&str, &RoleKey), &Verdict> = BTreeMap::new();
         for entry in task.thread(&subject) {
@@ -63,64 +79,87 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 last.insert((task.member_id(&entry.event.session), &verdict.role), verdict);
             }
         }
-        let at: Vec<(&str, &RoleKey, Decision)> = last
+        let at: Vec<(&str, &RoleKey, &Verdict)> = last
             .iter()
             .filter(|(_, verdict)| verdict.sha.as_ref() == Some(sha))
-            .map(|((member, role), verdict)| (*member, *role, verdict.decision))
+            .map(|((member, role), verdict)| (*member, *role, *verdict))
             .collect();
         let changes: Vec<String> = at
             .iter()
-            .filter(|(_, _, decision)| *decision == Decision::Changes)
+            .filter(|(_, _, verdict)| verdict.decision == Decision::Changes)
             .map(|(member, role, _)| format!("{member} as {}", called(role.as_str())))
             .collect();
         if !changes.is_empty() {
-            return Err(Refusal::new(format!("{subject} asks for changes at {sha}: {}.", changes.join(", "))).into());
+            missing.push(format!("the changes asked at {sha} are mended: {}", changes.join(", ")));
         }
-        let by_author = |member: &str| *member == *author;
-        if !at
+        let approves: Vec<(&str, &RoleKey, &Verdict)> = at
             .iter()
-            .any(|(member, _, decision)| by_author(member) && *decision == Decision::Approve)
-        {
-            return Err(Refusal::new(format!("{author} approves {sha} of {subject} first.")).into());
+            .filter(|(_, _, verdict)| verdict.decision == Decision::Approve)
+            .copied()
+            .collect();
+        if !approves.iter().any(|(member, _, _)| *member == author) {
+            missing.push(format!("{author} approves {sha} first"));
         }
-        let roles: Vec<&str> = at
+        let roles: Vec<&str> = approves
             .iter()
-            .filter(|(member, _, decision)| !by_author(member) && *decision == Decision::Approve)
+            .filter(|(member, _, _)| *member != author)
             .map(|(_, role, _)| role.as_str())
             .collect();
-        let mut groups = self.config.required(&push.repo, files, GateName::Push, &[]);
-        if files.iter().any(|file| file.starts_with(GUARDED)) {
-            groups.push(vec![SECURITY_AUDITOR.to_owned()]);
-        }
-        let lacking: Vec<String> = groups
+        let groups = self.config.required(&push.repo, files, GateName::Push, &[]);
+        for group in groups
             .iter()
             .filter(|group| !group.iter().any(|role| roles.contains(&role.as_str())))
-            .map(|group| {
-                group
-                    .iter()
-                    .map(|role| called(role).to_string())
-                    .collect::<Vec<_>>()
-                    .join(" or ")
+        {
+            let named: Vec<String> = group.iter().map(|role| called(role).to_string()).collect();
+            missing.push(format!(
+                "the approve of another member at {sha}: {}",
+                named.join(" or ")
+            ));
+        }
+        // Nobody who wrote it or pushes it vouches for a workflow that runs with the repository's secrets: neither who
+        // asked for it, nor a present or past owner of a row its branch is for, nor the pusher.
+        let rows = self.store.as_ref().plan(&task.id)?.open_rows();
+        let (rows, _) = task.author_rows(&rows, push.repo.as_str(), &push.branch);
+        let wrote = |member: &str| member == author || rows.iter().any(|row| task.has_held(row, member));
+        let marked = |row: &PushAsked| {
+            approves.iter().any(|(member, role, verdict)| {
+                role.as_str() == row.role && !wrote(member) && *member != pusher && verdict.checks.contains(&row.check)
+            })
+        };
+        let undecided: Vec<String> = files
+            .iter()
+            .filter(|file| file.starts_with(GUARDED))
+            .filter_map(|file| match self.config.approvals.push_asked(&push.repo, file) {
+                Some(row) if marked(row) => None,
+                Some(row) => Some(format!(
+                    "{}: an approve of {} at {sha} that carries `{}`, from a member who neither wrote nor pushes it, \
+                     or --decision",
+                    file.escape_default(),
+                    called(&row.role),
+                    row.check
+                )),
+                None => Some(format!(
+                    "{}: --decision, the owner's decision that names the push",
+                    file.escape_default()
+                )),
             })
             .collect();
-        if !lacking.is_empty() {
-            return Err(Refusal::new(format!(
-                "{subject} at {sha} lacks the approve of another member: {}.",
-                lacking.join("; ")
-            ))
-            .into());
-        }
         let settles = decision
             .map(|id| self.yes_to_push(id, &task.id, push, sha))
             .transpose()?;
-        Ok(Pushable {
+        if settles.is_none() {
+            missing.extend(undecided);
+        }
+        Ok(PushStanding {
             author: author.to_owned(),
             settles,
+            missing,
         })
     }
 }
 
-/// The folder whose files a push changes only by lines of a kind known to be harmless, unless the owner decides.
+/// The folder whose files a push changes only with the approve its row of `[[gate.push.asked]]` asks for, or the
+/// owner's decision.
 const GUARDED: &str = ".github/";
 
 /// The change a push brings: what lies between the commit its branch holds, or where it leaves the default branch,
@@ -133,22 +172,24 @@ pub struct Shown {
     pub head: Sha,
     /// `git diff` from `base` to `head`.
     pub diff: String,
-    /// The files that each commit between `base` and `head` touches, by the names git keeps, unquoted.
+    /// The files that a commit between `base` and `head` touches or the whole diff changes, by the names git keeps,
+    /// unquoted.
     pub names: Vec<String>,
     /// Each commit between `base` and `head`, its short name and subject.
     pub commits: Vec<String>,
+    /// Each commit's own change of each file below `.github/` that more than one commit between touches: the diff
+    /// shows its last version alone.
+    pub between: String,
 }
 
 /// What a call to push a shown change does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
-    /// Prints the change and its digest, and pushes nothing: no `--seen` was given.
+    /// Prints the change, what it lacks and its digest, and pushes nothing: no `--seen` was given.
     Show,
     /// Prints the change and refuses: `--seen` names another change.
     Changed,
-    /// Refuses: lines of the change need the owner's decision, and none is named.
-    Undecided(Vec<String>),
-    /// Pushes.
+    /// Pushes, once nothing is missing.
     Push,
 }
 
@@ -167,27 +208,33 @@ impl Shown {
             .collect()
     }
 
-    /// What a call with `seen`, the digest it names, does; `decided` where it names the owner's decision.
-    pub fn next(&self, seen: Option<&str>, decided: bool) -> Next {
-        let unsure = self.unsure();
+    /// What a call with `seen`, the digest it names, does.
+    pub fn next(&self, seen: Option<&str>) -> Next {
         match seen {
             None => Next::Show,
             Some(seen) if seen != self.digest() => Next::Changed,
-            Some(_) if !unsure.is_empty() && !decided => Next::Undecided(unsure),
             Some(_) => Next::Push,
         }
     }
 
-    /// What the first call prints: the commits, the change, the pins, the lines that need the owner's decision where
-    /// none is `decided`, and the digest to name.
-    pub fn told(&self, author: &str, settles: Option<&str>, decided: bool) -> String {
+    /// What a call without `--seen` prints: the commits, the change, each commit's own change of a file below
+    /// `.github/` that several touch, the pins, what the owner's decision settles, what is still missing, and the digest
+    /// to name. Every sign that ends or hides a line within it is written out.
+    pub fn told(&self, standing: &PushStanding) -> String {
         let mut told = format!(
-            "Commits:\n{}\n{}\nThe change of {author} from {} to {}.\n",
+            "Commits:\n{}\n{}\nThe change of {} from {} to {}.\n",
             Shown::plainly(&self.commits.join("\n")),
             Shown::plainly(&self.diff),
+            standing.author,
             self.base,
             self.head
         );
+        if !self.between.is_empty() {
+            told += &format!(
+                "More than one commit touches these files below .github/, each commit's own change of them:\n{}\n",
+                Shown::plainly(&self.between)
+            );
+        }
         let pins = self.pins();
         if !pins.is_empty() {
             told += &format!(
@@ -196,17 +243,13 @@ impl Shown {
                 pins.join("\n")
             );
         }
-        if let Some(settles) = settles {
+        if let Some(settles) = &standing.settles {
             told += &format!("The owner's decision settles: {settles}\n");
         }
-        let unsure = self.unsure();
-        if !unsure.is_empty() && !decided {
-            told += &format!(
-                "These lines also need --decision, the owner's decision that names the push:\n{}\n",
-                unsure.join("\n")
-            );
+        if !standing.missing.is_empty() {
+            told += &format!("Missing before it is pushed:\n- {}\n", standing.missing.join("\n- "));
         }
-        told + &format!("Read it, then push it with --seen {}.\n", self.digest())
+        told + &format!("Read it; it is pushed with --seen {}.\n", self.digest())
     }
 
     /// The files the change touches, each by the names of both its sides.
@@ -223,176 +266,39 @@ impl Shown {
         text.chars()
             .map(|sign| match sign {
                 '\n' | '\t' => sign.to_string(),
-                sign if Shown::breaks(sign) => sign.escape_unicode().to_string(),
+                sign if (sign.is_control() || matches!(sign, '\u{2028}' | '\u{2029}')) => {
+                    sign.escape_unicode().to_string()
+                }
                 sign => sign.to_string(),
             })
             .collect()
     }
 
-    /// The pins to a full commit that the change adds under [`GUARDED`]: such a commit may stand in a fork alone.
+    /// Each `uses:` line that the change adds below `.github/` with a full commit: such a commit may stand in a fork
+    /// alone, so the reader looks it up on the action's own repository.
     pub fn pins(&self) -> Vec<String> {
-        self.judged().1
-    }
-
-    /// Whether `sign` ends a line for YAML or a terminal, or is another control sign, a tab aside.
-    fn breaks(sign: char) -> bool {
-        (sign.is_control() && sign != '\t') || matches!(sign, '\u{2028}' | '\u{2029}')
-    }
-
-    /// Each line the change adds or takes away under [`GUARDED`] that is not of a kind known to be harmless, with its
-    /// file and written as [`Shown::told`] shows it; a changed mode, a link, a binary file, or a file that a commit in
-    /// between touches there counts as one. A change is judged by all its lines and commits.
-    pub fn unsure(&self) -> Vec<String> {
-        self.judged().0
-    }
-
-    /// The lines that are not harmless, and the pins that are.
-    fn judged(&self) -> (Vec<String>, Vec<String>) {
-        let headed: Vec<&str> = self
-            .diff
-            .lines()
-            .filter_map(|line| line.strip_prefix("diff --git "))
-            .flat_map(|names| names.split(' '))
-            .filter_map(|name| name.strip_prefix("a/").or_else(|| name.strip_prefix("b/")))
-            .collect();
-        // A name that git quotes or no header names alone hides its lines from the reading below, and a file that only a
-        // commit in between touches is in no line of the diff.
-        let mut unsure: Vec<String> = self
-            .names
-            .iter()
-            .filter(|name| name.starts_with(GUARDED) && !headed.contains(&name.as_str()))
-            .map(|name| {
-                format!(
-                    "{}: touched by a commit in between, or named so the diff does not show it",
-                    name.escape_default()
-                )
-            })
-            .collect();
-        let mut file = String::new();
-        let mut header = true;
-        let mut pins: Vec<Pin> = Vec::new();
-        // The line before, of either side; none at a hunk's start, where it is unknown.
-        let mut before: Option<&str> = None;
+        let mut guarded = false;
+        let mut pins = Vec::new();
         for line in self.diff.lines() {
-            let continued = before.is_none_or(|before| before.ends_with('\\'));
-            before = line.get(1..);
             if let Some(names) = line.strip_prefix("diff --git ") {
-                file = names.to_owned();
-                header = true;
+                guarded = names.split(' ').any(|name| {
+                    let path = name.strip_prefix("a/").or_else(|| name.strip_prefix("b/"));
+                    path.is_some_and(|path| path.starts_with(GUARDED))
+                });
                 continue;
             }
-            let guarded = file.split(' ').any(|name| {
-                let path = name
-                    .strip_prefix("a/")
-                    .or_else(|| name.strip_prefix("b/"))
-                    .unwrap_or(name);
-                path.starts_with(GUARDED)
-            });
-            if !guarded {
+            let Some(added) = line.strip_prefix('+').filter(|_| guarded && !line.starts_with("+++")) else {
                 continue;
-            }
-            if line.starts_with("@@") {
-                before = None;
-            }
-            if header {
-                header = !line.starts_with("@@");
-                let changed = ["old mode", "new mode", "Binary files", "GIT binary patch"];
-                if changed.iter().any(|head| line.starts_with(head)) || line.ends_with(" 120000") {
-                    unsure.push(format!("{file}: {line}"));
-                }
-                continue;
-            }
-            let (added, content) = match (line.strip_prefix('+'), line.strip_prefix('-')) {
-                (Some(content), _) => (true, content),
-                (None, Some(content)) => (false, content),
-                (None, None) => continue,
             };
-            match Pin::of(&file, added, content) {
-                Some(pin) => pins.push(pin),
-                // In a script a comment may be its `#!` line: only YAML's blank and comment lines pass.
-                // A shell line ended by `\\` goes on in the next, which a comment or a blank line would cut.
-                None if !continued
-                    && [".yml", ".yaml"].iter().any(|end| file.ends_with(end))
-                    && Shown::harmless(content) => {}
-                None => unsure.push(format!("{file}: {line}")),
+            let Some((_, used)) = added.split_once("uses:") else {
+                continue;
+            };
+            let version = used.split_once('@').map_or("", |(_, version)| version);
+            let version = version.split_whitespace().next().unwrap_or_default();
+            if version.len() == 40 && version.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                pins.push(Shown::plainly(line));
             }
         }
-        let pinned: Vec<String> = pins
-            .iter()
-            .filter(|pin| pin.added && pin.pinned)
-            .map(|pin| format!("{}: {}", pin.file, pin.line))
-            .collect();
-        unsure.extend(Pin::unpaired(pins).map(|pin| format!("{}: {}", pin.file, pin.line)));
-        let plainly = |lines: Vec<String>| lines.iter().map(|line| Shown::plainly(line)).collect();
-        (plainly(unsure), plainly(pinned))
-    }
-
-    /// Whether a workflow's line is blank or a comment, with no sign that would end it within.
-    fn harmless(line: &str) -> bool {
-        let line = line.trim();
-        !line.chars().any(Shown::breaks) && (line.is_empty() || line.starts_with('#'))
-    }
-}
-
-/// A step's `uses:` line that a change adds or takes away. It passes only beside its twin on the other side: the same
-/// action at the same indent, the added one pinned to a full commit, so that only the commit moves.
-#[derive(Debug)]
-struct Pin {
-    file: String,
-    added: bool,
-    /// What stands before `uses:`, the indent and a list's `- `.
-    indent: String,
-    /// `<owner>/<repo>[/path]`.
-    action: String,
-    /// Whether it names a full commit.
-    pinned: bool,
-    line: String,
-}
-
-impl Pin {
-    /// The pin `content` holds, a line `added` or taken away in `file`; none for a line of another kind.
-    fn of(file: &str, added: bool, content: &str) -> Option<Pin> {
-        if content.chars().any(Shown::breaks) {
-            return None;
-        }
-        let at = content.find("uses:")?;
-        let indent = &content[..at];
-        if !indent
-            .trim_start_matches(' ')
-            .trim_start_matches("- ")
-            .trim()
-            .is_empty()
-        {
-            return None;
-        }
-        let used = content[at + "uses:".len()..]
-            .split(" #")
-            .next()
-            .unwrap_or_default()
-            .trim();
-        let (action, version) = used.split_once('@').unwrap_or((used, ""));
-        Some(Pin {
-            file: file.to_owned(),
-            added,
-            indent: indent.to_owned(),
-            action: action.to_owned(),
-            pinned: version.len() == 40 && version.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            line: format!("{}{content}", if added { '+' } else { '-' }),
-        })
-    }
-
-    /// The pins without a twin, each pair taken once.
-    fn unpaired(pins: Vec<Pin>) -> impl Iterator<Item = Pin> {
-        let (mut added, mut removed): (Vec<Pin>, Vec<Pin>) = pins.into_iter().partition(|pin| pin.added);
-        added.retain(|new| {
-            let twin = removed.iter().position(|old| {
-                new.pinned
-                    && !new.action.is_empty()
-                    && !new.action.contains(char::is_whitespace)
-                    && (&old.file, &old.indent, &old.action) == (&new.file, &new.indent, &new.action)
-            });
-            twin.map(|twin| removed.remove(twin)).is_none()
-        });
-        added.into_iter().chain(removed)
+        pins
     }
 }

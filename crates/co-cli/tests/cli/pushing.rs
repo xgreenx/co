@@ -101,7 +101,7 @@ fn a_push_lands_only_as_a_fast_forward() {
 
 /// Break: let git follow renames.
 #[test]
-fn a_file_moved_under_github_shows_each_of_its_lines() {
+fn a_file_moved_under_github_shows_each_of_its_lines_and_both_names() {
     let pair = Pair::new();
     pair.commit("ci.yml", "on: push\n");
     git(&pair.clone(), &["push", "-q", "origin", "HEAD:main"]);
@@ -112,7 +112,7 @@ fn a_file_moved_under_github_shows_each_of_its_lines() {
     let sha = pair.at(&pair.clone(), "HEAD");
     let shown = pair.show(&sha).expect("shown").1.expect("a change");
     assert!(shown.diff.contains("+on: push"), "{}", shown.diff);
-    assert_eq!(shown.unsure().len(), 1, "{:?}", shown.unsure());
+    assert_eq!(shown.files(), [".github/workflows/ci.yml", "ci.yml"]);
 }
 
 /// Break: hand the clone's name to git as it is given.
@@ -142,13 +142,33 @@ fn each_file_keeps_its_name_as_git_holds_it() {
         let sha = pair.commit(&path, "on: push\n");
         let shown = pair.show(&sha).expect("shown").1.expect("a change");
         assert_eq!(shown.files(), [path.as_str()]);
-        assert!(!shown.unsure().is_empty(), "{name}");
     }
 }
 
-/// Break: judge the two ends of the change alone, or leave its commits out of what is shown.
+/// Each commit's own change of a workflow that several commits touch is shown: the diff of the two ends holds its last
+/// version alone. Break: show the two ends alone, or leave the commits out.
 #[test]
-fn a_workflow_that_a_commit_in_between_adds_and_takes_away_asks() {
+fn each_commit_s_change_of_a_workflow_several_touch_is_shown() {
+    let pair = Pair::new();
+    let path = ".github/workflows/ci.yml";
+    pair.commit(path, "on: push\njobs:\n");
+    git(&pair.clone(), &["push", "-q", "origin", "HEAD:main"]);
+    git(&pair.clone(), &["switch", "-q", "-c", "fix"]);
+    pair.commit(path, "on: push\njobs:\n  evil: {}\n");
+    pair.commit(path, "on: push\n# note\njobs:\n");
+    let sha = pair.commit("a", "1\n");
+    let shown = pair.show(&sha).expect("shown").1.expect("a change");
+    assert!(!shown.diff.contains("evil"), "{}", shown.diff);
+    assert!(shown.between.contains("+  evil: {}"), "{}", shown.between);
+    assert!(shown.between.contains("-  evil: {}"), "{}", shown.between);
+    assert!(!shown.between.contains("diff --git a/a "), "{}", shown.between);
+    assert_eq!(shown.commits.len(), 3, "{:?}", shown.commits);
+}
+
+/// A workflow that a commit in between adds and a later one takes away is in no line of the diff: each commit's own
+/// change of it is shown. Break: take the files from the two ends alone.
+#[test]
+fn a_workflow_that_a_commit_in_between_adds_and_takes_away_is_shown() {
     let pair = Pair::new();
     git(&pair.clone(), &["switch", "-q", "-c", "fix"]);
     pair.commit(".github/workflows/ci.yml", "run: evil\n");
@@ -157,8 +177,7 @@ fn a_workflow_that_a_commit_in_between_adds_and_takes_away_asks() {
     let sha = pair.commit("a", "1\n");
     let shown = pair.show(&sha).expect("shown").1.expect("a change");
     assert_eq!(shown.files(), [".github/workflows/ci.yml", "a"]);
-    assert_eq!(shown.unsure().len(), 1, "{:?}", shown.unsure());
-    assert_eq!(shown.commits.len(), 3, "{:?}", shown.commits);
+    assert!(shown.between.contains("+run: evil"), "{}", shown.between);
 }
 
 /// A merge that takes a workflow back to the version its side held is in no commit's list. Break: names from the log
