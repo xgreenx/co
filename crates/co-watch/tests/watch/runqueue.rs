@@ -1,5 +1,7 @@
 //! What GitHub's jobs say of a command that the machine's queue was asked for.
 
+use std::collections::BTreeSet;
+
 use co_core::{
     Repo,
     RunRef,
@@ -23,12 +25,16 @@ use co_watch::{
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
+    runners::Runners,
     runqueue::{
         Answer,
         Asked,
         Said,
     },
-    runwatch::Results,
+    runwatch::{
+        JobLog,
+        Results,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -341,7 +347,7 @@ impl Case {
     /// What the jobs on GitHub's Mac say of the tests that `command` picks.
     fn pushed(&self, command: &str) -> Said {
         let hosted: Hosted = toml::from_str(&format!(
-            "files = []\nbranch = \"macos/\"\njobs = [\"{FIRST}\", \"{SECOND}\"]"
+            "starts = []\nbranch = \"macos/\"\njobs = [\"{FIRST}\", \"{SECOND}\"]"
         ))
         .expect("settings");
         let job = Job {
@@ -355,7 +361,8 @@ impl Case {
     }
 }
 
-/// Breaks: read a pull request's jobs; take a commit without a run for one that passed; say "on Linux".
+/// Breaks: read a pull request's jobs; take a commit without a run for one that passed; say "on Linux";
+/// lose the count or the failed name on the way into the run's log.
 #[test]
 fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
     let mut case = Case::new();
@@ -363,11 +370,11 @@ fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
     case.run(7, RunEvent::Other, &[(FIRST, 1, Some(Conclusion::Failure))]);
     case.log(7, LOG);
 
-    let Said::Answered(answer) = case.pushed(NAMED) else {
+    let Said::Answered(failed) = case.pushed(NAMED) else {
         panic!("{:?}", case.pushed(NAMED));
     };
-    assert!(!answer.passed());
-    let told = answer.ended().to_string();
+    assert!(!failed.passed());
+    let told = failed.ended().to_string();
     assert!(
         told.starts_with("these failed: ") && told.contains("turns::second"),
         "{told}"
@@ -377,6 +384,16 @@ fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
         panic!("the tests that failed are not picked");
     };
     assert!(answer.passed());
+    let counted = |answer: &Answer| {
+        let log = answer.tests.as_ref().expect("its tests").to_string();
+        let log = JobLog(&log);
+        (log.tests_run(&Runners::default()), log.failed_tests())
+    };
+    assert_eq!(counted(&answer), (Some(1), BTreeSet::new()));
+    assert_eq!(
+        counted(&failed),
+        (Some(2), ["turns::second".to_owned()].into())
+    );
     // A test that the log lacks did not pass.
     assert!(matches!(
         case.pushed("cargo test --test suite wings"),

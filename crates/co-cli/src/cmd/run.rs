@@ -693,6 +693,9 @@ impl Pushed<'_> {
             match Said::of_pushed(hosted, job, github) {
                 Ok(Said::Answered(answer)) => {
                     says(format_args!("on GitHub's Mac, {}", answer.ended()))?;
+                    if let Some(tests) = &answer.tests {
+                        says(format_args!("{tests}"))?;
+                    }
                     return Ok(i32::from(!answer.passed()));
                 }
                 Ok(Said::Red { run, .. } | Said::Silent(run)) => {
