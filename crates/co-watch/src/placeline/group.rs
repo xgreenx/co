@@ -59,6 +59,13 @@ impl Finished {
             .is_some_and(|together| together.into == self.tip.branch)
     }
 
+    /// The place in `line` of the one whose request takes in the one at `at`; none where it goes into none.
+    pub(crate) fn opener(line: &[Finished], at: usize) -> Option<usize> {
+        let one = line.get(at).filter(|one| one.follows())?;
+        let into = &one.together.as_ref()?.into;
+        line.iter().position(|other| other.is(&one.repo, into))
+    }
+
     fn goes_into(&self, branch: &str) -> bool {
         let together = self.together.as_ref();
         together.is_some_and(|together| together.into == branch)

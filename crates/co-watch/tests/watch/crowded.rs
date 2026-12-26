@@ -852,6 +852,52 @@ fn a_group_has_three_at_most_that_share_no_file_and_have_no_order() {
     );
 }
 
+/// Break: leave the drafts that waited before their files were kept to go in one by one.
+#[test]
+fn a_draft_in_line_goes_with_others_by_the_files_that_github_shows() {
+    let mut crowding = Crowding::full(vec![
+        waits(None, "change-9"),
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft.clone()]);
+    let told = crowding.told();
+    let command = format!("`co pr join {}`", draft.pr);
+    assert!(
+        told.iter().any(|(_, text)| text.contains(&command)),
+        "{told:?}"
+    );
+    assert_eq!(
+        crowding.groups(),
+        [
+            into("change-9", Some("change-9")),
+            into("door", Some("change-9"))
+        ]
+    );
+}
+
+/// Break: put a change first that goes in by the request of another, and leave that request where it stands.
+#[test]
+fn a_change_put_first_brings_the_request_that_it_goes_into() {
+    let mut crowding = Crowding::full(vec![
+        changes("peer", "late", &["c.rs", "d.rs"]),
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["d.rs"]),
+    ]);
+    crowding.told();
+    let put = PutFirst {
+        branch: "door".to_owned(),
+        repo: None,
+        because: "each build waits for it.".to_owned(),
+    };
+    let said = Answer::<FirstRoute>::answer(&crowding.judge.0, &asking(LEAD), put);
+    assert_eq!(said.map_err(|why| why.to_string()), Ok(0));
+    assert_eq!(crowding.in_line(), ["oven", "late", "door"]);
+}
+
 /// Breaks: let any member keep a change apart; let the group stand once a team lead ends it, or once its opener is gone; or
 /// say nothing of that to whoever went with it.
 #[test]

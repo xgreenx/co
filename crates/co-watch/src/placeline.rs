@@ -637,14 +637,15 @@ impl PlaceLine {
         first: First,
     ) -> Result<usize, NotFirst> {
         let before = self.change(|line| {
-            let at = Finished::the_one(line, branch, repo)?;
+            let named = Finished::the_one(line, branch, repo)?;
+            // The place goes to the request that takes it in.
+            let at = Finished::opener(line, named).unwrap_or(named);
             let mut one = line.remove(at);
             one.first = Some(first);
             let at = one.before(line).unwrap_or(at);
-            let before = line
-                .iter()
-                .take(at)
-                .filter(|other| other.repo == one.repo && other.works.is_none());
+            let before = line.iter().take(at).filter(|other| {
+                other.repo == one.repo && other.works.is_none() && !other.follows()
+            });
             let before = before.count();
             line.insert(at, one);
             Ok(before)
@@ -743,14 +744,16 @@ impl PlaceLine {
         in_order: impl Fn(&Subtask, &Subtask) -> bool,
     ) -> Vec<Tell> {
         self.change(|line| {
-            for one in line
-                .iter_mut()
-                .filter(|one| one.repo == *places.repo && one.own.is_none())
-            {
+            for one in line.iter_mut().filter(|one| one.repo == *places.repo) {
                 let draft = open.iter().find(|pull| {
                     pull.draft && !pull.fork && pull.branch == one.tip.branch
                 });
-                one.own = draft.map(|pull| pull.pr.clone());
+                if let Some(draft) = draft {
+                    let change = draft.change();
+                    one.own.get_or_insert_with(|| draft.pr.clone());
+                    one.files = change.files.to_vec();
+                    one.alone = change.alone();
+                }
             }
             line.retain(|one| {
                 one.repo != *places.repo
