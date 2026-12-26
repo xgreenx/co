@@ -198,7 +198,7 @@ impl Desk {
             acting: hands.clone(),
             acts: Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers")),
             deploys: BTreeSet::from([(run().repo, "deploy.yml".to_owned())]),
-            stops: BTreeSet::from([(run().repo, "ci.yml".to_owned())]),
+            stops: Arc::new(|| BTreeSet::from([(run().repo, "ci.yml".to_owned())])),
             again: AskAgain {
                 times: 0,
                 apart: Duration::ZERO,
@@ -275,7 +275,7 @@ fn a_stop_needs_the_company_s_word() {
     let hands = Hands::showing(runs());
     let unnamed = || {
         let mut orders = desk.orders(&github, &hands, origin.copies());
-        orders.stops = BTreeSet::new();
+        orders.stops = Arc::new(BTreeSet::new);
         orders
     };
     let started = desk.order(unnamed(), BOSS, &ordered(OnRun::Again, Some(run()), None));
@@ -300,7 +300,7 @@ fn a_stop_of_a_workflow_that_is_not_named_is_refused() {
     let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
     let hands = Hands::showing(runs());
     let mut orders = desk.orders(&github, &hands, origin.copies());
-    orders.stops = BTreeSet::from([(run().repo, "release.yml".to_owned())]);
+    orders.stops = Arc::new(|| BTreeSet::from([(run().repo, "release.yml".to_owned())]));
     let refused = desk.order(orders, BOSS, &ordered(OnRun::Stop, Some(run()), None));
     assert_eq!(
         refused,

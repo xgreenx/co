@@ -13,6 +13,7 @@ use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::tried::Starts;
+use co_watch::watched::{LiveRows, RowsRead};
 
 use crate::cmd::settings::Setting;
 
@@ -30,16 +31,14 @@ const OPTIONAL: [(Setting, &str); 7] = [
 /// What the files say; a part whose file does not read, or is not there, has nothing to do.
 #[derive(Debug, Default)]
 pub struct Parts {
-    /// The main branches `runs.toml` has watched.
-    pub mains: Vec<MainRow>,
+    /// The workflows and the main branches that `runs.toml` has watched, and whose runs an order stops.
+    pub watched: LiveRows,
     /// The issues `issues.toml` has somebody told of, and the model that sums one up.
     pub issues: Option<(Vec<IssueWatch>, ReaderToml)>,
     /// The model that reads what the company said in a day, and how, where `reader.toml` has the days read.
     pub days: Option<(String, DayToml)>,
     /// Where `alerts.toml` has the site's alerts read.
     pub alerts: Option<AlertSource>,
-    /// The workflows whose runs `runs.toml` has watched.
-    pub runs: Vec<Watched>,
     /// The checks of `checks.toml`.
     pub checks: Vec<Check>,
     /// Where `budget.toml` has the accounts' use read.
@@ -71,12 +70,14 @@ impl Parts {
             Ok(Some((rows, ReaderToml::of(build)?)))
         };
         let mut starts = Starts::default();
+        let mains = starts.part("no main branch is watched", MainRow::all(build).map(Some));
+        let runs = starts.part("the run watch does not run", Watched::all(build).map(Some));
+        let stops = starts.part("no run is stopped", Watched::stops(build).map(Some));
         Parts {
-            mains: starts.part("no main branch is watched", MainRow::all(build)),
+            watched: LiveRows::from(RowsRead { runs, mains, stops }),
             issues: starts.part("no watched issue is told", issues()),
             days: starts.part("no day is read", ReaderToml::days(build)),
             alerts: starts.part("the site alerts and the daily line do not run", AlertSource::of(build)),
-            runs: starts.part("the run watch does not run", Watched::all(build)),
             checks: starts.part("the company's own checks do not run", Check::all(build)),
             budget: starts.part("the weekly budget's pace is not told", Budget::of(build)),
             deploys: starts.part("the deployments are not followed", DeployRow::all(build)),
@@ -94,10 +95,16 @@ impl Parts {
     /// cluster or Docker, starts a model, or tells the outside.
     pub fn rehearsed(build: &Build) -> Parts {
         let Parts {
-            runs, budget, starts, ..
+            watched,
+            budget,
+            starts,
+            ..
         } = Parts::of(build);
         Parts {
-            runs,
+            watched: LiveRows::from(RowsRead {
+                runs: Some(watched.now().runs.clone()),
+                ..RowsRead::default()
+            }),
             budget,
             starts,
             ..Parts::default()
