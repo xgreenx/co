@@ -386,8 +386,8 @@ impl WatcherSends {
         self.log(TEAM_LEAD, &text, Wake::Ride, line).map(drop)
     }
 
-    /// Logs what `shaped` makes of the watcher's notice, with the record that goes with it. The staff is read before the mailroom's lock; under it, only
-    /// the choice of recipient and the append run.
+    /// Logs what `shaped` makes of the watcher's notice, with the record that goes with it. The staff is read before the
+    /// mailroom's lock; under it, only the choice of recipient and the append run.
     fn log(
         &self,
         address: &str,
