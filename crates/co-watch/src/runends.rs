@@ -358,11 +358,18 @@ impl RunEnds {
             String::new()
         });
         let heard = turn.heard(&log).unwrap_or_default();
-        let missed = heard.iter().filter(|one| **one == Heard::Missed).count();
-        format!(
-            "no test misses {missed} of the {} guards that it switched off: run `co pr link` again, which asks about them; ",
-            turn.words.len()
-        )
+        let count = |of: Heard| heard.iter().filter(|one| **one == of).count();
+        let (missed, all) = (count(Heard::Missed), turn.words.len());
+        match all.saturating_sub(count(Heard::Noticed)) {
+            0 => format!(
+                "a test misses each of the {all} guards that it switched off: run `co pr link` again, which records it; "
+            ),
+            left => format!(
+                "no test misses {missed} of the {all} guards that it switched off, and {} were not tried to the end: run `co \
+                 pr link` again, which asks about them; ",
+                left - missed
+            ),
+        }
     }
 
     /// What the owner of a run that is over reads; none where it knows, having ended the run itself.

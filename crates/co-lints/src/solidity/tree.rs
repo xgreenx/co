@@ -247,6 +247,20 @@ pub(crate) struct Variable {
     pub(crate) state_variable: bool,
     #[serde(default)]
     pub(crate) mutability: Option<Changes>,
+    #[serde(default)]
+    pub(crate) storage_location: Located,
+}
+
+/// Where what a variable names lies.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Located {
+    Calldata,
+    #[default]
+    Default,
+    Memory,
+    Storage,
+    Transient,
 }
 
 /// Whether a variable can change once it is set.

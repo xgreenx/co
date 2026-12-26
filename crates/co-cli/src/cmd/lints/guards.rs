@@ -109,7 +109,8 @@ impl Guards<'_, '_> {
         Ok(linted)
     }
 
-    /// What the run over the guards of `project` told, if it is among `runs`; else it is added.
+    /// What the run over the guards of `project` told, if it is among `runs`; else it is added. One that ended without
+    /// its command's end tried nothing.
     fn tried(
         &self,
         queue: &Queue<'_, '_>,
@@ -127,14 +128,31 @@ impl Guards<'_, '_> {
             first: Switched::first(),
             words,
         };
-        let same = runs.iter().find(|run| {
+        let same = runs.iter().filter(|run| {
             run.what.in_turn.as_ref() == Some(&turn)
                 && Path::new(&project.folder) == run.what.folder
         });
-        let Some(&Entry { id, .. }) = same else {
+        let told = |state: &State| {
+            matches!(
+                state,
+                State::Waiting
+                    | State::AtLock
+                    | State::Running
+                    | State::Ended(End::Passed | End::Failed(_))
+            )
+        };
+        let mut known = None;
+        for &Entry { id, .. } in same {
+            let state = queue.runs.one(id)?.state;
+            if told(&state) {
+                known = Some((id, state));
+                break;
+            }
+        }
+        let Some((id, state)) = known else {
             return self.add(queue, change, project, (head, turn));
         };
-        Ok(match queue.runs.one(id)?.state {
+        Ok(match state {
             State::Ended(End::Passed) => match turn.heard(&queue.runs.output(id)?) {
                 Some(heard) => Tried::Heard(heard),
                 None => Tried::Not(format!("run {id} told nothing of them")),

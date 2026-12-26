@@ -1186,7 +1186,8 @@ exit 1
 "#;
 
 /// Breaks: send the commit's own files; name the commit GitHub shows, whose files it is not; read what a test prints as
-/// the end; count a test that fails anyway as one that noticed; or take a run without an end for a test that noticed.
+/// the end; count a test that fails anyway as one that noticed; take a run without an end for a test that noticed; or go
+/// on until the machine ends the job, and all is lost.
 #[test]
 fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outcome {
     let bench = Bench::open()?;
@@ -1218,15 +1219,20 @@ fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outco
     fs::set_permissions(&forge, fs::Permissions::from_mode(0o755))?;
     let (program, words) = job.command.split_first().ok_or("a command")?;
     let path = format!("{}:/usr/bin:/bin", folder.path().display());
-    let ran = Command::new(program)
-        .args(words)
-        .env("PATH", path)
-        .output()?;
-    let heard = turn.heard(&String::from_utf8(ran.stdout)?);
+    // For how long the script runs already, as bash reads it.
+    let heard = |seconds: &str| -> Outcome<_> {
+        let mut command = Command::new(program);
+        command
+            .args(words)
+            .env("PATH", &path)
+            .env("SECONDS", seconds);
+        Ok(turn.heard(&String::from_utf8(command.output()?.stdout)?))
+    };
     assert_eq!(
-        heard,
+        heard("0")?,
         Some(vec![Heard::Noticed, Heard::Missed, Heard::Unsure])
     );
+    assert_eq!(heard("1500")?, Some(vec![Heard::Unsure; 3]));
     assert_eq!(turn.heard("error: it does not build"), None);
 
     let within = What {

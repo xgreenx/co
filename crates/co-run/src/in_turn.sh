@@ -21,16 +21,18 @@ failed "$logs/first" > "$logs/known"
 known=$(paste -s -d '|' "$logs/known")
 others=(--fail-fast)
 [ -z "$known" ] || others+=(--no-match-test "^($known)(\\(|$)")
-limit=()
-# A command without one of its checks may never end. macOS has no such program.
-command -v timeout > /dev/null && limit=(timeout 300)
+# The machine ends the job after half an hour, what came before this script included, and with it what is told here.
+end=1500
 echo "in turn: ${#words[@]}"
 for ((n = 1; n < ${#words[@]}; n++)); do
-  # The machine ends the job after half an hour, and with it what is told here.
-  if ((SECONDS > 1440)); then
+  left=$((end - SECONDS))
+  if ((left <= 0)); then
     echo "$n unsure"
     continue
   fi
+  limit=()
+  # A command without one of its checks may never end. macOS has no such program.
+  command -v timeout > /dev/null && limit=(timeout $((left < 300 ? left : 300)))
   ${limit[@]+"${limit[@]}"} "$@" "${others[@]}" "$option" "${words[n]}" > "$logs/this" 2>&1
   if failed "$logs/this" | comm -13 "$logs/known" - | grep -q .; then
     echo "$n noticed"
