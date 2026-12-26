@@ -221,7 +221,7 @@ impl Gh {
         let route = format!("repos/{repo}/commits/{kind}/{}", UrlPath(name));
         match self.api.seen::<CommitName>(&route) {
             Ok(commit) => Ok(Some(commit.sha)),
-            Err(error @ GitHubError::Failed { .. }) if error.answered() => Ok(None),
+            Err(error @ (GitHubError::Failed { .. } | GitHubError::Refused { .. })) if error.answered() => Ok(None),
             Err(error) => Err(error),
         }
     }

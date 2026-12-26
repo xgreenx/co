@@ -8,7 +8,7 @@ use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{REPO, session};
 use co_ledger::decisions::{Ends, Level, Reach};
 use co_review::change::Checkout;
-use co_review::diff::DiffAsk;
+use co_review::diff::{DiffAsk, Whole};
 use co_review::handed::Others;
 use co_store::task::Task;
 
@@ -26,9 +26,11 @@ impl Clone {
     /// What `key` is handed beside the change.
     fn handed(&self, key: &str) -> Outcome<Option<String>> {
         let pr = self.pr();
+        let clone = Checkout::at(&self.path);
         Ok(self.bench.co(key).handed(&DiffAsk {
             pr: &pr,
-            clone: &Checkout::at(&self.path),
+            clone: &clone,
+            whole: &Whole::of(&pr, &clone)?,
             since: false,
             on_behalf: None,
         })?)

@@ -1163,7 +1163,12 @@ impl GitHub for FakeGitHub {
         self.called("runs", 1);
         let asked = [repo.to_string().as_str(), workflow, event, branch.unwrap_or_default()].map(str::to_owned);
         if self.gone_workflows.lock().whole().contains(workflow) {
-            return Err(Self::none(format!("no {workflow}")));
+            // As a read over a connection tells it, which the daemon makes.
+            return Err(GitHubError::Refused {
+                what: format!("the runs of {workflow}"),
+                status: 404,
+                message: "Not Found".to_owned(),
+            });
         }
         let runs = self.workflow_runs.lock().whole();
         Ok(runs.get(&asked).cloned().unwrap_or_default())

@@ -16,10 +16,10 @@ use co_core::{
 use co_github::{GitHub, Lent, Source};
 use co_messages::envelope::{Kind, MessageId, Received, Sender, ShowRoute};
 use co_messages::queue::{QueueCheck, Stop};
-use co_review::answers::{AskedAt, Ring};
+use co_review::answers::{AskedAt, Callers, NoCallers, Ring};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::{Company, CompanyError};
-use co_review::diff::DiffAsk;
+use co_review::diff::{DiffAsk, Whole};
 use co_review::early::{Early, EarlyFile};
 use co_review::findings::Findings;
 use co_review::finish::MetAnswer;
@@ -33,6 +33,7 @@ use co_store::task::{Carries, CarryError, Task, Who};
 
 use super::{Asked, Keys, Post, Recorded};
 use crate::about::About;
+use crate::cmd::callers::InClone;
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::{ANSWER, BodyFile, Print};
 use crate::{Checked, Command, Context};
@@ -154,6 +155,7 @@ impl VerdictArgs {
             None => co.diff(&DiffAsk {
                 pr: &pull,
                 clone,
+                whole: &Whole::of(&pull, clone)?,
                 since: false,
                 on_behalf: self.on_behalf.as_deref(),
             })?,
@@ -166,7 +168,7 @@ impl VerdictArgs {
         &self,
         place: &crate::Company<'_>,
         store: &Store,
-        github: &impl GitHub,
+        (github, source): (&impl GitHub, &Source),
         pr: &PullRequestRef,
     ) -> Result<Option<String>, Refusal> {
         let read = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
@@ -176,14 +178,22 @@ impl VerdictArgs {
         {
             return Err(refused);
         }
-        let head = read.head_sha;
+        let head = read.head_sha.clone();
         if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
             return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
         }
+        let commits: Vec<&Sha> = [&head].into_iter().chain(&read.base_sha).collect();
+        let clone = env::current_dir()
+            .ok()
+            .map(|here| AtHand::of(Checkout::at(here), source, &pr.repo, &commits));
+        let followed = InClone::now(place).zip(clone.as_ref());
+        let followed = followed.map(|(one, clone)| one.over(clone.checkout(), &read));
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
         let at = AskedAt {
             task_id: self.id.as_str(),
             pr,
             sha: &head,
+            callers,
         };
         let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
         // The questions stand without the words of before.
@@ -328,7 +338,7 @@ impl VerdictArgs {
             && bare
             && self.note.is_empty()
             && self.checks.0.is_empty()
-            && let Some(asked) = self.before(place, store, github, pr)?
+            && let Some(asked) = self.before(place, store, (github, &source), pr)?
         {
             return out.print(asked);
         }
