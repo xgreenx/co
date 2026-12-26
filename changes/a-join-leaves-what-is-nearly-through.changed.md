@@ -1,0 +1,1 @@
+- **`co pr join` and a refused `gh pr create` keep finished work out of a request that merges within minutes:** one with all its reviews, or with more than half of its tests done. Of the others the one with the fewest reviews and the least of its tests done is named. `--anew` joins all the same.

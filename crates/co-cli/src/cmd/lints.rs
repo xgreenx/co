@@ -55,13 +55,17 @@ impl Company<'_> {
 /// reads it from the reviewer's clone.
 pub(crate) trait LintsHere {
     /// The lines for the end of `co pr diff`: each free function that the change adds and that belongs on a type, and
-    /// each file that did not read. A process of its own parses the files, with a time limit, so a text that ends it
+    /// each file that did not read; nothing for a change without Rust. A process of its own parses the files, with a time limit, so a text that ends it
     /// stops nothing; nothing of the change is built or run.
     fn linted_here(&self, clone: &Path) -> String;
 }
 
 impl LintsHere for Whole {
     fn linted_here(&self, clone: &Path) -> String {
+        // The lint reads Rust alone, so of a request without it it says nothing.
+        if !self.paths().any(|path| path.ends_with(".rs")) {
+            return String::new();
+        }
         let read = (|| {
             let reader = FreeFunctionsArgs::reader()
                 .map_err(|e| format!("this binary's path: {e}"))?;

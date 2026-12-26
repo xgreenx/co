@@ -20,7 +20,10 @@ use co_core::{
     company,
 };
 use indexmap::IndexSet;
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::{
     Deserialize,
     Deserializer,
@@ -742,6 +745,37 @@ impl Ci {
             CheckStands::Waits(_) | CheckStands::Runs(_) => None,
         });
         ended.max().map(Self::settled)
+    }
+
+    /// When the first of the checks that ran at the head, or still run, started.
+    pub fn began(&self) -> Option<At> {
+        let started = self.checks.iter().filter_map(|check| match check.stands {
+            CheckStands::Runs(since) => since,
+            CheckStands::Ended {
+                outcome: Some(_),
+                started,
+                ..
+            } => started,
+            CheckStands::Waits(_) | CheckStands::Ended { outcome: None, .. } => None,
+        });
+        started.min()
+    }
+
+    /// How long the checks of a head that passed took, from the start of the first to the end of the last.
+    pub fn took(&self) -> Option<SignedDuration> {
+        if self.outcome() != Some(Outcome::Passed) {
+            return None;
+        }
+        let ended = self.checks.iter().filter_map(|check| match check.stands {
+            CheckStands::Ended {
+                outcome: Some(_),
+                ended,
+                ..
+            } => ended,
+            _ => None,
+        });
+        let (began, ended) = (self.began()?, ended.max()?);
+        Some(Timestamp::from(ended).duration_since(began.into()))
     }
 
     /// The name of each check that has started, or waits to, at the head.

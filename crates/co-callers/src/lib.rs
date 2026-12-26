@@ -79,6 +79,7 @@ pub use traces::{
 };
 pub use uses::{
     Beside,
+    FileNames,
     Found,
     TooManyNames,
     Use,

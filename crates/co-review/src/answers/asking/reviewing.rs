@@ -472,11 +472,13 @@ impl Company<'_, Store> {
             return Ok(Vec::new());
         };
         self.store.write(|write| {
-            let rows = AnswerLog::rows(
+            let mut rows = AnswerLog::rows(
                 &*write,
                 at.task_id,
                 asker.task.prs.keys().chain([at.pr]),
             )?;
+            // They come pull request by pull request, and a line's place counts as its age.
+            rows.sort_by_key(|row| row.at);
             let past = Past {
                 rows: &rows,
                 task: &asker.task,

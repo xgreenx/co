@@ -12,9 +12,8 @@ use std::{
     time::Duration,
 };
 
-use co_command::ghapp::CurlQuoted;
+use co_command::curl::CurlCall;
 use co_core::{
-    Command,
     CommandRunner as _,
     Env,
     Replace as _,
@@ -417,31 +416,20 @@ impl Slack {
             }
             Sent::Json(_) | Sent::Nothing => "POST",
         };
-        let mut lines = vec![
-            format!("request = {}", CurlQuoted(request)),
-            format!("url = {}", CurlQuoted(&url)),
-            format!(
-                "header = {}",
-                CurlQuoted(&format!("Authorization: Bearer {}", token.0))
-            ),
-            "silent".to_owned(),
-            "show-error".to_owned(),
-            format!("max-time = {}", TIMEOUT.as_secs()),
-            format!("max-filesize = {LONGEST}"),
-            format!("write-out = {}", CurlQuoted(ENDING)),
-        ];
+        let mut asked = CurlCall::to(&url, TIMEOUT)
+            .by(&self.curl)
+            .text("request", request)
+            .text("header", &format!("Authorization: Bearer {}", token.0))
+            .number("max-filesize", LONGEST)
+            .text("write-out", ENDING);
         if let Sent::Json(json) = sent {
             let kind = "Content-Type: application/json; charset=utf-8";
-            lines.push(format!("header = {}", CurlQuoted(kind)));
-            lines.push(format!("data-raw = {}", CurlQuoted(json)));
+            asked = asked.text("header", kind).text("data-raw", json);
         }
-        // -q first: no ~/.curlrc, whose `verbose` or `trace` would write the token out.
-        let argv =
-            [&*self.curl.to_string_lossy(), "-q", "--config", "-"].map(str::to_owned);
-        let command = Command::new(argv, TIMEOUT + Duration::from_secs(5))
+        let command = asked
+            .command(Duration::from_secs(5))
             .cwd(&self.folder)
-            .env(Env(BTreeMap::new()))
-            .input(lines.join("\n") + "\n");
+            .env(Env(BTreeMap::new()));
         let done = System::default()
             .run(&command)
             .map_err(|source| SlackCallError::Curl { method, source })?;
