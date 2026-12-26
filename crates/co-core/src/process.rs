@@ -316,12 +316,6 @@ impl fmt::Debug for Env {
 }
 
 impl Env {
-    /// This environment for a claude that attaches no files.
-    pub fn attaching_nothing(mut self) -> Env {
-        self.0.insert("CLAUDE_CODE_DISABLE_ATTACHMENTS".into(), "1".into());
-        self
-    }
-
     /// This process's environment, a variable that is not UTF-8 included.
     pub fn current() -> Env {
         Env(env::vars_os().collect())
