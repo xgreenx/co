@@ -1,17 +1,27 @@
 //! The answers Claude Code's safeguards refused in a transcript, and how each turn went on: another model answered,
 //! or the turn ended unanswered. Read from Claude Code's own line fields, never from a message's content.
 
-use std::fs::File;
-use std::io;
-use std::time::SystemTime;
+use std::{
+    fs::File,
+    io,
+    time::SystemTime,
+};
 
 use co_core::IfThere as _;
 use memchr::memmem;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::loose::JsonLine;
-use crate::place::{Forward, Place};
-use crate::transcript::Transcript;
+use crate::{
+    loose::JsonLine,
+    place::{
+        Forward,
+        Place,
+    },
+    transcript::Transcript,
+};
 
 /// The field Claude Code writes on an answer its safeguards refused; inside a message's content it stands escaped.
 const REFUSED: &[u8] = br#""stop_reason":"refusal""#;
@@ -173,7 +183,8 @@ impl Transcript {
         }
         while let Some(read) = lines.line()? {
             let parse = memmem::find(read.line, REFUSED).is_some()
-                || refused.kept.open.is_some() && memmem::find(read.line, ANSWER).is_some();
+                || refused.kept.open.is_some()
+                    && memmem::find(read.line, ANSWER).is_some();
             if !read.whole || !parse {
                 continue;
             }

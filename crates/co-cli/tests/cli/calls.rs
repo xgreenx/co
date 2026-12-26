@@ -1,29 +1,68 @@
 //! The daemon's door to the other machine: for whom it starts a call, and which.
 
-use std::error::Error;
-use std::fs;
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
-use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    error::Error,
+    fs,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
+    },
+    path::Path,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::AtomicBool,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_cli::cmd::daemon::calls::{Calls, REFUSED, Refusals};
-use co_cli::cmd::daemon::installed::Installed;
-use co_core::daemon::Caller;
-use co_core::{Clock as _, Refusal, StaffLimits};
-use co_fixtures::Program as _;
-use co_fixtures::clock::Hands;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::TaskFolder;
-use co_messages::answer::{Asking, Identify};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::Room;
-use co_messages::msg::notices::WatcherSends;
-use co_run::{JOB, Relayed};
+use co_cli::cmd::daemon::{
+    calls::{
+        Calls,
+        REFUSED,
+        Refusals,
+    },
+    installed::Installed,
+};
+use co_core::{
+    Clock as _,
+    Refusal,
+    StaffLimits,
+    daemon::Caller,
+};
+use co_fixtures::{
+    Program as _,
+    clock::Hands,
+    settings::settings,
+    tasks::TaskFolder,
+};
+use co_messages::{
+    answer::{
+        Asking,
+        Identify,
+    },
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+    msg::notices::WatcherSends,
+};
+use co_run::{
+    JOB,
+    Relayed,
+};
 use co_store::store::Store;
 use tempfile::TempDir;
 
@@ -51,7 +90,8 @@ fn refusals(folder: &Path) -> Outcome<(Refusals, Arc<Room>, TaskFolder)> {
         tasks: "9a8b7c".into(),
         log: Vec::new(),
     };
-    let mailroom = Mailroom::start(&folder.join("messages"), &history, clock.now().into())?;
+    let mailroom =
+        Mailroom::start(&folder.join("messages"), &history, clock.now().into())?;
     let room = Arc::new(Room::of(mailroom));
     let refusals = Refusals {
         sends: WatcherSends {
@@ -164,10 +204,15 @@ fn a_lead_hears_once_of_a_refused_sign_in_until_a_call_goes_over() -> Outcome {
 /// Break: leave the end of a call unread.
 #[test]
 fn the_door_tells_of_a_call_that_ends_refused() -> Outcome {
-    let (door, room) = door_of(&format!("read heard\nexit {}\n", Relayed::Refused.code()))?;
+    let (door, room) =
+        door_of(&format!("read heard\nexit {}\n", Relayed::Refused.code()))?;
     let first = room.read(|mailroom| mailroom.next_id());
     heard(&door, JOB)?;
     let logged = |mailroom: &Mailroom| (mailroom.next_id() != first).then_some(());
-    assert_eq!(room.wait(Instant::now() + BOUND, logged), Some(()), "no lead heard");
+    assert_eq!(
+        room.wait(Instant::now() + BOUND, logged),
+        Some(()),
+        "no lead heard"
+    );
     Ok(())
 }

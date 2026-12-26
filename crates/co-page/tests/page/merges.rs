@@ -1,32 +1,83 @@
 //! `page.merges`: who switched merging by itself last, and which holds stand; and `page.merge_titles`: what the listed
 //! requests are called.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::daemon::Serves as _;
-use co_core::{PrState, PullRequestRef, Refusal, Repo, WATCHER};
-use co_fixtures::github::nothing_before;
-use co_fixtures::tasks::{AT, HEAD, Stopped};
-use co_github::{Act, MergeMethod, Seen};
-use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch};
-use co_messages::queue::SelfMergeSwitch;
-use co_page::link::PrLink;
-use co_page::merges::{
-    By, Ended, HeldRequest, ListedTitles, MergeTitles, MergedRequest, Merges, MergesAlone, RequestMerges, RequestTitle,
-    Switched, Titles,
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    WATCHER,
+    company::OWNER_WORD,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    github::nothing_before,
+    tasks::{
+        AT,
+        HEAD,
+        Stopped,
+    },
+};
+use co_github::{
+    Act,
+    MergeMethod,
+    Seen,
+};
+use co_messages::{
+    messages::record::{
+        Merged,
+        PrHold,
+        Record,
+        SelfMergeEnded,
+        SelfMergeOff,
+        SelfMergeStarted,
+        Switch,
+    },
+    queue::SelfMergeSwitch,
+};
+use co_page::{
+    link::PrLink,
+    merges::{
+        By,
+        Ended,
+        HeldRequest,
+        ListedTitles,
+        MergeTitles,
+        MergedRequest,
+        Merges,
+        MergesAlone,
+        RequestMerges,
+        RequestTitle,
+        Switched,
+        Titles,
+    },
 };
 use co_shown::Line;
 
-use crate::day::{HIDDEN, OPEN, Page, at, settled};
+use crate::day::{
+    HIDDEN,
+    OPEN,
+    Page,
+    at,
+    settled,
+};
 
 /// The settings' repositories; none for settings that do not read.
 struct Alone(Option<&'static str>);
 
 impl MergesAlone for Alone {
     fn repos(&self) -> Result<Vec<Repo>, Refusal> {
-        let repo = self.0.ok_or_else(|| Refusal::new("the settings do not read"))?;
+        let repo = self
+            .0
+            .ok_or_else(|| Refusal::new("the settings do not read"))?;
         Ok(vec![repo.parse().expect("a repository")])
     }
 }
@@ -45,7 +96,9 @@ impl Page {
 
     /// What the route answers once the messages' log holds `records`.
     fn alone_says(&self, records: Vec<Record>, alone: Alone) -> Merges {
-        self.lists_alone(records, alone).serve(()).expect("an answer")
+        self.lists_alone(records, alone)
+            .serve(())
+            .expect("an answer")
     }
 }
 
@@ -56,8 +109,14 @@ struct Called {
 }
 
 impl Titles for Called {
-    fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
-        self.asked.lock().expect("an unpoisoned list").extend_from_slice(prs);
+    fn titles(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+        self.asked
+            .lock()
+            .expect("an unpoisoned list")
+            .extend_from_slice(prs);
         Ok([self.title.clone()].into())
     }
 }
@@ -85,7 +144,11 @@ fn switch(by: &str, second: u32) -> Switch {
 /// shows.
 #[test]
 fn the_last_switch_says_who_and_when_whichever_way_it_went() {
-    let last = |records| Page::open().alone_says(records, Alone(Some("acme/shop"))).switched;
+    let last = |records| {
+        Page::open()
+            .alone_says(records, Alone(Some("acme/shop")))
+            .switched
+    };
     let on = Record::SelfMergeOn(switch(OWNER_WORD, 10));
     let off = |url: &str| {
         Record::SelfMergeOff(SelfMergeOff {
@@ -94,10 +157,19 @@ fn the_last_switch_says_who_and_when_whichever_way_it_went() {
             pr: Some(url.parse().expect("a link")),
         })
     };
-    let switched = |to, by, second| Some(Switched { to, by, at: at(second) });
+    let switched = |to, by, second| {
+        Some(Switched {
+            to,
+            by,
+            at: at(second),
+        })
+    };
 
     assert_eq!(last(Vec::new()), None);
-    assert_eq!(last(vec![on.clone()]), switched(SelfMergeSwitch::On, By::Owner, 10));
+    assert_eq!(
+        last(vec![on.clone()]),
+        switched(SelfMergeSwitch::On, By::Owner, 10)
+    );
     let shown = PrLink::from(OPEN.parse::<PullRequestRef>().expect("a link"));
     let ended = |pr| switched(SelfMergeSwitch::Off, By::Co(pr), 20);
     assert_eq!(last(vec![on.clone(), off(OPEN)]), ended(Some(shown)));
@@ -109,18 +181,30 @@ fn the_last_switch_says_who_and_when_whichever_way_it_went() {
 fn the_repositories_are_the_settings_word_or_unknown() {
     let repos = |alone| Page::open().alone_says(Vec::new(), Alone(alone)).repos;
     let names = |repos: Vec<_>| repos.iter().map(ToString::to_string).collect::<Vec<_>>();
-    assert_eq!(repos(Some("acme/shop")).map(names), Some(vec!["shop".to_owned()]));
+    assert_eq!(
+        repos(Some("acme/shop")).map(names),
+        Some(vec!["shop".to_owned()])
+    );
     assert_eq!(repos(None), None);
 }
 
 /// Break: answer each hold of the log, and a request that merged long ago stays on hold.
 #[test]
 fn a_hold_ends_with_its_request() {
-    let holds = |page: Page| page.alone_says(vec![hold(OPEN, 10, "Wait.")], Alone(None)).holds.len();
+    let holds = |page: Page| {
+        page.alone_says(vec![hold(OPEN, 10, "Wait.")], Alone(None))
+            .holds
+            .len()
+    };
     assert_eq!(holds(Page::open()), 1);
 
     let after = Page::open();
-    after.log("T-0001", 20, "local_manager", settled(OPEN, PrState::Merged));
+    after.log(
+        "T-0001",
+        20,
+        "local_manager",
+        settled(OPEN, PrState::Merged),
+    );
     assert_eq!(holds(after), 0);
 }
 
@@ -133,7 +217,15 @@ fn a_hold_names_its_request_unless_the_page_never_shows_it() {
         hold(OPEN, 30, "The menu\u{202e} is missing."),
     ];
     let Merges { holds, hidden, .. } = page.alone_says(records, Alone(None));
-    let [HeldRequest { pr, by, since, reason }] = &holds[..] else {
+    let [
+        HeldRequest {
+            pr,
+            by,
+            since,
+            reason,
+        },
+    ] = &holds[..]
+    else {
         panic!("one is shown: {holds:?}");
     };
     let shown = PrLink::from(OPEN.parse::<PullRequestRef>().expect("a link"));
@@ -213,7 +305,10 @@ fn what_merged_by_itself_lately_says_how_it_ended() {
         "{end:?}"
     );
     assert_eq!(made.as_ref().map(ToString::to_string), Some(commit));
-    assert_eq!(approved.iter().map(ToString::to_string).collect::<Vec<_>>(), ["ann"]);
+    assert_eq!(
+        approved.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ["ann"]
+    );
     assert!(
         matches!(&first.end, Ended::NotMerged(Some(why)) if why.to_string() == "GitHub refused it"),
         "{first:?}"
@@ -227,7 +322,10 @@ fn a_long_list_keeps_each_that_did_not_merge() {
     let refused = Seen::NotDone {
         why: "GitHub refused it".to_owned(),
     };
-    let done = || Seen::Done { link: None, by: None };
+    let done = || Seen::Done {
+        link: None,
+        by: None,
+    };
     let mut records = Vec::from(alone(OPEN, "2026-12-11T10:00:00+00:00", refused));
     records.extend((0..23).flat_map(|_| alone(OPEN, AT, done())));
     let answer = Page::open().alone_says(records, Alone(None));
@@ -245,7 +343,9 @@ fn a_merge_whose_commit_came_late_is_merged() {
     };
     let mut records = Vec::from(alone(OPEN, AT, untold));
     let end = |records: &[Record]| {
-        Page::open().alone_says(records.to_vec(), Alone(None)).merged[0]
+        Page::open()
+            .alone_says(records.to_vec(), Alone(None))
+            .merged[0]
             .end
             .clone()
     };
@@ -264,7 +364,8 @@ fn a_merge_whose_commit_came_late_is_merged() {
 #[test]
 fn titles_are_asked_for_the_listed_requests_alone() {
     let page = Page::open();
-    let [held, merged] = [40, 41].map(|number| format!("https://github.com/acme/shop/pull/{number}"));
+    let [held, merged] =
+        [40, 41].map(|number| format!("https://github.com/acme/shop/pull/{number}"));
     let link = |url: &str| url.parse::<PullRequestRef>().expect("a link");
     let second = PrHold {
         pr: link(&held),
@@ -278,8 +379,22 @@ fn titles_are_asked_for_the_listed_requests_alone() {
         Record::PrHeld(second),
         hold(HIDDEN, 30, "Wait."),
     ];
-    records.extend(alone(&merged, AT, Seen::Done { link: None, by: None }));
-    records.extend(alone(HIDDEN, AT, Seen::Done { link: None, by: None }));
+    records.extend(alone(
+        &merged,
+        AT,
+        Seen::Done {
+            link: None,
+            by: None,
+        },
+    ));
+    records.extend(alone(
+        HIDDEN,
+        AT,
+        Seen::Done {
+            link: None,
+            by: None,
+        },
+    ));
     let screen = page.days.screens.screen().expect("the judge");
     let title = Line::of("Show this year's prices", &screen, &[]).expect("a line");
     let called = Arc::new(Called {

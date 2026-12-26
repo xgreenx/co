@@ -1,11 +1,22 @@
 //! Docker's own words, as a member types them: whether they start a container, what they mount, and the words that say
 //! whose a container is.
 
-use std::fmt;
-use std::path::{Path, PathBuf, absolute};
+use std::{
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+        absolute,
+    },
+};
 
-use crate::leftovers::Labels;
-use crate::rules::{DockerRules, Mount};
+use crate::{
+    leftovers::Labels,
+    rules::{
+        DockerRules,
+        Mount,
+    },
+};
 
 /// Docker's options before its command that lead to another Docker, or to other settings than the machine's.
 const ELSEWHERE: [&str; 10] = [
@@ -55,10 +66,14 @@ pub struct Ground<'a> {
 #[derive(Debug, thiserror::Error)]
 pub enum NotForDocker {
     /// They name another Docker.
-    #[error("`{0}` leads to another Docker than the machine that members hold: leave it out")]
+    #[error(
+        "`{0}` leads to another Docker than the machine that members hold: leave it out"
+    )]
     Elsewhere(String),
     /// They give the container Docker's own socket.
-    #[error("a container with Docker's own socket starts others that say of nobody whose they are: leave `{0}` out")]
+    #[error(
+        "a container with Docker's own socket starts others that say of nobody whose they are: leave `{0}` out"
+    )]
     Socket(String),
     /// They mount what no container sees.
     #[error("`{named}` is in no folder that containers see, so this one would find it empty. They see {}", Seen(.seen))]
@@ -79,7 +94,13 @@ impl fmt::Display for Seen<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             [] => f.write_str("none of this computer"),
-            seen => f.write_str(&seen.iter().map(Mount::to_string).collect::<Vec<_>>().join(", ")),
+            seen => f.write_str(
+                &seen
+                    .iter()
+                    .map(Mount::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
         }
     }
 }
@@ -102,7 +123,11 @@ impl DockerWords {
 
     /// They with the name and the labels of `starter` right behind `run` or `create`. Docker takes the last of two names,
     /// and the last of two values of a label, so what the words themselves say holds.
-    pub fn of_member(mut self, starter: &Starter, labels: Option<&Labels>) -> DockerWords {
+    pub fn of_member(
+        mut self,
+        starter: &Starter,
+        labels: Option<&Labels>,
+    ) -> DockerWords {
         if let Some(at) = self.starts() {
             self.0.splice(at..at, starter.words(labels));
         }
@@ -127,7 +152,11 @@ impl DockerWords {
     }
 
     /// Refuses what a container of theirs may not mount on `ground`, by the `options` that docker lists.
-    pub fn mounts(&self, options: &RunOptions, ground: &Ground<'_>) -> Result<(), NotForDocker> {
+    pub fn mounts(
+        &self,
+        options: &RunOptions,
+        ground: &Ground<'_>,
+    ) -> Result<(), NotForDocker> {
         let real = |path: &Path| {
             let real = path.canonicalize().or_else(|_| absolute(path));
             real.unwrap_or_else(|_| path.to_owned())
@@ -146,8 +175,13 @@ impl DockerWords {
                 ("--mount", Some(value)) => Bound::of_mount(value),
                 _ => None,
             };
-            let Some(Bound { source, reads }) = bound else { continue };
-            if Path::new(source).file_name().is_some_and(|name| name == SOCKET) {
+            let Some(Bound { source, reads }) = bound else {
+                continue
+            };
+            if Path::new(source)
+                .file_name()
+                .is_some_and(|name| name == SOCKET)
+            {
                 return Err(NotForDocker::Socket(source.to_owned()));
             }
             let path = real(&ground.folder.join(source));
@@ -158,7 +192,9 @@ impl DockerWords {
                         seen: ground.rules.mounts.clone(),
                     });
                 }
-                Some((_, mount)) if !mount.writable && !reads => return Err(NotForDocker::ReadOnly(source.to_owned())),
+                Some((_, mount)) if !mount.writable && !reads => {
+                    return Err(NotForDocker::ReadOnly(source.to_owned()))
+                }
                 Some(_) => {}
             }
         }
@@ -177,9 +213,13 @@ impl<'w> Bound<'w> {
     /// That of `--volume`; none for a volume, which Docker keeps itself.
     fn of_volume(value: &'w str) -> Option<Bound<'w>> {
         let mut parts = value.split(':');
-        let source = parts.next().filter(|source| source.starts_with(['/', '.', '~']))?;
+        let source = parts
+            .next()
+            .filter(|source| source.starts_with(['/', '.', '~']))?;
         parts.next()?;
-        let reads = parts.next().is_some_and(|how| how.split(',').any(|how| how == "ro"));
+        let reads = parts
+            .next()
+            .is_some_and(|how| how.split(',').any(|how| how == "ro"));
         Some(Bound { source, reads })
     }
 
@@ -190,11 +230,16 @@ impl<'w> Bound<'w> {
                 .split(',')
                 .map(|pair| pair.split_once('=').unwrap_or((pair, "true")))
         };
-        let of = |names: [&str; 2]| pairs().find(|(name, _)| names.contains(name)).map(|(_, value)| value);
+        let of = |names: [&str; 2]| {
+            pairs()
+                .find(|(name, _)| names.contains(name))
+                .map(|(_, value)| value)
+        };
         of(["type", "type"]).filter(|kind| *kind == "bind")?;
         Some(Bound {
             source: of(["source", "src"])?,
-            reads: of(["readonly", "ro"]).is_some_and(|reads| ["true", "1"].contains(&reads)),
+            reads: of(["readonly", "ro"])
+                .is_some_and(|reads| ["true", "1"].contains(&reads)),
         })
     }
 }
@@ -227,7 +272,9 @@ impl RunOptions {
         for line in help.lines() {
             let line = line.trim();
             let (letter, long) = match line.split_once(", ") {
-                Some((letter, long)) if letter.len() == 2 && letter.starts_with('-') => (letter.get(1..), long),
+                Some((letter, long)) if letter.len() == 2 && letter.starts_with('-') => {
+                    (letter.get(1..), long)
+                }
                 _ => (None, line),
             };
             let name = long.split_once("  ").map_or(long, |(name, _)| name);
@@ -256,7 +303,8 @@ impl RunOptions {
                     let rest = word
                         .trim_start_matches('-')
                         .trim_start_matches(|letter| self.letters.contains(letter));
-                    let (letter, value) = rest.split_at(rest.chars().next().map_or(0, char::len_utf8));
+                    let (letter, value) =
+                        rest.split_at(rest.chars().next().map_or(0, char::len_utf8));
                     let value = value.strip_prefix('=').unwrap_or(value);
                     let value = (!value.is_empty()).then_some(value);
                     (letter, value, !letter.is_empty() && value.is_none())
@@ -272,7 +320,11 @@ impl RunOptions {
 
 impl Starter {
     fn words(&self, labels: Option<&Labels>) -> Vec<String> {
-        let Starter { member, task, start } = self;
+        let Starter {
+            member,
+            task,
+            start,
+        } = self;
         let name = match task {
             Some(task) => format!("{member}-{task}-{start}"),
             None => format!("{member}-{start}"),

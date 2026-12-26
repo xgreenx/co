@@ -5,15 +5,31 @@
 
 use std::time::Duration;
 
-use co_core::daemon;
-use co_core::{At, CompanySession};
+use co_core::{
+    At,
+    CompanySession,
+    daemon,
+};
 use co_messages::envelope::{
-    COMPACT_WINDOW, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, SizedAsk, SizedRoute, UnheardAsk,
-    UnheardRoute, UnwokenAsk, UnwokenRoute, WOKEN_LIMIT,
+    COMPACT_WINDOW,
+    HandoverAsk,
+    HandoverRoute,
+    LimitedAsk,
+    LimitedRoute,
+    SizedAsk,
+    SizedRoute,
+    UnheardAsk,
+    UnheardRoute,
+    UnwokenAsk,
+    UnwokenRoute,
+    WOKEN_LIMIT,
 };
 use jiff::Timestamp;
 
-use super::{Ringer, Wake};
+use super::{
+    Ringer,
+    Wake,
+};
 
 /// How long the daemon has to take and answer one notice.
 const NOTICE: Duration = Duration::from_secs(10);
@@ -121,7 +137,9 @@ impl Ringer {
     /// Tells the team leads that `member`'s wake failed because of `why`. A notice the daemon did not answer is asked
     /// again at the next wake that fails for it.
     pub(crate) fn unwoken(&self, member: &CompanySession, why: &str) {
-        let ask = UnwokenAsk { member: member.clone() };
+        let ask = UnwokenAsk {
+            member: member.clone(),
+        };
         match daemon::ask::<UnwokenRoute>(&*self.daemon, &ask, NOTICE) {
             Ok(sent) => tracing::info!(
                 member = member.as_str(),
@@ -142,7 +160,9 @@ impl Ringer {
     /// Tells `member`, idle since `since` after a turn its plan's limit ended, to go on: once for that stop, and again
     /// at a later tick when the daemon did not answer.
     pub(crate) fn go_on(&self, member: &CompanySession, since: Timestamp) {
-        let ask = LimitedAsk { member: member.clone() };
+        let ask = LimitedAsk {
+            member: member.clone(),
+        };
         match daemon::ask::<LimitedRoute>(&*self.daemon, &ask, NOTICE) {
             Ok(sent) => {
                 tracing::info!(

@@ -1,19 +1,46 @@
 //! How far the owner read the talk of each task and that at each row, the same on every device.
 
-use std::collections::BTreeMap;
-use std::io;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{At, Clock, Refusal, TaskId, Whole as _};
+use co_core::{
+    At,
+    Clock,
+    Refusal,
+    TaskId,
+    Whole as _,
+};
 use co_ledger::decisions::RowName;
-use co_messages::lines::{OwnLines, OwnLinesError};
-use co_messages::messages::room::{Part, Room};
-use co_messages::msg::press::routes::KeepsSeen;
-use serde::{Deserialize, Serialize};
+use co_messages::{
+    lines::{
+        OwnLines,
+        OwnLinesError,
+    },
+    messages::room::{
+        Part,
+        Room,
+    },
+    msg::press::routes::KeepsSeen,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::place::{Number, Place};
-use crate::talk::pieces::Piece;
+use crate::{
+    place::{
+        Number,
+        Place,
+    },
+    talk::pieces::Piece,
+};
 
 /// The file's name in the folder of the owner's words.
 const FILE: &str = "seen.jsonl";
@@ -27,7 +54,11 @@ enum Line {
     /// The newest entry of a task's talk that the owner was shown.
     Seen { task: TaskId, place: Place },
     /// The newest entry at a row of a task's plan that the owner was shown.
-    SeenRow { task: TaskId, row: RowName, place: Place },
+    SeenRow {
+        task: TaskId,
+        row: RowName,
+        place: Place,
+    },
 }
 
 /// How far each talk is read.
@@ -72,8 +103,9 @@ impl Log {
     /// that a later `co` wrote is passed over.
     fn open(folder: &Path, now: At) -> Result<Log, OwnLinesError> {
         let (lines, text) = OwnLines::open(folder, FILE)?;
-        let text =
-            String::from_utf8(text).map_err(|error| lines.error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
+        let text = String::from_utf8(text).map_err(|error| {
+            lines.error(io::Error::new(io::ErrorKind::InvalidData, error))
+        })?;
         let mut log = Log {
             lines,
             upto: Upto {
@@ -127,7 +159,11 @@ pub struct Seen {
 impl Seen {
     /// The marks in `folder`, the one of the owner's words, whose followers hear of a new one through `room`. Without a
     /// file yet, all that was said before now counts as read.
-    pub fn open(folder: &Path, room: Arc<Room>, clock: Arc<dyn Clock + Send + Sync>) -> Seen {
+    pub fn open(
+        folder: &Path,
+        room: Arc<Room>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Seen {
         let log = Log::open(folder, clock.now().into()).map(Mutex::new).map_err(|error| {
             tracing::warn!(%error, "how far the owner read does not read: nothing counts as unread");
             error.to_string()
@@ -148,7 +184,12 @@ impl Seen {
 impl KeepsSeen for Seen {
     /// Marks the talk of `task`, or that at its `row` alone, as read up to `place`; one that is read as far already stays so. A place that is still to
     /// come is refused, or what comes before it would never count as unread.
-    fn seen(&self, task: &TaskId, row: Option<&RowName>, place: &str) -> Result<(), Refusal> {
+    fn seen(
+        &self,
+        task: &TaskId,
+        row: Option<&RowName>,
+        place: &str,
+    ) -> Result<(), Refusal> {
         let place: Place = place.parse().map_err(Refusal::of)?;
         if place.comes_after(self.clock.now()) {
             return Err(Refusal::new("no entry of a talk stands there yet"));

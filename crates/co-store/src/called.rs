@@ -1,12 +1,23 @@
 //! What the company calls a role, as a word in a sentence.
 
-use std::fmt::{self, Display, Formatter};
-use std::sync::LazyLock;
+use std::{
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
+    sync::LazyLock,
+};
 
-use co_core::{Build, ConfigError, RoleNames};
+use co_core::{
+    Build,
+    ConfigError,
+    RoleNames,
+};
 
 /// The names in the `roles.toml` this program serves, read once.
-static NAMES: LazyLock<Result<RoleNames, ConfigError>> = LazyLock::new(|| Build::compiled().role_names());
+static NAMES: LazyLock<Result<RoleNames, ConfigError>> =
+    LazyLock::new(|| Build::compiled().role_names());
 
 /// The names a running program prints: one that asks by them takes back what it said. The first call reads them.
 pub fn names() -> Result<&'static RoleNames, &'static ConfigError> {

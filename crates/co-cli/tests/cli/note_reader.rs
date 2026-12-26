@@ -1,21 +1,51 @@
 //! `co memory read` on the binary: a waiting note read by an `sh` script standing in for claude, and where the ledger
 //! then has it.
 
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, Output};
-
-use co_core::{Approvals, Build, Config};
-use co_fixtures::Program as _;
-use co_ledger::Signature;
-use co_ledger::decisions::Decision;
-use co_ledger::notes::{
-    AnyOf, Checked, End, Ending, Event, Form, How, Move, Moving, Needed, Notes, On, Program, Shown, Source, State,
-    Topic, Touch, Without,
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    process::{
+        Command,
+        Output,
+    },
 };
-use co_store::log::LogRow as _;
-use co_store::store::Store;
+
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+};
+use co_fixtures::Program as _;
+use co_ledger::{
+    Signature,
+    decisions::Decision,
+    notes::{
+        AnyOf,
+        Checked,
+        End,
+        Ending,
+        Event,
+        Form,
+        How,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        On,
+        Program,
+        Shown,
+        Source,
+        State,
+        Topic,
+        Touch,
+        Without,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    store::Store,
+};
 use tempfile::TempDir;
 
 use crate::ran::short_home;
@@ -87,7 +117,11 @@ impl Desk {
     }
 
     /// A sound note that says `text` and what `program` would do in its place.
-    fn form(text: &str, touches: Vec<Touch>, program: Option<Program>) -> Outcome<Checked> {
+    fn form(
+        text: &str,
+        touches: Vec<Touch>,
+        program: Option<Program>,
+    ) -> Outcome<Checked> {
         let form = Form {
             text: text.parse()?,
             needed: Needed::Event(Event {
@@ -147,9 +181,12 @@ impl Desk {
             how: How::Replaces,
             what: "N-0001".parse()?,
         }];
-        let (_, line) = lines
-            .parse::<Notes>()?
-            .add(Desk::form(text, touches, None)?, "dev-2", None, AT.parse()?)?;
+        let (_, line) = lines.parse::<Notes>()?.add(
+            Desk::form(text, touches, None)?,
+            "dev-2",
+            None,
+            AT.parse()?,
+        )?;
         lines.push_str(&line.line()?);
         lines.push('\n');
         Ok(fs::write(self.folder(LOG), lines)?)
@@ -167,7 +204,10 @@ impl Desk {
             .env_clear()
             .env("CO_STORE", self.folder("tasks"))
             .env("HOME", self.folder("home"))
-            .env("PATH", format!("{}:/bin:/usr/bin", self.folder("bin").display()))
+            .env(
+                "PATH",
+                format!("{}:/bin:/usr/bin", self.folder("bin").display()),
+            )
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_desk")
             .output()?)
     }
@@ -240,21 +280,31 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             decision.log_line().line()? + "\n",
         )?;
         let form = Form {
-            source: Source::Decision { id: "P-0001".parse()? },
+            source: Source::Decision {
+                id: "P-0001".parse()?,
+            },
             ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
         };
         desk.wait(form.checked(&approvals()?)?)?;
-        let done = desk.read(&stream(Found::Sound, r#""program":"","say":"","changes":[]"#))?;
+        let done = desk.read(&stream(
+            Found::Sound,
+            r#""program":"","say":"","changes":[]"#,
+        ))?;
         assert_eq!(done.status.code(), Some(0), "{done:?}");
         let asked = fs::read_to_string(desk.folder("home/asked"))?;
         assert_eq!(asked.contains("the cellar key"), shown, "{asked}");
-        assert_eq!(asked.contains("it stays with the members of T-0008"), !shown, "{asked}");
+        assert_eq!(
+            asked.contains("it stays with the members of T-0008"),
+            !shown,
+            "{asked}"
+        );
     }
     Ok(())
 }
 
 #[test]
-fn a_half_right_note_goes_live_with_the_reader_s_text_and_its_writer_sees_both() -> Outcome {
+fn a_half_right_note_goes_live_with_the_reader_s_text_and_its_writer_sees_both() -> Outcome
+{
     let desk = Desk::open()?;
     let rest = r#""program":"","say":"src/run.rs waits 60 s.","changes":[{"was":"30 s","now":"60 s","proof":1,"quote":"fn run"}],"same":{"holds":true,"why":"w","proof":[]}"#;
     let done = desk.read(&stream(Found::Outdated, rest))?;
@@ -280,7 +330,10 @@ fn a_live_note_is_found_by_its_reader_s_question_too() -> Outcome {
     let desk = Desk::open()?;
     desk.wait(Desk::form("It waits 30 s.", Vec::new(), None)?)?;
 
-    let done = desk.read(&stream(Found::Sound, r#""program":"","say":"","changes":[]"#))?;
+    let done = desk.read(&stream(
+        Found::Sound,
+        r#""program":"","say":"","changes":[]"#,
+    ))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
     let found = notes.answering("Why does it hang?");
@@ -296,13 +349,18 @@ fn a_live_note_a_program_could_replace_gets_its_plan_row() -> Outcome {
         command: "co run".to_owned(),
         does: "Print the wait.".to_owned(),
     }))?;
-    let task = Build::compiled().notes_task()?.ok_or("no task for the rows")?;
+    let task = Build::compiled()
+        .notes_task()?
+        .ok_or("no task for the rows")?;
     let folder = desk.folder("tasks").join(task);
     let plan = folder.join("plan.md");
     fs::create_dir_all(&folder)?;
     fs::write(folder.join("events.jsonl"), "")?;
     fs::write(&plan, "# Plan\n")?;
-    let done = desk.read(&stream(Found::Sound, r#""program":"","say":"","changes":[]"#))?;
+    let done = desk.read(&stream(
+        Found::Sound,
+        r#""program":"","say":"","changes":[]"#,
+    ))?;
 
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let written = fs::read_to_string(&plan)?;
@@ -363,7 +421,8 @@ fn a_reading_without_a_verdict_leaves_the_note_waiting() -> Outcome {
 }
 
 #[test]
-fn a_note_ends_the_one_it_replaces_only_once_the_reader_saw_that_one_and_says_yes() -> Outcome {
+fn a_note_ends_the_one_it_replaces_only_once_the_reader_saw_that_one_and_says_yes()
+-> Outcome {
     let desk = Desk::open()?;
     desk.replace("run waits 60 s.")?;
     let state = |note: &str| -> Outcome<State> {
@@ -375,7 +434,10 @@ fn a_note_ends_the_one_it_replaces_only_once_the_reader_saw_that_one_and_says_ye
     let done = desk.read_note("N-0002", &stream(Found::Sound, rest))?;
     assert_eq!(done.status.code(), Some(1), "{done:?}");
     assert!(fs::read_to_string(desk.folder("home/asked"))?.contains("run waits 30 s."));
-    assert_eq!((state("N-0001")?, state("N-0002")?), (State::Live, State::Waiting));
+    assert_eq!(
+        (state("N-0001")?, state("N-0002")?),
+        (State::Live, State::Waiting)
+    );
 
     let yes = format!(r#"{rest},"replaces":{{"holds":true,"why":"w","proof":[]}}"#);
     let done = desk.read_note("N-0002", &stream(Found::Sound, &yes))?;

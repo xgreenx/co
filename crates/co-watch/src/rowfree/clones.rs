@@ -1,13 +1,24 @@
 //! What a member's work folder shows of its work on a repository: its clones, when each last changed and where it
 //! stands.
 
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{CommandRunner, OthersClone, PushRef, Refusal, Repo};
+use co_core::{
+    CommandRunner,
+    OthersClone,
+    PushRef,
+    Refusal,
+    Repo,
+};
 use jiff::Timestamp;
 
 /// How long git has for each question about a clone.
@@ -88,7 +99,11 @@ impl Looked for Path {
 
 impl<'r> Clones<'r> {
     /// Those of the member `name`, whose work folder lies in `work`.
-    pub(crate) fn of(work: &Path, name: &str, runner: &'r dyn CommandRunner) -> Clones<'r> {
+    pub(crate) fn of(
+        work: &Path,
+        name: &str,
+        runner: &'r dyn CommandRunner,
+    ) -> Clones<'r> {
         Clones {
             folder: work.join(name),
             runner,
@@ -103,8 +118,13 @@ impl<'r> Clones<'r> {
 
     /// What git answers, refused where it fails.
     fn told(&self, clone: &Path, args: &[&str]) -> Result<String, Refusal> {
-        self.git(clone, args)?
-            .ok_or_else(|| Refusal::new(format!("git {} fails in {}", args.join(" "), clone.display())))
+        self.git(clone, args)?.ok_or_else(|| {
+            Refusal::new(format!(
+                "git {} fails in {}",
+                args.join(" "),
+                clone.display()
+            ))
+        })
     }
 
     /// The folders in the work folder that hold a clone or a worktree, and the files beside them; none where the member
@@ -161,14 +181,16 @@ impl<'r> Clones<'r> {
     }
 
     fn read(&self, path: PathBuf, repo: Repo) -> Result<Worked, Refusal> {
-        let git_dir = PathBuf::from(self.told(&path, &["rev-parse", "--absolute-git-dir"])?);
+        let git_dir =
+            PathBuf::from(self.told(&path, &["rev-parse", "--absolute-git-dir"])?);
         // Git writes a line there as a commit is made or another is checked out; a clone without it has its `HEAD`.
         let moves = git_dir.join("logs/HEAD");
         let mut last = moves
             .changed_at()
             .or_else(|_| git_dir.join("HEAD").changed_at())
             .map_err(git_dir.unread())?;
-        let status = self.told(&path, &["status", "--porcelain", "--no-renames", "-z"])?;
+        let status =
+            self.told(&path, &["status", "--porcelain", "--no-renames", "-z"])?;
         let mut changed = 0;
         for file in status.split('\0').filter_map(|line| line.get(3..)) {
             changed += 1;

@@ -1,23 +1,53 @@
 //! `page.mail` and the marks beneath it: what counts as unread, and what a mark takes away.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::sync::Arc;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    sync::Arc,
+};
 
-use co_core::attached::{Attached, FileKind, FileName, Sum};
-use co_core::daemon::Serves as _;
-use co_core::{TaskId, Told};
+use co_core::{
+    TaskId,
+    Told,
+    attached::{
+        Attached,
+        FileKind,
+        FileName,
+        Sum,
+    },
+    daemon::Serves as _,
+};
 use co_fixtures::clock::Hands;
-use co_messages::messages::room::Part;
-use co_messages::msg::press::routes::KeepsSeen as _;
-use co_messages::word::Word;
-use co_page::mail::{Mail, TaskMail, Unread};
-use co_page::seen::Seen;
-use co_page::talk::{Entry, What};
+use co_messages::{
+    messages::room::Part,
+    msg::press::routes::KeepsSeen as _,
+    word::Word,
+};
+use co_page::{
+    mail::{
+        Mail,
+        TaskMail,
+        Unread,
+    },
+    seen::Seen,
+    talk::{
+        Entry,
+        What,
+    },
+};
 use co_shown::Passage;
 
-use crate::day::HIDDEN;
-use crate::talk::{Said, question, task};
+use crate::{
+    day::HIDDEN,
+    talk::{
+        Said,
+        question,
+        task,
+    },
+};
 
 /// What the owner said and got, and how far they read, by a clock of its own.
 pub(crate) struct Desk {
@@ -38,7 +68,11 @@ impl Desk {
 
     fn marks(said: &Said, clock: &Hands) -> Seen {
         let folder = said.page.home.path().join("words");
-        Seen::open(&folder, Arc::clone(&said.mail.room), Arc::new(clock.clone()))
+        Seen::open(
+            &folder,
+            Arc::clone(&said.mail.room),
+            Arc::new(clock.clone()),
+        )
     }
 
     /// The daemon starts anew.
@@ -77,7 +111,9 @@ impl Desk {
     }
 
     fn reads(&self, entry: &Entry) {
-        let marked = self.seen.seen(&task("T-0001"), None, &entry.place.to_string());
+        let marked = self
+            .seen
+            .seen(&task("T-0001"), None, &entry.place.to_string());
         marked.expect("a mark");
     }
 }
@@ -125,9 +161,15 @@ fn an_answer_at_a_row_is_read_there_or_in_the_whole_talk() {
     assert_eq!(desk.mail(), unread(3));
     let last = desk.newest();
     let oven = "Oven".parse().expect("a row");
-    let marked = desk.seen.seen(&task("T-0001"), Some(&oven), &last.place.to_string());
+    let marked = desk
+        .seen
+        .seen(&task("T-0001"), Some(&oven), &last.place.to_string());
     marked.expect("a mark");
-    assert_eq!(desk.mail(), unread(2), "those of the other row and of none stay unread");
+    assert_eq!(
+        desk.mail(),
+        unread(2),
+        "those of the other row and of none stay unread"
+    );
     desk.again();
     assert_eq!(desk.mail(), unread(2));
     desk.answered_at(Some("Oven"), 4, "Still.");
@@ -153,7 +195,10 @@ fn a_question_is_unread_once_and_stays_in_the_talk() {
     desk.said.asks(question());
     assert_eq!(desk.mail(), unread(1));
     let entry = desk.newest();
-    assert!(matches!(&entry.what, What::Question { n: 1, .. }), "{entry:?}");
+    assert!(
+        matches!(&entry.what, What::Question { n: 1, .. }),
+        "{entry:?}"
+    );
     desk.reads(&entry);
     assert_eq!(desk.mail(), []);
     assert_eq!(desk.newest(), entry, "it stays until it ends");
@@ -179,7 +224,10 @@ fn a_members_note_stands_in_the_talk_and_is_unread() {
     let What::Note { by, text, files } = &entry.what else {
         panic!("{entry:?}")
     };
-    assert_eq!(by.as_ref().map(ToString::to_string).as_deref(), Some("dev-1"));
+    assert_eq!(
+        by.as_ref().map(ToString::to_string).as_deref(),
+        Some("dev-1")
+    );
     assert_eq!(text.as_ref().map(Passage::as_str), Some("The oven is in."));
     assert_eq!(files, &[picture]);
     desk.reads(&entry);
@@ -213,8 +261,14 @@ fn what_merged_on_one_day_is_one_line() {
 fn a_mark_stands_at_a_moment_that_has_passed() {
     let desk = Desk::open("2026-01-01T00:00:00Z");
     desk.answered(1, "It is.");
-    for place in ["2027-03-01T00:00:00/M-0001", "9999-12-31T23:59:59/M-0001", "tomorrow"] {
-        desk.seen.seen(&task("T-0001"), None, place).expect_err("no mark");
+    for place in [
+        "2027-03-01T00:00:00/M-0001",
+        "9999-12-31T23:59:59/M-0001",
+        "tomorrow",
+    ] {
+        desk.seen
+            .seen(&task("T-0001"), None, place)
+            .expect_err("no mark");
     }
     assert_eq!(desk.mail(), unread(1));
 }
@@ -228,12 +282,18 @@ fn a_mark_cut_short_goes_and_the_others_stand() {
     desk.reads(&desk.newest());
     let file = desk.said.page.home.path().join("words/seen.jsonl");
     let whole = fs::read_to_string(&file).expect("the marks");
-    let mut log = OpenOptions::new().append(true).open(&file).expect("the file");
+    let mut log = OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .expect("the file");
     log.write_all(b"{\"seen\":{\"ta").expect("half a line");
     desk.again();
     assert_eq!(desk.mail(), []);
     assert_eq!(fs::read_to_string(&file).expect("the marks"), whole);
-    let mut log = OpenOptions::new().append(true).open(&file).expect("the file");
+    let mut log = OpenOptions::new()
+        .append(true)
+        .open(&file)
+        .expect("the file");
     writeln!(log, r#"{{"starred":{{"task":"T-0001"}}}}"#).expect("a later kind");
     desk.again();
     assert_eq!(desk.mail(), []);

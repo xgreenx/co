@@ -1,10 +1,14 @@
 //! What a change adds, read from the text at its head: the index does not know it yet.
 
-use crate::Place;
-use crate::script;
-use crate::symbol::bare;
-use co_core::pattern;
-use co_core::regex::Regex;
+use crate::{
+    Place,
+    script,
+    symbol::bare,
+};
+use co_core::{
+    pattern,
+    regex::Regex,
+};
 use std::sync::LazyLock;
 
 static ITEM: LazyLock<Regex> = pattern!(
@@ -52,7 +56,8 @@ impl Added {
         let indent = indent(text);
         let one_line = text.trim_end().ends_with([';', '}']);
         let more = lines.iter().skip(at + 1).position(|line| {
-            let closes = line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
+            let closes =
+                line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
             closes && self::indent(line) <= indent
         });
         let first = line - u32::try_from(above(file, lines.get(..at)?)).ok()?;
@@ -127,13 +132,16 @@ fn above(file: &str, lines: &[&str]) -> usize {
             rest = before;
             continue;
         }
-        let inside = |line: &&&str| !line.trim().is_empty() && defines(file, line).is_none();
+        let inside =
+            |line: &&&str| !line.trim().is_empty() && defines(file, line).is_none();
         let opens = before.iter().rev().take_while(inside);
         let opens = opens
             .map(|line| line.trim_start())
             .position(|line| line.starts_with("#["));
         match opens.and_then(|more| before.len().checked_sub(more + 1)) {
-            Some(opens) if last.ends_with(']') => rest = before.get(..opens).unwrap_or_default(),
+            Some(opens) if last.ends_with(']') => {
+                rest = before.get(..opens).unwrap_or_default()
+            }
             _ => break,
         }
     }
@@ -153,7 +161,10 @@ fn header(line: &str) -> Option<(String, Option<String>)> {
         let rest = past_generics(rest);
         let rest = rest.split(" where ").next().unwrap_or(rest);
         return Some(match rest.split_once(" for ") {
-            Some((implements, of)) => (bare(of.trim()).to_owned(), Some(bare(implements.trim()).to_owned())),
+            Some((implements, of)) => (
+                bare(of.trim()).to_owned(),
+                Some(bare(implements.trim()).to_owned()),
+            ),
             None => (bare(rest.trim()).to_owned(), None),
         });
     }
@@ -170,11 +181,15 @@ fn past_generics(text: &str) -> &str {
     for (at, letter) in text.char_indices() {
         match letter {
             '<' => open += 1,
-            '>' if !text.get(..at).is_some_and(|before| before.ends_with('-')) => open = open.saturating_sub(1),
+            '>' if !text.get(..at).is_some_and(|before| before.ends_with('-')) => {
+                open = open.saturating_sub(1)
+            }
             _ => {}
         }
         if open == 0 {
-            return text.get(at + usize::from(letter == '>')..).unwrap_or_default();
+            return text
+                .get(at + usize::from(letter == '>')..)
+                .unwrap_or_default();
         }
     }
     text
@@ -184,6 +199,8 @@ fn past_generics(text: &str) -> &str {
 fn module(file: &str) -> Vec<String> {
     let path = file.split_once("src/").map_or(file, |(_, path)| path);
     let path = path.trim_end_matches(".rs").trim_end_matches("/mod");
-    let parts = path.split('/').filter(|part| !matches!(*part, "lib" | "main"));
+    let parts = path
+        .split('/')
+        .filter(|part| !matches!(*part, "lib" | "main"));
     parts.map(str::to_owned).collect()
 }

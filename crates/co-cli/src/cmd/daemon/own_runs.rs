@@ -1,10 +1,20 @@
 //! The runs of a member that wait or go on, for the answers a turn's end asks for.
 
-use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::{
+    collections::BTreeSet,
+    sync::Mutex,
+};
 
-use co_core::{Home, Refusal, TaskId, Whole as _};
-use co_run::{Over, Runs};
+use co_core::{
+    Home,
+    Refusal,
+    TaskId,
+    Whole as _,
+};
+use co_run::{
+    Over,
+    Runs,
+};
 use co_store::roster::Member;
 
 /// This machine's queue. It keeps which runs are over, since most of the folder's are and each turn's end asks.

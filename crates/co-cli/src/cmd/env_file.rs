@@ -1,10 +1,21 @@
 //! The file Claude Code sources before each Bash command of a session.
 
-use co_core::{Env, IfThere as _};
-use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::path::PathBuf;
+use co_core::{
+    Env,
+    IfThere as _,
+};
+use std::{
+    ffi::OsStr,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    path::PathBuf,
+};
 
 /// The file Claude Code sources before each Bash command of the session, which a SessionStart hook appends to. Each
 /// hook has its own, and Claude Code sources them all.
@@ -31,7 +42,10 @@ impl EnvFile {
     /// each resume and compaction of the session.
     pub fn append(&self, line: &[u8]) -> io::Result<()> {
         let held = fs::read(&self.0).if_there()?.unwrap_or_default();
-        if held.split_inclusive(|byte| *byte == b'\n').any(|one| one == line) {
+        if held
+            .split_inclusive(|byte| *byte == b'\n')
+            .any(|one| one == line)
+        {
             return Ok(());
         }
         OpenOptions::new()

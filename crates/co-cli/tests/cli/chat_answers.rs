@@ -1,17 +1,49 @@
 //! The application in Slack as `co slack` starts it: its secrets, and the sessions that answer.
 
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Output,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_cli::cmd::slack::application::Answers;
-use co_cli::cmd::slack::key::SlackKeys;
-use co_core::{Build, CommandRunner, Config, Done, Env, Refusal, RunError, Whole as _};
-use co_reader::{ApiKey, Ask, Shelf, SlackLevel};
-use co_slack::{ChatQuestion, Mind as _, SlackSettings};
+use co_cli::cmd::slack::{
+    application::Answers,
+    key::SlackKeys,
+};
+use co_core::{
+    Build,
+    CommandRunner,
+    Config,
+    Done,
+    Env,
+    Refusal,
+    RunError,
+    Whole as _,
+};
+use co_reader::{
+    ApiKey,
+    Ask,
+    Shelf,
+    SlackLevel,
+};
+use co_slack::{
+    ChatQuestion,
+    Mind as _,
+    SlackSettings,
+};
 
 use crate::shelf::LIMITS;
 
@@ -29,7 +61,8 @@ impl CommandRunner for Claude {
             program: "claude".to_owned(),
             code: Some(0),
             signal: None,
-            stdout: br#"{"total_cost_usd":0,"structured_output":{"kind":"question"}}"#.to_vec(),
+            stdout: br#"{"total_cost_usd":0,"structured_output":{"kind":"question"}}"#
+                .to_vec(),
             stderr: Vec::new(),
         })
     }
@@ -68,7 +101,10 @@ fn types(folder: &Path, lines: [&str; 3]) -> Outcome<(usize, Option<String>)> {
 const MADE_UP: [&str; 3] = [" xapp-made-up\n", "xoxb-made-up\n", "made-up-key\n"];
 
 /// What the application's sessions are started with, by `runner` at `home`.
-fn answers(runner: Arc<dyn CommandRunner + Send + Sync>, home: &Path) -> Outcome<Answers> {
+fn answers(
+    runner: Arc<dyn CommandRunner + Send + Sync>,
+    home: &Path,
+) -> Outcome<Answers> {
     Ok(Answers {
         runner,
         claude: PathBuf::from("/opt/claude"),
@@ -90,7 +126,10 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     let answers = answers(runner, home.path())?;
     let settings: SlackSettings = LIMITS.parse()?;
 
-    assert_eq!(answers.sort("Is the refund live?", &settings)?, Ask::Question);
+    assert_eq!(
+        answers.sort("Is the refund live?", &settings)?,
+        Ask::Question
+    );
     // This claude looks nothing up, so its answer counts for nothing: what it was started with does.
     let replied = answers.reply(&ChatQuestion {
         question: "Is the refund live?",
@@ -108,12 +147,20 @@ fn an_answer_goes_by_the_model_and_the_limits_of_the_settings() -> Outcome {
     };
     for argv in [sorts, replies] {
         assert_eq!(argv.first().map(String::as_str), Some("/opt/claude"));
-        assert!(argv.windows(2).any(|two| two == ["--model", "a-model"]), "{argv:?}");
-        assert!(!argv.iter().any(|word| word.contains("made-up-key")), "{argv:?}");
+        assert!(
+            argv.windows(2).any(|two| two == ["--model", "a-model"]),
+            "{argv:?}"
+        );
+        assert!(
+            !argv.iter().any(|word| word.contains("made-up-key")),
+            "{argv:?}"
+        );
     }
     let limit = ["--max-budget-usd", "0.05"];
     assert!(replies.windows(2).any(|two| two == limit), "{replies:?}");
-    let served = |word: &String| word.contains("/opt/co") && word.contains("look") && word.contains("/opt/git");
+    let served = |word: &String| {
+        word.contains("/opt/co") && word.contains("look") && word.contains("/opt/git")
+    };
     assert!(replies.iter().any(served), "{replies:?}");
     Ok(())
 }
@@ -128,7 +175,9 @@ fn the_secrets_lie_where_this_account_alone_reads_them() -> Outcome {
 
     assert_eq!(types(&folder, MADE_UP)?, (3, None));
 
-    let mode = |path: &Path| Ok::<_, std::io::Error>(fs::metadata(path)?.permissions().mode() & 0o777);
+    let mode = |path: &Path| {
+        Ok::<_, std::io::Error>(fs::metadata(path)?.permissions().mode() & 0o777)
+    };
     assert_eq!(mode(&folder)?, 0o700);
     for (name, holds) in [
         ("app-token", "xapp-made-up"),
@@ -157,7 +206,10 @@ fn a_token_in_the_other_s_place_is_refused_at_once_without_its_text() -> Outcome
 fn an_empty_line_keeps_the_secret_that_is_there() -> Outcome {
     let home = tempfile::tempdir()?;
     let none = "co slack: app-token: there is none yet to keep".to_owned();
-    assert_eq!(types(home.path(), ["\n", "xoxb-new", "key"])?, (1, Some(none)));
+    assert_eq!(
+        types(home.path(), ["\n", "xoxb-new", "key"])?,
+        (1, Some(none))
+    );
 
     types(home.path(), MADE_UP)?;
     assert_eq!(types(home.path(), ["\n", "xoxb-new\n", "\n"])?, (3, None));
@@ -191,7 +243,10 @@ fn the_secrets_are_taken_at_a_terminal_alone() -> Outcome {
     let home = tempfile::tempdir()?;
     let done = slack(home.path(), &["key"])?;
     let said = String::from_utf8(done.stderr)?;
-    assert!(!done.status.success() && said.contains("in a terminal"), "{said}");
+    assert!(
+        !done.status.success() && said.contains("in a terminal"),
+        "{said}"
+    );
     Ok(())
 }
 

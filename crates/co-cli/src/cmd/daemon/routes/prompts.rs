@@ -1,19 +1,40 @@
 //! What a member's session waits for and is told between its turns.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_messages::answer::Served;
-use co_messages::envelope::{HeldRoute, PostRoute, PromptRoute, StandsRoute, WaitRoute};
-use co_messages::msg::decisions::{DecisionsRoute, StoreDecisions};
-use co_messages::msg::due::Ringing;
-use co_messages::msg::held::HoldNotices;
-use co_messages::msg::prompt::Prompting;
-use co_messages::msg::stands::Standing;
-use co_messages::msg::wait::{LOOK, Wait};
+use co_messages::{
+    answer::Served,
+    envelope::{
+        HeldRoute,
+        PostRoute,
+        PromptRoute,
+        StandsRoute,
+        WaitRoute,
+    },
+    msg::{
+        decisions::{
+            DecisionsRoute,
+            StoreDecisions,
+        },
+        due::Ringing,
+        held::HoldNotices,
+        prompt::Prompting,
+        stands::Standing,
+        wait::{
+            LOOK,
+            Wait,
+        },
+    },
+};
 
 use super::Handlers;
-use crate::cmd::daemon::Daemon;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::{
+    Daemon,
+    common::Common,
+};
 
 impl Common<'_> {
     /// The handlers of a session's wait, its prompts, the stops that hold and the ringer.
@@ -64,7 +85,10 @@ impl Common<'_> {
         vec![
             Arc::new(ringing),
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
-            Arc::new(Served::<PromptRoute, _>::of(prompting.clone(), identify.clone())),
+            Arc::new(Served::<PromptRoute, _>::of(
+                prompting.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<PostRoute, _>::of(prompting, identify.clone())),
             Arc::new(Served::<DecisionsRoute, _>::of(decisions, identify.clone())),
             Arc::new(Served::<StandsRoute, _>::of(standing, identify.clone())),

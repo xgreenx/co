@@ -26,44 +26,139 @@ mod unassign;
 mod unhold;
 mod verdict;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::fmt;
-use std::io::{self, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::str::FromStr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    fmt,
+    io::{
+        self,
+        Write,
+    },
+    path::PathBuf,
+    process::ExitCode,
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
 use clap::Subcommand;
-use co_command::ghapp::AppConfig;
-use co_command::ghapp::handed::ByDaemon;
-use co_core::daemon::{Socket, ask};
-use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{Carry, DaemonReads, Gh, Git, Lent, LoginFile as _, MainRow, PullRequest};
-use co_ledger::ConsentError;
-use co_ledger::stages::{self, Stages, StagesRoute};
-use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
-use co_messages::msg::taken::TakenRoute;
-use co_messages::question;
-use co_messages::queue::{HeldPr, HoldsRoute, Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk};
-use co_review::company::{Assignment, Company, CompanyError, Took};
-use co_review::finish::Closed;
-use co_review::holds::{Holds, TellsStages};
-use co_review::last_row::{AfterEnded, LastRow};
-use co_review::next_piece::{PieceAsk, PieceRoute};
-use co_review::plan::{HandFile, Planned};
-use co_review::pr_row::{Mended, OpenRow, RowLine, RowOfPr};
-use co_review::split::Needs;
-use co_store::called::called;
-use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{Roster, Session};
-use co_store::spec::Spec;
-use co_store::store::{ReadStore, Store};
-use co_store::task::{Task, TaskFile, Tasks as _};
-use co_watch::event::ApprovedRoute;
-use co_watch::ownlogin::Refused;
+use co_command::ghapp::{
+    AppConfig,
+    handed::ByDaemon,
+};
+use co_core::{
+    Build,
+    Config,
+    Decision,
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    TEAM_LEAD,
+    TaskId,
+    Verdict,
+    WATCHER,
+    daemon::{
+        Socket,
+        ask,
+    },
+};
+use co_github::{
+    Carry,
+    DaemonReads,
+    Gh,
+    Git,
+    Lent,
+    LoginFile as _,
+    MainRow,
+    PullRequest,
+};
+use co_ledger::{
+    ConsentError,
+    stages::{
+        self,
+        Stages,
+        StagesRoute,
+    },
+};
+use co_messages::{
+    envelope::{
+        Kind,
+        Outgoing,
+        SendRoute,
+        SentTo,
+    },
+    msg::taken::TakenRoute,
+    question,
+    queue::{
+        HeldPr,
+        HoldsRoute,
+        Item,
+        QueueCheck,
+        Resolve,
+        ResolveRoute,
+        ReviewAsk,
+    },
+};
+use co_review::{
+    company::{
+        Assignment,
+        Company,
+        CompanyError,
+        Took,
+    },
+    finish::Closed,
+    holds::{
+        Holds,
+        TellsStages,
+    },
+    last_row::{
+        AfterEnded,
+        LastRow,
+    },
+    next_piece::{
+        PieceAsk,
+        PieceRoute,
+    },
+    plan::{
+        HandFile,
+        Planned,
+    },
+    pr_row::{
+        Mended,
+        OpenRow,
+        RowLine,
+        RowOfPr,
+    },
+    split::Needs,
+};
+use co_store::{
+    called::called,
+    raised::{
+        TaskQuestions,
+        TellsQuestions,
+    },
+    roster::{
+        Roster,
+        Session,
+    },
+    spec::Spec,
+    store::{
+        ReadStore,
+        Store,
+    },
+    task::{
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
+use co_watch::{
+    event::ApprovedRoute,
+    ownlogin::Refused,
+};
 
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
@@ -76,7 +171,11 @@ pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
-pub use push::{Landing, PushArgs, Pushing};
+pub use push::{
+    Landing,
+    PushArgs,
+    Pushing,
+};
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
 pub use seat::SeatArgs;
@@ -86,14 +185,27 @@ pub use tag::TagArgs;
 pub use take::TakeArgs;
 pub use unassign::UnassignArgs;
 pub use unhold::UnholdArgs;
-pub use verdict::{VerdictArgs, VerdictReads};
+pub use verdict::{
+    VerdictArgs,
+    VerdictReads,
+};
 
-use crate::about::About;
-use crate::cmd::msg::{ANSWER, Print, Sent};
-use crate::cmd::question::BlockArgs;
-use crate::cmd::reading::AppReads;
-use crate::main_head::MainHead;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::{
+        msg::{
+            ANSWER,
+            Print,
+            Sent,
+        },
+        question::BlockArgs,
+        reading::AppReads,
+    },
+    main_head::MainHead,
+};
 
 handed! {
     /// `assign`, `take`, `finish`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -199,7 +311,13 @@ impl crate::Company<'_> {
 
     /// How far each open row of `task` is, or of every open task without one, as the daemon tells it.
     pub(crate) fn stages(&self, task: Option<&TaskId>) -> Result<Stages, Refusal> {
-        let asked = ask::<StagesRoute>(self.daemon()?, &stages::Ask { task: task.cloned() }, STAGES);
+        let asked = ask::<StagesRoute>(
+            self.daemon()?,
+            &stages::Ask {
+                task: task.cloned(),
+            },
+            STAGES,
+        );
         asked.map_err(|e| {
             Refusal::new(format!(
                 "how far the subtasks are is not known yet, so ask again in a minute: {e}"
@@ -208,7 +326,10 @@ impl crate::Company<'_> {
     }
 
     /// [`crate::Company::acting`] with the verdicts that count, for a record that a merge judges again.
-    pub(crate) fn judging<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
+    pub(crate) fn judging<'s>(
+        &'s self,
+        store: &'s Store,
+    ) -> Result<Company<'s>, Refusal> {
         Ok(Company {
             carry: Box::new(self.carry()?.map(Lent::lenient)),
             ..self.acting(store)?
@@ -264,9 +385,9 @@ impl crate::Company<'_> {
 
     /// The company's App: the daemon hands out its tokens.
     pub(crate) fn app(&self) -> ByDaemon<Socket, Build> {
-        let socket = self
-            .socket()
-            .inspect_err(|error| tracing::debug!(%error, "co: no daemon to ask for a token"));
+        let socket = self.socket().inspect_err(
+            |error| tracing::debug!(%error, "co: no daemon to ask for a token"),
+        );
         ByDaemon {
             daemon: socket.ok().cloned(),
             own: self.build().clone(),
@@ -284,7 +405,9 @@ impl crate::Company<'_> {
             app: self.owners_github()?.app_alone(),
             // A company without an App has no accounts whose repositories the daemon could read for a member.
             daemon: daemon.ok().filter(|_| named).cloned(),
-            open: (!self.env().login_closed()).then(|| self.owners_github()).transpose()?,
+            open: (!self.env().login_closed())
+                .then(|| self.owners_github())
+                .transpose()?,
         })
     }
 
@@ -338,8 +461,11 @@ impl Asked<'_> {
     /// to another member. What the watcher asks of the author is no review.
     fn holds(&self, ask: &ReviewAsk, reviewer: &str) -> bool {
         let author = self.task.prs.get(self.pr);
-        let wrote = |member: &str| author.is_some_and(|author| author == self.task.member_id(member));
-        ask.pr == *self.pr && (wrote(&ask.sender) || ask.sender == WATCHER && !wrote(reviewer))
+        let wrote = |member: &str| {
+            author.is_some_and(|author| author == self.task.member_id(member))
+        };
+        ask.pr == *self.pr
+            && (wrote(&ask.sender) || ask.sender == WATCHER && !wrote(reviewer))
     }
 }
 
@@ -354,7 +480,11 @@ impl crate::Company<'_> {
         );
     }
 
-    fn write_note_tasks(&self, store: &Store, out: &mut dyn Write) -> Result<(), Refusal> {
+    fn write_note_tasks(
+        &self,
+        store: &Store,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
         let co = self.acting(store)?;
         let Some(id) = co.build.notes_task()? else {
             return Ok(());
@@ -379,7 +509,9 @@ impl crate::Company<'_> {
     ) -> Result<(), Refusal> {
         let co = self.acting(store)?;
         let mut post = Post { place: self, out };
-        planned.iter().try_for_each(|planned| post.planned(&co, id, planned))
+        planned
+            .iter()
+            .try_for_each(|planned| post.planned(&co, id, planned))
     }
 }
 
@@ -397,7 +529,12 @@ impl crate::Company<'_> {
     }
 
     /// Sends `text` to `member` as `kind`. Answers who got it with which message.
-    pub(crate) fn tell(&self, member: &str, text: String, kind: Kind) -> Result<String, Refusal> {
+    pub(crate) fn tell(
+        &self,
+        member: &str,
+        text: String,
+        kind: Kind,
+    ) -> Result<String, Refusal> {
         let sent = self.send(member, text, kind)?;
         let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
         Ok(format!("{} with {}", names.join(", "), sent.id))
@@ -441,7 +578,12 @@ impl Post<'_, '_> {
     /// Ends each open ask `asked` holds with `verdict` and prints which it settled. Its sender gets a `changes` in a
     /// notice, and so an approve of what `reviewer` had asked to change, which asks for a note; any other approve marks
     /// the ask taken, since the daemon tells of the last one. The watcher reads no answer, so its ask is marked too.
-    fn answer(&mut self, asked: &Asked<'_>, reviewer: &str, verdict: &Verdict) -> Result<(), Refusal> {
+    fn answer(
+        &mut self,
+        asked: &Asked<'_>,
+        reviewer: &str,
+        verdict: &Verdict,
+    ) -> Result<(), Refusal> {
         let mut text = format!("{}: {}", asked.task.id, Recorded(verdict));
         let corrected = asked.task.corrected(asked.pr, reviewer, &verdict.role);
         if corrected {
@@ -460,7 +602,9 @@ impl Post<'_, '_> {
             if !asked.holds(&review, reviewer) {
                 continue;
             }
-            if review.sender == WATCHER || (verdict.decision == Decision::Approve && !corrected) {
+            if review.sender == WATCHER
+                || (verdict.decision == Decision::Approve && !corrected)
+            {
                 ask::<TakenRoute>(self.place.daemon()?, &id, ANSWER)?;
             } else {
                 let answer = Resolve::Re {
@@ -484,7 +628,10 @@ impl Post<'_, '_> {
     /// notice. The assignment has landed, so a message that fails is only said.
     fn joined(&mut self, co: &Company<'_>, task: &Task, assignment: &Assignment<'_>) {
         let Assignment {
-            task_id, member, name, ..
+            task_id,
+            member,
+            name,
+            ..
         } = *assignment;
         let briefed = co
             .brief(task_id, member, None)
@@ -507,7 +654,12 @@ impl Post<'_, '_> {
 
     /// Tells the task's team leads but `taker`, else its managers, as `co`'s staff names them, that `taker` took
     /// `row`, and the member it named, where that is another.
-    fn taken(&mut self, co: &Company<'_>, took: &Took, taker: &str) -> Result<(), Refusal> {
+    fn taken(
+        &mut self,
+        co: &Company<'_>,
+        took: &Took,
+        taker: &str,
+    ) -> Result<(), Refusal> {
         let Took { task, row, .. } = took;
         let staff = co.store.roster()?;
         let label = staff
@@ -527,7 +679,9 @@ impl Post<'_, '_> {
         }
         let was = row.taken_from().and_then(|name| staff.member(name));
         let named = was.map(|member| member.session.as_str());
-        if let Some(member) = named.filter(|member| *member != taker && !above.contains(member)) {
+        if let Some(member) =
+            named.filter(|member| *member != taker && !above.contains(member))
+        {
             self.tell(member, format!("{text} It named you."), Kind::Notice)?;
         }
         Ok(())
@@ -536,10 +690,9 @@ impl Post<'_, '_> {
     /// The team leads of `task` but `writer`, else its managers, without those who have left.
     fn above<'t>(task: &'t Task, roster: &Roster, writer: &str) -> Vec<&'t str> {
         let holding = |role: &str| -> Vec<&'t str> {
-            let members = task
-                .members
-                .iter()
-                .filter(|(member, held)| *held == role && *member != writer && roster.left(member).is_none());
+            let members = task.members.iter().filter(|(member, held)| {
+                *held == role && *member != writer && roster.left(member).is_none()
+            });
             members.map(|(member, _)| member.as_str()).collect()
         };
         let leads = holding(TEAM_LEAD);
@@ -552,7 +705,13 @@ impl Post<'_, '_> {
     /// Tells the team leads of `id`, else its managers, that `member` has no row left to start, once for its rows: in
     /// a notice, or in a line of this command's output for a lead who writes. The write before it has landed, so a
     /// failure is only said.
-    fn last_row(&mut self, co: &mut Company<'_>, id: &TaskId, member: &str, ended: &[String]) {
+    fn last_row(
+        &mut self,
+        co: &mut Company<'_>,
+        id: &TaskId,
+        member: &str,
+        ended: &[String],
+    ) {
         let told = self.tell_last_row(co, id, member, ended);
         Post::landed(
             told,
@@ -577,7 +736,11 @@ impl Post<'_, '_> {
         };
         // One whose rows ended hears the free ones with that.
         if ended.is_empty() {
-            self.tell_free(co, member, format!("{id}: no other row of yours is left to work on."))?;
+            self.tell_free(
+                co,
+                member,
+                format!("{id}: no other row of yours is left to work on."),
+            )?;
         }
         let roster = co.store.roster()?;
         self.notify_last_row(&task, &roster, &writer, &last)
@@ -604,7 +767,12 @@ impl Post<'_, '_> {
     /// Tells `member` `first` and the free rows it can take now, or with none the merged pull requests to read, which
     /// wakes it; the writer reads it as a line of this
     /// command's output.
-    fn tell_free(&mut self, co: &Company<'_>, member: &str, first: String) -> Result<(), Refusal> {
+    fn tell_free(
+        &mut self,
+        co: &Company<'_>,
+        member: &str,
+        first: String,
+    ) -> Result<(), Refusal> {
         let roster = co.store.roster()?;
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
@@ -651,8 +819,9 @@ impl Post<'_, '_> {
     ) -> Result<(), Refusal> {
         let new = co.mends(task, pr, mended)?;
         let (merged, rows) = (&mended.pr, mended.rows.join(", "));
-        self.out
-            .print(format_args!("{pr} mends {merged}, and is for {rows} as that was.\n"))?;
+        self.out.print(format_args!(
+            "{pr} mends {merged}, and is for {rows} as that was.\n"
+        ))?;
         if new && mended.author != co.session.id {
             let text = format!("{pr} mends your {merged}, for {rows} of {task}.");
             Post::landed(
@@ -672,7 +841,8 @@ impl Post<'_, '_> {
         named: Option<OpenRow>,
     ) -> Result<(), Refusal> {
         let row = &co.row_of(task, pr, named)?;
-        self.out.print(format_args!("{}", RowLine { task, pr, row }))?;
+        self.out
+            .print(format_args!("{}", RowLine { task, pr, row }))?;
         if let RowOfPr::Taken(taken) = row {
             self.taken(co, taken, taken.task.member_id(&co.session.id))?;
         }
@@ -681,7 +851,10 @@ impl Post<'_, '_> {
 
     /// Prints each question of `read` about entries that need a yes before the merge. The link has landed, so what was
     /// not read is only said.
-    fn unagreed(&mut self, read: Result<Vec<String>, ConsentError>) -> Result<(), Refusal> {
+    fn unagreed(
+        &mut self,
+        read: Result<Vec<String>, ConsentError>,
+    ) -> Result<(), Refusal> {
         match read {
             Ok(questions) => questions
                 .iter()
@@ -699,25 +872,38 @@ impl Post<'_, '_> {
             Ok(None) => Ok(()),
             Ok(Some(linted)) => {
                 let what = match linted.refused {
-                    true => format!("{} stays a draft until each of these is a method:", pr.reference),
+                    true => format!(
+                        "{} stays a draft until each of these is a method:",
+                        pr.reference
+                    ),
                     false => format!("the lint did not read all of {}:", pr.reference),
                 };
                 self.out.print(format_args!("{what}\n{}", linted.says))
             }
-            Err(why) => self
-                .out
-                .print(format_args!("the free functions it adds were not looked at: {why}\n")),
+            Err(why) => self.out.print(format_args!(
+                "the free functions it adds were not looked at: {why}\n"
+            )),
         }
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but
     /// `linker`, how its manager sets another. The link has landed, so a message that fails is only said.
-    fn routed(&mut self, task: &Task, url: &PullRequestRef, linker: &str) -> Result<(), Refusal> {
+    fn routed(
+        &mut self,
+        task: &Task,
+        url: &PullRequestRef,
+        linker: &str,
+    ) -> Result<(), Refusal> {
         let Some(route) = &task.route else {
             return Ok(());
         };
         let id = &task.id;
-        let keys = route.answers.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+        let keys = route
+            .answers
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
         let text = format!(
             "{id}: linking {url} routed it as {name}, every triage answer no, as no {manager} routed it; its {manager} sets \
              its own route before learning with `co route {id} --yes <keys>` ({keys}).",
@@ -756,7 +942,12 @@ impl Post<'_, '_> {
 
     /// Prints what the write `planned` did to the hand file of `id` and what its rows still lack, and tells the members
     /// that a changed row names.
-    fn planned(&mut self, co: &Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
+    fn planned(
+        &mut self,
+        co: &Company<'_>,
+        id: &TaskId,
+        planned: &Planned,
+    ) -> Result<(), Refusal> {
         let (diff, file) = (planned.diff(), planned.file);
         match diff.is_empty() {
             true => self
@@ -785,7 +976,11 @@ impl Post<'_, '_> {
         }
         let task = co.store.load(id.as_str())?;
         let featureless = planned.featureless();
-        let spec: Spec = co.store.text(id.as_str(), TaskFile::Spec)?.parse().unwrap_or_default();
+        let spec: Spec = co
+            .store
+            .text(id.as_str(), TaskFile::Spec)?
+            .parse()
+            .unwrap_or_default();
         if !featureless.is_empty() && !spec.features().is_empty() {
             self.out.print(format_args!(
                 "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or `–` \
@@ -794,15 +989,26 @@ impl Post<'_, '_> {
             ))?;
         }
         let undone = planned.undone(&task, &Roster::of(co.store)?);
-        self.out
-            .print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+        self.out.print(
+            undone
+                .iter()
+                .map(|line| format!("{id}: {line}\n"))
+                .collect::<String>(),
+        )?;
         let astray = planned.astray(&task, &co.store.tasks()?.tasks);
-        self.out
-            .print(astray.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
+        self.out.print(
+            astray
+                .iter()
+                .map(|line| format!("{id}: {line}\n"))
+                .collect::<String>(),
+        )?;
         self.brief_changed(co, id, planned)?;
         if !planned.owes.is_empty() {
-            let asks = co.asks_split(id, &planned.owes, (&planned.before, &planned.after));
-            let told = format_args!("The rows stand, and the next write of the plan answers:\n{asks}\n");
+            let asks =
+                co.asks_split(id, &planned.owes, (&planned.before, &planned.after));
+            let told = format_args!(
+                "The rows stand, and the next write of the plan answers:\n{asks}\n"
+            );
             self.out.print(told)?;
         } else if co.config.routing.asks_split {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
@@ -828,7 +1034,12 @@ impl Post<'_, '_> {
 
     /// Tells each member of the task `id` but the writer that a row the `plan.md` write added or changed names, with
     /// those rows: its brief, an ask, when a row is new to it, else a notice. A brief that fails is only said.
-    fn brief_changed(&mut self, co: &Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
+    fn brief_changed(
+        &mut self,
+        co: &Company<'_>,
+        id: &TaskId,
+        planned: &Planned,
+    ) -> Result<(), Refusal> {
         let task = co.store.load(id.as_str())?;
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
@@ -836,7 +1047,11 @@ impl Post<'_, '_> {
                     .brief(id, &changed.member, Some(&changed.whole()))
                     .map_err(Refusal::from)
                     .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
-                false => self.tell(&changed.member, co.rows_changed(&task, &changed.rows), Kind::Notice),
+                false => self.tell(
+                    &changed.member,
+                    co.rows_changed(&task, &changed.rows),
+                    Kind::Notice,
+                ),
             };
             Post::landed(sent, format!("the brief to {} on {id}", changed.member));
         }
@@ -846,7 +1061,12 @@ impl Post<'_, '_> {
     /// Asks each owner of a row the write ended as done for a note and its clean-up, in a notice, or in a line of this
     /// command's output for the writer. One with no row to work on now hears the free ones too ([`Post::tell_free`]), and
     /// the leads of one left without a row hear it.
-    fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, closed: &Closed) -> Result<(), Refusal> {
+    fn rows_ended(
+        &mut self,
+        co: &mut Company<'_>,
+        id: &TaskId,
+        closed: &Closed,
+    ) -> Result<(), Refusal> {
         let roster = co.store.roster()?;
         let ended = closed.planned.ended(&roster);
         if ended.is_empty() {
@@ -858,7 +1078,9 @@ impl Post<'_, '_> {
         let after = co
             .after_ended(id, &ended, skip_last, closed.questions.clone())
             .or_else(|error| {
-                let what = format!("the word to the leads of {id} that a member has no row left");
+                let what = format!(
+                    "the word to the leads of {id} that a member has no row left"
+                );
                 Post::landed(Err(error.into()), what);
                 let busy = co.busy(&roster)?;
                 Ok::<_, CompanyError>(AfterEnded {
@@ -868,7 +1090,10 @@ impl Post<'_, '_> {
             })?;
         for ended in ended {
             let text = format!("{id} {ended}");
-            match (after.busy.contains_key(&ended.member), ended.member == co.session.id) {
+            match (
+                after.busy.contains_key(&ended.member),
+                ended.member == co.session.id,
+            ) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,
                 (true, true) => self.out.print(format_args!("{text}\n"))?,
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
@@ -877,7 +1102,10 @@ impl Post<'_, '_> {
                 let told = self.notify_last_row(task, &roster, &writer, last);
                 Post::landed(
                     told,
-                    format!("the word to the leads of {id} that {} has no row left", ended.member),
+                    format!(
+                        "the word to the leads of {id} that {} has no row left",
+                        ended.member
+                    ),
                 );
             }
         }

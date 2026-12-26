@@ -2,15 +2,32 @@
 
 use std::fmt;
 
-use co_core::{At, PullRequestRef, Repo, Sha};
-use co_github::{Act, Seen};
+use co_core::{
+    At,
+    PullRequestRef,
+    Repo,
+    Sha,
+};
+use co_github::{
+    Act,
+    Seen,
+};
 use co_store::called::called;
-use jiff::Timestamp;
-use jiff::civil::Date;
-use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    civil::Date,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::messages::record::{Merged, SelfMergeEnded, SelfMergeStarted};
+use crate::messages::record::{
+    Merged,
+    SelfMergeEnded,
+    SelfMergeStarted,
+};
 
 /// One merge the daemon started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,7 +43,9 @@ pub struct StartedMerge {
 impl StartedMerge {
     /// The UTC day it started.
     pub fn day(&self) -> Date {
-        Timestamp::from(self.start.at).to_zoned(TimeZone::UTC).date()
+        Timestamp::from(self.start.at)
+            .to_zoned(TimeZone::UTC)
+            .date()
     }
 
     /// Whether it merged: GitHub showed it done, or its commit came after an end that nobody could tell.
@@ -34,7 +53,8 @@ impl StartedMerge {
         match self.ended.as_ref().map(|ended| &ended.seen) {
             Some(Seen::Done { .. }) => true,
             Some(Seen::NotDone { .. }) => false,
-            Some(Seen::Unknown { .. } | Seen::Runs { .. } | Seen::Waits { .. }) | None => self.commit.is_some(),
+            Some(Seen::Unknown { .. } | Seen::Runs { .. } | Seen::Waits { .. })
+            | None => self.commit.is_some(),
         }
     }
 
@@ -55,7 +75,11 @@ impl fmt::Display for StartedMerge {
     /// The pull request, its head, how it ended, the commit it made, whose account GitHub shows and whose approves
     /// counted.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let StartedMerge { start, ended, commit } = self;
+        let StartedMerge {
+            start,
+            ended,
+            commit,
+        } = self;
         if let Some(pr) = start.pr() {
             write!(f, "{pr} at {}: ", start.act.head())?;
         }
@@ -70,12 +94,18 @@ impl fmt::Display for StartedMerge {
                 }
             }
             Some(Seen::NotDone { why }) => write!(f, "not merged ({})", why.trim_end())?,
-            Some(Seen::Unknown { why, .. }) => write!(f, "nobody can tell ({})", why.trim_end())?,
+            Some(Seen::Unknown { why, .. }) => {
+                write!(f, "nobody can tell ({})", why.trim_end())?
+            }
             Some(Seen::Done { .. } | Seen::Runs { .. } | Seen::Waits { .. }) | None => {
                 f.write_str("started, its end is not known yet")?;
             }
         }
-        let approved: Vec<String> = start.approved.iter().map(|name| called(name).to_string()).collect();
+        let approved: Vec<String> = start
+            .approved
+            .iter()
+            .map(|name| called(name).to_string())
+            .collect();
         write!(f, "; approved by {}", approved.join(", "))
     }
 }
@@ -95,7 +125,10 @@ impl SelfMerges {
 
     /// `ended` is of the last one started on its pull request.
     pub(crate) fn ended(&mut self, ended: &SelfMergeEnded) {
-        let last = self.0.iter_mut().rfind(|merge| merge.start.pr() == Some(&ended.pr));
+        let last = self
+            .0
+            .iter_mut()
+            .rfind(|merge| merge.start.pr() == Some(&ended.pr));
         if let Some(last) = last {
             last.ended = Some(ended.clone());
         }
@@ -103,14 +136,22 @@ impl SelfMerges {
 
     /// The pull request of `merged` merged, whoever did it.
     pub(crate) fn merged(&mut self, merged: &Merged) {
-        let last = self.0.iter_mut().rfind(|merge| merge.start.pr() == Some(&merged.pr));
-        if let Some(last) = last.filter(|last| last.start.act.head().as_str() == merged.head) {
+        let last = self
+            .0
+            .iter_mut()
+            .rfind(|merge| merge.start.pr() == Some(&merged.pr));
+        if let Some(last) =
+            last.filter(|last| last.start.act.head().as_str() == merged.head)
+        {
             last.commit = Some(merged.commit.clone());
         }
     }
 
     /// Those started on the UTC day `day` or later.
-    pub(crate) fn since(&self, day: Date) -> impl DoubleEndedIterator<Item = &StartedMerge> {
+    pub(crate) fn since(
+        &self,
+        day: Date,
+    ) -> impl DoubleEndedIterator<Item = &StartedMerge> {
         self.0.iter().filter(move |merge| merge.day() >= day)
     }
 
@@ -118,8 +159,14 @@ impl SelfMerges {
         self.0.iter().filter(|merge| merge.ended.is_none())
     }
 
-    fn at<'m>(&'m self, pr: &'m PullRequestRef, head: &'m Sha) -> impl Iterator<Item = &'m StartedMerge> {
-        let at = move |merge: &&StartedMerge| merge.start.pr() == Some(pr) && merge.start.act.head() == head;
+    fn at<'m>(
+        &'m self,
+        pr: &'m PullRequestRef,
+        head: &'m Sha,
+    ) -> impl Iterator<Item = &'m StartedMerge> {
+        let at = move |merge: &&StartedMerge| {
+            merge.start.pr() == Some(pr) && merge.start.act.head() == head
+        };
         self.0.iter().filter(at)
     }
 
@@ -131,7 +178,10 @@ impl SelfMerges {
     /// When the one on `pr` at `head` ended that was refused and may start once more.
     pub(crate) fn refused_at(&self, pr: &PullRequestRef, head: &Sha) -> Option<At> {
         let ended = self.at(pr, head).filter_map(|merge| merge.ended.as_ref());
-        ended.filter(|ended| ended.again).map(|ended| ended.at).last()
+        ended
+            .filter(|ended| ended.again)
+            .map(|ended| ended.at)
+            .last()
     }
 
     /// Whether one in `repo` has not ended.

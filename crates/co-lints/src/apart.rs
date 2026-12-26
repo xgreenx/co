@@ -1,16 +1,36 @@
 //! Files read in a process of their own: a text that nests deep enough ends the process that parses it, and nothing in
 //! that process can stop this.
 
-use std::io::{self, Read, Write};
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    io::{
+        self,
+        Read,
+        Write,
+    },
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner as _, Done, RunError, System};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Done,
+    RunError,
+    System,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::change::{Added, Edited};
-use crate::free::Free;
+use crate::{
+    change::{
+        Added,
+        Edited,
+    },
+    free::Free,
+};
 
 /// How long one process may read.
 const READ: Duration = Duration::from_secs(30);
@@ -67,8 +87,11 @@ impl Sides {
     /// Reads the files on `input`, the text of each before and after, and writes the [`Sides`] of each on a line of
     /// `output` before it reads the next: whoever waits knows at which file it ended.
     pub fn answer(input: impl Read, mut output: impl Write) -> io::Result<()> {
-        let files: Vec<(Option<String>, Option<String>)> = serde_json::from_reader(input)?;
-        let free = |text: Option<String>| text.map_or_else(|| Ok(Vec::new()), |text| Free::of(&text));
+        let files: Vec<(Option<String>, Option<String>)> =
+            serde_json::from_reader(input)?;
+        let free = |text: Option<String>| {
+            text.map_or_else(|| Ok(Vec::new()), |text| Free::of(&text))
+        };
         for (before, after) in files {
             let sides = Sides {
                 before: free(before).ok(),
@@ -88,7 +111,8 @@ impl Reader {
     pub fn added(&self, files: &[Edited<'_>]) -> Result<Added, ReadError> {
         let mut read: Vec<Option<Sides>> = Vec::with_capacity(files.len());
         while let Some(left) = files.get(read.len()..).filter(|left| !left.is_empty()) {
-            let texts: Vec<_> = left.iter().map(|file| (file.before, file.after)).collect();
+            let texts: Vec<_> =
+                left.iter().map(|file| (file.before, file.after)).collect();
             let done = match self.0.answer(serde_json::to_vec(&texts)?) {
                 Err(RunError::Timeout { .. }) => {
                     read.resize(files.len(), None);
@@ -99,13 +123,18 @@ impl Reader {
             // A line cut short is no answer.
             let lines = done.stdout.split_inclusive(|byte| *byte == b'\n');
             let whole = lines.filter(|line| line.ends_with(b"\n")).take(left.len());
-            let told: Vec<Sides> = whole.map(serde_json::from_slice).collect::<Result<_, _>>()?;
+            let told: Vec<Sides> = whole
+                .map(serde_json::from_slice)
+                .collect::<Result<_, _>>()?;
             let (told_of, given) = (told.len(), left.len());
             read.extend(told.into_iter().map(Some));
             if told_of < given {
                 if done.signal.is_none() {
                     done.checked()?;
-                    return Err(ReadError::Short { told: told_of, given });
+                    return Err(ReadError::Short {
+                        told: told_of,
+                        given,
+                    });
                 }
                 read.push(None);
             }

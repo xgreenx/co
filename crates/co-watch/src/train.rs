@@ -2,23 +2,48 @@
 //! daemon anew, and this duty starts it again whenever something moved that it may wait for. What it opened goes to the
 //! reviewers, and what stopped it is told to a team lead once.
 
-use std::fs;
-use std::io;
-use std::mem;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{IfThere as _, PullRequestRef, Refusal, Replace as _, Repo, Sha, TEAM_LEAD};
+use co_core::{
+    IfThere as _,
+    PullRequestRef,
+    Refusal,
+    Replace as _,
+    Repo,
+    Sha,
+    TEAM_LEAD,
+};
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::duty::news::{Bell, BellNews};
-use crate::duty::{Duty, News, Tell};
-use crate::event::GitHubEvent;
-use crate::hook::Kind;
-use crate::prs::Hears;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        Tell,
+        news::{
+            Bell,
+            BellNews,
+        },
+    },
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears,
+};
 
 /// How often the duty looks with no news, for an event that never came.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -114,9 +139,14 @@ impl Hears for TrainNews {
             Kind::WorkflowRun => {
                 event.repo == self.program
                     && !event.going
-                    && event.workflow.as_ref().is_none_or(|file| *file == self.releases)
+                    && event
+                        .workflow
+                        .as_ref()
+                        .is_none_or(|file| *file == self.releases)
             }
-            Kind::Push => event.repo == self.company && event.branch.as_deref() == Some(MAIN),
+            Kind::Push => {
+                event.repo == self.company && event.branch.as_deref() == Some(MAIN)
+            }
             _ => false,
         };
         if ours {
@@ -209,8 +239,14 @@ impl<D: Drives> Duty for Train<D> {
         Ok(self.rung.taken())
     }
 
-    fn pass(&mut self, told: &mut TrainTold, _now: Timestamp) -> Result<Vec<Tell>, TrainError> {
-        let last = fs::read(&self.last_call).if_there().map_err(|e| self.failed(e))?;
+    fn pass(
+        &mut self,
+        told: &mut TrainTold,
+        _now: Timestamp,
+    ) -> Result<Vec<Tell>, TrainError> {
+        let last = fs::read(&self.last_call)
+            .if_there()
+            .map_err(|e| self.failed(e))?;
         let last: Option<LastCall> = last
             .map(|last| serde_json::from_slice(&last))
             .transpose()
@@ -225,7 +261,9 @@ impl<D: Drives> Duty for Train<D> {
                 match end {
                     End::Opened(opened) => self.drives.offer(opened)?,
                     End::Missed(_) if !told.missed => {}
-                    End::Stopped(why) | End::Missed(why) if told.told.as_ref() != Some(why) => {
+                    End::Stopped(why) | End::Missed(why)
+                        if told.told.as_ref() != Some(why) =>
+                    {
                         tells.push(Tell::ask(
                             TEAM_LEAD,
                             format!("**`co version next` stopped.**\n{why}"),

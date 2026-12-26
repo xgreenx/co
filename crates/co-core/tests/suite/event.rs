@@ -3,7 +3,18 @@
 //! `fixtures/event/every-kind.jsonl` is one line of every kind as the live logs hold it: field order, defaults and
 //! escapes. A new kind adds its line; a line there never changes, since the logs keep it.
 
-use co_core::{Body, Decision, Event, EventError, Fix, Scope, Tags, Trigger, Verdict, json_lines};
+use co_core::{
+    Body,
+    Decision,
+    Event,
+    EventError,
+    Fix,
+    Scope,
+    Tags,
+    Trigger,
+    Verdict,
+    json_lines,
+};
 use co_fixtures::tasks::commit_id;
 use serde::Deserialize;
 
@@ -18,11 +29,16 @@ struct Edge {
 }
 
 fn edge() -> Edge {
-    toml::from_str(include_str!("../fixtures/event/edge.toml")).expect("the fixture parses")
+    toml::from_str(include_str!("../fixtures/event/edge.toml"))
+        .expect("the fixture parses")
 }
 
 fn verdict(line: &str) -> Verdict {
-    match Event::from_json(line).expect("a line").expect("a known kind").body {
+    match Event::from_json(line)
+        .expect("a line")
+        .expect("a known kind")
+        .body
+    {
         Body::Verdict(v) => *v,
         other => panic!("not a verdict: {other:?}"),
     }
@@ -35,7 +51,9 @@ fn each_kind_comes_back_as_written() {
     let lines = json_lines(text);
     assert_eq!(lines.len(), 59);
     for line in lines {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
 }
@@ -46,7 +64,9 @@ fn each_kind_comes_back_as_written() {
 #[test]
 fn each_form_of_a_subject_comes_back_as_written() {
     for line in json_lines(include_str!("../fixtures/event/subjects.jsonl")) {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
 }
@@ -57,7 +77,9 @@ fn each_form_of_a_subject_comes_back_as_written() {
 #[test]
 fn a_verdict_in_a_role_no_settings_name_comes_back_as_written() {
     for line in json_lines(include_str!("../fixtures/event/unnamed-roles.jsonl")) {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
 }
@@ -98,7 +120,10 @@ fn a_line_without_a_version_is_refused() {
 /// A kind this version does not know is skipped: writers at newer commits share the log.
 #[test]
 fn an_unknown_kind_reads_as_none() {
-    assert_eq!(Event::from_json(&edge().unknown_kind).expect("a line"), None);
+    assert_eq!(
+        Event::from_json(&edge().unknown_kind).expect("a line"),
+        None
+    );
 }
 
 /// A known kind without its session is refused.
@@ -106,7 +131,10 @@ fn an_unknown_kind_reads_as_none() {
 fn a_known_kind_without_its_session_is_refused() {
     assert!(matches!(
         Event::from_json(&edge().no_session),
-        Err(EventError::Envelope { field: "session", .. })
+        Err(EventError::Envelope {
+            field: "session",
+            ..
+        })
     ));
 }
 
@@ -159,7 +187,8 @@ fn a_verdict_with_fields_nothing_reads_reads_without_them() {
 #[test]
 fn checks_name_the_one_decision_that_covers_a_change() {
     let covers = |checks: &[&str]| {
-        let checks: Vec<String> = checks.iter().map(|check| (*check).to_owned()).collect();
+        let checks: Vec<String> =
+            checks.iter().map(|check| (*check).to_owned()).collect();
         Verdict::covers(&checks)
     };
     assert_eq!(
@@ -188,9 +217,15 @@ fn a_covers_check_names_one_decision_id() {
         "covers:P-0002,P-0003",
         "covers:P-0002\n",
     ];
-    let covers = |check: &str| Verdict::covers(&["build".to_owned(), check.to_owned()]).map(|id| id.to_string());
+    let covers = |check: &str| {
+        Verdict::covers(&["build".to_owned(), check.to_owned()]).map(|id| id.to_string())
+    };
     for check in named {
-        assert_eq!(covers(check).as_deref(), check.strip_prefix(Verdict::COVERS), "{check}");
+        assert_eq!(
+            covers(check).as_deref(),
+            check.strip_prefix(Verdict::COVERS),
+            "{check}"
+        );
     }
     for check in misnamed.into_iter().chain(["P-0002", "cover:P-0001"]) {
         assert_eq!(covers(check), None, "{check:?}");
@@ -224,7 +259,12 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
     );
     assert_eq!((whole.read, whole.since_base), (Some(Scope::Whole), None));
     assert_eq!(
-        (since.findings.len(), since.read, since.since_base, since.since_bytes),
+        (
+            since.findings.len(),
+            since.read,
+            since.since_base,
+            since.since_bytes
+        ),
         (0, Some(Scope::Since), Some(commit_id("abc")), 12)
     );
 }
@@ -234,7 +274,9 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
 #[test]
 fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
     let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"changes","checks":[],"note":"","required":[],"name":"","base_sha":"def0000000000000000000000000000000000000","findings":[{"where":"src/a.rs:12","trigger":"realistic","fix":"small","rule":"D-122","text":"A finding."}],"read":"since","since_base":"abc0000000000000000000000000000000000000","since_bytes":12}"#;
-    let event = Event::from_json(line).expect("reads").expect("a known kind");
+    let event = Event::from_json(line)
+        .expect("reads")
+        .expect("a known kind");
     assert_eq!(event.to_json().expect("writes"), line);
 }
 
@@ -290,7 +332,9 @@ fn a_finding_without_its_text_reads_it_empty() {
 #[test]
 fn a_typed_line_comes_back_as_written() {
     for line in json_lines(include_str!("../fixtures/event/typed.jsonl")) {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
 }

@@ -2,16 +2,30 @@
 
 use std::fmt;
 
-use clap::{ArgGroup, Args, Subcommand};
-use co_core::{Refusal, TaskId};
-use co_review::company::Company;
-use co_review::plan::Planned;
-use co_review::plan_row::RowWrite;
-use co_review::split::SplitAnswer;
-use co_review::steps::Stepped;
-use co_store::NewCell;
-use co_store::order::Subtask;
-use co_store::steps::{GivenSteps, Steps};
+use clap::{
+    ArgGroup,
+    Args,
+    Subcommand,
+};
+use co_core::{
+    Refusal,
+    TaskId,
+};
+use co_review::{
+    company::Company,
+    plan::Planned,
+    plan_row::RowWrite,
+    split::SplitAnswer,
+    steps::Stepped,
+};
+use co_store::{
+    NewCell,
+    order::Subtask,
+    steps::{
+        GivenSteps,
+        Steps,
+    },
+};
 
 use crate::cmd::msg::BodyFile;
 
@@ -102,7 +116,10 @@ impl PlanStepsArgs {
             ));
         }
         for step in stepped.lost {
-            told.push_str(&format!("no longer a step, and its mark went with it: {}\n", step.text));
+            told.push_str(&format!(
+                "no longer a step, and its mark went with it: {}\n",
+                step.text
+            ));
         }
         Ok(told)
     }
@@ -136,7 +153,9 @@ impl PlanRowArgs {
     /// Writes the row through `co`: its task, and what was written.
     pub fn write(self, co: &mut Company<'_>) -> Result<(TaskId, Planned), Refusal> {
         let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
-        let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+        let split = split
+            .as_deref()
+            .map_or(SplitAnswer::Missing, SplitAnswer::Given);
         let steps = self
             .steps_file
             .as_ref()

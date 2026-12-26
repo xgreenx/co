@@ -1,21 +1,48 @@
 //! The free rows a member can take now, over every open task, as `co take` lists them and as a member whose last row
 //! ends hears them.
 
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    fmt,
+    sync::Arc,
+};
 
-use co_core::StaffLimits;
-use co_core::daemon::Route;
-use co_store::roster::{Member, Roster, Session};
-use co_store::store::ReadStore;
-use co_store::task::Task;
-use co_store::{Label, OwnerCell, Plan, Row};
+use co_core::{
+    StaffLimits,
+    daemon::Route,
+};
+use co_store::{
+    Label,
+    OwnerCell,
+    Plan,
+    Row,
+    roster::{
+        Member,
+        Roster,
+        Session,
+    },
+    store::ReadStore,
+    task::Task,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::last_row::{Board, Open};
-use crate::take::{Taker, Takes as _};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    last_row::{
+        Board,
+        Open,
+    },
+    take::{
+        Taker,
+        Takes as _,
+    },
+};
 
 /// `rows.free`: what the caller can take now, from the plans the daemon keeps.
 pub struct FreeRoute;
@@ -127,7 +154,9 @@ impl fmt::Display for FreeRows {
         }
         f.write_str("Free for you, the one to take first at the top:")?;
         self.0.iter().try_for_each(|row| match row.meant_for() {
-            Some(member) => write!(f, "\n- {row} (It names {member}, who has not begun it.)"),
+            Some(member) => {
+                write!(f, "\n- {row} (It names {member}, who has not begun it.)")
+            }
             None => write!(f, "\n- {row}"),
         })
     }
@@ -135,7 +164,11 @@ impl fmt::Display for FreeRows {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// `staff` where a take gives a row that names a member who has not begun it to the others of its role too.
-    pub(crate) fn sharing<'r>(&self, staff: &'r Roster, now: Timestamp) -> Option<&'r Roster> {
+    pub(crate) fn sharing<'r>(
+        &self,
+        staff: &'r Roster,
+        now: Timestamp,
+    ) -> Option<&'r Roster> {
         self.config.routing.frees_named_rows(now).then_some(staff)
     }
 

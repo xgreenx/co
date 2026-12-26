@@ -1,23 +1,36 @@
 //! The calls that went to GitHub, counted by payer and route, and what GitHub says is left of each limit.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::fmt;
-use std::mem;
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    fmt,
+    mem,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    thread,
+};
 
-use co_core::{Meter, Whole as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Meter,
+    Whole as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::github::Result;
-use crate::github::api::Api;
-use crate::github::asks::Asks;
-use crate::github::error::GitHubError;
-use crate::github::gh::Gh;
-use crate::github::pause::Quota;
-use crate::github::process::Run as _;
-use crate::github::work::Working;
+use crate::github::{
+    Result,
+    api::Api,
+    asks::Asks,
+    error::GitHubError,
+    gh::Gh,
+    pause::Quota,
+    process::Run as _,
+    work::Working,
+};
 
 /// The calls since they were last taken. Its clones share them. A list read through all its pages is one call.
 #[derive(Clone, Debug, Default)]
@@ -26,12 +39,20 @@ pub struct Counts(Arc<Mutex<BTreeMap<Counted, Times>>>);
 impl Counts {
     /// Counts `gh <args>`, asked for `payer`, which ended as `answer`.
     pub(crate) fn note<T>(&self, payer: Payer, args: &[&str], answer: &Result<T>) {
-        self.adds(payer, args, answer.as_ref().is_err_and(GitHubError::limited));
+        self.adds(
+            payer,
+            args,
+            answer.as_ref().is_err_and(GitHubError::limited),
+        );
     }
 
     /// Counts `gh <args>` on the login `gh` holds, which a program of its own ran and `printed` on standard error.
     pub fn ran(&self, args: &[&str], printed: &str) {
-        self.adds(Payer::Holder, args, printed.to_lowercase().contains("rate limit"));
+        self.adds(
+            Payer::Holder,
+            args,
+            printed.to_lowercase().contains("rate limit"),
+        );
     }
 
     fn adds(&self, payer: Payer, args: &[&str], refused: bool) {
@@ -89,7 +110,8 @@ impl Part {
 
     /// The part that runs here: the one the thread works for, else by the thread's name.
     pub fn here() -> Part {
-        PART.with_borrow(Option::clone).unwrap_or_else(Part::of_thread)
+        PART.with_borrow(Option::clone)
+            .unwrap_or_else(Part::of_thread)
     }
 
     /// The part that this thread's name says.
@@ -186,7 +208,10 @@ impl Route {
         Route(match args {
             ["api", "graphql", .., query] => format!("graphql {}", Route::query(query)),
             ["api", "-X", method, path, ..] => format!("{method} {}", Route::path(path)),
-            ["api", "--paginate" | "-H", rest @ ..] => rest.last().map(|path| Route::path(path)).unwrap_or_default(),
+            ["api", "--paginate" | "-H", rest @ ..] => rest
+                .last()
+                .map(|path| Route::path(path))
+                .unwrap_or_default(),
             ["api", path, ..] => Route::path(path),
             [command, what, ..] => format!("{command} {what}"),
             args => args.join(" "),
@@ -200,7 +225,8 @@ impl Route {
             let kinds = ["fragment ", "query ", "mutation "];
             kinds.iter().find_map(|kind| line.strip_prefix(kind))
         });
-        let name = named.and_then(|rest| rest.split(|c: char| !c.is_ascii_alphanumeric()).next());
+        let name = named
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_alphanumeric()).next());
         name.filter(|name| !name.is_empty()).unwrap_or("unnamed")
     }
 
@@ -214,12 +240,21 @@ impl Route {
         };
         let mut kept: Vec<&str> = Vec::new();
         for part in path.split('/') {
-            if let ["compare"] | ["commits", "heads" | "tags"] | ["rules", "branches"] = kept.as_slice() {
+            if let ["compare"] | ["commits", "heads" | "tags"] | ["rules", "branches"] =
+                kept.as_slice()
+            {
                 break;
             }
             kept.push(match part {
-                number if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => "N",
-                sha if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => "SHA",
+                number
+                    if !number.is_empty()
+                        && number.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    "N"
+                }
+                sha if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    "SHA"
+                }
                 word => word,
             });
         }
@@ -296,7 +331,8 @@ impl Gh {
             },
         };
         let command = self.api.tool.command(&["api", "rate_limit"]).env(env);
-        let answer: RateLimit = Api::read("rate_limit", &command.answer(&self.api.tool.process)?)?;
+        let answer: RateLimit =
+            Api::read("rate_limit", &command.answer(&self.api.tool.process)?)?;
         Ok(Some(answer.resources))
     }
 }

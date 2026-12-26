@@ -1,20 +1,49 @@
 //! What a member's own reviews missed, which it is asked about after its next one: what keeps the review after that
 //! from missing it.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    sync::Arc,
+};
 
-use co_core::{Body, Decision, Refusal, ReviewsJudged, Tags, TaskId, Trigger};
-use co_store::roster::Directory;
-use co_store::task::{Given, Task, Tasks as _};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Body,
+    Decision,
+    Refusal,
+    ReviewsJudged,
+    Tags,
+    TaskId,
+    Trigger,
+};
+use co_store::{
+    roster::Directory,
+    task::{
+        Given,
+        Task,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::finish::MetAnswer;
-use crate::finish::fault::Speaker;
-use crate::finish::met::Asked;
-use crate::hindsight::{Met, What};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    finish::{
+        MetAnswer,
+        fault::Speaker,
+        met::Asked,
+    },
+    hindsight::{
+        Met,
+        What,
+    },
+};
 
 /// The most that one review asks about.
 const MOST: usize = 3;
@@ -54,15 +83,27 @@ fn line(finding: &Tags) -> String {
 }
 
 /// What of `task` the reviews of `own` missed, as it showed from `since` to `until`, each with when.
-fn missed(task: &Task, own: &str, since: Timestamp, until: Timestamp) -> Vec<(Timestamp, Met)> {
-    let given: Vec<Given<'_>> = task.verdicts().filter(|given| given.body.beside.is_none()).collect();
+fn missed(
+    task: &Task,
+    own: &str,
+    since: Timestamp,
+    until: Timestamp,
+) -> Vec<(Timestamp, Met)> {
+    let given: Vec<Given<'_>> = task
+        .verdicts()
+        .filter(|given| given.body.beside.is_none())
+        .collect();
     let mut found = Vec::new();
     for (place, no) in given.iter().enumerate() {
         let at = Timestamp::from(no.at);
         let Some(pr) = no.body.subject.pull_request() else {
             continue;
         };
-        if at < since || at > until || no.body.decision != Decision::Changes || task.self_reviewer(pr) == Some(own) {
+        if at < since
+            || at > until
+            || no.body.decision != Decision::Changes
+            || task.self_reviewer(pr) == Some(own)
+        {
             continue;
         }
         let before = given[..place].iter().rev().find(|mine| {
@@ -70,7 +111,9 @@ fn missed(task: &Task, own: &str, since: Timestamp, until: Timestamp) -> Vec<(Ti
                 && mine.body.subject == no.body.subject
                 && mine.body.role == no.body.role
         });
-        if before.is_none_or(|mine| mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha) {
+        if before.is_none_or(|mine| {
+            mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha
+        }) {
             continue;
         }
         let pr = pr.clone();
@@ -79,7 +122,9 @@ fn missed(task: &Task, own: &str, since: Timestamp, until: Timestamp) -> Vec<(Ti
             What::OwnBack { pr }
         } else {
             let mut findings = no.body.findings.iter();
-            let Some(real) = findings.find(|finding| finding.trigger == Trigger::Realistic) else {
+            let Some(real) =
+                findings.find(|finding| finding.trigger == Trigger::Realistic)
+            else {
                 continue;
             };
             let (by, finding) = (task.reviewer(by, no.body).to_owned(), line(real));
@@ -94,7 +139,12 @@ fn missed(task: &Task, own: &str, since: Timestamp, until: Timestamp) -> Vec<(Ti
 impl Company<'_> {
     /// What the reviews of `own` in `tasks` missed by `until`, the newest first. Each once: nothing it answered for, on
     /// whichever task, and nothing of a closed one, whose words stay with its members.
-    fn owed(&self, tasks: &[Arc<Task>], own: &str, until: Timestamp) -> Result<Vec<Met>, CompanyError> {
+    fn owed(
+        &self,
+        tasks: &[Arc<Task>],
+        own: &str,
+        until: Timestamp,
+    ) -> Result<Vec<Met>, CompanyError> {
         let closed = self.build.closed_tasks()?;
         let mut said = BTreeSet::new();
         let mut found = Vec::new();
@@ -112,7 +162,10 @@ impl Company<'_> {
         }
         found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let open = found.into_iter().map(|(_, met)| met);
-        Ok(open.filter(|met| said.insert(met.to_string())).take(MOST).collect())
+        Ok(open
+            .filter(|met| said.insert(met.to_string()))
+            .take(MOST)
+            .collect())
     }
 
     /// What this session's member has to say of its reviews with its next verdict.
@@ -127,9 +180,16 @@ impl Company<'_> {
     /// Records in `task_id` what this session's member says of what its reviews had missed by its last verdict, before
     /// its next one. Refused while it has not said it of each. Where it owes nothing, the answers are those of a command
     /// sent again, and nothing is written.
-    pub fn judge_reviews(&mut self, task_id: &TaskId, answers: &[MetAnswer]) -> Result<(), CompanyError> {
+    pub fn judge_reviews(
+        &mut self,
+        task_id: &TaskId,
+        answers: &[MetAnswer],
+    ) -> Result<(), CompanyError> {
         let directory = Directory::load(self.store)?;
-        let own = directory.member(&self.session).unwrap_or(&self.session.id).to_owned();
+        let own = directory
+            .member(&self.session)
+            .unwrap_or(&self.session.id)
+            .to_owned();
         let tasks = self.store.tasks()?.tasks;
         let last = tasks.iter().filter_map(|task| {
             let mut given = task.verdicts().rev();
@@ -137,7 +197,9 @@ impl Company<'_> {
                 .find(|given| task.member_id(given.session) == own)
                 .map(|given| given.at)
         });
-        let Some(last) = last.max() else { return Ok(()) };
+        let Some(last) = last.max() else {
+            return Ok(())
+        };
         let owed = self.owed(&tasks, &own, last.into())?;
         if owed.is_empty() {
             return Ok(());

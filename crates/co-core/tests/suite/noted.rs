@@ -1,10 +1,21 @@
 //! Each read of a setting reaches the process's listener.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Mutex,
+};
 
-use co_core::{Acts, Build, Seen, Whole as _, listen};
+use co_core::{
+    Acts,
+    Build,
+    Seen,
+    Whole as _,
+    listen,
+};
 use tempfile::TempDir;
 
 /// What a read found, as the listener keeps it.
@@ -79,7 +90,10 @@ fn the_acts_and_whether_an_app_stands_are_heard() {
     let app = Acts::has_app(&acts, folder.path()).expect("whether an app stands");
     Acts::read(&acts, app).expect("the acts");
 
-    assert_eq!(heard(&acts.join("acts.toml")), Some(Heard::Text(Vec::new())));
+    assert_eq!(
+        heard(&acts.join("acts.toml")),
+        Some(Heard::Text(Vec::new()))
+    );
     assert_eq!(heard(&acts.join("app.toml")), Some(Heard::Missing));
     drop(alone);
 }

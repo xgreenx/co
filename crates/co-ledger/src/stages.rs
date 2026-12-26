@@ -1,15 +1,30 @@
 //! `stages.read`: how far each open row of the plans is, and what comes next for it, as the daemon tells it.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, PullRequestRef, TaskId};
-use co_store::order::Subtask;
-use co_store::steps::Steps;
-use co_store::{OwnerWords, Requested, RowRequest, Stage, Stood};
+use co_core::{
+    At,
+    PullRequestRef,
+    TaskId,
+    daemon::Route,
+};
+use co_store::{
+    OwnerWords,
+    Requested,
+    RowRequest,
+    Stage,
+    Stood,
+    order::Subtask,
+    steps::Steps,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::gripes::Minutes;
 
@@ -64,7 +79,11 @@ impl Shown<'_> {
     }
 
     fn mark(&self) -> &'static str {
-        if self.last_known { "as last known: " } else { "" }
+        if self.last_known {
+            "as last known: "
+        } else {
+            ""
+        }
     }
 }
 
@@ -122,7 +141,12 @@ impl From<&Steps> for StepsDone {
 
 impl Standing {
     /// That of a row that stands as `stood`, with its `requests`, its `steps` and its `time`.
-    pub fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>, time: Option<TimeUsed>) -> Standing {
+    pub fn of(
+        stood: &Stood,
+        requests: &[RowRequest],
+        steps: Option<&Steps>,
+        time: Option<TimeUsed>,
+    ) -> Standing {
         let writes = stood.next.writes(requests, steps);
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
@@ -166,7 +190,8 @@ impl fmt::Display for Standing {
             write!(f, "; last change {moved}")?;
         }
         if all > 0 {
-            let links: Vec<String> = self.requests.iter().map(ToString::to_string).collect();
+            let links: Vec<String> =
+                self.requests.iter().map(ToString::to_string).collect();
             write!(f, "; {}", links.join(" "))?;
         }
         Ok(())
@@ -187,14 +212,31 @@ impl Stages {
     /// How far `row` is, as last known where nobody told of it since; none where nobody ever did.
     pub fn shown(&self, row: &Subtask) -> Option<Shown<'_>> {
         let told = self.rows.get(row).map(|standing| (standing, false));
-        let (standing, last_known) = told.or_else(|| Some((self.before.get(row)?, true)))?;
-        Some(Shown { standing, last_known })
+        let (standing, last_known) =
+            told.or_else(|| Some((self.before.get(row)?, true)))?;
+        Some(Shown {
+            standing,
+            last_known,
+        })
     }
 
     /// Every row of which anybody ever told, as [`Stages::shown`] gives it.
     pub fn all_shown(&self) -> impl Iterator<Item = (&Subtask, Shown<'_>)> {
-        let of = |last_known| move |(row, standing)| (row, Shown { standing, last_known });
-        self.rows.iter().map(of(false)).chain(self.before.iter().map(of(true)))
+        let of = |last_known| {
+            move |(row, standing)| {
+                (
+                    row,
+                    Shown {
+                        standing,
+                        last_known,
+                    },
+                )
+            }
+        };
+        self.rows
+            .iter()
+            .map(of(false))
+            .chain(self.before.iter().map(of(true)))
     }
 
     /// The rows of `task` by their stage, as last known where nobody told of one since.

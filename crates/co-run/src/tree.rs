@@ -1,15 +1,34 @@
 //! The files a run tests, fixed as one tree of git when it is asked for: the clone may change while the run waits.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-use std::{fs, io};
+use std::{
+    ffi::OsStr,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use crate::entry::What;
-use crate::lanes::Lane;
-use crate::package::Manifest;
+use crate::{
+    entry::What,
+    lanes::Lane,
+    package::Manifest,
+};
 use co_core::{
-    Command, CommandRunner, Env, GitDir, NotASha, ORIGIN_MAIN, Refusal, Refuses, Repo, RunError, Sha, System,
+    Command,
+    CommandRunner,
+    Env,
+    GitDir,
+    NotASha,
+    ORIGIN_MAIN,
+    Refusal,
+    Refuses,
+    Repo,
+    RunError,
+    Sha,
+    System,
 };
 
 /// How long git has for each step.
@@ -78,15 +97,24 @@ impl Files {
     /// The lane of `command` over them. The build of one package that is of no repository and takes no code but the
     /// registry's is short; a program that it starts may take any time.
     pub fn lane(&self, command: &[String]) -> Lane {
-        let cargo = Files::cargo_here(command) && command.get(1).is_some_and(|verb| verb != "run");
+        let cargo = Files::cargo_here(command)
+            && command.get(1).is_some_and(|verb| verb != "run");
         let top = self.folder.as_os_str().is_empty();
-        let small = cargo && top && self.repo.is_none() && Manifest::of(&self.clone).is_some_and(|its| its.alone());
-        if small { Lane::Short } else { Lane::of(command) }
+        let small = cargo
+            && top
+            && self.repo.is_none()
+            && Manifest::of(&self.clone).is_some_and(|its| its.alone());
+        if small {
+            Lane::Short
+        } else {
+            Lane::of(command)
+        }
     }
 
     /// The files of the clone `folder` is in. The clone's own index stays as it is.
     pub fn of(folder: &Path) -> Result<Files, TreeError> {
-        let git = GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
+        let git =
+            GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
         let clone = git.checkout().to_owned();
         let spare = tempfile::tempdir()?;
         let index = spare.path().join("index");
@@ -126,21 +154,30 @@ impl Files {
             ORIGIN_MAIN,
             tree,
         ];
-        let named = Files::git(&self.clone, None, &changed)
-            .or_else(|_| Files::git(&self.clone, None, &["ls-tree", "-r", "-z", "--name-only", tree]))?;
+        let named = Files::git(&self.clone, None, &changed).or_else(|_| {
+            Files::git(
+                &self.clone,
+                None,
+                &["ls-tree", "-r", "-z", "--name-only", tree],
+            )
+        })?;
         Ok(named.split_terminator('\0').map(PathBuf::from).collect())
     }
 
     /// Whether `command` has cargo build what the folder it is asked in belongs to.
     fn cargo_here(command: &[String]) -> bool {
-        let elsewhere = command.iter().any(|word| word.starts_with("--manifest-path"));
+        let elsewhere = command
+            .iter()
+            .any(|word| word.starts_with("--manifest-path"));
         command.first().is_some_and(|program| program == "cargo") && !elsewhere
     }
 
     /// Refuses a `cargo` command in a folder of the clone that no package holds.
     pub fn builds(&self, command: &[String]) -> Result<(), Refusal> {
         let mut folders = self.folder.ancestors();
-        if !Files::cargo_here(command) || folders.any(|folder| self.clone.join(folder).join("Cargo.toml").is_file()) {
+        if !Files::cargo_here(command)
+            || folders.any(|folder| self.clone.join(folder).join("Cargo.toml").is_file())
+        {
             return Ok(());
         }
         Err(Refusal::new(format!(
@@ -149,7 +186,11 @@ impl Files {
         )))
     }
 
-    fn git(clone: &Path, index: Option<&OsStr>, args: &[&str]) -> Result<String, TreeError> {
+    fn git(
+        clone: &Path,
+        index: Option<&OsStr>,
+        args: &[&str],
+    ) -> Result<String, TreeError> {
         let mut env = Env::current().real().for_repo();
         if let Some(index) = index {
             env.0.insert("GIT_INDEX_FILE".into(), index.to_owned());

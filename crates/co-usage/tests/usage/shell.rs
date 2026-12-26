@@ -1,6 +1,9 @@
 //! The commands a Bash line runs, and what the line does after each.
 
-use co_usage::shell::{Ran, Then};
+use co_usage::shell::{
+    Ran,
+    Then,
+};
 
 /// Break: keep a variable set before a program as the program; `cargo` is not seen.
 #[test]
@@ -15,13 +18,18 @@ fn a_line_reads_as_the_commands_it_runs() {
         ran("A=1 B='x y' cargo test 'a; b' | tail -5"),
         ["cargo test a; b", "tail -5"]
     );
-    assert_eq!(ran("if true; then /usr/bin/df -g /; fi"), ["true", "df -g /", "fi"]);
+    assert_eq!(
+        ran("if true; then /usr/bin/df -g /; fi"),
+        ["true", "df -g /", "fi"]
+    );
     assert_eq!(
         ran("cat <<-EOF > x\n\tdon't\n\tEOF\nls && (pwd)"),
         ["cat <<-EOF > x", "ls", "pwd"]
     );
     assert_eq!(
-        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i -u B --unset C -P /bin -C /tmp A=1 ls -a"),
+        ran(
+            "nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i -u B --unset C -P /bin -C /tmp A=1 ls -a"
+        ),
         ["cargo test --quiet", "ls -a"]
     );
 }
@@ -39,10 +47,18 @@ fn a_command_goes_on_behind_what_runs_among_its_words() {
         ran("grep -rn key $(git ls-files) notes | wc -l"),
         ["grep -rn key $ notes", "git ls-files", "wc -l"]
     );
-    assert_eq!(ran("cat $(a $(b) c)/x.md y; d"), ["cat $/x.md y", "a $ c", "b", "d"]);
+    assert_eq!(
+        ran("cat $(a $(b) c)/x.md y; d"),
+        ["cat $/x.md y", "a $ c", "b", "d"]
+    );
     assert_eq!(ran("diff <(a) <(b) notes"), ["diff notes", "a", "b"]);
     assert_eq!(ran("(a) && b; f() { c; }"), ["a", "b", "f", "c", "}"]);
-    let then = |line: &str| Ran::all(line).into_iter().map(|ran| ran.then).collect::<Vec<_>>();
+    let then = |line: &str| {
+        Ran::all(line)
+            .into_iter()
+            .map(|ran| ran.then)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(then("a $(b) c | d"), [Then::Pipe, Then::Other, Then::Other]);
 }
 
@@ -52,7 +68,8 @@ fn a_command_goes_on_behind_what_runs_among_its_words() {
 fn the_words_of_a_list_stand_where_they_are_read() {
     for read in ["${a[@]}", "\"${a[@]}\"", "${a[*]}", "${a[1]}", "$a"] {
         assert_eq!(
-            Ran::with_variables(&format!("a=(x 'y z'); cat {read} w"), "/home").trim_end(),
+            Ran::with_variables(&format!("a=(x 'y z'); cat {read} w"), "/home")
+                .trim_end(),
             "a=(x 'y z'); cat x 'y z' w",
             "{read}"
         );
@@ -113,7 +130,8 @@ fn the_words_of_a_list_stand_where_they_are_read() {
 #[test]
 fn a_bracket_behind_an_escaped_dollar_opens_nothing() {
     let line = "grep \"\\$(\" notes; cat > case <<'END'\n(cd a; make b)\nEND\nls";
-    let programs: Vec<String> = Ran::all(line).into_iter().map(|ran| ran.program).collect();
+    let programs: Vec<String> =
+        Ran::all(line).into_iter().map(|ran| ran.program).collect();
     assert_eq!(programs, ["grep", "cat", "ls"]);
 }
 
@@ -148,6 +166,13 @@ fn a_command_knows_what_the_line_does_after_it() {
         .collect();
     assert_eq!(
         then,
-        [Then::Pipe, Then::And, Then::Other, Then::Pipe, Then::Other, Then::Other]
+        [
+            Then::Pipe,
+            Then::And,
+            Then::Other,
+            Then::Pipe,
+            Then::Other,
+            Then::Other
+        ]
     );
 }

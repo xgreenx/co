@@ -1,12 +1,17 @@
 //! Whether a notice reaches a member: some session of it can take the notice, running now or resumed by a wake.
 
-use std::error::Error;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use co_core::CompanySession;
 
-use crate::ring::{Processes, RingState};
+use crate::ring::{
+    Processes,
+    RingState,
+};
 
 /// Which members a session can take a notice for.
 pub trait Reach: Send + Sync {
@@ -42,9 +47,12 @@ impl Reach for Wakeable {
         Box::new(move |member| {
             let session = member.parse::<CompanySession>().ok();
             let resumed = session.and_then(|session| state.resumed.get(&session));
-            let (mine, _) = records.of(member, resumed.map(ToString::to_string).as_deref(), None);
+            let (mine, _) =
+                records.of(member, resumed.map(ToString::to_string).as_deref(), None);
             mine.iter().any(|record| self.processes.alive(record))
-                || resumed.is_some_and(|conversation| self.processes.folder(conversation).is_some())
+                || resumed.is_some_and(|conversation| {
+                    self.processes.folder(conversation).is_some()
+                })
         })
     }
 }

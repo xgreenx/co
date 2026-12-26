@@ -1,31 +1,88 @@
 //! Where the buttons of the owner's list stand between two reads of GitHub, and when GitHub is read again.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::Serves as _;
-use co_core::details::Details;
-use co_core::{Clock, Sha, Way};
+use co_core::{
+    Clock,
+    Sha,
+    Way,
+    daemon::Serves as _,
+    details::Details,
+};
 use co_fixtures::clock::Hands;
-use co_messages::awaited::Item;
-use co_messages::button::list::{ListPress, Pick};
-use co_messages::button::{Act, Grade, Mark, Press, Ready, Sent, Shown, Stand};
-use co_messages::door::{Browser, Through};
-use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
-use co_messages::messages::room::{Mending, Part};
-use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::Pressing;
-use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
-use co_messages::msg::requests::Stood;
-use co_messages::word::Worded;
+use co_messages::{
+    awaited::Item,
+    button::{
+        Act,
+        Grade,
+        Mark,
+        Press,
+        Ready,
+        Sent,
+        Shown,
+        Stand,
+        list::{
+            ListPress,
+            Pick,
+        },
+    },
+    door::{
+        Browser,
+        Through,
+    },
+    messages::{
+        record::{
+            Awaited,
+            AwaitedEdited,
+            Record,
+        },
+        room::{
+            Mending,
+            Part,
+        },
+    },
+    msg::{
+        buttons::KeptButtons,
+        press::{
+            Pressing,
+            routes::{
+                Became,
+                FromBrowser,
+                Presses,
+            },
+        },
+        requests::Stood,
+    },
+    word::Worded,
+};
 
-use crate::press::{HEAD, PART, PR, Page, hold, lifted, merge, runs};
-use crate::press_routes::{Disk, Marked};
-use crate::signed_in::Desk;
-use crate::traffic::Screened;
-use crate::word_mail::Post;
+use crate::{
+    press::{
+        HEAD,
+        PART,
+        PR,
+        Page,
+        hold,
+        lifted,
+        merge,
+        runs,
+    },
+    press_routes::{
+        Disk,
+        Marked,
+    },
+    signed_in::Desk,
+    traffic::Screened,
+    word_mail::Post,
+};
 
 /// A commit no button is about.
 const OTHER: &str = "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d";
@@ -70,7 +127,11 @@ impl List {
             ..page.pressing.clone()
         };
         let buttons = Arc::new(KeptButtons::of(pressing));
-        List { page, clock, buttons }
+        List {
+            page,
+            clock,
+            buttons,
+        }
     }
 
     /// GitHub told that each pull request stands since `since` as it does, the last time at `read`.
@@ -107,7 +168,10 @@ impl List {
 
     /// Where the button of item `n` stands.
     fn stand(&self, n: u32) -> Stand {
-        self.buttons.stand(&self.item(n)).expect("it has a button").stand
+        self.buttons
+            .stand(&self.item(n))
+            .expect("it has a button")
+            .stand
     }
 
     /// What a press on item `n` does now.
@@ -207,7 +271,9 @@ fn an_item_that_waits_in_a_pressed_list_says_so_at_once() {
         since: list.clock.now().into(),
     };
     let looked = list.looked();
-    pressing.press_list(&press, &laptop, Grade::Full).expect("a press");
+    pressing
+        .press_list(&press, &laptop, Grade::Full)
+        .expect("a press");
     assert_eq!(list.stand(1), Stand::Listed { list: 1 });
     list.after(KeptButtons::PERIOD);
     assert_eq!(
@@ -250,7 +316,8 @@ fn an_edited_item_loses_its_stand_and_is_read_alone() {
         button: item.button,
     };
     let room = &list.page.pressing.room;
-    room.add(vec![Record::AwaitedEdited(edited)]).expect("the edit");
+    room.add(vec![Record::AwaitedEdited(edited)])
+        .expect("the edit");
     assert!(list.is_unread(1));
     assert!(list.is_ready(2));
     list.after(Duration::ZERO);
@@ -266,7 +333,10 @@ fn a_press_shows_at_once_and_asks_github_nothing() {
     list.page.press();
     let looked = list.looked();
     let stand = list.stand(1);
-    assert!(matches!(stand, Stand::Pressed { link: Some(_), .. }), "{stand:?}");
+    assert!(
+        matches!(stand, Stand::Pressed { link: Some(_), .. }),
+        "{stand:?}"
+    );
     list.after(KeptButtons::PERIOD);
     assert_eq!(list.looked(), looked);
 }
@@ -379,7 +449,8 @@ fn a_button_on_a_pull_request_is_read_when_that_moved_and_by_no_clock() {
 fn an_event_during_a_read_is_not_lost() {
     let list = List::of(rerun());
     let buttons = list.buttons.clone();
-    let event = move || buttons.hear(merge(false).repo(), Some(&HEAD.parse().expect("a commit")));
+    let event =
+        move || buttons.hear(merge(false).repo(), Some(&HEAD.parse().expect("a commit")));
     *list.page.world.meanwhile.lock().expect("what happens") = Some(Box::new(event));
     list.after(Duration::ZERO);
     assert_eq!(list.looked(), 1);
@@ -429,7 +500,9 @@ fn a_new_item_wakes_the_reader() {
     let room = &list.page.pressing.room;
     let moved = |moves: u64| {
         let deadline = Instant::now() + Duration::from_secs(30);
-        room.wait(deadline, |_| (room.moves(Part::Buttons) == moves).then_some(()))
+        room.wait(deadline, |_| {
+            (room.moves(Part::Buttons) == moves).then_some(())
+        })
     };
     assert!(moved(1).is_some());
     list.add(merge(true));
@@ -518,7 +591,8 @@ fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
     assert!(list.is_ready(1));
 
     let looked = list.looked();
-    room.add(vec![hold(PART)]).expect("the hold of a request it may join");
+    room.add(vec![hold(PART)])
+        .expect("the hold of a request it may join");
     assert!(room.holds_any());
     list.after(Duration::ZERO);
     assert_eq!(list.looked(), looked + 1);

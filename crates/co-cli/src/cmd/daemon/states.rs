@@ -3,13 +3,30 @@
 
 use std::sync::Arc;
 
-use co_core::{PrState, PullRequestRef, Refusal};
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Refusal,
+};
 use co_github::MergeState;
-use co_messages::answer::{Answer, Asking};
-use co_review::merge::FilesRoute;
-use co_review::settled::SettledStates;
-use co_review::state::{Head, Kept, Remembered, StateRoute};
-use co_watch::standings::{OpenRequests, Standing};
+use co_messages::answer::{
+    Answer,
+    Asking,
+};
+use co_review::{
+    merge::FilesRoute,
+    settled::SettledStates,
+    state::{
+        Head,
+        Kept,
+        Remembered,
+        StateRoute,
+    },
+};
+use co_watch::standings::{
+    OpenRequests,
+    Standing,
+};
 
 use super::pressing::LiveLooks;
 use crate::cmd::settings::kept::KeptChecks;
@@ -25,7 +42,11 @@ pub struct States {
 }
 
 impl Answer<StateRoute> for States {
-    fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<Option<Remembered>, Refusal> {
+    fn answer(
+        &self,
+        _: &Asking,
+        pr: PullRequestRef,
+    ) -> Result<Option<Remembered>, Refusal> {
         let set = self.looks.settings();
         let (told, company) = (self.standings.told(), self.looks.company(&set));
         let now = company.store.now();
@@ -73,7 +94,11 @@ impl Answer<FilesRoute> for FilesAtMerge {
             return Ok(None);
         };
         let paths = standing.files();
-        let head = standing.ci.as_ref().map(|ci| &ci.head).zip(paths.as_deref());
+        let head = standing
+            .ci
+            .as_ref()
+            .map(|ci| &ci.head)
+            .zip(paths.as_deref());
         // A merge that can't be checked is told too: silence would read as nothing found.
         let found = self.checks.at_merge(&pr, head);
         Ok(found.unwrap_or_else(|why| Some(why.to_string())))

@@ -3,14 +3,31 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{PullRequestRef, Refusal};
-use co_messages::messages::record::MessageId;
-use co_messages::queue::{HoldsRoute, QueueCheck, UnholdPr, UnholdRoute};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    daemon::ask,
+};
+use co_messages::{
+    messages::record::MessageId,
+    queue::{
+        HoldsRoute,
+        QueueCheck,
+        UnholdPr,
+        UnholdRoute,
+    },
+};
 
-use crate::about::About;
-use crate::cmd::msg::{ANSWER, Print};
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::msg::{
+        ANSWER,
+        Print,
+    },
+};
 
 /// Let a PR go that you hold, or that is held for your finding; the manager ends every hold on it.
 #[derive(Debug, Args)]
@@ -32,10 +49,21 @@ impl Command for UnholdArgs {
         Some(About::requests([&self.url]))
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let UnholdArgs { url: pr, yes } = self;
         let daemon = ctx.company.daemon()?;
-        for hold in ask::<UnholdRoute>(daemon, &UnholdPr { pr: pr.clone(), yes }, ANSWER)? {
+        for hold in ask::<UnholdRoute>(
+            daemon,
+            &UnholdPr {
+                pr: pr.clone(),
+                yes,
+            },
+            ANSWER,
+        )? {
             ctx.out.print(format_args!("let go: {hold}\n"))?;
         }
         for hold in ask::<HoldsRoute>(daemon, &vec![pr], ANSWER)? {

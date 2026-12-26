@@ -1,9 +1,21 @@
 //! What became of the tasks from the chat, as the store tells it, for the threads they were given in.
 
-use co_core::{At, Body, PrState, TaskId};
+use co_core::{
+    At,
+    Body,
+    PrState,
+    TaskId,
+};
 use co_review::step::STOPPED;
-use co_slack::{TaskNews, TaskNewsKind};
-use co_store::task::{Step, Task, Telling};
+use co_slack::{
+    TaskNews,
+    TaskNewsKind,
+};
+use co_store::task::{
+    Step,
+    Task,
+    Telling,
+};
 
 /// Something the store tells of a task from the chat. Its time and what it is tell it from any other: an event's place
 /// in the log moves once a co reads a kind that the one before it left out.
@@ -35,13 +47,17 @@ impl Happened {
                 Body::PrLinked(linked) => TaskNewsKind::RequestOpened {
                     request: linked.url.clone(),
                 },
-                Body::PrSettled(settled) if settled.state == PrState::Merged => TaskNewsKind::RequestMerged {
-                    request: settled.url.clone(),
-                },
+                Body::PrSettled(settled) if settled.state == PrState::Merged => {
+                    TaskNewsKind::RequestMerged {
+                        request: settled.url.clone(),
+                    }
+                }
                 _ => return None,
             };
             // A request linked anew is no news, nor one that GitHub tells of twice.
-            if kind.waits_for_release() && (task.telling == Some(Telling::KeptBack) || told.contains(&kind)) {
+            if kind.waits_for_release()
+                && (task.telling == Some(Telling::KeptBack) || told.contains(&kind))
+            {
                 return None;
             }
             told.push(kind.clone());

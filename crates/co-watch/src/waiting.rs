@@ -3,26 +3,88 @@
 //! it, after an event of GitHub and after a change of the store, so `co needs` answers from memory and waits for no
 //! network. What [`OpenRequests`] holds of a request is taken from there.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
-use std::{io, mem, slice, thread};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    mem,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+        atomic::{
+            AtomicBool,
+            AtomicU64,
+            Ordering,
+        },
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Whole as _};
-use co_github::{Activity, Answers, ByPr, GitHub, GitHubError, MergeState, MergeStatus, Part as Worker, Unread};
-use co_ledger::needs::{Needs, NeedsError, Reads, Searches, Tells};
-use co_messages::messages::room::{Part, Room};
-use co_store::settings::Settings;
-use co_store::store::ReadStore;
-use co_store::task::{Judge, NoReviews, Said};
+use co_core::{
+    MergeTable,
+    PrState,
+    PullRequestRef,
+    Repo,
+    Ruling,
+    Whole as _,
+};
+use co_github::{
+    Activity,
+    Answers,
+    ByPr,
+    GitHub,
+    GitHubError,
+    MergeState,
+    MergeStatus,
+    Part as Worker,
+    Unread,
+};
+use co_ledger::needs::{
+    Needs,
+    NeedsError,
+    Reads,
+    Searches,
+    Tells,
+};
+use co_messages::messages::room::{
+    Part,
+    Room,
+};
+use co_store::{
+    settings::Settings,
+    store::ReadStore,
+    task::{
+        Judge,
+        NoReviews,
+        Said,
+    },
+};
 use jiff::Timestamp;
 
-use crate::event::GitHubEvent;
-use crate::hook::Kind;
-use crate::prs::Hears;
-use crate::standings::{OpenRequests, PERIOD, SOON, Standing, Told};
+use crate::{
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears,
+    standings::{
+        OpenRequests,
+        PERIOD,
+        SOON,
+        Standing,
+        Told,
+    },
+};
 
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(10);
@@ -124,7 +186,11 @@ pub struct Outside<'r> {
 impl Waiting {
     /// Nothing told yet, of the repositories of `accounts`; `room` tells of the store's changes, `requests` what is
     /// known of the open tasks' requests.
-    pub fn of(accounts: &'static [&'static str], room: Arc<Room>, requests: Arc<OpenRequests>) -> Waiting {
+    pub fn of(
+        accounts: &'static [&'static str],
+        room: Arc<Room>,
+        requests: Arc<OpenRequests>,
+    ) -> Waiting {
         Waiting {
             accounts,
             room,
@@ -141,7 +207,12 @@ impl Waiting {
     /// once no look ended well for [`ANSWERS`].
     pub fn needs(&self, store: &ReadStore) -> Result<Needs, NeedsError> {
         let now = store.now();
-        let (memory, read) = self.whole.lock().whole().clone().ok_or(NeedsError::Untold)?;
+        let (memory, read) = self
+            .whole
+            .lock()
+            .whole()
+            .clone()
+            .ok_or(NeedsError::Untold)?;
         if now.duration_since(read).unsigned_abs() >= ANSWERS {
             return Err(NeedsError::Behind(read.into()));
         }
@@ -150,31 +221,44 @@ impl Waiting {
             source: Source::Memory(memory),
             now,
         };
-        Needs::of(&Reads { store, github: &look }, now.into())
+        Needs::of(
+            &Reads {
+                store,
+                github: &look,
+            },
+            now.into(),
+        )
     }
 
     /// Reads GitHub by `sources` from now on, on a thread of its own.
     pub fn follow(self: Arc<Self>, sources: WaitingSources) -> io::Result<()> {
-        thread::Builder::new().name("co needs".to_owned()).spawn(move || {
-            loop {
-                let (began, seen) = (Instant::now(), self.changes());
-                let set = sources.settings.now();
-                let outside = Outside {
-                    store: &sources.store,
-                    merge: &set.config.approvals.merge,
-                    github: &*sources.github,
-                };
-                let looked = panic::catch_unwind(AssertUnwindSafe(|| Worker::here().does(|| self.look(outside))));
-                match looked {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::warn!(%error, "co_watch::waiting: the look failed"),
-                    Err(_) => tracing::error!("co_watch::waiting: the look panicked"),
+        thread::Builder::new()
+            .name("co needs".to_owned())
+            .spawn(move || {
+                loop {
+                    let (began, seen) = (Instant::now(), self.changes());
+                    let set = sources.settings.now();
+                    let outside = Outside {
+                        store: &sources.store,
+                        merge: &set.config.approvals.merge,
+                        github: &*sources.github,
+                    };
+                    let looked = panic::catch_unwind(AssertUnwindSafe(|| {
+                        Worker::here().does(|| self.look(outside))
+                    }));
+                    match looked {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            tracing::warn!(%error, "co_watch::waiting: the look failed")
+                        }
+                        Err(_) => tracing::error!("co_watch::waiting: the look panicked"),
+                    }
+                    self.room.wait(began + REST, |_| None::<()>);
+                    self.room.wait(began + self.rest(), |_| {
+                        (self.changes() != seen).then_some(())
+                    });
                 }
-                self.room.wait(began + REST, |_| None::<()>);
-                self.room
-                    .wait(began + self.rest(), |_| (self.changes() != seen).then_some(()));
-            }
-        })?;
+            })?;
         Ok(())
     }
 
@@ -201,8 +285,7 @@ impl Waiting {
 
     /// How long after the start of a look the next one is due that nothing calls for.
     pub fn rest(&self) -> Duration {
-        let working =
-            |known: &Known| matches!(&known.state, Heard::Said(state) if state.status == MergeStatus::Unknown);
+        let working = |known: &Known| matches!(&known.state, Heard::Said(state) if state.status == MergeStatus::Unknown);
         if self.memory().requests.values().any(working) {
             SOON
         } else if self.failed.load(Ordering::SeqCst) || self.moved.lock().whole().found {
@@ -214,9 +297,15 @@ impl Waiting {
 
     /// Takes out what an event moved and what is older than [`PERIOD`] at `now`.
     fn forget(&self, now: Timestamp) {
-        let old = |read: Timestamp, long: Duration| now.duration_since(read).unsigned_abs() >= long;
+        let old = |read: Timestamp, long: Duration| {
+            now.duration_since(read).unsigned_abs() >= long
+        };
         let mut moved = self.moved.lock().whole();
-        let Moved { named, repos, found } = mem::take(&mut *moved);
+        let Moved {
+            named,
+            repos,
+            found,
+        } = mem::take(&mut *moved);
         let mut memory = self.memory();
         memory
             .requests
@@ -241,7 +330,10 @@ impl Waiting {
 
     /// How many events and changes of the store came so far.
     fn changes(&self) -> [u64; 2] {
-        [self.heard.load(Ordering::SeqCst), self.room.moves(Part::Store)]
+        [
+            self.heard.load(Ordering::SeqCst),
+            self.room.moves(Part::Store),
+        ]
     }
 }
 
@@ -331,17 +423,24 @@ impl Look<'_> {
                     Heard::Said(one) => drop(told.insert(pr.clone(), one)),
                     Heard::Nothing => {}
                     Heard::Unread(error) if asks.is_none() => {
-                        unread.extend(Unread::all(slice::from_ref(pr), GitHubError::Kept(error)));
+                        unread.extend(Unread::all(
+                            slice::from_ref(pr),
+                            GitHubError::Kept(error),
+                        ));
                     }
                     Heard::Unasked if asks.is_none() => {
-                        unread.extend(Unread::all(slice::from_ref(pr), GitHubError::Unasked));
+                        unread.extend(Unread::all(
+                            slice::from_ref(pr),
+                            GitHubError::Unasked,
+                        ));
                     }
                     Heard::Unread(_) | Heard::Unasked => missing.push(pr.clone()),
                 }
             }
         });
         if let Some(outside) = asks.filter(|_| !missing.is_empty()) {
-            let (news, lacking) = Answers::past_limit(read(outside.github, &missing), &missing)?.apart();
+            let (news, lacking) =
+                Answers::past_limit(read(outside.github, &missing), &missing)?.apart();
             for pr in &missing {
                 let one = match lacking.why(pr) {
                     Some(error) => Heard::Unread(Arc::clone(error)),
@@ -371,7 +470,8 @@ impl Tells for Look<'_> {
         let Some(outside) = self.asks() else {
             return held.map(|(searches, _)| searches).ok_or(NeedsError::Untold);
         };
-        let young = |read: &Timestamp| self.now.duration_since(*read).unsigned_abs() < PERIOD;
+        let young =
+            |read: &Timestamp| self.now.duration_since(*read).unsigned_abs() < PERIOD;
         if let Some((searches, _)) = held.filter(|(_, read)| young(read)) {
             return Ok(searches);
         }
@@ -381,15 +481,24 @@ impl Tells for Look<'_> {
     }
 
     /// One that GitHub was still working out is asked for again at each look: nothing announces its end.
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError> {
+    fn merge_states(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<MergeState>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
             let known = known.map(|known| known.state.clone()).unwrap_or_default();
-            if let Some(state) = self.standing(&requests, pr, &known, |(state, _)| state.clone()) {
+            if let Some(state) =
+                self.standing(&requests, pr, &known, |(state, _)| state.clone())
+            {
                 return Heard::Said(state);
             }
             match known {
-                Heard::Said(state) if self.asks().is_some() && state.status == MergeStatus::Unknown => Heard::Unasked,
+                Heard::Said(state)
+                    if self.asks().is_some() && state.status == MergeStatus::Unknown =>
+                {
+                    Heard::Unasked
+                }
                 state => state,
             }
         };
@@ -404,8 +513,11 @@ impl Tells for Look<'_> {
     fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
-            let known = known.map(|known| known.activity.clone()).unwrap_or_default();
-            let there = self.standing(&requests, pr, &known, |(_, activity)| activity.clone());
+            let known = known
+                .map(|known| known.activity.clone())
+                .unwrap_or_default();
+            let there =
+                self.standing(&requests, pr, &known, |(_, activity)| activity.clone());
             there.map_or(known, Heard::Said)
         };
         self.each(
@@ -417,8 +529,9 @@ impl Tells for Look<'_> {
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError> {
-        let held =
-            |_: &PullRequestRef, known: Option<&Known>| known.map(|known| known.open.clone()).unwrap_or_default();
+        let held = |_: &PullRequestRef, known: Option<&Known>| {
+            known.map(|known| known.open.clone()).unwrap_or_default()
+        };
         self.each(
             prs,
             held,
@@ -428,10 +541,16 @@ impl Tells for Look<'_> {
     }
 
     /// From memory a request whose merger nobody worked out yet is untold: the next look, seconds away, tells.
-    fn owner_merges(&self, pr: &PullRequestRef, said: &Said) -> Result<bool, GitHubError> {
+    fn owner_merges(
+        &self,
+        pr: &PullRequestRef,
+        said: &Said,
+    ) -> Result<bool, GitHubError> {
         let held = self.remembers(|memory| {
             let mut owners = memory.requests.get(pr)?.owners.iter();
-            owners.find(|(by, _)| by == said).map(|(_, owners)| owners.clone())
+            owners
+                .find(|(by, _)| by == said)
+                .map(|(_, owners)| owners.clone())
         });
         let outside = match (self.asks(), held) {
             (_, Some(Ok(owners))) => return Ok(owners),

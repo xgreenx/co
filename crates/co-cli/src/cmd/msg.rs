@@ -13,36 +13,89 @@ mod send;
 mod taken;
 mod wait;
 
-pub use asks::{GateArg, GateSwitch, Hand, Park};
+pub use asks::{
+    GateArg,
+    GateSwitch,
+    Hand,
+    Park,
+};
 pub use changed::MergeFolder;
-pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
-pub use list::{List, Since};
+pub use inbox::{
+    Inbox,
+    MarkRead,
+    Prompt,
+    Show,
+    Unread,
+};
+pub use list::{
+    List,
+    Since,
+};
 pub use moving::MoveOn;
 pub(crate) use send::Sent;
-pub use send::{BodyFile, Send};
+pub use send::{
+    BodyFile,
+    Send,
+};
 pub use taken::Take;
-pub use wait::{Timeout, Wait};
+pub use wait::{
+    Timeout,
+    Wait,
+};
 
-use crate::Company;
-use crate::piped::Output;
+use crate::{
+    Company,
+    piped::Output,
+};
 use clap::Subcommand;
-use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, CLAUDE_CHILD, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, Sha,
+    Build,
+    CLAUDE_CHILD,
+    CompanySession,
+    Env,
+    Group,
+    Home,
+    MergeTable,
+    PullRequestRef,
+    QuestionId,
+    Refusal,
+    Sha,
+    daemon::{
+        Daemon,
+        Socket,
+        StoreId,
+        StoreKind,
+    },
 };
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_roles::knowledge::Checkout;
-use co_store::roster::Session;
-use co_store::store::Store;
-use std::ffi::{OsStr, OsString};
-use std::fmt;
-use std::io::{self, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::Duration;
+use co_store::{
+    roster::Session,
+    store::Store,
+};
+use std::{
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fmt,
+    io::{
+        self,
+        Write,
+    },
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
-use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
+use crate::{
+    CO_STORE,
+    COMPANY_TASKS,
+    Checked,
+    Command,
+    Context,
+};
 pub(crate) use filtered::Reads;
 use outbox::Outbox;
 
@@ -82,13 +135,22 @@ impl Command for MsgArgs {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             MsgArgs::Msg(MsgCommand::Mail(msg)) => {
                 let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
                 let company = &ctx.company;
-                let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
-                let merges = || company.config().map(|config| config.approvals.merge.clone());
+                let github =
+                    || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
+                let merges = || {
+                    company
+                        .config()
+                        .map(|config| config.approvals.merge.clone())
+                };
                 let places = |pr: &PullRequestRef, head: &Sha| {
                     let github = company.github()?;
                     let mut co = company.reviewing()?;
@@ -146,7 +208,8 @@ impl Desk {
     /// is the Claude Code process above, which a command cannot pose as by setting its variables. The home is `HOME`,
     /// else the user database's.
     pub fn of(env: &Env, build: &Build) -> Result<Desk, Refusal> {
-        let var = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
+        let var =
+            |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
         let copy = Desk::copy(env);
         let tasks = Desk::tasks(env, build)?;
         let session = match copy {
@@ -181,13 +244,19 @@ impl Desk {
 
     /// The folder `CO_STORE` names; none where it is unset or empty.
     pub(crate) fn copy(env: &Env) -> Option<&OsString> {
-        env.0.get(OsStr::new(CO_STORE)).filter(|value| !value.is_empty())
+        env.0
+            .get(OsStr::new(CO_STORE))
+            .filter(|value| !value.is_empty())
     }
 
     /// Refuses an environment that names its copy in `COMPANY_TASKS`, asked where `CO_STORE` names none: the command
     /// would write to the company's store.
     pub(crate) fn renamed(env: &Env) -> Result<(), Refusal> {
-        match env.0.get(OsStr::new(COMPANY_TASKS)).filter(|value| !value.is_empty()) {
+        match env
+            .0
+            .get(OsStr::new(COMPANY_TASKS))
+            .filter(|value| !value.is_empty())
+        {
             Some(_) => Err(Refusal::new(format!(
                 "{COMPANY_TASKS} is not read: name the copy in {CO_STORE}"
             ))),
@@ -250,7 +319,8 @@ pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
 /// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
 /// approve counts there.
-pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
+pub type EmptyPlaces<'a> =
+    dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {

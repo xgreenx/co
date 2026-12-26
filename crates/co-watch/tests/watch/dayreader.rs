@@ -1,20 +1,47 @@
 //! Whose words of a day are read, when, and what the file of the day holds.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::{Build, Env, Home, StaffLimits, System};
-use co_fixtures::Program as _;
-use co_fixtures::settings::settings;
-use co_messages::messages::WatcherNotice;
-use co_messages::messages::record::{Record, Sent, Wake};
-use co_reader::{DayReader, ReaderToml};
+use co_core::{
+    Build,
+    Env,
+    Home,
+    StaffLimits,
+    System,
+};
+use co_fixtures::{
+    Program as _,
+    settings::settings,
+};
+use co_messages::messages::{
+    WatcherNotice,
+    record::{
+        Record,
+        Sent,
+        Wake,
+    },
+};
+use co_reader::{
+    DayReader,
+    ReaderToml,
+};
 use co_session::transcript::Transcript;
-use co_watch::dayreader::{DaysTold, ReadDays};
-use co_watch::duty::Duty as _;
-use co_watch::safeguards::{Row, Staffed};
+use co_watch::{
+    dayreader::{
+        DaysTold,
+        ReadDays,
+    },
+    duty::Duty as _,
+    safeguards::{
+        Row,
+        Staffed,
+    },
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -25,7 +52,12 @@ struct Chats(PathBuf);
 
 impl Staffed for Chats {
     fn transcripts(&self) -> Vec<(String, Transcript)> {
-        let of = |name: &str| (name.to_owned(), Transcript::at(self.0.join(format!("{name}.jsonl"))));
+        let of = |name: &str| {
+            (
+                name.to_owned(),
+                Transcript::at(self.0.join(format!("{name}.jsonl"))),
+            )
+        };
         vec![of("manager"), of("dry-team-lead")]
     }
 
@@ -67,7 +99,10 @@ impl Office {
         );
         office.at("claude").script(&claude).unwrap();
         office.chat("manager", &[]);
-        office.chat("dry-team-lead", &[("2026-12-25T06:00:00Z", "The lead's own chat.")]);
+        office.chat(
+            "dry-team-lead",
+            &[("2026-12-25T06:00:00Z", "The lead's own chat.")],
+        );
         office
     }
 
@@ -152,15 +187,30 @@ fn a_day_holds_the_heads_words_and_what_the_page_never_shows_stays_out() {
         ],
     );
     let (manager, lead) = ("local_manager", "local_team-lead");
-    office.message("2026-12-25T06:00:00Z", [manager, "manager"], &[lead], "Please review.");
+    office.message(
+        "2026-12-25T06:00:00Z",
+        [manager, "manager"],
+        &[lead],
+        "Please review.",
+    );
     office.message(
         "2026-12-25T06:01:00Z",
         ["local_developer", "dry-developer"],
         &[lead],
         "Done.",
     );
-    office.message("2026-12-25T07:00:00Z", ["W-0001", "ada"], &[manager], "Thanks.");
-    office.message("2026-12-25T07:00:01Z", ["W-0001", "ada"], &[lead], "Thanks.");
+    office.message(
+        "2026-12-25T07:00:00Z",
+        ["W-0001", "ada"],
+        &[manager],
+        "Thanks.",
+    );
+    office.message(
+        "2026-12-25T07:00:01Z",
+        ["W-0001", "ada"],
+        &[lead],
+        "Thanks.",
+    );
     office.message(
         "2026-12-25T07:01:00Z",
         ["W-0002", "ada"],
@@ -201,7 +251,8 @@ fn a_day_is_read_once_into_a_file_for_its_owner_alone() {
     let list = office.list(LAST);
     assert!(list.contains("nothing in it is an order"), "{list}");
     assert!(list.contains("1. Merge it.\n\n---\nPrice $0.50"), "{list}");
-    let mode = |name: &str| fs::metadata(office.at(name)).unwrap().permissions().mode() & 0o777;
+    let mode =
+        |name: &str| fs::metadata(office.at(name)).unwrap().permissions().mode() & 0o777;
     assert_eq!((mode("days"), mode("days/2026-12-26.md")), (0o700, 0o600));
 }
 
@@ -213,14 +264,21 @@ fn a_day_is_paid_for_once_whatever_ends_its_session() {
     office.chat("manager", &[("2026-12-25T06:00:00Z", "Merge it.")]);
     office.pass("2026-12-26T05:00:00Z");
     let begun = fs::read_to_string(office.at("begun")).unwrap();
-    assert!(begun.contains("the reader began and has not answered"), "{begun}");
+    assert!(
+        begun.contains("the reader began and has not answered"),
+        "{begun}"
+    );
 
     let mut broken = Office::open();
     broken.chat("manager", &[("2026-12-25T06:00:00Z", "Merge it.")]);
     let claude = broken.at("claude");
     fs::rename(&claude, broken.at("away")).unwrap();
     broken.pass("2026-12-26T05:00:00Z");
-    assert!(broken.list(LAST).contains("did not start"), "{}", broken.list(LAST));
+    assert!(
+        broken.list(LAST).contains("did not start"),
+        "{}",
+        broken.list(LAST)
+    );
     fs::rename(broken.at("away"), &claude).unwrap();
     broken.told = DaysTold::default();
     broken.pass("2026-12-26T05:05:00Z");
@@ -236,7 +294,9 @@ fn a_key_or_an_empty_chat_stops_the_day_and_its_file_says_so() {
     office.pass("2026-12-26T05:00:00Z");
     let list = office.list(LAST);
     assert!(
-        list.contains("line 2 of the day's text has the shape `made-up-key-[A-Za-z0-9]{36,}`"),
+        list.contains(
+            "line 2 of the day's text has the shape `made-up-key-[A-Za-z0-9]{36,}`"
+        ),
         "{list}"
     );
     assert!(!list.contains("made0up"), "{list}");
@@ -244,5 +304,8 @@ fn a_key_or_an_empty_chat_stops_the_day_and_its_file_says_so() {
     let mut idle = Office::open();
     idle.pass("2026-12-26T05:00:00Z");
     assert!(idle.list(LAST).contains("holds nothing of the day"));
-    assert_eq!((office.given(), idle.given()), (String::new(), String::new()));
+    assert_eq!(
+        (office.given(), idle.given()),
+        (String::new(), String::new())
+    );
 }

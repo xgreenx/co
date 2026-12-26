@@ -1,25 +1,62 @@
 //! The listener on Linux: `poll` waits on the wake pipe, one inotify descriptor for the followed files and folders,
 //! a pidfd for each awaited process, and a timerfd for the time asked for.
 
-use std::collections::BTreeMap;
-use std::io;
-use std::mem::MaybeUninit;
-use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
-
-use jiff::Timestamp;
-use rustix::event::{PollFd, PollFlags, poll};
-use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
-use rustix::io::{Errno, ioctl_fionread, read};
-use rustix::process::{Pid, PidfdFlags, pidfd_open};
-use rustix::time::{
-    Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create, timerfd_settime,
+use std::{
+    collections::BTreeMap,
+    io,
+    mem::MaybeUninit,
+    os::fd::OwnedFd,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::mpsc::Sender,
 };
 
-use super::{Asked, Follow, FollowError, Requests};
-use crate::plain::Plain;
-use crate::watcher::Input;
+use jiff::Timestamp;
+use rustix::{
+    event::{
+        PollFd,
+        PollFlags,
+        poll,
+    },
+    fs::inotify::{
+        self,
+        CreateFlags,
+        ReadFlags,
+        WatchFlags,
+    },
+    io::{
+        Errno,
+        ioctl_fionread,
+        read,
+    },
+    process::{
+        Pid,
+        PidfdFlags,
+        pidfd_open,
+    },
+    time::{
+        Itimerspec,
+        TimerfdClockId,
+        TimerfdFlags,
+        TimerfdTimerFlags,
+        Timespec,
+        timerfd_create,
+        timerfd_settime,
+    },
+};
+
+use super::{
+    Asked,
+    Follow,
+    FollowError,
+    Requests,
+};
+use crate::{
+    plain::Plain,
+    watcher::Input,
+};
 
 /// What a file or folder change the loop hears of, as kqueue's on macOS: a write or a cut, an entry added, removed or
 /// renamed in a folder, and the path itself removed or renamed. A file removed while a process holds it open says so
@@ -72,7 +109,10 @@ impl Listener {
                 inotify,
                 paths: BTreeMap::new(),
                 exits: BTreeMap::new(),
-                alarm: timerfd_create(TimerfdClockId::Realtime, TimerfdFlags::CLOEXEC | TimerfdFlags::NONBLOCK)?,
+                alarm: timerfd_create(
+                    TimerfdClockId::Realtime,
+                    TimerfdFlags::CLOEXEC | TimerfdFlags::NONBLOCK,
+                )?,
                 inputs,
             },
         })
@@ -114,7 +154,9 @@ impl Listener {
             let heard = match woke {
                 Woke::Request => {
                     let bytes = usize::try_from(ioctl_fionread(&self.requests.woken)?)
-                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                        .map_err(|error| {
+                            io::Error::new(io::ErrorKind::InvalidData, error)
+                        })?;
                     match self.requests.answer(bytes, &mut self.notify)? {
                         Asked::More => continue,
                         Asked::Stop => return Ok(Asked::Stop),
@@ -144,7 +186,12 @@ impl Follow for Notify {
         let id = i32::try_from(pid)
             .ok()
             .and_then(Pid::from_raw)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, format!("{pid} is no process id")))?;
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("{pid} is no process id"),
+                )
+            })?;
         match pidfd_open(id, PidfdFlags::empty()) {
             Ok(fd) => {
                 self.exits.insert(pid, fd);
@@ -159,7 +206,10 @@ impl Follow for Notify {
     }
 
     fn wake_at(&mut self, at: Option<Timestamp>) -> io::Result<()> {
-        let never = Timespec { tv_sec: 0, tv_nsec: 0 };
+        let never = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
         // Rounded up, so that the time has come when it is heard.
         let at = at.map_or(never, |at| Timespec {
             tv_sec: at.as_millisecond().div_euclid(1000) + 1,
@@ -194,7 +244,11 @@ impl Notify {
         let mut heard = Vec::new();
         for (watch, flags) in self.events()? {
             if flags.contains(ReadFlags::QUEUE_OVERFLOW) {
-                let followed: Vec<(i32, PathBuf)> = self.paths.iter().map(|(w, path)| (*w, path.clone())).collect();
+                let followed: Vec<(i32, PathBuf)> = self
+                    .paths
+                    .iter()
+                    .map(|(w, path)| (*w, path.clone()))
+                    .collect();
                 for (followed, path) in followed {
                     heard.push(Input::Changed(path.clone()));
                     heard.extend(self.follow_again(followed, path));
@@ -209,7 +263,9 @@ impl Notify {
                 continue;
             };
             heard.push(Input::Changed(path.clone()));
-            if flags.intersects(ReadFlags::MOVE_SELF | ReadFlags::DELETE_SELF | ReadFlags::ATTRIB) {
+            if flags.intersects(
+                ReadFlags::MOVE_SELF | ReadFlags::DELETE_SELF | ReadFlags::ATTRIB,
+            ) {
                 heard.extend(self.follow_again(watch, path));
             }
         }
@@ -226,7 +282,11 @@ impl Notify {
             match events.next() {
                 Ok(event) => {
                     let of_an_entry = event.file_name().is_some();
-                    if !(of_an_entry && event.events().intersects(ReadFlags::MODIFY | ReadFlags::ATTRIB)) {
+                    if !(of_an_entry
+                        && event
+                            .events()
+                            .intersects(ReadFlags::MODIFY | ReadFlags::ATTRIB))
+                    {
                         read.push((event.wd(), event.events()));
                     }
                 }
@@ -249,7 +309,11 @@ impl Notify {
         }
         match again {
             Ok(_) => None,
-            Err(FollowError::Open { source, .. }) if source.kind() == io::ErrorKind::NotFound => None,
+            Err(FollowError::Open { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                None
+            }
             Err(error) => {
                 tracing::warn!(%error, "a replaced file the watcher followed is dropped");
                 Some(Input::Dropped(path))
@@ -260,12 +324,12 @@ impl Notify {
     /// Adds the watch on `path` without following a link (IN_DONT_FOLLOW); the path's own entry must then be a regular
     /// file or a folder, or the watch goes at once.
     fn watch(&mut self, path: &Path) -> Result<i32, FollowError> {
-        let watch = inotify::add_watch(&self.inotify, path, CHANGES | WatchFlags::DONT_FOLLOW).map_err(|error| {
-            FollowError::Open {
-                path: path.to_owned(),
-                source: error.into(),
-            }
-        })?;
+        let watch =
+            inotify::add_watch(&self.inotify, path, CHANGES | WatchFlags::DONT_FOLLOW)
+                .map_err(|error| FollowError::Open {
+                    path: path.to_owned(),
+                    source: error.into(),
+                })?;
         if let Err(refused) = Plain::check(path) {
             if let Err(error) = inotify::remove_watch(&self.inotify, watch) {
                 tracing::debug!(%error, path = %path.display(), "a refused path's watch was already gone");

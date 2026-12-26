@@ -1,25 +1,58 @@
 //! `co leave`: a row let go, with the question it waits for and how far its member came, or given back as it is.
 
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::slice;
+use std::{
+    path::PathBuf,
+    process::ExitCode,
+    slice,
+};
 
-use clap::{ArgMatches, Args, Command as Clap, FromArgMatches};
-use co_core::{Refusal, System, TaskId};
+use clap::{
+    ArgMatches,
+    Args,
+    Command as Clap,
+    FromArgMatches,
+};
+use co_core::{
+    Refusal,
+    System,
+    TaskId,
+};
 use co_ledger::decisions::RowName;
-use co_messages::envelope::Kind;
-use co_messages::question::{About, Whom};
-use co_messages::queue::QueueCheck;
-use co_review::company::Company;
-use co_review::leave::{HowFar, Leaving};
-use co_store::raised::{RaisedId, Stands, TellsQuestions};
-use co_store::roster::Roster;
-use co_store::store::Store;
+use co_messages::{
+    envelope::Kind,
+    question::{
+        About,
+        Whom,
+    },
+    queue::QueueCheck,
+};
+use co_review::{
+    company::Company,
+    leave::{
+        HowFar,
+        Leaving,
+    },
+};
+use co_store::{
+    raised::{
+        RaisedId,
+        Stands,
+        TellsQuestions,
+    },
+    roster::Roster,
+    store::Store,
+};
 
 use super::Post;
-use crate::cmd::msg::Print;
-use crate::cmd::question::AskArgs;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::{
+        msg::Print,
+        question::AskArgs,
+    },
+};
 
 /// Let go of a row you took, with how far you came and a question it waits for: the row's owner cell reads again
 /// what your take replaced, and once the question is answered the row is offered, first to you. Name the clone
@@ -76,13 +109,19 @@ impl Args for LeaveArgs {
     /// Those of [`WaitArgs`], none of them needed beside `--back`, which takes the row and the clone alone.
     fn augment_args(command: Clap) -> Clap {
         const BACK: &str = "back";
-        let command = WaitArgs::augment_args(command).mut_args(|arg| match arg.get_id().as_str() {
-            "about" => arg,
-            "clone" => arg.required_unless_present_any(["no_clone", BACK]),
-            _ if arg.is_required_set() => arg.required(false).required_unless_present(BACK).conflicts_with(BACK),
-            _ => arg.conflicts_with(BACK),
-        });
-        BackSaid::augment_args(command.mut_group("WorkArgs", |group| group.required(false)))
+        let command =
+            WaitArgs::augment_args(command).mut_args(|arg| match arg.get_id().as_str() {
+                "about" => arg,
+                "clone" => arg.required_unless_present_any(["no_clone", BACK]),
+                _ if arg.is_required_set() => arg
+                    .required(false)
+                    .required_unless_present(BACK)
+                    .conflicts_with(BACK),
+                _ => arg.conflicts_with(BACK),
+            });
+        BackSaid::augment_args(
+            command.mut_group("WorkArgs", |group| group.required(false)),
+        )
     }
 
     fn augment_args_for_update(command: Clap) -> Clap {
@@ -104,7 +143,10 @@ impl FromArgMatches for LeaveArgs {
         })
     }
 
-    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+    fn update_from_arg_matches(
+        &mut self,
+        matches: &ArgMatches,
+    ) -> Result<(), clap::Error> {
         *self = LeaveArgs::from_arg_matches(matches)?;
         Ok(())
     }
@@ -166,7 +208,11 @@ impl Command for LeaveArgs {
         QueueCheck::Forward
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let store = place.store(&checked)?;
         let co = place.acting(store)?;
@@ -192,7 +238,11 @@ impl LeaveArgs {
 }
 
 impl BackArgs {
-    fn run(self, mut co: Company<'_>, mut post: Post<'_, '_>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        mut co: Company<'_>,
+        mut post: Post<'_, '_>,
+    ) -> Result<ExitCode, Refusal> {
         let BackArgs { about, clone, said } = self;
         let (id, row) = LeaveArgs::row(&about)?;
         let BackSaid { back, request } = said;
@@ -226,8 +276,17 @@ impl BackArgs {
 }
 
 impl WaitArgs {
-    fn run(self, mut co: Company<'_>, store: &Store, post: Post<'_, '_>) -> Result<ExitCode, Refusal> {
-        let WaitArgs { mut ask, summary, work } = self;
+    fn run(
+        self,
+        mut co: Company<'_>,
+        store: &Store,
+        post: Post<'_, '_>,
+    ) -> Result<ExitCode, Refusal> {
+        let WaitArgs {
+            mut ask,
+            summary,
+            work,
+        } = self;
         let Post { place, out } = post;
         let (id, row) = LeaveArgs::row(&ask.about)?;
         let named = row.to_string();
@@ -238,16 +297,16 @@ impl WaitArgs {
         };
         co.may_leave(&id, &named)?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id))?;
-        let mine = asked
-            .asked(id.as_str())
-            .find_map(|raised| match (&raised.id, &raised.stands) {
+        let mine = asked.asked(id.as_str()).find_map(|raised| {
+            match (&raised.id, &raised.stands) {
                 (RaisedId::Question(question), Stands::Open { asker, what, .. })
                     if *asker == co.session.id && *what == ask.what =>
                 {
                     Some(*question)
                 }
                 _ => None,
-            });
+            }
+        });
         let question = match mine {
             Some(question) => question,
             None => {

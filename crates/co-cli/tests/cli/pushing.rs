@@ -1,14 +1,37 @@
 //! A reviewed push between two local repositories: the commit is fetched from the author's clone, shown from where
 //! the branch stands, and pushed as a fast-forward, then read back.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_cli::Company;
-use co_cli::cmd::company::{Landing, PushArgs, Pushing};
-use co_core::{Build, Env, Sha, Subject, SystemClock};
-use co_fixtures::github::{FakeGitHub, REPO, TRUNK};
-use co_fixtures::store::git;
+use co_cli::{
+    Company,
+    cmd::company::{
+        Landing,
+        PushArgs,
+        Pushing,
+    },
+};
+use co_core::{
+    Build,
+    Env,
+    Sha,
+    Subject,
+    SystemClock,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        REPO,
+        TRUNK,
+    },
+    store::git,
+};
 use co_review::push::Shown;
 use tempfile::TempDir;
 
@@ -22,7 +45,10 @@ impl Pair {
         let pair = Pair {
             root: TempDir::new().expect("a folder"),
         };
-        git(pair.root.path(), &["init", "-q", "--bare", "-b", "main", "remote"]);
+        git(
+            pair.root.path(),
+            &["init", "-q", "--bare", "-b", "main", "remote"],
+        );
         git(pair.root.path(), &["clone", "-q", "remote", "clone"]);
         pair.commit("README", "a\n");
         git(&pair.clone(), &["push", "-q", "origin", "HEAD:main"]);
@@ -49,18 +75,25 @@ impl Pair {
 
     /// The commit `rev` names in `repo`.
     fn at(&self, repo: &Path, rev: &str) -> Sha {
-        git(repo, &["rev-parse", rev]).trim().parse().expect("a commit")
+        git(repo, &["rev-parse", rev])
+            .trim()
+            .parse()
+            .expect("a commit")
     }
 
     /// The commit `branch` of the stand-in for GitHub holds; none without it.
     fn tip(&self, branch: &str) -> Option<String> {
-        let told = git(&self.remote(), &["ls-remote", ".", &format!("refs/heads/{branch}")]);
+        let told = git(
+            &self.remote(),
+            &["ls-remote", ".", &format!("refs/heads/{branch}")],
+        );
         told.split_whitespace().next().map(str::to_owned)
     }
 
     /// The stand-in's repository with `sha` of the clone's `fix` fetched, and what it shows.
     fn show(&self, sha: &Sha) -> Result<(Pushing, Option<Shown>), String> {
-        let pushing = Pushing::new(self.remote().display().to_string()).map_err(|e| e.to_string())?;
+        let pushing = Pushing::new(self.remote().display().to_string())
+            .map_err(|e| e.to_string())?;
         let landing = Landing {
             from: &self.clone(),
             branch: "fix",
@@ -102,7 +135,11 @@ fn a_shown_change_names_its_files_by_their_whole_ids() {
     let shown = pair.show(&sha).expect("shown").1.expect("a change");
     let [first, last] = ids;
     let none = "0".repeat(40);
-    assert!(shown.diff.contains(&format!("index {none}..{last}")), "{}", shown.diff);
+    assert!(
+        shown.diff.contains(&format!("index {none}..{last}")),
+        "{}",
+        shown.diff
+    );
     assert!(
         shown.between.contains(&format!("index {first}..{last}")),
         "{}",
@@ -145,7 +182,10 @@ fn a_push_lands_only_as_a_fast_forward() {
     git(&pair.clone(), &["reset", "-q", "--hard", "main"]);
     let sha = pair.commit("b", "2\n");
     let refused = pair.show(&sha).map(|_| ()).expect_err("no fast-forward");
-    assert!(refused.contains("lands only as a fast-forward"), "{refused}");
+    assert!(
+        refused.contains("lands only as a fast-forward"),
+        "{refused}"
+    );
 }
 
 /// Break: let git follow renames.
@@ -169,14 +209,19 @@ fn a_file_moved_under_github_shows_each_of_its_lines_and_both_names() {
 fn a_clone_is_named_by_its_folder() {
     let pair = Pair::new();
     let sha = pair.at(&pair.clone(), "HEAD");
-    let pushing = Pushing::new(pair.remote().display().to_string()).expect("a repository");
+    let pushing =
+        Pushing::new(pair.remote().display().to_string()).expect("a repository");
     let landing = Landing {
         from: Path::new("--upload-pack=touch x"),
         branch: "fix",
         trunk: "main",
         sha: &sha,
     };
-    let refused = pushing.show(&landing).map(|_| ()).expect_err("no folder").to_string();
+    let refused = pushing
+        .show(&landing)
+        .map(|_| ())
+        .expect_err("no folder")
+        .to_string();
     assert!(refused.ends_with("is no folder."), "{refused}");
 }
 
@@ -210,7 +255,11 @@ fn each_commit_s_change_of_a_workflow_several_touch_is_shown() {
     assert!(!shown.diff.contains("evil"), "{}", shown.diff);
     assert!(shown.between.contains("+  evil: {}"), "{}", shown.between);
     assert!(shown.between.contains("-  evil: {}"), "{}", shown.between);
-    assert!(!shown.between.contains("diff --git a/a "), "{}", shown.between);
+    assert!(
+        !shown.between.contains("diff --git a/a "),
+        "{}",
+        shown.between
+    );
     assert_eq!(shown.commits.len(), 3, "{:?}", shown.commits);
 }
 
@@ -245,7 +294,12 @@ fn a_workflow_that_a_merge_takes_back_to_an_older_version_is_named() {
     git(&pair.clone(), &["merge", "-q", "--no-commit", "main"]);
     git(
         &pair.clone(),
-        &["checkout", &wider.to_string(), "--", ".github/workflows/ci.yml"],
+        &[
+            "checkout",
+            &wider.to_string(),
+            "--",
+            ".github/workflows/ci.yml",
+        ],
     );
     git(&pair.clone(), &["commit", "-q", "-m", "merge"]);
     let sha = pair.at(&pair.clone(), "HEAD");
@@ -261,10 +315,12 @@ fn a_push_is_refused_on_a_copy_the_default_branch_or_a_guarded_one() {
     let mut github = FakeGitHub::new();
     github.guarded.insert("release".to_owned());
     let trunk = |copy: bool, branch: &str| {
-        let vars = copy.then(|| ("CO_STORE".into(), folder.path().as_os_str().to_owned()));
+        let vars =
+            copy.then(|| ("CO_STORE".into(), folder.path().as_os_str().to_owned()));
         let env = Env(vars.into_iter().collect());
         let place = Company::new(&env, Build::at(folder.path()), SystemClock);
-        let Ok(Subject::Push(push)) = format!("push:{REPO}@{branch}").parse::<Subject>() else {
+        let Ok(Subject::Push(push)) = format!("push:{REPO}@{branch}").parse::<Subject>()
+        else {
             panic!("no push onto {branch}")
         };
         PushArgs::trunk(&place, &push, &github).map_err(|e| e.to_string())

@@ -5,34 +5,72 @@
 //! `co hook triggers --transcript <file>` reads a conversation's transcript and prints, one JSON line each, where each
 //! rule first fires and where its facts reach the conversation.
 
-use std::fs::File;
-use std::io::{self, BufRead, BufReader};
-use std::mem;
-use std::ops::Range;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::sync::LazyLock;
+use std::{
+    fs::File,
+    io::{
+        self,
+        BufRead,
+        BufReader,
+    },
+    mem,
+    ops::Range,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    sync::LazyLock,
+};
 
 use clap::Args;
-use co_core::{Build, ConfigError, Refusal, Refuses, pattern};
+use co_core::{
+    Build,
+    ConfigError,
+    Refusal,
+    Refuses,
+    pattern,
+};
 use jiff::SignedDuration;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::Context;
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::triggers::called::Call;
-use crate::cmd::hook::triggers::event::Event;
-use crate::cmd::hook::triggers::number::BareNumber;
-use crate::cmd::hook::triggers::transcript::Transcript;
+use crate::{
+    Context,
+    cmd::hook::{
+        call::ToolCall,
+        triggers::{
+            called::Call,
+            event::Event,
+            number::BareNumber,
+            transcript::Transcript,
+        },
+    },
+};
 
 pub use exit::Checked;
-pub(crate) use exit::{EXITED, FailedText};
+pub(crate) use exit::{
+    EXITED,
+    FailedText,
+};
 pub use pattern::Pattern;
-pub use rule::{Fact, Fire, Rule, RuleName, RuleNameError, Said, Say, UnderHome, UnderHomeError};
+pub use rule::{
+    Fact,
+    Fire,
+    Rule,
+    RuleName,
+    RuleNameError,
+    Said,
+    Say,
+    UnderHome,
+    UnderHomeError,
+};
 pub use sleep::Length;
-pub use told::{Telling, Tellings, Told};
+pub use told::{
+    Telling,
+    Tellings,
+    Told,
+};
 pub use trigger::Trigger;
 
 mod called;
@@ -78,12 +116,15 @@ impl TriggersHook {
             Some(role) => table.for_role(Some(role)),
             None => table,
         };
-        let named = |e: io::Error| Refusal::new(format!("{}: {e}", self.transcript.display()));
+        let named =
+            |e: io::Error| Refusal::new(format!("{}: {e}", self.transcript.display()));
         let file = File::open(&self.transcript).map_err(named)?;
         let lines = self.from..self.to.unwrap_or(usize::MAX);
         for fire in table.fires(BufReader::new(file), lines).map_err(named)? {
-            let line = serde_json::to_string(&fire).map_err(|e| Refusal::new(format!("the output: {e}")))?;
-            writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
+            let line = serde_json::to_string(&fire)
+                .map_err(|e| Refusal::new(format!("the output: {e}")))?;
+            writeln!(ctx.out, "{line}")
+                .map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -101,7 +142,9 @@ pub enum TableError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     /// A rule says a file, and one of its triggers speaks at no call and no company message.
-    #[error("{TABLE}: the rule {0} says a file, which only a call or a company message can bring")]
+    #[error(
+        "{TABLE}: the rule {0} says a file, which only a call or a company message can bring"
+    )]
     Unheard(String),
 }
 
@@ -135,7 +178,9 @@ impl Table {
     /// The table of the build folder.
     pub fn of(build: &Build) -> Result<Table, TableError> {
         let table: Table = build.read(TABLE)?;
-        let unheard = |rule: &&Rule| rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file);
+        let unheard = |rule: &&Rule| {
+            rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file)
+        };
         match table.rule.iter().find(unheard) {
             Some(rule) => Err(TableError::Unheard(rule.name.as_str().to_owned())),
             None => Ok(table),
@@ -145,7 +190,11 @@ impl Table {
     /// Each rule's first fire in `lines` of the transcript, in the order their facts reach the conversation. A line
     /// that is no transcript entry, such as the last one while Claude Code writes it, fires nothing. Of the rules that
     /// say a line, the first in the table speaks at an entry; the next waits for its next event.
-    pub fn fires(&self, transcript: impl BufRead, lines: Range<usize>) -> io::Result<Vec<Fire>> {
+    pub fn fires(
+        &self,
+        transcript: impl BufRead,
+        lines: Range<usize>,
+    ) -> io::Result<Vec<Fire>> {
         let mut fired: Vec<Fire> = Vec::new();
         let mut transcript = Transcript::new(transcript, lines);
         while fired.len() < self.rule.len()
@@ -156,8 +205,12 @@ impl Table {
                 .rule
                 .iter()
                 .filter(|rule| !fired.iter().any(|fire| fire.rule == rule.name.as_str()))
-                .filter_map(|rule| Some((rule, events.iter().find(|event| rule.fires_on(event))?)))
-                .filter(|(rule, _)| rule.say.is_none() || !mem::replace(&mut spoken, true))
+                .filter_map(|rule| {
+                    Some((rule, events.iter().find(|event| rule.fires_on(event))?))
+                })
+                .filter(|(rule, _)| {
+                    rule.say.is_none() || !mem::replace(&mut spoken, true)
+                })
                 .map(|(rule, event)| rule.fire(event))
                 .collect();
             fired.extend(firing);
@@ -190,7 +243,11 @@ impl Table {
     }
 
     /// What each live rule that `call` or a company message in its output fires says; free disk space is that of `disk`.
-    pub fn said_on<'t>(&'t self, call: &ToolCall, disk: &Path) -> impl Iterator<Item = Said<'t>> {
+    pub fn said_on<'t>(
+        &'t self,
+        call: &ToolCall,
+        disk: &Path,
+    ) -> impl Iterator<Item = Said<'t>> {
         let call = Call {
             tool: call.clone(),
             query: None,
@@ -222,7 +279,12 @@ impl Table {
     /// folder before it; none in the background, without an exit code, or for one the table names in `tried`.
     pub fn command_of(&self, call: &ToolCall) -> Option<String> {
         let input = &call.tool_input;
-        if input.run_in_background || call.error.as_ref().is_some_and(|error| !error.starts_with(EXITED)) {
+        if input.run_in_background
+            || call
+                .error
+                .as_ref()
+                .is_some_and(|error| !error.starts_with(EXITED))
+        {
             return None;
         }
         let found = ALONE.captures(input.command.as_deref()?)?;
@@ -238,7 +300,9 @@ impl Table {
             .live()
             .flat_map(|(rule, line)| rule.steps().map(move |step| (step, line)));
         match percent {
-            Some(percent) => steps.filter(|(step, _)| *step >= percent).min_by_key(|(step, _)| *step),
+            Some(percent) => steps
+                .filter(|(step, _)| *step >= percent)
+                .min_by_key(|(step, _)| *step),
             None => steps.max_by_key(|(step, _)| *step),
         }
     }
@@ -246,7 +310,11 @@ impl Table {
     /// The line of the first live rule for power that is back.
     pub fn power_back(&self) -> Option<&str> {
         self.live()
-            .find(|(rule, _)| rule.when.iter().any(|when| matches!(when, Trigger::PowerBack)))
+            .find(|(rule, _)| {
+                rule.when
+                    .iter()
+                    .any(|when| matches!(when, Trigger::PowerBack))
+            })
             .map(|(_, line)| line)
     }
 

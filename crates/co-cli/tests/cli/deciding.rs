@@ -3,17 +3,41 @@
 use std::sync::Arc;
 
 use co_cli::cmd::daemon::deciding::LedgerDecides;
-use co_core::{Build, DecisionId, StaffLimits, Way};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{TaskFolder, session};
-use co_ledger::decisions::{Ledger, Level, Line, Wanted};
-use co_messages::button::Mark;
-use co_messages::msg::question::{Decides as _, OwnersAnswer};
-use co_messages::question::About;
-use co_messages::word::{Said, Word};
+use co_core::{
+    Build,
+    DecisionId,
+    StaffLimits,
+    Way,
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::{
+        TaskFolder,
+        session,
+    },
+};
+use co_ledger::decisions::{
+    Ledger,
+    Level,
+    Line,
+    Wanted,
+};
+use co_messages::{
+    button::Mark,
+    msg::question::{
+        Decides as _,
+        OwnersAnswer,
+    },
+    question::About,
+    word::{
+        Said,
+        Word,
+    },
+};
 use co_store::log::LogRow as _;
 
-const PLAN: &str = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n";
+const PLAN: &str =
+    "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n";
 
 /// The word `n` of the owner's, an answer in words of its own.
 fn answer(n: u32) -> Said {
@@ -24,7 +48,8 @@ fn answer(n: u32) -> Said {
         at: "2026-12-18T12:00:00+00:00".parse().expect("a moment"),
         browser: "this Mac, Safari".to_owned(),
         way: Way::Inside,
-        sentence: "Item 1, “Does the menu go live?”: Only the drinks. The rest waits.".to_owned(),
+        sentence: "Item 1, “Does the menu go live?”: Only the drinks. The rest waits."
+            .to_owned(),
         word: Some(Word::Answer {
             item: 1,
             mark: Mark::of(&"the item").expect("a mark"),
@@ -72,14 +97,20 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
         // Nobody asked the owner what to build, so `co next` asks the task's lead.
         assert_eq!(decision.wanted, Some(Wanted::Unsaid));
         match &decision.reach.as_ref().expect("a reach").level() {
-            Level::Task { rows, .. } => rows.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            Level::Task { rows, .. } => {
+                rows.iter().map(ToString::to_string).collect::<Vec<_>>()
+            }
             other => panic!("it holds for the task alone: {other:?}"),
         }
     };
     assert_eq!(rows(first), ["Menu"]);
     assert!(rows(second).is_empty());
     assert_eq!(ledger.recorded(DecisionId::after(2)), None);
-    assert!(folder.file(&task.id, "decisions.md").contains(&first.to_string()));
+    assert!(
+        folder
+            .file(&task.id, "decisions.md")
+            .contains(&first.to_string())
+    );
 
     // Two answers end the same decision: the later one finds it replaced, and stands all the same.
     let third = decide(&answer(3), "Menu", Some(first));
@@ -88,5 +119,8 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let ledger: Ledger = log.parse().expect("a ledger");
     let supersedes = |id| ledger.recorded(id).expect("it stands").supersedes;
     assert_eq!((supersedes(third), supersedes(fourth)), (Some(first), None));
-    assert_eq!([first, third, fourth].map(|id| ledger.stands(id)), [false, true, true]);
+    assert_eq!(
+        [first, third, fourth].map(|id| ledger.stands(id)),
+        [false, true, true]
+    );
 }

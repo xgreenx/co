@@ -1,11 +1,29 @@
 //! The session records' reads: a member's conversations, its presence, its last wake, and the staff list built on
 //! them.
 
-use std::fs::{self, File};
-use std::time::{Duration, SystemTime};
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
 use co_core::{
-    Attendance, CLAUDE_CHILD, Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes,
+    Attendance,
+    CLAUDE_CHILD,
+    Pid,
+    Presence,
+    Proc,
+    SessionRecord,
+    SessionRecords,
+    Sessions,
+    StaffList,
+    StaffRow,
+    Wakes,
 };
 
 fn record(host: &str, session: &str, status: &str, updated: i64) -> SessionRecord {
@@ -46,10 +64,22 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
         },
     ]);
     let alive = |r: &SessionRecord| r.session_id.as_deref() != Some("c-lead");
-    assert_eq!(sessions.presence("local_rev-1", alive, false), Presence::Working);
-    assert_eq!(sessions.presence("local_arch-1", alive, false), Presence::Idle);
-    assert_eq!(sessions.presence("local_lead-1", alive, false), Presence::Down);
-    assert_eq!(sessions.presence("local_lead-1", alive, true), Presence::Headless);
+    assert_eq!(
+        sessions.presence("local_rev-1", alive, false),
+        Presence::Working
+    );
+    assert_eq!(
+        sessions.presence("local_arch-1", alive, false),
+        Presence::Idle
+    );
+    assert_eq!(
+        sessions.presence("local_lead-1", alive, false),
+        Presence::Down
+    );
+    assert_eq!(
+        sessions.presence("local_lead-1", alive, true),
+        Presence::Headless
+    );
     assert_eq!(
         sessions.presence("local_arch-1", alive, true),
         Presence::Idle,
@@ -77,7 +107,10 @@ fn a_record_written_over_a_longer_one_still_counts() {
     let records = SessionRecords(dir.path().to_owned());
     assert_eq!(records.record(Pid(7)), Some(written));
     let sessions = records.all().expect("the records");
-    assert_eq!(sessions.presence("local_dev-1", |_| true, false), Presence::Idle);
+    assert_eq!(
+        sessions.presence("local_dev-1", |_| true, false),
+        Presence::Idle
+    );
 }
 
 /// A member works since the first of its busy sessions began to, and idles since the last of its sessions stopped, by
@@ -131,7 +164,8 @@ fn a_session_at_a_question_in_its_window_is_stuck_since_it_came() {
         serde_json::from_str(at_question).expect("a record"),
         record("local_dev-1", "c-2", "idle", 9),
     ]);
-    let attendance = |sessions: &Sessions| sessions.attendance("local_dev-1", |_| true, false);
+    let attendance =
+        |sessions: &Sessions| sessions.attendance("local_dev-1", |_| true, false);
     assert_eq!(
         attendance(&sessions),
         Attendance {
@@ -148,7 +182,9 @@ fn a_session_at_a_question_in_its_window_is_stuck_since_it_came() {
 #[test]
 fn a_moment_of_another_shape_hides_no_session() {
     for changed in [r#""soon""#, "1000.5", "null", "{}"] {
-        let record = format!(r#"{{"hostSessionId": "local_dev-1", "status": "busy", "statusUpdatedAt": {changed}}}"#);
+        let record = format!(
+            r#"{{"hostSessionId": "local_dev-1", "status": "busy", "statusUpdatedAt": {changed}}}"#
+        );
         let sessions = Sessions(vec![serde_json::from_str(&record).expect(changed)]);
         assert_eq!(
             sessions.attendance("local_dev-1", |_| true, false),
@@ -184,7 +220,10 @@ fn a_wake_continues_the_resumed_then_the_newest_then_the_joined_conversation() {
         "an empty resume is none"
     );
     assert_eq!(
-        sessions.of("local_dev-2", None, Some("c-joined")).1.as_deref(),
+        sessions
+            .of("local_dev-2", None, Some("c-joined"))
+            .1
+            .as_deref(),
         Some("c-joined")
     );
 }
@@ -216,7 +255,10 @@ fn a_record_names_the_conversation_it_runs_then_those_of_its_former_names() {
         )
         .expect("a record");
     assert_eq!(cleared.pid, Some(7));
-    assert_eq!(cleared.proc_start.as_deref(), Some("Thu Dec 17 20:31:07 2026"));
+    assert_eq!(
+        cleared.proc_start.as_deref(),
+        Some("Thu Dec 17 20:31:07 2026")
+    );
     assert_eq!(cleared.conversations().collect::<Vec<_>>(), ["c-new"]);
     let with_former = |names: &str| -> SessionRecord {
         serde_json::from_str(&format!(
@@ -227,10 +269,17 @@ fn a_record_names_the_conversation_it_runs_then_those_of_its_former_names() {
     let renamed = with_former(
         r#"[{"name": "dev-1", "until": 1797044405000, "sessionId": "c-old"}, {"name": "dev-1", "sessionId": ""}]"#,
     );
-    assert_eq!(renamed.conversations().collect::<Vec<_>>(), ["c-new", "c-old"]);
+    assert_eq!(
+        renamed.conversations().collect::<Vec<_>>(),
+        ["c-new", "c-old"]
+    );
     for other in ["null", "{}", r#"["c-old"]"#] {
         let read = with_former(other);
-        assert_eq!(read.conversations().collect::<Vec<_>>(), ["c-new"], "{other}");
+        assert_eq!(
+            read.conversations().collect::<Vec<_>>(),
+            ["c-new"],
+            "{other}"
+        );
     }
 }
 
@@ -258,7 +307,8 @@ fn a_member_s_conversations_are_every_one_its_processes_ran() {
         fs::write(dir.path().join(format!("{pid}.json")), record).expect("a record");
     }
 
-    let of = |member| Vec::from_iter(records.conversations_of(member).expect("the records"));
+    let of =
+        |member| Vec::from_iter(records.conversations_of(member).expect("the records"));
 
     assert_eq!(of("local_dev-1"), ["c-first", "c-now", "c-other"]);
     assert_eq!(of("headless"), ["headless"]);
@@ -274,7 +324,10 @@ fn records_that_do_not_list_are_an_error_and_a_folder_that_is_gone_holds_none() 
     assert_eq!(records.all().expect("no folder"), Sessions::default());
     fs::write(&records.0, "").expect("a file in the folder's place");
     let error = records.all().expect_err("no folder to list").to_string();
-    let told = format!("the session records in {} do not read: ", records.0.display());
+    let told = format!(
+        "the session records in {} do not read: ",
+        records.0.display()
+    );
     assert!(error.starts_with(&told), "{error}");
 }
 
@@ -285,7 +338,11 @@ fn records_that_do_not_list_are_an_error_and_a_folder_that_is_gone_holds_none() 
 fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
     let dir = tempfile::tempdir().expect("a folder");
     let ended = SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_044_405);
-    fs::write(dir.path().join("local_rev-1.json"), r#"{"session_id": "c-rev"}"#).expect("written");
+    fs::write(
+        dir.path().join("local_rev-1.json"),
+        r#"{"session_id": "c-rev"}"#,
+    )
+    .expect("written");
     File::options()
         .write(true)
         .open(dir.path().join("local_rev-1.json"))
@@ -297,10 +354,14 @@ fn the_last_wake_ended_at_its_result_s_time_unless_it_failed() {
     )
     .expect("written");
     fs::write(dir.path().join("local_dev-1.json"), "").expect("written");
-    fs::write(dir.path().join("local_dev-2.json"), r#"{"is_error": tr"#).expect("written");
+    fs::write(dir.path().join("local_dev-2.json"), r#"{"is_error": tr"#)
+        .expect("written");
     let wakes = Wakes(dir.path().to_owned());
     assert_eq!(
-        wakes.woken_at("local_rev-1").map(|at| at.to_string()).as_deref(),
+        wakes
+            .woken_at("local_rev-1")
+            .map(|at| at.to_string())
+            .as_deref(),
         Some("2026-12-12T03:00:05+00:00")
     );
     assert_eq!(wakes.woken_at("local_lead-1"), None);
@@ -344,7 +405,10 @@ struct Written<'a> {
 }
 
 /// A claude process with `argv` and its record naming `recorded`, in a folder of records.
-fn claude(argv: &[&str], recorded: &str) -> (tempfile::TempDir, SessionRecords, Vec<Proc>) {
+fn claude(
+    argv: &[&str],
+    recorded: &str,
+) -> (tempfile::TempDir, SessionRecords, Vec<Proc>) {
     let dir = tempfile::tempdir().expect("a folder");
     let proc = Proc {
         pid: Pid(4242),
@@ -375,14 +439,27 @@ fn a_claude_inside_another_one_is_nested() {
         exe: "/bin/zsh".to_owned(),
         ..own[0].clone()
     };
-    let chain = |inner: &[&Proc]| inner.iter().map(|proc| (*proc).clone()).collect::<Vec<_>>();
+    let chain =
+        |inner: &[&Proc]| inner.iter().map(|proc| (*proc).clone()).collect::<Vec<_>>();
     let started = |env: Option<&[&str]>| Proc {
-        env: env.map(|names| names.iter().map(|name| ((*name).to_owned(), "1".to_owned())).collect()),
+        env: env.map(|names| {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), "1".to_owned()))
+                .collect()
+        }),
         ..own[0].clone()
     };
-    let (member, left, unread) = (started(Some(&["PATH"])), started(Some(&[CLAUDE_CHILD])), started(None));
+    let (member, left, unread) = (
+        started(Some(&["PATH"])),
+        started(Some(&[CLAUDE_CHILD])),
+        started(None),
+    );
     assert_eq!(Proc::nested(&chain(&[&shell, &member])), Some(false));
-    assert_eq!(Proc::nested(&chain(&[&shell, &member, &shell, &member])), Some(true));
+    assert_eq!(
+        Proc::nested(&chain(&[&shell, &member, &shell, &member])),
+        Some(true)
+    );
     assert_eq!(Proc::nested(&chain(&[&shell, &left])), Some(true));
     assert_eq!(Proc::nested(&chain(&[&shell, &unread])), None);
     assert_eq!(Proc::nested(&[]), Some(false));
@@ -393,9 +470,15 @@ fn a_claude_inside_another_one_is_nested() {
 #[test]
 fn a_resumed_session_names_its_conversation() {
     let (dir, records, mut chain) = claude(&["claude", "--resume", "X"], "X");
-    let host = ("CLAUDE_CODE_HOST_SESSION_ID".to_owned(), "local_s".to_owned());
+    let host = (
+        "CLAUDE_CODE_HOST_SESSION_ID".to_owned(),
+        "local_s".to_owned(),
+    );
     chain[0].env = Some([host].into());
-    assert_eq!(records.claude_session(&chain), Some(("local_s".to_owned(), None)));
+    assert_eq!(
+        records.claude_session(&chain),
+        Some(("local_s".to_owned(), None))
+    );
     assert_eq!(records.conversation(&chain, None), Some("X".to_owned()));
     drop(dir);
 }
@@ -410,7 +493,8 @@ fn an_empty_flag_falls_through_to_the_next_id() {
         Some(("Y".to_owned(), Some("Y".to_owned())))
     );
     drop(dir);
-    let (dir, records, chain) = claude(&["claude", "--resume", "", "--session-id", "X"], "Y");
+    let (dir, records, chain) =
+        claude(&["claude", "--resume", "", "--session-id", "X"], "Y");
     assert_eq!(
         records.conversation(&chain, None),
         None,

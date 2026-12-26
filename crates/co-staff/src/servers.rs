@@ -1,10 +1,18 @@
 //! `wake.toml`: what a woken member's claude starts with.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::{Build, ConfigError};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Build,
+    ConfigError,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The file's name in the build folder.
 const FILE: &str = "wake.toml";
@@ -79,7 +87,8 @@ impl fmt::Display for WakeServers {
             .iter()
             .map(|(name, server)| (name.as_str(), server.into()))
             .collect();
-        let text = serde_json::to_string(&McpConfig { mcp_servers }).map_err(|_| fmt::Error)?;
+        let text =
+            serde_json::to_string(&McpConfig { mcp_servers }).map_err(|_| fmt::Error)?;
         f.write_str(&text)
     }
 }

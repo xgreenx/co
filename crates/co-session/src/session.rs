@@ -1,10 +1,15 @@
 //! A Claude Code session's id.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
 use co_core::Hex as _;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// A Claude Code session id: the uuid that names the session's transcript, `<id>.jsonl`. In JSON it is that string,
 /// read only as `FromStr` reads it.
@@ -14,7 +19,9 @@ pub struct SessionId(String);
 
 /// Why a text is no session id.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("a Claude session id is a lowercase uuid, 8-4-4-4-12 hex digits; got {0} characters that are not")]
+#[error(
+    "a Claude session id is a lowercase uuid, 8-4-4-4-12 hex digits; got {0} characters that are not"
+)]
 pub struct SessionIdError(usize);
 
 impl SessionId {

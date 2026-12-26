@@ -1,12 +1,22 @@
 //! What a member left open by message: its unanswered asks, the requests it holds and a call it read.
 
 use co_core::At;
-use co_messages::messages::WATCHER;
-use co_messages::messages::left_open::LeftOpen;
-use co_messages::messages::record::{PrHold, Record};
-use co_messages::messages::room::Room;
+use co_messages::messages::{
+    WATCHER,
+    left_open::LeftOpen,
+    record::{
+        PrHold,
+        Record,
+    },
+    room::Room,
+};
 
-use crate::mailroom::{Log, id, read, sent};
+use crate::mailroom::{
+    Log,
+    id,
+    read,
+    sent,
+};
 
 const DEV: &str = "local_dev";
 const LEAD: &str = "local_lead";
@@ -49,8 +59,13 @@ fn a_member_hears_of_its_own_asks_and_holds() {
     let open = room.left(LEAD);
     assert_eq!(open.asks, [before, vec![id(7)]].concat());
     let said = open.to_string();
-    let tells = format!(" You keep {PR} from merging until your `co pr unhold {PR}`: see my message");
-    assert!(said.contains(&id(7).to_string()) && said.ends_with(&tells), "{said}");
+    let tells = format!(
+        " You keep {PR} from merging until your `co pr unhold {PR}`: see my message"
+    );
+    assert!(
+        said.contains(&id(7).to_string()) && said.ends_with(&tells),
+        "{said}"
+    );
     assert_eq!(room.left(DEV).holds, []);
 }
 
@@ -67,7 +82,8 @@ fn a_call_that_was_read_is_a_review_under_way() {
         call.asks_back = sender == WATCHER;
         Record::Sent(call)
     };
-    room.add(vec![call(5, LEAD), read(5, DEV)]).expect("an append");
+    room.add(vec![call(5, LEAD), read(5, DEV)])
+        .expect("an append");
     assert!(!room.left(DEV).reviews, "a member's own words");
     room.add(vec![call(6, WATCHER)]).expect("an append");
     assert!(!room.left(DEV).reviews, "unread");

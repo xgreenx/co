@@ -1,21 +1,74 @@
 //! `msg.traffic` through its served route: who waits for whom and who wrote to whom, without a word of a message, and
 //! without a trace of one that names what the page never shows.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Build, Clock, Config, PullRequestRef, Refusal, Repo, TaskId};
-use co_messages::envelope::{Kind, MessageId};
-use co_messages::members::{Reach, Staff};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Parked, Read, Record, Sent, Switch};
-use co_messages::messages::room::Room;
-use co_messages::msg::press::judged::Judges;
-use co_messages::msg::traffic::{Carried, Works};
-use co_messages::traffic::{Moves, Start, TrafficRoute, Waits};
-use co_shown::{PageList, PageScreen, Screens, Stored};
+use co_core::{
+    At,
+    Build,
+    Clock,
+    Config,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TaskId,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
+use co_messages::{
+    envelope::{
+        Kind,
+        MessageId,
+    },
+    members::{
+        Reach,
+        Staff,
+    },
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Parked,
+            Read,
+            Record,
+            Sent,
+            Switch,
+        },
+        room::Room,
+    },
+    msg::{
+        press::judged::Judges,
+        traffic::{
+            Carried,
+            Works,
+        },
+    },
+    traffic::{
+        Moves,
+        Start,
+        TrafficRoute,
+        Waits,
+    },
+};
+use co_shown::{
+    PageList,
+    PageScreen,
+    Screens,
+    Stored,
+};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 use serde_json::value::to_raw_value;
@@ -40,7 +93,9 @@ impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
         let names = [(DEV, "dev"), (PEER, *self.peer.lock().expect("the name"))];
         let directory = Directory {
-            names: names.map(|(id, name)| (id.to_owned(), name.to_owned())).into(),
+            names: names
+                .map(|(id, name)| (id.to_owned(), name.to_owned()))
+                .into(),
             ..Directory::default()
         };
         Ok(Reach {
@@ -79,7 +134,8 @@ impl Screened {
     fn linking(prs: &[&str]) -> Arc<PageScreen> {
         let build = Build::compiled();
         let approvals = Config::load(&build).expect("the sample loads").approvals;
-        let prs: Vec<PullRequestRef> = prs.iter().map(|pr| pr.parse().expect("a link")).collect();
+        let prs: Vec<PullRequestRef> =
+            prs.iter().map(|pr| pr.parse().expect("a link")).collect();
         let held = Stored {
             prs,
             ..Stored::default()
@@ -130,7 +186,8 @@ impl Desk {
             log: Vec::new(),
         };
         let start = ago(TrafficRoute::WINDOW * 2);
-        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start).expect("a start");
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start)
+            .expect("a start");
         let room = Arc::new(Room::of(mailroom));
         let judges = Arc::new(Screened::sample());
         let staff = Arc::new(Fixed {
@@ -159,12 +216,20 @@ impl Desk {
 
     fn log(&self, records: impl FnOnce(&Mailroom) -> Vec<Record>) {
         self.room
-            .append(|mailroom| Ok::<_, Refusal>((records(mailroom), ())), |_, ()| ())
+            .append(
+                |mailroom| Ok::<_, Refusal>((records(mailroom), ())),
+                |_, ()| (),
+            )
             .unwrap_or_else(|_| panic!("the log takes it"));
     }
 
     /// A message from the developer to its peer, `span` before noon, as `change` makes it; its id.
-    fn send(&self, span: Duration, text: &str, change: impl FnOnce(&mut Sent)) -> MessageId {
+    fn send(
+        &self,
+        span: Duration,
+        text: &str,
+        change: impl FnOnce(&mut Sent),
+    ) -> MessageId {
         let id = self.room.read(Mailroom::next_id);
         let mut sent = Sent {
             id,
@@ -197,18 +262,22 @@ impl Desk {
             pid: 4242,
             pid_version: 7,
         };
-        match self
-            .carried
-            .handle(&caller, TrafficRoute::NAME, &to_raw_value(&start).expect("an ask"))
-        {
-            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+        match self.carried.handle(
+            &caller,
+            TrafficRoute::NAME,
+            &to_raw_value(&start).expect("an ask"),
+        ) {
+            Reply::Answer(answer) => {
+                Ok(serde_json::from_str(answer.get()).expect("an answer"))
+            }
             Reply::Refused(reason) => Err(reason),
         }
     }
 
     /// The whole window.
     fn moves(&self) -> Moves {
-        self.ask(Start::Since(ago(TrafficRoute::WINDOW))).expect("an answer")
+        self.ask(Start::Since(ago(TrafficRoute::WINDOW)))
+            .expect("an answer")
     }
 
     fn ids(moves: &Moves) -> Vec<MessageId> {
@@ -225,7 +294,8 @@ fn a_message_shows_who_wrote_to_whom_and_no_word_of_it() {
     let ask = desk.send(MINUTE * 5, "the lamp in T-0001 is out", |_| ());
     desk.send(MINUTE * 4, "a notice", |sent| sent.notice = true);
     let answer = desk.send(MINUTE * 3, "it burns", |sent| {
-        (sent.sender, sent.name, sent.to) = (PEER.to_owned(), "peer".to_owned(), vec![DEV.to_owned()]);
+        (sent.sender, sent.name, sent.to) =
+            (PEER.to_owned(), "peer".to_owned(), vec![DEV.to_owned()]);
         (sent.answer, sent.reply) = (true, Some(ask));
     });
 
@@ -280,7 +350,13 @@ fn an_open_ask_shows_who_waits_for_whom() {
         .iter()
         .map(|ask| (ask.id, ask.to.as_str(), ask.state))
         .collect();
-    assert_eq!(asks, [(old, "peer", Waits::Waiting), (parked, "peer", Waits::Parked)]);
+    assert_eq!(
+        asks,
+        [
+            (old, "peer", Waits::Waiting),
+            (parked, "peer", Waits::Parked)
+        ]
+    );
     assert_eq!(Desk::ids(&moves), [parked]);
 }
 
@@ -307,17 +383,30 @@ fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
         ]
     });
     let new = desk.send(MINUTE, "a new lamp", |_| ());
-    let stands = |moves: &Moves| moves.asks.iter().map(|ask| (ask.id, ask.state)).collect::<Vec<_>>();
+    let stands = |moves: &Moves| {
+        moves
+            .asks
+            .iter()
+            .map(|ask| (ask.id, ask.state))
+            .collect::<Vec<_>>()
+    };
 
     let whole = desk.moves();
     assert_eq!(
         stands(&whole),
-        [(old, Waits::Old), (parked, Waits::Parked), (new, Waits::Waiting)]
+        [
+            (old, Waits::Old),
+            (parked, Waits::Parked),
+            (new, Waits::Waiting)
+        ]
     );
     assert_eq!(whole.older, None);
 
     let next = desk.ask(Start::After(parked)).expect("an answer");
-    assert_eq!(stands(&next), [(parked, Waits::Parked), (new, Waits::Waiting)]);
+    assert_eq!(
+        stands(&next),
+        [(parked, Waits::Parked), (new, Waits::Waiting)]
+    );
     assert_eq!((next.older, Desk::ids(&next)), (Some(1), vec![new]));
 }
 
@@ -333,7 +422,13 @@ fn an_open_ask_says_when_it_was_read() {
         })
     };
     let ask = desk.send(MINUTE * 9, "the lamp", |_| ());
-    let of = |moves: Moves| moves.asks.iter().map(|ask| (ask.id, ask.read)).collect::<Vec<_>>();
+    let of = |moves: Moves| {
+        moves
+            .asks
+            .iter()
+            .map(|ask| (ask.id, ask.read))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(of(desk.moves()), [(ask, None)]);
 
     let ahead = ask.next();
@@ -361,7 +456,10 @@ fn a_message_that_names_a_hidden_task_goes_with_all_that_comes_after_it() {
     let moves = desk.moves();
 
     assert_eq!(Desk::ids(&moves), [other]);
-    assert_eq!(moves.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(), [other]);
+    assert_eq!(
+        moves.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
+        [other]
+    );
 }
 
 /// Break: keep what an earlier judge said, and the message about a pull request linked later shows.
@@ -392,7 +490,10 @@ fn a_task_s_new_repository_judges_the_messages_again() {
     *desk.staff.repo.lock().expect("the repo") = "acme/site";
 
     let moves = desk.moves();
-    assert!(moves.messages.is_empty() && moves.asks.is_empty(), "{moves:?}");
+    assert!(
+        moves.messages.is_empty() && moves.asks.is_empty(),
+        "{moves:?}"
+    );
 }
 
 /// A second answer reads no message of the window from the log, nor an open ask from before it. Break: let go of what
@@ -419,7 +520,9 @@ fn a_member_without_a_name_is_left_out() {
     desk.send(MINUTE * 3, "to nobody known", |sent| {
         sent.to = vec![stranger.to_owned()]
     });
-    let both = desk.send(MINUTE * 2, "to two", |sent| sent.to.push(stranger.to_owned()));
+    let both = desk.send(MINUTE * 2, "to two", |sent| {
+        sent.to.push(stranger.to_owned())
+    });
     desk.send(MINUTE, "from nobody known", |sent| {
         (sent.sender, sent.name) = (stranger.to_owned(), String::new());
     });
@@ -427,7 +530,10 @@ fn a_member_without_a_name_is_left_out() {
     let moves = desk.moves();
 
     assert_eq!(Desk::ids(&moves), [both]);
-    assert_eq!(moves.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(), [both]);
+    assert_eq!(
+        moves.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(),
+        [both]
+    );
     let wire = serde_json::to_string(&moves).expect("it writes");
     assert!(!wire.contains(stranger), "{wire}");
 }
@@ -467,7 +573,10 @@ fn a_recipient_named_for_a_hidden_task_hides_the_message() {
     *desk.staff.peer.lock().expect("the name") = "t8-fix";
 
     let moves = desk.moves();
-    assert!(moves.messages.is_empty() && moves.asks.is_empty(), "{moves:?}");
+    assert!(
+        moves.messages.is_empty() && moves.asks.is_empty(),
+        "{moves:?}"
+    );
 
     *desk.staff.peer.lock().expect("the name") = "lamp";
     assert_eq!(Desk::ids(&desk.moves()), [ask, after]);
@@ -477,10 +586,16 @@ fn a_recipient_named_for_a_hidden_task_hides_the_message() {
 #[test]
 fn a_long_window_comes_in_parts() {
     let desk = Desk::open();
-    let first = desk.send(TrafficRoute::WINDOW + MINUTE, "too old", |sent| sent.offer = true);
+    let first = desk.send(TrafficRoute::WINDOW + MINUTE, "too old", |sent| {
+        sent.offer = true
+    });
     desk.log(|mailroom| {
         let next = mailroom.next_id();
-        let line = mailroom.line(first).expect("the line").message().expect("a message");
+        let line = mailroom
+            .line(first)
+            .expect("the line")
+            .message()
+            .expect("a message");
         let ids = std::iter::successors(Some(next), |id| Some(id.next()));
         ids.take(TrafficRoute::MOST + 1)
             .map(|id| {

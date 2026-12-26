@@ -1,9 +1,26 @@
 //! The runs of a member for its row in this machine's queue, for what the end of the row asks and counts.
 
-use co_core::{At, Home};
-use co_review::hindsight::{RedRun, RowRuns, RunsOf, TellsRuns};
-use co_run::{End, Entry, NamedTests, Runs, RunsError};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    At,
+    Home,
+};
+use co_review::hindsight::{
+    RedRun,
+    RowRuns,
+    RunsOf,
+    TellsRuns,
+};
+use co_run::{
+    End,
+    Entry,
+    NamedTests,
+    Runs,
+    RunsError,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 /// This machine's queue.
 #[derive(Debug)]
@@ -22,7 +39,10 @@ impl QueueRuns {
         own.retain(|entry| {
             let what = &entry.what;
             what.owner == of.owner
-                && what.task.as_ref().is_some_and(|task| task.as_str() == of.task)
+                && what
+                    .task
+                    .as_ref()
+                    .is_some_and(|task| task.as_str() == of.task)
                 && of.takes_in(what.row.as_deref(), entry.added.into())
         });
         Ok(RowRuns {
@@ -37,7 +57,10 @@ impl QueueRuns {
         let command = &entry.what.command;
         let whole = NamedTests::of(command).is_none_or(|tests| tests.names.is_empty());
         let red = matches!(entry.end, Some(End::Failed(_)));
-        let (started, ended) = (Timestamp::from(entry.started?), Timestamp::from(entry.ended?));
+        let (started, ended) = (
+            Timestamp::from(entry.started?),
+            Timestamp::from(entry.ended?),
+        );
         (whole && red).then(|| RedRun {
             command: command.join(" "),
             took: ended.duration_since(started).max(SignedDuration::ZERO),
@@ -46,14 +69,19 @@ impl QueueRuns {
 
     /// How long one of `runs` waited for its turn.
     fn waited(runs: &[Entry]) -> SignedDuration {
-        let waits = runs.iter().filter_map(|entry| Some((entry.added, entry.started?)));
-        let mut waits: Vec<(Timestamp, Timestamp)> =
-            waits.map(|(added, started)| (added.into(), started.into())).collect();
+        let waits = runs
+            .iter()
+            .filter_map(|entry| Some((entry.added, entry.started?)));
+        let mut waits: Vec<(Timestamp, Timestamp)> = waits
+            .map(|(added, started)| (added.into(), started.into()))
+            .collect();
         waits.sort_unstable();
         let mut until = Timestamp::MIN;
         let mut whole = SignedDuration::ZERO;
         for (added, started) in waits {
-            whole += started.duration_since(added.max(until)).max(SignedDuration::ZERO);
+            whole += started
+                .duration_since(added.max(until))
+                .max(SignedDuration::ZERO);
             until = until.max(started);
         }
         whole

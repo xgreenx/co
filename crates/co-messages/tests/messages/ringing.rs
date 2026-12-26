@@ -1,27 +1,70 @@
 //! `msg.due` through its handler: every member's due set by id, an ask that waits for the mailroom's next record with
 //! its lock let go, and an ask whose time passed answering at once.
 
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, SystemClock};
+use co_core::{
+    At,
+    Clock,
+    SystemClock,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
 use co_fixtures::member_name;
-use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, Prompting, Seq};
-use co_messages::members::Reach;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Record, Sent};
-use co_messages::messages::room::Room;
-use co_messages::msg::due::Ringing;
+use co_messages::{
+    envelope::{
+        Due,
+        DueAsk,
+        DueRoute,
+        DueSet,
+        Prompting,
+        Seq,
+    },
+    members::Reach,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Record,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::due::Ringing,
+};
 use co_store::roster::Directory;
 use jiff::Timestamp;
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 use tempfile::TempDir;
 
-use crate::messages::numbered as id;
-use crate::resolve::Fixed;
+use crate::{
+    messages::numbered as id,
+    resolve::Fixed,
+};
 
 const ME: &str = "local_me";
 const LEAD: &str = "local_lead";
@@ -72,7 +115,9 @@ impl Clock for Told {
 }
 
 fn at() -> At {
-    "2026-12-17T20:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
+    "2026-12-17T20:00:00+00:00"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn sent(n: u32, sender: &str, to: &str) -> Sent {
@@ -114,7 +159,13 @@ fn history() -> Vec<Sent> {
         reply: Some(id(9)),
         ..sent(3, LEAD, ME)
     };
-    vec![ask, notice, answer, sent(4, LEAD, GONE), sent(5, LEAD, LEGACY)]
+    vec![
+        ask,
+        notice,
+        answer,
+        sent(4, LEAD, GONE),
+        sent(5, LEAD, LEGACY),
+    ]
 }
 
 /// An ask as its peer sends it.
@@ -127,7 +178,9 @@ impl Ask for Ringing {
     fn served(&self, ask: &DueAsk) -> DueSet {
         let ask = to_raw_value(ask).unwrap_or_else(|e| panic!("{e}"));
         match self.handle(&CALLER, DueRoute::NAME, &ask) {
-            Reply::Answer(answer) => serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")),
+            Reply::Answer(answer) => {
+                serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))
+            }
             Reply::Refused(reason) => panic!("refused: {reason}"),
         }
     }
@@ -151,14 +204,16 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let log: String = lines
             .into_iter()
-            .map(|sent| Record::Sent(sent).line().unwrap_or_else(|e| panic!("{e}")) + "\n")
+            .map(|sent| {
+                Record::Sent(sent).line().unwrap_or_else(|e| panic!("{e}")) + "\n"
+            })
             .collect();
         let history = History {
             tasks: "9a8b7c".into(),
             log: log.into_bytes(),
         };
-        let mailroom =
-            Mailroom::start(&folder.path().join("messages"), &history, at()).unwrap_or_else(|e| panic!("{e}"));
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at())
+            .unwrap_or_else(|e| panic!("{e}"));
         let room = Arc::new(Room::of(mailroom));
         let (told, asked) = mpsc::channel();
         let ringing = Arc::new(Ringing {
@@ -187,7 +242,9 @@ impl Desk {
         thread::spawn(move || {
             let _ = answered.send(ringing.served(&ask));
         });
-        self.asked.recv_timeout(LONG).unwrap_or_else(|e| panic!("{e}"));
+        self.asked
+            .recv_timeout(LONG)
+            .unwrap_or_else(|e| panic!("{e}"));
         answer
     }
 }
@@ -340,7 +397,12 @@ fn a_manager_is_due_only_once_its_window_ends_and_a_developer_at_once() {
             },
         ]
     };
-    let now = || At::exact(Timestamp::from_second(SystemClock.now().as_second()).unwrap_or_else(|e| panic!("{e}")));
+    let now = || {
+        At::exact(
+            Timestamp::from_second(SystemClock.now().as_second())
+                .unwrap_or_else(|e| panic!("{e}")),
+        )
+    };
     let ask = |desk: &Desk| {
         desk.ringing.served(&DueAsk {
             after: desk.seq(),
@@ -359,7 +421,11 @@ fn a_manager_is_due_only_once_its_window_ends_and_a_developer_at_once() {
     let answer = ask(&closed);
     assert_eq!(
         answer.due,
-        [due(MANAGER, "manager-1", vec![prompting(1, true), prompting(2, true)])]
+        [due(
+            MANAGER,
+            "manager-1",
+            vec![prompting(1, true), prompting(2, true)]
+        )]
     );
     assert_eq!(answer.opens, None);
 
@@ -376,5 +442,7 @@ fn a_manager_is_due_only_once_its_window_ends_and_a_developer_at_once() {
 fn an_ask_that_is_no_due_ask_is_refused() {
     let desk = Desk::new();
     let reply = desk.ringing.handle(&CALLER, DueRoute::NAME, RawValue::NULL);
-    assert!(matches!(reply, Reply::Refused(reason) if reason.starts_with("no msg.due ask")));
+    assert!(
+        matches!(reply, Reply::Refused(reason) if reason.starts_with("no msg.due ask"))
+    );
 }

@@ -1,14 +1,30 @@
 //! A copy of the store beside the company's own: each write that would land in the company's store, through a link to
 //! one of its folders or files, is refused before it touches the disk, and the copy's own writes land.
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_fixtures::Suite;
-use co_fixtures::tasks::{TaskFolder, session};
-use co_store::roster::FOLDER;
-use co_store::store::{LiveStore, Store, StoreError};
-use co_store::task::TaskFile;
+use co_fixtures::{
+    Suite,
+    tasks::{
+        TaskFolder,
+        session,
+    },
+};
+use co_store::{
+    roster::FOLDER,
+    store::{
+        LiveStore,
+        Store,
+        StoreError,
+    },
+    task::TaskFile,
+};
 
 /// The line each write appends to the staff log.
 const LINE: &str = r#"{"v": 1, "kind": "forged"}"#;
@@ -41,7 +57,8 @@ impl Beside {
 
     /// The store in `folder`, beside the company's.
     fn store_at(&self, folder: PathBuf) -> Store {
-        Store::folder(folder).beside(LiveStore::at(self.live.root()).expect("the live store"))
+        Store::folder(folder)
+            .beside(LiveStore::at(self.live.root()).expect("the live store"))
     }
 
     /// Each file of the company's staff log, with its text.
@@ -75,10 +92,15 @@ fn files(folder: &Path) -> Vec<(PathBuf, String)> {
 #[test]
 fn a_write_through_a_link_to_a_folder_of_the_company_store_is_refused() {
     let beside = Beside::new();
-    symlink(beside.live.root().join(FOLDER), beside.folder().join(FOLDER)).expect("a link to the live staff folder");
+    symlink(
+        beside.live.root().join(FOLDER),
+        beside.folder().join(FOLDER),
+    )
+    .expect("a link to the live staff folder");
     let before = beside.live_staff();
 
-    let refused = append(&beside.store(), "through a linked folder").expect_err("no write into the live store");
+    let refused = append(&beside.store(), "through a linked folder")
+        .expect_err("no write into the live store");
 
     assert!(matches!(refused, StoreError::IntoLive { .. }), "{refused}");
     assert_eq!(beside.live_staff(), before);
@@ -92,10 +114,12 @@ fn a_write_through_a_link_to_a_file_of_the_company_store_is_refused() {
     let staff = beside.folder().join(FOLDER);
     fs::create_dir_all(&staff).expect("the copy's staff folder");
     for (live, _) in &before {
-        symlink(live, staff.join(live.file_name().expect("a file name"))).expect("a link to a live staff file");
+        symlink(live, staff.join(live.file_name().expect("a file name")))
+            .expect("a link to a live staff file");
     }
 
-    let refused = append(&beside.store(), "through a linked file").expect_err("no write into the live store");
+    let refused = append(&beside.store(), "through a linked file")
+        .expect_err("no write into the live store");
 
     assert!(matches!(refused, StoreError::IntoLive { .. }), "{refused}");
     assert_eq!(beside.live_staff(), before);

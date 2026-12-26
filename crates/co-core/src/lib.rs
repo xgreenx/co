@@ -55,59 +55,255 @@ mod way;
 mod whole;
 mod written;
 
-pub use at::{At, AtError, Minute};
-pub use chat::{ChatMessage, ChatPerson, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
-pub use clock::{Clock, SystemClock};
-pub use conclusion::{Conclusion, Unconcluded};
+pub use at::{
+    At,
+    AtError,
+    Minute,
+};
+pub use chat::{
+    ChatMessage,
+    ChatPerson,
+    SlackConversation,
+    SlackIdError,
+    SlackPerson,
+    SlackTime,
+    SlackWorkspace,
+};
+pub use clock::{
+    Clock,
+    SystemClock,
+};
+pub use conclusion::{
+    Conclusion,
+    Unconcluded,
+};
 pub use config::*;
 pub use deadline::Deadline;
 pub use event::{
-    ActGranted, Assigned, Blocker, Body, Chatted, Created, Decision, Deployed, DispatchStarted, Dispatched, Event,
-    EventError, FeatureSaid, Finished, Fix, Granted, Joined, KeptBack, LastRows, Learned, LearnedError, LearnedOwed,
-    Left, Merged, MergesWithoutOwner, Message, MetEnd, MetSaid, Moved, Needed, NewsNamed, PartEnd, Paused, PieceNamed,
-    Pinned, PlanSplit, PrHeld, PrLinked, PrMends, PrOutside, PrRow, PrRowLeft, PrSettled, PrTagged, PrUntagged,
-    Published, Ran, Released, ReposAdded, ReposRemoved, Resolved, Resumed, ReviewsJudged, RouteName, Routed,
-    RowCancelled, RowMoved, RunGranted, RunOver, Scope, SplitWhy, Standing, StepTaken, Tags, TakeSaid, Taken, Titled,
-    Told, Trigger, Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
+    ActGranted,
+    Assigned,
+    Blocker,
+    Body,
+    Chatted,
+    Created,
+    Decision,
+    Deployed,
+    DispatchStarted,
+    Dispatched,
+    Event,
+    EventError,
+    FeatureSaid,
+    Finished,
+    Fix,
+    Granted,
+    Joined,
+    KeptBack,
+    LastRows,
+    Learned,
+    LearnedError,
+    LearnedOwed,
+    Left,
+    Merged,
+    MergesWithoutOwner,
+    Message,
+    MetEnd,
+    MetSaid,
+    Moved,
+    Needed,
+    NewsNamed,
+    PartEnd,
+    Paused,
+    PieceNamed,
+    Pinned,
+    PlanSplit,
+    PrHeld,
+    PrLinked,
+    PrMends,
+    PrOutside,
+    PrRow,
+    PrRowLeft,
+    PrSettled,
+    PrTagged,
+    PrUntagged,
+    Published,
+    Ran,
+    Released,
+    ReposAdded,
+    ReposRemoved,
+    Resolved,
+    Resumed,
+    ReviewsJudged,
+    RouteName,
+    Routed,
+    RowCancelled,
+    RowMoved,
+    RunGranted,
+    RunOver,
+    Scope,
+    SplitWhy,
+    Standing,
+    StepTaken,
+    Tags,
+    TakeSaid,
+    Taken,
+    Titled,
+    Told,
+    Trigger,
+    Unassigned,
+    Unplaced,
+    Verdict,
+    WindowGranted,
+    json_lines,
 };
-pub use file_stamp::{FileStamp, LastChange};
+pub use file_stamp::{
+    FileStamp,
+    LastChange,
+};
 pub use git_dir::GitDir;
 pub use globs::Globs;
-pub use heard::{Seen, listen};
+pub use heard::{
+    Seen,
+    listen,
+};
 pub use home::Home;
 pub use hook_room::HookRoom;
-pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
+pub use ids::{
+    AccountNumber,
+    CompanySession,
+    IdError,
+    MemberName,
+    ProviderId,
+    TaskId,
+};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
-pub use lenient::{Lenient, Object};
+pub use lenient::{
+    Lenient,
+    Object,
+};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
-pub use pr_state::{PrState, PrStateError};
+pub use pr_state::{
+    PrState,
+    PrStateError,
+};
 pub use process::{
-    Attendance, CLAUDE_CHILD, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
-    HoldError, LauncherRecord, LauncherRoots, LimitWindow, Meter, OthersClone, Own, Owned, Pid, PlanLimit, Presence,
-    Proc, ProcessStart, Program, RunError, SANDBOX, Say, SessionRecord, SessionRecords, Sessions, SessionsError,
-    System, UNSTARTED, Wakes,
+    Attendance,
+    CLAUDE_CHILD,
+    CliTokens,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Exited,
+    FormerName,
+    HOST_SESSION,
+    HoldError,
+    LauncherRecord,
+    LauncherRoots,
+    LimitWindow,
+    Meter,
+    OthersClone,
+    Own,
+    Owned,
+    Pid,
+    PlanLimit,
+    Presence,
+    Proc,
+    ProcessStart,
+    Program,
+    RunError,
+    SANDBOX,
+    Say,
+    SessionRecord,
+    SessionRecords,
+    Sessions,
+    SessionsError,
+    System,
+    UNSTARTED,
+    Wakes,
 };
 pub use realpath::Realpath;
-pub use refusal::{Refusal, Refuses};
+pub use refusal::{
+    Refusal,
+    Refuses,
+};
 #[doc(hidden)]
 pub use regex;
 pub use replace::Replace;
 pub use role::{
-    ARCHITECT, CODE_OWNER, CompanyRoles, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
-    RoleKey, RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
+    ARCHITECT,
+    CODE_OWNER,
+    CompanyRoles,
+    DEVELOPER,
+    MANAGER,
+    PANEL,
+    PERFORMANCE_ENGINEER,
+    RELEASE_OPERATOR,
+    REVIEWER,
+    RoleKey,
+    RoleNames,
+    SECURITY_AUDITOR,
+    TEAM_LEAD,
+    WATCHER,
 };
-pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
+pub use row_id::{
+    ChatTaskId,
+    DecisionId,
+    NoteId,
+    QuestionId,
+    ReminderId,
+    RowId,
+    RowIdError,
+    WordId,
+};
 pub use scoped::ScopedAnswer;
-pub use seen::{AsSeen, WrittenOut};
-pub use sha::{NotASha, ORIGIN_MAIN, Sha, ShortSha};
-pub use staff::{StaffList, StaffRoute, StaffRow};
-pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
-pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use seen::{
+    AsSeen,
+    WrittenOut,
+};
+pub use sha::{
+    NotASha,
+    ORIGIN_MAIN,
+    Sha,
+    ShortSha,
+};
+pub use staff::{
+    StaffList,
+    StaffRoute,
+    StaffRow,
+};
+pub use subject::{
+    PullRequestRef,
+    PushRef,
+    ReleaseRef,
+    Repo,
+    RepoError,
+    RunRef,
+    Subject,
+    SubjectError,
+};
+pub use text::{
+    Beginning,
+    Cell,
+    EveryLine,
+    Fold,
+    Headed,
+    Hex,
+    LONGEST_TEXT,
+    OneLine,
+    STOPWORDS,
+    TooLong,
+};
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
-pub use url_path::{UrlPath, UrlWord};
-pub use way::{EachWay, Way};
+pub use url_path::{
+    UrlPath,
+    UrlWord,
+};
+pub use way::{
+    EachWay,
+    Way,
+};
 pub use whole::Whole;
 pub use written::named;

@@ -10,33 +10,93 @@ mod company;
 mod item;
 mod store;
 
-pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
-pub use store::{Approved, Project, Question};
+pub use item::{
+    Asked,
+    Blocked,
+    Item,
+    Owner,
+    Priority,
+    Title,
+};
+pub use store::{
+    Approved,
+    Project,
+    Question,
+};
 
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
-use co_core::{At, PrState, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
-use co_github::{Activity, Answers, Beside as _, GitHub, GitHubError, MergeState, SearchKind};
-use co_store::roster::RosterError;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Said, Tasks};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    Refuses,
+    ScopedAnswer,
+    SubjectError,
+    company::{
+        APP_LOGIN,
+        BLOCKING_LABEL,
+        OWNER_LOGIN,
+        Setting,
+    },
+    pattern,
+};
+use co_github::{
+    Activity,
+    Answers,
+    Beside as _,
+    GitHub,
+    GitHubError,
+    MergeState,
+    SearchKind,
+};
+use co_store::{
+    roster::RosterError,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Said,
+        Tasks,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use regex::Regex;
 use serde::Serialize;
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
-use std::thread;
+use std::{
+    collections::BTreeSet,
+    sync::LazyLock,
+    thread,
+};
 use thiserror::Error;
 
 use self::company::Company;
-use crate::gripes::{Gripe, GripeId, Gripes, Minutes};
-use crate::log::{LogError, Version};
-use crate::reminders::{Reminder, Reminders};
+use crate::{
+    gripes::{
+        Gripe,
+        GripeId,
+        Gripes,
+        Minutes,
+    },
+    log::{
+        LogError,
+        Version,
+    },
+    reminders::{
+        Reminder,
+        Reminders,
+    },
+};
 
 /// An answer recorded on a question, below the template's empty answer line: `- **Answer (<owner>, 2026-11-26):** …`.
-pub(crate) static ANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
+pub(crate) static ANSWERED: LazyLock<Regex> =
+    pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
 /// The search for open PRs that request the owner's review, in person or through a team.
-pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
+pub static REVIEW_REQUESTED: LazyLock<String> =
+    LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
 /// Whom the company's PRs open from: one search each.
@@ -90,7 +150,10 @@ pub trait Tells {
     fn searches(&self) -> Result<Searches, NeedsError>;
 
     /// The merge state of each of `prs`.
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>, GitHubError>;
+    fn merge_states(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<MergeState>, GitHubError>;
 
     /// The comments and reviews on each of `prs`.
     fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError>;
@@ -99,7 +162,8 @@ pub trait Tells {
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError>;
 
     /// Whether the owner, rather than the company, merges `pr` at its merge turn, by the checks its approves say.
-    fn owner_merges(&self, pr: &PullRequestRef, said: &Said) -> Result<bool, GitHubError>;
+    fn owner_merges(&self, pr: &PullRequestRef, said: &Said)
+    -> Result<bool, GitHubError>;
 }
 
 /// What waits on the owner at one moment, section by section.
@@ -155,7 +219,10 @@ pub struct Searches {
 impl Searches {
     /// Every search of `accounts` on `github`, each on a thread of its own; the first error in field order, once all have
     /// ended.
-    pub fn of(github: &(dyn GitHub + Sync), accounts: &[&str]) -> Result<Searches, NeedsError> {
+    pub fn of(
+        github: &(dyn GitHub + Sync),
+        accounts: &[&str],
+    ) -> Result<Searches, NeedsError> {
         let found = |kind: SearchKind, flag: &str| -> Result<Vec<Item>, NeedsError> {
             let hits = github.search(kind, accounts, &[flag])?;
             let mut items: Vec<Item> = hits.into_iter().map(Item::from).collect();
@@ -172,7 +239,8 @@ impl Searches {
         let prs = &prs;
         let blocking = format!("--label={BLOCKING_LABEL}");
         thread::scope(|scope| {
-            let ours = OURS.map(|login| scope.beside(move || prs(&format!("--author={login}"))));
+            let ours =
+                OURS.map(|login| scope.beside(move || prs(&format!("--author={login}"))));
             let approved = scope.beside(|| prs(APPROVED));
             let review = scope.beside(|| prs(&REVIEW_REQUESTED));
             let blocking = found(SearchKind::Issues, &blocking);
@@ -207,8 +275,14 @@ impl Needs {
         let company = Company::of(now, searches.ours.into_iter().flatten(), &every);
         let at_merge = company.at_merge();
         let approved = company.approved(searches.approved);
-        let asked: Vec<PullRequestRef> = at_merge.prs.iter().chain(&approved).map(|(pr, _)| pr.clone()).collect();
-        let ready: Vec<PullRequestRef> = company.ready().map(|(pr, _)| pr.clone()).collect();
+        let asked: Vec<PullRequestRef> = at_merge
+            .prs
+            .iter()
+            .chain(&approved)
+            .map(|(pr, _)| pr.clone())
+            .collect();
+        let ready: Vec<PullRequestRef> =
+            company.ready().map(|(pr, _)| pr.clone()).collect();
         // Each PR's merge state and its activity need no answer of the other's: both at once.
         let (states, activity) = thread::scope(|scope| {
             let activity = scope.beside(|| reads.github.activity(&ready));
@@ -216,7 +290,8 @@ impl Needs {
         });
         let (states, unsettled) = Answers::past_limit(states, &asked)?.apart();
         let (activity, unheard) = Answers::past_limit(activity, &ready)?.apart();
-        let mut unread: BTreeSet<PullRequestRef> = unsettled.prs().chain(unheard.prs()).cloned().collect();
+        let mut unread: BTreeSet<PullRequestRef> =
+            unsettled.prs().chain(unheard.prs()).cloned().collect();
         let merge = at_merge.merge(
             &approved,
             &states,
@@ -233,10 +308,17 @@ impl Needs {
             at: now,
             merge: items(merge),
             blocking: searches.blocking,
-            reminders: Reminders::of(reads.store)?.by_due().into_iter().cloned().collect(),
+            reminders: Reminders::of(reads.store)?
+                .by_due()
+                .into_iter()
+                .cloned()
+                .collect(),
             gripes: {
                 let gripes = Gripes::of(reads.store)?;
-                let old = |gripe: &&&Gripe| Timestamp::from(now).duration_since(gripe.opened.into()) >= GRIPES_REST;
+                let old = |gripe: &&&Gripe| {
+                    Timestamp::from(now).duration_since(gripe.opened.into())
+                        >= GRIPES_REST
+                };
                 gripes
                     .open(reads.store)?
                     .iter()
@@ -265,23 +347,43 @@ impl Needs {
         let counts = [
             (self.merge.len(), "to merge".to_owned()),
             (self.blocking.len(), "blocking".to_owned()),
-            (self.reminders.len(), plural(self.reminders.len(), "reminder")),
+            (
+                self.reminders.len(),
+                plural(self.reminders.len(), "reminder"),
+            ),
             (self.gripes.len(), plural(self.gripes.len(), "gripe")),
-            (self.questions.len(), plural(self.questions.len(), "question")),
+            (
+                self.questions.len(),
+                plural(self.questions.len(), "question"),
+            ),
             (self.review.len(), "to review".to_owned()),
             (self.answer.len(), "to answer".to_owned()),
             (self.approved.len(), "approved".to_owned()),
             (self.stale.len(), "stale".to_owned()),
         ];
-        let summary: Vec<String> = counts.iter().map(|(n, what)| format!("{n} {what}")).collect();
+        let summary: Vec<String> = counts
+            .iter()
+            .map(|(n, what)| format!("{n} {what}"))
+            .collect();
         let mut lines = vec![format!("Needs you: {}", summary.join(" · "))];
-        let owner = |item: &Item, none: &str| item.owner.as_ref().map_or(none.to_owned(), |owner| owner.task.clone());
+        let owner = |item: &Item, none: &str| {
+            item.owner
+                .as_ref()
+                .map_or(none.to_owned(), |owner| owner.task.clone())
+        };
         let sections: [(&str, Vec<String>); 11] = [
             (
                 "Merge",
                 self.merge
                     .iter()
-                    .map(|i| line(&[&i.url, &owner(i, &i.author), &i.blocker(), &i.title.to_string()]))
+                    .map(|i| {
+                        line(&[
+                            &i.url,
+                            &owner(i, &i.author),
+                            &i.blocker(),
+                            &i.title.to_string(),
+                        ])
+                    })
                     .collect(),
             ),
             (
@@ -303,7 +405,8 @@ impl Needs {
                 self.gripes
                     .iter()
                     .map(|gripe| {
-                        let lost = Some(gripe.minutes()).filter(|lost| *lost > Minutes(0));
+                        let lost =
+                            Some(gripe.minutes()).filter(|lost| *lost > Minutes(0));
                         line(&[
                             &gripe.id.to_string(),
                             &format!("named {}", gripe.named.len()),
@@ -346,7 +449,10 @@ impl Needs {
                 self.answer
                     .iter()
                     .map(|i| {
-                        let (by, url) = i.asked.as_ref().map_or((String::new(), ""), |a| (a.by.clone(), &a.url));
+                        let (by, url) = i
+                            .asked
+                            .as_ref()
+                            .map_or((String::new(), ""), |a| (a.by.clone(), &a.url));
                         line(&[&i.url, &owner(i, "no owner"), &by, url])
                     })
                     .collect(),
@@ -381,7 +487,10 @@ impl Needs {
             ),
             (
                 "Not read, so a section may lack them",
-                self.unread.iter().map(|pr| line(&[&pr.to_string()])).collect(),
+                self.unread
+                    .iter()
+                    .map(|pr| line(&[&pr.to_string()]))
+                    .collect(),
             ),
         ];
         for (title, rows) in sections {
@@ -408,7 +517,11 @@ fn items(prs: Prs) -> Vec<Item> {
 
 /// A section's line: its fields that hold anything, two spaces apart, indented by two.
 fn line(fields: &[&str]) -> String {
-    let kept: Vec<&str> = fields.iter().copied().filter(|field| !field.is_empty()).collect();
+    let kept: Vec<&str> = fields
+        .iter()
+        .copied()
+        .filter(|field| !field.is_empty())
+        .collect();
     format!("  {}", kept.join("  "))
 }
 

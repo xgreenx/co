@@ -2,19 +2,44 @@
 
 use std::io;
 
-use co_core::daemon::{Daemon, ask};
-use co_core::{NoteId, Refusal};
-use co_ledger::notes::{Notes, Place, Shown, Source, Standing, Without};
+use co_core::{
+    NoteId,
+    Refusal,
+    daemon::{
+        Daemon,
+        ask,
+    },
+};
+use co_ledger::notes::{
+    Notes,
+    Place,
+    Shown,
+    Source,
+    Standing,
+    Without,
+};
 use co_messages::envelope::ShowRoute;
-use co_reader::{Opened, Screen};
+use co_reader::{
+    Opened,
+    Screen,
+};
 use co_store::store::ReadStore;
 
-use super::have::Have;
-use super::witness::Around;
-use crate::Company;
-use crate::cmd::hook::heard::{Firings, Transcripts};
-use crate::cmd::memory::reader::Evidence;
-use crate::cmd::msg::ANSWER;
+use super::{
+    have::Have,
+    witness::Around,
+};
+use crate::{
+    Company,
+    cmd::{
+        hook::heard::{
+            Firings,
+            Transcripts,
+        },
+        memory::reader::Evidence,
+        msg::ANSWER,
+    },
+};
 
 /// Stands for a text that is gone.
 const GONE: &str = "its session's transcript or message is gone";
@@ -31,7 +56,11 @@ struct Opening<'p> {
 
 impl Evidence {
     /// What the reader is shown beside note `id` of `store`.
-    pub(crate) fn of(company: &Company<'_>, store: &ReadStore, id: NoteId) -> Result<Evidence, Refusal> {
+    pub(crate) fn of(
+        company: &Company<'_>,
+        store: &ReadStore,
+        id: NoteId,
+    ) -> Result<Evidence, Refusal> {
         let notes = Notes::of(store)?;
         let transcripts = Transcripts::of(company, store)?;
         let closed = company.build().closed_tasks()?;
@@ -60,7 +89,9 @@ impl Evidence {
 impl Opening<'_> {
     /// What the reader is shown beside the note `standing`.
     fn evidence(&self, standing: &Standing) -> Result<Evidence, Refusal> {
-        let unread = |error: io::Error| Refusal::new(format!("the members' transcripts do not read: {error}"));
+        let unread = |error: io::Error| {
+            Refusal::new(format!("the members' transcripts do not read: {error}"))
+        };
         let (form, event) = (&standing.note.form, standing.event());
         let mut named = Vec::new();
         if let Source::Session(place) = &form.source {
@@ -68,9 +99,8 @@ impl Opening<'_> {
         }
         match &form.without {
             Without::Harm(place) => named.push(("without", place)),
-            Without::Steps { first, last, .. } => {
-                named.extend([("without, first line", first), ("without, last line", last)])
-            }
+            Without::Steps { first, last, .. } => named
+                .extend([("without, first line", first), ("without, last line", last)]),
             Without::Said { .. } | Without::Unshown { .. } => {}
         }
         if let Some(event) = event
@@ -98,19 +128,28 @@ impl Opening<'_> {
                     entry: fired.entry,
                     quote: fired.text,
                 };
-                shown.places.push(self.opened("came at", &place).map_err(unread)?);
+                shown
+                    .places
+                    .push(self.opened("came at", &place).map_err(unread)?);
             }
         }
         Ok(shown)
     }
 
     fn opened(&self, what: &str, place: &Place) -> io::Result<Opened> {
-        let around = Around::entry(&self.transcripts.projects, &place.session, &place.entry)?;
-        let left_out = around.as_ref().and_then(|around| around.left_out(&self.screen));
-        let quote = left_out.unwrap_or_else(|| self.screen.shown(format!("\"{}\"", place.quote)));
+        let around =
+            Around::entry(&self.transcripts.projects, &place.session, &place.entry)?;
+        let left_out = around
+            .as_ref()
+            .and_then(|around| around.left_out(&self.screen));
+        let quote =
+            left_out.unwrap_or_else(|| self.screen.shown(format!("\"{}\"", place.quote)));
         Ok(Opened {
             place: format!("{what}: {quote}"),
-            text: around.map_or_else(|| GONE.to_owned(), |around| around.shown(&self.screen).to_string()),
+            text: around.map_or_else(
+                || GONE.to_owned(),
+                |around| around.shown(&self.screen).to_string(),
+            ),
         })
     }
 

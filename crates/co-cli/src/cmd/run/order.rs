@@ -3,11 +3,23 @@
 use std::time::Duration;
 
 use clap::Args;
-use co_core::daemon::{Daemon, ask};
-use co_core::{Refusal, RunRef};
+use co_core::{
+    Refusal,
+    RunRef,
+    daemon::{
+        Daemon,
+        ask,
+    },
+};
 use co_github::Seen;
-use co_messages::messages::record::MessageId;
-use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
+use co_messages::{
+    messages::record::MessageId,
+    msg::order::{
+        OnRun,
+        RunOrder,
+        RunOrderRoute,
+    },
+};
 
 /// How long the daemon may take: it reads the run, acts, and asks GitHub again for up to 15 seconds for what became
 /// of it.

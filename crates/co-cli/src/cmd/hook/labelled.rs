@@ -9,8 +9,8 @@ use crate::cmd::hook::simple::Simple;
 
 /// The words that may stand before a command's program.
 const BEFORE: [&str; 16] = [
-    "!", "{", "command", "do", "elif", "else", "env", "exec", "if", "nohup", "sudo", "then", "time", "timeout",
-    "until", "while",
+    "!", "{", "command", "do", "elif", "else", "env", "exec", "if", "nohup", "sudo",
+    "then", "time", "timeout", "until", "while",
 ];
 /// Docker's own options that take a value as the word after them.
 const VALUED: [&str; 10] = [
@@ -78,11 +78,15 @@ impl Simple {
     fn given_to(&self, named: &str) -> Option<impl Iterator<Item = (&String, &usize)>> {
         let assigns = |word: &str| {
             let name = word.split_once('=').map_or("", |(name, _)| name);
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         };
         let mut words = self.words.iter().zip(&self.ends);
         // `timeout` has its options and how long it waits before the program.
-        let leads = |word: &str| BEFORE.contains(&word) || word.starts_with(|c: char| c == '-' || c.is_ascii_digit());
+        let leads = |word: &str| {
+            BEFORE.contains(&word)
+                || word.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+        };
         let (program, _) = words.find(|(word, _)| !assigns(word) && !leads(word))?;
         (Path::new(program).file_name()? == named).then_some(words)
     }
@@ -100,7 +104,9 @@ impl Simple {
                 _ => return None,
             }
         };
-        let says = words.any(|(word, _)| word.contains(&labels.test_of) || word.contains(&labels.keep));
+        let says = words.any(|(word, _)| {
+            word.contains(&labels.test_of) || word.contains(&labels.keep)
+        });
         (!says).then_some(end)
     }
 }

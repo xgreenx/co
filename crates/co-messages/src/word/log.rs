@@ -1,13 +1,22 @@
 //! The file the owner's words are kept in, one JSON line each, in the order said.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use co_core::WordId;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 use super::Said;
-use crate::lines::{OwnLines, OwnLinesError};
+use crate::lines::{
+    OwnLines,
+    OwnLinesError,
+};
 
 /// The version of a line.
 const VERSION: u8 = 1;
@@ -44,7 +53,9 @@ pub enum LogError {
         expected: WordId,
     },
     /// The file is not as long as the daemon left it.
-    #[error("{path}: {found} bytes where the daemon wrote {wrote}; it was changed outside the daemon")]
+    #[error(
+        "{path}: {found} bytes where the daemon wrote {wrote}; it was changed outside the daemon"
+    )]
     Length {
         /// The file.
         path: PathBuf,
@@ -77,11 +88,12 @@ impl Log {
         let mut said = Vec::<Said>::new();
         for (line, text) in (1..).zip(text.split_inclusive(|byte| *byte == b'\n')) {
             let path = || lines.path().to_owned();
-            let word: Line<Said> = serde_json::from_slice(text).map_err(|source| LogError::Line {
-                path: path(),
-                line,
-                source,
-            })?;
+            let word: Line<Said> =
+                serde_json::from_slice(text).map_err(|source| LogError::Line {
+                    path: path(),
+                    line,
+                    source,
+                })?;
             let expected = Log::after(said.last());
             if word.said.id != expected {
                 return Err(LogError::Order {

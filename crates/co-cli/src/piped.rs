@@ -1,6 +1,10 @@
 //! A command's output, whose reader may leave before all is written.
 
-use std::io::{self, ErrorKind, Write};
+use std::io::{
+    self,
+    ErrorKind,
+    Write,
+};
 
 /// Where a command prints.
 pub trait Output: Write {
@@ -26,7 +30,11 @@ impl<W: Write> Piped<W> {
     }
 
     /// What `write` gives; `taken` once the reader left.
-    fn unless_left<T>(&mut self, taken: T, write: impl FnOnce(&mut W) -> io::Result<T>) -> io::Result<T> {
+    fn unless_left<T>(
+        &mut self,
+        taken: T,
+        write: impl FnOnce(&mut W) -> io::Result<T>,
+    ) -> io::Result<T> {
         if self.left {
             return Ok(taken);
         }

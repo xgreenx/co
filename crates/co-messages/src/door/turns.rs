@@ -1,9 +1,17 @@
 //! How many browsers wait for an account's provider at once. Whoever comes over the internet can start such a wait.
 
-use std::net::{IpAddr, Ipv6Addr};
-use std::sync::Mutex;
+use std::{
+    net::{
+        IpAddr,
+        Ipv6Addr,
+    },
+    sync::Mutex,
+};
 
-use co_core::{Way, Whole as _};
+use co_core::{
+    Way,
+    Whole as _,
+};
 
 /// How many wait at once at each door.
 const AT_ONCE: usize = 8;
@@ -31,7 +39,9 @@ impl Turns {
     /// The turn of a browser at `address`; none while it has one, or while too many wait at its door.
     pub(crate) fn take(&self, way: Way, address: IpAddr) -> Option<Turn<'_>> {
         let network = match address.to_canonical() {
-            IpAddr::V6(address) => Ipv6Addr::from_bits(address.to_bits() & NETWORK).into(),
+            IpAddr::V6(address) => {
+                Ipv6Addr::from_bits(address.to_bits() & NETWORK).into()
+            }
             address => address,
         };
         let sender = Sender { way, network };
@@ -41,7 +51,10 @@ impl Turns {
             return None;
         }
         waits.push(sender);
-        Some(Turn { turns: self, sender })
+        Some(Turn {
+            turns: self,
+            sender,
+        })
     }
 }
 

@@ -1,19 +1,48 @@
 //! What a member whose turn ends left with nobody, as the daemon answers it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{CompanyRoles, MANAGER, Refusal, TEAM_LEAD, Whole as _};
-use co_messages::answer::Identify;
-use co_messages::messages::room::Room;
-use co_review::at_rest::{AtRest, GivenRest, Heard, RestRoute, Unheld};
-use co_store::roster::{Member, Roster};
-use co_store::store::Store;
+use co_core::{
+    CompanyRoles,
+    MANAGER,
+    Refusal,
+    TEAM_LEAD,
+    Whole as _,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route as _,
+    },
+};
+use co_messages::{
+    answer::Identify,
+    messages::room::Room,
+};
+use co_review::at_rest::{
+    AtRest,
+    GivenRest,
+    Heard,
+    RestRoute,
+    Unheld,
+};
+use co_store::{
+    roster::{
+        Member,
+        Roster,
+    },
+    store::Store,
+};
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
-use super::moving::Moving;
-use super::pressing::LiveLooks;
+use super::{
+    moving::Moving,
+    pressing::LiveLooks,
+};
 use crate::cmd::msg::asking::asks;
 
 /// Tells a member whose turn ends what it left with nobody.
@@ -35,11 +64,19 @@ pub struct Rests {
 impl Rests {
     /// The last message of `member`, where it asks a lead or a manager something and none of those has to answer it, or
     /// wrote to the member since.
-    fn unheld(&self, member: &Member, roster: &Roster) -> Result<Option<Unheld>, Refusal> {
+    fn unheld(
+        &self,
+        member: &Member,
+        roster: &Roster,
+    ) -> Result<Option<Unheld>, Refusal> {
         let session = member.session.as_str();
-        let last = self
-            .room
-            .read(|mailroom| mailroom.traffic().sent(session).last().and_then(|id| mailroom.line(id)));
+        let last = self.room.read(|mailroom| {
+            mailroom
+                .traffic()
+                .sent(session)
+                .last()
+                .and_then(|id| mailroom.line(id))
+        });
         let Some(line) = last else {
             return Ok(None);
         };
@@ -47,13 +84,20 @@ impl Rests {
         if sent.asks_answer() || sent.meeting.is_some() || !asks(&sent.text) {
             return Ok(None);
         }
-        let decides = |one: &&Member| one.role == MANAGER || CompanyRoles::position_of(&one.role) == TEAM_LEAD;
-        let mut leads = sent.to.iter().filter_map(|to| roster.by_session(to)).filter(decides);
+        let decides = |one: &&Member| {
+            one.role == MANAGER || CompanyRoles::position_of(&one.role) == TEAM_LEAD
+        };
+        let mut leads = sent
+            .to
+            .iter()
+            .filter_map(|to| roster.by_session(to))
+            .filter(decides);
         let quiet = |lead: &&Member| {
             self.room.read(|mailroom| {
                 let traffic = mailroom.traffic();
                 let mut since = traffic.sent(&lead.session).filter(|id| *id > sent.id);
-                !mailroom.owes(&lead.session, session) && !since.any(|id| traffic.received(session, id))
+                !mailroom.owes(&lead.session, session)
+                    && !since.any(|id| traffic.received(session, id))
             })
         };
         let to = leads.find(quiet).map(|lead| lead.name.clone());
@@ -68,7 +112,13 @@ impl Rests {
             return Ok(None);
         };
         let set = self.looks.settings();
-        let still = |moves| Ok::<_, Refusal>(self.looks.company(&set).standing_still(member, &roster, &moves)?);
+        let still = |moves| {
+            Ok::<_, Refusal>(
+                self.looks
+                    .company(&set)
+                    .standing_still(member, &roster, &moves)?,
+            )
+        };
         let rows = self.moving.of(member).and_then(still).unwrap_or_else(|error| {
             tracing::warn!(%error, member = member.name, "what a member's rows wait for was not read");
             Vec::new()
@@ -77,7 +127,11 @@ impl Rests {
             unheld: self.unheld(member, &roster)?,
             rows,
         };
-        let new = self.said.lock().whole().new_to(member, rest, Timestamp::now());
+        let new = self
+            .said
+            .lock()
+            .whole()
+            .new_to(member, rest, Timestamp::now());
         Ok(new.given(member))
     }
 }

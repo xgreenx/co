@@ -1,21 +1,43 @@
 //! `steps.jsonl` in a task's folder: in which steps each row of its plan is built, and which of them are done.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::ops::RangeInclusive;
-use std::slice;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    ops::RangeInclusive,
+    slice,
+    str::FromStr,
+    sync::Arc,
+};
 
-use co_core::{At, Body, Event, PrState, PullRequestRef, checked_text};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Body,
+    Event,
+    PrState,
+    PullRequestRef,
+    checked_text,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::Points;
-use crate::log::TaskRow;
-use crate::order::Subtask;
-use crate::store::StoreError;
-use crate::task::{LoadError, Task, TaskFile, Tasks};
+use crate::{
+    Points,
+    log::TaskRow,
+    order::Subtask,
+    store::StoreError,
+    task::{
+        LoadError,
+        Task,
+        TaskFile,
+        Tasks,
+    },
+};
 
 /// How many characters a step has at most where it is written: one line of a list. A stored one reads at any length.
 const LONGEST: usize = 200;
@@ -61,7 +83,10 @@ impl Sight {
 
     /// Each time it was seen of a row under any of its `names`, the first one first; a request once.
     fn seen<'t>(self, names: &[(&'t Task, &str)]) -> Vec<Sighted<'t>> {
-        let mut seen: Vec<_> = names.iter().flat_map(|(task, row)| self.seen_as(task, row)).collect();
+        let mut seen: Vec<_> = names
+            .iter()
+            .flat_map(|(task, row)| self.seen_as(task, row))
+            .collect();
         seen.sort_by_key(|seen| seen.mark.at);
         let mut told = BTreeSet::new();
         seen.retain(|seen| seen.pr.is_none_or(|pr| told.insert(pr)));
@@ -222,7 +247,12 @@ impl FromStr for GivenSteps {
     /// A step for each line that is not empty, a list's `- ` before it left out.
     fn from_str(text: &str) -> Result<GivenSteps, NoSteps> {
         let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-        let steps = lines.map(|line| line.strip_prefix("- ").unwrap_or(line).trim_start().parse::<StepText>());
+        let steps = lines.map(|line| {
+            line.strip_prefix("- ")
+                .unwrap_or(line)
+                .trim_start()
+                .parse::<StepText>()
+        });
         steps.collect::<Result<Vec<_>, _>>()?.try_into()
     }
 }
@@ -266,7 +296,9 @@ impl FromStr for RowLists {
                 steps: steps.try_into()?,
             })
         };
-        Ok(RowLists(rows.into_iter().map(list).collect::<Result<_, NoSteps>>()?))
+        Ok(RowLists(
+            rows.into_iter().map(list).collect::<Result<_, NoSteps>>()?,
+        ))
     }
 }
 
@@ -341,7 +373,13 @@ impl StepRow {
 
     /// `steps`, those of `from`, for the row named `row`, which it is now, written by `session`; each mark of a member
     /// goes along as it was set.
-    pub fn moved(at: At, session: &str, row: &str, from: &Subtask, steps: &Steps) -> Vec<StepRow> {
+    pub fn moved(
+        at: At,
+        session: &str,
+        row: &str,
+        from: &Subtask,
+        steps: &Steps,
+    ) -> Vec<StepRow> {
         let written = StepRow {
             at,
             session: session.to_owned(),
@@ -354,9 +392,12 @@ impl StepRow {
         };
         let marks = steps.iter().flat_map(|step| {
             let opened = step.opened.iter();
-            let opened = opened.map(|mark| StepRow::reopened(mark.at, &mark.session, row, &step.text));
+            let opened = opened
+                .map(|mark| StepRow::reopened(mark.at, &mark.session, row, &step.text));
             let done = step.mark.iter();
-            opened.chain(done.map(|mark| StepRow::done(mark.at, &mark.session, row, &step.text)))
+            opened.chain(
+                done.map(|mark| StepRow::done(mark.at, &mark.session, row, &step.text)),
+            )
         });
         [written].into_iter().chain(marks).collect()
     }
@@ -452,13 +493,20 @@ impl Steps {
 
     /// Whether a member marks `step`, one that `co` marks: a request that was over before the first list stands for it.
     pub fn takes_by_hand(&self, step: &RowStep) -> bool {
-        step.text.request().is_none() && step.text.sight().is_some_and(|sight| self.left(sight) > 0)
+        step.text.request().is_none()
+            && step.text.sight().is_some_and(|sight| self.left(sight) > 0)
     }
 
     /// How many requests that merged before the first list a member can still mark an open step for.
     pub fn merged_before(&self) -> usize {
-        let open = |step: &&RowStep| step.mark.is_none() && step.text.sight() == Some(Sight::Merged);
-        let open = self.list.iter().filter(open).filter(|step| self.takes_by_hand(step));
+        let open = |step: &&RowStep| {
+            step.mark.is_none() && step.text.sight() == Some(Sight::Merged)
+        };
+        let open = self
+            .list
+            .iter()
+            .filter(open)
+            .filter(|step| self.takes_by_hand(step));
         open.count().min(self.left(Sight::Merged))
     }
 
@@ -481,7 +529,9 @@ impl Steps {
     /// that such a look marks.
     pub fn to_build(&self) -> Option<OpenStep> {
         let (_, before) = self.list.split_last()?;
-        let builds = |step: &&RowStep| step.mark.is_none() && step.text.sight() != Some(Sight::Live);
+        let builds = |step: &&RowStep| {
+            step.mark.is_none() && step.text.sight() != Some(Sight::Live)
+        };
         let (number, step) = (1..).zip(before).find(|(_, step)| builds(step))?;
         Some(OpenStep {
             number,
@@ -493,12 +543,19 @@ impl Steps {
     /// The first open step of a member's own that stands before a merge or a look at it live: while there is one, a request
     /// that waits holds only a part.
     pub fn to_write(&self) -> Option<&StepText> {
-        let over =
-            |step: &RowStep| step.mark.is_none() && matches!(step.text.sight(), Some(Sight::Merged | Sight::Live));
+        let over = |step: &RowStep| {
+            step.mark.is_none()
+                && matches!(step.text.sight(), Some(Sight::Merged | Sight::Live))
+        };
         let last = self.list.len().saturating_sub(1);
         let until = self.list.iter().position(over).unwrap_or(last);
-        let mut open = self.list.iter().take(until).filter(|step| step.mark.is_none());
-        open.find(|step| step.text.sight().is_none()).map(|step| &step.text)
+        let mut open = self
+            .list
+            .iter()
+            .take(until)
+            .filter(|step| step.mark.is_none());
+        open.find(|step| step.text.sight().is_none())
+            .map(|step| &step.text)
     }
 
     /// The steps that are done and that `now` does not have, so that their marks go with them.
@@ -509,7 +566,13 @@ impl Steps {
 
     /// The steps `texts` of a list written `at`, each with the mark that the same text has here; a row that was others
     /// `was` before, with a first list from `since`, or that was some already, stays theirs.
-    fn rewritten(&self, at: At, texts: Vec<StepText>, was: Vec<Subtask>, since: Option<At>) -> Steps {
+    fn rewritten(
+        &self,
+        at: At,
+        texts: Vec<StepText>,
+        was: Vec<Subtask>,
+        since: Option<At>,
+    ) -> Steps {
         let step = |text: StepText| {
             let held = self.list.iter().find(|step| step.text == text);
             RowStep {
@@ -527,7 +590,11 @@ impl Steps {
                 true => self.since,
                 false => since,
             },
-            was: if was.is_empty() { self.was.clone() } else { was },
+            was: if was.is_empty() {
+                self.was.clone()
+            } else {
+                was
+            },
             earlier: Vec::new(),
         }
     }
@@ -545,12 +612,16 @@ impl Steps {
             if waiting.is_empty() {
                 continue;
             }
-            let named: Vec<PullRequestRef> = waiting.iter().filter_map(|at| self.list[*at].text.request()).collect();
+            let named: Vec<PullRequestRef> = waiting
+                .iter()
+                .filter_map(|at| self.list[*at].text.request())
+                .collect();
             let (of_named, others): (Vec<_>, Vec<_>) = sight
                 .seen(names)
                 .into_iter()
                 .partition(|seen| seen.pr.is_some_and(|pr| named.contains(pr)));
-            let (earlier, mut others): (Vec<_>, Vec<_>) = others.into_iter().partition(|seen| self.begun_after(seen));
+            let (earlier, mut others): (Vec<_>, Vec<_>) =
+                others.into_iter().partition(|seen| self.begun_after(seen));
             others.reverse();
             let mut by_hand = 0;
             for at in waiting {
@@ -572,7 +643,8 @@ impl Steps {
                     self.show(at, sight, &mark);
                 }
             }
-            self.earlier.push((sight, earlier.len().saturating_sub(by_hand)));
+            self.earlier
+                .push((sight, earlier.len().saturating_sub(by_hand)));
         }
     }
 
@@ -590,7 +662,9 @@ impl Steps {
 
     /// Whether the row's first list was begun after the request that `seen` tells of was over.
     fn begun_after(&self, seen: &Sighted<'_>) -> bool {
-        self.since.zip(seen.over).is_some_and(|(since, over)| over < since)
+        self.since
+            .zip(seen.over)
+            .is_some_and(|(since, over)| over < since)
     }
 
     /// Marks the step at `at`, which `co` saw done, and those before it that are done with it. A look at the row live from
@@ -652,7 +726,10 @@ pub struct Listed(BTreeMap<String, RowSteps>);
 
 impl Listed {
     /// Those of the open ones of `open`, tasks of `tasks`. A task whose steps do not read is left out.
-    pub fn of<'t>(tasks: &(impl Tasks + ?Sized), open: impl IntoIterator<Item = &'t Task>) -> Listed {
+    pub fn of<'t>(
+        tasks: &(impl Tasks + ?Sized),
+        open: impl IntoIterator<Item = &'t Task>,
+    ) -> Listed {
         let read = open.into_iter().filter(|task| task.open()).filter_map(|task| {
             let steps = RowSteps::written(tasks, &task.id);
             let steps = steps.inspect_err(|error| {
@@ -665,7 +742,9 @@ impl Listed {
 
     /// Whether the row `row` of `task` has steps, or its task's steps do not read.
     pub fn has(&self, task: &str, row: &str) -> bool {
-        self.0.get(task).is_none_or(|steps| steps.of_row(row).is_some())
+        self.0
+            .get(task)
+            .is_none_or(|steps| steps.of_row(row).is_some())
     }
 }
 
@@ -675,7 +754,10 @@ pub struct RowSteps(BTreeMap<String, Steps>);
 
 impl RowSteps {
     /// Those of the task `task_id`, with the marks of their members and those that `co` sees by itself.
-    pub fn of(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
+    pub fn of(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<RowSteps, StepsError> {
         let rows = RowSteps::written(tasks, task_id)?;
         if rows.0.is_empty() {
             return Ok(rows);
@@ -688,14 +770,20 @@ impl RowSteps {
             match tasks.load(was.task.as_str()) {
                 Ok(task) => held.push(Arc::new(task)),
                 // Only what `co` saw of the row there is then missing.
-                Err(error) => tracing::warn!(%was, %error, "a row's steps are read without the task it came from"),
+                Err(error) => {
+                    tracing::warn!(%was, %error, "a row's steps are read without the task it came from")
+                }
             }
         }
         Ok(rows.seen(&held[0], &held))
     }
 
     /// The same of `task`, whose log and those of the tasks its rows came from are read already: they are of `held`.
-    pub fn among(tasks: &(impl Tasks + ?Sized), task: &Task, held: &[Arc<Task>]) -> Result<RowSteps, StepsError> {
+    pub fn among(
+        tasks: &(impl Tasks + ?Sized),
+        task: &Task,
+        held: &[Arc<Task>],
+    ) -> Result<RowSteps, StepsError> {
         Ok(RowSteps::written(tasks, &task.id)?.seen(task, held))
     }
 
@@ -707,23 +795,28 @@ impl RowSteps {
                 let from = held.iter().find(|task| task.id == was.task.as_str())?;
                 Some((&**from, was.row.as_str()))
             });
-            let names: Vec<(&Task, &str)> = [(task, row.as_str())].into_iter().chain(before).collect();
+            let names: Vec<(&Task, &str)> =
+                [(task, row.as_str())].into_iter().chain(before).collect();
             steps.see(&names);
         }
         self
     }
 
     /// Those of the task `task_id` with the marks of its members alone, without a last line cut short.
-    pub fn written(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
+    pub fn written(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<RowSteps, StepsError> {
         let text = tasks.text(task_id, TaskFile::Steps)?;
         let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let mut rows = RowSteps::default();
         for (line, written) in (1..).zip(whole.lines()) {
-            let row: StepRow = serde_json::from_str(written).map_err(|source| StepsError::Unread {
-                task: task_id.to_owned(),
-                line,
-                source,
-            })?;
+            let row: StepRow =
+                serde_json::from_str(written).map_err(|source| StepsError::Unread {
+                    task: task_id.to_owned(),
+                    line,
+                    source,
+                })?;
             rows.add(row);
         }
         Ok(rows)
@@ -740,7 +833,10 @@ impl RowSteps {
     pub fn lost_in(&self, after: &RowSteps) -> Vec<(String, RowStep)> {
         let lost = |(row, steps): (&String, &Steps)| {
             let now = after.0.get(row).cloned().unwrap_or_default();
-            let lost: Vec<_> = steps.undone_by(&now).map(|step| (row.clone(), step.clone())).collect();
+            let lost: Vec<_> = steps
+                .undone_by(&now)
+                .map(|step| (row.clone(), step.clone()))
+                .collect();
             lost
         };
         self.0.iter().flat_map(lost).collect()

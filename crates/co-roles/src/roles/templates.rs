@@ -1,10 +1,18 @@
 //! The company's own paragraphs, `build/templates/`: what the staff cards, the briefs and the agent files say around
 //! the values co fills in.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Build, IfThere as _};
+use co_core::{
+    Build,
+    IfThere as _,
+};
 use co_store::Template;
 
 use super::personality::PersonalityError;
@@ -158,14 +166,22 @@ impl Templates {
     }
 
     /// The whole file `path`, each of its blanks filled in: one that `values` lacks refuses.
-    pub fn fill(&self, path: &str, values: &[(&str, &str)]) -> Result<String, PersonalityError> {
+    pub fn fill(
+        &self,
+        path: &str,
+        values: &[(&str, &str)],
+    ) -> Result<String, PersonalityError> {
         Template(&self.read(path)?)
             .substitute(values)
             .map_err(|e| PersonalityError::Pin(format!("{FOLDER}/{path}: {e}")))
     }
 
     /// `part` without its file's last line break, each of its blanks filled in: one that `values` lacks refuses.
-    pub fn part(&self, part: Part, values: &[(&str, &str)]) -> Result<String, PersonalityError> {
+    pub fn part(
+        &self,
+        part: Part,
+        values: &[(&str, &str)],
+    ) -> Result<String, PersonalityError> {
         let mut text = self.fill(part.path, values)?;
         if text.ends_with('\n') {
             text.pop();
@@ -202,7 +218,8 @@ impl Templates {
         Part::ALL
             .iter()
             .filter_map(|part| {
-                let values: Vec<(&str, &str)> = part.blanks.iter().map(|blank| (*blank, "")).collect();
+                let values: Vec<(&str, &str)> =
+                    part.blanks.iter().map(|blank| (*blank, "")).collect();
                 self.part(*part, &values).err().map(|e| e.to_string())
             })
             .collect()

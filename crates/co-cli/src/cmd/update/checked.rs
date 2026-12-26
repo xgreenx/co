@@ -1,14 +1,34 @@
 //! What a new binary must answer before it takes over: every command it lists, the settings and the acts.
 
-use std::fs;
-use std::io::Write;
-use std::path::Path;
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+};
 
-use co_core::company::Settings;
-use co_core::{Acts, ActsError, Build, Command, CommandRunner as _, Done, System};
+use co_core::{
+    Acts,
+    ActsError,
+    Build,
+    Command,
+    CommandRunner as _,
+    Done,
+    System,
+    company::Settings,
+};
 use thiserror::Error;
 
-use super::{CHECK, CURRENT, CommandPath, START, Sources, Step, Stop, Tree, Update};
+use super::{
+    CHECK,
+    CURRENT,
+    CommandPath,
+    START,
+    Sources,
+    Step,
+    Stop,
+    Tree,
+    Update,
+};
 
 /// Why a new binary does not take over, said after its name.
 #[derive(Debug, Error)]
@@ -42,7 +62,13 @@ impl Update<'_> {
 
     /// Refused unless `binary` answers `--help`, `commands` and the `--help` of each command `commands` lists; a
     /// binary this update built is then removed, one an earlier update left stays for the next try.
-    pub(crate) fn serves(&self, binary: &Path, tree: &Tree, fresh: bool, err: &mut dyn Write) -> Result<(), Stop> {
+    pub(crate) fn serves(
+        &self,
+        binary: &Path,
+        tree: &Tree,
+        fresh: bool,
+        err: &mut dyn Write,
+    ) -> Result<(), Stop> {
         let Err(fault) = self.answers(binary) else {
             return Ok(());
         };
@@ -71,7 +97,8 @@ impl Update<'_> {
             )
         };
         if self.lists(binary, &["settings"]).map_err(stopped)? {
-            self.asked(binary, vec!["settings".to_owned()]).map_err(stopped)?;
+            self.asked(binary, vec!["settings".to_owned()])
+                .map_err(stopped)?;
         }
         Ok(())
     }
@@ -94,7 +121,12 @@ impl Update<'_> {
             }
             Ok(None) => {}
             Err(fault) => {
-                writeln!(err, "co update: git's hooks are not laid: {} {fault}", binary.display()).ok();
+                writeln!(
+                    err,
+                    "co update: git's hooks are not laid: {} {fault}",
+                    binary.display()
+                )
+                .ok();
             }
         }
     }
@@ -124,7 +156,9 @@ impl Update<'_> {
     pub(crate) fn asked(&self, binary: &Path, args: Vec<String>) -> Result<Done, Unfit> {
         let asked = format!("`co {}`", args.join(" "));
         let argv = [binary.display().to_string()].into_iter().chain(args);
-        let why = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
+        let why = match System::default()
+            .run(&Command::new(argv, START).env(self.env.clone()))
+        {
             Ok(done) if done.succeeded() => return Ok(done),
             Ok(done) => {
                 let stderr = done.said();

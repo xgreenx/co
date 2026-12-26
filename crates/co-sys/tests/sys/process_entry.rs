@@ -1,11 +1,27 @@
 //! A process's pid version, the file it runs and its process table entry, read by its pid.
 
-use std::io::{self, Read};
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, fs};
+use std::{
+    env,
+    fs,
+    io::{
+        self,
+        Read,
+    },
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    time::{
+        SystemTime,
+        UNIX_EPOCH,
+    },
+};
 
 use co_sys::Process;
 use tempfile::TempDir;
@@ -24,7 +40,11 @@ impl Waiter {
         let folder = tempfile::tempdir().expect("a folder");
         let path = folder.path().join(name);
         let own = env::current_exe().expect("this program's path");
-        let copied = Command::new("cp").arg(own).arg(&path).status().expect("cp runs");
+        let copied = Command::new("cp")
+            .arg(own)
+            .arg(&path)
+            .status()
+            .expect("cp runs");
         assert!(copied.success(), "the program is copied");
         Waiter { folder, path }
     }
@@ -82,7 +102,10 @@ fn a_process_started_through_a_link_runs_the_file_it_named_after_the_link_turns(
     child.kill().expect("the waiter stops");
     child.wait().expect("the waiter ends");
     let first = waiter.path.canonicalize().expect("the copy's path");
-    assert_eq!(file.map(|file| file.canonicalize().unwrap_or(file)), Some(first));
+    assert_eq!(
+        file.map(|file| file.canonicalize().unwrap_or(file)),
+        Some(first)
+    );
     assert_eq!(Process(pid).file(), None);
 }
 
@@ -92,7 +115,9 @@ fn a_process_started_through_a_link_runs_the_file_it_named_after_the_link_turns(
 fn a_process_entry_names_its_program_and_its_start() {
     let waiter = Waiter::named("waiter");
     let second = || {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("after the epoch");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch");
         i64::try_from(now.as_secs()).expect("seconds fit an i64")
     };
     // Linux tells when it booted in whole seconds, so a start counted from there may read a second early.

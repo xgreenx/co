@@ -1,28 +1,62 @@
 //! The rows whose requests are all merged: who is asked to end one, when, and what takes the ask back.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Body, PrRow, PrSettled, PrState, TakeSaid, Taken};
-use co_fixtures::cost::Cost;
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::pr;
-use co_fixtures::tasks::{AT, URL, commit_id, linked, pull, session};
-use co_github::{Settlement, Title};
-use co_ledger::Reminders;
-use co_ledger::reminders::Look;
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::Record;
-use co_messages::messages::taken::Taken as Answered;
-use co_store::steps::{StepRow, StepText};
-use co_watch::duty::Passed;
-use co_watch::lastmerge::LastMerge;
-use co_watch::program::Program;
+use co_core::{
+    Body,
+    PrRow,
+    PrSettled,
+    PrState,
+    TakeSaid,
+    Taken,
+    company::PROGRAM_REPOSITORY,
+};
+use co_fixtures::{
+    cost::Cost,
+    github::FakeGitHub,
+    pr,
+    tasks::{
+        AT,
+        URL,
+        commit_id,
+        linked,
+        pull,
+        session,
+    },
+};
+use co_github::{
+    Settlement,
+    Title,
+};
+use co_ledger::{
+    Reminders,
+    reminders::Look,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        record::Record,
+        taken::Taken as Answered,
+    },
+};
+use co_store::steps::{
+    StepRow,
+    StepText,
+};
+use co_watch::{
+    duty::Passed,
+    lastmerge::LastMerge,
+    program::Program,
+};
 
-use crate::duties::Desk;
-use crate::program::Holding;
+use crate::{
+    duties::Desk,
+    program::Holding,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
 const TASK: &str = "T-0001";
@@ -58,7 +92,11 @@ impl Case {
         case
     }
 
-    fn duty(desk: &Desk, github: FakeGitHub, program: Option<&str>) -> LastMerge<FakeGitHub> {
+    fn duty(
+        desk: &Desk,
+        github: FakeGitHub,
+        program: Option<&str>,
+    ) -> LastMerge<FakeGitHub> {
         let store = desk.store.reading();
         let staff = Arc::new(KeptStaff::of(Arc::clone(store)));
         let sends = desk.duties.sends.clone();
@@ -68,14 +106,19 @@ impl Case {
             Arc::clone(store),
             sends,
             Arc::clone(&github),
-            program.map(|commit| Arc::new(Holding::of(&github, commit)) as Arc<dyn Program>),
+            program
+                .map(|commit| Arc::new(Holding::of(&github, commit)) as Arc<dyn Program>),
         )
     }
 
     /// A program built at `program` serves, on a GitHub where request `url` merged as `merge`, a commit that the
     /// program's history holds where `holds` says so.
     fn serves(&mut self, program: &str, url: &str, merge: Option<&str>, holds: bool) {
-        self.duty = Case::duty(&self.desk, Case::telling(program, url, merge, holds), Some(program));
+        self.duty = Case::duty(
+            &self.desk,
+            Case::telling(program, url, merge, holds),
+            Some(program),
+        );
     }
 
     /// The GitHub that [`Case::serves`] asks.
@@ -110,7 +153,8 @@ impl Case {
     }
 
     fn plan(&self, row: &str) {
-        let text = format!("| task | owner | after | state |\n|---|---|---|---|\n{row}\n");
+        let text =
+            format!("| task | owner | after | state |\n|---|---|---|---|\n{row}\n");
         fs::write(self.desk.store.root().join(TASK).join("plan.md"), text).unwrap();
     }
 
@@ -136,11 +180,17 @@ impl Case {
     }
 
     fn settles(&self, url: &str, state: PrState) {
-        self.log(PrSettled { url: pull(url), state });
+        self.log(PrSettled {
+            url: pull(url),
+            state,
+        });
     }
 
     fn log(&self, body: impl Into<Body>) {
-        self.desk.tasks.append(TASK, &session(PEER), body.into(), None).unwrap();
+        self.desk
+            .tasks
+            .append(TASK, &session(PEER), body.into(), None)
+            .unwrap();
     }
 
     /// One turn: whom it asked, and what.
@@ -154,7 +204,9 @@ impl Case {
 
     /// The peer's open asks.
     fn open(&self) -> usize {
-        self.desk.room.read(|mailroom| mailroom.inbox(PEER).queue().count())
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(PEER).queue().count())
     }
 
     /// The peer answers its open asks with no word.
@@ -172,7 +224,10 @@ impl Case {
         };
         self.desk
             .room
-            .append(|mailroom| Ok::<_, std::io::Error>((records(mailroom), ())), |_, ()| ())
+            .append(
+                |mailroom| Ok::<_, std::io::Error>((records(mailroom), ())),
+                |_, ()| (),
+            )
             .unwrap();
     }
 }
@@ -218,7 +273,10 @@ fn only_a_merge_since_the_take_of_an_open_row_asks() {
         assert_eq!(case.told(), [], "{row}");
     }
     let mut case = Case::merged();
-    case.desk.tasks.clock().set("2026-12-17T11:00:00Z".parse().unwrap());
+    case.desk
+        .tasks
+        .clock()
+        .set("2026-12-17T11:00:00Z".parse().unwrap());
     case.takes();
     assert_eq!(case.told(), [], "whoever took it again goes on from there");
 }
@@ -227,7 +285,11 @@ fn only_a_merge_since_the_take_of_an_open_row_asks() {
 #[test]
 fn an_ask_is_taken_back_once_the_row_ends_or_has_an_open_request() {
     let passes: [&dyn Fn(&Case); 2] = [
-        &|case| case.plan("| Menu: the page | dry-peer (took; was free (developer)) | | done |"),
+        &|case| {
+            case.plan(
+                "| Menu: the page | dry-peer (took; was free (developer)) | | done |",
+            )
+        },
         &|case| case.links(OTHER),
     ];
     for (n, pass) in passes.into_iter().enumerate() {
@@ -282,7 +344,11 @@ fn a_row_of_co_is_asked_once_when_the_program_that_serves_holds_its_merges() {
     case.links(url);
     case.settles(url, PrState::Merged);
     case.serves("aa", url, Some("cc"), false);
-    assert_eq!(case.told(), [], "the program that serves was built before the merge");
+    assert_eq!(
+        case.told(),
+        [],
+        "the program that serves was built before the merge"
+    );
     case.serves("bb", url, Some("cc"), true);
     let text = format!(
         "Each request linked for your row `Menu` of T-0001 is merged, and the co that serves holds them:\n- {url}\nLook \
@@ -367,15 +433,23 @@ impl Case {
     /// The row's steps are `list`, the first `done` of them marked.
     fn steps(&self, list: &[&str], done: usize) {
         let at = AT.parse().unwrap();
-        let steps: Vec<StepText> = list.iter().map(|step| step.parse().unwrap()).collect();
+        let steps: Vec<StepText> =
+            list.iter().map(|step| step.parse().unwrap()).collect();
         let marks = steps
             .iter()
             .take(done)
             .map(|step| StepRow::done(at, PEER, "Menu", step));
         let marks: Vec<StepRow> = marks.collect();
-        let lines = [StepRow::written(at, PEER, "Menu", steps.try_into().unwrap())];
+        let lines = [StepRow::written(
+            at,
+            PEER,
+            "Menu",
+            steps.try_into().unwrap(),
+        )];
         let lines = lines.into_iter().chain(marks);
-        let lines: String = lines.map(|line| serde_json::to_string(&line).unwrap() + "\n").collect();
+        let lines: String = lines
+            .map(|line| serde_json::to_string(&line).unwrap() + "\n")
+            .collect();
         fs::write(self.desk.store.root().join(TASK).join("steps.jsonl"), lines).unwrap();
     }
 }
@@ -401,7 +475,11 @@ fn the_look_at_a_live_row_is_asked_for_each_hour_until_the_row_ends() {
     assert_eq!(case.told().len(), 1);
     case.desk.at("2026-12-17T14:00:00Z");
     case.steps(&["Write the page", "Print it"], 1);
-    assert_eq!(case.told().len(), 1, "the last step is the look, whatever its name");
+    assert_eq!(
+        case.told().len(),
+        1,
+        "the last step is the look, whatever its name"
+    );
     case.plan("| Menu: the page | dry-peer (took; was free (developer)) | | done |");
     case.desk.at("2026-12-17T15:00:00Z");
     assert_eq!((case.told(), case.open()), (vec![], 0));
@@ -421,7 +499,11 @@ fn a_look_that_waits_for_a_step_reads_the_steps_and_no_log() {
     };
     let early = files(&mut case);
     case.desk.at("2026-12-17T13:00:00Z");
-    assert_eq!(files(&mut case), early + 1, "the steps alone, once the hour is over");
+    assert_eq!(
+        files(&mut case),
+        early + 1,
+        "the steps alone, once the hour is over"
+    );
 }
 
 /// Breaks: ask each hour for a look whose day is still to come; leave the ask open that stands; take another row's look for
@@ -431,7 +513,11 @@ fn a_look_that_its_member_set_for_a_later_day_is_not_asked_for_before() {
     let mut case = Case::live(TAKEN);
     assert_eq!((case.told().len(), case.open()), (1, 1));
     case.looks_later("Fee");
-    assert_eq!((case.told().len(), case.open()), (0, 1), "a look at another row");
+    assert_eq!(
+        (case.told().len(), case.open()),
+        (0, 1),
+        "a look at another row"
+    );
     case.looks_later("Menu");
     assert_eq!((case.told().len(), case.open()), (0, 0));
     case.desk.at("2026-12-18T23:00:00Z");

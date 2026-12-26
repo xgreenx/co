@@ -1,16 +1,34 @@
 //! The count of a week's rows by their points: the time each was given, the time it took, and what that time went to.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::ops::Range;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    ops::Range,
+};
 
-use co_ledger::gripes::Minutes;
-use co_ledger::times::Times;
-use co_run::{Entry, Runs, RunsError};
-use co_store::Points;
-use co_store::store::ReadStore;
-use co_store::task::{Beside, Clock, Task, Tasks as _};
-use jiff::{SignedDuration, Timestamp};
+use co_ledger::{
+    gripes::Minutes,
+    times::Times,
+};
+use co_run::{
+    Entry,
+    Runs,
+    RunsError,
+};
+use co_store::{
+    Points,
+    store::ReadStore,
+    task::{
+        Beside,
+        Clock,
+        Task,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::duty::PassError;
 
@@ -26,7 +44,10 @@ impl RowTurns for Runs {
             return Ok(Vec::new());
         };
         let entries = self.added_since(take.at)?;
-        Ok(entries.iter().filter_map(|entry| entry.turn(task, row)).collect())
+        Ok(entries
+            .iter()
+            .filter_map(|entry| entry.turn(task, row))
+            .collect())
     }
 }
 
@@ -85,11 +106,17 @@ impl RowTimes {
             let plan = store.plan(&task.id)?.rows();
             for row in ended {
                 let beside = Beside {
-                    turns: entries.iter().filter_map(|entry| entry.turn(task, row.row)).collect(),
+                    turns: entries
+                        .iter()
+                        .filter_map(|entry| entry.turn(task, row.row))
+                        .collect(),
                     held: roster.held_times(&task.id, row.row),
                 };
                 let clock = task.clock(row.row, &(row.took..row.merged), &beside);
-                let points = plan.iter().find(|one| one.id() == row.row).and_then(|one| one.points);
+                let points = plan
+                    .iter()
+                    .find(|one| one.id() == row.row)
+                    .and_then(|one| one.points);
                 rows.entry(points).or_default().push(Took {
                     clock,
                     after: row.at.duration_since(row.merged).max(SignedDuration::ZERO),
@@ -122,7 +149,9 @@ impl fmt::Display for RowTimes {
             }
             let given = points.and_then(|points| self.times.as_ref()?.time(points));
             if let Some(given) = given {
-                let within = |row: &&Took| row.clock.used() <= SignedDuration::from_mins(i64::from(given.0));
+                let within = |row: &&Took| {
+                    row.clock.used() <= SignedDuration::from_mins(i64::from(given.0))
+                };
                 let kept = rows.iter().filter(within).count();
                 write!(f, ", given {given}: {kept} of {} in time", rows.len())?;
             } else {

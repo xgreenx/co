@@ -1,14 +1,36 @@
 //! The check of an MCP server on this machine: over a home whose sessions get it, it tells nothing. Each case takes one
 //! part away and is told in a line of its own.
 
-use std::fs;
-use std::sync::{Arc, Mutex};
+use std::{
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Build, Command, CommandRunner, Done, Env, Home, RunError};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Home,
+    RunError,
+};
 use co_fixtures::github::FakeGitHub;
 use co_store::store::ReadStore;
-use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
-use co_watch::duty::Duty as _;
+use co_watch::{
+    checks::{
+        Check,
+        Checks,
+        ChecksTold,
+        OwnChecks,
+        OwnCosts,
+        TestsOf,
+    },
+    duty::Duty as _,
+};
 use tempfile::TempDir;
 
 const ROW: &str = r#"
@@ -25,8 +47,7 @@ answers = 401
 beside = ["stock"]
 mend = "The kitchen's handbook says how each is mended."
 "#;
-const MENU: &str =
-    r#""menu": {"type": "http", "url": "http://127.0.0.1:7080/mcp", "headersHelper": "MAIN/build/menu/headers.sh"}"#;
+const MENU: &str = r#""menu": {"type": "http", "url": "http://127.0.0.1:7080/mcp", "headersHelper": "MAIN/build/menu/headers.sh"}"#;
 /// It holds a key.
 const STOCK: &str = r#""stock": {"type": "http", "url": "https://stock.example", "headers": {"X-Key": "k-secret"}}"#;
 const NO_PROXY: &str = "localhost,127.0.0.1";
@@ -40,7 +61,10 @@ struct Curl {
 
 impl CommandRunner for Curl {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
-        self.asked.lock().expect("the calls").push(command.argv().join(" "));
+        self.asked
+            .lock()
+            .expect("the calls")
+            .push(command.argv().join(" "));
         Ok(Done {
             program: "curl".to_owned(),
             signal: None,
@@ -69,9 +93,13 @@ impl Kitchen {
         let servers = servers
             .join(", ")
             .replace("MAIN", &kitchen.main.path().display().to_string());
-        kitchen.write(".claude.json", &format!(r#"{{"mcpServers": {{{servers}}}}}"#));
+        kitchen.write(
+            ".claude.json",
+            &format!(r#"{{"mcpServers": {{{servers}}}}}"#),
+        );
         fs::create_dir(kitchen.home.path().join(".claude")).expect("a folder");
-        let settings = format!(r#"{{"env": {{"NO_PROXY": "{no_proxy}", "TOKEN": "k-secret"}}}}"#);
+        let settings =
+            format!(r#"{{"env": {{"NO_PROXY": "{no_proxy}", "TOKEN": "k-secret"}}}}"#);
         kitchen.write(".claude/settings.json", &settings);
         fs::create_dir(kitchen.main.path().join("build")).expect("a folder");
         fs::write(kitchen.main.path().join("build/checks.toml"), ROW).expect("the row");
@@ -97,8 +125,15 @@ impl Kitchen {
             costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
             github: Arc::new(FakeGitHub::default()),
         };
-        let checks = Check::all(&Build::at(self.main.path().join("build"))).expect("the check");
-        let mut duty = Checks::new(checks, self.main.path().to_owned(), curl.clone(), Env::current(), own);
+        let checks =
+            Check::all(&Build::at(self.main.path().join("build"))).expect("the check");
+        let mut duty = Checks::new(
+            checks,
+            self.main.path().to_owned(),
+            curl.clone(),
+            Env::current(),
+            own,
+        );
         let noon = "2026-12-08T12:00:00Z".parse().expect("a time");
         let told = duty.pass(&mut ChecksTold::default(), noon).expect("a pass");
         if let Some(failed) = duty.tried()[0].failed.clone() {
@@ -121,13 +156,25 @@ fn each_part_a_session_needs_is_told_when_it_is_gone() {
         (&[STOCK], NO_PROXY, "401", "The entry `menu` in"),
         (&[bare, STOCK], NO_PROXY, "401", "The entry `menu` in"),
         (&[MENU], NO_PROXY, "401", "The entry `stock` is missing"),
-        (&[MENU, STOCK], "localhost", "401", "`NO_PROXY` in the `env`"),
-        (&[MENU, STOCK], "127.0.0.10", "401", "`NO_PROXY` in the `env`"),
+        (
+            &[MENU, STOCK],
+            "localhost",
+            "401",
+            "`NO_PROXY` in the `env`",
+        ),
+        (
+            &[MENU, STOCK],
+            "127.0.0.10",
+            "401",
+            "`NO_PROXY` in the `env`",
+        ),
         (&[MENU, STOCK], NO_PROXY, "000", "`menu` answers 000"),
         (&[MENU, STOCK], NO_PROXY, "200", "`menu` answers 200"),
     ];
     for (servers, no_proxy, status, part) in cases {
-        let told = Kitchen::with(servers, no_proxy).look(status).expect("a look");
+        let told = Kitchen::with(servers, no_proxy)
+            .look(status)
+            .expect("a look");
 
         if part.is_empty() {
             assert!(told.is_empty(), "{told:?}");
@@ -151,5 +198,8 @@ fn a_file_of_another_shape_fails_the_look_and_shows_nothing_it_holds() {
 
     let failed = kitchen.look("401").expect_err("a shape nobody reads");
 
-    assert_eq!(failed, "~/.claude/settings.json does not read at line 1, column 18");
+    assert_eq!(
+        failed,
+        "~/.claude/settings.json does not read at line 1, column 18"
+    );
 }

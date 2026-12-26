@@ -1,17 +1,28 @@
 //! What GitHub itself records of a pull request's head: who signed in to push it, and which app's checks ran there. A
 //! commit's author is only a text, and any app may name its check like another's.
 
-use co_core::{Conclusion, PullRequestRef, Repo, Sha, UrlPath, UrlWord};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use co_core::{
+    Conclusion,
+    PullRequestRef,
+    Repo,
+    Sha,
+    UrlPath,
+    UrlWord,
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use thiserror::Error;
 
-use crate::github::Result;
-use crate::github::error::GitHubError;
-use crate::github::graphql::Author;
-use crate::github::login::Login;
-use crate::github::reader::Calls;
-use crate::github::rest::BaseName;
+use crate::github::{
+    Result,
+    error::GitHubError,
+    graphql::Author,
+    login::Login,
+    reader::Calls,
+    rest::BaseName,
+};
 
 /// GitHub Actions, among the apps that run checks.
 const ACTIONS: u64 = 15368;
@@ -103,13 +114,17 @@ pub enum Unproven {
         after: Sha,
     },
     /// No rule of its base requires a check, and the company names none.
-    #[error("the rules of its base require no check, and `[act.passed_checks]` names none")]
+    #[error(
+        "the rules of its base require no check, and `[act.passed_checks]` names none"
+    )]
     NoCheck,
     /// A rule takes this check from any app.
     #[error("the rules of its base take the check {0:?} from any app")]
     AnyApp(String),
     /// A check that a rule requires hasn't passed from the rule's app.
-    #[error("the check {name:?} hasn't passed there from the app that the rules name: {found}")]
+    #[error(
+        "the check {name:?} hasn't passed there from the app that the rules name: {found}"
+    )]
     Unpassed {
         /// Its name.
         name: String,
@@ -195,8 +210,11 @@ impl HeadRecord {
         for RequiredRun { name, app } in &self.required {
             let app = app.ok_or_else(|| Unproven::AnyApp(name.clone()))?;
             // GitHub takes a skipped one for passed. So does this look where the company named what may not be skipped.
-            let skipped = |how: &Conclusion| !named.is_empty() && *how == Conclusion::Skipped;
-            if let Some(found) = self.unpassed(name, app, |how| success(how) || skipped(how)) {
+            let skipped =
+                |how: &Conclusion| !named.is_empty() && *how == Conclusion::Skipped;
+            if let Some(found) =
+                self.unpassed(name, app, |how| success(how) || skipped(how))
+            {
                 let name = name.clone();
                 return Err(Unproven::Unpassed { name, found });
             }
@@ -205,7 +223,12 @@ impl HeadRecord {
     }
 
     /// What `app` did here with the check `name`, unless it ran and each of its runs ended as `passed` takes it.
-    fn unpassed(&self, name: &str, app: u64, passed: impl Fn(&Conclusion) -> bool) -> Option<Found> {
+    fn unpassed(
+        &self,
+        name: &str,
+        app: u64,
+        passed: impl Fn(&Conclusion) -> bool,
+    ) -> Option<Found> {
         let mut runs = self
             .runs
             .iter()
@@ -307,16 +330,29 @@ impl From<ListedRun> for HeadRun {
 
 impl Calls<'_> {
     /// GitHub's record of the head of `pr`.
-    pub(crate) fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord, GitHubError> {
+    pub(crate) fn head_record(
+        &self,
+        pr: &PullRequestRef,
+    ) -> Result<HeadRecord, GitHubError> {
         let repo = &pr.repo;
-        let Recorded { head, base, auto_merge } = self.rest(&format!("repos/{repo}/pulls/{}", pr.number))?;
+        let Recorded {
+            head,
+            base,
+            auto_merge,
+        } = self.rest(&format!("repos/{repo}/pulls/{}", pr.number))?;
         let branch = format!("refs/heads/{}", head.branch);
-        let moves: Vec<Moved> = self.list(&format!("repos/{repo}/activity?ref={}&per_page=100", UrlWord(&branch)))?;
+        let moves: Vec<Moved> = self.list(&format!(
+            "repos/{repo}/activity?ref={}&per_page=100",
+            UrlWord(&branch)
+        ))?;
         let rules: Vec<BranchRule> = self.list(&format!(
             "repos/{repo}/rules/branches/{}?per_page=100",
             UrlPath(&base.name)
         ))?;
-        let runs: Vec<RunsPage> = self.pages(&format!("repos/{repo}/commits/{}/check-runs?per_page=100", head.sha))?;
+        let runs: Vec<RunsPage> = self.pages(&format!(
+            "repos/{repo}/commits/{}/check-runs?per_page=100",
+            head.sha
+        ))?;
         Ok(HeadRecord {
             own: head.repo.is_some_and(|from| from.full_name == *repo),
             head: head.sha,

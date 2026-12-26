@@ -1,15 +1,39 @@
 //! The deployments that go on, as the daemon read them last: held in memory alone, until each ends.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+    },
+    time::Duration,
+};
 
-use co_core::{At, Conclusion, MemberName, Repo, RunRef, Sha, TaskId, Whole as _};
-use co_github::{JobAttempt, RunStatus};
+use co_core::{
+    At,
+    Conclusion,
+    MemberName,
+    Repo,
+    RunRef,
+    Sha,
+    TaskId,
+    Whole as _,
+};
+use co_github::{
+    JobAttempt,
+    RunStatus,
+};
 use jiff::Timestamp;
 
-use crate::messages::room::{Part, Room};
+use crate::messages::room::{
+    Part,
+    Room,
+};
 
 /// A deployment that goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +173,9 @@ impl Usual {
 fn middle<T: Ord + Copy>(all: impl Iterator<Item = T>) -> Option<T> {
     let mut all: Vec<T> = all.collect();
     all.sort_unstable();
-    all.get(all.len() / 2).copied().filter(|_| all.len() >= Usual::LEAST)
+    all.get(all.len() / 2)
+        .copied()
+        .filter(|_| all.len() >= Usual::LEAST)
 }
 
 impl From<JobAttempt> for Step {
@@ -207,7 +233,10 @@ impl Underway {
     /// Those that belong to `task`, the one that started last first.
     pub fn of_task(&self, task: &TaskId) -> Vec<Running> {
         let kept = self.kept();
-        let ours = kept.values().flatten().filter(|one| one.tasks.contains(task.as_str()));
+        let ours = kept
+            .values()
+            .flatten()
+            .filter(|one| one.tasks.contains(task.as_str()));
         let mut ours: Vec<Running> = ours.cloned().collect();
         ours.sort_by_key(|one| Reverse(one.started));
         ours
@@ -236,32 +265,47 @@ impl Underway {
 impl Running {
     /// Whether one of its steps goes on.
     pub fn goes(&self) -> bool {
-        self.steps.iter().any(|step| step.stands == StepStands::Goes)
+        self.steps
+            .iter()
+            .any(|step| step.stands == StepStands::Goes)
     }
 
     /// Whether a step waits for a machine, or none goes on and none waits for a person: GitHub tells of a job once it is
     /// queued and once it ends, never as it starts.
     fn starts_unseen(&self) -> bool {
-        let queued = self.steps.iter().any(|step| step.stands == StepStands::Queued);
+        let queued = self
+            .steps
+            .iter()
+            .any(|step| step.stands == StepStands::Queued);
         queued || !self.goes() && self.waits().is_none()
     }
 
     /// The step that waits for a person, while no other goes on.
     pub fn waits(&self) -> Option<&Step> {
-        let waiting = self.steps.iter().find(|step| step.stands == StepStands::Waits);
+        let waiting = self
+            .steps
+            .iter()
+            .find(|step| step.stands == StepStands::Waits);
         waiting.filter(|_| !self.goes())
     }
 
     /// When the step at `place`, which goes on, is expected to end.
     pub fn step_ends(&self, place: usize) -> Option<At> {
-        let step = self.steps.get(place).filter(|step| step.stands == StepStands::Goes)?;
+        let step = self
+            .steps
+            .get(place)
+            .filter(|step| step.stands == StepStands::Goes)?;
         Some(step.started? + self.usual.step(place)?)
     }
 
     /// When the whole is expected to end, never before a step of it; none while a step waits for a person or none goes
     /// on.
     pub fn ends(&self) -> Option<At> {
-        if self.steps.iter().any(|step| step.stands == StepStands::Waits) {
+        if self
+            .steps
+            .iter()
+            .any(|step| step.stands == StepStands::Waits)
+        {
             return None;
         }
         let worked = Worked::of(&self.steps);

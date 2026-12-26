@@ -3,8 +3,18 @@
 use co_core::Sha;
 use serde::Deserialize;
 
-use crate::github::graphql::{Fragment, Nodes, Oid, STATE_BATCH};
-use crate::github::pull_request::{Base, Tips};
+use crate::github::{
+    graphql::{
+        Fragment,
+        Nodes,
+        Oid,
+        STATE_BATCH,
+    },
+    pull_request::{
+        Base,
+        Tips,
+    },
+};
 
 /// One PR of `tips.graphql`.
 #[derive(Debug, Deserialize)]
@@ -35,7 +45,13 @@ impl Fragment for TipsRaw {
 }
 
 impl From<TipsRaw> for Option<Tips> {
-    fn from(TipsRaw { branch, tip, newest }: TipsRaw) -> Self {
+    fn from(
+        TipsRaw {
+            branch,
+            tip,
+            newest,
+        }: TipsRaw,
+    ) -> Self {
         Tips::of(Base { branch, tip }, newest)
     }
 }

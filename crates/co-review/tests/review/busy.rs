@@ -2,12 +2,20 @@
 
 use std::fs;
 
-use co_core::{PrLinked, PrRow};
-use co_fixtures::pr;
-use co_fixtures::tasks::pull;
+use co_core::{
+    PrLinked,
+    PrRow,
+};
+use co_fixtures::{
+    pr,
+    tasks::pull,
+};
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 /// The head of a plan's table.
 const HEAD: &str = "| row | owner | files | after | state |\n|---|---|---|---|---|\n";
@@ -31,7 +39,10 @@ fn busy(rows: &str, linked: bool) -> Outcome<bool> {
         desk.write_as("dev-row", link)?;
     }
     let busy = desk.co("manager").busy(&Roster::of(desk.store())?)?;
-    assert!(busy.keys().all(|member| member == "local_dev-row"), "{busy:?}");
+    assert!(
+        busy.keys().all(|member| member == "local_dev-row"),
+        "{busy:?}"
+    );
     Ok(!busy.is_empty())
 }
 
@@ -43,7 +54,12 @@ fn a_request_takes_off_the_row_it_names() -> Outcome {
     desk.hire("dev-row", "developer", "claude")?;
     let rows = "| T. the docs | dev-row | t.rs | any | open |\n| U. more | dev-row | u.rs | any | open |\n";
     fs::write(desk.path("plan.md"), format!("{HEAD}{rows}"))?;
-    let busy = || -> Outcome<bool> { Ok(!desk.co("manager").busy(&Roster::of(desk.store())?)?.is_empty()) };
+    let busy = || -> Outcome<bool> {
+        Ok(!desk
+            .co("manager")
+            .busy(&Roster::of(desk.store())?)?
+            .is_empty())
+    };
     for url in [pull(pr!(21)), pull(pr!(22))] {
         let link = PrLinked {
             url: url.clone(),
@@ -90,7 +106,9 @@ fn a_row_to_work_on_now_keeps_its_member_busy() -> Outcome {
             assert!(busy(&row, false)?, "{owner}: {state}");
         }
     }
-    let two = format!("| T. the docs | {TOOK} | t.rs | any | open |\n| U. more | dev-row | u.rs | any | open |\n");
+    let two = format!(
+        "| T. the docs | {TOOK} | t.rs | any | open |\n| U. more | dev-row | u.rs | any | open |\n"
+    );
     assert!(busy(&two, true)?, "one request is open for two rows");
     Ok(())
 }
@@ -99,11 +117,17 @@ fn a_row_to_work_on_now_keeps_its_member_busy() -> Outcome {
 /// that member hears of no free row.
 #[test]
 fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
-    let took = |after: &str, state: &str| format!("| T. the docs | {TOOK} | t.rs | {after} | {state} |\n");
+    let took = |after: &str, state: &str| {
+        format!("| T. the docs | {TOOK} | t.rs | {after} | {state} |\n")
+    };
     let first = "| A. first | dev-two (parked) | a.rs | any | parked (P-1) |\n";
     for (why, rows, linked) in [
         ("done with a note", took("any", "done: merged"), false),
-        ("dropped with a note", took("any", "dropped (live already)"), false),
+        (
+            "dropped with a note",
+            took("any", "dropped (live already)"),
+            false,
+        ),
         ("on hold", took("any", "parked (P-1)"), false),
         (
             "waits for another row",
@@ -126,8 +150,9 @@ fn a_member_with_nothing_to_work_on_is_not_busy() -> Outcome {
 /// Break: take the note behind `done` for work left, and the row after it still waits.
 #[test]
 fn a_row_done_with_a_note_holds_no_other() -> Outcome {
-    let rows =
-        format!("| A. first | dev-two | a.rs | any | done (live) |\n| T. next | {TOOK} | t.rs | after A | open |\n");
+    let rows = format!(
+        "| A. first | dev-two | a.rs | any | done (live) |\n| T. next | {TOOK} | t.rs | after A | open |\n"
+    );
     assert!(busy(&rows, false)?);
     Ok(())
 }

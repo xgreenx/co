@@ -49,15 +49,17 @@ impl Rules {
     /// What the command of `words` is.
     pub(crate) fn command(&self, words: &str) -> Option<Kind> {
         let fits = |begin: &str| {
-            words
-                .strip_prefix(begin)
-                .is_some_and(|rest| begin.is_empty() || rest.is_empty() || rest.starts_with(' '))
+            words.strip_prefix(begin).is_some_and(|rest| {
+                begin.is_empty() || rest.is_empty() || rest.starts_with(' ')
+            })
         };
         let rules = self.entry.iter().filter_map(|rule| match &rule.by {
             By::Command(begin) if fits(begin) => Some((begin.len(), rule.kind)),
             _ => None,
         });
-        rules.max_by_key(|(length, _)| *length).map(|(_, kind)| kind)
+        rules
+            .max_by_key(|(length, _)| *length)
+            .map(|(_, kind)| kind)
     }
 
     /// The traits whose types are entry points, with what they are.
@@ -77,7 +79,9 @@ impl Rules {
     /// What a function is that calls `name` of `package`.
     pub(crate) fn calls(&self, package: &str, name: &str) -> Option<Kind> {
         self.entry.iter().find_map(|rule| match &rule.by {
-            By::Calls(wanted) if wanted.split_once("::") == Some((package, name)) => Some(rule.kind),
+            By::Calls(wanted) if wanted.split_once("::") == Some((package, name)) => {
+                Some(rule.kind)
+            }
             _ => None,
         })
     }

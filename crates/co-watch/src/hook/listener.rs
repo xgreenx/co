@@ -2,24 +2,63 @@
 //! event to the daemon. Where it had no room for a connection or a body, the time of a request ran out, or the daemon
 //! did not take an event, it tells the daemon that a delivery may have failed.
 
-use crate::event::{GitHubRoute, MissedRoute};
-use crate::hook::counts::Counts;
-use crate::hook::delivery::{Delivery, Kind};
-use crate::hook::payload::Payload;
-use crate::hook::refused::{Refused, Status};
-use crate::hook::secret::{Secret, Signature};
-use crate::request::{Bodies, Connection, RequestHead};
-use crate::slots::Slots;
-use co_core::daemon::{Daemon, ask};
+use crate::{
+    event::{
+        GitHubRoute,
+        MissedRoute,
+    },
+    hook::{
+        counts::Counts,
+        delivery::{
+            Delivery,
+            Kind,
+        },
+        payload::Payload,
+        refused::{
+            Refused,
+            Status,
+        },
+        secret::{
+            Secret,
+            Signature,
+        },
+    },
+    request::{
+        Bodies,
+        Connection,
+        RequestHead,
+    },
+    slots::Slots,
+};
+use co_core::daemon::{
+    Daemon,
+    ask,
+};
 use co_messages::unaccepted::Unaccepted;
 use lru::LruCache;
-use std::io;
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::num::NonZeroUsize;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Condvar, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    net::{
+        Ipv4Addr,
+        TcpListener,
+        TcpStream,
+    },
+    num::NonZeroUsize,
+    sync::{
+        Condvar,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            SyncSender,
+        },
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::Whole as _;
 
@@ -163,7 +202,9 @@ impl<D: Daemon + Sync> Listener<D> {
                 }
                 match refused.counted() {
                     Some(reason) => self.counts.add(reason),
-                    None => tracing::warn!(reason = %refused, "co webhook: refused a request"),
+                    None => {
+                        tracing::warn!(reason = %refused, "co webhook: refused a request")
+                    }
                 }
                 refused.status()
             }
@@ -179,7 +220,11 @@ impl<D: Daemon + Sync> Listener<D> {
     /// The checks in order: the head within its deadline from `accepted`; a POST to `/github`; a length within the
     /// cap; a signature; the body within what [`BODIES`] leaves, within its deadline and
     /// its signature checked in constant time; only then the event's kind, the delivery's id and the body's JSON.
-    fn take(&self, connection: &mut Connection<TcpStream>, accepted: Instant) -> Result<Status, Refused> {
+    fn take(
+        &self,
+        connection: &mut Connection<TcpStream>,
+        accepted: Instant,
+    ) -> Result<Status, Refused> {
         let head = RequestHead::read(connection, HEAD_MAX)?;
         connection.until(accepted + self.deadlines.read);
         if head.method() != "POST" || head.path() != PATH {
@@ -191,7 +236,10 @@ impl<D: Daemon + Sync> Listener<D> {
             .ok_or(Refused::Unsigned)?
             .parse::<Signature>()
             .map_err(|_| Refused::Unsigned)?;
-        let kind = head.one("x-github-event")?.ok_or(Refused::NoEvent)?.parse::<Kind>();
+        let kind = head
+            .one("x-github-event")?
+            .ok_or(Refused::NoEvent)?
+            .parse::<Kind>();
         let delivery = head.one("x-github-delivery")?.map(str::parse::<Delivery>);
         let mut reserved = self.bodies.reserve();
         let body = connection.body(head.rest, length, &mut reserved)?;
@@ -199,7 +247,9 @@ impl<D: Daemon + Sync> Listener<D> {
             return Err(Refused::Forged);
         }
         let Ok(kind) = kind else {
-            tracing::info!("co webhook: a ping or an unwatched event, signed; nothing to hand on");
+            tracing::info!(
+                "co webhook: a ping or an unwatched event, signed; nothing to hand on"
+            );
             return Ok(Status::Accepted);
         };
         let delivery = delivery.and_then(Result::ok).ok_or(Refused::NoDelivery)?;
@@ -215,7 +265,8 @@ impl<D: Daemon + Sync> Listener<D> {
             drop(claim);
             return Ok(Status::Accepted);
         };
-        ask::<GitHubRoute>(&self.daemon, &event, HAND_OFF).map_err(Refused::Unanswered)?;
+        ask::<GitHubRoute>(&self.daemon, &event, HAND_OFF)
+            .map_err(Refused::Unanswered)?;
         tracing::info!(delivery = event.delivery.as_ref().map(display), %kind, "co webhook: handed a delivery to the daemon");
         claim.keep();
         Ok(Status::Accepted)

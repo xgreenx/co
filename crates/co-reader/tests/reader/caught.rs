@@ -1,10 +1,15 @@
 //! A `claude` program that keeps what a session is started with.
 
-use std::ffi::OsString;
-use std::fs::{self, Permissions};
-use std::io;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    fs::{
+        self,
+        Permissions,
+    },
+    io,
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
+};
 
 use co_core::Env;
 use tempfile::TempDir;
@@ -33,7 +38,11 @@ impl Caught {
     /// An environment whose PATH is the folder it writes to, and a secret.
     pub(crate) fn env(&self) -> Env {
         let path = self.0.path().into();
-        Env([("PATH".into(), path), ("GH_TOKEN".into(), OsString::from("secret"))].into())
+        Env([
+            ("PATH".into(), path),
+            ("GH_TOKEN".into(), OsString::from("secret")),
+        ]
+        .into())
     }
 
     /// What the session was given on its input; none where it never started.
@@ -60,7 +69,10 @@ impl Caught {
         assert!(!given.contains('@'), "{given}");
         assert!(given.contains(&format!("\\u0040{text}")), "{given}");
         let env = fs::read_to_string(self.0.path().join("env"))?;
-        for own in ["CLAUDE_CODE_DISABLE_ATTACHMENTS=1", "HTTPS_PROXY=http://127.0.0.1:8080"] {
+        for own in [
+            "CLAUDE_CODE_DISABLE_ATTACHMENTS=1",
+            "HTTPS_PROXY=http://127.0.0.1:8080",
+        ] {
             assert!(env.lines().any(|line| line == own), "{own} is not in {env}");
         }
         assert!(!env.contains("secret"), "{env}");

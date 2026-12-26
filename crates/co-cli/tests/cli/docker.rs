@@ -1,19 +1,28 @@
 //! `co docker` with docker's own words, over a stand-in of docker that prints what it is given.
 
-use std::env;
-use std::error::Error;
-use std::ffi::OsString;
-use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::{
+    env,
+    error::Error,
+    ffi::OsString,
+    fs,
+    path::Path,
+    process::Command,
+};
 
-use co_fixtures::Program as _;
-use co_fixtures::renamed::Renamed;
-use co_fixtures::tasks::TaskFolder;
+use co_fixtures::{
+    Program as _,
+    renamed::Renamed,
+    tasks::TaskFolder,
+};
 use tempfile::TempDir;
 
-use crate::member::{Member, Takes as _};
-use crate::ran::Ran;
+use crate::{
+    member::{
+        Member,
+        Takes as _,
+    },
+    ran::Ran,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -41,7 +50,9 @@ impl Desk {
         };
         fs::write(desk.company.at("build/docker.toml"), RULES)?;
         fs::write(desk.company.at("build/shell.toml"), LABELS)?;
-        desk.company.at("bin/co").copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+        desk.company
+            .at("bin/co")
+            .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
         for folder in ["real", "builds", "seen"] {
             fs::create_dir(desk.home.path().join(folder))?;
         }
@@ -98,10 +109,17 @@ fn docker_gets_its_own_words_and_a_container_says_whose_it_is() -> Outcome {
         "local_developer",
         &["run", "--rm", "-v", "seen:/x", "postgres", "psql", "--help"],
     )?;
-    let named = started.out.strip_prefix(&format!("docker run --name ada-{task}-"));
-    let (_, rest) = named.and_then(|rest| rest.split_once(' ')).ok_or(started.err)?;
+    let named = started
+        .out
+        .strip_prefix(&format!("docker run --name ada-{task}-"));
+    let (_, rest) = named
+        .and_then(|rest| rest.split_once(' '))
+        .ok_or(started.err)?;
     let labels = format!("--label shop.test-of={task} --label shop.member=ada");
-    assert_eq!(rest, format!("{labels} --rm -v seen:/x postgres psql --help\n"));
+    assert_eq!(
+        rest,
+        format!("{labels} --rm -v seen:/x postgres psql --help\n")
+    );
 
     let nobody = desk.docker("local_somebody", &["run", "--rm", "postgres"])?;
     assert_eq!(nobody.out, "docker run --rm postgres\n", "{}", nobody.err);
@@ -117,10 +135,18 @@ fn docker_does_not_start_with_words_that_are_not_for_it() -> Outcome {
         (&["--context", "yard", "ps"][..], "leads to another Docker"),
     ] {
         let refused = desk.docker("local_somebody", words)?;
-        assert_eq!((refused.code, refused.out.as_str()), (Some(1), ""), "{words:?}");
+        assert_eq!(
+            (refused.code, refused.out.as_str()),
+            (Some(1), ""),
+            "{words:?}"
+        );
         assert!(refused.err.contains(why), "{}", refused.err);
     }
     let seen = desk.docker("local_somebody", &["run", "-v", "./seen:/x", "postgres"])?;
-    assert_eq!(seen.out, "docker run -v ./seen:/x postgres\n", "{}", seen.err);
+    assert_eq!(
+        seen.out, "docker run -v ./seen:/x postgres\n",
+        "{}",
+        seen.err
+    );
     Ok(())
 }

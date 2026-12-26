@@ -1,9 +1,14 @@
 //! How a run of GitHub Actions ended.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// How a completed run ended, as GitHub's `conclusion` names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +46,11 @@ impl Conclusion {
     pub fn failed(&self) -> bool {
         matches!(
             self,
-            Self::Failure | Self::TimedOut | Self::Cancelled | Self::ActionRequired | Self::StartupFailure
+            Self::Failure
+                | Self::TimedOut
+                | Self::Cancelled
+                | Self::ActionRequired
+                | Self::StartupFailure
         )
     }
 }

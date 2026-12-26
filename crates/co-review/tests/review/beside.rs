@@ -4,13 +4,19 @@ use std::fs;
 
 use co_fixtures::tasks::REPO;
 use co_review::free::FreeRow;
-use co_store::Plan;
-use co_store::roster::Roster;
+use co_store::{
+    Plan,
+    roster::Roster,
+};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 /// The head of a plan's table.
-const HEAD: &str = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+const HEAD: &str =
+    "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
 
 /// The ids of the rows beside the first of `rows`: each its id, owner, files, what it waits for and its points.
 fn beside(rows: &[[&str; 5]]) -> Outcome<Vec<String>> {
@@ -18,7 +24,9 @@ fn beside(rows: &[[&str; 5]]) -> Outcome<Vec<String>> {
     desk.hire("dev-a", "developer", "claude")?;
     let mut plan = HEAD.to_owned();
     for [id, owner, files, after, points] in rows {
-        plan += &format!("| {id}. bake | {owner} | {REPO}: {files} | {after} | {points} | open |\n");
+        plan += &format!(
+            "| {id}. bake | {owner} | {REPO}: {files} | {after} | {points} | open |\n"
+        );
     }
     fs::write(desk.store().root().join(&desk.task).join("plan.md"), &plan)?;
     let roster = Roster::of(desk.store())?;
@@ -82,7 +90,8 @@ fn a_folder_that_holds_a_file_of_a_further_reviewer_stays_in() -> Outcome {
 /// Break: bound the number of rows beside their points.
 #[test]
 fn rows_of_no_points_all_go_together() -> Outcome {
-    let rows = ["A", "B", "C", "D", "E", "F", "G"].map(|id| [id, "free (developer)", "a.rs", "", "0"]);
+    let rows = ["A", "B", "C", "D", "E", "F", "G"]
+        .map(|id| [id, "free (developer)", "a.rs", "", "0"]);
     assert_eq!(beside(&rows)?, ["B", "C", "D", "E", "F", "G"]);
     Ok(())
 }

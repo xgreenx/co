@@ -1,22 +1,54 @@
 //! The question after a long run. `co hook post` keeps each command that goes to the background. Once it has ended by
 //! itself, the conversation's next hook asks what took so long. A command that waits, or may, is asked about nothing.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+    time::Duration,
+};
 
-use co_core::{Beginning as _, Build, Home, HookRoom, IfThere as _, OneLine as _, ToolUseId, pattern};
-use jiff::{SignedDuration, Timestamp};
-use regex::{NoExpand, Regex};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Beginning as _,
+    Build,
+    Home,
+    HookRoom,
+    IfThere as _,
+    OneLine as _,
+    ToolUseId,
+    pattern,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use regex::{
+    NoExpand,
+    Regex,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::pastqueue::ScriptText as _;
-use crate::cmd::hook::post::{Conversation, GAP, Kept};
-use crate::cmd::hook::triggers::{LongRun, Table};
-use crate::cmd::hook::write::at;
+use crate::cmd::hook::{
+    call::ToolCall,
+    pastqueue::ScriptText as _,
+    post::{
+        Conversation,
+        GAP,
+        Kept,
+    },
+    triggers::{
+        LongRun,
+        Table,
+    },
+    write::at,
+};
 
 /// The folder in the home's cache of the commands in the background: a folder per conversation, a file per call.
 const BEHIND: &str = "co/long-run";
@@ -26,8 +58,9 @@ const NAMED: usize = 100;
 const QUEUED: &str = r#""operation":"enqueue""#;
 
 /// The call and the status in the message that tells the end of a background command.
-static ENDED: LazyLock<Regex> =
-    pattern!(r"(?s)<tool-use-id>(toolu_[A-Za-z0-9_]+)</tool-use-id>.*?<status>([a-z]+)</status>");
+static ENDED: LazyLock<Regex> = pattern!(
+    r"(?s)<tool-use-id>(toolu_[A-Za-z0-9_]+)</tool-use-id>.*?<status>([a-z]+)</status>"
+);
 /// What a command or a script holds that waits for somebody else, serves, or keeps the machine awake.
 static WAITS: LazyLock<Regex> = pattern!(
     r#"(?ix)
@@ -113,7 +146,8 @@ impl Behind {
                     None => started.contains(&script),
                 }
         };
-        WAITS.is_match(&self.command) || SCRIPT.find_iter(&line).any(|script| waits(script.as_str()))
+        WAITS.is_match(&self.command)
+            || SCRIPT.find_iter(&line).any(|script| waits(script.as_str()))
     }
 
     /// The question about it, `ran` long, with `say` at its end.
@@ -121,7 +155,9 @@ impl Behind {
         let command = MOVE.replace(&self.command, "").one_line().beginning(NAMED);
         let start = self.start.strftime("%H:%MZ");
         let minutes = ran.as_mins();
-        format!("Your command `{command}`, started at {start}, ran for {minutes} minutes. {say}")
+        format!(
+            "Your command `{command}`, started at {start}, ran for {minutes} minutes. {say}"
+        )
     }
 }
 
@@ -142,7 +178,13 @@ impl LongRuns {
 
     /// Keeps the command of `call`, made as `id` from `folder`, when it went to the background: it began `before` ago. A
     /// file that does not write is logged, and its command is asked about nothing.
-    pub(crate) fn keep(&self, id: &ToolUseId, call: &ToolCall, folder: &str, before: Duration) {
+    pub(crate) fn keep(
+        &self,
+        id: &ToolUseId,
+        call: &ToolCall,
+        folder: &str,
+        before: Duration,
+    ) {
         let behind = call
             .tool_response
             .as_ref()
@@ -156,20 +198,29 @@ impl LongRuns {
             start: Timestamp::now() - before,
         };
         let kept = serde_json::to_vec(&behind).map_err(io::Error::other);
-        if let Err(error) = kept.and_then(|text| Kept(&self.folder.join(&id.0)).replace(&text)) {
+        if let Err(error) =
+            kept.and_then(|text| Kept(&self.folder.join(&id.0)).replace(&text))
+        {
             tracing::warn!(%error, "co hook: a command in the background was not kept");
         }
     }
 
     /// The questions about those of `ended` that ran long by themselves, as far as `room` holds them. Each end is asked
     /// about once, by the hook that takes the command's file away. Settings that do not read ask nothing, logged.
-    pub fn questions(&self, build: &Build, ended: &[Ended], mut room: HookRoom) -> Vec<String> {
-        let ran: Vec<(Behind, SignedDuration)> = ended.iter().filter_map(|ended| self.take(ended)).collect();
+    pub fn questions(
+        &self,
+        build: &Build,
+        ended: &[Ended],
+        mut room: HookRoom,
+    ) -> Vec<String> {
+        let ran: Vec<(Behind, SignedDuration)> =
+            ended.iter().filter_map(|ended| self.take(ended)).collect();
         if ran.is_empty() {
             return Vec::new();
         }
-        let table =
-            Table::of(build).inspect_err(|error| tracing::warn!(%error, "co hook: the trigger rules did not read"));
+        let table = Table::of(build).inspect_err(
+            |error| tracing::warn!(%error, "co hook: the trigger rules did not read"),
+        );
         let Some(LongRun { after, say }) = table.ok().and_then(Table::long_run) else {
             return Vec::new();
         };

@@ -1,52 +1,113 @@
 //! What the daemon's duties and routes share.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_core::company::{BOARD_ACCOUNTS, PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::{Build, LauncherRoots, Refusal, SessionRecords, System, SystemClock};
-use co_github::{Gh, KeptCarry};
+use co_core::{
+    Build,
+    LauncherRoots,
+    Refusal,
+    SessionRecords,
+    System,
+    SystemClock,
+    company::{
+        BOARD_ACCOUNTS,
+        PROGRAM_REPOSITORY,
+        REPOSITORY,
+    },
+};
+use co_github::{
+    Gh,
+    KeptCarry,
+};
 use co_ledger::decisions::KeptLedger;
-use co_messages::answer::Identify;
-use co_messages::members::{KeptStaff, Walk};
-use co_messages::messages::room::Room;
-use co_messages::msg::begun::Begun;
-use co_messages::msg::delivered::Deliveries;
-use co_messages::msg::question::{Deciding, Questioning};
-use co_messages::msg::traffic::Carried;
-use co_messages::send::Sending;
-use co_messages::underway::Underway;
-use co_messages::word::Words;
-use co_page::seen::Seen;
-use co_page::written::Written;
+use co_messages::{
+    answer::Identify,
+    members::{
+        KeptStaff,
+        Walk,
+    },
+    messages::room::Room,
+    msg::{
+        begun::Begun,
+        delivered::Deliveries,
+        question::{
+            Deciding,
+            Questioning,
+        },
+        traffic::Carried,
+    },
+    send::Sending,
+    underway::Underway,
+    word::Words,
+};
+use co_page::{
+    seen::Seen,
+    written::Written,
+};
 use co_store::roster::Callers;
-use co_usage::{Places, Tally};
-use co_watch::callersindex::{IndexHeard, IndexNews};
-use co_watch::calls::{CallBoard, CallNews};
-use co_watch::conflicts::{ConflictNews, ConflictsHeard};
-use co_watch::crowded::{Crowd, OpenPulls};
-use co_watch::deploys::{Heard, RunNews};
-use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
-use co_watch::duty::news::BellNews;
-use co_watch::followmain::MainNews;
-use co_watch::hook::GitHubSettlements;
-use co_watch::mergelooks::MergeLooks;
-use co_watch::offers::OfferNews;
-use co_watch::placeline::PlaceLine;
-use co_watch::program::{Built, Program};
-use co_watch::standings::OpenRequests;
-use co_watch::train::TrainNews;
-use co_watch::unnamed::StoreScreens;
-use co_watch::versions::Versions;
-use co_watch::waiting::Waiting;
+use co_usage::{
+    Places,
+    Tally,
+};
+use co_watch::{
+    callersindex::{
+        IndexHeard,
+        IndexNews,
+    },
+    calls::{
+        CallBoard,
+        CallNews,
+    },
+    conflicts::{
+        ConflictNews,
+        ConflictsHeard,
+    },
+    crowded::{
+        Crowd,
+        OpenPulls,
+    },
+    deploys::{
+        Heard,
+        RunNews,
+    },
+    dockerkeep::{
+        DockerDesk,
+        DockerHeard,
+        DockerKeep,
+    },
+    duty::news::BellNews,
+    followmain::MainNews,
+    hook::GitHubSettlements,
+    mergelooks::MergeLooks,
+    offers::OfferNews,
+    placeline::PlaceLine,
+    program::{
+        Built,
+        Program,
+    },
+    standings::OpenRequests,
+    train::TrainNews,
+    unnamed::StoreScreens,
+    versions::Versions,
+    waiting::Waiting,
+};
 
-use super::copies::CopyUse;
-use super::deciding::LedgerDecides;
-use super::hearing::StoreHearing;
-use super::now::Now;
-use super::pressing::LiveLines;
-use super::{BUILD, Daemon};
-use crate::cmd::update::fetch::Release;
-use crate::provenance::Provenance;
+use super::{
+    BUILD,
+    Daemon,
+    copies::CopyUse,
+    deciding::LedgerDecides,
+    hearing::StoreHearing,
+    now::Now,
+    pressing::LiveLines,
+};
+use crate::{
+    cmd::update::fetch::Release,
+    provenance::Provenance,
+};
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
 /// routes hear for the duties.
@@ -151,13 +212,19 @@ impl<'d> Common<'d> {
         );
         let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
-        let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
+        let (runs, runs_heard) =
+            RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
         let (indexes, indexes_heard) = IndexNews::of();
-        let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, Release::workflow(), REPOSITORY.parse()?);
+        let (train, train_heard) = TrainNews::of(
+            PROGRAM_REPOSITORY.parse()?,
+            Release::workflow(),
+            REPOSITORY.parse()?,
+        );
         let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
-        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
+        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
+            .keeping(daemon.saved_reads());
         let github = daemon.github();
         let callers = Callers {
             records: SessionRecords(daemon.home.claude_sessions()),
@@ -209,15 +276,23 @@ impl<'d> Common<'d> {
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
         };
-        let built = Provenance::here()
-            .commit()
-            .map(|commit| -> Result<Arc<dyn Program>, Refusal> {
+        let built = Provenance::here().commit().map(
+            |commit| -> Result<Arc<dyn Program>, Refusal> {
                 let copies = daemon.mirrors(CopyUse::Programs);
-                Ok(Arc::new(Built::at(PROGRAM_REPOSITORY.parse()?, commit, copies)))
-            });
+                Ok(Arc::new(Built::at(
+                    PROGRAM_REPOSITORY.parse()?,
+                    commit,
+                    copies,
+                )))
+            },
+        );
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         Ok(Common {
-            waiting: Arc::new(Waiting::of(&BOARD_ACCOUNTS, Arc::clone(&room), Arc::clone(&standings))),
+            waiting: Arc::new(Waiting::of(
+                &BOARD_ACCOUNTS,
+                Arc::clone(&room),
+                Arc::clone(&standings),
+            )),
             program: built.transpose()?,
             versions: Arc::new(versions),
             carried: Arc::new(carried),

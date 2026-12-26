@@ -21,6 +21,7 @@ impl<'v> BackFiles<'v> {
 
     /// Whether `file` is one of them: by its own path, which may hold a pattern's characters, or by a pattern.
     pub fn hold(&self, file: &str) -> bool {
-        self.written.iter().any(|entry| entry == file) || self.globs.as_ref().is_none_or(|globs| globs.holds(file))
+        self.written.iter().any(|entry| entry == file)
+            || self.globs.as_ref().is_none_or(|globs| globs.holds(file))
     }
 }

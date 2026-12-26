@@ -1,9 +1,20 @@
 //! Each read runs on the login its query needs: the App's, where it is installed and sees the whole answer, else the
 //! one `gh` holds.
 
-use co_core::{PrState, PullRequestRef};
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Answers, GitHub, GitHubError, ReadTokens};
+use co_core::{
+    PrState,
+    PullRequestRef,
+};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_github::{
+    Answers,
+    GitHub,
+    GitHubError,
+    ReadTokens,
+};
 
 use crate::repo;
 
@@ -27,7 +38,9 @@ impl ReadTokens for Installed {
 }
 
 fn prs(urls: &[&str]) -> Vec<PullRequestRef> {
-    urls.iter().map(|url| url.parse().expect("a PR link")).collect()
+    urls.iter()
+        .map(|url| url.parse().expect("a PR link"))
+        .collect()
 }
 
 /// An open PR of `settled.graphql` by a person GitHub ties to the repository by `association`.
@@ -88,7 +101,10 @@ fn a_read_runs_as_the_app_where_it_is_installed() {
     let script = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
     let gh = script.gh().reading_with(Installed);
     for name in ["acme/r", "else/r"] {
-        assert_eq!(gh.repo_default_branch(&repo(name)).expect("an answer"), "main");
+        assert_eq!(
+            gh.repo_default_branch(&repo(name)).expect("an answer"),
+            "main"
+        );
     }
     assert_eq!(script.tokens(), [APP, HOLDER]);
 }
@@ -145,7 +161,8 @@ fn a_poster_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
         [member, "NONE", member],
         [member, member, "NONE"],
     ] {
-        let script = ScriptedGh::new(&[batch(&[activity(ties)]), batch(&[activity([member; 3])])]);
+        let script =
+            ScriptedGh::new(&[batch(&[activity(ties)]), batch(&[activity([member; 3])])]);
         let read = script
             .gh()
             .reading_with(Installed)
@@ -153,7 +170,11 @@ fn a_poster_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
             .and_then(Answers::whole)
             .expect("the activity");
         assert_eq!(script.tokens(), [APP, HOLDER], "{ties:?}");
-        let notes: Vec<bool> = read.values().flat_map(|pr| &pr.notes).map(|note| note.member).collect();
+        let notes: Vec<bool> = read
+            .values()
+            .flat_map(|pr| &pr.notes)
+            .map(|note| note.member)
+            .collect();
         assert_eq!(notes, [true, true], "{ties:?}");
     }
 }
@@ -161,7 +182,8 @@ fn a_poster_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
 /// Break: take the App's word, and the head is an outsider's.
 #[test]
 fn a_heads_opener_the_app_takes_for_an_outsider_is_asked_of_on_the_other_login() {
-    let script = ScriptedGh::new(&[batch(&[head("CONTRIBUTOR")]), batch(&[head("MEMBER")])]);
+    let script =
+        ScriptedGh::new(&[batch(&[head("CONTRIBUTOR")]), batch(&[head("MEMBER")])]);
     let read = script
         .gh()
         .reading_with(Installed)
@@ -193,7 +215,9 @@ fn a_pr_a_part_of_which_github_refuses_is_not_read() {
         "author": null, "isDraft": false, "head": {"nodes": [{"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc", "statusCheckRollup": null}}]}}}"#;
     let answer = |errors: &str| Answer {
         code: 1,
-        ..Answer::ok(format!(r#"{{"data": {{"p0": {pr}}}, "errors": [{errors}]}}"#))
+        ..Answer::ok(format!(
+            r#"{{"data": {{"p0": {pr}}}, "errors": [{errors}]}}"#
+        ))
     };
     let refused = format!(
         r#"{{"type": "FORBIDDEN", "path": ["p0", "pullRequest", "head", "nodes", 0, "commit", "statusCheckRollup"],
@@ -229,7 +253,10 @@ fn what_github_does_not_show_the_app_the_other_login_is_asked_for() {
         ),
     ]);
     let gh = script.gh().reading_with(Installed);
-    assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
+    assert_eq!(
+        gh.repo_default_branch(&repo("acme/r")).expect("an answer"),
+        "main"
+    );
     assert_eq!(
         gh.settlements(&prs(&[URL]))
             .and_then(Answers::whole)
@@ -237,7 +264,9 @@ fn what_github_does_not_show_the_app_the_other_login_is_asked_for() {
             .len(),
         1
     );
-    let text = gh.file_text(&repo("acme/r"), "a.txt", "main").expect("an answer");
+    let text = gh
+        .file_text(&repo("acme/r"), "a.txt", "main")
+        .expect("an answer");
     assert_eq!(text.as_deref(), Some("t"));
     assert_eq!(script.tokens(), [APP, HOLDER, APP, HOLDER, APP, HOLDER]);
 }
@@ -259,12 +288,21 @@ fn a_query_the_app_may_not_read_is_an_error() {
 /// Break: pause a limit for both logins, or let the daemon's reads use up the other login's too.
 #[test]
 fn the_app_s_limit_stops_its_own_reads_alone() {
-    let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::ok(r#"{"default_branch": "main"}"#)]);
+    let script = ScriptedGh::new(&[
+        Answer::failed(LIMITED),
+        Answer::ok(r#"{"default_branch": "main"}"#),
+    ]);
     let gh = script.gh().reading_with(Installed);
-    gh.repo_default_branch(&repo("acme/r")).expect_err("a refusal");
-    let paused = gh.repo_default_branch(&repo("acme/r")).expect_err("a pause");
+    gh.repo_default_branch(&repo("acme/r"))
+        .expect_err("a refusal");
+    let paused = gh
+        .repo_default_branch(&repo("acme/r"))
+        .expect_err("a pause");
     assert!(matches!(paused, GitHubError::Paused { .. }), "{paused}");
-    assert_eq!(gh.repo_default_branch(&repo("else/r")).expect("an answer"), "main");
+    assert_eq!(
+        gh.repo_default_branch(&repo("else/r")).expect("an answer"),
+        "main"
+    );
     assert_eq!(script.tokens(), [APP, HOLDER]);
 }
 
@@ -280,7 +318,10 @@ fn a_read_with_a_reserve_goes_on_past_the_app_s_limit() {
     ]);
     let gh = script.gh().reading_with(Installed).with_reserve();
     for _ in 0..2 {
-        assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
+        assert_eq!(
+            gh.repo_default_branch(&repo("acme/r")).expect("an answer"),
+            "main"
+        );
     }
     let read = gh
         .settlements(&prs(&[URL]))
@@ -293,9 +334,14 @@ fn a_read_with_a_reserve_goes_on_past_the_app_s_limit() {
 /// The accounts of one read each have a limit. Break: let one that is used up fail the read of the others.
 #[test]
 fn a_limit_that_is_used_up_leaves_the_other_accounts_requests_told() {
-    let script = ScriptedGh::new(&[batch(&[settled("ours", "MEMBER")]), Answer::failed(LIMITED)]);
+    let script =
+        ScriptedGh::new(&[batch(&[settled("ours", "MEMBER")]), Answer::failed(LIMITED)]);
     let both = prs(&[URL, ELSEWHERE]);
-    let read = script.gh().reading_with(Installed).settlements(&both).expect("a part");
+    let read = script
+        .gh()
+        .reading_with(Installed)
+        .settlements(&both)
+        .expect("a part");
     let (told, unread) = read.clone().apart();
     assert_eq!(told.into_keys().collect::<Vec<_>>(), both[..1]);
     assert_eq!(unread.prs().collect::<Vec<_>>(), [&both[1]]);
@@ -305,14 +351,20 @@ fn a_limit_that_is_used_up_leaves_the_other_accounts_requests_told() {
         "why is said once for a repository: {unread}"
     );
     let error = read.whole().expect_err("who needs all of them gets none");
-    assert!(error.limited() && error.to_string().contains(LIMITED), "{error}");
+    assert!(
+        error.limited() && error.to_string().contains(LIMITED),
+        "{error}"
+    );
 }
 
 /// Break: answer with nothing told where no account was read, and it looks as if GitHub had answered.
 #[test]
 fn a_read_of_which_nothing_was_told_fails() {
     let script = ScriptedGh::new(&[Answer::failed(LIMITED), Answer::failed(LIMITED)]);
-    let read = script.gh().reading_with(Installed).settlements(&prs(&[URL, ELSEWHERE]));
+    let read = script
+        .gh()
+        .reading_with(Installed)
+        .settlements(&prs(&[URL, ELSEWHERE]));
     let error = read.expect_err("no account was read");
     assert!(error.to_string().contains(LIMITED), "{error}");
 }

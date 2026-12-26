@@ -1,22 +1,34 @@
 //! What kinds of files a closed folder holds, by the endings of their names, and which kinds alone a search reads.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::env;
-use std::fs;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    env,
+    fs,
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use co_usage::shell::Ran;
 use jiff::Timestamp;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::braced;
 
 /// Quoted text in which the shell runs nothing and sets nothing.
-static QUOTED: LazyLock<Regex> = pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|\$\{\w+\}|\$[^(\{\["\\`$])*\$?""#);
+static QUOTED: LazyLock<Regex> =
+    pattern!(r#"(?s)'[^']*'|"(?:[^"\\`$]|\\.|\$\\.|\$\{\w+\}|\$[^(\{\["\\`$])*\$?""#);
 /// What may run, set or hide something in a line without its [`QUOTED`] text.
 static NOT_PLAIN: LazyLock<Regex> = pattern!(
     r#"(?x) ['"\\`(!] | << | (?:^|\s)\# | \$(?:\W|$) | [\w./-]\$\w
@@ -27,7 +39,8 @@ static REPEATS: LazyLock<Regex> = pattern!(r"\b(?:for|until|while)\b");
 /// The start of a command whose output stands in the line.
 static INNER: LazyLock<Regex> = pattern!(r"\$\(([^(]|$)");
 /// A searcher that a command's output may give an option.
-static GIVEN: LazyLock<Regex> = pattern!(r"\be?grep\b(?:[^;|&\n()]|>&|&>)*--include(?:[^;|&\n()]|>&|&>)*\$\(");
+static GIVEN: LazyLock<Regex> =
+    pattern!(r"\be?grep\b(?:[^;|&\n()]|>&|&>)*--include(?:[^;|&\n()]|>&|&>)*\$\(");
 /// The operator of a heredoc whose text the shell leaves as it is.
 static AS_WRITTEN: LazyLock<Regex> = pattern!(r#"<<-?\s*(?:'\w+'|"\w+")"#);
 /// The words of bash and zsh that may change the shell they stand in. Any other program runs beside it.
@@ -50,7 +63,10 @@ pub(crate) fn tells_all(line: &str, filled: &str) -> bool {
     let Some(end) = text.rfind("--include") else {
         return false;
     };
-    if GIVEN.find_iter(&text).any(|found| !found.as_str().contains(" -- ")) {
+    if GIVEN
+        .find_iter(&text)
+        .any(|found| !found.as_str().contains(" -- "))
+    {
         return false;
     }
     // A loop may give a variable another value each time.
@@ -65,12 +81,18 @@ pub(crate) fn tells_all(line: &str, filled: &str) -> bool {
     // What stands behind the last search changes nothing for it, where each option is written out.
     let apart = !repeats && text.matches("--include").count() == options;
     let text = if apart { &text[..end] } else { &text };
-    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '[' | '/' | '~');
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+' | '[' | '/' | '~')
+    };
     let harmless = |ran: &Ran| match ran.program.as_str() {
         // A short name is none that a shell or a searcher reads.
         "for" => ran.args.first().is_some_and(|name| name.len() < 3),
         "printf" => !ran.args.iter().any(|arg| arg.starts_with("-v")),
-        program => ran.set.is_empty() && program.chars().all(plain) && !OWN.split(' ').any(|own| own == program),
+        program => {
+            ran.set.is_empty()
+                && program.chars().all(plain)
+                && !OWN.split(' ').any(|own| own == program)
+        }
     };
     ran[..=last].iter().all(harmless)
         && !NOT_PLAIN.is_match(&INNER.replace_all(text, "\n$1"))
@@ -128,7 +150,11 @@ impl Kinds {
                     return None;
                 } else {
                     let name = file.file_name().to_str()?.to_lowercase();
-                    endings.insert(name.rsplit_once('.').map_or("", |(_, ending)| ending).to_owned());
+                    endings.insert(
+                        name.rsplit_once('.')
+                            .map_or("", |(_, ending)| ending)
+                            .to_owned(),
+                    );
                 }
             }
             folders.insert(within, changed);
@@ -149,7 +175,9 @@ impl Kinds {
 
 /// When a name in `folder` changed last, which nobody can set back; none where no folder stands there.
 fn changed(folder: &Path) -> Option<Timestamp> {
-    let stands = fs::symlink_metadata(folder).ok().filter(fs::Metadata::is_dir)?;
+    let stands = fs::symlink_metadata(folder)
+        .ok()
+        .filter(fs::Metadata::is_dir)?;
     Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?).ok()
 }
 
@@ -188,7 +216,8 @@ pub(crate) fn kept_to(ran: &Ran) -> Option<Vec<String>> {
         let Some(letters) = arg.strip_prefix('-') else {
             continue;
         };
-        let options = letters.trim_start_matches(|c: char| PLAIN.contains(c) || c.is_ascii_digit());
+        let options =
+            letters.trim_start_matches(|c: char| PLAIN.contains(c) || c.is_ascii_digit());
         let mut valued = options.chars();
         let Some(letter) = valued.next() else {
             continue;
@@ -197,7 +226,8 @@ pub(crate) fn kept_to(ran: &Ran) -> Option<Vec<String>> {
             "" => args.next()?,
             value => value,
         };
-        let is_count = COUNTS.contains(letter) && value.bytes().all(|byte| byte.is_ascii_digit());
+        let is_count =
+            COUNTS.contains(letter) && value.bytes().all(|byte| byte.is_ascii_digit());
         if letter != 'e' && !is_count {
             return None;
         }
@@ -207,9 +237,16 @@ pub(crate) fn kept_to(ran: &Ran) -> Option<Vec<String>> {
 
 /// The ending that `pattern` keeps to, empty for a name without a dot; none where its wildcards leave that open.
 fn ending(pattern: &str) -> Option<String> {
-    let plain = |text: &str, signs: &[char]| text.chars().all(|c| c.is_ascii_alphanumeric() || signs.contains(&c));
+    let plain = |text: &str, signs: &[char]| {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || signs.contains(&c))
+    };
     let ending = match pattern.rsplit_once('.') {
-        Some((name, ending)) if plain(name, &['.', '_', '-', '*', '?']) && !ending.is_empty() => ending,
+        Some((name, ending))
+            if plain(name, &['.', '_', '-', '*', '?']) && !ending.is_empty() =>
+        {
+            ending
+        }
         None if !pattern.is_empty() => "",
         _ => return None,
     };

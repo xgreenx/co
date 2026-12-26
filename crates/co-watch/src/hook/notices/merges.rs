@@ -1,23 +1,63 @@
 //! A pull request that merged, closed or opened again, and the items of the owner's list that wait on one.
 
-use crate::hook::linked::Linked;
-use crate::hook::logged::Untold;
-use crate::hook::notices::Teller;
-use crate::hook::notices::rooms::Merging as _;
-use crate::hook::notices::told::{Freed, Told};
-use crate::lastmerge::{Merged, Moment};
-use co_core::company::OWNER_LOGIN;
-use co_core::{At, PrState, PullRequestRef, Ruling};
-use co_github::{Answers, GitHub, Settlement};
-use co_messages::members::Staff as _;
-use co_messages::messages::WATCHER;
-use co_messages::messages::record::Ending;
-use co_store::task::{Judge, MergedAlready, Said, Task, Tasks as _};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use crate::{
+    hook::{
+        linked::Linked,
+        logged::Untold,
+        notices::{
+            Teller,
+            rooms::Merging as _,
+            told::{
+                Freed,
+                Told,
+            },
+        },
+    },
+    lastmerge::{
+        Merged,
+        Moment,
+    },
+};
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    Ruling,
+    company::OWNER_LOGIN,
+};
+use co_github::{
+    Answers,
+    GitHub,
+    Settlement,
+};
+use co_messages::{
+    members::Staff as _,
+    messages::{
+        WATCHER,
+        record::Ending,
+    },
+};
+use co_store::task::{
+    Judge,
+    MergedAlready,
+    Said,
+    Task,
+    Tasks as _,
+};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    HashMap,
+};
 
 impl<G: GitHub> Teller<G> {
     /// Takes the items that wait on `pr` off the owner's list, as `ending` came at `at`.
-    pub(crate) fn unlist(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<(), Untold> {
+    pub(crate) fn unlist(
+        &self,
+        pr: &PullRequestRef,
+        ending: &Ending,
+        at: Option<At>,
+    ) -> Result<(), Untold> {
         self.settles.unlisted(pr, ending, at).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: a listed PR ended and its item stays");
             Untold
@@ -31,7 +71,11 @@ impl<G: GitHub> Teller<G> {
     /// person's commit. Recording a task's last merge may close the task, so a merge or close left untold stays
     /// unrecorded too, for the next event or start; one recorded here was told, and a later event on the PR tells it to
     /// nobody. `linked` names who hears of `pr`.
-    pub(crate) fn moved(&mut self, pr: &PullRequestRef, linked: Option<&Linked>) -> Result<(), Untold> {
+    pub(crate) fn moved(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: Option<&Linked>,
+    ) -> Result<(), Untold> {
         let parked = self.settles.waits_on(pr);
         let listed = self.settles.listed_since(pr).is_some();
         let linking = self.linking(pr);
@@ -51,7 +95,8 @@ impl<G: GitHub> Teller<G> {
         if listed && let Some(ending) = settlement.ending() {
             self.unlist(pr, &ending, settlement.at)?;
         }
-        let news = settlement.state != PrState::Open && !recorded(&linking, pr, settlement.state);
+        let news = settlement.state != PrState::Open
+            && !recorded(&linking, pr, settlement.state);
         let asked = match settlement.state {
             PrState::Merged if news => self.asked(&linking, pr),
             _ => BTreeSet::new(),
@@ -105,7 +150,12 @@ impl<G: GitHub> Teller<G> {
             }
             return Ok(());
         }
-        let wakes = |member: &str| freed.iter().flat_map(BTreeMap::keys).any(|waited| waited.to == member);
+        let wakes = |member: &str| {
+            freed
+                .iter()
+                .flat_map(BTreeMap::keys)
+                .any(|waited| waited.to == member)
+        };
         if let Some(linked) = linked
             && settlement.by == OWNER_LOGIN
             && self.owners(pr, settlement)?
@@ -135,7 +185,9 @@ impl<G: GitHub> Teller<G> {
         }
         for (waited, freed) in freed? {
             self.say(&waited, &url, &merged(freed))?;
-            if let Some((_, once)) = linker.as_ref().filter(|(linked, _)| linked.to == waited.to) {
+            if let Some((_, once)) =
+                linker.as_ref().filter(|(linked, _)| linked.to == waited.to)
+            {
                 self.told.put(once.clone(), ());
             }
         }
@@ -164,7 +216,9 @@ impl<G: GitHub> Teller<G> {
         let Ok(reach) = self.reads.staff.reach() else {
             return BTreeSet::new();
         };
-        let sessions = names.iter().filter_map(|name| reach.directory.resolve(name).ok());
+        let sessions = names
+            .iter()
+            .filter_map(|name| reach.directory.resolve(name).ok());
         sessions.flatten().collect()
     }
 
@@ -179,13 +233,18 @@ impl<G: GitHub> Teller<G> {
 
     /// The open linked PRs that waited on `pr`, merged or closed as `settlement` reads it, by who hears of each: those
     /// of its repo stacked on its branch. One read of GitHub, none when no open task links such a PR.
-    fn freed(&self, pr: &PullRequestRef, settlement: &Settlement) -> Result<BTreeMap<Linked, Vec<Freed>>, Untold> {
+    fn freed(
+        &self,
+        pr: &PullRequestRef,
+        settlement: &Settlement,
+    ) -> Result<BTreeMap<Linked, Vec<Freed>>, Untold> {
         let read = self.reads.present(|index, present| {
             let mut waiting = Vec::new();
             for task in index.open() {
                 for (open, by) in task.unsettled_links() {
                     // A fork's branch is no base of the repo's PRs, whatever its name.
-                    let stackable = !settlement.fork && open.repo == pr.repo && open != pr;
+                    let stackable =
+                        !settlement.fork && open.repo == pr.repo && open != pr;
                     if stackable && let Some(linked) = Linked::of(task, by, present) {
                         waiting.push((open.clone(), linked));
                     }
@@ -201,14 +260,20 @@ impl<G: GitHub> Teller<G> {
         if waiting.is_empty() {
             return Ok(freed);
         }
-        let prs: Vec<PullRequestRef> = waiting.iter().map(|(open, _)| open.clone()).collect();
+        let prs: Vec<PullRequestRef> =
+            waiting.iter().map(|(open, _)| open.clone()).collect();
         let heads = self.github.heads(&prs).and_then(Answers::whole).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: GitHub did not read the PRs waiting on a merge");
             Untold
         })?;
         for (open, linked) in waiting {
-            if heads.get(&open).is_some_and(|head| head.stacked_on(&settlement.branch)) {
-                freed.entry(linked).or_default().push(Freed { url: open.to_string() });
+            if heads
+                .get(&open)
+                .is_some_and(|head| head.stacked_on(&settlement.branch))
+            {
+                freed.entry(linked).or_default().push(Freed {
+                    url: open.to_string(),
+                });
             }
         }
         Ok(freed)
@@ -226,7 +291,11 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Whether the merge table makes `pr` the owner's to merge, at the head `settlement` names.
-    fn owners(&self, pr: &PullRequestRef, settlement: &Settlement) -> Result<bool, Untold> {
+    fn owners(
+        &self,
+        pr: &PullRequestRef,
+        settlement: &Settlement,
+    ) -> Result<bool, Untold> {
         let mut carry = self.carry();
         let mut said = Said::default();
         if let Some(task) = self.linking(pr).first() {
@@ -241,7 +310,9 @@ impl<G: GitHub> Teller<G> {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks linking it were not read");
                 Untold
             })?;
-            let read = task.turns(&mut carry).said(pr, Some(&settlement.head), &asking);
+            let read = task
+                .turns(&mut carry)
+                .said(pr, Some(&settlement.head), &asking);
             said = read.map_err(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: whose verdicts count at its head was not read");
                 Untold
@@ -265,7 +336,9 @@ impl<G: GitHub> Teller<G> {
 fn recorded(linking: &[Task], pr: &PullRequestRef, state: PrState) -> bool {
     let held = |task: &Task| {
         let settled = task.settled.get(pr);
-        settled.is_some_and(|settled| settled.session == WATCHER && settled.body.state == state)
+        settled.is_some_and(|settled| {
+            settled.session == WATCHER && settled.body.state == state
+        })
     };
     !linking.is_empty() && linking.iter().all(held)
 }

@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use co_core::Refusal;
 use co_run::Runs as Queue;
-use co_watch::runends::RunEnds;
-use co_watch::runsover::RunsOver;
+use co_watch::{
+    runends::RunEnds,
+    runsover::RunsOver,
+};
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
@@ -12,10 +14,16 @@ impl Starting<'_> {
     /// Starts [`RunsOver`] and [`RunEnds`].
     pub(crate) fn run_ends(&mut self) -> Result<(), Refusal> {
         let Common {
-            daemon, room, staff, ..
+            daemon,
+            room,
+            staff,
+            ..
         } = self.common;
         let runs = Queue::home(&daemon.home).map(Some);
-        if let Some(runs) = self.starts.part("no member is told how its run ended", runs) {
+        if let Some(runs) = self
+            .starts
+            .part("no member is told how its run ended", runs)
+        {
             let staff = Arc::clone(staff);
             let over = RunsOver {
                 runs: runs.clone(),

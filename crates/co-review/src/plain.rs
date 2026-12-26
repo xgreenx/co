@@ -1,6 +1,9 @@
 //! Why a merge is the owner's, as the owner reads it, who knows no key of the settings.
 
-use co_core::{Critical, HeldBy};
+use co_core::{
+    Critical,
+    HeldBy,
+};
 
 /// A reason in the owner's words. Members read the same reason as its `Display`, which names the rule.
 pub trait Plain {
