@@ -219,7 +219,7 @@ impl Looks for NoLooks {
         _: &str,
         _: &Member,
         _: Option<&Looker>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<Looker, Refusal> {
         Ok(())
     }
 
