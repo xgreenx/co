@@ -10,16 +10,17 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use co_cli::cmd::settings::check::Found;
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
+use co_cli::cmd::settings::kept::KeptChecks;
 use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
 use co_cli::provenance::Provenance;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::daemon::{Stamp, StoreId};
-use co_core::{Acts, Build, Env, Home, Sha};
+use co_core::{Acts, Build, Env, Home, Refusal, Sha};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::staff::hired;
@@ -1614,6 +1615,49 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         refused.contains("conflicts with main") && refused.contains("docs/org.md"),
         "{refused}"
     );
+    Ok(())
+}
+
+/// The check runs once for a head and main: the company's repository is out of reach at the second ask. Breaks, in
+/// `KeptChecks::at_merge()`: keep nothing; check a request that changes no file the check reads; keep what was found when
+/// main moved; or keep what is said of a version's request, whose trial may still pass.
+#[test]
+fn what_the_check_finds_at_a_merge_is_kept_while_the_commits_stand() -> Outcome {
+    let origin = Origin::open()?;
+    let sample = origin.sample.0.path();
+    let brief = "build/templates/brief/developer.md";
+    let checks = KeptChecks {
+        repository: "your-login/your-company".to_owned(),
+        checkout: origin.folder.path().join("main"),
+        home: Home::at(origin.sample.1.path()),
+        staff: Arc::new(StaffRoll::Unread),
+        kept: Mutex::default(),
+    };
+    let stale: Sha = origin.commit("main~0", brief, STALE.0)?.parse()?;
+    let asked =
+        |pr: &str, sha: &Sha, path: &str| checks.at_merge(&pr.parse().expect("a request"), sha, &[path.to_owned()]);
+    let away = sample.with_extension("away");
+    let unreachable = |ask: &dyn Fn() -> Result<Option<String>, Refusal>| -> Result<_, Box<dyn Error>> {
+        fs::rename(sample, &away)?;
+        let told = ask();
+        fs::rename(&away, sample)?;
+        Ok(told)
+    };
+
+    assert_eq!(asked(COMPANY, &stale, "mods/board.tsx")?, None);
+    assert_eq!(asked("https://github.com/lin/other/pull/2", &stale, brief)?, None);
+    unreachable(&|| asked(COMPANY, &stale, brief))?.expect_err("nothing is kept yet");
+    let found = asked(COMPANY, &stale, brief)?.ok_or("a file that the check reads")?;
+    assert!(found.contains(STALE.1) && found.contains(stale.as_str()), "{found}");
+    assert_eq!(unreachable(&|| asked(COMPANY, &stale, brief))??, Some(found));
+
+    origin.commit("main", brief, STALE.0)?;
+    Origin::git(&checks.checkout, &["fetch", "--quiet", "origin"])?;
+    unreachable(&|| asked(COMPANY, &stale, brief))?.expect_err("main moved");
+
+    let pin = "build/co/Cargo.toml";
+    asked(COMPANY, &stale, pin)?.ok_or("a version's request")?;
+    unreachable(&|| asked(COMPANY, &stale, pin))?.expect_err("its trial may pass");
     Ok(())
 }
 
