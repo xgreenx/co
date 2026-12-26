@@ -1,7 +1,7 @@
 //! Plain data of a common crate under a name that a type of ours may have too.
 
 use std::collections::BTreeSet;
-use syn::visit::{self, Visit};
+use syn::visit::Visit;
 use syn::{ItemUse, Path, UseTree};
 
 /// The crate and the type. It counts by the path it is written with, or by the `use` that brings it in.
@@ -51,6 +51,5 @@ impl<'ast> Visit<'ast> for Foreign {
                 self.bring(&path.ident.to_string(), &path.tree);
             }
         }
-        visit::visit_item_use(self, item);
     }
 }
