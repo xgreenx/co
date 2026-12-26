@@ -4,6 +4,7 @@
 use std::iter;
 
 use co_core::{Done, Repo};
+use co_github::LoginFile as _;
 
 use super::{GhCall, Shim, ShimEnv, ShimError};
 use crate::reads::{Here, NUMBER};

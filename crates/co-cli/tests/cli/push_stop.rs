@@ -5,6 +5,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use co_command::ghapp::handed::{Handed, Secret, Wanted};
+use co_core::daemon::Request;
 use co_core::{At, PrMends, PrRow};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
@@ -14,6 +16,9 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::{StoreError, Write};
 use co_store::task::TaskFile;
 use tempfile::TempDir;
+
+use crate::ran::short_home;
+use crate::stand_in::{Answer, StandIn};
 
 /// The request of the branch `lights`.
 const REQUEST: &str = "https://github.com/ada/engine/pull/7";
@@ -38,7 +43,7 @@ impl Case {
         let task = folder.create("Engine", &session("local_manager")).id;
         let case = Case {
             folder,
-            home: tempfile::tempdir().expect("a home"),
+            home: short_home(),
             task,
         };
         for name in ["ada", "grace"] {
@@ -193,6 +198,21 @@ fn a_push_of_a_request_whose_rows_the_stop_holds_is_refused() {
             "{refused}"
         );
     }
+}
+
+/// Break: start gh without the empty settings: it answers nothing, and the push goes.
+#[test]
+fn a_push_is_refused_while_gh_s_login_is_closed() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    case.path("bin/gh").login_closes(case.home.path()).expect("it closes");
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(|_: Request<Wanted>| Answer::of(&Handed::Token(Secret("a-token".to_owned()))));
+    let refused = case.refused("grace", &["push", "origin", "lights"]);
+    assert!(refused.contains("nothing was sent"), "{refused}");
 }
 
 /// Break: answer none for a stop of every row.

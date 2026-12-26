@@ -21,6 +21,7 @@ pub mod gh;
 mod graphql;
 mod listed;
 pub mod login;
+pub mod login_file;
 pub mod merging;
 pub mod mirror;
 pub mod object;
