@@ -1,5 +1,5 @@
 //! The operating system calls no safe crate offers, each behind a safe function with typed arguments, the free space of a
-//! disk, the bytes that files take, the lock of a file, a regular file by its path and a folder of the user's own. Each
+//! disk, the bytes that files take, what a thread and the process ask of the system, the lock of a file, a regular file by its path and a folder of the user's own. Each
 //! `unsafe` block carries a `// SAFETY:` line, which clippy requires.
 
 #![deny(dead_code)]
@@ -22,6 +22,7 @@ mod session;
 mod size;
 mod space;
 mod thread;
+mod used;
 
 pub use file::{OpenedFile, PlainFile};
 pub use folder::OwnFolder;
@@ -33,3 +34,4 @@ pub use session::NewSession;
 pub use size::Size;
 pub use space::{Bytes, FreeSpace, OwnSpace};
 pub use thread::ThisThread;
+pub use used::Used;

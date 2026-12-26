@@ -18,7 +18,7 @@ use std::time::Duration;
 use co_core::{Home, IfThere as _, Refusal};
 use co_github::GitHubError;
 use co_messages::members::KeptStaff;
-use co_sys::{Process, Spent};
+use co_sys::{Process, Spent, Used};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -74,7 +74,7 @@ impl Hour {
     fn add(
         &mut self,
         served: Duration,
-        spent: Spent,
+        (spent, used): (Spent, Used),
         parts: BTreeMap<String, Cost>,
         commands: BTreeMap<String, Vec<u32>>,
     ) {
@@ -83,9 +83,7 @@ impl Hour {
             turns: 1,
             own_us: Cost::micros(spent.own),
             children_us: Cost::micros(spent.children),
-            read: spent.read + parts.values().map(|part| part.read).sum::<u64>(),
-            programs: parts.values().map(|part| part.programs).sum(),
-            github: parts.values().map(|part| part.github).sum(),
+            ..Cost::from(used)
         };
         for (part, cost) in parts {
             *self.parts.entry(part).or_default() += cost;
@@ -189,6 +187,8 @@ pub struct Costs {
     until: Timestamp,
     /// What the daemon had used by then.
     spent: Spent,
+    /// What it had asked for by then.
+    used: Used,
     /// The hour that goes on; none at the start and once one is full, when the hours on disk are read.
     open: Option<StateFile<Hour>>,
     /// Whether an hour may have become full that no pass compared yet.
@@ -211,6 +211,7 @@ impl Costs {
             staff,
             until,
             spent: Spent::default(),
+            used: Used::default(),
             open: None,
             due: true,
         }
@@ -238,6 +239,7 @@ impl Costs {
     /// Writes down what was counted until `now`; whether that hour is full.
     fn write(&mut self, now: Timestamp) -> Result<bool, CostsError> {
         let own = Process(process::id().cast_signed()).spent().ok_or(CostsError::Untold)?;
+        let asked = Used::by_the_process();
         let mut file = match self.open.take() {
             Some(file) => file,
             None => self.open()?,
@@ -257,8 +259,13 @@ impl Costs {
             read: own.read.saturating_sub(self.spent.read),
         };
         let served = Duration::try_from(now.duration_since(self.until)).unwrap_or_default();
-        hour.add(served, since, Part::take(), self.ran.take(&self.serving.version)?);
-        (self.until, self.spent) = (now, own);
+        hour.add(
+            served,
+            (since, asked - self.used),
+            Part::take(),
+            self.ran.take(&self.serving.version)?,
+        );
+        (self.until, self.spent, self.used) = (now, own, asked);
         file.save(&hour)?;
         let full = hour.is_full();
         self.open = (!full).then_some(file);

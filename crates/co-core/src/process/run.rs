@@ -263,6 +263,8 @@ impl CommandRunner for System {
             Some(ended) => ended,
             None => {
                 self.end(&mut child, &exited, command.guest.is_some());
+                ENDED.get().inspect(|hear| hear(&program, child.id()));
+                drop(child.wait());
                 return Err(RunError::Timeout {
                     program,
                     deadline: command.deadline,
@@ -345,7 +347,7 @@ impl System {
         child.spawn()
     }
 
-    /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed; then reaps it.
+    /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed.
     fn end(&self, child: &mut Child, exited: &Exited, group: bool) {
         // The pid is still the child's, since nothing has reaped it; a kill that fails finds it gone.
         let pid = RawPid::from_child(child);
@@ -360,8 +362,6 @@ impl System {
         if group {
             kill_process_group(pid, Signal::KILL).ok();
         }
-        // Reaps it: it has exited or was killed.
-        drop(child.wait());
     }
 }
 

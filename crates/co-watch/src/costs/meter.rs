@@ -1,32 +1,20 @@
-//! What each part of this process costs, counted while it works: a part's own processor time on its thread, and each
-//! program it started, as the runner tells of its end.
+//! What each part of this process costs, counted while it works: what its thread used, asked for and started
+//! from the part's begin to its end.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::mem;
 use std::ops::AddAssign;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::Whole as _;
 use co_core::daemon::{Caller, Handler, Reply};
-use co_sys::{Process, ThisThread};
+use co_sys::{ThisThread, Used};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-/// The part of what starts a program outside every part.
-const ELSEWHERE: &str = "elsewhere";
-/// The program that each call of GitHub starts.
-const GITHUB: &str = "gh";
-
 /// The parts since they were last taken.
 static METERED: Mutex<BTreeMap<String, Cost>> = Mutex::new(BTreeMap::new());
-
-thread_local! {
-    /// The part this thread works for.
-    static PART: RefCell<Option<String>> = const { RefCell::new(None) };
-}
 
 /// What something cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +25,7 @@ pub struct Cost {
     pub own_us: u64,
     /// That of the programs it started, and of theirs.
     pub children_us: u64,
-    /// The bytes read from a disk; of a part, those its programs read.
+    /// The bytes of the store's files it read, and those that its programs read from a disk.
     pub read: u64,
     /// The programs it started.
     pub programs: u64,
@@ -57,6 +45,19 @@ impl Cost {
     }
 }
 
+impl From<Used> for Cost {
+    /// The cost without its own time and its turns.
+    fn from(used: Used) -> Cost {
+        Cost {
+            children_us: Cost::micros(used.children),
+            read: used.bytes + used.children_read,
+            programs: used.programs,
+            github: used.github,
+            ..Cost::default()
+        }
+    }
+}
+
 impl AddAssign for Cost {
     fn add_assign(&mut self, other: Cost) {
         self.turns += other.turns;
@@ -70,46 +71,27 @@ impl AddAssign for Cost {
 
 /// A part at work on this thread. Dropped, by a panic too, it is counted.
 pub struct Part {
+    name: String,
     began: Duration,
+    used: Used,
 }
 
 impl Part {
-    /// `work`, counted for the part `name`; work inside another part counts for that one.
+    /// `work`, counted for the part `name`, for what this thread does.
     pub fn of<T>(name: &str, work: impl FnOnce() -> T) -> T {
-        if PART.with_borrow(Option::is_some) {
-            return work();
-        }
-        PART.set(Some(name.to_owned()));
         let part = Part {
+            name: name.to_owned(),
             began: ThisThread::used(),
+            used: Used::so_far(),
         };
         let done = work();
         drop(part);
         done
     }
 
-    /// Counts the `program` that ended at `pid` for the part whose thread waits for it.
-    pub fn ended(program: &str, pid: u32) {
-        let spent = Process(pid.cast_signed()).spent().unwrap_or_default();
-        let github = Path::new(program).file_name().is_some_and(|name| name == GITHUB);
-        let cost = Cost {
-            children_us: Cost::micros(spent.own + spent.children),
-            read: spent.read,
-            programs: 1,
-            github: u64::from(github),
-            ..Cost::default()
-        };
-        let part = PART.with_borrow(|part| part.as_deref().unwrap_or(ELSEWHERE).to_owned());
-        Part::note(part, cost);
-    }
-
     /// The parts since they were last taken; the count begins again.
     pub fn take() -> BTreeMap<String, Cost> {
         mem::take(&mut *METERED.lock().whole())
-    }
-
-    fn note(part: String, cost: Cost) {
-        *METERED.lock().whole().entry(part).or_default() += cost;
     }
 }
 
@@ -118,11 +100,9 @@ impl Drop for Part {
         let cost = Cost {
             turns: 1,
             own_us: Cost::micros(ThisThread::used().saturating_sub(self.began)),
-            ..Cost::default()
+            ..Cost::from(Used::so_far() - self.used)
         };
-        if let Some(part) = PART.take() {
-            Part::note(part, cost);
-        }
+        *METERED.lock().whole().entry(mem::take(&mut self.name)).or_default() += cost;
     }
 }
 

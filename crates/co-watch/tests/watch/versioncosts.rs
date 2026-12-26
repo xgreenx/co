@@ -12,6 +12,7 @@ use co_core::{Command, CommandRunner as _, Home, Sha, System, TEAM_LEAD, Whole a
 use co_fixtures::tasks::{linked, session};
 use co_github::{Brought, GitHubError};
 use co_messages::members::KeptStaff;
+use co_sys::Used;
 use co_watch::costs::{Compared, Cost, Costs, CostsTold, Hour, Hours, Part, Ran, Serving, Table};
 use co_watch::duty::{Duty as _, Running};
 use co_watch::program::Program;
@@ -129,11 +130,11 @@ fn hour(version: &str, began: u32, (runs, ms): (usize, u32), core: u64) -> Hour 
     }
 }
 
-/// Breaks: leave the programs out; count a program for `elsewhere`; read its time after it was waited for.
+/// Breaks: leave out the programs, or the one that ran too long; read its time after it was waited for.
 #[test]
 fn a_part_costs_its_own_time_and_its_programs() {
     let meter = meter();
-    System::tell_ended(Part::ended);
+    System::tell_ended(Used::ended);
     let folder = tempfile::tempdir().expect("a folder");
     let gh = folder.path().join("gh");
     symlink("/bin/sh", &gh).expect("a gh");
@@ -144,13 +145,18 @@ fn a_part_costs_its_own_time_and_its_programs() {
     };
     Part::of("duty kneads", || {
         run("/bin/sh");
-        Part::of("duty inside", || run(gh.to_str().expect("a path")));
+        run(gh.to_str().expect("a path"));
+        let late = ["/bin/sh", "-c", "while :; do :; done"].map(str::to_owned);
+        System::default()
+            .run(&Command::new(late, MINUTE / 300))
+            .expect_err("it runs too long");
+        Used::file(7);
     });
     let parts = Part::take();
     let kneads = parts["duty kneads"];
-    assert_eq!((kneads.turns, kneads.programs, kneads.github), (1, 2, 1), "{kneads:?}");
+    assert_eq!((kneads.turns, kneads.programs, kneads.github), (1, 3, 1), "{kneads:?}");
     assert!(kneads.children_us > 10_000 && kneads.own_us > 0, "{kneads:?}");
-    assert!(!parts.contains_key("duty inside"), "{parts:?}");
+    assert!(kneads.read >= 7, "{kneads:?}");
     assert!(!Part::take().contains_key("duty kneads"), "it is taken once");
     drop(meter);
 }
