@@ -1957,7 +1957,8 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(checkout.builds(), 1);
 }
 
-/// Break: mark every job once any noted setting changed, and a new limit starts the page anew.
+/// Breaks: mark every job once any noted setting changed, and a new limit starts the page anew; or leave out the file that
+/// did it.
 #[test]
 fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     let checkout = Checkout::open();
@@ -1980,6 +1981,9 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
         "{}",
         ran.out
     );
+    let limits = checkout.root.join("build/limits.toml");
+    let why = format!("{} read {} as it no longer is\n", Job::Daemon, limits.display());
+    assert!(ran.out.contains(&why), "{}", ran.out);
 }
 
 /// Breaks, each in turn: look at each file the daemon noted, and a new question starts it anew; leave out the same files
