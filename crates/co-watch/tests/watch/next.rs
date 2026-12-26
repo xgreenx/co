@@ -1554,7 +1554,7 @@ fn the_heads_under_review_are_not_known_before_the_first_look() {
         let reading = github.clone();
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
-            merge: desk.config.approvals.merge.clone(),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
             github: github.clone(),
             carry: Arc::new(KeptCarry::new(github, Known::new(cache.path()), Carry::monotonic())),
             checks: Box::new(move |prs| reading.checks(prs)),
