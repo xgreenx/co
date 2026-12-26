@@ -43,6 +43,8 @@ The middle number grows when a company has to do something: a settings file, a c
 - **A merge line with `--by-itself` may be sent as soon as its request is ready.** While a review is missing or asks for
   changes, or after a push, it waits and nobody is told. `wait` in `[gate.merge.self]` gives its author time to read the
   last review.
+- **A row ends while a request that somebody outside the company opened is still open,** where its owner linked that request
+  for no row, only to review it.
 - **An approve stands after a merge of the base with a conflict in it,** where the author changed no line of the pull request to solve it: each line it adds or takes out is the one its reviewer read, at its old place or where the base's own change moved it. Until now each reviewer was asked again.
 - **An approve names the files that bring the pull request back to its reviewer,** as `back` in the findings file: paths, folders (`src/**`) or patterns, `"**"` for every file. `co pr diff` offers the files of the reviewer's own findings and the paths that ask for the role; an approve without a list is refused where `co` calls the reviewers. The list stands in the thread and in `co pr state`. Each reviewer is still called after each push.
 - **`co pr state` answers at once for an open request** from what the daemon keeps of it, with the time at which GitHub
