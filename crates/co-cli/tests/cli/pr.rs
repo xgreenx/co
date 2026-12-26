@@ -6,10 +6,12 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::slice;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use co_cli::cmd::company::MergeArgs;
+use co_command::ghapp::handed::{Handed, Secret, TokenRoute};
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_core::{Assigned, Body, Build, PrLinked, PrRow, PrSettled, PrState};
@@ -17,6 +19,7 @@ use co_fixtures::github::Repo;
 use co_fixtures::store::{git, repository};
 use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
 use co_fixtures::{Program, account, name};
+use co_github::{Gh, GitHubReadRoute, Read};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
@@ -30,6 +33,7 @@ use co_watch::crowded::{CrowdAsk, CrowdRoute};
 use co_watch::lints::{LintAsk, LintRoute, Linted};
 use serde::Serialize;
 use serde::de::IgnoredAny;
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::ran::{Ran, short_home};
@@ -80,6 +84,8 @@ struct Case {
     tools: TempDir,
     /// Each message the daemon took, in order.
     sent: Arc<Mutex<Vec<Outgoing>>>,
+    /// Whether the daemon hands out a token of the App, and reads GitHub for what takes the owner's login.
+    hands: Arc<AtomicBool>,
 }
 
 impl Case {
@@ -100,7 +106,15 @@ impl Case {
             task,
             tools: TempDir::new().expect("a tools folder"),
             sent: Arc::default(),
+            hands: Arc::default(),
         }
+    }
+
+    /// `gh`'s login file is closed, and what `co` reads itself goes with a token of the App.
+    fn login_closes(&self) {
+        let gh = self.tools.path().join("gh");
+        gh.login_closes(self.home.path()).expect("it closes");
+        self.hands.store(true, Ordering::Relaxed);
     }
 
     /// A daemon at the store's socket that takes each message and names an empty queue to every other ask, for as long
@@ -110,10 +124,19 @@ impl Case {
             home: self.home.path(),
             tasks: self.folder.root(),
         };
-        let sent = Arc::clone(&self.sent);
-        stand_in.serve(move |asked: Request<Option<Outgoing>>| {
-            match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
-                Some(outgoing) => {
+        let (sent, hands) = (Arc::clone(&self.sent), Arc::clone(&self.hands));
+        let gh = self.tools.path().join("gh");
+        stand_in.serve(move |asked: Request<Box<RawValue>>| {
+            if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
+                return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
+            }
+            if asked.route == GitHubReadRoute::NAME && hands.load(Ordering::Relaxed) {
+                let read: Read = serde_json::from_str(asked.ask.get()).expect("a read");
+                return Answer::of(&read.of(&Gh::new(&gh)));
+            }
+            match serde_json::from_str::<Option<Outgoing>>(asked.ask.get()) {
+                Err(why) => Answer::refused(&why.to_string()),
+                Ok(Some(outgoing)) if asked.route == SendRoute::NAME => {
                     sent.lock().expect("the messages").push(outgoing);
                     Answer::of(&SentTo {
                         id: "M-0001".parse().expect("an id"),
@@ -125,7 +148,7 @@ impl Case {
                         line: None,
                     })
                 }
-                None => Answer::of(&Vec::<Item>::new()),
+                Ok(_) => Answer::of(&Vec::<Item>::new()),
             }
         });
     }
@@ -583,6 +606,39 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     let read = format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+}
+
+/// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
+#[test]
+fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    case.login_closes();
+    let clone = checkout.path().display().to_string();
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds"}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
+    let calls: [(&str, &[&str]); 4] = [
+        ("developer", &["pr", "link", &case.task, NEW]),
+        ("developer", &["pr", "state", NEW]),
+        ("peer", &["pr", "diff", NEW, "--clone", &clone]),
+        (
+            "peer",
+            &["verdict", &case.task, NEW, "--sha", &head, "--findings", &review],
+        ),
+    ];
+    let mut said = String::new();
+    for (key, call) in calls {
+        let ran = case.co(key, call, &checkout.path());
+        assert_eq!(ran.code, Some(0), "{call:?}: {}", ran.err);
+        assert!(!ran.err.contains("read configuration"), "{call:?}: {}", ran.err);
+        said = ran.out;
+    }
+    assert!(said.starts_with("recorded: developer approve"), "{said}");
 }
 
 /// Breaks: hand a reviewer the change alone; or refuse the change where the plan does not read.
@@ -1191,6 +1247,18 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Break: start the gh that edits or closes a request without the empty settings.
+#[test]
+fn a_join_ends_the_own_request_while_gh_s_login_is_closed() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.case.login_closes();
+    let ran = joining.joins();
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let calls = joining.case.gh_calls();
+    assert!(calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
 }
 
 /// Break: bring the row of a request alone, and the work of a branch without one is told of nowhere.

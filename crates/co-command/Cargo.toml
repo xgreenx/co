@@ -17,6 +17,7 @@ test = false
 # base64: the GitHub App JWT's URL-safe base64.
 base64.workspace = true
 co-core.workspace = true
+co-github.workspace = true
 co-shlex.workspace = true
 co-store.workspace = true
 # indexmap: a token's permissions in the order written.

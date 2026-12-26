@@ -10,7 +10,7 @@ use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
 use co_core::{Env, PullRequestRef, Refusal};
 use co_github::crowd::FromBranch;
-use co_github::{FetchesMain as _, GitHub as _, GitHubError, OpenPull};
+use co_github::{FetchesMain as _, GitHub as _, GitHubError, LoginFile as _, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company;
@@ -211,22 +211,22 @@ impl Joined {
 }
 
 impl Tools<'_> {
-    fn ran(&self, argv: Vec<String>, input: &str) -> Result<Done, RunError> {
-        let command = Run::new(argv, CALL).cwd(self.folder).env(self.env.clone());
+    fn ran(&self, argv: Vec<String>, env: Env, input: &str) -> Result<Done, RunError> {
+        let command = Run::new(argv, CALL).cwd(self.folder).env(env);
         System::default().run(&command.input(input)).and_then(Done::checked)
     }
 
     /// What `git <args>` prints, trimmed.
     fn git(&self, args: &[&str]) -> Result<String, RunError> {
         let argv = ["git"].iter().chain(args).map(|&word| word.to_owned()).collect();
-        let done = self.ran(argv, "")?;
+        let done = self.ran(argv, self.env.clone(), "")?;
         Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
     /// Runs `gh <args>` with `input` on its standard input.
     fn gh(&self, args: &[&str], input: &str) -> Result<(), Refusal> {
         let argv = ["gh"].iter().chain(args).map(|&word| word.to_owned()).collect();
-        self.ran(argv, input)?;
+        self.ran(argv, self.env.clone().past_closed_login(), input)?;
         Ok(())
     }
 

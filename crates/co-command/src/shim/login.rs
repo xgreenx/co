@@ -8,6 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::process;
 
 use co_core::{Account, Acts, Doer, Env, Kind, Repo};
+use co_github::LoginFile as _;
 
 use super::gh::Doing;
 use super::{Expanded, GhCall, MOST_NESTED, Shim, ShimEnv, ShimError};
