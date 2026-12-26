@@ -96,8 +96,8 @@ impl Case {
     }
 }
 
-/// Breaks: answer an empty board before GitHub told anything; or ask GitHub for an answer, or again at a look when nothing
-/// moved.
+/// Breaks: answer an empty board before GitHub told anything; ask GitHub for an answer, or again at a look when nothing
+/// moved; or ask at each look for what GitHub had no word on, as here.
 #[test]
 fn an_answer_comes_from_what_the_last_look_read() {
     let case = Case::new();

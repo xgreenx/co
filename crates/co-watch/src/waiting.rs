@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use std::{io, mem, thread};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Whole as _};
-use co_github::{Activity, ByPr, GitHub, GitHubError, MergeState};
+use co_github::{Activity, ByPr, GitHub, GitHubError, MergeState, MergeStatus};
 use co_ledger::needs::{Needs, NeedsError, Reads, Searches, Tells};
 use co_messages::messages::room::{Part, Room};
 use co_store::settings::Settings;
@@ -30,14 +30,31 @@ const REST: Duration = Duration::from_secs(10);
 /// thirty searches a minute.
 const SEARCHES: Duration = Duration::from_secs(60);
 
+/// What GitHub said of one thing.
+#[derive(Clone, Debug, Default)]
+enum Heard<T> {
+    /// It was not asked.
+    #[default]
+    Unasked,
+    /// It was, and left the request out, as one that is gone.
+    Nothing,
+    Said(T),
+}
+
+impl<T> From<Option<T>> for Heard<T> {
+    fn from(answer: Option<T>) -> Heard<T> {
+        answer.map_or(Heard::Nothing, Heard::Said)
+    }
+}
+
 /// What was read of a request.
 #[derive(Clone, Debug, Default)]
 struct Known {
     /// When the first of it was.
     read: Timestamp,
-    state: Option<MergeState>,
-    activity: Option<Activity>,
-    open: Option<PrState>,
+    state: Heard<MergeState>,
+    activity: Heard<Activity>,
+    open: Heard<PrState>,
     /// Whether the owner merges it, by what its approves say.
     owners: Vec<(Said, bool)>,
 }
@@ -172,7 +189,7 @@ impl Waiting {
             .retain(|pr, known| !named.contains(pr) && !old(known.read, PERIOD));
         for (pr, known) in &mut memory.requests {
             if repos.contains(&pr.repo) {
-                known.state = None;
+                known.state = Heard::Unasked;
             }
         }
         if let Some((_, read)) = &mut memory.searches {
@@ -224,9 +241,9 @@ impl Look<'_> {
     fn each<T: Clone>(
         &self,
         prs: &[PullRequestRef],
-        held: impl Fn(&PullRequestRef, Option<&Known>) -> Option<T>,
+        held: impl Fn(&PullRequestRef, Option<&Known>) -> Heard<T>,
         read: impl FnOnce(&dyn GitHub, &[PullRequestRef]) -> Result<ByPr<T>, GitHubError>,
-        keep: impl Fn(&mut Known, T),
+        keep: impl Fn(&mut Known, Heard<T>),
     ) -> Result<ByPr<T>, GitHubError> {
         let mut told = ByPr::default();
         let mut missing = Vec::new();
@@ -234,18 +251,18 @@ impl Look<'_> {
             let memory = self.kept.memory();
             for pr in prs {
                 match held(pr, memory.requests.get(pr)) {
-                    Some(one) => drop(told.insert(pr.clone(), one)),
-                    None => missing.push(pr.clone()),
+                    Heard::Said(one) => drop(told.insert(pr.clone(), one)),
+                    Heard::Nothing => {}
+                    Heard::Unasked => missing.push(pr.clone()),
                 }
             }
         }
         if let Some(outside) = self.asks.filter(|_| !missing.is_empty()) {
             let news = read(outside.github, &missing)?;
             for pr in missing {
-                if let Some(one) = news.get(&pr) {
-                    self.keep(&pr, |known| keep(known, one.clone()));
-                    told.insert(pr, one.clone());
-                }
+                let one = news.get(&pr).cloned();
+                self.keep(&pr, |known| keep(known, one.clone().into()));
+                told.extend(one.map(|one| (pr, one)));
             }
         }
         Ok(told)
@@ -276,18 +293,24 @@ impl Tells for Look<'_> {
         Ok(searches)
     }
 
+    /// One that GitHub was still working out is asked for again at each look: nothing announces its end.
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>, GitHubError> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
             let there = requests.fresh(pr, self.now).and_then(|(standing, _)| standing.told());
-            let there = there.map(|(state, _)| state.clone());
-            there.or_else(|| known?.state.clone())
+            if let Some((state, _)) = there {
+                return Heard::Said(state.clone());
+            }
+            match known.map(|known| known.state.clone()).unwrap_or_default() {
+                Heard::Said(state) if self.asks.is_some() && state.status == MergeStatus::Unknown => Heard::Unasked,
+                state => state,
+            }
         };
         self.each(
             prs,
             held,
             |github, prs| github.merge_states(prs),
-            |known, one| known.state = Some(one),
+            |known, one| known.state = one,
         )
     }
 
@@ -295,24 +318,27 @@ impl Tells for Look<'_> {
         let requests = self.kept.requests.told();
         let held = |pr: &PullRequestRef, known: Option<&Known>| {
             let there = requests.fresh(pr, self.now).and_then(|(standing, _)| standing.told());
-            let there = there.map(|(_, activity)| activity.clone());
-            there.or_else(|| known?.activity.clone())
+            match there {
+                Some((_, activity)) => Heard::Said(activity.clone()),
+                None => known.map(|known| known.activity.clone()).unwrap_or_default(),
+            }
         };
         self.each(
             prs,
             held,
             |github, prs| github.activity(prs),
-            |known, one| known.activity = Some(one),
+            |known, one| known.activity = one,
         )
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>, GitHubError> {
-        let held = |_: &PullRequestRef, known: Option<&Known>| known?.open;
+        let held =
+            |_: &PullRequestRef, known: Option<&Known>| known.map(|known| known.open.clone()).unwrap_or_default();
         self.each(
             prs,
             held,
             |github, prs| github.pr_states(prs),
-            |known, one| known.open = Some(one),
+            |known, one| known.open = one,
         )
     }
 
