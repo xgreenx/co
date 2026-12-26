@@ -80,6 +80,8 @@ pub struct Known {
     compares: Arc<Mutex<Compares>>,
     /// Who makes them; none where the GitHub at hand does.
     by: Option<Arc<dyn TellsCompares>>,
+    /// Whether the GitHub at hand is asked which commit holds which, whoever makes the compares.
+    merges: bool,
 }
 
 impl Known {
@@ -89,6 +91,20 @@ impl Known {
             root: root.into(),
             compares: Arc::new(Mutex::new(Compares::default())),
             by: None,
+            merges: false,
+        }
+    }
+
+    /// The same for who merges: whether a branch holds a commit is asked of GitHub, which merges into it.
+    pub fn for_merges(self) -> Self {
+        Self { merges: true, ..self }
+    }
+
+    /// Whether the history of `newer` holds `older`.
+    fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
+        match &self.by {
+            Some(by) if !self.merges => by.holds(github, repo, newer, older),
+            _ => github.contains(repo, older, newer.as_str()),
         }
     }
 
@@ -732,7 +748,7 @@ impl<'a> Carry<'a> {
         if self.read.lacked.enter().get(&lacked).is_some() {
             return Ok(false);
         }
-        let held = self.github.contains(repo, sha, tip.as_str())?;
+        let held = self.known.holds(self.github, repo, tip, sha)?;
         if held {
             self.read.held.enter().put(key, ());
         } else {
