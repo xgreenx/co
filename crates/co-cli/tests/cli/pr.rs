@@ -14,13 +14,14 @@ use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_core::{Assigned, Body, Build, PrLinked, PrRow, PrSettled, PrState};
 use co_fixtures::github::Repo;
+use co_fixtures::store::{git, repository};
 use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
 use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
 use co_review::merge::MergeRequest;
-use co_review::state::{Remembered, StateRoute};
+use co_review::state::{Head, Remembered, StateRoute};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{StoreError, Writer};
@@ -636,10 +637,58 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
     let kept = Remembered {
         text: format!("{NEW}: open\n"),
         at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        head: None,
     };
     let told = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
     assert_eq!(printed(Some(kept)), (told, true));
     assert!(!printed(None).1, "GitHub is asked");
+}
+
+/// Right after a push the daemon may still tell of the head before: the checkout that pushed knows the new one.
+///
+/// Breaks: print what the daemon keeps all the same; or take any other commit of the branch for a newer one.
+#[test]
+fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
+    let folder = TempDir::new().expect("a folder");
+    let clone = folder.path().join("clone");
+    repository(&clone);
+    let commit = |text: &str| {
+        fs::write(clone.join("shop.rs"), text).expect("a file");
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", text]);
+        git(&clone, &["rev-parse", "HEAD"]).trim().to_owned()
+    };
+    let (before, after) = (commit("one"), commit("two"));
+    let printed = |told: &str, pushed: &str| {
+        let case = Case::alone();
+        case.gh(&"a".repeat(40), &"b".repeat(40));
+        let branch = format!("refs/remotes/origin/{BRANCH}");
+        git(&clone, &["update-ref", &branch, pushed]);
+        let kept = Remembered {
+            text: format!("{NEW}: open\n"),
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            head: Some(Head {
+                sha: told.parse().expect("a commit"),
+                branch: BRANCH.to_owned(),
+            }),
+        };
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(
+            move |asked: Request<IgnoredAny>| match asked.route == StateRoute::NAME {
+                true => Answer::of(&Some(&kept)),
+                false => Answer::of(&Vec::<Item>::new()),
+            },
+        );
+        case.co("developer", &["pr", "state", NEW], &clone).out
+    };
+    let new = format!("{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: ");
+    assert!(printed(&before, &after).starts_with(&new));
+    let kept = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
+    assert_eq!(printed(&after, &after), kept);
+    assert_eq!(printed(&after, &before), kept, "somebody else pushed since");
 }
 
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.

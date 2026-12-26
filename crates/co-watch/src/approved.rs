@@ -257,6 +257,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         }
         let heads = self.github.heads(&prs)?;
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        carry.expect(&prs.iter().collect::<Vec<_>>());
         let judge = Judge {
             table,
             github: &*self.github,

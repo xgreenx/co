@@ -42,6 +42,7 @@ use trial::{Trial, Tries as _};
 pub use web::Page;
 
 pub(crate) mod beside;
+mod cargo;
 mod checked;
 pub mod duties;
 pub mod faults;

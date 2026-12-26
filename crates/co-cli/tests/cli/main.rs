@@ -18,6 +18,7 @@ mod command;
 mod company;
 mod compares;
 mod context;
+mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
 mod daemon;

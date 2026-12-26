@@ -118,6 +118,32 @@ impl Directory {
         Ok(Directory::of(listing.iter(), &roster))
     }
 
+    /// The name of the member that `session` runs as, or its id when it is none. The tasks are read only for a session
+    /// that is not on the staff.
+    pub fn caller(store: &ReadStore, session: &Session) -> Result<String, DirectoryError> {
+        if let Some(member) = store.roster()?.by_session(&session.id) {
+            return Ok(member.name.clone());
+        }
+        let directory = Directory::load(store)?;
+        let member = directory.member(session);
+        Ok(member
+            .map_or(session.id.as_str(), |member| directory.label(member))
+            .to_owned())
+    }
+
+    /// Whether `session` runs as a manager: the standing one, or that of an open task. The tasks are read only where
+    /// the staff does not tell.
+    pub fn managed_by(store: &ReadStore, session: &Session) -> Result<bool, DirectoryError> {
+        let standing = store
+            .roster()?
+            .by_session(&session.id)
+            .map(|member| member.role == MANAGER);
+        match standing {
+            Some(true) => Ok(true),
+            _ => Ok(Directory::load(store)?.manages(session)),
+        }
+    }
+
     /// These members, in a company that calls its roles as `called` says.
     pub fn calling(self, called: RoleNames) -> Directory {
         Directory { called, ..self }

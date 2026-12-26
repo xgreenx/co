@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`SlowBuilds`], where the settings name the file that keeps builds quiet.
-    pub fn slow_builds(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn slow_builds(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         if let Some(file) = daemon.quiet_file() {
             let store = daemon.store.clone();

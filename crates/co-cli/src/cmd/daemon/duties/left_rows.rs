@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`LeftRows`].
-    pub fn left_rows(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn left_rows(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         self.start(LeftRows {
             staff: Arc::clone(staff),
