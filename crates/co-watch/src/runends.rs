@@ -1,9 +1,9 @@
 //! The run ends duty: tells each member once that its hold of the machine's queue began, that a run of its own keeps the
 //! short ones waiting for long, and how each run of its own ended, with how many tests ran and what failed, so nobody
-//! watches the queue or opens a log to learn that. What one pass finds
-//! for a member is one message. A passed run is told with the last end of its member's runs in the same clone, or with
-//! the first that did not pass. A message wakes the member, but for passed runs while another run of its own is not over:
-//! that one's end wakes it.
+//! watches the queue or opens a log to learn that. What one pass finds for a member is one message, and so are ends that
+//! come within a minute while another run of the member is open. A passed run is told with the last end of its member's
+//! runs in the same clone, or with the first that did not pass. A message wakes the member, but for passed runs while
+//! another run of its own is not over: that one's end wakes it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -24,6 +24,8 @@ use crate::runwatch::JobLog;
 
 /// How long after a pass the next one looks for a run whose process died, which changes no file.
 const EVERY: Duration = Duration::from_secs(300);
+/// For how long after a run's end its owner's next ones join its message, while the owner has others open.
+const TOGETHER: SignedDuration = SignedDuration::from_mins(1);
 /// How long a run has the lane of the short ones before its owner hears of it.
 const LONG: SignedDuration = SignedDuration::from_mins(5);
 /// The same for a quiet run, which builds with one job.
@@ -39,6 +41,8 @@ pub struct RunEnds {
     pub staff: Arc<KeptStaff>,
     /// Told at each pass, which comes when the queue's folder changed.
     pub room: Arc<Room>,
+    /// When the first end is told that waits for others; none while none does.
+    pub due: Option<Timestamp>,
 }
 
 /// What the run ends duty keeps between passes.
@@ -63,14 +67,14 @@ pub struct RunEndsTold {
 struct Said {
     /// How many tests ended; none where no runner summed them up.
     ran: Option<u64>,
-    /// What failed, as the message says it.
+    /// What failed, or what it did last, as the message says it.
     failed: Option<String>,
 }
 
 impl RunEnds {
-    /// What the output of a run that passed or failed says; nothing of any other, or where it does not read.
+    /// What the output of a run that passed, failed or fell silent says; nothing of any other, or where it does not read.
     fn said(&self, seen: &Seen) -> Said {
-        let State::Ended(end @ (End::Passed | End::Failed(_))) = &seen.state else {
+        let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) = &seen.state else {
             return Said::default();
         };
         let id = seen.entry.id;
@@ -86,9 +90,21 @@ impl RunEnds {
             ran: log.tests_run(),
             failed: match end {
                 End::Failed(_) => RunEnds::failed(&seen.entry, &log),
+                End::Silent(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
         }
+    }
+
+    /// The last line of a run that fell silent, under the same rule as [`RunEnds::failed`].
+    fn last(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
+        let line = log.last_line().filter(|_| !RunEnds::private(entry))?;
+        Some(format!("its last line: {line}"))
+    }
+
+    /// Whether the output may hold what is private: the run has a reason to go ahead or to stay here.
+    fn private(entry: &Entry) -> bool {
+        entry.what.front.is_some() || entry.what.mac.is_some()
     }
 
     /// Whose run it is, and in which clone: a member goes on there once the last of them ended.
@@ -99,10 +115,9 @@ impl RunEnds {
     /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
     /// here may read what is private, so of its output only names are told.
     fn failed(entry: &Entry, log: &JobLog<'_>) -> Option<String> {
-        let private = entry.what.front.is_some() || entry.what.mac.is_some();
         let mut names: Vec<String> = log.failed_tests().into_iter().collect();
         if names.is_empty()
-            && !private
+            && !RunEnds::private(entry)
             && let Some(error) = log.first_error()
         {
             return Some(format!("its first error: {error}"));
@@ -206,8 +221,9 @@ impl Duty for RunEnds {
     type Told = RunEndsTold;
     type Error = Refusal;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
+    fn every(&self, now: Timestamp) -> Duration {
+        let due = self.due.map(|due| now.duration_until(due));
+        due.map_or(EVERY, |due| due.try_into().unwrap_or(Duration::ZERO).min(EVERY))
     }
 
     fn follows(&self) -> Vec<PathBuf> {
@@ -232,10 +248,23 @@ impl Duty for RunEnds {
         let awaiting: BTreeSet<&String> = awaited.iter().map(|(owner, _)| *owner).collect();
         let passed = |seen: &Seen| matches!(seen.state, State::Ended(End::Passed));
         let stopped: BTreeSet<_> = ended.iter().filter(|seen| !passed(seen)).map(RunEnds::place).collect();
-        let (later, ended): (Vec<&Seen>, Vec<&Seen>) = ended.iter().partition(|seen| {
+        let (mut later, ended): (Vec<&Seen>, Vec<&Seen>) = ended.iter().partition(|seen| {
             let place = RunEnds::place(seen);
             passed(seen) && awaited.contains(&place) && !stopped.contains(&place)
         });
+        // When each owner with others open hears; a run that died has no end to count a minute from.
+        let mut due: BTreeMap<&String, Timestamp> = BTreeMap::new();
+        for seen in ended.iter().filter(|seen| awaiting.contains(&seen.entry.what.owner)) {
+            let told = seen.entry.ended.map_or(now, |end| Timestamp::from(end) + TOGETHER);
+            let first = due.entry(&seen.entry.what.owner).or_insert(told);
+            *first = told.min(*first);
+        }
+        due.retain(|_, due| *due > now);
+        let (joined, ended): (Vec<&Seen>, Vec<&Seen>) = ended
+            .into_iter()
+            .partition(|seen| due.contains_key(&seen.entry.what.owner));
+        later.extend(joined);
+        self.due = due.into_values().min();
         let long: BTreeMap<u64, (&Entry, i64)> = open
             .iter()
             .filter_map(|seen| Some((seen.entry.id, (&seen.entry, RunEnds::long(seen, now)?))))

@@ -338,6 +338,33 @@ fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition(
     assert_eq!(unread, 3, "a search marks nothing read");
 }
 
+/// The log stands in the order of time but for a message that waited for its place. Break: read on past the moment asked
+/// for, or stop at the first message just before it.
+#[test]
+fn a_search_since_a_moment_ends_at_a_message_an_hour_older() {
+    let at = |n: u32, time: &str| Sent {
+        at: format!("2026-12-18T{time}:00+00:00")
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
+        ..sent(n, LEAD, &[ME], "a word")
+    };
+    let ask = FindAsk {
+        words: Vec::new(),
+        with: None,
+        from: None,
+        to: None,
+        since: Some("2026-12-18T09:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"))),
+        limit: 20,
+    };
+    for (second, newest) in [("08:00", &[1, 3][..]), ("07:59", &[3])] {
+        let desk = Desk::new(&[at(1, "09:10"), at(2, second), at(3, "09:20")]);
+        let found = desk.ask::<FindRoute>(&ask).unwrap_or_else(|e| panic!("{e}"));
+        let numbers: Vec<MessageId> = found.newest.iter().map(|r| r.message.envelope.id).collect();
+        let expected: Vec<MessageId> = newest.iter().copied().map(id).collect();
+        assert_eq!((found.more, numbers), (false, expected), "{second}");
+    }
+}
+
 #[test]
 fn a_read_marks_only_the_caller_s_unread_messages_and_the_inbox_then_holds_none_of_them() {
     let desk = Desk::new(&[

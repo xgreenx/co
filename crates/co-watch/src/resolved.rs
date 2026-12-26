@@ -32,7 +32,7 @@ const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Whom an offer of a free row reaches.
 pub enum Offer {
-    /// These hear it; none where each member who can take it is at work or hears of another row now: it hears of its
+    /// These hear it; none where each member who can take it is at work or heard of enough others now: it hears of its
     /// next piece as its turn ends.
     Told(Vec<Tell>),
     /// No member of the staff can ever take it, with why, where there is more to say.
@@ -47,13 +47,13 @@ pub struct Vacancy<'l> {
     pub row: &'l Row,
     /// The member who had it when it came free, by name.
     pub had: Option<&'l str>,
-    /// The sessions of the members who heard of it and did not take it: none of them hears of it again.
+    /// The sessions of the members who heard of it already: none of them hears of it again.
     pub heard: BTreeSet<String>,
 }
 
 /// Offers free rows to the members who can take them.
 pub trait Offering: Send + 'static {
-    /// The offer of each of `rows` now, in their order: each to one member, and no two to the same.
+    /// The offer of each of `rows` now, in their order: each to every idle member who can take it.
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal>;
 
     /// Whether a row without steps is offered to nobody.

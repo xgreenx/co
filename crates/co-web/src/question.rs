@@ -24,6 +24,7 @@ use co_page::rows::RowsRoute;
 use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
 use co_page::switches::SwitchesRoute;
+use co_page::table::TableRoute;
 use co_page::talk::TalkRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
@@ -111,8 +112,9 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 23] = [
+pub(crate) const QUESTIONS: [Question; 24] = [
     Question::whole::<TasksRoute>(Holds::Nothing, include_str!("../answers/page.tasks.json")),
+    Question::whole::<TableRoute>(Holds::Nothing, include_str!("../answers/page.table.json")),
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
     Question::whole::<WaitsRoute>(Holds::Secret, include_str!("../answers/page.waits.json")),
     Question::whole::<MembersRoute>(Holds::Nothing, include_str!("../answers/page.members.json")),

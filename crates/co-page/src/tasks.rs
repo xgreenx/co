@@ -2,7 +2,7 @@
 
 mod blockers;
 mod decisions;
-mod lineup;
+pub(crate) mod lineup;
 mod prs;
 
 use std::collections::{BTreeMap, HashSet};

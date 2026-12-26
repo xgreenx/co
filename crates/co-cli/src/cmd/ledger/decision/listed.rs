@@ -38,6 +38,7 @@ impl DecisionList {
             (None, Some(task)) => {
                 office.shown("what is decided", task)?;
                 let task = office.store.load(task.as_str())?;
+                let moment = moment.knowing([(task.id.clone(), task.open())]);
                 let holding = ledger.holding(&task, &Projects::of(office.build)?, &moment);
                 let held = match self.row {
                     Some(row) => {
