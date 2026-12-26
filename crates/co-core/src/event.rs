@@ -402,6 +402,18 @@ pub struct RowMoved {
     pub word: Option<WordId>,
 }
 
+/// The owner cancelled a row of the task's plan, or took that back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowCancelled {
+    /// The row's id.
+    pub row: String,
+    /// What its state cell read before, which the word that takes it back writes again; none where that word is this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
 /// The owner paused the task: nothing new starts in it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paused {
@@ -1173,6 +1185,7 @@ bodies! {
     Resumed => "resumed",
     Unplaced => "unplaced",
     RowMoved => "row-moved",
+    RowCancelled => "row-cancelled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",

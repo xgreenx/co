@@ -4,6 +4,7 @@ mod label;
 mod one_row;
 mod owner;
 mod plain;
+mod planned;
 mod points;
 mod stage;
 mod state;
@@ -24,6 +25,7 @@ pub use one_row::{NewCell, NewCellError, RowError};
 use owner::OwnPart as _;
 pub use owner::{NoOwner, OwnerCell};
 pub use plain::Plain;
+pub use planned::LastPlanned;
 pub use points::{OffScale, Points};
 pub use stage::{Lacks, Next, Requested, RowRequest, Served, Stage, Stood};
 pub use state::RowState;
@@ -38,7 +40,7 @@ const CLOSED: [&str; 2] = [DONE, DROPPED];
 /// The `state` of a plan row whose work is in.
 const DONE: &str = "done";
 /// The `state` of a plan row nobody does.
-const DROPPED: &str = "dropped";
+pub const DROPPED: &str = "dropped";
 
 /// A markdown table row, and the separator under its header.
 static ROW: LazyLock<Regex> = pattern!(r"^\s*\|.*\|\s*$");

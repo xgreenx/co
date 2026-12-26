@@ -325,7 +325,7 @@ fn each_form_makes_its_sentence() {
         task: "T-0001".parse().expect("a task"),
         row: "Fee".parse().expect("a row"),
     };
-    assert!(!cancel.by_program());
+    assert!(cancel.undoable(), "the press drops the row itself");
     assert_eq!(desk.sentence(19, cancel), "Cancel Fee of T-0001.");
     let orders = [
         (

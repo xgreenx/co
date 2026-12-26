@@ -12,7 +12,7 @@ use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
 use co_store::steps::{RowList, RowStep};
-use co_store::store::{ReadStore, StoreError};
+use co_store::store::StoreError;
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
 use similar::{ChangeTag, TextDiff};
@@ -355,48 +355,6 @@ impl<'a> Lines<'a> {
             shown.push_str(&format!("\n… {} more", moved.len() - SHOWN));
         }
         shown
-    }
-}
-
-/// A task's `plan.md` as `co plan` last wrote it. A take or an unassign writes the whole file as co's plan, and the
-/// push gate's authors come from it, so either writes only while the file reads exactly so.
-pub(crate) struct LastPlanned<'a> {
-    /// The task.
-    task_id: &'a str,
-    /// The text `co plan` last wrote; empty when it wrote none.
-    text: String,
-}
-
-impl<'a> LastPlanned<'a> {
-    /// The plan of `task_id` as `store`'s last commit holds it from `co plan`.
-    pub(crate) fn of(store: &ReadStore, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
-        Ok(LastPlanned {
-            task_id,
-            text: store.snapshot()?.planned(task_id)?,
-        })
-    }
-
-    /// Why a write over `held` is refused: rows, or else the header, read otherwise than `co plan` last wrote them.
-    pub(crate) fn refusal(&self, held: &str) -> Option<Refusal> {
-        if held == self.text {
-            return None;
-        }
-        let changed = Plan::from(held).differing(&Plan::from(self.text.as_str()));
-        Some(Refusal::new(match changed.is_empty() {
-            false => format!(
-                "rows {} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the {:#} to write \
-                 them with co plan.",
-                changed.join(", "),
-                self.task_id,
-                called(TEAM_LEAD)
-            ),
-            true => format!(
-                "the text of {}'s plan.md reads otherwise than `co plan` last wrote it: ask the {:#} to write it \
-                 with co plan.",
-                self.task_id,
-                called(TEAM_LEAD)
-            ),
-        }))
     }
 }
 

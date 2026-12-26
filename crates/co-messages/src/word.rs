@@ -109,7 +109,7 @@ pub enum Word {
         /// Its new orbit.
         to: Orbit,
     },
-    /// Gives a row of a task's plan up.
+    /// Drops a row of a task's plan.
     Cancel {
         /// The task.
         task: TaskId,
@@ -268,6 +268,7 @@ impl Word {
             Word::Free { .. }
             | Word::Orbit { .. }
             | Word::RowOrbit { .. }
+            | Word::Cancel { .. }
             | Word::Later { .. }
             | Word::Pause { .. }
             | Word::Quiet { .. } => true,
@@ -278,7 +279,6 @@ impl Word {
             | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
-            | Word::Cancel { .. }
             | Word::PlaceTask { .. }
             | Word::PlaceRow { .. }
             | Word::SetRow { .. }
