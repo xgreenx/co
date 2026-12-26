@@ -40,6 +40,7 @@ use co_research::{
 };
 use co_review::sets::Questions;
 use co_roles::roles::AGENTS;
+use co_store::roster::Directory;
 use co_watch::pace::{
     Ahead,
     Budget,
@@ -65,6 +66,14 @@ pub enum ResearchCommand {
     New {
         /// Its name: lowercase letters, digits and dashes.
         name: Name,
+    },
+    /// Says yes to the next round of a research, above a limit too, up to a price (manager).
+    Agree {
+        /// Its name.
+        name: Name,
+        /// The most the round may cost, in dollars at list price.
+        #[arg(long)]
+        dollars: f64,
     },
     /// Starts all agents of the next round at once, then a judge for each answer, and prints the table. It ends within ten
     /// minutes, with what is there.
@@ -116,6 +125,21 @@ impl Command for ResearchCommand {
                     Research::FILE
                 ))?;
             }
+            ResearchCommand::Agree { name, dollars } => {
+                let research = Research::at(&researches, &name);
+                research.plan(&build.roles()?)?;
+                let directory = Directory::load(ctx.company.reader()?)?;
+                if !directory.manages(ctx.company.session()?) {
+                    return Err(Refusal::new(
+                        "co research: the manager alone says yes to what a round costs",
+                    ));
+                }
+                let agreed = research.agree(dollars)?;
+                ctx.out.print(format_args!(
+                    "Round {} of {name} may cost ${dollars:.2}.\n",
+                    agreed.round
+                ))?;
+            }
             ResearchCommand::Run { name, arms, cases } => {
                 let research = Research::at(&researches, &name);
                 let plan = research.plan(&build.roles()?)?;
@@ -123,8 +147,13 @@ impl Command for ResearchCommand {
                 let part = Part { arms, cases };
                 let price = plan.round(&part, &past)?.price(&past, &settings);
                 let ahead = Budget::of(build)?.ahead(home, ctx.company.now());
-                if let Some(yes) = Yes::to(&price, &settings, &ahead) {
-                    return Err(Refusal::new(format!("co research: {yes}")));
+                if let Some(yes) = Yes::to(&price, &settings, &ahead)
+                    && !research.agreed(&price)?
+                {
+                    return Err(Refusal::new(format!(
+                        "co research: {yes} It is said with `co research agree {name} --dollars {}`.",
+                        price.round.ceil()
+                    )));
                 }
                 let cards = Cards::of(&ctx.company, &plan)?;
                 let questions = Questions::of(build)?;
@@ -138,7 +167,8 @@ impl Command for ResearchCommand {
                     cards: &cards.0,
                     questions: questions.as_ref(),
                     within: WITHIN,
-                    each_step: round.step_share(&settings),
+                    // A round above its limit starts on a yes to its price.
+                    each_step: round.step_share(price.round.max(settings.round_dollars)),
                 };
                 let ran = round.run(&folder, &start)?;
                 let judges = Start {

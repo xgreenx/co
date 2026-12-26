@@ -41,7 +41,6 @@ use crate::{
     Ended,
     Name,
     ResearchError,
-    ResearchToml,
     Round,
     RoundError,
     RoundFolder,
@@ -191,10 +190,10 @@ impl Round<'_> {
         })
     }
 
-    /// What each step and each judge may cost for the whole round to cost no more than `settings` let one.
-    pub fn step_share(&self, settings: &ResearchToml) -> Cents {
+    /// What each step and each judge may cost for the whole round to cost no more than `dollars`.
+    pub fn step_share(&self, dollars: f64) -> Cents {
         let steps: usize = self.asks().map(|ask| ask.arm.asks.steps() + 1).sum();
-        Cents((settings.round_dollars * 100.0 / steps as f64) as u32)
+        Cents((dollars * 100.0 / steps as f64) as u32)
     }
 
     /// A number for each answer, drawn at random from 1 on, and which of its arm's runs on its case it is.

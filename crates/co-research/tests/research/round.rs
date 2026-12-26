@@ -8,6 +8,7 @@ use co_research::{
     Part,
     Past,
     Plan,
+    Price,
     ResearchError,
     Run,
 };
@@ -212,4 +213,24 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
     let past = Past::of(&desk.research, &plan).unwrap();
     assert_eq!(past.asked, self::past(&[("today", SEEN[0])]).asked);
     assert_eq!((past.steps, past.dollars), ((1, 1.2), 2.0));
+}
+
+/// Breaks: let one yes start every later round; or let it start one that costs more.
+#[test]
+fn a_yes_is_for_one_round_up_to_its_price() {
+    let desk = Desk::ready();
+    let costs = |round| Price { round, before: 0.0 };
+    assert!(
+        !desk.research.agreed(&costs(1.0)).unwrap(),
+        "nobody said yes"
+    );
+    let agreed = desk.research.agree(36.0).unwrap();
+    assert_eq!((agreed.round, agreed.dollars), (1, 36.0));
+    let within = [36.0, 36.5].map(|round| desk.research.agreed(&costs(round)).unwrap());
+    assert_eq!(within, [true, false]);
+    desk.research.next_round().unwrap();
+    assert!(
+        !desk.research.agreed(&costs(1.0)).unwrap(),
+        "the round after it"
+    );
 }

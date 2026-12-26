@@ -25,6 +25,7 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
 };
+use co_research::Research;
 use co_roles::roles::AGENTS;
 use tempfile::TempDir;
 
@@ -135,24 +136,28 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     fs::write(&file, plan.replace("runs = 3", "runs = 5"))?;
     let refused = run()?.err().ok_or("it ran")?.to_string();
     assert!(refused.contains("The manager says yes first"), "{refused}");
+    let line = "`co research agree wallet --dollars 26`";
+    assert!(refused.contains(line), "{refused}");
     assert!(!home.join("argv").exists());
 
-    fs::write(&file, plan.replace("runs = 3", "runs = 1"))?;
+    let researches = desk.wallet();
+    let researches = researches.parent().ok_or("no folder")?;
+    Research::at(researches, &"wallet".parse()?).agree(26.0)?;
     let told = run()??;
     assert!(
-        told.starts_with("4 of 4 agents answered. The round took "),
+        told.starts_with("20 of 20 agents answered. The round took "),
         "{told}"
     );
-    assert!(told.contains(" s and $4.00: "), "{told}");
-    assert!(told.contains("| new-way | 2 | 2 | 2 | 0 | 0 |"), "{told}");
-    for number in 1..=4 {
+    assert!(told.contains(" s and $20.00: "), "{told}");
+    assert!(told.contains("| new-way | 10 | 2 | 10 | 0 | 0 |"), "{told}");
+    for number in 1..=20 {
         let answer = desk.wallet().join(format!("round-1/answers/{number}.md"));
         assert_eq!(fs::read_to_string(answer)?, "a guard");
     }
     let argv = fs::read_to_string(home.join("argv"))?;
     assert_eq!(
         argv.matches("--system-prompt\nYou design.\n").count(),
-        4,
+        20,
         "{argv}"
     );
     Ok(())
@@ -188,6 +193,13 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
         "Which question helps?\nThe next round asks for 20 answers at once, for about $26.00:\n- today, 5 times on each \
          of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThe manager says \
          yes first: that is above the $25.00 of one round.\n"
+    );
+
+    let agreed = desk.co(&["agree", "wallet", "--dollars", "30"])?;
+    assert_eq!(agreed.status.code(), Some(1), "{agreed:?}");
+    assert!(
+        !desk.wallet().join("agreed.json").exists(),
+        "no manager typed it"
     );
     Ok(())
 }
