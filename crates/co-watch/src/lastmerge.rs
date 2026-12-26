@@ -297,7 +297,7 @@ impl Round {
         };
         let merged = task.designs.iter().filter(of_row).map(|(pr, _)| pr.clone());
         let merged: BTreeSet<PullRequestRef> = merged.collect();
-        let (Some(last), Some(lead)) = (merged.last(), lead) else {
+        let (Some(last), Some(lead)) = (task.merged_design(row.id()), lead) else {
             return;
         };
         let (id, name) = (&task.id, LastMergeTold::design_of(row.id()));

@@ -141,8 +141,9 @@ struct Taken {
 
 impl DesignRows {
     /// The plan `held` with those of the rows that it lacks, below the row `of`, for which each row that waited waits for
-    /// them. Refused where one is no smaller than it, waits for it, or none is new.
-    fn over(&self, held: &str, of: &Subtask) -> Result<Taken, Refusal> {
+    /// them. Refused where one is no smaller than it, waits for it, or has the name of a row that `task` knows from no
+    /// design of `of`, and where none is new.
+    fn over(&self, held: &str, task: &Task, of: &Subtask) -> Result<Taken, Refusal> {
         let plan = Plan::from(held);
         let large = plan.one_row(&of.row).map_err(Refusal::of)?;
         let rows = self.table.every();
@@ -163,6 +164,16 @@ impl DesignRows {
         }
         let known: Vec<Row> = plan.rows();
         let is_new = |row: &&Row| known.iter().all(|held| held.id() != row.id());
+        let is_of_another = |row: &&Row| {
+            let from = task.designed.get(row.id());
+            !is_new(row) && from.is_none_or(|design| design.of != of.row)
+        };
+        if let Some(row) = rows.iter().find(is_of_another) {
+            return Err(Refusal::new(format!(
+                "the plan has a row {} that came from no design of {of}: a later request gives the design's row another name",
+                row.id()
+            )));
+        }
         let new: Vec<String> = rows
             .iter()
             .filter(is_new)
@@ -245,13 +256,7 @@ impl Company<'_> {
         let merged = |pr: &&PullRequestRef| task.merged(pr) && is_there(pr);
         let pr = match request {
             Some(pr) => task.prs.keys().filter(merged).find(|one| *one == pr),
-            None => {
-                let of_row =
-                    |(_, rows): &(&PullRequestRef, &Vec<String>)| rows.contains(&of.row);
-                let own = task.designs.iter().filter(of_row).map(|(pr, _)| pr);
-                own.filter(merged)
-                    .max_by_key(|pr| task.settled.get(*pr).map(|settled| settled.at))
-            }
+            None => task.merged_design(&of.row).filter(merged),
         };
         let pr = pr.ok_or_else(|| {
             Refusal::new(format!("no merged design of {of} is linked to its task"))
@@ -297,7 +302,7 @@ impl Company<'_> {
             let held = write.text(id, plan)?;
             let task = write.load(id)?;
             self.member(&task, &[self.config.roles.holder(TEAM_LEAD), MANAGER])?;
-            let Taken { new, .. } = rows.over(&held, of)?;
+            let Taken { new, .. } = rows.over(&held, &task, of)?;
             let large = Plan::from(held.as_str()).one_row(&of.row).map_err(Refusal::of)?;
             if let Some(pr) = task.open_requests_of(&of.row).next() {
                 return Err(Refusal::new(format!(
@@ -338,7 +343,7 @@ impl Company<'_> {
                 let others = closed.others.into_iter();
                 waiting = others.filter(|(other, _)| other != id).collect();
             }
-            let Taken { text, .. } = rows.over(&write.text(id, plan)?, of)?;
+            let Taken { text, .. } = rows.over(&write.text(id, plan)?, &task, of)?;
             let steps: Vec<RowList> = rows
                 .steps
                 .iter()

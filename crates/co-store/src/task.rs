@@ -1320,6 +1320,18 @@ impl Task {
             .is_some_and(|settled| settled.body.state == PrState::Merged)
     }
 
+    /// The design of `row` that merged last; none where none did.
+    pub fn merged_design(&self, row: &str) -> Option<&PullRequestRef> {
+        let of_row = |(pr, rows): &(&PullRequestRef, &Vec<String>)| {
+            rows.iter().any(|one| one == row) && self.merged(pr)
+        };
+        self.designs
+            .iter()
+            .filter(of_row)
+            .map(|(pr, _)| pr)
+            .max_by_key(|pr| self.settled.get(*pr).map(|settled| settled.at))
+    }
+
     /// The PRs linked after its last step.
     pub fn linked_since_step(&self) -> Vec<&PullRequestRef> {
         let last = self

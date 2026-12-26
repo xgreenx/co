@@ -1,12 +1,18 @@
 //! How the rows of a merged design come into the plan in the place of the row that was designed.
 
-use std::fs;
+use std::{
+    fs,
+    path::Path,
+};
 
 use co_core::{
     Body,
+    PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     PullRequestRef,
+    ScopePlaces,
 };
 use co_fixtures::{
     github::FakeGitHub,
@@ -41,6 +47,9 @@ use crate::fixture::{
 
 const DESIGNS: &str = "acme/designs";
 const DESIGN: &str = "https://github.com/acme/designs/pull/7";
+/// A second design of the same row, whose link is before the first one's.
+const ANEW: &str = "https://github.com/acme/designs/pull/5";
+const WORK: &str = "https://github.com/ada/company/pull/41";
 const LATER: &str = "https://github.com/acme/designs/pull/9";
 const HEAD: &str =
     "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
@@ -203,6 +212,81 @@ fn a_design_whose_rows_do_not_fit_changes_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: pass over a design's row, as one that is there already, for a row of the plan that only has its name.
+#[test]
+fn a_design_s_row_with_the_name_of_another_changes_nothing() -> Outcome {
+    let mut case = Case::open(ROWS)?;
+    let named = |text: &str| text.replace("Page", "Fee");
+    let text = format!("{HEAD}{}{BESIDE}{}", named(ROWS), named(STEPS));
+    case.merges(DESIGN, "bb", &text)?;
+    let plan = case.plan();
+    let refused = case.splits("team-lead", None).refused();
+    assert!(
+        refused.contains("a row Fee that came from no design"),
+        "{refused}"
+    );
+    assert_eq!(case.plan(), plan);
+    Ok(())
+}
+
+/// Break: drop a row whose work stands in an open request.
+#[test]
+fn a_row_with_open_work_is_not_split() -> Outcome {
+    let case = Case::open(ROWS)?;
+    let of_menu = PrRow {
+        url: pull(WORK),
+        row: "Menu".to_owned(),
+        beside: Vec::new(),
+    };
+    case.desk.write_as("developer", linked(WORK))?;
+    case.desk.write_as("developer", of_menu)?;
+    let plan = case.plan();
+    let refused = case.splits("team-lead", None).refused();
+    assert!(refused.contains(&format!("stands in {WORK}")), "{refused}");
+    assert_eq!(case.plan(), plan);
+    Ok(())
+}
+
+/// Break: take the design that merged first, or the one whose link is the last.
+#[test]
+fn of_two_merged_designs_the_later_one_counts() -> Outcome {
+    let mut case = Case::open(ROWS)?;
+    let mut lead = case.desk.co("team-lead");
+    let design = lead.design(&case.menu(), &[])?;
+    lead.opens_design(&design, &pull(ANEW))?;
+    drop(lead);
+    let rows = ROWS.replace("List", "Sheet");
+    let steps = STEPS.replace("List", "Sheet");
+    let beside = BESIDE.replace("List", "Sheet");
+    case.merges(ANEW, "bb", &format!("{HEAD}{rows}{beside}{steps}"))?;
+    let designed = case.splits("team-lead", None)?;
+    assert_eq!(designed.rows, ["Sheet", "Page"]);
+    assert_eq!(case.task()?.designed["Sheet"].url, pull(ANEW));
+    Ok(())
+}
+
+/// Breaks: name the rows of this plan, which wait for the parts now; or none of another plan's.
+#[test]
+fn a_row_of_another_plan_that_waits_for_it_is_named() -> Outcome {
+    let case = Case::open(ROWS)?;
+    let other = case.desk.open_task("Another")?;
+    let plan = case.desk.path("plan.md");
+    let plans = plan.parent().and_then(Path::parent).ok_or("the tasks")?;
+    let waits = format!(
+        "{HEAD}| Sign: it hangs | free (developer) | s.rs | {} Menu | 1 | waiting |\n",
+        case.desk.task
+    );
+    fs::write(plans.join(&other).join("plan.md"), waits)?;
+    let designed = case.splits("team-lead", None)?;
+    let waiting: Vec<(&str, &str)> = designed
+        .waiting
+        .iter()
+        .map(|(task, row)| (task.as_str(), row.id()))
+        .collect();
+    assert_eq!(waiting, [(other.as_str(), "Sign")]);
+    Ok(())
+}
+
 /// Breaks: change a row that is there; end the large row twice; or take the later request for the first.
 #[test]
 fn a_later_request_adds_its_new_rows_alone() -> Outcome {
@@ -271,5 +355,41 @@ fn a_design_is_tagged_for_the_files_that_its_rows_name() -> Outcome {
         "dd",
         &format!("{REPO}: src/menu.rs, src/keys/sign.rs")
     )?);
+    Ok(())
+}
+
+/// Break: count a person's tag as one that a design's rows called for, and take it back with them.
+#[test]
+fn a_person_s_tag_of_a_design_stands_whatever_its_rows_name() -> Outcome {
+    let desk = Desk::open()?
+        .with_designs(DESIGNS)?
+        .with_path((REPO, "src/keys/**"), "secrets")?
+        .reviewed_by("security-auditor", "secrets");
+    fs::write(desk.path("plan.md"), format!("{HEAD}{PLAN}"))?;
+    let menu: Subtask = format!("{}/Menu", desk.task).parse()?;
+    let mut lead = desk.co("team-lead");
+    let design = lead.design(&menu, &[])?;
+    lead.opens_design(&design, &pull(DESIGN))?;
+    let by_person = PrTagged {
+        url: pull(DESIGN),
+        importance: "secrets".to_owned(),
+        groups: vec![vec!["security-auditor".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    desk.write_as("manager", by_person)?;
+    let mut github = FakeGitHub::new();
+    for (letters, files) in [("aa", "src/keys/sign.rs"), ("bb", "src/menu.rs")] {
+        let head = commit_id(letters);
+        let rows = ROWS.replace("a.rs", &format!("{REPO}: {files}"));
+        let file = format!("designs/{}-Menu/rows.md", desk.task);
+        let at = (DESIGNS.to_owned(), file, head.to_string());
+        github.texts.insert(at, format!("{HEAD}{rows}"));
+        desk.co("manager")
+            .tag_by_content(&github, &pull(DESIGN), &head)?;
+        let task = desk.store().load(&desk.task)?;
+        assert!(task.tags[&pull(DESIGN)].contains("secrets"), "{files}");
+        let called = task.called_by_content(&pull(DESIGN), "secrets");
+        assert_eq!(called, None, "{files}");
+    }
     Ok(())
 }

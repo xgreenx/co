@@ -66,7 +66,11 @@ use co_messages::{
 };
 use co_store::{
     order::Subtask,
-    roster::Member,
+    roster::{
+        Change,
+        Except,
+        Member,
+    },
     steps::{
         StepRow,
         StepText,
@@ -523,6 +527,16 @@ fn the_last_merge_of_a_row_opens_its_look_once() {
     assert_eq!(case.task().events.len(), events);
 }
 
+/// Makes the request at `url` a design of its row.
+fn designs(url: &str) -> PrTagged {
+    PrTagged {
+        url: pull(url),
+        importance: "design:architect".to_owned(),
+        groups: vec![vec!["architect".to_owned()]],
+        holds: ScopePlaces::default(),
+    }
+}
+
 /// Breaks: tell of a design that is not merged; tell again at each pass; keep the ask once the row is over; or open a look
 /// at a row for the merge of its design.
 #[test]
@@ -531,12 +545,7 @@ fn a_merged_design_is_told_to_the_team_lead_once_until_its_row_ends() {
     let mut case = Case::new();
     case.plan(&row("open"));
     case.links(URL);
-    case.log(PrTagged {
-        url: pull(URL),
-        importance: "design:architect".to_owned(),
-        groups: vec![vec!["architect".to_owned()]],
-        holds: ScopePlaces::default(),
-    });
+    case.log(designs(URL));
     assert_eq!(case.told(), []);
     case.settles(URL, PrState::Merged);
     let told = case.told();
@@ -556,6 +565,50 @@ fn a_merged_design_is_told_to_the_team_lead_once_until_its_row_ends() {
     case.plan(&row("dropped"));
     assert_eq!(case.told(), []);
     assert_eq!(open(&case), 0);
+}
+
+/// Breaks: tell of a design whose row the owner's stop holds; or never, once he lifts it.
+#[test]
+fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    case.links(URL);
+    case.log(designs(URL));
+    let held = Change::Held {
+        at: NOW.parse().unwrap(),
+        entry: "stop".to_owned(),
+        words: "stop".to_owned(),
+        except: Except::default(),
+    };
+    case.desk.roster(held, "held");
+    case.settles(URL, PrState::Merged);
+    assert_eq!(case.told(), []);
+    let lifted = Change::Lifted {
+        at: NOW.parse().unwrap(),
+        entry: "lift".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    };
+    case.desk.roster(lifted, "lifted");
+    assert_eq!(case.told().len(), 1);
+}
+
+/// Break: name the design whose link is the last one.
+#[test]
+fn of_two_merged_designs_the_lead_hears_the_later_one() {
+    let earlier_link = pr!(3);
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    for url in [URL, earlier_link] {
+        case.links(url);
+        case.log(designs(url));
+        case.settles(url, PrState::Merged);
+    }
+    let told = case.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert!(text.contains(earlier_link), "{text}");
 }
 
 /// The daemon was down at the merge. Break: open looks only for merges that the duty saw come.

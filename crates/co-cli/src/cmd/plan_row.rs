@@ -71,7 +71,7 @@ impl fmt::Display for SplitTold<'_> {
         if !waiting.is_empty() {
             writeln!(
                 f,
-                "These rows of other plans wait for it still, and their leads name one of the new rows there:"
+                "These rows of other plans wait for it still, and the lead of each hears so, with the new rows:"
             )?;
         }
         waiting
