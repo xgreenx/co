@@ -286,12 +286,9 @@ fn two_near_rows_of_one_write_are_named_once() {
 #[test]
 fn a_short_row_is_near_a_long_one_of_the_same_write() {
     let split = Split::new();
-    let long = COUNTER.replace(
-        " | free",
-        ". A lamp burns in the cellar until morning. Bread is baked twice on market days and sold warm at the back door. The \
-         gardener waters roses, trims hedges, sweeps leaves and mends the broken fence behind the old stable. Guests hang \
-         coats beside the mirror, leave umbrellas near the stairs and sign their names in a blue book | free",
-    );
+    let more: Vec<String> = (0..110).map(|number| format!("lamp{number}")).collect();
+    let long =
+        COUNTER.replace(" | free", &format!(". It shows {} | free", more.join(" ")));
     let why = split.plan(&plan(&[&ROWS[..], &[&long, BOARD]].concat()), None);
     let why = why.expect("a refusal");
     assert!(!why.contains("- `Counter` asks"), "{why}");
