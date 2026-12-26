@@ -8,7 +8,9 @@ import contextlib
 import importlib.util
 import io
 import os
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -70,6 +72,14 @@ class Proof(unittest.TestCase):
 
     def test_a_daemon_that_ends_is_found(self) -> None:
         self.stops("once it is reviewed", "the daemon ended", daemon="echo gone")
+
+    def test_no_member_outlives_the_proof(self) -> None:
+        # The developer ends at once, and the reviewer waits for it.
+        self.stops("once it is reviewed", "the developer ended with", open="exit 7")
+        until = time.monotonic() + 10
+        while subprocess.run(["pgrep", "-f", "/private/tmp/stranger-.*/reviewer.sh"], stdout=subprocess.DEVNULL).returncode == 0:
+            self.assertLess(time.monotonic(), until, "the reviewer still waits")
+            time.sleep(0.2)
 
     def test_an_open_sandbox_is_found(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

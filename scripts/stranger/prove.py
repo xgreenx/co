@@ -27,6 +27,8 @@ CALL, WORK = 120, 300
 REFUSED = 10
 TASK, CHANGE = "T-0001", "C-0001"
 
+# Nobody may be there to end a member after the proof, so its waits end with the home.
+WAITS = 'waits() { [ -e %s ] || exit 1; sleep "$1"; }\n'
 # Each member's own commands. `co start` may give a member no variable, so the paths stand in the text. A file in the
 # home tells the other one to go on.
 DEVELOPER = """
@@ -43,15 +45,15 @@ for _ in $(seq {refused}); do
     echo 'the change was merged without a verdict of its reviewer' >&2
     exit 1
   fi
-  sleep 1
+  waits 1
 done
 mv {home}/head.new {home}/opened
-until [ -e {home}/reviewed ]; do sleep 0.2; done
+until [ -e {home}/reviewed ]; do waits 0.2; done
 # Until its check has passed.
-until {co} change merge {change}; do sleep 1; done
+until {co} change merge {change}; do waits 1; done
 """
 REVIEWER = """
-until [ -e {home}/opened ]; do sleep 0.2; done
+until [ -e {home}/opened ]; do waits 0.2; done
 head=$(cat {home}/opened)
 git show --stat "$head"
 {co} verdict {task} {change} approve --sha "$head"
@@ -146,7 +148,9 @@ class Stranger:
             log, ended = self.home / f"{role}.log", self.home / f"{role}.ended"
             script = self.home / f"{role}.sh"
             script.write_text(
-                f"exec > {log} 2>&1\ntrap 'echo $? > {ended}.new; mv {ended}.new {ended}' EXIT\nset -eux\n"
+                f"exec > {log} 2>&1\ntrap 'echo $? > {ended}.new; mv {ended}.new {ended}' EXIT\n"
+                + WAITS % self.co
+                + "set -eux\n"
                 + work.format(**words)
             )
             # It may stay until its member ends, or leave the member to the daemon.
