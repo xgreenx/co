@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Write as _;
-use std::path::Path;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use co_core::{At, MemberName, Orbit, Refusal, StaffLimits, TaskId, Way, WordId};
@@ -12,7 +13,7 @@ use co_fixtures::clock::Hands;
 use co_fixtures::settings::settings;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
-use co_messages::files::{FileKind, Files, LARGEST, MOST, Picked, Sum};
+use co_messages::files::{FileKind, Files, Handing, LARGEST, LaidName, MOST, NotALaidName, Picked, Sum};
 use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
 use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
@@ -840,4 +841,129 @@ fn a_file_no_word_or_answer_names_goes_after_a_day() {
     files(Some(BTreeSet::from([answered.sum.clone()])));
     desk.words.room().expect("the files read");
     assert!(held(&sent) && held(&answered) && !held(&left));
+}
+
+/// The folder of what members' commands keep.
+struct Commands {
+    folder: TempDir,
+    handing: Handing,
+}
+
+impl Commands {
+    fn open() -> Commands {
+        let folder = tempfile::tempdir().expect("a folder");
+        let handing = Handing::of(folder.path());
+        Commands { folder, handing }
+    }
+
+    /// Where what is laid as `name` lies.
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().join("files").join(name)
+    }
+
+    /// The names of what is laid, in their order.
+    fn laid(&self) -> BTreeSet<String> {
+        let listed = fs::read_dir(self.folder.path().join("files")).expect("the folder");
+        let name = |entry: fs::DirEntry| entry.file_name().into_string().expect("a name");
+        listed.map(|entry| name(entry.expect("an entry"))).collect()
+    }
+}
+
+/// Breaks: hand on the member's own file, which it can still write to; take it without asking for room; or leave what was
+/// laid.
+#[test]
+fn a_member_s_file_is_copied_where_there_is_room_and_what_was_laid_goes() {
+    let desk = Desk::open();
+    let commands = Commands::open();
+    let one = commands.handing.lay(&b"# Blue"[..]).expect("it is laid");
+    let stored = desk
+        .words
+        .take(&commands.handing, &one.name)
+        .expect("it reads")
+        .expect("room");
+    fs::write(commands.path(&one.name.to_string()), "red").expect("a later text");
+    let kept = desk
+        .files()
+        .path(&stored.sum)
+        .expect("the folder reads")
+        .expect("it is stored");
+    assert_eq!(
+        (fs::read_to_string(kept).expect("its text").as_str(), stored.kind),
+        ("# Blue", FileKind::Text)
+    );
+
+    let folder = desk.folder.path().join("files");
+    for n in 0..10 {
+        let file = File::create(folder.join(format!("{n:064}.bin"))).expect("a file");
+        file.set_len(LARGEST).expect("its length");
+        file.set_modified(Timestamp::from(at(NOW)).into()).expect("its time");
+    }
+    assert_eq!(desk.words.take(&commands.handing, &one.name).expect("it reads"), None);
+    drop(one);
+    assert!(commands.laid().is_empty());
+}
+
+/// Breaks: follow a link, or take a file for its second name, and a member hands over what it cannot read; take one that is
+/// too long; or take a text for a name, and it leads out of the folder.
+#[test]
+fn only_a_file_that_was_laid_is_taken() {
+    let desk = Desk::open();
+    let commands = Commands::open();
+    let (linked, named, long) = (
+        commands.handing.lay(&b"a"[..]).expect("it is laid"),
+        commands.handing.lay(&b"b"[..]).expect("it is laid"),
+        commands.handing.lay(&b"c"[..]).expect("it is laid"),
+    );
+    let at = |name: &LaidName| commands.path(&name.to_string());
+    let elsewhere = commands.folder.path().join("elsewhere.txt");
+    fs::write(&elsewhere, "elsewhere").expect("a file");
+    for name in [&linked.name, &named.name] {
+        fs::remove_file(at(name)).expect("it goes");
+    }
+    symlink(&elsewhere, at(&linked.name)).expect("a link");
+    fs::hard_link(&elsewhere, at(&named.name)).expect("a second name");
+    let grown = File::options().write(true).open(at(&long.name)).expect("it opens");
+    grown.set_len(LARGEST + 1).expect("its length");
+    for (name, why) in [
+        (&linked.name, "a link"),
+        (&named.name, "a second name"),
+        (&long.name, "too long"),
+    ] {
+        assert!(
+            matches!(desk.words.take(&commands.handing, name), Err(NotSaid::Files(_))),
+            "{why}"
+        );
+    }
+    assert_eq!(
+        fs::read_dir(desk.folder.path().join("files"))
+            .expect("the files")
+            .count(),
+        0
+    );
+    for text in ["../words.jsonl", "", &"A".repeat(32), &"a".repeat(33)] {
+        assert_eq!(text.parse::<LaidName>(), Err(NotALaidName), "{text}");
+    }
+}
+
+/// Breaks: leave what a killed command laid; or delete what nobody laid.
+#[test]
+fn what_a_command_left_goes_after_an_hour() {
+    let desk = Desk::open();
+    let commands = Commands::open();
+    let fresh = commands.handing.lay(&b"fresh"[..]).expect("it is laid");
+    let (left, other) = ("a".repeat(32), "notes.txt".to_owned());
+    for (name, hours) in [(&fresh.name.to_string(), 0), (&left, 2), (&other, 2)] {
+        let file = File::options()
+            .create(true)
+            .append(true)
+            .open(commands.path(name))
+            .expect("a file");
+        let then = Timestamp::from(at(NOW)) - SignedDuration::from_hours(hours);
+        file.set_modified(then.into()).expect("its time");
+    }
+    desk.words
+        .take(&commands.handing, &fresh.name)
+        .expect("it reads")
+        .expect("room");
+    assert_eq!(commands.laid(), BTreeSet::from([fresh.name.to_string(), other]));
 }

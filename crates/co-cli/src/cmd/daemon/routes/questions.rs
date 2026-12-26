@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use co_messages::answer::Served;
 use co_messages::awaited;
+use co_messages::files::Handing;
 use co_messages::question;
-use co_messages::word;
+use co_messages::word::{self, TakesFiles};
 
 use super::Handlers;
 use crate::cmd::daemon::common::Common;
@@ -15,6 +16,10 @@ impl Common<'_> {
     pub fn questions(&self) -> Handlers {
         let identify = &self.identify;
         let questioning = self.questioning();
+        let takes_files = TakesFiles {
+            words: self.words.clone(),
+            handing: Handing::of(&self.daemon.home.members_dir(&self.daemon.id)),
+        };
         vec![
             Arc::new(Served::<awaited::AddRoute, _>::of(
                 questioning.clone(),
@@ -25,10 +30,7 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
-            Arc::new(Served::<word::AnswerRoomRoute, _>::of(
-                self.words.clone(),
-                identify.clone(),
-            )),
+            Arc::new(Served::<word::TakeFileRoute, _>::of(takes_files, identify.clone())),
             Arc::new(Served::<question::AskRoute, _>::of(
                 questioning.clone(),
                 identify.clone(),

@@ -99,7 +99,7 @@ use co_core::{
     Build, Clock, Config, EachWay, Env, Home, MANAGER, Pid, Proc, Refusal, RoleSettings, SessionRecords,
     SettingsReader, System, SystemClock, TEAM_LEAD,
 };
-use co_messages::files::Files;
+use co_messages::files::{Files, Handing};
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_staff::profile::Profile;
@@ -834,7 +834,7 @@ impl<'a> Company<'a> {
         Ok(Outbox {
             folder: folder
                 .ok_or_else(|| Refusal::new(format!("{name} has no folder of its own in {}", home.work().display())))?,
-            files: Files::beside(&home.words_dir(&id)),
+            handing: Handing::of(&home.members_dir(&id)),
         })
     }
 

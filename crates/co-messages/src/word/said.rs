@@ -13,12 +13,12 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::log::{Log, LogError};
-use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, SpeakerRoute, Word, Written};
+use super::{Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, SpeakerRoute, TakeFileRoute, Word, Written};
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
 use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, Described, FileName, Files, MOST as MOST_FILES, Picked, Sum};
+use crate::files::{Attached, Described, FileName, Files, Handing, LaidName, MOST as MOST_FILES, Picked, Stored, Sum};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -328,6 +328,15 @@ impl Words {
         self.files.tidy(named, self.clock.now()).map_err(NotSaid::Files)
     }
 
+    /// The file `name` of `handing`, stored here now; none where there is no room for it.
+    pub fn take(&self, handing: &Handing, name: &LaidName) -> Result<Option<Stored>, NotSaid> {
+        handing.tidy(self.clock.now()).map_err(NotSaid::Files)?;
+        match self.room()? {
+            true => handing.take(name, &self.files).map(Some).map_err(NotSaid::Files),
+            false => Ok(None),
+        }
+    }
+
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
     pub(crate) fn told(&self, said: &Said, text: &str) -> String {
         let mut told = said.way.tell(text);
@@ -431,9 +440,18 @@ impl Answer<ShowRoute> for Arc<Words> {
     }
 }
 
-impl Answer<AnswerRoomRoute> for Arc<Words> {
-    fn answer(&self, _: &Asking, (): ()) -> Result<bool, Refusal> {
-        self.room().map_err(Refusal::from)
+/// The `word.take_file` answer.
+#[derive(Clone)]
+pub struct TakesFiles {
+    /// The words, which know the files that stay.
+    pub words: Arc<Words>,
+    /// Where members' commands lay theirs.
+    pub handing: Handing,
+}
+
+impl Answer<TakeFileRoute> for TakesFiles {
+    fn answer(&self, _: &Asking, name: LaidName) -> Result<Option<Stored>, Refusal> {
+        self.words.take(&self.handing, &name).map_err(Refusal::from)
     }
 }
 
