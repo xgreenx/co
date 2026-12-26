@@ -10,16 +10,19 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use co_cli::cmd::settings::check::Found;
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
+use co_cli::cmd::settings::kept::KeptChecks;
 use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
 use co_cli::provenance::Provenance;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
-use co_core::daemon::{Stamp, StoreId};
-use co_core::{Acts, Build, Env, Home, Sha};
+use co_core::daemon::{Daemon, Stamp, StoreId, Unanswered};
+use co_core::{Acts, Build, Env, Home, Refusal, Sha};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::staff::hired;
@@ -30,6 +33,7 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows as _};
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::ran::{Ran, short_home};
@@ -1509,6 +1513,17 @@ impl Origin {
         Ok(sha)
     }
 
+    /// The checks of the requests into it.
+    fn checks(&self) -> KeptChecks {
+        KeptChecks {
+            repository: "your-login/your-company".to_owned(),
+            checkout: self.folder.path().join("main"),
+            home: Home::at(self.sample.1.path()),
+            staff: Arc::new(StaffRoll::Unread),
+            kept: Mutex::default(),
+        }
+    }
+
     /// Has the main checkout follow main: where it stands then.
     fn follows(&self) -> Result<Followed, Box<dyn Error>> {
         self.follows_as(Came(None))
@@ -1617,6 +1632,112 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     Ok(())
 }
 
+/// The check runs once for a head and main: the company's repository is out of reach at the second ask. Breaks, in
+/// `KeptChecks::at_merge()`: keep nothing; check a request that changes no file the check reads; keep what was found when
+/// main moved; or keep what is said of a version's request, whose trial may still pass.
+#[test]
+fn what_the_check_finds_at_a_merge_is_kept_while_the_commits_stand() -> Outcome {
+    let origin = Origin::open()?;
+    let sample = origin.sample.0.path();
+    let brief = "build/templates/brief/developer.md";
+    let checks = origin.checks();
+    let stale: Sha = origin.commit("main~0", brief, STALE.0)?.parse()?;
+    let asked = |pr: &str, sha: &Sha, path: &str| {
+        checks.at_merge(&pr.parse().expect("a request"), Some((sha, &[path.to_owned()])))
+    };
+    let away = sample.with_extension("away");
+    let unreachable = |ask: &dyn Fn() -> Result<Option<String>, Refusal>| -> Result<_, Box<dyn Error>> {
+        fs::rename(sample, &away)?;
+        let told = ask();
+        fs::rename(&away, sample)?;
+        Ok(told)
+    };
+
+    assert_eq!(asked(COMPANY, &stale, "mods/board.tsx")?, None);
+    assert_eq!(asked("https://github.com/lin/other/pull/2", &stale, brief)?, None);
+    unreachable(&|| asked(COMPANY, &stale, brief))?.expect_err("nothing is kept yet");
+    let found = asked(COMPANY, &stale, brief)?.ok_or("a file that the check reads")?;
+    assert!(found.contains(STALE.1) && found.contains(stale.as_str()), "{found}");
+    assert_eq!(unreachable(&|| asked(COMPANY, &stale, brief))??, Some(found));
+
+    origin.commit("main", brief, STALE.0)?;
+    Origin::git(&checks.checkout, &["fetch", "--quiet", "origin"])?;
+    unreachable(&|| asked(COMPANY, &stale, brief))?.expect_err("main moved");
+
+    let pin = "build/co/Cargo.toml";
+    asked(COMPANY, &stale, pin)?.ok_or("a version's request")?;
+    unreachable(&|| asked(COMPANY, &stale, pin))?.expect_err("its trial may pass");
+    Ok(())
+}
+
+/// The check of one request waits for no other's. Break: hold one lock during each check.
+#[test]
+fn a_check_waits_for_no_other_request_s() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    let checks = origin.checks();
+    let [first, second] = ["one\n", "two\n"].map(|text| origin.commit("main~0", brief, text));
+    let (first, second): (Sha, Sha) = (first?.parse()?, second?.parse()?);
+    let paths = [brief.to_owned()];
+    let folder = origin.folder.path();
+    let (gate, begun, serves) = (folder.join("gate"), folder.join("begun"), folder.join("serves"));
+    assert!(Command::new("mkfifo").arg(&gate).status()?.success());
+    // The first fetch stands until the gate has been opened and closed; each later one goes through.
+    let script = format!(
+        "#!/bin/sh\nmkdir '{}' 2>/dev/null && cat '{}' >&2\nexec git-upload-pack \"$@\"\n",
+        begun.display(),
+        gate.display()
+    );
+    fs::write(&serves, script)?;
+    fs::set_permissions(&serves, fs::Permissions::from_mode(0o755))?;
+    let serves = serves.to_str().ok_or("a path in UTF-8")?;
+    Origin::git(&checks.checkout, &["config", "remote.origin.uploadpack", serves])?;
+
+    thread::scope(|scope| -> Outcome {
+        let held = scope.spawn(|| checks.at_merge(&COMPANY.parse().expect("a request"), Some((&first, &paths))));
+        let gate = fs::File::options().write(true).open(&gate)?;
+        let other = "https://github.com/your-login/your-company/pull/6".parse()?;
+        let told = checks.at_merge(&other, Some((&second, &paths)))?.ok_or("the other's")?;
+        assert!(told.contains(second.as_str()), "{told}");
+        assert!(!held.is_finished());
+        drop(gate);
+        let told = held.join().expect("the first check")?.ok_or("the first's")?;
+        assert!(told.contains(first.as_str()), "{told}");
+        Ok(())
+    })
+}
+
+/// A head whose files are not read yet is told in the company's repository alone. Break: tell nothing.
+#[test]
+fn a_head_whose_files_are_not_read_is_told() -> Outcome {
+    let origin = Origin::open()?;
+    let checks = origin.checks();
+    let told = checks.at_merge(&COMPANY.parse()?, None)?.ok_or("words")?;
+    assert!(told.ends_with("are not read yet"), "{told}");
+    assert_eq!(
+        checks.at_merge(&"https://github.com/lin/other/pull/2".parse()?, None)?,
+        None
+    );
+    Ok(())
+}
+
+/// A daemon whose check of a merge takes longer than its caller waits.
+struct Busy;
+
+impl Daemon for Busy {
+    fn ask_line(&self, _: &str, _: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        Err(Unanswered::Late(deadline))
+    }
+}
+
+/// A check that did not end in time is told, so that nobody takes silence for "nothing found". Break: print nothing.
+#[test]
+fn a_check_that_takes_too_long_is_told() {
+    let told = KeptChecks::told_by(&Busy, &COMPANY.parse().expect("a request"));
+    let words = format!("`co settings check` at the merge of {COMPANY} did not end within 10s: ask again");
+    assert_eq!(told, Some(words));
+}
+
 /// A fault that main has stops no merge and is told, wherever its file is laid; one the merge adds stops it. Breaks:
 /// refuse every fault of the merge; or compare faults with the folder they name.
 #[test]
@@ -1676,6 +1797,10 @@ fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
         matches!(&told, Ok(Files::Pass(told)) if told.contains(hook)),
         "{told:?}"
     );
+    // A way back may take a file away with it.
+    tried(&version, &format!("{hook}\",\"docs/gone.md"))?;
+    let told = origin.lets(COMPANY, &version)?;
+    assert!(matches!(&told, Ok(Files::Pass(_))), "{told:?}");
     Ok(())
 }
 

@@ -9,6 +9,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use co_cli::cmd::run::order::OrderArgs;
+use co_cli::cmd::run::start::QUEUED;
 use co_core::company::OWNER;
 use co_core::{At, Home, RunRef};
 use co_fixtures::Program as _;
@@ -1237,6 +1238,34 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
         assert!(said.contains("acts in the owner's name"), "{words:?}: {said}");
     }
     assert_eq!(case.journal(), ran);
+}
+
+/// A stand-in's call whose run goes into the queue ends without success and says that no result is there yet, so a
+/// script stops; a light one ends with the program's own code. Breaks: end a stand-in's queued call with 0; or end a light
+/// one with the queue's code.
+#[test]
+fn a_stand_in_s_queued_call_ends_without_a_result_and_a_light_one_with_its_own() {
+    let case = Case::new();
+    let start = |args: &[&str]| {
+        let mut command = case.co(&case.path("clone"), "ada");
+        command
+            .arg("cargo")
+            .arg("--stand-in")
+            .args(args)
+            .output()
+            .expect("co runs")
+    };
+    let queued = start(&["t", "-p", "engine", "a_name"]);
+    assert_eq!(queued.status.code(), Some(i32::from(QUEUED)));
+    let said = String::from_utf8_lossy(&queued.stdout);
+    assert!(said.contains("cargo: no result yet"), "{said}");
+    case.ended(1);
+    let light = start(&["metadata", "--no-deps"]);
+    assert!(light.status.success(), "{}", String::from_utf8_lossy(&light.stderr));
+    assert_eq!(
+        case.journal(),
+        "cargo test -p engine a_name\ncargo metadata --no-deps\n"
+    );
 }
 
 /// Break: read every task's log to compute `caller.leads` during `co run add`, read the staff log more than once, or

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{PullRequestRef, Refusal, Sha};
+use co_core::{PullRequestRef, Refusal, Sha, Subject, SubjectError};
 use co_github::{GitHub, Source};
 use co_messages::queue::QueueCheck;
 use co_review::answers::{Callers, NoCallers};
@@ -23,7 +23,8 @@ use crate::{Checked, Command, Context};
 /// of its title, description or thread.
 #[derive(Debug, Args)]
 pub struct DiffArgs {
-    /// PR link.
+    /// PR link. A push has none: `co pr push` without --seen prints its change.
+    #[arg(value_parser = DiffArgs::pull_request)]
     pr: PullRequestRef,
     /// A clone of the PR's repository; default: the current directory. A commit it lacks is fetched beside it.
     #[arg(long, default_value = ".")]
@@ -60,6 +61,17 @@ impl Command for DiffArgs {
 }
 
 impl DiffArgs {
+    /// A PR link; a push is sent to the command that prints its change.
+    fn pull_request(text: &str) -> Result<PullRequestRef, String> {
+        match text.parse::<Subject>() {
+            Ok(Subject::Push(push)) => Err(format!(
+                "{push} has no pull request: `co pr push {push} --sha <commit> --from <clone>` without --seen prints its \
+                 change, its commits and what it lacks, with the digest its pusher sees."
+            )),
+            _ => text.parse().map_err(|e: SubjectError| e.to_string()),
+        }
+    }
+
     /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where the
     /// clone lacks one, from `source`. Behind it stand the questions its reader answers with a verdict, recorded in what
     /// `acting` gives, or why they were not put: the change is read all the same.

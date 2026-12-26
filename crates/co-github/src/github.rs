@@ -125,6 +125,9 @@ pub trait GitHub: Sync {
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText>;
     /// The repo's default branch on GitHub.
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
+    /// Whether a ruleset or a branch protection guards `branch` of `repo`, a branch not made yet too where a ruleset
+    /// names it.
+    fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool>;
     /// The open PR whose head is `branch` of `repo` itself; none where no such PR is open.
     fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.

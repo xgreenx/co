@@ -38,7 +38,7 @@ use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
 use co_page::rows::{self, Rows, RowsRoute};
 use co_page::steps::{self, StepsRoute, Walked};
-use co_page::stream::{Changes, Held, Key, Stream, StreamRoute};
+use co_page::stream::{Changes, Held, Key, Stream, StreamRoute, Topic};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
@@ -1300,8 +1300,12 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
         "page.stream?change=1",
-        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=-1",
-        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=1&poll=9",
+        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=-1&of=table",
+        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=1&of=table&poll=9",
+        "page.stream?of=table",
+        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=1&of=",
+        "page.stream?topics=",
+        "page.stream?topics=table,secret",
         "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0",
         "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0&poll=9",
     ] {
@@ -1396,15 +1400,19 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 }
 
 /// Break: leave out what the page holds, and it gets the whole state at every change; or keep a copy of the answer, and
-/// a page that waits gets an old one at once.
+/// a page that waits gets an old one at once; or refuse or answer whole a page that knows no topics.
 #[test]
 fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let held = Held {
         started: "2026-05-04T09:00:00+00:00".parse().expect("a moment"),
         change: 7,
+        topics: [Topic::Table, Topic::Staff].into(),
     };
     let changes = Changes {
-        held: Held { change: 8, ..held },
+        held: Held {
+            change: 8,
+            ..held.clone()
+        },
         whole: false,
         set: Vec::new(),
         gone: vec![Key::Epic("T-0001".parse().expect("a task"))],
@@ -1412,17 +1420,31 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let company = Company::default().replies::<StreamRoute>(&Reply::Answer(changes.clone()));
     let page = Page::of(company.clone());
 
-    for known in [None, Some(held), Some(held)] {
-        let query = known.map_or_else(String::new, |held| {
-            format!("?started=2026-05-04T09:00:00%2B00:00&change={}", held.change)
-        });
+    let known = "started=2026-05-04T09:00:00%2B00:00&change=7&of=table,staff";
+    let staff = || BTreeSet::from([Topic::Staff]);
+    let table = || BTreeSet::from([Topic::Table]);
+    let without_topics = Held {
+        topics: table(),
+        ..held
+    };
+    for (query, known, topics) in [
+        (String::new(), None, table()),
+        ("?topics=staff".to_owned(), None, staff()),
+        (
+            "?started=2026-05-04T09:00:00%2B00:00&change=7".to_owned(),
+            Some(without_topics),
+            table(),
+        ),
+        (format!("?{known}&topics=staff"), Some(held.clone()), staff()),
+        (format!("?{known}&topics=staff"), Some(held), staff()),
+    ] {
         let answer = page.get(&format!("/answers/page.stream{query}"));
         assert_eq!(
             serde_json::from_str::<Changes>(&answer.body).expect("the answer"),
             changes
         );
         let poll = StreamRoute::POLL;
-        assert_eq!(company.asked::<StreamRoute>(), [Stream { known, poll }]);
+        assert_eq!(company.asked::<StreamRoute>(), [Stream { known, topics, poll }]);
     }
 }
 

@@ -33,6 +33,8 @@ use crate::cmd::update::web::{WEB, Web};
 /// The company's own table, and the ones beside the settings that a program of co reads.
 const COMPANY: &str = "company.toml";
 const TABLES: [&str; 3] = [COMPANY, "web.toml", FILE];
+/// The folders of a checkout whose files the check reads, beside those that its settings name.
+const FOLDERS: [&str; 3] = ["build", "docs", "personality"];
 /// The most bytes of the documents that a role's text points at, together: each session reads them at its start.
 const DOCUMENTS: usize = 19_000;
 /// The most bytes of one rule.
@@ -99,6 +101,17 @@ impl Found {
             Err(why) => found.wrong.push(why.to_string()),
         }
         Ok(found)
+    }
+
+    /// Whether the check reads one of `paths` of the checkout whose settings are `build`.
+    pub fn reads(build: &Build, paths: &[String]) -> bool {
+        let texts = build.read::<Expected>(FILE).map(|expected| expected.texts);
+        let texts = texts.unwrap_or_default();
+        let places = FOLDERS.into_iter().chain([SETTINGS]).chain(Laid::ALL.map(Laid::path));
+        let places: Vec<&Path> = places.chain(texts.iter().map(String::as_str)).map(Path::new).collect();
+        paths
+            .iter()
+            .any(|path| places.iter().any(|place| Path::new(path).starts_with(place)))
     }
 
     /// Each thing that is wrong.
