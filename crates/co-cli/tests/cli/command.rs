@@ -1215,6 +1215,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr apart oven --because w",
                 "pr take",
                 "pr take https://github.com/ada/company/pull/9",
+                "pr propose https://github.com/ada/company/pull/9 --none busy",
                 "wait add ask --recommend yes",
                 "wait edit 1 --why because",
                 "wait done 1",

@@ -1,0 +1,253 @@
+//! The drafts of a design: who hands one in, who sees it when, and what goes out.
+
+use std::sync::Arc;
+
+use co_core::{
+    PrTagged,
+    Presence,
+    ScopePlaces,
+};
+use co_fixtures::tasks::{
+    URL,
+    pull,
+};
+use co_messages::answer::Answer;
+use co_watch::{
+    calls::CallNews,
+    designdrafts::{
+        DesignDrafts,
+        DraftText,
+        HandIn,
+        HandInRoute,
+        Handed,
+    },
+    duty::Passed,
+};
+
+use crate::calls::{
+    ARCHITECT,
+    DRAFT,
+    FIRST,
+    LEAD,
+    SECOND,
+    Seats,
+    asking,
+};
+
+/// Words that stand in a draft alone.
+const OURS: &str = "One table of dishes.";
+const THEIRS: &str = "Two tables, joined.";
+
+fn draft(text: &str) -> Handed {
+    Handed::Draft(text.to_owned().try_into().unwrap())
+}
+
+impl Seats {
+    /// A design that calls an architect and a developer from `at` on, each of whom took the seat.
+    fn designing(at: &str) -> Seats {
+        let mut seats = Seats::called_for(at);
+        seats.turn();
+        for member in [ARCHITECT, FIRST] {
+            seats.take(member, Some(URL)).unwrap();
+        }
+        seats
+    }
+
+    /// The same, whose seats nobody took.
+    fn called_for(at: &str) -> Seats {
+        let seats = Seats::of(DRAFT);
+        seats.desk.at(at);
+        seats.desk.tasks.clock().set(at.parse().unwrap());
+        for role in ["architect", "developer"] {
+            let seat = PrTagged {
+                url: pull(URL),
+                importance: format!("design:{role}"),
+                groups: vec![vec![role.to_owned()]],
+                holds: ScopePlaces::default(),
+            };
+            seats.write(LEAD, seat);
+        }
+        seats
+    }
+
+    /// What `member` hears when they hand in `handed`.
+    fn hand_in(&self, member: &str, handed: Handed) -> Result<String, String> {
+        let hand_in = HandIn {
+            pr: pull(URL),
+            handed,
+        };
+        let drafts = &*self.duty.drafts;
+        Answer::<HandInRoute>::answer(drafts, &asking(member), hand_in)
+            .map(|are| are.to_string())
+            .map_err(|refusal| refusal.to_string())
+    }
+
+    /// One pass of the drafts' duty at `now`: whom it told, by name, and the words.
+    fn sent(&self, now: &str) -> Vec<(String, String)> {
+        self.desk.at(now);
+        let mut duty = DesignDrafts {
+            drafts: Arc::clone(&self.duty.drafts),
+            next: None,
+        };
+        let Passed::Told(ids) = self.desk.duties.turn(&mut duty) else {
+            panic!("the pass did not run")
+        };
+        let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
+        let mut sent: Vec<_> = sent.map(|sent| (sent.to.join(" "), sent.text)).collect();
+        sent.sort();
+        sent
+    }
+
+    /// The daemon starts anew over what it kept.
+    fn starts_anew(&mut self) {
+        self.duty.drafts = Arc::new(Seats::drafts(
+            &self.desk,
+            &self.duty.staff,
+            &self.duty.board,
+            &CallNews::of(Arc::clone(&self.desk.room)),
+        ));
+    }
+}
+
+const CALLED: &str = "2026-12-20T10:00:00Z";
+const SOON: &str = "2026-12-20T10:05:00Z";
+const BEFORE_THE_END: &str = "2026-12-20T10:29:00Z";
+const AT_THE_END: &str = "2026-12-20T10:30:00Z";
+
+/// Breaks: take a draft from a member who has no seat of the design; take a second one, or one after the others went out;
+/// or answer with more than how many are in.
+#[test]
+fn a_draft_is_kept_and_shown_to_nobody() {
+    let seats = Seats::designing(CALLED);
+    seats.second("dry-second", Presence::Idle);
+
+    assert_eq!(
+        seats.hand_in(ARCHITECT, draft(OURS)).unwrap(),
+        "1 of 2 are in"
+    );
+    assert_eq!(seats.sent(SOON), [], "nobody hears of a draft alone");
+
+    for (member, why) in [
+        (SECOND, "waits for no draft of yours"),
+        (LEAD, "waits for no draft of yours"),
+        (ARCHITECT, "nobody changes theirs"),
+    ] {
+        let refused = seats.hand_in(member, draft(THEIRS)).unwrap_err();
+        assert!(refused.contains(why), "{member}: {refused}");
+        assert!(!refused.contains(OURS), "{member}: {refused}");
+    }
+    let shown = seats.duty.board.seats(&pull(URL)).unwrap();
+    assert!(!format!("{shown:?}").contains(OURS), "{shown:?}");
+
+    seats.hand_in(FIRST, draft(THEIRS)).unwrap();
+    let sent = seats.sent(SOON);
+    assert!(sent.iter().all(|(_, text)| text.contains(OURS)), "{sent:?}");
+}
+
+/// Breaks: wait for the time though all are in; send once more after a restart, or at the next pass; or keep silent about
+/// who writes the design.
+#[test]
+fn all_drafts_go_out_once_as_soon_as_the_last_is_in() {
+    let mut seats = Seats::designing(CALLED);
+    seats.hand_in(FIRST, draft(THEIRS)).unwrap();
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    seats.starts_anew();
+
+    let sent = seats.sent(SOON);
+
+    let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, FIRST]);
+    for (_, text) in &sent {
+        for words in [
+            OURS,
+            THEIRS,
+            "2 of 2 are in",
+            "dry-architect writes `design.md`",
+        ] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
+    }
+    seats.starts_anew();
+    assert_eq!(seats.sent(AT_THE_END), []);
+}
+
+/// Breaks: hold the drafts back until the last role answered; leave out who is missing; ask the lead though two are in, or
+/// ask them twice; or take a draft after the others went out.
+#[test]
+fn the_drafts_go_out_when_their_time_is_over() {
+    let mut seats = Seats::designing(CALLED);
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    assert_eq!(seats.sent(BEFORE_THE_END), []);
+
+    let sent = seats.sent(AT_THE_END);
+
+    let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, LEAD]);
+    for (_, text) in &sent {
+        assert!(text.contains("1 of 2 are in"), "{text}");
+        assert!(text.contains("None came from the developer"), "{text}");
+    }
+    assert!(
+        sent[1].1.contains("Is one draft enough for the design"),
+        "{}",
+        sent[1].1
+    );
+    let late = seats.hand_in(FIRST, draft(THEIRS)).unwrap_err();
+    assert!(late.contains("went out at"), "{late}");
+    seats.starts_anew();
+    assert_eq!(seats.sent("2026-12-20T11:30:00Z"), []);
+}
+
+/// Breaks: count a reason as a draft, and nobody is asked who writes the design; or send the reason to nobody.
+#[test]
+fn a_reason_for_no_draft_is_in_and_is_no_draft() {
+    let seats = Seats::designing(CALLED);
+    let why = Handed::Nothing("I built the old one.".to_owned().try_into().unwrap());
+    seats.hand_in(ARCHITECT, why).unwrap();
+    assert_eq!(
+        seats.hand_in(FIRST, draft(THEIRS)).unwrap(),
+        "2 of 2 are in"
+    );
+
+    let sent = seats.sent(SOON);
+
+    let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, FIRST, LEAD]);
+    let all =
+        |(_, text): &(String, String)| text.contains("No draft: I built the old one.");
+    assert!(sent.iter().all(all), "{sent:?}");
+    assert!(sent[2].1.contains("Who writes the design"), "{}", sent[2].1);
+}
+
+/// Breaks: call the role again whose draft is in, once the time of its reader is over; or call a role for a draft after
+/// all went out.
+#[test]
+fn a_role_whose_draft_is_in_is_called_no_more() {
+    let mut seats = Seats::called_for(CALLED);
+    seats.turn();
+    seats.take(ARCHITECT, Some(URL)).unwrap();
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    seats.desk.at(BEFORE_THE_END);
+    seats.turn();
+    let open = |seats: &Seats| -> Vec<String> {
+        let shown = seats.duty.board.seats(&pull(URL));
+        let seats = shown.into_iter().flat_map(|shown| shown.seats);
+        seats.flat_map(|seat| seat.group).collect()
+    };
+    assert_eq!(open(&seats), ["developer"]);
+    assert_eq!(seats.open(ARCHITECT), 0, "their ask is over");
+
+    seats.sent(AT_THE_END);
+    seats.turn();
+    assert_eq!(open(&seats), Vec::<String>::new());
+}
+
+/// Break: let a draft be as long as its writer likes, and nobody reads five of them.
+#[test]
+fn a_draft_has_at_most_25_lines() {
+    let of = |lines: usize| DraftText::try_from("a line\n\n".repeat(lines));
+    assert!(of(DraftText::LINES).is_ok());
+    assert!(of(DraftText::LINES + 1).is_err());
+    assert!(DraftText::try_from(" \n ".to_owned()).is_err());
+    assert!(DraftText::try_from("a".repeat(4_001)).is_err());
+}

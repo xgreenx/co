@@ -106,6 +106,7 @@ use co_watch::{
         SeatTakes,
         TakeRoute,
     },
+    designdrafts::DraftBox,
     duty::{
         Duty as _,
         Passed,
@@ -144,11 +145,11 @@ const TASK: &str = "T-0001";
 const LINKED: &str = "2026-12-17T10:00:00Z";
 const NOW: &str = "2026-12-17T10:05:00Z";
 const AUTHOR: &str = "local_developer";
-const FIRST: &str = "local_peer";
-const SECOND: &str = "local_second";
-const LEAD: &str = "local_team-lead";
+pub(crate) const FIRST: &str = "local_peer";
+pub(crate) const SECOND: &str = "local_second";
+pub(crate) const LEAD: &str = "local_team-lead";
 const OTHER_LEAD: &str = "local_other-lead";
-const ARCHITECT: &str = "local_architect";
+pub(crate) const ARCHITECT: &str = "local_architect";
 const MANAGER: &str = "local_manager";
 /// The request's next commit.
 const NEXT: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -158,7 +159,7 @@ const DESIGN: &str = "build/roles.toml";
 
 /// What the members do, as a test sets it.
 #[derive(Clone, Default)]
-struct Rows(Arc<Mutex<Vec<StaffRow>>>);
+pub(crate) struct Rows(Arc<Mutex<Vec<StaffRow>>>);
 
 impl Attendance for Rows {
     fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {
@@ -168,7 +169,7 @@ impl Attendance for Rows {
 
 /// A request as GitHub tells it: its head, whether it is a draft, and what its checks came to there.
 #[derive(Clone)]
-struct Told {
+pub(crate) struct Told {
     sha: &'static str,
     /// The login of the person who opened it; none for our App.
     by: Option<&'static str>,
@@ -187,6 +188,12 @@ const READY: Told = Told {
     draft: false,
     checks: Some(RollupState::Pending),
     file: PLAIN,
+};
+
+/// The same while it is a draft.
+pub(crate) const DRAFT: Told = Told {
+    draft: true,
+    ..READY
 };
 
 impl From<Told> for FakeGitHub {
@@ -231,10 +238,10 @@ impl Told {
 }
 
 /// A desk with the staffed task, whose developer wrote PR 9, and the duty over it.
-struct Seats {
-    desk: Desk,
+pub(crate) struct Seats {
+    pub(crate) desk: Desk,
     rows: Rows,
-    duty: Calls<FakeGitHub, Rows>,
+    pub(crate) duty: Calls<FakeGitHub, Rows>,
 }
 
 impl Seats {
@@ -244,8 +251,26 @@ impl Seats {
         self.duty.github = github;
     }
 
+    /// The drafts of the designs, as the daemon of `desk` keeps them.
+    pub(crate) fn drafts(
+        desk: &Desk,
+        staff: &Arc<KeptStaff>,
+        board: &CallBoard,
+        news: &CallNews,
+    ) -> DraftBox {
+        let told = desk.tasks.suite().root().join("told");
+        fs::create_dir_all(&told).unwrap();
+        DraftBox::open(
+            told.join(DraftBox::FILE),
+            Arc::clone(staff),
+            board.clone(),
+            news.clone(),
+        )
+        .unwrap()
+    }
+
     /// `told` with a peer, a team lead, an architect and the manager, each at rest, and its author at work.
-    fn of(told: Told) -> Seats {
+    pub(crate) fn of(told: Told) -> Seats {
         let desk = Desk::planned(&[]);
         desk.at(NOW);
         let mut config = Config::load(&Build::compiled()).unwrap();
@@ -253,18 +278,22 @@ impl Seats {
             Some(LINKED.parse::<jiff::Timestamp>().unwrap().into());
         let rows = Rows::default();
         let github: Arc<FakeGitHub> = Arc::new(told.into());
+        let staff = Arc::new(KeptStaff::of(Arc::clone(desk.store.reading())));
+        let (news, board) = (CallNews::of(Arc::clone(&desk.room)), CallBoard::default());
+        let drafts = Arc::new(Seats::drafts(&desk, &staff, &board, &news));
         let duty = Calls {
-            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+            staff,
             store: Arc::clone(desk.store.reading()),
             sends: desk.duties.sends.clone(),
             carry: desk.carry(&github),
             github,
             settings: configured(config, StaffLimits::default()),
             attendance: rows.clone(),
-            news: CallNews::of(Arc::clone(&desk.room)),
-            board: CallBoard::default(),
+            news,
+            board,
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
             sides: Arc::new(Other(Vec::new())),
+            drafts,
             looked: Looked::default(),
         };
         let seats = Seats { desk, rows, duty };
@@ -279,7 +308,7 @@ impl Seats {
     }
 
     /// A second developer who may read it, in `state`.
-    fn second(&self, called: &str, state: Presence) {
+    pub(crate) fn second(&self, called: &str, state: Presence) {
         self.desk.hire(SECOND, called, "developer");
         self.is(SECOND, "developer", state);
     }
@@ -330,7 +359,7 @@ impl Seats {
         self.duty.news.hear(&moved());
     }
 
-    fn write(&self, by: &str, body: impl Into<Body>) {
+    pub(crate) fn write(&self, by: &str, body: impl Into<Body>) {
         self.desk
             .tasks
             .append(TASK, &session(by), body.into(), None)
@@ -365,7 +394,7 @@ impl Seats {
     }
 
     /// `member` takes the seat of `url`, or the oldest.
-    fn take(&self, member: &str, url: Option<&str>) -> Result<String, String> {
+    pub(crate) fn take(&self, member: &str, url: Option<&str>) -> Result<String, String> {
         let taken =
             Answer::<TakeRoute>::answer(&self.takes(), &asking(member), url.map(pull));
         taken.map_err(|refusal| refusal.to_string())
@@ -382,7 +411,7 @@ impl Seats {
     }
 
     /// One turn: whom it told, in the order of their names, and the words.
-    fn turn(&mut self) -> Vec<(String, String)> {
+    pub(crate) fn turn(&mut self) -> Vec<(String, String)> {
         let passed = self.desk.duties.turn(&mut self.duty);
         let Passed::Told(ids) = passed else {
             panic!("the turn did not run: {passed:?}")
@@ -432,7 +461,7 @@ impl Seats {
     }
 
     /// How many asks `member` has open.
-    fn open(&self, member: &str) -> usize {
+    pub(crate) fn open(&self, member: &str) -> usize {
         self.desk
             .room
             .read(|mailroom| mailroom.inbox(member).queue().count())
@@ -504,7 +533,7 @@ fn moved() -> GitHubEvent {
     }
 }
 
-fn asking(member: &str) -> Asking {
+pub(crate) fn asking(member: &str) -> Asking {
     Asking {
         name: name(member).parse().unwrap(),
         member: member.parse().unwrap(),
@@ -575,11 +604,7 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
 /// roles then; or ask for a review of it before.
 #[test]
 fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
-    let draft = Told {
-        draft: true,
-        ..READY
-    };
-    let mut seats = Seats::of(draft);
+    let mut seats = Seats::of(DRAFT);
     for role in ["architect", "developer"] {
         let seat = PrTagged {
             url: pull(URL),
@@ -598,6 +623,8 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     }
     let ask = seats.take(ARCHITECT, Some(URL)).unwrap();
     assert!(ask.contains("waits for your design"), "{ask}");
+    assert!(ask.contains("What [] of T-0001 is for."), "{ask}");
+    assert!(ask.contains("co pr propose"), "{ask}");
     assert!(!ask.contains("co verdict"), "{ask}");
     assert_eq!(seats.called(), Vec::<String>::new(), "each hears once");
 
@@ -1231,6 +1258,10 @@ pub(crate) struct Other(pub(crate) Vec<String>);
 impl KnowsSides for Other {
     fn sides(&self, _: &str, _: &PullRequestRef) -> Vec<String> {
         self.0.clone()
+    }
+
+    fn brief(&self, task: &str, rows: &[String]) -> String {
+        format!("What {rows:?} of {task} is for.")
     }
 }
 

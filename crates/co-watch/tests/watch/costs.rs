@@ -185,7 +185,10 @@ use co_watch::{
 };
 
 use crate::{
-    calls::Other,
+    calls::{
+        Other,
+        Seats,
+    },
     crowded::{
         self,
         Judge,
@@ -656,16 +659,22 @@ impl Company {
         let mut config = Config::load(&Build::compiled()).unwrap();
         config.routing.reviewers_called =
             Some("2026-12-01T00:00:00+00:00".parse().unwrap());
+        let staff = self.staff();
+        let (news, board) = (
+            CallNews::of(Arc::clone(&self.desk.room)),
+            CallBoard::default(),
+        );
+        let drafts = Arc::new(Seats::drafts(&self.desk, &staff, &board, &news));
         Calls {
-            staff: self.staff(),
+            staff,
             store: Arc::clone(self.desk.store.reading()),
             sends: self.desk.duties.sends.clone(),
             carry: self.desk.carry(&self.github),
             github: Arc::clone(&self.github),
             settings: configured(config, StaffLimits::default()),
             attendance: self.at_rest(),
-            news: CallNews::of(Arc::clone(&self.desk.room)),
-            board: CallBoard::default(),
+            news,
+            board,
             pushes: Pushes(
                 self.desk
                     .tasks
@@ -674,6 +683,7 @@ impl Company {
                     .join(Pushes::FILE),
             ),
             sides: Arc::new(Other(Vec::new())),
+            drafts,
             looked: CallsLooked::default(),
         }
     }

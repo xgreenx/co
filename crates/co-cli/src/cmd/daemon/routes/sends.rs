@@ -34,6 +34,7 @@ use co_watch::{
         SeatTakes,
         TakeRoute,
     },
+    designdrafts::HandInRoute,
     unbegun::MovesByHand,
 };
 
@@ -108,6 +109,10 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
+            Arc::new(Served::<HandInRoute, _>::of(
+                Arc::clone(&self.drafts),
+                identify.clone(),
+            )),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(

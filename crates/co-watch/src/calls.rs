@@ -100,6 +100,11 @@ pub use board::{
 };
 
 use crate::{
+    designdrafts::{
+        DraftBox,
+        DraftText,
+        WITHIN,
+    },
     duty::{
         Duty,
         News,
@@ -133,6 +138,10 @@ pub trait KnowsSides: Send + Sync {
     /// Each of them with what both share, and its request at the commit that the author of `pr`, of `task`, compared; none
     /// where it has none.
     fn sides(&self, task: &str, pr: &PullRequestRef) -> Vec<String>;
+
+    /// What whoever designs `rows` of `task` has to know: their goal, what the owner decided for them, and what to ask of
+    /// a design.
+    fn brief(&self, task: &str, rows: &[String]) -> String;
 }
 
 /// The duty: one pass at each change of a task and each event of a request.
@@ -157,8 +166,10 @@ pub struct Calls<G, A> {
     pub board: CallBoard,
     /// Where it is written whom the files that the approves name would have called.
     pub pushes: Pushes,
-    /// What a request does one thing with, which its reviewers read beside it.
+    /// What a request does one thing with, which its reviewers read beside it, and what a design is of.
     pub sides: Arc<dyn KnowsSides>,
+    /// The drafts of the designs: a role that handed one in is called no more.
+    pub drafts: Arc<DraftBox>,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -172,6 +183,8 @@ struct Reviews {
     changes: Vec<String>,
     /// What it does one thing with.
     sides: Vec<String>,
+    /// What its designers have to know; empty for any request but a design that is a draft.
+    brief: String,
 }
 
 /// What a pass leaves for the next one.
@@ -196,6 +209,8 @@ struct Known {
     sha: Sha,
     /// Whether it was a draft: a design calls others then than once it is ready.
     draft: bool,
+    /// The roles that it called as a design.
+    design: Vec<Group>,
     reviews: Reviews,
 }
 
@@ -210,6 +225,7 @@ impl Looked {
             known.events != one.events
                 || known.sha != live.sha
                 || known.draft != live.draft
+                || known.design != one.design
         })
     }
 
@@ -335,6 +351,7 @@ impl Open {
         set: &Arc<SettingsSet>,
         questions: &TaskQuestions,
         looked: &Looked,
+        drafts: &DraftBox,
     ) -> Vec<Open> {
         let mut open = Vec::new();
         for task in &index.shared() {
@@ -348,11 +365,13 @@ impl Open {
                 }
                 let author = task.member_id(author);
                 let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                let same = looked
-                    .vacant
-                    .get(pr)
-                    .is_some_and(|known| known.events == events)
-                    && looked.found_by(set);
+                let seats = task.design_seats(pr).into_iter().flatten().cloned();
+                let awaited = drafts.awaited(pr, seats.collect());
+                let design: Vec<Group> =
+                    awaited.into_iter().map(|role| vec![role]).collect();
+                let same = looked.vacant.get(pr).is_some_and(|known| {
+                    known.events == events && known.design == design
+                }) && looked.found_by(set);
                 let mut one = Open {
                     pr: pr.clone(),
                     task: task.id.clone(),
@@ -363,7 +382,7 @@ impl Open {
                     outside: task.outside.get(pr).cloned(),
                     wrote: task.wrote.get(pr).cloned().unwrap_or_default(),
                     lead: None,
-                    design: task.design_seats(pr).into_iter().cloned().collect(),
+                    design,
                     own: OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links),
                     events,
                     changed: (!same).then(|| Arc::clone(task)),
@@ -399,6 +418,8 @@ struct Round<'a> {
     rows: &'a [StaffRow],
     /// What it does one thing with.
     sides: &'a [String],
+    /// What its designers have to know.
+    brief: &'a str,
     /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
 }
@@ -464,6 +485,7 @@ impl Words {
             ours,
             members,
             sides,
+            brief,
             ..
         } = round;
         let Open {
@@ -507,8 +529,12 @@ impl Words {
             let rows = rows.join(", ");
             return Words {
                 first: format!(
-                    "{pr} waits for your design of {rows}, as {positions}. {whose}\n`co pr diff {pr}` shows the goal, which is \
-                     all that stands there. Work out your own, 25 lines at most, before you read another's.{until}"
+                    "{pr} waits for your design of {rows}, as {positions}. {whose}\n\n{brief}\n\nWork out your own, {} lines at \
+                     most: how it works, who does what in which order, and what it leaves open. Ask none of the others what \
+                     they think. Hand it in with `co pr propose {pr} --body-file -`, or `--none \"<why>\"`: nobody sees it \
+                     before all are in, {} minutes after the call at the latest, and nobody changes theirs.{until}",
+                    DraftText::LINES,
+                    WITHIN.as_mins()
                 ),
                 again: String::new(),
                 offer: format!(
@@ -797,6 +823,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             vacant: vacant.collect(),
             changes,
             sides: self.sides.sides(&open.task, pr),
+            brief: match live.draft && !open.design.is_empty() {
+                true => self.sides.brief(&open.task, &open.rows),
+                false => String::new(),
+            },
         })
     }
 
@@ -892,6 +922,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                         events: one.events,
                         sha: live.sha.clone(),
                         draft: live.draft,
+                        design: one.design.clone(),
                         reviews: reviews.clone(),
                     };
                     kept.insert(one.pr.clone(), known);
@@ -1205,7 +1236,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let members = self.staff.members()?;
         let set = self.settings.now();
         let mut open = self.staff.read(|index, roster| {
-            Open::all((index, roster), &set, &questions, &self.looked)
+            Open::all(
+                (index, roster),
+                &set,
+                &questions,
+                &self.looked,
+                &self.drafts,
+            )
         })?;
         open.retain(|open| {
             let holds = self
@@ -1250,6 +1287,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 vacant: seats,
                 changes,
                 sides,
+                brief,
             }) = vacant.get(&one.pr)
             else {
                 continue;
@@ -1281,6 +1319,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 members: &members,
                 rows,
                 sides,
+                brief,
                 helpers: self.helpers(one, &members.roster),
             };
             let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =
