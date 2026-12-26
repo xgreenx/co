@@ -1,7 +1,7 @@
 //! The questions of a change put to its author by `co pr link`, and to the one reviewer that judges the answers by
 //! `co verdict`, with the questions of each reviewer's role.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::path::Path;
 
@@ -57,12 +57,20 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         }
     }
 
+    /// Reads the text of each of `files` that is not read yet, in one call.
+    fn fetch<'f>(&mut self, files: impl IntoIterator<Item = &'f str>) -> Result<(), CompanyError> {
+        let new = files.into_iter().filter(|file| !self.read.contains_key(*file));
+        let new: Vec<&str> = new.collect::<BTreeSet<&str>>().into_iter().collect();
+        if !new.is_empty() {
+            let AskedAt { pr, sha, .. } = self.at;
+            self.read.extend(self.github.file_texts(&pr.repo, &new, sha.as_str())?);
+        }
+        Ok(())
+    }
+
     /// The text of `file`; none where the head has no such file.
     fn text(&mut self, file: &str) -> Result<Option<&str>, CompanyError> {
-        if !self.read.contains_key(file) {
-            let text = self.github.file_text(&self.at.pr.repo, file, self.at.sha.as_str())?;
-            self.read.insert(file.to_owned(), text);
-        }
+        self.fetch([file])?;
         Ok(self.read.get(file).and_then(Option::as_deref))
     }
 
@@ -77,11 +85,19 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             asked.scopes = Some(Vec::new());
             return Ok(asked);
         };
-        let mut read = Vec::new();
-        for file in files
+        let changed = files
             .iter()
-            .filter(|file| file.moved().is_none() && questions.reads(&file.filename))
-        {
+            .filter(|file| file.moved().is_none() && questions.reads(&file.filename));
+        let answers = log.answers(self.at.sha);
+        // What the change holds at the head, and what an answer given before points to.
+        let held = changed.clone().filter(|file| file.status != "removed");
+        let shown = answers.values().filter_map(|(grounds, _)| match grounds {
+            Grounds::Shown { at, .. } => Some(at.file.as_str()),
+            Grounds::Cannot(_) => None,
+        });
+        self.fetch(held.map(|file| file.filename.as_str()).chain(shown))?;
+        let mut read = Vec::new();
+        for file in changed {
             let path = file.filename.as_str();
             // A file that the change removes has no text at the head.
             let removed = file.status == "removed";
@@ -106,7 +122,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             place.keep_new(&log.touched(set));
         }
         asked.limit = questions.at_once(files.iter().map(|file| file.changes).sum());
-        for (question, (grounds, _)) in log.answers(self.at.sha) {
+        for (question, (grounds, _)) in answers {
             let same = |point: &&AskedPoint| point.set == question.set && point.place.id() == question.place;
             let Some(point) = asked.points.iter().find(same) else {
                 continue;
@@ -284,6 +300,11 @@ impl Company<'_, Store> {
             if task.prs.get(at.pr).map(String::as_str) != Some(task.member_id(&self.session.id)) {
                 return Err(Refusal::new(format!("only the author of {} answers for it.", at.pr)).into());
             }
+            let grounds = given.answers.iter().filter_map(|given| match &given.says {
+                Says::Answer(GivenGrounds::Shown { file, .. }) => Some(file.as_str()),
+                _ => None,
+            });
+            texts.fetch(grounds)?;
             let mut answers: Vec<Answered> = Vec::new();
             for given in &given.answers {
                 let Says::Answer(grounds) = &given.says else {

@@ -7,16 +7,15 @@ use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{Home, HookRoom, Lenient, Refusal};
+use co_core::{Home, Lenient, Refusal};
 use serde::Deserialize;
 
 use crate::Context;
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::longrun::LongRuns;
-use crate::cmd::hook::mac::Mac;
-use crate::cmd::hook::notes::{Brought, Showable};
-use crate::cmd::hook::post::{Event, GAP, Output, PostInput};
+use crate::cmd::hook::notes::Brought;
+use crate::cmd::hook::post::{Event, GAP, HookAdditions, Output, PostInput};
 use crate::cmd::hook::refused::Gained;
 use crate::cmd::hook::triggers::FailedText;
 
@@ -105,33 +104,18 @@ impl FailedHook {
                 error: input.error,
             });
             let Gained { refused, ended } = lines.gained(&conversation, &text);
-            let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-            let mut room = HookRoom::hook();
-            for part in &added {
-                room.take(&format!("{part}{GAP}"));
-            }
-            added.extend(lines.within(room).added(
-                ctx.company.build(),
-                &conversation,
-                &calls,
-                &Mac::of(&ctx.company, &home),
-            ));
-            let mut room = HookRoom::hook();
-            room.take(&added.join(GAP));
-            let runs = LongRuns::of(&home, &conversation);
-            added.extend(runs.questions(ctx.company.build(), &ended, room));
-            let own = input.whose.step(call.as_ref());
-            let steps: Vec<Brought<'_>> = own.into_iter().chain(refused.iter().map(Brought::refused)).collect();
-            let mut room = HookRoom::hook();
-            room.take(&added.join(GAP));
-            let showable = Showable {
+            let additions = HookAdditions {
                 company: &ctx.company,
                 home: &home,
                 conversation: &conversation,
                 call: input.whose.call(),
-                room,
             };
-            added.extend(showable.note(&steps));
+            additions.add_lines(&refused, call.as_ref(), &mut added);
+            let runs = LongRuns::of(&home, &conversation);
+            additions.add_questions(&runs, &ended, &mut added);
+            let own = input.whose.step(call.as_ref());
+            let steps: Vec<Brought<'_>> = own.into_iter().chain(refused.iter().map(Brought::refused)).collect();
+            additions.add_note(&steps, &mut added);
         }
         if !added.is_empty() {
             Output::of(Event::PostToolUseFailure, added.join(GAP)).print(ctx)?;

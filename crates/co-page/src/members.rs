@@ -9,10 +9,9 @@ use co_core::{At, Clock, MemberName, Presence, Refusal, StaffRoute, StaffRow};
 use co_messages::members::KeptStaff;
 use co_messages::traffic::{OpenAsk, Start, TrafficRoute};
 use co_shown::{Line, PageScreen, Screens};
-use co_store::Plan;
 use co_store::raised::TellsQuestions;
 use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use serde::{Deserialize, Serialize};
 
 pub use stands::{Stands, Unable, Wait, WaitsFor};
@@ -135,8 +134,8 @@ where
         reasons.asked(self.asks());
         // The files are read once the staff is free again.
         for task in open {
-            match self.store.text(&task, TaskFile::Plan) {
-                Ok(text) => reasons.rows(&Plan::from(text.as_str())),
+            match self.store.plan(task.as_str()) {
+                Ok(plan) => reasons.rows(&plan),
                 Err(error) => tracing::warn!(%task, %error, "page.members: a plan is not read"),
             }
         }

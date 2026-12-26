@@ -7,18 +7,19 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, PrState, PullRequestRef, Repo, RunError, Sha};
+use co_core::{Command, CommandRunner as _, Done, IfThere as _, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
 use crate::act::TakenBack;
 use crate::github::Result;
 use crate::github::actions::Landed;
-use crate::github::ancestry::{Ancestry, Fork};
+use crate::github::ancestry::{Ancestry, Fork, Holds};
+use crate::github::copied::DIFF;
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
-use crate::github::pull_request::MergeMethod;
+use crate::github::pull_request::{Compare, MergeMethod};
 use crate::github::stamp::Stamp;
 
 /// How long one fetch may take, the first of a repository included.
@@ -31,6 +32,8 @@ const FIRST: &str = "first-size";
 const HEADS: &str = "refs/requests/";
 /// A commit's id, the moment it was committed, and what a copy of it keeps: its author, their moment and its subject.
 const WRITTEN: &str = "--format=%H %ct %ae %at %s";
+/// Where a commit is kept that was asked for by its id.
+const COMMITS: &str = "refs/commits/";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
 /// A fetch of what is named and nothing beside it.
@@ -103,6 +106,7 @@ impl Source {
         settings.extend([
             "http.followRedirects=false",
             "fetch.fsckObjects=true",
+            "core.hooksPath=/dev/null",
             "gc.autoDetach=false",
             "maintenance.autoDetach=false",
             // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.
@@ -227,6 +231,15 @@ impl<'a> Step<'a> {
     }
 }
 
+/// A request that brought a base on, and the files it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brought {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// The files, from the repository's root.
+    pub files: Vec<String>,
+}
+
 /// The copy of one repository.
 pub struct Mirror<'m> {
     source: &'m Source,
@@ -265,11 +278,89 @@ impl Mirror<'_> {
             self.keep(&wanted)?;
             self.bring(&wanted)?;
         }
-        let first = self.path.join(FIRST);
-        if !wanted.is_empty() && !first.exists() {
-            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
+        if !wanted.is_empty() {
+            self.weighed()?;
         }
         Ok(gone)
+    }
+
+    /// Keeps what it weighs after its first fetch.
+    fn weighed(&self) -> Result<()> {
+        let first = self.path.join(FIRST);
+        match first.exists() {
+            true => Ok(()),
+            false => fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error)),
+        }
+    }
+
+    /// The same, each of its gits ended after `deadline`.
+    pub fn within(self, deadline: Duration) -> Self {
+        Self {
+            git: self.git.with_deadline(deadline),
+            ..self
+        }
+    }
+
+    /// Fetches `commits` by their ids and holds them beside what it holds.
+    pub fn hold(&self, commits: &[&Sha]) -> Result<()> {
+        self.open()?;
+        let refs: Vec<String> = commits.iter().map(|one| format!("+{one}:{COMMITS}{one}")).collect();
+        match self.asks(&FETCH, &refs) {
+            Err(GitHubError::Failed { stderr, .. }) if stderr.contains("not our ref") => Err(GitHubError::Shape {
+                what: format!("a fetch from {}", self.repo),
+                answer: stderr,
+            }),
+            fetched => fetched.map(drop),
+        }?;
+        self.weighed()
+    }
+
+    /// Whether it is made, and holds all its objects itself.
+    fn whole(&self) -> Result<bool> {
+        if self.made() && self.path.join("objects/info/alternates").exists() {
+            return Err(self.unmade(&io::Error::other("it borrows from another repository")));
+        }
+        Ok(self.made())
+    }
+
+    /// Whether the history of `newer` holds `older`; none where it lacks one of them.
+    pub fn holds(&self, newer: &Sha, older: &Sha) -> Result<Option<bool>> {
+        if !self.whole()? {
+            return Ok(None);
+        }
+        let held = Ancestry::holds(self, newer.as_str(), older.as_str()).map_err(|source| GitHubError::Run {
+            command: format!("git merge-base --is-ancestor {older} {newer}"),
+            source,
+        })?;
+        Ok(match held {
+            Holds::Yes => Some(true),
+            Holds::No => Some(false),
+            Holds::NotHere => None,
+        })
+    }
+
+    /// What `head` changes since it left `base`; none where it lacks one of them.
+    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+        if !self.whole()? {
+            return Ok(None);
+        }
+        let failed = |command: String| move |source| GitHubError::Run { command, source };
+        let odd = |answer: &str| GitHubError::Shape {
+            what: format!("the copy of {} for {base} and {head}", self.repo),
+            answer: answer.to_owned(),
+        };
+        let fork = Ancestry::fork(self, base.as_str(), head.as_str());
+        let start = match fork.map_err(failed(format!("git merge-base {base} {head}")))? {
+            Fork::At(commit) => self.sha(&commit)?,
+            Fork::Apart => return Err(odd("they share no commit")),
+            Fork::NotHere => return Ok(None),
+        };
+        let done = self.ran(&[&DIFF[..], &[start.as_str(), head.as_str()]].concat());
+        let done = done
+            .and_then(Done::checked)
+            .map_err(failed(format!("git diff-tree {start} {head}")))?;
+        let compare = Compare::printed(&start, &done.stdout).ok_or_else(|| odd("git's diff does not read"))?;
+        Ok(Some(compare))
     }
 
     /// Lets go what it holds beside `wanted`.
@@ -456,6 +547,20 @@ impl Mirror<'_> {
         printed.lines().map(landing).collect()
     }
 
+    /// The requests that brought the base from `since` to `tip`, the oldest first, with the files each changed.
+    pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Brought>> {
+        let range = format!("{since}..{tip}");
+        let shape = ["--first-parent", "-m", "--reverse", "--name-only", "--format=%x00%s"];
+        let printed = self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
+        let requests = printed.split('\0').filter_map(|landed| {
+            let mut lines = landed.lines();
+            let pr = self.named(lines.next()?)?;
+            let files = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
+            Some(Brought { pr, files })
+        });
+        Ok(requests.collect())
+    }
+
     /// The pull request the first line of a merge names, as GitHub writes it: `… (#12)` or `Merge pull request #12 …`.
     fn named(&self, subject: &str) -> Option<PullRequestRef> {
         let squashed = subject
@@ -472,16 +577,28 @@ impl Mirror<'_> {
         })
     }
 
+    /// The file that says that the copy stands. It is written last and removed first, so a copy whose making or removal was
+    /// cut short is made again.
+    fn stands(&self) -> PathBuf {
+        self.path.join("info/attributes")
+    }
+
+    /// Whether the copy stands.
+    fn made(&self) -> bool {
+        self.stands().exists()
+    }
+
     /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
     fn open(&self) -> Result<()> {
-        // Written last, so a copy whose making was cut short is made again.
-        if self.path.join("info/attributes").exists() {
+        if self.made() {
             let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
             if self.size()? < first.parse().unwrap_or(0) + GROWN {
                 return Ok(());
             }
-            fs::remove_dir_all(&self.path).map_err(|error| self.unmade(&error))?;
+            fs::remove_file(self.stands()).map_err(|error| self.unmade(&error))?;
         }
+        let gone = fs::remove_dir_all(&self.path).if_there();
+        gone.map_err(|error| self.unmade(&error))?;
         self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
         Merging::prepare(&self.path).map_err(|error| self.unmade(&error))

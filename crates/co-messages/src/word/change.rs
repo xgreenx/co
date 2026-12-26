@@ -356,12 +356,12 @@ impl Changes<'_> {
             let task = write.load(&id.to_string())?;
             let row = match thing {
                 Thing::Row(row) => {
-                    let plan = Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str());
+                    let plan = write.plan(&task.id)?;
                     plan.unfinished_row(&row.to_string()).map(Box::new)
                 }
                 // The one a word cancels is still to be done, the one an undo gives back is not.
                 Thing::Cancel(row) => {
-                    let plan = Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str());
+                    let plan = write.plan(&task.id)?;
                     plan.one_row(&row.to_string()).ok().map(Box::new)
                 }
                 _ => None,

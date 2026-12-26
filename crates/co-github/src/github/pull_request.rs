@@ -250,16 +250,18 @@ impl fmt::Display for MergeMethod {
 }
 
 /// One file a compare or a PR changes.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileDiff {
     /// Its path.
     pub filename: String,
-    /// GitHub's status: added, removed, modified, renamed, changed.
+    /// GitHub's status: added, removed, modified, renamed, changed; from a copy, `added as` its mode for a link or a
+    /// program, and `changed to` its new one where the mode or type changes.
     pub status: String,
     /// The old path of a rename.
     pub previous_filename: Option<String>,
-    /// The blob the compare's head holds at its path; for a removed file, the one it held.
-    #[serde(rename = "sha")]
+    /// The blob the compare's head holds at its path; for a removed file, the one it held. None where GitHub leaves it
+    /// empty, as for a file whose mode alone changes: it doesn't say what became of that one.
+    #[serde(rename = "sha", default, deserialize_with = "FileDiff::blob_of")]
     pub blob: Option<String>,
     /// Its patch; None where GitHub gives none: binary, too large, a mode change or a rename with no edit.
     pub patch: Option<String>,
@@ -268,6 +270,11 @@ pub struct FileDiff {
 }
 
 impl FileDiff {
+    /// The blob that GitHub names; none for an empty text and for null.
+    fn blob_of<'de, D: Deserializer<'de>>(sha: D) -> Result<Option<String>, D::Error> {
+        Ok(Option::<String>::deserialize(sha)?.filter(|blob| !blob.is_empty()))
+    }
+
     /// The blob of a file renamed with no line changed, for which GitHub gives no patch. A binary file edited as it was
     /// renamed reads the same, so what tells two moves apart is the blob.
     pub fn moved(&self) -> Option<&str> {
@@ -314,10 +321,10 @@ impl<'f> From<&'f FileDiff> for Changed<'f> {
     }
 }
 
-/// GitHub's compare of `base...head`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A compare of `base...head`, as GitHub or a copy of the repository tells it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Compare {
-    /// The files of `merge-base(base, head)..head`, fewer than GitHub's cap of 300.
+    /// The files of `merge-base(base, head)..head`; GitHub tells fewer than 300.
     pub files: Vec<FileDiff>,
     /// The commit both sides share; empty where not read.
     pub merge_base: String,

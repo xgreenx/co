@@ -7,6 +7,7 @@ use co_core::{Event, EventError, Refuses, Subject, json_lines};
 use thiserror::Error;
 
 use super::{Task, TaskError, TaskFile};
+use crate::plan::Plan;
 use crate::store::{CURRENT, StoreError};
 
 /// A task log that folds to no task.
@@ -144,6 +145,11 @@ pub trait Tasks {
     /// The text of `file` in a task's folder, empty when it is missing.
     fn text(&self, task_id: &str, file: TaskFile) -> Result<String, StoreError> {
         self.text_at(&format!("{task_id}/{file}"))
+    }
+
+    /// A task's plan, with no rows where the file is missing.
+    fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
+        Ok(Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str())))
     }
 
     /// The text of the file spelt `path`, empty when it is missing.

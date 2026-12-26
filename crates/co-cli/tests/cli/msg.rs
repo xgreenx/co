@@ -756,31 +756,21 @@ fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() 
     }
 }
 
-/// Break: ask the joint request itself, name a linked pull request whose head it doesn't hold, or name one twice.
+/// Its reviewers read what it joins at its own head, where a draft it holds can have no review. Break: ask the requests
+/// its text links.
 #[test]
-fn a_joint_line_names_what_each_request_it_holds_lacks() {
-    let text = format!("Joins {}, {} and {0}; {} waits.\n", part(3), part(7), part(4));
+fn a_joint_line_names_what_the_joint_request_lacks() {
+    let text = format!("Joins {} and {}.\n", part(3), part(4));
     let (_, author) = Merging {
         digits: 12,
         joint: true,
         ..Merging::of("places-joint", &text)
     }
-    .places_told(|_, _| Ok(Some(groups(&["developer"]))));
-    assert_eq!(author, format!("still empty on {}: developer; ask one\n", part(3)));
-}
-
-/// Break: print nothing for no part, which reads as each place taken.
-#[test]
-fn a_joint_line_that_links_no_request_it_holds_says_so() {
-    let text = format!("Joins {} and {}.\n", part(7), part(4));
-    let (_, author) = Merging {
-        digits: 12,
-        joint: true,
-        ..Merging::of("places-unlinked", &text)
-    }
-    .places_told(|_, _| Ok(Some(Vec::new())));
-    let told = "cannot tell which reviews are missing: the text links no request this head holds\n";
-    assert_eq!(author, told);
+    .places_told(|pr, _| {
+        assert_eq!(*pr, part(7));
+        Ok(Some(groups(&["developer"])))
+    });
+    assert_eq!(author, "still empty: developer; ask one\n");
 }
 
 /// A merge line says how the head's required checks stand, to the manager and its author alike, and goes out however

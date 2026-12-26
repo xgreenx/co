@@ -5,7 +5,7 @@ use co_store::called::called;
 use co_store::order::Subtask;
 use co_store::steps::{GivenSteps, RowList, RowStep, RowSteps, StepList, StepRow, Steps};
 use co_store::store::Write;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use co_store::{Plan, Points, Row, RowState};
 
 use crate::company::{Company, CompanyError};
@@ -87,7 +87,7 @@ impl Company<'_> {
     pub fn steps_of(&self, row: &Subtask) -> Result<Steps, CompanyError> {
         let store = self.store;
         store.load(row.task.as_str())?;
-        let plan = Plan::from(store.text(row.task.as_str(), TaskFile::Plan)?.as_str());
+        let plan = store.plan(row.task.as_str())?;
         plan.one_row(&row.row).map_err(Refusal::of)?;
         let steps = RowSteps::of(&**store, row.task.as_str())?;
         Ok(steps.of_row(&row.row).cloned().unwrap_or_default())
@@ -228,9 +228,7 @@ impl Company<'_> {
         if !task.open() {
             return Err(Refusal::new(format!("{} is closed; its rows stay as they are.", task.id)).into());
         }
-        let row = Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str())
-            .one_row(&named.row)
-            .map_err(Refusal::of)?;
+        let row = write.plan(&task.id)?.one_row(&named.row).map_err(Refusal::of)?;
         let staff = self.staff()?;
         let own = self.member_of(&task, &staff).unwrap_or(&self.session.id);
         let leads = matches!(self.role(&task, &staff), Some(TEAM_LEAD | MANAGER));
