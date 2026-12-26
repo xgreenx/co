@@ -188,7 +188,7 @@ impl Approved {
                 let Ok(leads) = turns.leads(pr);
                 let leads = leads
                     .into_iter()
-                    .map(|member| Approved::name(task, roster, member))
+                    .map(|member| task.name_of(member, roster).to_owned())
                     .collect();
                 listed.push(Approved {
                     pr: pr.clone(),
@@ -201,16 +201,6 @@ impl Approved {
         }
         listed.sort_by_key(|approved| approved.since);
         listed
-    }
-
-    /// `member`'s name on `task`, else on the staff, else its session.
-    fn name(task: &Task, roster: &Roster, member: &str) -> String {
-        match task.names.get(member).filter(|name| !name.is_empty()) {
-            Some(name) => name.clone(),
-            None => roster
-                .by_session(member)
-                .map_or(member.to_owned(), |staff| staff.name.clone()),
-        }
     }
 
     /// How long it has waited at `now`: "2 h 10 min", "40 min".

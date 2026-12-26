@@ -1063,9 +1063,9 @@ impl Task {
             .find_map(|role| self.holding(&[role], gone).first().copied())
     }
 
-    /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id.
+    /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id. An empty one is none.
     pub fn name_of<'a>(&'a self, id: &'a str, staff: &'a Roster) -> &'a str {
-        let given = self.names.get(id).map(String::as_str);
+        let given = self.names.get(id).map(String::as_str).filter(|name| !name.is_empty());
         given
             .or_else(|| staff.by_session(id).map(|member| member.name.as_str()))
             .unwrap_or(id)
