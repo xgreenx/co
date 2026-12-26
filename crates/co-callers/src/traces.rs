@@ -121,7 +121,7 @@ impl Traces {
             head,
             index,
             behind,
-            gaps: graph.gaps().to_vec(),
+            gaps: above.gaps(),
             calls: links.collect(),
             items: kept
                 .iter()

@@ -8,7 +8,7 @@ use crate::traces::Traces;
 use crate::{Asked, Caller, Changed, Entry, Kind, Place, Reaches, Step, Way};
 use co_core::{Command, CommandRunner, RunError, Sha};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::time::Duration;
 
 /// How long git may take for one diff.
@@ -34,22 +34,22 @@ impl Index {
         runner: &dyn CommandRunner,
         read: impl FnOnce(&Graph<'_>, u32) -> T,
     ) -> Result<T, RunError> {
-        let own = asked.diff(&asked.base, &[], runner)?;
-        let own = Change::read(&own);
-        let files: Vec<&str> = own.0.keys().copied().collect();
+        let diff = asked.diff(&asked.base, runner)?;
+        let own = Change::read(&diff);
         let since;
-        let change = if self.commit == asked.base {
-            own
+        // What the change does, and all that is another way than the index has it.
+        let (change, moves) = if self.commit == asked.base {
+            (own, Change::whole(&diff))
         } else if self.commit == asked.head {
-            own.after()
+            (own.after(), Change::default())
         } else {
-            since = asked.diff(&self.commit, &files, runner)?;
-            Change::read(&since).only_with(&own)
+            since = asked.diff(&self.commit, runner)?;
+            (Change::read(&since).only_with(&own), Change::whole(&since))
         };
         let new = change
             .0
             .iter()
-            .filter(|(_, hunks)| hunks.0.iter().any(|hunk| !hunk.added.is_empty()));
+            .filter(|(_, hunks)| hunks.parts.iter().any(|hunk| !hunk.added.is_empty()));
         let head = Files {
             clone: asked.clone,
             commit: &asked.head,
@@ -60,7 +60,7 @@ impl Index {
             true => 0,
             false => asked.since(&self.commit, runner)?,
         };
-        Ok(read(&Graph::of(self, &change, &texts, &asked.head), behind))
+        Ok(read(&Graph::of(self, (&change, &moves), &texts, &asked.head), behind))
     }
 
     fn walk(&self, graph: &Graph<'_>, behind: u32) -> Reaches {
@@ -83,7 +83,7 @@ impl Index {
             index: self.commit.clone(),
             behind,
             changed: changed.collect(),
-            gaps: self.gaps.clone(),
+            gaps: above.gaps(),
         }
     }
 }
@@ -93,6 +93,8 @@ pub(crate) struct Above<'g, 'i> {
     pub(crate) graph: &'g Graph<'i>,
     /// Who names each item, each caller once, by the surest of its calls.
     callers: HashMap<u32, Vec<Names>>,
+    /// The calls that the index knows and the base no longer has: who called, then whom.
+    gone: BTreeSet<(u32, u32)>,
 }
 
 /// The next step from an item up to the entry point nearest to it; none where it is one itself.
@@ -101,13 +103,16 @@ type Nearest = HashMap<u32, Option<Names>>;
 impl<'g, 'i> Above<'g, 'i> {
     pub(crate) fn of(graph: &'g Graph<'i>) -> Above<'g, 'i> {
         let mut callers: HashMap<u32, Vec<Names>> = HashMap::new();
+        let mut gone = BTreeSet::new();
         let mut open: Vec<u32> = graph.starts().collect();
         while let Some(item) = open.pop() {
             if callers.contains_key(&item) {
                 continue;
             }
             let mut surest: Vec<Names> = Vec::new();
-            for names in graph.callers(item) {
+            let known = graph.callers(item);
+            gone.extend(known.gone.into_iter().map(|by| (by, item)));
+            for names in known.names {
                 match surest.iter_mut().find(|known| known.by == names.by) {
                     None => surest.push(names),
                     Some(known) if names.how.rank() < known.how.rank() => *known = names,
@@ -117,7 +122,24 @@ impl<'g, 'i> Above<'g, 'i> {
             open.extend(surest.iter().map(|names| names.by));
             callers.insert(item, surest);
         }
-        Above { graph, callers }
+        Above { graph, callers, gone }
+    }
+
+    /// What is missing, a sentence each: from the index, and of its calls since it was made.
+    pub(crate) fn gaps(&self) -> Vec<String> {
+        let name = |number: u32| self.graph.name(number);
+        let gone = self.gone.first().map(|(by, item)| {
+            let calls = match self.gone.len() {
+                1 => "1 call is".to_owned(),
+                calls => format!("{calls} calls are"),
+            };
+            format!(
+                "{calls} gone since the index was made, such as that of `{}` in `{}`.",
+                name(*item),
+                name(*by)
+            )
+        });
+        self.graph.gaps().iter().cloned().chain(gone).collect()
     }
 
     /// Everything above the changed names, those included.
@@ -258,7 +280,7 @@ impl Graph<'_> {
 impl<'d> Change<'d> {
     /// Itself as the lines after it tell it: for an index that knows them.
     fn after(mut self) -> Change<'d> {
-        for hunk in self.0.values_mut().flat_map(|hunks| &mut hunks.0) {
+        for hunk in self.0.values_mut().flat_map(|hunks| &mut hunks.parts) {
             hunk.old = hunk.new.clone();
         }
         self
@@ -266,9 +288,10 @@ impl<'d> Change<'d> {
 
     /// Its hunks whose new lines `own` changes too.
     fn only_with(mut self, own: &Change<'_>) -> Change<'d> {
+        self.0.retain(|file, _| own.0.contains_key(file));
         for (file, hunks) in &mut self.0 {
-            let own = own.0.get(file).map_or(&[][..], |own| &own.0);
-            for hunk in &mut hunks.0 {
+            let own = own.0.get(file).map_or(&[][..], |own| &own.parts);
+            for hunk in &mut hunks.parts {
                 let meets = own
                     .iter()
                     .any(|own| own.new.start <= hunk.new.end && hunk.new.start <= own.new.end);
@@ -298,8 +321,8 @@ impl Asked<'_> {
         Ok(String::from_utf8_lossy(&done.stdout).trim().parse().unwrap_or(u32::MAX))
     }
 
-    /// What git writes of `files` between `from` and the head, all files where none are named.
-    fn diff(&self, from: &Sha, files: &[&str], runner: &dyn CommandRunner) -> Result<String, RunError> {
+    /// What git writes of all files between `from` and the head.
+    fn diff(&self, from: &Sha, runner: &dyn CommandRunner) -> Result<String, RunError> {
         let fixed = [
             "diff",
             "-U0",
@@ -312,7 +335,7 @@ impl Asked<'_> {
             "--dst-prefix=b/",
         ];
         let ends = [from.as_str(), self.head.as_str(), "--"];
-        let command = Command::git(fixed.iter().chain(&ends).chain(files), GIT).cwd(self.clone);
+        let command = Command::git(fixed.iter().chain(&ends), GIT).cwd(self.clone);
         let done = runner.run(&command)?.checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
