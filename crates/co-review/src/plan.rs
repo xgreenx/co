@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use co_core::{CompanyRoles, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work};
 use co_store::called::called;
+use co_store::plan::RowChange;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
 use co_store::steps::{RowList, RowStep};
@@ -26,8 +27,8 @@ use crate::take::{Taker, Takes};
 pub struct Changed {
     /// The member's id on the task.
     pub member: String,
-    /// The rows, as written.
-    pub rows: Vec<String>,
+    /// The rows, each with its cells that changed.
+    pub rows: Vec<RowChange>,
     /// Whether one is new to it, so it hears its brief rather than the rows alone.
     pub new: bool,
 }
@@ -69,9 +70,9 @@ impl fmt::Display for Ended {
 }
 
 impl Changed {
-    /// `rows`, each on a line of its own.
-    fn listed(rows: &[String]) -> String {
-        rows.iter().map(|row| format!("{row}\n")).collect()
+    /// The rows as written.
+    pub fn whole(&self) -> Vec<String> {
+        self.rows.iter().map(|change| change.row.line.clone()).collect()
     }
 }
 
@@ -557,25 +558,21 @@ impl Planned {
     }
 
     /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
-    /// rows, and whether one is new to it ([`Plan::new_to`]). A closed row counts only where the write closed it.
+    /// rows ([`Plan::changed_since`]), and whether one is new to it ([`Plan::new_to`]).
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
         let (before, after) = (Plan::from(self.before.as_str()), Plan::from(self.after.as_str()));
-        let (added, open) = (self.added(), before.open_rows());
-        let told = |row: &Row| !row.closed() || open.iter().any(|held| held.id() == row.id());
-        let rows: Vec<Row> = after
-            .rows()
-            .into_iter()
-            .filter(|row| added.contains(&row.line) && told(row))
-            .collect();
+        let changes = after.changed_since(&before);
         task.names
             .iter()
             .filter(|(member, _)| Some(member.as_str()) != writer)
             .filter_map(|(member, name)| {
-                let named: Vec<Row> = rows.iter().filter(|row| row.names(name)).cloned().collect();
+                let named = changes.iter().filter(|change| change.row.names(name));
+                let named: Vec<RowChange> = named.cloned().collect();
+                let rows: Vec<Row> = named.iter().map(|change| change.row.clone()).collect();
                 (!named.is_empty()).then(|| Changed {
                     member: member.clone(),
-                    new: after.new_to(&before, &named, name),
-                    rows: named.into_iter().map(|row| row.line).collect(),
+                    new: after.new_to(&before, &rows, name),
+                    rows: named,
                 })
             })
             .collect()
@@ -636,7 +633,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             false => format!(
                 "Your rows of {}:\n{}",
                 folder.join(HandFile::Plan.name()).display(),
-                Changed::listed(&rows)
+                rows.iter().map(|row| format!("{row}\n")).collect::<String>()
             ),
         };
         Ok(format!(
@@ -649,14 +646,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         ))
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new to it: those rows.
-    pub fn rows_changed(&self, task: &Task, rows: &[String]) -> String {
+    /// What a member hears when rows of `plan.md` that name it change and none is new to it: the cells that changed.
+    pub fn rows_changed(&self, task: &Task, rows: &[RowChange]) -> String {
         let task_id = &task.id;
         let plan = self.store.as_ref().root().join(task_id).join(HandFile::Plan.name());
         format!(
             "{task_id}: your rows of {} changed:\n{}",
             plan.display(),
-            Changed::listed(rows)
+            rows.iter().map(RowChange::to_string).collect::<String>()
         )
     }
 }

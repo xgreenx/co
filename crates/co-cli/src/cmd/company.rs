@@ -2329,7 +2329,7 @@ impl Post<'_, '_> {
         for changed in planned.changed(&task, task.member_of(&co.session)) {
             let sent = match changed.new {
                 true => co
-                    .brief(id, &changed.member, Some(&changed.rows))
+                    .brief(id, &changed.member, Some(&changed.whole()))
                     .map_err(Refusal::from)
                     .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
                 false => self.tell(&changed.member, co.rows_changed(&task, &changed.rows), Kind::Notice),
