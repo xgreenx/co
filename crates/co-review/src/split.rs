@@ -356,7 +356,8 @@ pub trait Splits {
         self.splits().next()
     }
 
-    /// Whether `row` first came into the plan after the last take of the row `of`.
+    /// Whether `row` first came into the plan after the last take of the row `of`; false where the plan's splits are not in
+    /// the log.
     fn came_since(&self, row: &str, of: &str) -> bool;
 }
 

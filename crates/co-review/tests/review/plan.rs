@@ -5,7 +5,8 @@ use std::fs;
 use std::os::unix::fs::symlink;
 
 use co_core::{Paused, TakeSaid};
-use co_review::plan::HandFile;
+use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
 use co_review::wanted::Wanted;
 
 use crate::fixture::{Desk, Outcome, Refused};
@@ -446,7 +447,7 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
 /// feature alone; or by the last plan that named the row, where one that stood there before counts as new.
 #[test]
 fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
-    let desk = Desk::open()?;
+    let desk = Desk::open()?.asking_split();
     desk.hire("dev-9", "developer", "claude")?;
     let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n";
     fs::write(desk.path("spec.md"), spec)?;
@@ -454,7 +455,11 @@ fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
     let write = |rows: &[String]| -> Outcome {
         let head = "| row | feature | owner | points | state |\n|---|---|---|---|---|\n";
         let text = format!("{head}{}", rows.concat());
-        desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
+        let rewrite = Rewrite {
+            split: SplitAnswer::Owed,
+            ..desk.rewrite(HandFile::Plan, &text, None)
+        };
+        desk.co("manager").plan(&rewrite)?;
         Ok(())
     };
     let take = |row: &str| {
