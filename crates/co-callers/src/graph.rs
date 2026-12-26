@@ -158,7 +158,10 @@ impl<'i> Graph<'i> {
     /// is no gap in a crate that was read, and an index made without the compiler read every file.
     fn unread(&self, file: &str) -> Option<String> {
         let hunks = self.change.files.get(file)?;
-        if !file.ends_with(".rs") || self.tests.is_file(file) || !hunks.parts.iter().any(Hunk::changes_code) {
+        if !file.ends_with(".rs")
+            || self.tests.is_file(file)
+            || !hunks.parts.iter().any(|hunk| hunk.changes_code(false))
+        {
             return None;
         }
         let outside = self.index.outside.as_ref()?;
@@ -170,7 +173,7 @@ impl<'i> Graph<'i> {
             ));
         }
         let lines = self.lines.get(file)?;
-        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(line).is_some());
+        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(file, line).is_some());
         defined.find(|(line, _)| !self.tests.holds(file, *line))?;
         let new = matches!(hunks.parts.as_slice(), [all] if all.removed.is_empty() && all.added.len() == lines.len());
         (!new).then(|| format!("The code of `{file}` was not read: it is in no crate that was compiled."))
