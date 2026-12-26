@@ -179,15 +179,27 @@ impl Names {
             if !read || self.types.contains_key(&name.of.name) {
                 return None;
             }
-            let same = |other: &Name| {
-                let new = !before.types.contains_key(&other.of.name);
-                new && other.kind == name.kind && other.text == name.text
-            };
-            self.names
-                .iter()
-                .find_map(|(other, declared)| same(other).then_some(declared))
+            let new = |other: &Name| !before.types.contains_key(&other.of.name);
+            self.alike(name)
+                .find_map(|(other, declared)| new(other).then_some(declared))
         };
         self.names.get(name).or_else(moved).or_else(renamed)
+    }
+
+    /// The names of the kind and the text of `name`, whatever type declares them.
+    fn alike(&self, name: &Name) -> impl Iterator<Item = (&Name, &Declared)> {
+        // Names stand by their kind, then by their text: the first of these would be that of a type without a name.
+        let first = Name {
+            kind: name.kind,
+            text: name.text.clone(),
+            of: Type {
+                name: String::new(),
+                file: String::new(),
+            },
+        };
+        let (kind, text) = (first.kind, first.text.clone());
+        let those = self.names.range(first..);
+        those.take_while(move |(other, _)| other.kind == kind && other.text == text)
     }
 
     /// The types that `held` may mean in `file`: those in the file of the module before it, else the file's own, else each
@@ -275,10 +287,18 @@ impl<'n> Commands<'n> {
     /// where `before` knows its program.
     fn has(&self, words: &[String], name: &Name, before: &Commands<'_>) -> bool {
         let program = before.program(&name.of);
-        let same =
-            |other: &&Name| other.kind == name.kind && other.text == name.text && self.program(&other.of) == program;
-        let mut all = self.names.names.keys().filter(same);
-        all.any(|other| self.of.get(&other.of).is_some_and(|here| here.contains(words)))
+        let mut same = self
+            .names
+            .alike(name)
+            .filter(|(other, _)| self.program(&other.of) == program);
+        same.any(|(other, _)| self.of.get(&other.of).is_some_and(|here| here.contains(words)))
+    }
+
+    /// How many looks at a type it takes to tell what is left of `name` where `after` stands beside.
+    pub(crate) fn looks(&self, name: &Name, after: &Commands<'_>) -> usize {
+        let ways = self.of.get(&name.of).map_or(0, BTreeSet::len);
+        let alike = self.names.alike(name).count() + after.names.alike(name).count();
+        (1 + ways).saturating_mul(1 + alike)
     }
 
     /// How the command `name` is written, with the words before it, but where `after` still has it; none where nothing is
@@ -307,10 +327,7 @@ impl<'n> Commands<'n> {
         if known && with.is_empty() {
             return None;
         }
-        let others = self.names.names.keys();
-        let alone = !others
-            .into_iter()
-            .any(|other| other.text == name.text && other.of != name.of);
+        let alone = !self.names.alike(name).any(|(other, _)| other.of != name.of);
         Some(if alone { BTreeSet::new() } else { with })
     }
 

@@ -392,3 +392,25 @@ fn commands_that_are_too_many_are_told_as_not_looked_for() {
         assert_eq!(told, [both_set("row_below gone", 6, 2)]);
     }
 }
+
+/// Break: look for every way of every option, however many there are, where the type of the options has another name.
+#[test]
+fn options_of_too_many_commands_are_told_as_not_looked_for() {
+    let count = 800;
+    let commands: String = (0..count).map(|one| format!("    Go{one}(Options),\n")).collect();
+    let options: String = (0..count)
+        .map(|one| format!("    #[arg(long)]\n    ink_{one}: bool,\n"))
+        .collect();
+    let code = format!(
+        "#[derive(Parser)]\n#[command(name = \"till\")]\nenum Cli {{\n{commands}}}\n#[derive(Args)]\nstruct Options \
+         {{\n{options}}}\n"
+    );
+    let shop = Shop::new();
+    let file = "crates/till/src/main.rs";
+    write(shop.own.path(), file, &code);
+    let base = commit(shop.own.path());
+    let shop = Shop { base, ..shop };
+    write(shop.own.path(), file, &code.replace("Options", "Choices"));
+    let found = shop.all(&commit(shop.own.path()));
+    assert!(found.too_many_commands && found.used.is_empty(), "{found:?}");
+}

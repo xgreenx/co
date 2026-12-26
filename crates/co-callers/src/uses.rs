@@ -19,6 +19,9 @@ const PASSED_OVER: [&str; 5] = ["*.rs", "*.json", "*.jsonc", "*.lock", "*Cargo.t
 const SETTINGS: &str = ".toml";
 /// The most bytes that the commands and options looked for take: one git gets them all in its arguments.
 const SOUGHT: usize = 256 * 1024;
+/// How many looks at a type the commands and options may take, all together: each altered one looks for each of its ways
+/// at each type with a name like it.
+const LOOKS: usize = 1_000_000;
 /// How many characters of a line that uses a name are told.
 const SHOWN: usize = 120;
 
@@ -261,9 +264,10 @@ impl<'n> Sought<'n> {
         after: &Names,
     ) -> Result<Vec<Sought<'n>>, TooMany> {
         let (before, after) = (before.commands()?, after.commands()?);
-        let mut left = SOUGHT;
+        let (mut left, mut looks) = (SOUGHT, LOOKS);
         let mut sought = Vec::new();
         for &(name, gone, at) in altered {
+            looks = looks.checked_sub(before.looks(name, &after)).ok_or(TooMany)?;
             // The code of a command that moved to another type is the same command.
             let after = gone.then_some(&after);
             let found = match name.kind {
