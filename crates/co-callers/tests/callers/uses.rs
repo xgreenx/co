@@ -443,3 +443,56 @@ fn fields_that_are_too_many_are_told_as_not_looked_for() {
         assert_eq!(found.used, []);
     }
 }
+
+/// Breaks: read the aliases of an option's values from serde's attribute; or write each value with hyphens, whatever the
+/// type says.
+#[test]
+fn a_value_of_an_option_goes_by_clap_s_words() {
+    let old = "#[derive(ValueEnum)]\n#[value(rename_all = \"snake_case\")]\nenum Way {\n    #[value(alias = \"by_road\")]\n    \
+               ByCar,\n    ByTrain,\n}\n";
+    let new = old
+        .replace("    #[value(alias = \"by_road\")]\n", "")
+        .replace("ByTrain", "ByRail");
+    let script = "till --way by_road\ntill --way by_train\ntill --way by_car\n";
+    assert_eq!(
+        Shop::told_of_more(old, &new, script),
+        ["by_road gone: run.sh:1", "by_train gone: run.sh:2"]
+    );
+}
+
+/// Breaks: write each command, or each option, with hyphens, whatever their type says.
+#[test]
+fn commands_and_options_are_written_as_their_type_says() {
+    let old = "#[derive(Parser)]\n#[command(name = \"till\", rename_all = \"snake_case\")]\nstruct Cli {\n    #[arg(long)]\n    \
+               dry_run: bool,\n    #[command(subcommand)]\n    area: Area,\n}\n#[derive(Subcommand)]\n#[command(rename_all = \
+               \"snake_case\")]\nenum Area {\n    LookUp,\n    StockTake {\n        #[arg(long)]\n        by_hand: bool,\n    \
+               },\n}\n";
+    let new = old
+        .replace("dry_run", "trial")
+        .replace("LookUp", "Find")
+        .replace("by_hand", "by_eye");
+    let script = "till --dry_run\ntill stock_take --by_hand\ntill look_up\n";
+    assert_eq!(
+        Shop::told_of_more(old, &new, script),
+        [
+            "look_up gone: run.sh:3",
+            "--by_hand gone: run.sh:2",
+            "--dry_run gone: run.sh:1"
+        ]
+    );
+}
+
+/// Breaks, each in turn: know a command by its first word alone; look for the command on the option's own line alone; or
+/// take the command of the line above where that one ends there.
+#[test]
+fn an_option_is_found_by_each_word_of_its_command_and_on_a_line_that_goes_on() {
+    let old = "#[derive(Parser)]\n#[command(name = \"till\")]\nenum Cli {\n    #[command(alias = \"log\")]\n    List {\n        \
+               #[arg(long)]\n        dry_run: bool,\n    },\n    Drop {\n        #[arg(long)]\n        dry_run: bool,\n    },\n}\n";
+    let new = old.replacen("dry_run", "trial", 1);
+    let script = "till list --dry-run\ntill log --dry-run\ntill drop --dry-run\ntill list \\\n  --all \\\n  --dry-run\ntill \
+                  drop \\\n  --dry-run\ntill list\nsell --dry-run\n";
+    assert_eq!(
+        Shop::told_of_more(old, &new, script),
+        ["--dry-run gone: run.sh:1, run.sh:2, run.sh:6"]
+    );
+}

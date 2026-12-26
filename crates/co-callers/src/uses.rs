@@ -1,7 +1,7 @@
 //! Where a name is used that a change takes away or alters, by the name alone: in the scripts, the workflows and the texts
 //! of this repository and of those beside it, a field and a word in the settings too.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -31,6 +31,8 @@ const LINES: usize = 20_000;
 /// How many looks at a type the commands and options may take, all together: each altered one looks for each of its ways
 /// at each type with a name like it.
 const LOOKS: usize = 1_000_000;
+/// How many lines above the one with an option may hold its command, each of which ends with a backslash.
+const ABOVE: usize = 10;
 /// How many characters of a line that uses a name are told.
 const SHOWN: usize = 120;
 
@@ -252,29 +254,42 @@ impl Uses<'_> {
         let writes: BTreeSet<&str> = sought.iter().flat_map(|one| &one.writes).map(String::as_str).collect();
         for (repo, folder, commit) in [own].into_iter().chain(beside).filter(|_| !writes.is_empty()) {
             let mut args = vec!["grep", "-nIFz"];
+            let context = format!("-B{ABOVE}");
+            if sought.iter().any(|one| !one.with.is_empty()) {
+                args.push(&context);
+            }
             args.extend(writes.iter().flat_map(|text| ["-e", text]));
             args.extend([commit, "--", "."]);
             let passed_over = PASSED_OVER.map(|glob| format!(":(exclude){glob}"));
             args.extend(passed_over.iter().map(String::as_str));
-            for line in (Repository { folder, runner }).git(&args)?.lines() {
+            let printed = (Repository { folder, runner }).git(&args)?;
+            // The lines that the next one goes on from, with its file and its number.
+            let (mut above, mut next) = (VecDeque::new(), None);
+            for line in printed.lines() {
                 // `<commit>:<file>`, the line's number and its text, a zero byte between each two.
                 let mut told = line.splitn(3, '\0');
                 let file = told
                     .next()
                     .and_then(|named| named.strip_prefix(commit)?.strip_prefix(':'));
-                let number = told.next().and_then(|number| number.parse().ok());
+                let number = told.next().and_then(|number| number.parse::<u32>().ok());
                 let (Some(file), Some(number), Some(text)) = (file, number, told.next()) else {
                     continue;
                 };
                 if self.past.holds(file) {
                     continue;
                 }
-                let Some(left) = compared.checked_sub((1 + text.len()).saturating_mul(words)) else {
+                if next != Some((file, number)) {
+                    above.clear();
+                }
+                above.truncate(ABOVE);
+                above.push_front(text);
+                let read: usize = above.iter().map(|line| 1 + line.len()).sum();
+                let Some(left) = compared.checked_sub(read.saturating_mul(words)) else {
                     return Ok(None);
                 };
                 compared = left;
                 for (one, uses) in sought.iter().zip(&mut uses) {
-                    if one.stands_in(file, text) {
+                    if one.stands_in(file, text, &above) {
                         let Some(left) = lines.checked_sub(1) else {
                             return Ok(None);
                         };
@@ -289,6 +304,7 @@ impl Uses<'_> {
                         });
                     }
                 }
+                next = text.trim_end().ends_with('\\').then_some((file, number + 1));
             }
         }
         let all = sought.iter().zip(uses).filter(|(_, uses)| !uses.is_empty());
@@ -345,12 +361,12 @@ impl<'n> Sought<'n> {
         words.map(|word| ARGUMENT + word.len()).sum()
     }
 
-    /// Whether the line `text` of `file` uses it.
-    fn stands_in(&self, file: &str, text: &str) -> bool {
+    /// Whether the line `text` of `file` uses it; `call` holds that line and those above that it goes on from.
+    fn stands_in(&self, file: &str, text: &str, call: &VecDeque<&str>) -> bool {
         let of_commands = matches!(self.name.kind, NameKind::Command | NameKind::Option);
         !(of_commands && file.ends_with(SETTINGS))
             && self.writes.iter().any(|name| holds(text, name))
-            && (self.with.is_empty() || self.with.iter().any(|word| holds(text, word)))
+            && (self.with.is_empty() || self.with.iter().any(|word| call.iter().any(|line| holds(line, word))))
     }
 }
 

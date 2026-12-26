@@ -51,8 +51,8 @@ pub(crate) struct Declared {
 /// A command of a type that lists several.
 #[derive(Debug)]
 struct Listed {
-    /// Its word; none where its own commands stand in its place.
-    word: Option<String>,
+    /// Its word and its aliases; none where its own commands stand in its place.
+    words: Vec<String>,
     /// The type of the variant itself, which holds the options written there.
     own: Type,
     /// The types that it holds.
@@ -276,10 +276,13 @@ impl<'n> Commands<'n> {
             }
         }
         for listed in names.lists.get(of).into_iter().flatten() {
-            let below: Vec<String> = words.iter().chain(&listed.word).cloned().collect();
-            self.follow(&listed.own, &below, program, above)?;
-            for inner in listed.holds.iter().flat_map(|held| names.meant(held, &of.file)) {
-                self.follow(&inner, &below, program, above)?;
+            let named = listed.words.iter().map(Some);
+            for word in named.chain(listed.words.is_empty().then_some(None)) {
+                let below: Vec<String> = words.iter().chain(word).cloned().collect();
+                self.follow(&listed.own, &below, program, above)?;
+                for inner in listed.holds.iter().flat_map(|held| names.meant(held, &of.file)) {
+                    self.follow(&inner, &below, program, above)?;
+                }
             }
         }
         above.pop();
@@ -378,13 +381,18 @@ impl<'a> Visit<'a> for Reader<'_> {
             self.begins(&of, &item.attrs);
         }
         if derives.has("Parser") || derives.has("Args") || self.adds(&derives) {
-            self.arguments(&of, &item.fields);
+            self.arguments(
+                &of,
+                &item.fields,
+                Case::of_clap(&item.attrs, "command").unwrap_or(Case::Kebab),
+            );
         }
         if derives.has("Deserialize") {
             let within = Within {
                 kind: NameKind::Field,
                 of: &of,
-                case: Case::of(&item.attrs),
+                case: Case::of_serde(&item.attrs, "rename_all").unwrap_or(Case::AsIs),
+                by: SERDE,
             };
             self.fields(within, &item.fields);
         }
@@ -397,35 +405,34 @@ impl<'a> Visit<'a> for Reader<'_> {
             self.begins(&of, &item.attrs);
         }
         if derives.has("Parser") || derives.has("Subcommand") || self.adds(&derives) {
+            let case = Case::of_clap(&item.attrs, "command").unwrap_or(Case::Kebab);
             for variant in &item.variants {
-                self.command(&of, variant);
+                self.command(&of, variant, case);
             }
         }
-        for (derive, attribute) in [("Deserialize", "serde"), ("ValueEnum", "value")] {
-            if !derives.has(derive) {
-                continue;
-            }
-            let case = match attribute {
-                "serde" => Case::of(&item.attrs),
-                _ => Case::Kebab,
-            };
-            let within = Within {
-                kind: NameKind::Word,
-                of: &of,
-                case,
-            };
+        let word = |case, by| Within {
+            kind: NameKind::Word,
+            of: &of,
+            case,
+            by,
+        };
+        if derives.has("ValueEnum") {
+            let within = word(Case::of_clap(&item.attrs, "value").unwrap_or(Case::Kebab), VALUE);
             for variant in &item.variants {
                 self.reads(within, (&variant.ident, &variant.attrs), &variant.fields);
-                if attribute == "serde" {
-                    let case = Case::given(&variant.attrs, "rename_all");
-                    let of_all = Case::given(&item.attrs, "rename_all_fields");
-                    let within = Within {
-                        kind: NameKind::Field,
-                        case: case.or(of_all).unwrap_or(Case::AsIs),
-                        ..within
-                    };
-                    self.fields(within, &variant.fields);
-                }
+            }
+        }
+        if derives.has("Deserialize") {
+            let within = word(Case::of_serde(&item.attrs, "rename_all").unwrap_or(Case::AsIs), SERDE);
+            let of_all = Case::of_serde(&item.attrs, "rename_all_fields").unwrap_or(Case::AsIs);
+            for variant in &item.variants {
+                self.reads(within, (&variant.ident, &variant.attrs), &variant.fields);
+                let within = Within {
+                    kind: NameKind::Field,
+                    case: Case::of_serde(&variant.attrs, "rename_all").unwrap_or(of_all),
+                    ..within
+                };
+                self.fields(within, &variant.fields);
             }
         }
     }
@@ -437,7 +444,14 @@ struct Within<'t> {
     kind: NameKind,
     of: &'t Type,
     case: Case,
+    /// The attribute that says otherwise for one of them, and its word for the name.
+    by: (&'static str, &'static str),
 }
+
+/// What serde goes by.
+const SERDE: (&str, &str) = ("serde", "rename");
+/// What clap goes by for the values of an option.
+const VALUE: (&str, &str) = ("value", "name");
 
 impl Name {
     fn of(kind: NameKind, text: String, of: &Type) -> Name {
@@ -482,8 +496,8 @@ impl Reader<'_> {
         self.names.names.insert(name, Declared { at, read_as });
     }
 
-    /// Takes in the options and the inner types of `fields`, which clap reads for the type `of`.
-    fn arguments(&mut self, of: &Type, fields: &Fields) {
+    /// Takes in the options and the inner types of `fields`, which clap reads for the type `of` and writes in `case`.
+    fn arguments(&mut self, of: &Type, fields: &Fields, case: Case) {
         for field in fields {
             let command = Given::of(&field.attrs, "command");
             if command.has("subcommand") || command.has("flatten") {
@@ -494,7 +508,7 @@ impl Reader<'_> {
             let Some(ident) = field.ident.as_ref().filter(|_| arg.has("long")) else {
                 continue;
             };
-            let long = arg.text("long").unwrap_or_else(|| Case::Kebab.write(ident));
+            let long = arg.text("long").unwrap_or_else(|| case.write(ident));
             let read_as = format!("{} {}", field.ty.to_token_stream(), arg.only(&WRITTEN));
             for long in arg.aliases().into_iter().chain([long]) {
                 self.add(
@@ -506,29 +520,34 @@ impl Reader<'_> {
         }
     }
 
-    /// Takes in a command that the type `of` lists.
-    fn command(&mut self, of: &Type, variant: &syn::Variant) {
+    /// Takes in a command that the type `of` lists, written in `case`.
+    fn command(&mut self, of: &Type, variant: &syn::Variant, case: Case) {
         let command = Given::of(&variant.attrs, "command");
-        let word = (!command.has("flatten")).then(|| {
-            command
-                .text("name")
-                .unwrap_or_else(|| Case::Kebab.write(&variant.ident))
-        });
+        let word =
+            (!command.has("flatten")).then(|| command.text("name").unwrap_or_else(|| case.write(&variant.ident)));
+        let words: Vec<String> = word
+            .map(|word| [vec![word], command.aliases()].concat())
+            .unwrap_or_default();
         let own = Type {
             name: format!("{}::{}", of.name, variant.ident),
             file: of.file.clone(),
         };
-        self.arguments(&own, &variant.fields);
+        let of_fields = Case::of_clap(&variant.attrs, "command").unwrap_or(case);
+        self.arguments(&own, &variant.fields, of_fields);
         let holds = match &variant.fields {
             Fields::Unnamed(fields) => Types::of(fields.unnamed.iter().map(|field| &field.ty)),
             _ => BTreeSet::new(),
         };
-        for word in command.aliases().into_iter().chain(word.clone()) {
+        for word in &words {
             // The type that holds its arguments is nothing that a caller writes.
-            self.add(Name::of(NameKind::Command, word, of), &variant.ident, String::new());
+            self.add(
+                Name::of(NameKind::Command, word.clone(), of),
+                &variant.ident,
+                String::new(),
+            );
         }
         let lists = self.names.lists.entry(of.clone()).or_default();
-        lists.push(Listed { word, own, holds });
+        lists.push(Listed { words, own, holds });
     }
 
     /// Takes in each of `fields` that has a name.
@@ -542,23 +561,21 @@ impl Reader<'_> {
 
     /// Takes in the field or the word `ident` of the type `within`, with its `attributes`; `holds` is its type.
     fn reads(&mut self, within: Within<'_>, (ident, attributes): (&Ident, &[Attribute]), holds: &impl ToTokens) {
-        let serde = Given::of(attributes, "serde");
+        let (attribute, named) = within.by;
+        let given = Given::of(attributes, attribute);
         if ["skip", "skip_deserializing", "flatten", "other"]
             .iter()
-            .any(|word| serde.has(word))
+            .any(|word| given.has(word))
         {
             return;
         }
-        let name = serde
-            .text("rename")
-            .or_else(|| Given::of(attributes, "value").text("name"));
-        let name = name.unwrap_or_else(|| within.case.write(ident));
+        let name = given.text(named).unwrap_or_else(|| within.case.write(ident));
         let read_as = format!(
             "{} {}",
             holds.to_token_stream(),
-            serde.only(&["with", "deserialize_with"])
+            given.only(&["with", "deserialize_with"])
         );
-        for name in serde.aliases().into_iter().chain([name]) {
+        for name in given.aliases().into_iter().chain([name]) {
             self.add(Name::of(within.kind, name, within.of), ident, read_as.clone());
         }
     }
@@ -651,16 +668,32 @@ enum Case {
     UpperSnake,
     Kebab,
     UpperKebab,
+    /// Its words together, in lowercase.
+    Joined,
+    /// The same in capitals.
+    UpperJoined,
 }
 
 impl Case {
-    /// The one that serde's `rename_all` names in `attributes`; none stands for the names as they are.
-    fn of(attributes: &[Attribute]) -> Case {
-        Case::given(attributes, "rename_all").unwrap_or(Case::AsIs)
+    /// The one that `rename_all` of clap's attribute `name` gives in `attributes`. clap passes over capitals, `-` and `_`
+    /// there, and the word `case`.
+    fn of_clap(attributes: &[Attribute], name: &str) -> Option<Case> {
+        let given = Given::of(attributes, name).text("rename_all")?;
+        let given = given.replace(['-', '_'], "").to_lowercase();
+        Some(match given.strip_suffix("case").unwrap_or(&given) {
+            "camel" => Case::Camel,
+            "pascal" => Case::Pascal,
+            "screamingsnake" => Case::UpperSnake,
+            "snake" => Case::Snake,
+            "lower" => Case::Joined,
+            "upper" => Case::UpperJoined,
+            "verbatim" => Case::AsIs,
+            _ => Case::Kebab,
+        })
     }
 
     /// The one that serde's `word` names in `attributes`.
-    fn given(attributes: &[Attribute], word: &str) -> Option<Case> {
+    fn of_serde(attributes: &[Attribute], word: &str) -> Option<Case> {
         Some(match Given::of(attributes, "serde").text(word)?.as_str() {
             "lowercase" => Case::Flat,
             "UPPERCASE" => Case::UpperFlat,
@@ -698,6 +731,8 @@ impl Case {
             Case::UpperSnake => words.join("_").to_uppercase(),
             Case::Kebab => words.join("-"),
             Case::UpperKebab => words.join("-").to_uppercase(),
+            Case::Joined => words.concat(),
+            Case::UpperJoined => words.concat().to_uppercase(),
         }
     }
 }
