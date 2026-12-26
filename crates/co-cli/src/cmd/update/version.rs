@@ -137,6 +137,8 @@ impl fmt::Display for To {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
     Checks,
+    /// It waits for a word of whoever brings the versions.
+    Answer,
     Fetch,
     Pin,
     Trial,
@@ -150,6 +152,7 @@ impl fmt::Display for Stage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Stage::Checks => "checks",
+            Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
             Stage::Trial => "trial",
@@ -158,6 +161,16 @@ impl fmt::Display for Stage {
             Stage::Install => "install",
             Stage::Look => "look",
         })
+    }
+}
+
+impl Stage {
+    /// Whether a later call may pass what stopped here, as a question to GitHub that had no answer.
+    pub(crate) fn may_pass(self) -> bool {
+        match self {
+            Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
+            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => false,
+        }
     }
 }
 
@@ -344,7 +357,7 @@ impl Way<'_> {
     }
 
     /// How far it came; none where another call is under way.
-    pub(crate) fn goes(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<Option<End>, Refusal> {
+    pub(crate) fn goes(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<Option<End>, Halt> {
         let folder = self.folder();
         let unwritten = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(&folder).map_err(unwritten)?;

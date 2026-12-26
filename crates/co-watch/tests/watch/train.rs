@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::{io, mem};
+use std::{fs, io, mem};
 
-use co_core::{Refusal, Whole as _};
+use co_core::{Refusal, Repo, Whole as _};
 use co_watch::duty::{Duty as _, Tell};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -31,6 +31,10 @@ impl Drives for Did {
     }
 }
 
+fn repo(name: &str) -> Repo {
+    name.parse().expect("a repository")
+}
+
 /// A duty with its record, and the file of the last call.
 struct Line {
     _folder: TempDir,
@@ -47,16 +51,10 @@ impl Line {
     fn open() -> Line {
         let folder = TempDir::new().expect("a folder");
         let file = folder.path().join("next.json");
-        let repo = |name: &str| name.parse().expect("a repository");
         let (news, bell) = TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
         let did = Did::default();
         Line {
-            train: Train {
-                drives: did.clone(),
-                last_call: file.clone(),
-                bell,
-                started: false,
-            },
+            train: Train::of(did.clone(), file.clone(), bell).expect("the duty"),
             _folder: folder,
             file,
             did,
@@ -114,6 +112,37 @@ fn a_lead_hears_of_a_stop_once_until_the_way_goes_on() {
         "{tell:?}"
     );
     assert_eq!((again.len(), anew.len()), (0, 1));
+}
+
+/// Breaks: tell of a step that one call alone missed; tell of none that two in a row did.
+#[test]
+fn a_lead_hears_of_a_missed_step_once_the_next_call_misses_one_too() {
+    let mut line = Line::open();
+    let missed = |why: &str| End::Missed(why.to_owned());
+
+    let once = line.after(missed("no answer")).1;
+    line.after(End::Newest);
+    let anew = line.after(missed("no answer")).1;
+    let twice = line.after(missed("no route")).1;
+    let again = line.after(missed("no route")).1;
+
+    assert_eq!((once.len(), anew.len(), twice.len(), again.len()), (0, 0, 1, 0));
+    assert!(twice[0].text.contains("no route"), "{twice:?}");
+}
+
+/// The end of the first call has to bring a pass, and a duty hears of no file that is not there as it starts. Breaks: lay
+/// none; lay one over the end of a call.
+#[test]
+fn the_file_that_the_duty_follows_is_there_before_the_first_call() {
+    let mut line = Line::open();
+    assert!(line.train.follows().iter().all(|file| file.exists()));
+    line.pass();
+    line.after(End::Waits);
+
+    let last = fs::read(&line.file).expect("the last call");
+    let (_, bell) = TrainNews::of(repo("acme/co"), "release.yml", repo("acme/company"));
+    Train::of(line.did.clone(), line.file.clone(), bell).expect("the duty anew");
+    assert_eq!(fs::read(&line.file).expect("the last call"), last);
 }
 
 /// Break: offer a request at each pass.

@@ -4010,21 +4010,33 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
     assert!(done.starts_with("nothing newer than "), "{done}");
 }
 
-/// Break: write nothing where a trial fails.
+/// Breaks: write nothing where a trial fails; take a question that had no answer for a stop, or a wait for
+/// somebody's word for such a question.
 #[test]
 fn a_call_of_the_daemon_writes_what_stopped_it() {
     let mut versions = Versions::open("");
     versions.by_itself = true;
     versions.approved = true;
-    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
     versions.faulty = true;
-    versions.go("next").expect("an answer");
-    let last = fs::read(&file).expect("the last call");
-    let stopped = serde_json::from_slice::<LastCall>(&last).expect("its end").end;
-    assert!(
-        matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
-        "{stopped:?}"
-    );
+    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let ends = || {
+        versions.go("next").expect("an answer");
+        let last = fs::read(&file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+    };
+    let away = versions.origin.with_extension("away");
+    fs::rename(&versions.origin, &away).expect("no origin");
+    let missed = ends();
+    fs::rename(&away, &versions.origin).expect("the origin again");
+    let stopped = ends();
+
+    assert!(matches!(&missed, End::Missed(_)), "{missed:?}");
+    for stopped in [stopped, ends()] {
+        assert!(
+            matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
+            "{stopped:?}"
+        );
+    }
 }
 
 /// Break: merge the open request.

@@ -52,6 +52,8 @@ pub enum End {
     Waits,
     /// It stopped, and says why.
     Stopped(String),
+    /// It stopped at a step that a later call may pass, such as a question to GitHub, and says why.
+    Missed(String),
 }
 
 /// The last call's end, which the program writes and the duty reads.
@@ -113,7 +115,9 @@ impl Hears for TrainNews {
     fn hear(&self, event: &GitHubEvent) {
         let ours = match event.kind {
             Kind::WorkflowRun => {
-                event.repo == self.program && !event.going && event.workflow.as_ref() == Some(&self.releases)
+                event.repo == self.program
+                    && !event.going
+                    && event.workflow.as_ref().is_none_or(|file| *file == self.releases)
             }
             Kind::Push => event.repo == self.company && event.branch.as_deref() == Some(MAIN),
             _ => false,
@@ -149,21 +153,44 @@ pub struct TrainTold {
     read: Option<Timestamp>,
     /// What a lead was told last; none once the way goes on.
     told: Option<String>,
+    /// Whether that call missed a step: a lead hears of it once the next one misses one too.
+    missed: bool,
 }
 
 /// The duty.
 pub struct Train<D> {
     /// Who starts the program and offers its request.
-    pub drives: D,
+    drives: D,
     /// Where the program writes its end.
-    pub last_call: PathBuf,
+    last_call: PathBuf,
     /// What rings when it may go on.
-    pub bell: TrainBell,
+    bell: TrainBell,
     /// Whether this daemon started it yet.
-    pub started: bool,
+    started: bool,
 }
 
 impl<D: Drives> Train<D> {
+    /// The duty over the calls that write to `last_call`, which it lays where no call has ended yet: the duty hears of
+    /// a file alone that is there as it starts.
+    pub fn of(drives: D, last_call: PathBuf, bell: TrainBell) -> io::Result<Train<D>> {
+        if !last_call.try_exists()? {
+            if let Some(folder) = last_call.parent() {
+                fs::create_dir_all(folder)?;
+            }
+            let none = LastCall {
+                at: Timestamp::UNIX_EPOCH,
+                end: End::Newest,
+            };
+            none.keep(&last_call)?;
+        }
+        Ok(Train {
+            drives,
+            last_call,
+            bell,
+            started: false,
+        })
+    }
+
     fn failed(&self, error: io::Error) -> TrainError {
         TrainError::File {
             file: self.last_call.display().to_string(),
@@ -206,7 +233,8 @@ impl<D: Drives> Duty for Train<D> {
             Some(LastCall { end, .. }) => {
                 match end {
                     End::Opened(opened) => self.drives.offer(opened)?,
-                    End::Stopped(why) if told.told.as_ref() != Some(why) => {
+                    End::Missed(_) if !told.missed => {}
+                    End::Stopped(why) | End::Missed(why) if told.told.as_ref() != Some(why) => {
                         tells.push(Tell::ask(
                             TEAM_LEAD,
                             format!("**`co version next` stopped.**\n{why}"),
@@ -214,9 +242,10 @@ impl<D: Drives> Duty for Train<D> {
                         ));
                         told.told = Some(why.clone());
                     }
-                    End::Stopped(_) | End::Waits => {}
+                    End::Stopped(_) | End::Missed(_) | End::Waits => {}
                     End::Live | End::Newest => told.told = None,
                 }
+                told.missed = matches!(end, End::Missed(_));
                 *end == End::Live
             }
         };

@@ -112,19 +112,19 @@ impl Daemon {
         };
         let builds = self.home.work().join(BUILDS);
         let github = self.github();
-        Ok(Some(Train {
-            drives: LiveDrives {
-                row: next.row,
-                looks: self.looks(&common.room, &github, Arc::clone(&common.staff) as _),
-                github,
-                sends,
-                merges: self.config.approvals.merge.clone(),
-                main: self.main.clone(),
-                log: Proofs::folder_in(&builds).join(LOG),
-            },
-            last_call: Way::last_call(&builds),
-            bell: common.train_heard.clone(),
-            started: false,
-        }))
+        let drives = LiveDrives {
+            row: next.row,
+            looks: self.looks(&common.room, &github, Arc::clone(&common.staff) as _),
+            github,
+            sends,
+            merges: self.config.approvals.merge.clone(),
+            main: self.main.clone(),
+            log: Proofs::folder_in(&builds).join(LOG),
+        };
+        let last_call = Way::last_call(&builds);
+        let unlaid = |e| Refusal::new(format!("{}: {e}", last_call.display()));
+        Train::of(drives, last_call.clone(), common.train_heard.clone())
+            .map(Some)
+            .map_err(unlaid)
     }
 }

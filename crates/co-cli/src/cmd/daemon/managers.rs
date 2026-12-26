@@ -1,6 +1,6 @@
 //! The daemon's `update.failed` route, which tells the managers what stopped an update.
 
-use crate::cmd::update::{Failed, FailedRoute, Told};
+use crate::cmd::update::{BUILDS, Failed, FailedRoute, Told};
 use co_core::daemon::Serves;
 use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, WATCHER, Whole as _};
 use co_messages::members::Staff;
@@ -45,7 +45,7 @@ impl Managers {
             staff: Arc::clone(&sending.staff),
             secrets: Arc::clone(&sending.secrets),
             clock: Arc::clone(&sending.clock),
-            log: home.work().join("co-update").join("update.log"),
+            log: home.work().join(BUILDS).join("update.log"),
             told,
             last: Mutex::new(last),
         }

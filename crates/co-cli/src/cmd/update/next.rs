@@ -81,11 +81,11 @@ impl Way<'_> {
         }
         let mut known = self.known().at(Stage::Checks)?;
         let mut done = args.done.as_deref();
-        self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Checks)?;
+        self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Answer)?;
         let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
         if let Some(next) = &next {
             self.goes_past_notes(&stands.named, next, &mut known, &mut done)
-                .at(Stage::Checks)?;
+                .at(Stage::Answer)?;
         }
         if done.is_some() {
             return Err("nothing waits for --done").at(Stage::Checks);
@@ -132,9 +132,10 @@ impl Way<'_> {
         let end = match self.goes(args, out) {
             Ok(None) => return Ok(()),
             Ok(Some(end)) => end,
-            Err(why) => End::Stopped(why.to_string()),
+            Err(halt) if halt.stage.is_none_or(Stage::may_pass) => End::Missed(halt.why.to_string()),
+            Err(halt) => End::Stopped(halt.why.to_string()),
         };
-        if let End::Stopped(why) = &end {
+        if let End::Stopped(why) | End::Missed(why) = &end {
             out.print(format_args!("{why}\n"))?;
         }
         let file = Way::last_call(&self.update.builds);
