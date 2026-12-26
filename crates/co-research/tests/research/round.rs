@@ -186,7 +186,7 @@ fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
     assert_eq!(broken(), None);
 }
 
-/// Break: count a run that gave no answer as asked, and nobody asks it again; or let a round that was broken off keep every
+/// Breaks: count the steps of a run that was broken off; count a run that gave no answer as asked, and nobody asks it again; or let a round that was broken off keep every
 /// later one from starting.
 #[test]
 fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
@@ -211,5 +211,5 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
     desk.research.next_round().unwrap();
     let past = Past::of(&desk.research, &plan).unwrap();
     assert_eq!(past.asked, self::past(&[("today", SEEN[0])]).asked);
-    assert_eq!((past.steps, past.dollars), (2, 2.0));
+    assert_eq!((past.steps, past.dollars), ((1, 1.2), 2.0));
 }

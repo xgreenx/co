@@ -51,10 +51,10 @@ pub struct Part {
 pub struct Past {
     /// Each arm with a case that an agent answered it about.
     pub asked: BTreeSet<(Name, Name)>,
-    /// The steps of the runs whose cost is known.
-    pub steps: usize,
-    /// What those cost in dollars.
+    /// What all their runs cost in dollars, as far as it is known.
     pub dollars: f64,
+    /// The steps of the runs that answered, and what those cost: one that was broken off paid for a part of its steps.
+    pub steps: (usize, f64),
 }
 
 impl Past {
@@ -64,11 +64,13 @@ impl Past {
         for round in research.rounds()? {
             for run in round.drawn()?.map(|drawn| drawn.runs).unwrap_or_default() {
                 let arm = plan.arms.iter().find(|arm| arm.name == run.arm);
-                if let (Some(arm), Some(cents)) = (arm, run.cents) {
-                    past.steps += arm.asks.steps();
-                    past.dollars += f64::from(cents) / 100.0;
-                }
+                let dollars = run.cents.map(|cents| f64::from(cents) / 100.0);
+                past.dollars += dollars.unwrap_or_default();
                 if run.ended == Ended::Answered {
+                    if let (Some(arm), Some(dollars)) = (arm, dollars) {
+                        past.steps.0 += arm.asks.steps();
+                        past.steps.1 += dollars;
+                    }
                     past.asked.insert((run.arm, run.case));
                 }
             }
@@ -232,8 +234,8 @@ impl<'p> Round<'p> {
     pub fn price(&self, past: &Past, settings: &ResearchToml) -> Price {
         let steps: usize = self.asks().map(|ask| ask.arm.asks.steps()).sum();
         let step = match past.steps {
-            0 => settings.step_dollars,
-            told => past.dollars / told as f64,
+            (0, _) => settings.step_dollars,
+            (told, dollars) => dollars / told as f64,
         };
         Price {
             round: steps as f64 * step,
