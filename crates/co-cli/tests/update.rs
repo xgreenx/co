@@ -4141,6 +4141,24 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(tried.len(), 1);
 }
 
+/// The daemon starts a version with launchd's `PATH`, which has no cargo. Break: start cargo with the caller's own `PATH`.
+#[test]
+fn a_version_finds_cargo_where_rustup_puts_it() {
+    let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"cargo --version\"]]\n");
+    let folder = versions.checkout._folder.path().to_owned();
+    let (tools, home) = (folder.join("tools"), folder.join("home"));
+    fs::create_dir_all(home.join(".cargo/bin")).expect("rustup's folder");
+    fs::rename(tools.join("cargo"), home.join(".cargo/bin/cargo")).expect("cargo moves");
+    let env = &mut versions.checkout.env.0;
+    env.remove(&OsString::from("CARGO_HOME"));
+    env.insert("HOME".into(), home.into());
+    env.insert("PATH".into(), format!("{}:/usr/bin:/bin", tools.display()).into());
+
+    let opened = versions.go("0.3.0").expect("a request");
+
+    assert!(opened.contains(&Origin::link(1)), "{opened}");
+}
+
 /// Breaks: take the newest version before the open request; take a draft for a release.
 #[test]
 fn next_ends_the_open_request_before_a_newer_version_begins() {
