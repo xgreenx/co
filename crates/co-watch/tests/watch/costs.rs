@@ -808,26 +808,31 @@ impl Company {
     }
 }
 
-/// Two turns in a row of the duty that `duty` makes ask for what its line says, over companies whose requests are open
-/// and have each approve they need.
-fn holds<D: Duty>(duty: impl Fn(&Company) -> D) {
-    let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.approves();
-        company.turns(duty(&company))
-    });
-    line(D::NAME).holds_costs(&few, &many);
-}
+/// A company of each size, for several duties: its store takes longer to write than a duty to look at it.
+struct Sizes([Company; 2]);
 
-/// Break: ask for each request's head by a call of its own.
-#[test]
-fn the_approved_duty_asks_for_all_requests_at_once() {
-    let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.approves();
-        company.turns(company.approved())
-    });
-    line(Approved::<FakeGitHub>::NAME).holds_costs(&few, &many);
+impl Sizes {
+    /// Those whose requests are open.
+    fn open() -> Sizes {
+        Sizes([FEW, MANY].map(|size| Company::of(size, PrState::Open)))
+    }
+
+    /// Those whose requests are open and have each approve they need.
+    fn approved() -> Sizes {
+        let sizes = Sizes::open();
+        sizes.0.each_ref().map(Company::approves);
+        sizes
+    }
+
+    /// Two turns in a row of the duty that `duty` makes ask for what its line says.
+    #[track_caller]
+    fn hold<D: Duty>(&self, duty: impl Fn(&Company) -> D) {
+        let [few, many] = self
+            .0
+            .each_ref()
+            .map(|company| company.turns(duty(company)));
+        line(D::NAME).holds_costs(&few, &many);
+    }
 }
 
 /// Break: ask GitHub again for a merge that was told.
@@ -890,114 +895,36 @@ fn the_authorless_duty_asks_for_all_requests_at_once() {
     line(Authorless::<FakeGitHub>::NAME).holds_costs(&few, &many);
 }
 
+/// Breaks, each in turn: have one of them read a task again, or the store though nothing changed.
 #[test]
-fn the_leadless_duty_reads_an_unchanged_store_once() {
-    let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.turns(company.desk.leadless())
-    });
-    line(Leadless::NAME).holds_costs(&few, &many);
+fn a_duty_over_open_requests_reads_an_unchanged_store_once() {
+    let sizes = Sizes::open();
+    sizes.hold(|company| company.desk.leadless());
+    sizes.hold(Company::left_rows);
+    sizes.hold(Company::reminders);
 }
 
+/// Breaks, each in turn: ask for each request's head by a call of its own; read a task twice, or the store though nothing
+/// changed; or ask of a request or a release that no row names.
 #[test]
-fn the_left_rows_duty_reads_an_unchanged_store_once() {
-    let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.turns(company.left_rows())
-    });
-    line(LeftRows::NAME).holds_costs(&few, &many);
-}
-
-#[test]
-fn the_reminders_duty_reads_an_unchanged_store_once() {
-    let [few, many] = [FEW, MANY].map(|size| {
-        let company = Company::of(size, PrState::Open);
-        company.turns(company.reminders())
-    });
-    line(DueReminders::NAME).holds_costs(&few, &many);
-}
-
-#[test]
-fn the_calls_duty_asks_nothing_again() {
-    holds(Company::calls);
-}
-
-#[test]
-fn the_overtime_duty_reads_each_task_once() {
-    holds(Company::overtime);
-}
-
-#[test]
-fn the_openers_duty_asks_of_no_request_that_no_row_reviews() {
-    holds(Company::openers);
-}
-
-#[test]
-fn the_published_duty_asks_of_no_release_that_no_row_names() {
-    holds(Company::published);
-}
-
-#[test]
-fn the_runs_over_duty_reads_each_task_once() {
-    holds(Company::runs_over);
-}
-
-#[test]
-fn the_still_needed_duty_reads_each_task_once() {
-    holds(Company::still_needed);
-}
-
-#[test]
-fn the_resolved_duty_reads_each_task_once() {
-    holds(Company::resolved);
-}
-
-#[test]
-fn the_rowfree_duty_reads_each_task_once() {
-    holds(Company::rowfree);
-}
-
-#[test]
-fn the_gripes_duty_reads_no_task() {
-    holds(Company::gripes);
-}
-
-#[test]
-fn the_unjudged_notes_duty_reads_no_task() {
-    holds(Company::unjudged);
-}
-
-#[test]
-fn the_unbegun_duty_reads_an_unchanged_store_once() {
-    holds(Company::unbegun);
-}
-
-#[test]
-fn the_store_link_duty_reads_no_task() {
-    holds(Company::store_link);
-}
-
-#[test]
-fn the_run_ends_duty_reads_an_unchanged_store_once() {
-    holds(Company::run_ends);
-}
-
-#[test]
-fn the_left_approvals_duty_reads_each_task_once() {
-    holds(Company::left_approvals);
-}
-
-#[test]
-fn the_weekly_duty_reads_an_unchanged_store_once() {
-    holds(Company::weekly);
-}
-
-#[test]
-fn the_crowded_duty_asks_for_the_open_requests_of_a_repository_at_once() {
-    holds(Company::crowded);
-}
-
-#[test]
-fn the_offers_duty_asks_for_the_heads_of_all_lines_at_once() {
-    holds(Company::offers);
+fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
+    let sizes = Sizes::approved();
+    sizes.hold(Company::approved);
+    sizes.hold(Company::calls);
+    sizes.hold(Company::overtime);
+    sizes.hold(Company::openers);
+    sizes.hold(Company::published);
+    sizes.hold(Company::runs_over);
+    sizes.hold(Company::still_needed);
+    sizes.hold(Company::resolved);
+    sizes.hold(Company::rowfree);
+    sizes.hold(Company::gripes);
+    sizes.hold(Company::unjudged);
+    sizes.hold(Company::unbegun);
+    sizes.hold(Company::store_link);
+    sizes.hold(Company::run_ends);
+    sizes.hold(Company::left_approvals);
+    sizes.hold(Company::weekly);
+    sizes.hold(Company::crowded);
+    sizes.hold(Company::offers);
 }
