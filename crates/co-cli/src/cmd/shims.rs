@@ -334,9 +334,6 @@ impl RealGh<'_> {
         }
         match self.by_daemon(&shim) {
             ByDaemon::Shown(shown) => {
-                if let Some(told) = shown.told {
-                    writeln!(io::stderr(), "gh-app: {told}").ok();
-                }
                 // Who reads this output may have closed it, as `head` does; the exit code is gh's all the same.
                 io::stdout().write_all(shown.out.as_bytes()).ok();
                 io::stderr().write_all(shown.err.as_bytes()).ok();
@@ -374,7 +371,6 @@ impl RealGh<'_> {
                 daemon.and_then(|daemon| ask::<ReadRoute>(daemon, &read, ANSWER).map_err(|why| why.to_string()));
             match answered {
                 Ok(Answered::Shown(shown)) => return ByDaemon::Shown(shown),
-                Ok(Answered::Spent(why)) => return ByDaemon::Not(why),
                 #[expect(
                     clippy::disallowed_methods,
                     reason = "a wait for the daemon's word would hold a connection that others need"
