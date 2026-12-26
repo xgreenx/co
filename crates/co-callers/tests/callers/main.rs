@@ -614,10 +614,9 @@ fn who_names_the_type_is_told_beside_a_direct_call() {
     let called = scip_with(&[("    LIMIT;", "impl#[Settings][FromStr]from_str().", None)]);
     let index = post.indexed(&direct, &called).expect("an index");
     let head = post.change(&[("        3;", "        5;")]);
-    let answer = index.reaches(&post.asked(&direct, &head), &System::default());
-    let Answer::Reaches(reaches) = answer.expect("git answers") else {
-        panic!("it is the base's index")
-    };
+    let reaches = index
+        .reaches(&post.asked(&direct, &head), &System::default())
+        .expect("git answers");
     let callers = &reaches.changed[0].callers;
     let callers: Vec<(&str, bool)> = callers
         .iter()
