@@ -416,6 +416,11 @@ pub struct WatcherSends {
 }
 
 impl WatcherSends {
+    /// Whether the company has no member yet, on the staff or in a task: no address reaches anybody.
+    pub fn nobody(&self) -> Result<bool, NoticeError> {
+        Ok(self.staff.reach()?.directory.roles.is_empty())
+    }
+
     /// Logs `text` to `address` from the watcher, a notice when `notice` and otherwise a message that waits on an
     /// answer, reaching its recipients as `wake` says, and answers its id.
     pub fn send(
