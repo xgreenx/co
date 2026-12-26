@@ -1,5 +1,6 @@
 //! The line of finished work that the limit of ready requests keeps from its reviewers. Its author goes on with another
 //! piece meanwhile, and hears once a place is free, whoever waited longest first, but for one that a team lead puts first.
+//! As soon as two that share no file wait, they go together into one request, which gets the place.
 
 use std::{
     collections::BTreeSet,
@@ -57,6 +58,13 @@ use crate::{
         StateError,
         StateFile,
     },
+};
+
+mod group;
+
+pub use group::{
+    Apart,
+    Together,
 };
 
 /// How long a free place is kept for whoever heard of it.
@@ -139,6 +147,18 @@ pub struct Finished {
     /// the next time that they ask. None once they heard of a place.
     #[serde(default)]
     pub works: Option<At>,
+    /// The paths it changes; none where they are not known.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// Whether its text says that it stands alone.
+    #[serde(default)]
+    pub alone: bool,
+    /// The one request that it goes into with others; none while it waits by itself.
+    #[serde(default)]
+    pub together: Option<Together>,
+    /// By whose word it goes in by itself; none where others may go with it.
+    #[serde(default)]
+    pub apart: Option<Apart>,
 }
 
 /// How long a finished change waited until its author heard of a place, or another request took it in.
@@ -259,6 +279,31 @@ impl Finished {
         tells
     }
 
+    /// The place in `line` of the one that waits on `branch`, of `repo` where that is named.
+    fn the_one(
+        line: &[Finished],
+        branch: &str,
+        repo: Option<&Repo>,
+    ) -> Result<usize, NotFirst> {
+        let named = |one: &Finished| {
+            one.tip.branch == branch
+                && one.waits()
+                && repo.is_none_or(|repo| one.repo == *repo)
+        };
+        let places: Vec<usize> = (0..line.len()).filter(|&at| named(&line[at])).collect();
+        match places[..] {
+            [at] => Ok(at),
+            [] => Err(NotFirst::Unknown(
+                Finished::waiting(line)
+                    .map(|one| one.tip.branch.clone())
+                    .collect(),
+            )),
+            _ => Err(NotFirst::Several(
+                places.iter().map(|&at| line[at].repo.clone()).collect(),
+            )),
+        }
+    }
+
     fn is(&self, repo: &Repo, branch: &str) -> bool {
         self.repo == *repo && self.tip.branch == branch
     }
@@ -351,7 +396,8 @@ impl Taken {
 
 impl Places<'_> {
     /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
-    /// for a while, whoever joins the line before it, and among the others whoever waits longer goes first. What mends the red main branch waits for the ready ones alone.
+    /// for a while, whoever joins the line before it, and among the others whoever waits longer goes first. One that goes
+    /// into the request of another in line takes none. What mends the red main branch waits for the ready ones alone.
     fn taken(
         &self,
         line: &[Finished],
@@ -361,6 +407,7 @@ impl Places<'_> {
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
         let line = line.iter().filter(|one| {
             one.repo == *self.repo
+                && (!one.follows() || is_own(one))
                 && (one.works.is_none() || is_own(one))
                 && !one.missed(self.now)
         });
@@ -478,22 +525,21 @@ impl PlaceLine {
                 finished.row = stands.row.or(finished.row.take());
                 finished.room = stands.room;
                 finished.first = stands.first;
+                finished.together = stands.together;
+                finished.apart = stands.apart;
             }
             at = finished.before(line).into_iter().chain(at).min();
             let at = at.unwrap_or(line.len());
-            let before = line
-                .iter()
-                .take(at)
-                .filter(|one| one.repo == finished.repo && one.works.is_none());
+            let before = line.iter().take(at).filter(|one| {
+                one.repo == finished.repo && one.works.is_none() && !one.follows()
+            });
             let before = before.count();
             line.insert(at, finished);
             before
         });
-        if self
-            .waiting()
-            .iter()
-            .any(|one| one.mends.is_some() && !one.room)
-        {
+        let waiting = self.waiting();
+        let mends = |one: &Finished| one.mends.is_some() && !one.room;
+        if waiting.len() > 1 || waiting.iter().any(mends) {
             self.bell.ring();
         }
         before
@@ -591,25 +637,7 @@ impl PlaceLine {
         first: First,
     ) -> Result<usize, NotFirst> {
         let before = self.change(|line| {
-            let named = |one: &Finished| {
-                one.tip.branch == branch
-                    && one.waits()
-                    && repo.is_none_or(|repo| one.repo == *repo)
-            };
-            let places: Vec<usize> =
-                (0..line.len()).filter(|&at| named(&line[at])).collect();
-            let [at] = places[..] else {
-                return Err(match places.as_slice() {
-                    [] => NotFirst::Unknown(
-                        Finished::waiting(line)
-                            .map(|one| one.tip.branch.clone())
-                            .collect(),
-                    ),
-                    several => NotFirst::Several(
-                        several.iter().map(|&at| line[at].repo.clone()).collect(),
-                    ),
-                });
-            };
+            let at = Finished::the_one(line, branch, repo)?;
             let mut one = line.remove(at);
             one.first = Some(first);
             let at = one.before(line).unwrap_or(at);
@@ -623,6 +651,42 @@ impl PlaceLine {
         })?;
         self.bell.ring();
         Ok(before)
+    }
+
+    /// The change on `branch`, of `repo` where that is named, goes in by itself, by the word `apart`.
+    pub(crate) fn set_apart(
+        &self,
+        branch: &str,
+        repo: Option<&Repo>,
+        apart: Apart,
+    ) -> Result<(), NotFirst> {
+        self.change(|line| {
+            let at = Finished::the_one(line, branch, repo)?;
+            line[at].apart = Some(apart);
+            Ok(())
+        })?;
+        self.bell.ring();
+        Ok(())
+    }
+
+    /// The one in line whose request takes in the change on `branch` of `repo`; none where that goes in by itself or takes
+    /// others in.
+    pub(crate) fn taken_in_by(&self, repo: &Repo, branch: &str) -> Option<Finished> {
+        let line = self.line.lock().whole();
+        let line = line.state();
+        let one = line.iter().find(|one| one.is(repo, branch))?;
+        let together = one.together.as_ref().filter(|_| one.follows())?;
+        line.iter()
+            .find(|other| other.is(repo, &together.into))
+            .cloned()
+    }
+
+    /// Whether the change on `branch` of `repo` takes others of the line into its request.
+    pub(crate) fn takes_others_in(&self, repo: &Repo, branch: &str) -> bool {
+        let line = self.line.lock().whole();
+        line.state()
+            .iter()
+            .any(|one| one.is(repo, branch) && one.leads())
     }
 
     /// The change that a team lead put first in the line of `repo` and that waits still, but for the one on `branch`.
@@ -670,8 +734,14 @@ impl PlaceLine {
         places.taken(self.line.lock().whole().state(), own, branch)
     }
 
-    /// Who hears that one of the `places` is free, where `open` are all the requests of the repository.
-    pub(crate) fn call(&self, places: &Places<'_>, open: &[OpenPull]) -> Vec<Tell> {
+    /// Who hears that one of the `places` is free, or with whom theirs goes into one request, where `open` are all the
+    /// requests of the repository and `in_order` says whether one of two rows waits for the other.
+    pub(crate) fn call(
+        &self,
+        places: &Places<'_>,
+        open: &[OpenPull],
+        in_order: impl Fn(&Subtask, &Subtask) -> bool,
+    ) -> Vec<Tell> {
         self.change(|line| {
             for one in line
                 .iter_mut()
@@ -687,11 +757,11 @@ impl PlaceLine {
                     || one.is_left_out(open) && !one.is_over(places.now)
             });
             let mut tells = Finished::passed(line, places.repo);
+            let parted = Finished::part(line, places.repo);
             for at in 0..line.len() {
-                let Some(one) = line
-                    .get(at)
-                    .filter(|one| one.repo == *places.repo && one.waits())
-                else {
+                let Some(one) = line.get(at).filter(|one| {
+                    one.repo == *places.repo && one.waits() && !one.follows()
+                }) else {
                     continue;
                 };
                 let taken = places.taken(line, one.own.as_ref(), Some(&one.tip.branch));
@@ -708,6 +778,8 @@ impl PlaceLine {
                     tells.push(asks);
                 }
             }
+            // Whoever has a place needs no other to go with.
+            tells.extend(Finished::group(line, places.repo, parted, &in_order));
             tells
         })
     }
@@ -720,7 +792,7 @@ impl PlaceLine {
 
 impl Hears for PlaceLine {
     /// A push to a branch makes it work again. One whose author heard of a place keeps that, one that a team lead put first
-    /// keeps that word for when its author asks again, and one that is deleted leaves the line. A request that is ready or
+    /// or that others put their commits into keeps its place in line for when its author asks again, and one that is deleted leaves the line. A request that is ready or
     /// closed has left the line, and one that merged, closed or went back to a draft frees a place. The end of a run on a
     /// branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
@@ -743,7 +815,7 @@ impl Hears for PlaceLine {
                         }
                         one.tip.head = head.clone();
                         one.pushed(now);
-                        one.told.is_some() || one.first.is_some()
+                        one.told.is_some() || one.first.is_some() || one.leads()
                     });
                 });
             }

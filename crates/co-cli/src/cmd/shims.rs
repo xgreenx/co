@@ -579,6 +579,7 @@ impl RealGh<'_> {
             files,
             text: text.to_owned(),
             tip,
+            draft: opening.kind == OpeningKind::Drafted,
         };
         let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
         Ok(crowded)
