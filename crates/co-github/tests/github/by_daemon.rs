@@ -12,8 +12,8 @@ use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, ci_at, opened};
 use co_github::{
     Activity, Association, Cause, CheckStands, Committed, Compare, DaemonReads, FileDiff, Gh, GitHub, GitHubError,
-    GitHubReview, GitHubRoute, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged, Note,
-    OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
+    GitHubReadRoute, GitHubReview, Head, HeadCheck, IssueText, Login, MergeMethods, MergeState, MergeStatus, Merged,
+    Note, OpenPull, Outcome, PostId, PullRequest, Read, ReadTokens, RefName, ReviewDecision, ReviewState, RollupState,
     Settlement, Title, Told, Touched,
 };
 use serde_json::value::{RawValue, to_raw_value};
@@ -29,8 +29,8 @@ struct Reads(FakeGitHub);
 
 impl Daemon for Reads {
     fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
-        assert_eq!(route, GitHubRoute::NAME);
-        Ok(to_raw_value(&GitHubRoute::reply(ask, |read| {
+        assert_eq!(route, GitHubReadRoute::NAME);
+        Ok(to_raw_value(&GitHubReadRoute::reply(ask, |read| {
             Ok::<_, String>(read.of(&self.0))
         }))?)
     }
@@ -41,7 +41,7 @@ struct Says(fn() -> Result<Told, String>);
 
 impl Daemon for Says {
     fn ask_line(&self, _: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
-        Ok(to_raw_value(&GitHubRoute::reply(ask, |_| (self.0)()))?)
+        Ok(to_raw_value(&GitHubReadRoute::reply(ask, |_| (self.0)()))?)
     }
 }
 

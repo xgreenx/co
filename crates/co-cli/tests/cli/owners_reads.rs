@@ -10,7 +10,7 @@ use co_command::reads::{Answered, OwnersGh, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{GitHubRoute, Read, Told};
+use co_github::{GitHubReadRoute, Read, Told};
 use co_messages::answer::{Asking, Identify};
 use co_sys::Process;
 use serde_json::value::to_raw_value;
@@ -107,7 +107,7 @@ impl Desk {
             pid_version: Process(pid.cast_signed()).version().unwrap_or(0),
         };
         let ask = to_raw_value(read).expect("an ask");
-        match self.reads.handle(&caller, GitHubRoute::NAME, &ask) {
+        match self.reads.handle(&caller, GitHubReadRoute::NAME, &ask) {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
             Reply::Refused(why) => Err(why),
         }

@@ -6,7 +6,7 @@ use co_command::ghapp::AppConfig;
 use co_command::reads::{self, Answered, Of, OwnersGh, Ran, ReadError, ReadRoute};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{Build, Clock, CommandRunner, Refusal, TEAM_LEAD};
-use co_github::{Gh, GitHubRoute, Read, Told};
+use co_github::{Gh, GitHubReadRoute, Read, Told};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
 use co_watch::pace::Budget;
@@ -142,12 +142,12 @@ where
     C: Clock + Send + Sync,
 {
     fn routes(&self) -> &'static [&'static str] {
-        &[ReadRoute::NAME, GitHubRoute::NAME]
+        &[ReadRoute::NAME, GitHubReadRoute::NAME]
     }
 
     fn handle(&self, caller: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
         match route {
-            GitHubRoute::NAME => GitHubRoute::reply(ask, |read| self.github(caller, &read)),
+            GitHubReadRoute::NAME => GitHubReadRoute::reply(ask, |read| self.github(caller, &read)),
             _ => ReadRoute::reply(ask, |read| self.gh(caller, &read)),
         }
     }

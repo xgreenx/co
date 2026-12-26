@@ -33,9 +33,9 @@ const ANSWERS: Duration = Duration::from_secs(185);
 pub const PLACE: Duration = Duration::from_millis(500);
 
 /// `github.read`: one read of GitHub.
-pub struct GitHubRoute;
+pub struct GitHubReadRoute;
 
-impl Route for GitHubRoute {
+impl Route for GitHubReadRoute {
     const NAME: &'static str = "github.read";
     type Ask = Read;
     type Answer = Told;
@@ -440,7 +440,7 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
         let daemon = self.daemon.as_ref();
         let daemon = daemon.ok_or_else(|| GitHubError::untold("there is no daemon to ask"))?;
         loop {
-            match daemon::ask::<GitHubRoute>(daemon, ask, ANSWERS).map_err(GitHubError::untold)? {
+            match daemon::ask::<GitHubReadRoute>(daemon, ask, ANSWERS).map_err(GitHubError::untold)? {
                 Told::Full => SystemClock.sleep(PLACE),
                 told => return Ok(told),
             }

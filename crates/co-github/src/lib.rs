@@ -37,7 +37,7 @@ pub use github::again::AskAgain;
 pub use github::ancestry::{Ancestry, Fork, Holds};
 pub use github::answers::{Answers, Unread};
 pub use github::beside::Beside;
-pub use github::by_daemon::{DaemonReads, GitHubRoute, Named, NoRefName, PLACE, Read, RefName, Told};
+pub use github::by_daemon::{DaemonReads, GitHubReadRoute, Named, NoRefName, PLACE, Read, RefName, Told};
 pub use github::checkout::{FetchesMain, Git, GitReads};
 pub use github::commit::{Commit, CommitError};
 pub use github::connection::{ConnectionError, Connections, Reach};
