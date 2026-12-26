@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, Repo, TaskId, Whole as _};
-use co_github::{Checks, GitHub};
+use co_github::{Checks, GitHub, Part as Worker};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
 use co_ledger::times::Times;
 use co_messages::members::KeptStaff;
@@ -290,7 +290,7 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         let learning = move || {
             loop {
                 let seen = self.room.moves(Part::Store);
-                if let Err(error) = self.learn() {
+                if let Err(error) = Worker::here().does(|| self.learn()) {
                     tracing::warn!(%error, "co_watch::stages: whether this program holds a merge was not told");
                 }
                 let moved = |_: &Mailroom| (self.room.moves(Part::Store) != seen).then_some(());

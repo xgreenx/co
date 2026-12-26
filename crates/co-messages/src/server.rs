@@ -103,7 +103,7 @@ impl Server {
             };
             let pid = caller.as_ref().map_or(0, |caller| caller.pid);
             let server = Arc::clone(&self);
-            let spawned = thread::Builder::new().name(format!("co-daemon-{pid}")).spawn(move || {
+            let spawned = thread::Builder::new().name("co connection".to_owned()).spawn(move || {
                 let answered = match &caller {
                     Ok(caller) => server.answer(stream, caller),
                     Err(error) => server.turn_away(stream, error),
@@ -129,10 +129,17 @@ impl Server {
             match connection.next()? {
                 Next::Request(line) => {
                     let Replied { reply, by } = self.reply(caller, &line);
-                    connection.send(&reply)?;
-                    if let (Reply::Answer(answer), Some((handler, route))) = (&reply, by) {
-                        Part::route(&route).goes_on(|| handler.reached(&route, answer));
-                    }
+                    let Some((handler, route)) = by else {
+                        connection.send(&reply)?;
+                        continue;
+                    };
+                    Part::route(&route).goes_on(|| {
+                        connection.send(&reply)?;
+                        if let Reply::Answer(answer) = &reply {
+                            handler.reached(&route, answer);
+                        }
+                        Ok::<_, io::Error>(())
+                    })?;
                 }
                 Next::TooLong => {
                     let reason = format!("a request is one line of at most {} bytes", self.limits.line);

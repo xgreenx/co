@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 
 use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Whole as _};
 use co_github::{
-    Activity, Answers, ByPr, Carried, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Recorder, Unread,
+    Activity, Answers, ByPr, Carried, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Part as Worker,
+    Recorder, Unread,
 };
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
@@ -853,7 +854,9 @@ impl OpenRequests {
         thread::Builder::new().name("co standings".to_owned()).spawn(move || {
             loop {
                 let (began, seen) = (Instant::now(), self.changes());
-                let look = AssertUnwindSafe(|| self.look(&looks, &files).map(|()| self.list(&looks, &files, seen)));
+                let look = AssertUnwindSafe(|| {
+                    Worker::here().does(|| self.look(&looks, &files).map(|()| self.list(&looks, &files, seen)))
+                });
                 match panic::catch_unwind(look) {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::standings: the look failed"),

@@ -213,6 +213,29 @@ fn a_part_costs_its_threads_time_and_its_programs() {
     drop(meter);
 }
 
+/// Breaks: lose what a thread does before its part's work or after it; or count that work in both.
+#[test]
+fn what_a_thread_does_beside_its_parts_counts_for_its_name() {
+    let meter = meter();
+    let bakes = || {
+        Used::file(1);
+        Part::route("kneads").does(|| Used::file(10));
+        Used::file(100);
+        Part::route("kneads").does(|| Used::file(1_000));
+        Used::file(10_000);
+    };
+    let baker = thread::Builder::new().name("co baker".to_owned()).spawn(bakes);
+    baker.expect("a thread").join().expect("it ends");
+    let parts = Work::take();
+    let work = |name: &str| {
+        let part = parts.iter().find(|(part, _)| part.to_string() == name);
+        part.map(|(_, work)| (work.turns, work.used.bytes))
+    };
+    assert_eq!(work("route kneads"), Some((2, 1_010)));
+    assert_eq!(work("baker"), Some((0, 10_101)), "{parts:?}");
+    drop(meter);
+}
+
 /// Break: take a duty's turns outside the meter.
 #[test]
 fn a_duty_s_turns_are_a_part() {
