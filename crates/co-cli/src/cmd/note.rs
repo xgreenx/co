@@ -3,7 +3,7 @@
 use clap::{Args, Subcommand, ValueEnum};
 use co_core::{NoteId, Refusal};
 use co_ledger::Signature;
-use co_ledger::notes::{Ending, Event, Move, Moving, NoteMoment, Notes};
+use co_ledger::notes::{Ending, Event, Move, Moving, Notes};
 
 use super::ledger::Pen;
 use super::memory::propose::{Answers, Back, Told};
@@ -16,8 +16,7 @@ pub enum NoteCommand {
     Recheck(NoteRecheck),
     /// End a note for good. A better text is a new note that replaces it.
     End(NoteEnd),
-    /// Give a note the event that brings it by itself, or say why no program sees its moment; without a note, list the
-    /// shown ones that have neither.
+    /// Give a note the event that brings it; without a note, list those that no event brings, which nobody is shown.
     Moment(NoteMomentArgs),
 }
 
@@ -50,8 +49,7 @@ pub struct NoteMomentArgs {
     /// The note, `N-0001`.
     #[arg(requires = "body_file")]
     pub id: Option<NoteId>,
-    /// The lines `on`, `has`, `or`, `lacks` and `command` as `co memory propose` takes them, or the one line `unseen: <why
-    /// no program sees it>`; - reads standard input.
+    /// The lines `on`, `has`, `or`, `lacks` and `command` as `co memory propose` takes them; - reads standard input.
     #[arg(long, requires = "id")]
     pub body_file: Option<BodyFile>,
     /// Keep the event; where it would have come is shown all the same.
@@ -114,23 +112,20 @@ impl NoteCommand {
 }
 
 impl NoteMomentArgs {
-    /// Shows where the event would have come each time, and records it with `--save`; a reason is recorded at once.
+    /// Shows where the event would have come each time, and records it with `--save`.
     fn run(self, office: &Pen<'_>, told: impl FnOnce(&Event) -> Result<Told, Refusal>) -> Result<String, Refusal> {
         let (Some(id), Some(body)) = (self.id, self.body_file) else {
             let notes = Notes::of(office.store)?;
-            let bare = notes.live().filter(|standing| standing.lacks_moment());
+            let bare = notes.live().filter(|standing| standing.event().is_none());
             return Ok(bare
                 .map(|standing| format!("{} {}\n", standing.note.id, standing.note.form.text))
                 .collect());
         };
-        let moment = Answers::from(body.read()?.as_str()).moment();
-        let moment = moment.map_err(|wrong| Refusal::from(Back::from(wrong)))?;
+        let event = Answers::from(body.read()?.as_str()).event();
+        let event = event.map_err(|wrong| Refusal::from(Back::from(wrong)))?;
         Notes::of(office.store)?.note(id)?;
-        let places = match &moment {
-            NoteMoment::Event(event) => told(event)?.to_string(),
-            NoteMoment::Unseen { .. } => String::new(),
-        };
-        if let (NoteMoment::Event(_), false) = (&moment, self.save) {
+        let places = told(&event)?;
+        if !self.save {
             return Ok(format!(
                 "{places}Did these need {id}? Then send it again with --save. If not, name in `has` what somebody does \
                  there, or in `lacks` what tells these apart.\n"
@@ -142,12 +137,10 @@ impl NoteMomentArgs {
                 by: &by,
                 at: office.now,
             };
-            let (standing, line) = Notes::of(write)?.give_moment(id, moment, signature, &office.config.approvals)?;
+            let what = event.on.what();
+            let (_, line) = Notes::of(write)?.give_moment(id, event, signature, &office.config.approvals)?;
             write.add_rows(&[line], "note moment")?;
-            Ok(match standing.event() {
-                Some(event) => format!("{places}{id} comes by itself at its {}\n", event.on.what()),
-                None => format!("{id} says why nothing brings it\n"),
-            })
+            Ok(format!("{places}{id} comes by itself at its {what}\n"))
         })
     }
 }

@@ -165,6 +165,10 @@ impl Offering for LiveOffers {
             });
         Ok(offers.collect())
     }
+
+    fn asks_steps(&self) -> bool {
+        self.looks.company().config.routing.asks_steps
+    }
 }
 
 /// The offers that go out together.

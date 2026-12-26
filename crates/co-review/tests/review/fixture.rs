@@ -395,6 +395,12 @@ impl Desk {
         self
     }
 
+    /// The same desk where a row without steps is offered to nobody.
+    pub(crate) fn asking_steps(mut self) -> Desk {
+        self.config.routing.asks_steps = true;
+        self
+    }
+
     /// The same desk where a row that names a member who has not begun it is open to the others of its role.
     pub(crate) fn sharing(mut self) -> Desk {
         self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());

@@ -142,15 +142,14 @@ impl Case {
 
     /// The peer's open asks.
     fn open(&self) -> usize {
-        let now = NOW.parse::<jiff::Timestamp>().unwrap().into();
-        self.desk.room.read(|mailroom| mailroom.inbox(PEER).queue(now).count())
+        self.desk.room.read(|mailroom| mailroom.inbox(PEER).queue().count())
     }
 
     /// The peer answers its open asks with no word.
     fn answers(&self) {
         let at = NOW.parse::<jiff::Timestamp>().unwrap().into();
         let records = |mailroom: &Mailroom| -> Vec<Record> {
-            let asks = mailroom.inbox(PEER).queue(at);
+            let asks = mailroom.inbox(PEER).queue();
             let taken = asks.map(|ask| Answered {
                 id: ask.id,
                 by: PEER.to_owned(),

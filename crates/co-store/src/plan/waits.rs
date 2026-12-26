@@ -1,8 +1,8 @@
 //! Whether nobody can start a row now, worked out from what it names each time it is asked.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::sync::{Arc, LazyLock};
+use std::{fmt, iter};
 
 use co_core::{Body, Finished, PrState, PullRequestRef, QuestionId, ReleaseRef, Repo, TaskId, pattern};
 use jiff::Timestamp;
@@ -27,6 +27,8 @@ static OPENING: LazyLock<Regex> = pattern!(r"(?i)^(?:starts after|after|waits fo
 static BETWEEN: LazyLock<Regex> = pattern!(r"\s*[,;]\s*(?:and\s+)?|\s+and\s+");
 /// The page of a release on GitHub: its repository, and its tag as a browser writes it.
 static RELEASE_PAGE: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/releases/tag/([^\s?#]+)$");
+/// A run of the machine's queue, as `co run` names it: `run 128`.
+static RUN: LazyLock<Regex> = pattern!(r"(?i)^run (\d+)$");
 /// What the page of a draft has in the place of a tag begins with.
 const DRAFT: &str = "untagged-";
 
@@ -76,6 +78,8 @@ pub enum What {
     Release(ReleaseRef),
     /// The page of a draft in this repository, whose address no release that is out has.
     Draft(Repo),
+    /// A run of the machine's queue, until it is over.
+    Run(u64),
     /// A day, until it begins in UTC.
     Day(Date),
     /// A question of a task, until it is answered: with `answer`, by words that begin with it, as `Q-0012 yes`.
@@ -94,6 +98,7 @@ impl What {
             What::Row { .. } => "is done",
             What::Request(_) => "is merged",
             What::Release(_) | What::Draft(_) => "is published",
+            What::Run(_) => "is over",
             What::Day(_) => "has begun",
             What::Question { .. } => "is answered",
         }
@@ -128,7 +133,7 @@ impl Need {
     }
 
     /// The one that `name` says: `Mark`, `T-0002 Runs` of another plan, the link of a pull request or of
-    /// a release's page, or a day, `2026-12-31`.
+    /// a release's page, a run, `run 128`, or a day, `2026-12-31`.
     pub fn of(name: &str) -> Need {
         let text = name.to_owned();
         let (first, answer) = name
@@ -144,6 +149,10 @@ impl Need {
             return Need { text, what };
         }
         if let Some(what) = What::release(name) {
+            return Need { text, what };
+        }
+        if let Some(run) = RUN.captures(name).and_then(|run| run[1].parse().ok()) {
+            let what = What::Run(run);
             return Need { text, what };
         }
         if let Some(day) = name.parse::<Date>().ok().filter(|day| day.to_string() == name) {
@@ -163,12 +172,12 @@ impl Need {
     }
 
     /// Whether it says what to wait for with no plan around it, and that can come: a row with its task, a question, a
-    /// request, a release that is out or a day.
+    /// request, a release that is out, a run or a day.
     pub fn is_whole(&self) -> bool {
         match &self.what {
             What::Row { task, id } => task.is_some() && !id.is_empty(),
             What::Draft(_) => false,
-            What::Question { .. } | What::Request(_) | What::Release(_) | What::Day(_) => true,
+            What::Question { .. } | What::Request(_) | What::Release(_) | What::Run(_) | What::Day(_) => true,
         }
     }
 
@@ -176,7 +185,12 @@ impl Need {
     pub fn task(&self) -> Option<&TaskId> {
         match &self.what {
             What::Row { task, .. } => task.as_ref(),
-            What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
+            What::Request(_)
+            | What::Release(_)
+            | What::Draft(_)
+            | What::Run(_)
+            | What::Day(_)
+            | What::Question { .. } => None,
         }
     }
 
@@ -184,7 +198,12 @@ impl Need {
     pub fn row<'n>(&'n self, own: &'n str) -> Option<(&'n str, &'n str)> {
         match &self.what {
             What::Row { task, id } => Some((task.as_ref().map_or(own, TaskId::as_str), id)),
-            What::Request(_) | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
+            What::Request(_)
+            | What::Release(_)
+            | What::Draft(_)
+            | What::Run(_)
+            | What::Day(_)
+            | What::Question { .. } => None,
         }
     }
 }
@@ -246,13 +265,15 @@ impl Stands {
     }
 }
 
-/// How the things that rows name and no plan holds stand: pull requests and releases by the tasks'
+/// How the things that rows name and no plan holds stand: pull requests, releases and runs by the tasks'
 /// logs, days by the clock.
 #[derive(Clone, Debug, Default)]
 pub struct Outside {
     requests: BTreeMap<PullRequestRef, Stands>,
     /// The releases that are out.
     published: BTreeSet<ReleaseRef>,
+    /// The runs that are over.
+    runs_over: BTreeSet<u64>,
     today: Date,
     /// How each question of the open tasks stands; none where nobody told them, and every question then waits.
     questions: Option<BTreeMap<QuestionId, Asked>>,
@@ -266,7 +287,12 @@ impl Outside {
             .flat_map(|row| row.needs.iter().cloned().chain(row.held_for()));
         let named = named.filter_map(|need| match need.what {
             What::Request(request) => Some(request),
-            What::Row { .. } | What::Release(_) | What::Draft(_) | What::Day(_) | What::Question { .. } => None,
+            What::Row { .. }
+            | What::Release(_)
+            | What::Draft(_)
+            | What::Run(_)
+            | What::Day(_)
+            | What::Question { .. } => None,
         });
         let requests = named.map(|request| {
             let stands = Outside::request(&request, tasks);
@@ -275,6 +301,7 @@ impl Outside {
         Outside {
             requests: requests.collect(),
             published: tasks.iter().flat_map(|task| &task.published).cloned().collect(),
+            runs_over: tasks.iter().flat_map(|task| &task.runs_over).copied().collect(),
             today: now.to_zoned(TimeZone::UTC).date(),
             questions: None,
         }
@@ -393,8 +420,14 @@ impl Need {
         let names = words
             .split_whitespace()
             .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
-        let names = names.filter(|name| !name.is_empty()).map(Need::of);
-        names.filter(|need| !matches!(need.what, What::Row { .. })).collect()
+        let mut names = names.filter(|name| !name.is_empty()).peekable();
+        let needs = iter::from_fn(|| {
+            let name = names.next()?;
+            let run = name.eq_ignore_ascii_case("run");
+            let id = names.next_if(|next| run && next.bytes().all(|byte| byte.is_ascii_digit()));
+            Some(id.map_or_else(|| Need::of(name), |id| Need::of(&format!("{name} {id}"))))
+        });
+        needs.filter(|need| !matches!(need.what, What::Row { .. })).collect()
     }
 
     /// How it stands: of its plan's rows `own`, of those `others` gives of another task's plan, and of `outside`.
@@ -406,7 +439,8 @@ impl Need {
             What::Draft(_) => Stands::Unknown,
             What::Release(release) if outside.published.contains(release) => Stands::Done,
             What::Day(day) if *day <= outside.today => Stands::Done,
-            What::Release(_) | What::Day(_) => Stands::Open,
+            What::Run(run) if outside.runs_over.contains(run) => Stands::Done,
+            What::Release(_) | What::Run(_) | What::Day(_) => Stands::Open,
             What::Question { id, answer } => outside.question(id, answer.as_deref()),
         }
     }
@@ -418,7 +452,8 @@ impl Row {
         self.standing() == WAITING
     }
 
-    /// What the words of its hold name that ends without a word of anybody: requests, releases, days and questions.
+    /// What the words of its hold name that ends without a word of anybody: requests, releases, runs, days and
+    /// questions.
     pub fn held_for(&self) -> Vec<Need> {
         Need::named(self.on_hold().unwrap_or_default())
     }

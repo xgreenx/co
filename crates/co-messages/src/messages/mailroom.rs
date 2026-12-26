@@ -542,7 +542,7 @@ impl Mailroom {
     pub fn waited(&self) -> Vec<PullRequestRef> {
         let parked = self.index.waiting.keys().filter_map(|until| match until {
             Until::Settled(pr) => Some(pr),
-            Until::Answer(_) | Until::Time(_) | Until::Need(_) => None,
+            Until::Answer(_) | Until::Past(_) | Until::Need(_) => None,
         });
         let merging = self
             .index
@@ -624,7 +624,7 @@ impl Mailroom {
     pub fn needs(&self) -> impl Iterator<Item = &Need> {
         self.index.waiting.keys().filter_map(|until| match until {
             Until::Need(need) => Some(need),
-            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => None,
+            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => None,
         })
     }
 
@@ -963,13 +963,13 @@ impl Mailroom {
         records
     }
 
-    /// Each member with asks in its queue at `now`, and those asks in the order logged, by member.
-    pub fn queues(&self, now: At) -> Vec<(&str, Vec<&Sent>)> {
+    /// Each member with asks in its queue, and those asks in the order logged, by member.
+    pub fn queues(&self) -> Vec<(&str, Vec<&Sent>)> {
         let mut queues: Vec<(&str, Vec<&Sent>)> = self
             .index
             .inboxes
             .iter()
-            .map(|(member, inbox)| (member.as_str(), inbox.queue(now).collect::<Vec<&Sent>>()))
+            .map(|(member, inbox)| (member.as_str(), inbox.queue().collect::<Vec<&Sent>>()))
             .filter(|(_, asks)| !asks.is_empty())
             .collect();
         queues.sort_by_key(|(member, _)| *member);
@@ -1034,14 +1034,14 @@ impl Mailroom {
         Ok(vec![Record::Ungated(Switch { by: by.to_owned(), at })])
     }
 
-    /// The member of a role a new message goes to at `now`: a free one (nothing unread that prompts, nothing read in
+    /// The member of a role a new message goes to: a free one (nothing unread that prompts, nothing read in
     /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
     /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
     /// member stands in when none of `members` is free. None with no members.
-    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str], now: At) -> Option<&'a str> {
+    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str]) -> Option<&'a str> {
         let load = |member: &'a str| {
             let inbox = self.inbox(member);
-            (member, (inbox.load(now), inbox.place()))
+            (member, (inbox.load(), inbox.place()))
         };
         let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
         let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
@@ -1436,7 +1436,7 @@ impl Index {
             Record::Parked(Parked { id, by, until, .. }) | Record::ParkedNeed(Parked { id, by, until, .. }) => {
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
-                    Until::Settled(_) | Until::Time(_) | Until::Need(_) => until.clone(),
+                    Until::Settled(_) | Until::Past(_) | Until::Need(_) => until.clone(),
                 };
                 self.inbox(by).park(*id, &until);
                 match &until {
@@ -1444,7 +1444,7 @@ impl Index {
                     Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
                         self.waiting.entry(until).or_default().push(by.clone());
                     }
-                    Until::Time(_) => {}
+                    Until::Past(_) => {}
                 }
             }
             Record::Settled(settled) if settled.closed => self.unmerged(&settled.pr),

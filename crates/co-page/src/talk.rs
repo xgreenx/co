@@ -389,7 +389,6 @@ impl<S> TaskTalk<S> {
 
     /// Who got `word` and how far each of them is, and how far the word itself.
     fn readers(&self, word: &Said, judge: &Judge<'_>) -> Result<(Vec<WordReader>, Option<Stands>), Refusal> {
-        let now = self.clock.now().into();
         // The lines are found under the mailroom's lock and read off the disk without it.
         let (sent, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
         let mut readers = Vec::new();
@@ -409,7 +408,7 @@ impl<S> TaskTalk<S> {
                         member: judge.reader.member(to),
                         asked: !message.notice,
                         read: !inbox.waits(message.id),
-                        until: inbox.parked(message.id, now).and_then(|until| judge.until(until)),
+                        until: inbox.parked(message.id).and_then(|until| judge.until(until)),
                     };
                     if reader.asked {
                         let stand = judge.stands(&reader, to, message.at, inbox.read_at(message.id));
@@ -554,7 +553,7 @@ impl Judge<'_> {
         match until {
             Until::Answer(_) => self.reader.line("an answer", &[]),
             Until::Settled(pr) => self.reader.line(&pr.to_string(), &[]),
-            Until::Time(at) => self.reader.line(&at.to_string(), &[]),
+            Until::Past(time) => self.reader.line(time, &[]),
             Until::Need(need) => self.reader.line(&need.text, &[]),
         }
     }

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
+use std::slice;
 
 use co_core::{
     At, CompanyRoles, CompanySession, DEVELOPER, Decision, MANAGER, PullRequestRef, PushRef, Refusal, Refuses, RoleKey,
@@ -17,6 +18,7 @@ use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
 
 use crate::answers::AnswerRow;
+use crate::back::Approver;
 use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
@@ -291,7 +293,9 @@ impl Company<'_> {
     /// records, in the same write, the settle the task lacks ([`Live::unrecorded_settle`]), so the PR is no one's turn.
     pub fn verdict(&mut self, asked: &Judgment<'_>) -> Result<Task, CompanyError> {
         let covers = Verdict::COVERS;
-        let bad = Verdict::misnamed_covers(asked.checks);
+        let misnamed =
+            |check: &&String| check.starts_with(covers) && Verdict::covers(slice::from_ref(*check)).is_none();
+        let bad: Vec<&str> = asked.checks.iter().filter(misnamed).map(String::as_str).collect();
         if !bad.is_empty() {
             return Err(Refusal::new(format!(
                 "--checks {}: {covers} names one decision id, as {covers}P-0001.",
@@ -477,6 +481,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 .is_none();
         }
         let mut text = asked.text.map(str::to_owned);
+        let mut back = Vec::new();
         let (mut tags, mut read, mut since): (Vec<Tags>, Option<Scope>, Option<SinceBase>) = (Vec::new(), None, None);
         if asked.typed.is_some() || seated {
             let Some((on_pr, sha)) = pr.zip(sha) else {
@@ -536,6 +541,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 };
                 since = Some(at.measure(&task, &Checkout::at(clone)).map_err(Refusal::from)?);
             }
+            let approver = Approver {
+                config: self.config,
+                task: &task,
+                pr: on_pr.url,
+                member: &member,
+                role: &role,
+                files: &head.files,
+            };
+            if seated && decision == Decision::Approve && typed.back().is_none() && approver.asked() {
+                return Err(Refusal::new(format!("no verdict is recorded. {}", approver.offer())).into());
+            }
+            back = typed.back().unwrap_or_default().to_vec();
             tags = typed.tags();
             read = Some(typed.read());
             let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
@@ -570,6 +587,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             since_bytes,
             unled: !self.config.roles.has(TEAM_LEAD),
             beside,
+            back,
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))
@@ -593,7 +611,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether this review of a PR is a seat's, recorded as typed fields: a role `reviews.toml` lists, reviewed in
     /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
     /// itself, as the author of a PR it took from a member that left.
-    fn seated(&self, task: &Task, pr: &PullRequestRef, role: &str) -> Result<bool, CompanyError> {
+    pub(crate) fn seated(&self, task: &Task, pr: &PullRequestRef, role: &str) -> Result<bool, CompanyError> {
         let staff = Roster::of(self.store.as_ref())?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {

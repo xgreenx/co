@@ -44,11 +44,19 @@ impl Offering for To {
         };
         Ok(rows.iter().map(offer).collect())
     }
+
+    fn asks_steps(&self) -> bool {
+        false
+    }
 }
 
 impl Offering for AtWork {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         Ok(rows.iter().map(|_| Offer::Told(Vec::new())).collect())
+    }
+
+    fn asks_steps(&self) -> bool {
+        false
     }
 }
 
@@ -302,6 +310,58 @@ fn free_rows_without_points_are_asked_for_once_and_offered_once_they_have_them()
     assert_eq!(desk.heard(), []);
     desk.after(&[&first, &format!("{second} |")]);
     assert_eq!(desk.heard(), [told(PEER, "T-0001 First is free")]);
+}
+
+/// Offers as [`To`] does, where a row without steps is offered to nobody.
+struct WithSteps;
+
+impl Offering for WithSteps {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
+        To(&[PEER]).offers(rows)
+    }
+
+    fn asks_steps(&self) -> bool {
+        true
+    }
+}
+
+/// Breaks: offer a row that has no steps; ask for each row by itself or at each pass; forget the row once its steps are
+/// written; or keep every row back where the steps of its task do not read.
+#[test]
+fn free_rows_without_steps_are_asked_for_once_and_offered_once_they_have_them() {
+    let desk = Desk::waits(&["| Later | free (developer) | | held (next week) |"]);
+    let heard = || {
+        desk.at(NOW);
+        let Passed::Told(ids) = desk.duties.turn(&mut desk.duty(WithSteps)) else {
+            panic!("the pass did not run")
+        };
+        let sent = ids.into_iter().map(|id| desk.room.logged(id));
+        sent.map(|sent| (sent.to.join(" "), sent.text)).collect::<Vec<_>>()
+    };
+    let steps = |text: &str| {
+        fs::write(desk.store.root().join(TASK).join("steps.jsonl"), text).unwrap();
+        desk.after(
+            &["First", "Second"]
+                .map(|id| format!("| {id} | free (developer) | | open |"))
+                .each_ref()
+                .map(String::as_str),
+        );
+    };
+    assert_eq!(heard(), []);
+    steps("");
+    let [(to, text)] = &heard()[..] else {
+        panic!("one message")
+    };
+    assert_eq!(to, LEAD);
+    let asked = "\n- `co plan steps T-0001/First --body-file -`\n- `co plan steps T-0001/Second --body-file -`";
+    assert!(text.ends_with(asked), "{text}");
+    assert_eq!(heard(), []);
+    let first = "{\"at\":\"2026-07-01T10:00:00+00:00\",\"session\":\"local_lead\",\"row\":\"First\",\"kind\":\"written\",\
+                 \"steps\":[\"see it\"]}\n";
+    steps(first);
+    assert_eq!(heard(), [(PEER.to_owned(), "T-0001 First is free".to_owned())]);
+    steps(&format!("{first}no line of steps\n"));
+    assert_eq!(heard(), [(PEER.to_owned(), "T-0001 Second is free".to_owned())]);
 }
 
 /// Break: offer the rows as the plan has them.
