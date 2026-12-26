@@ -1413,7 +1413,7 @@ impl Company<'_> {
             if let Some(refusal) = task.pause_refusal() {
                 // A developer without `reviews` comes to write, whatever groups hold its role.
                 let reader = reviews.is_some() || role != DEVELOPER && self.config.routing.reviews(role);
-                if !reader || task.unsettled().next().is_none() {
+                if !reader || task.unsettled_prs().next().is_none() {
                     let reason = refusal.reason();
                     return Err(Refusal::new(format!(
                         "{reason} Only a {} joins it, while a pull request of it is open.",
@@ -1796,7 +1796,7 @@ impl Company<'_> {
                 .into());
             }
             let linked: Vec<String> = task
-                .unsettled()
+                .unsettled_prs()
                 .filter(|pr| names.iter().any(|name| name == pr.repo.as_str()))
                 .map(PullRequestRef::to_string)
                 .collect();

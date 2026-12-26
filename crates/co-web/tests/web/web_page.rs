@@ -41,15 +41,15 @@ use super::{
     Company,
     FollowRoute,
     Followed,
-    GripesRoute,
+    MergeTitlesRoute,
     OWNER,
     Page,
     SAFARI,
     StartRoute,
     begun,
     cookie,
-    griped,
     marks,
+    titled,
 };
 
 /// The list of the small page.
@@ -62,7 +62,7 @@ const FILES: [(&str, &str); 7] = [
     ("hello.js", "open"),
     ("main.js", "shut"),
     ("deep/er/look.css", "far down"),
-    ("answers/page.gripes.json", "{}"),
+    ("answers/page.merge_titles.json", "{}"),
 ];
 
 /// A folder that holds the small page.
@@ -207,7 +207,7 @@ fn a_laid_page_is_served_as_its_list_says() {
         ("/door/new", "a stranger's"),
         ("/start.html", ""),
         ("/page.json", ""),
-        ("/answers/page.gripes.json", ""),
+        ("/answers/page.merge_titles.json", ""),
         ("/look.css", ""),
     ] {
         assert_eq!(inside(path), text, "signed in: {path}");
@@ -453,7 +453,7 @@ fn a_file_is_packed_for_a_browser_that_takes_it_but_a_picture_never_is() {
 fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
     let company = Company::default()
         .replies::<StartRoute>(&Reply::Answer(begun()))
-        .replies::<GripesRoute>(&Reply::Answer(griped()));
+        .replies::<MergeTitlesRoute>(&Reply::Answer(titled()));
     let door = company.door.clone();
     let page = Page::laid(Way::Inside, None, company);
     let nothing = |state: &str| {
@@ -464,11 +464,14 @@ fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
         }
     };
     nothing("signed in");
-    assert_eq!(page.get("/answers/page.gripes").status, "HTTP/1.1 200 OK");
+    assert_eq!(
+        page.get("/answers/page.merge_titles").status,
+        "HTTP/1.1 200 OK"
+    );
     door.shut();
     nothing("a stranger");
     assert_eq!(
-        page.get("/answers/page.gripes").status,
+        page.get("/answers/page.merge_titles").status,
         "HTTP/1.1 403 Forbidden"
     );
     assert_eq!(

@@ -144,7 +144,7 @@ fn steps(steps: &[Step]) -> Vec<(&'static str, Body)> {
 
 fn linked(url: &str, author: &str) -> Body {
     PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: author.to_owned(),
     }
     .into()
@@ -403,7 +403,7 @@ fn a_step_of_a_task_with_no_team_lead_falls_to_the_managers() {
 
 fn merged() -> Vec<(&'static str, Body)> {
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     vec![(MGR, settled.into())]

@@ -230,7 +230,7 @@ impl Epic {
     /// The author links the request at `url` for `Oven`.
     fn links(&self, url: &str) {
         let row = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: "Oven".to_owned(),
             beside: Vec::new(),
         };
@@ -253,7 +253,7 @@ impl Epic {
 
     fn settles(&self, url: &str, state: PrState) {
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         };
         self.folder
@@ -434,6 +434,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         warned: false,
         ran_out: false,
         files: Vec::new(),
+        lines: None,
         alone: false,
         took: 0,
         together: None,
@@ -475,6 +476,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             public: false,
             part: None,
             in_turn: None,
+            github: None,
         };
         let [added, started, ended] = times.map(|time| time.map(at));
         let place = runs
@@ -687,7 +689,7 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
             said: TakeSaid::default(),
         };
         let row = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: "Oven".to_owned(),
             beside: vec!["Door".to_owned()],
         };
@@ -745,7 +747,7 @@ fn a_change_that_another_task_s_request_took_in_leaves_nothing_to_write() {
         said: TakeSaid::default(),
     };
     let joined = PrJoined {
-        url: pull(URL),
+        url: pull(URL).into(),
         rows: vec!["Roof".to_owned()],
     };
     for body in [Body::from(taken), joined.into()] {
@@ -825,7 +827,7 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
 fn a_row_names_who_helped_with_its_request() {
     let epic = Epic::open();
     let help = PrHelped {
-        url: pull(URL),
+        url: pull(URL).into(),
         name: "dry-peer".to_owned(),
         what: "merged main in".to_owned(),
         minutes: 10,
@@ -1065,7 +1067,7 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
     let row = || "Oven".to_owned();
     says(Body::from(LookOpened {
         row: row(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
     }));
     let free = "its last look is free since 2026-12-17T10:00:00";
     oven(Stage::Merged, "merged, last look", free);

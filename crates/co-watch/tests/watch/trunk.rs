@@ -160,7 +160,7 @@ impl Branch {
         let task = folder.staffed().id;
         for n in [10, 12, 14, 16] {
             let linked = PrLinked {
-                url: pr(n),
+                url: pr(n).into(),
                 author: String::new(),
             };
             folder
@@ -199,6 +199,7 @@ impl Branch {
             repair,
             stops_merges: false,
             most_ready: MainRow::most_ready(),
+            most_points: MainRow::most_points(),
         };
         let mut ground = Ground::of(&folder, github);
         ground.mains = LiveRows::from(WatchedRows {

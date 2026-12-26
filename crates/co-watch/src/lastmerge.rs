@@ -31,8 +31,10 @@ use std::{
 
 use co_core::{
     At,
+    ChangeName,
     DEVELOPER,
     LookOpened,
+    NamesChange,
     PullRequestRef,
     RELEASE_OPERATOR,
     Refusal,
@@ -224,7 +226,7 @@ struct Given {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Said {
     /// The merged requests it was about.
-    merged: BTreeSet<PullRequestRef>,
+    merged: BTreeSet<ChangeName>,
     /// The ask that stands open to whoever has the look; to the builder, where an earlier version asked.
     #[serde(default)]
     text: String,
@@ -244,7 +246,7 @@ struct Merged<'p> {
     task: &'p Arc<Task>,
     subtask: Subtask,
     row: &'p Row,
-    requests: BTreeSet<PullRequestRef>,
+    requests: BTreeSet<ChangeName>,
     /// Reads the steps of a task's rows, for a row that has something to say of them.
     steps: &'p dyn Fn(&Arc<Task>) -> Option<RowSteps>,
     now: Timestamp,
@@ -262,7 +264,7 @@ struct Ripe<'p> {
 struct Question {
     task: String,
     row: String,
-    requests: BTreeSet<PullRequestRef>,
+    requests: BTreeSet<ChangeName>,
     /// Its part of the message to the builder.
     words: String,
 }
@@ -292,12 +294,12 @@ impl Round {
         lead: Option<&str>,
         told: &LastMergeTold,
     ) {
-        let of_row = |(pr, rows): &(&PullRequestRef, &Vec<String>)| {
-            rows.iter().any(|one| one == row.id()) && task.merged(pr)
+        let of_row = |(pr, rows): &(&ChangeName, &Vec<String>)| {
+            rows.iter().any(|one| one == row.id()) && task.merged(*pr)
         };
         let merged = task.designs.iter().filter(of_row).map(|(pr, _)| pr.clone());
-        let merged: BTreeSet<PullRequestRef> = merged.collect();
-        let (Some(last), Some(lead)) = (merged.last(), lead) else {
+        let merged: BTreeSet<ChangeName> = merged.collect();
+        let (Some(last), Some(lead)) = (task.merged_design(row.id()), lead) else {
             return;
         };
         let (id, name) = (&task.id, LastMergeTold::design_of(row.id()));
@@ -695,6 +697,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
             }
         }
         let merged = rows.iter().flat_map(|(_, _, requests)| requests);
+        let merged = merged.filter_map(ChangeName::pull_request);
         let waiting = self.waiting(&merged.collect())?;
         let days = if rows.is_empty() {
             BTreeSet::new()
@@ -737,7 +740,9 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                     }
                 }
             }
-            if !requests.is_disjoint(&waiting) || days.contains(&subtask) {
+            if waiting.iter().any(|pr| requests.contains(&pr.name()))
+                || days.contains(&subtask)
+            {
                 continue;
             }
             if row.builds() == Some(false) {
@@ -817,7 +822,7 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         &self,
         task: &Task,
         hold: Option<&Hold>,
-    ) -> Result<Vec<(Row, BTreeSet<PullRequestRef>)>, StoreError> {
+    ) -> Result<Vec<(Row, BTreeSet<ChangeName>)>, StoreError> {
         let merged = match task.open() {
             true => task.merged_rows(None),
             false => BTreeMap::new(),
@@ -825,7 +830,7 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         if merged.is_empty() && task.looked_rows().next().is_none() {
             return Ok(Vec::new());
         }
-        let requests = |row: &Row| -> Option<BTreeSet<PullRequestRef>> {
+        let requests = |row: &Row| -> Option<BTreeSet<ChangeName>> {
             if row.closed() {
                 return Some(task.open_look(row.id())?.requests.clone());
             }

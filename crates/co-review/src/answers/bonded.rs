@@ -4,6 +4,7 @@
 use std::fmt;
 
 use co_core::{
+    ChangeName,
     Decision,
     PrState,
     PullRequestRef,
@@ -585,7 +586,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let requests = |bond: &Bond| -> Vec<PullRequestRef> {
             let other = tasks.iter().find(|task| task.id == bond.with.task.as_str());
             let named = other.map_or(&[][..], |task| task.prs_of(&bond.with.row));
-            named.iter().filter(|one| *one != pr).cloned().collect()
+            let named = named.iter().filter_map(ChangeName::pull_request);
+            named.filter(|one| *one != pr).cloned().collect()
         };
         let sides: Vec<(&Bond, Vec<PullRequestRef>)> =
             bonds.iter().map(|bond| (bond, requests(bond))).collect();

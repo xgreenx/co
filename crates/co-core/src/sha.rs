@@ -12,6 +12,8 @@ use serde::{
 
 /// origin's main as last fetched, by its full name: git reads `origin/main` as a tag or a local branch first.
 pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+/// The main branch of a checkout, by its full name.
+pub(crate) const LOCAL_MAIN: &str = "refs/heads/main";
 
 /// The branch that origin calls its main one, as the clone was told.
 pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";

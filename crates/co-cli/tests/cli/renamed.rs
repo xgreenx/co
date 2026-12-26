@@ -1,5 +1,6 @@
 //! A company that calls all its roles otherwise and has three of them on its staff.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     env,
     fs,
@@ -14,12 +15,9 @@ use std::{
     },
 };
 
-use co_core::{
-    company::APP_LOGIN,
-    daemon::{
-        Request,
-        Route as _,
-    },
+use co_core::daemon::{
+    Request,
+    Route as _,
 };
 use co_fixtures::{
     Program as _,
@@ -121,7 +119,7 @@ impl Company {
         let base = "b".repeat(40);
         let viewed = format!(
             r#"{{"url":"{PR}","headRefOid":"{head}","baseRefName":"main","baseRefOid":"{base}","author":{{"login":"{}"}},"changedFiles":1,"state":"OPEN","headRefName":"{BRANCH}","isCrossRepository":false,"isDraft":false,"maintainerCanModify":false}}"#,
-            &*APP_LOGIN
+            APP_LOGIN
         );
         let compared = format!(
             r#"{{"status":"ahead","files":[{{"filename":"docs/flow.md","status":"modified","patch":"@@ -1 +1 @@","changes":2}}],"merge_base_commit":{{"sha":"{base}"}}}}"#

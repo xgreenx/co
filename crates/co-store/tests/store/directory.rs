@@ -172,7 +172,7 @@ fn task(id: &str, bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Tas
 /// The PR linked by the developer and self-reviewed at its head.
 fn linked() -> Vec<(&'static str, Body)> {
     let link = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     vec![

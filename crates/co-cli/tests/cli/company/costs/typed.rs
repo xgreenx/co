@@ -231,6 +231,9 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("manager", "staff hire --name dev-7 local_dev-7 developer").may(&[LOGS, STAMPS]),
+    typed("manager", "staff persona dev-7 --body-file -")
+        .given("You test first.")
+        .may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
@@ -456,6 +459,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "step",
     "task copy",
     "task new",
+    "task repository",
     "timeout",
     "update duties",
     "update fetch",

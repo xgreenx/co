@@ -38,7 +38,13 @@ use co_store::store::{
 use crate::{
     Company,
     Copied,
-    cmd::msg::Desk,
+    cmd::{
+        env_file::{
+            EnvFile,
+            StartLine,
+        },
+        msg::Desk,
+    },
 };
 
 /// How long a forward step waits for the daemon to name its caller's open items.
@@ -130,6 +136,11 @@ impl Company<'_> {
     /// The co daemon serving the store.
     pub fn daemon(&self) -> Result<&dyn Daemon, Refusal> {
         Ok(self.socket()?)
+    }
+
+    /// Has the daemon write `line` into `file`, a file of this session's start.
+    pub(crate) fn starts(&self, file: EnvFile, line: StartLine) -> Result<(), Refusal> {
+        Ok(file.asks(self.socket()?, line)?)
     }
 
     /// The socket of the daemon serving the store, where [`Socket::of`] names it: a `CO_STORE` copy's under the

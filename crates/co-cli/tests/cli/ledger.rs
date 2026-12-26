@@ -1,6 +1,7 @@
 //! `co decision add`, `recall`, `needs`, `remind` and `gripe` on a task folder: who may write, what each prints, and what the
 //! ledger logs hold after. Python's `Cli` cases of `test_decisions` and `test_needs`.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     cell::RefCell,
     collections::BTreeSet,
@@ -79,7 +80,6 @@ use co_core::{
     Verdict,
     Way,
     company::{
-        APP_LOGIN,
         BLOCKING_LABEL,
         BOARD_ACCOUNTS,
         OWNER,
@@ -481,7 +481,7 @@ impl Desk {
     /// `url` linked and approved by every group it requires and by the team lead: its turn is the merge.
     fn to_merge(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.write("developer", linked, None)?;
@@ -1094,7 +1094,7 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(&*APP_LOGIN),
+            login: Login::from(APP_LOGIN),
         },
         author_association: Association::Outside,
         created_at: at,

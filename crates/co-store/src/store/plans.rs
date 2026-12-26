@@ -34,7 +34,7 @@ impl ReadStore {
     pub(crate) fn plans(&self, sha: &str) -> Result<Arc<Plans>, StoreError> {
         let mut kept = self.plans.lock().whole();
         if kept.sha.as_deref() != Some(sha) {
-            let main = self.checkout();
+            let main = self.record_folder()?;
             *kept = Arc::new(kept.at(sha, &self.git_in(&main))?);
         }
         Ok(kept.clone())

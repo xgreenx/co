@@ -55,7 +55,12 @@ fn a_run_of_tests_goes_to_nextest_word_for_word_or_not_at_all() -> Outcome {
         (
             "cargo test --workspace layers::",
             " --workspace layers::",
-            false,
+            true,
+        ),
+        (
+            "cargo test --workspace -- --skip slow",
+            " --workspace -- --skip slow",
+            true,
         ),
         (
             "cargo test --test cli -- one two --exact --skip three",
@@ -99,12 +104,13 @@ fn only_a_project_with_settings_for_nextest_is_tested_by_it() -> Outcome {
     Ok(())
 }
 
-/// Breaks: hide the end of either part, test the texts after a build that failed, or need nextest on the machine.
+/// Breaks: hide the end of either part, test the texts after a build that failed or without the words that pick tests, or
+/// need nextest on the machine.
 #[test]
 fn the_end_is_that_of_the_tests_and_of_those_in_texts() -> Outcome {
     let bench = Bench::open()?;
     bench.commit(&[(SETTINGS, "")])?;
-    let words = bench.sent("cargo test --workspace")?;
+    let words = bench.sent("cargo test --workspace -- --skip slow")?;
     // Whether the machine has nextest, how the tests end there and how those in texts do; then what ran and its end.
     for (has, tests, in_texts, ran, code) in [
         (true, 0, 0, "nextest texts", 0),
@@ -119,7 +125,7 @@ fn the_end_is_that_of_the_tests_and_of_those_in_texts() -> Outcome {
             "cargo() {{ case \"$*\" in
                'nextest --version') return {has} ;;
                'nextest run '*) echo nextest; return {tests} ;;
-               *' --doc') echo texts ;;
+               'test --doc --workspace -- --skip slow') echo texts ;;
                *) echo own ;;
              esac; return {in_texts}; }}\n"
         );

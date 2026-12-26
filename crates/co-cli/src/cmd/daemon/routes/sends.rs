@@ -86,6 +86,7 @@ impl Common<'_> {
                 clock: self.clock.clone(),
                 settings: self.daemon.settings.clone(),
             },
+            news: self.calls.clone(),
         };
         let by_hand = MovesByHand {
             sends: takes.sends.clone(),

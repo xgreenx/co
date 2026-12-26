@@ -82,6 +82,7 @@ impl Starting<'_> {
                 build: daemon.build.clone(),
             }),
             drafts: Arc::clone(drafts),
+            sizes: Arc::new(daemon.machine(staff)),
             looked: calls::Looked::default(),
         };
         self.start(calls)?;

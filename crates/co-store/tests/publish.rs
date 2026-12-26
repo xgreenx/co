@@ -433,7 +433,8 @@ fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
     }
 }
 
-/// Break: push to `origin` by its name, or skip the comparison, and the store's commits land where `origin` points.
+/// Breaks: push to `origin` by its name, or skip the comparison, and the store's commits land where `origin` points; or go
+/// without a remote where the settings name one and `origin` is gone.
 #[test]
 fn a_push_goes_nowhere_while_origin_names_another_repository() {
     let main = Main::open();
@@ -465,6 +466,15 @@ fn a_push_goes_nowhere_while_origin_names_another_repository() {
     );
     assert_eq!(main.origin(), "");
     assert_eq!(git(&elsewhere, &["for-each-ref"]), "");
+
+    git(&main.checkout, &["remote", "remove", "origin"]);
+    let refused = publisher.turn(&held);
+    let Err(PublishError::Origin(OriginError::Elsewhere { named: said, .. })) = refused
+    else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(said, "missing");
+    assert_eq!(main.origin(), "");
 }
 
 /// A push leaves the store's commit-graph holding every commit with its changed-path filters, so a path-limited log

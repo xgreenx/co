@@ -4,6 +4,7 @@ use std::fmt;
 
 use co_core::{
     ARCHITECT,
+    ChangeName,
     DEVELOPER,
     Designs,
     Group,
@@ -216,7 +217,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .into());
         }
         let mut open = task.unsettled_links().map(|(pr, _)| pr);
-        let is_its = |pr: &&PullRequestRef| {
+        let is_its = |pr: &&ChangeName| {
             task.designs
                 .get(*pr)
                 .is_some_and(|rows| rows.contains(&row.row))
@@ -271,7 +272,7 @@ impl Company<'_> {
             self.link_for(write, &design.row, pr, String::new())?;
             for role in &design.roles {
                 let seat = PrTagged {
-                    url: pr.clone(),
+                    url: pr.clone().into(),
                     importance: Designs::seat(role),
                     groups: vec![vec![role.clone()]],
                     holds: ScopePlaces::default(),
