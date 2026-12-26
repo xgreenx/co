@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread;
 
 use co_core::Acts;
-use co_github::AskAgain;
+use co_github::{AskAgain, Part};
 use co_messages::answer::Served;
 use co_messages::msg::order::RunOrderRoute;
 use co_messages::msg::run_order::RunOrders;
@@ -32,7 +32,7 @@ impl Common<'_> {
                 let settling = Arc::clone(&orders);
                 if let Err(error) = thread::Builder::new()
                     .name("co open orders".to_owned())
-                    .spawn(move || settling.settle())
+                    .spawn(move || Part::here().does(|| settling.settle()))
                 {
                     tracing::warn!(%error, "co daemon: the open orders are read at the next order");
                 }

@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use co_core::{PullRequestRef, Repo, Sha, Whole as _};
+use co_github::Part as Worker;
 use jiff::Timestamp;
 
 use crate::awaited::Item;
@@ -244,7 +245,9 @@ impl KeptButtons {
         };
         loop {
             let read = room.read(state);
-            let left = self.read_due().duration_since(self.pressing.clock.now());
+            let left = Worker::here()
+                .does(|| self.read_due())
+                .duration_since(self.pressing.clock.now());
             let deadline = Instant::now() + Duration::try_from(left).unwrap_or_default();
             room.wait(deadline, |mailroom| (state(mailroom) != read).then_some(()));
         }

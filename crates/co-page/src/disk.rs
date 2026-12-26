@@ -11,6 +11,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Clock, CommandRunner, Home, Refusal, Whole as _};
 use co_disk::{Disk, DiskRules, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
 use co_docker::{GaveBack, Machine, OwnersMachine};
+use co_github::Part as Worker;
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
@@ -249,7 +250,7 @@ impl DiskLooks {
         let kept = Arc::clone(&self.0);
         let begun = thread::Builder::new()
             .name("co disk".to_owned())
-            .spawn(move || work(&kept));
+            .spawn(move || Worker::here().does(|| work(&kept)));
         begun
             .map(|_| ())
             .map_err(|error| Refusal::new(format!("the clean-up didn't start: {error}")))

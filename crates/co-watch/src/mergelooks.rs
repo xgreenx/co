@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 
 use co_core::{At, Clock, PullRequestRef, Refusal, Repo, Whole as _};
+use co_github::Part;
 use co_messages::answer::{Answer, Asking};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::Room;
@@ -199,7 +200,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         let (looks, of) = (self.clone(), pr.clone());
         let started = thread::Builder::new()
             .name("merge look".to_owned())
-            .spawn(move || looks.judges(&of, begun));
+            .spawn(move || Part::here().does(|| looks.judges(&of, begun)));
         if let Err(error) = started {
             self.slots().entry(pr.clone()).or_default().runs = None;
             self.0.ended.notify_all();

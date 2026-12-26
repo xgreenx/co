@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{self, Caller, Handler, Reply, Request, Stamp};
-use co_github::Part;
+use co_github::{Part, Work};
 #[cfg(target_os = "linux")]
 use co_sys::Process;
 #[cfg(target_os = "macos")]
@@ -85,38 +85,44 @@ impl Server {
                     continue;
                 }
             };
-            let Some(slot) = Slot::take(&self) else {
-                tracing::warn!(
-                    open = self.limits.connections,
-                    "co daemon: a connection past the limit was closed"
-                );
-                continue;
-            };
-            let caller = match Caller::peer(&stream) {
-                Err(error) if Unaccepted::of(&error) == Unaccepted::ForNow => {
-                    // Linux names the peer by a descriptor: without one left it waits as an accept does.
-                    drop(stream);
-                    Unaccepted::outlast(error)?;
-                    continue;
-                }
-                caller => caller,
-            };
-            let pid = caller.as_ref().map_or(0, |caller| caller.pid);
-            let server = Arc::clone(&self);
-            let spawned = thread::Builder::new().name("co connection".to_owned()).spawn(move || {
-                let answered = match &caller {
-                    Ok(caller) => server.answer(stream, caller),
-                    Err(error) => server.turn_away(stream, error),
-                };
-                if let Err(error) = answered {
-                    tracing::warn!(pid, %error, "co daemon: a connection failed");
-                }
-                drop(slot);
-            });
-            if let Err(error) = spawned {
-                // The unspawned closure dropped the connection and its slot with it.
-                tracing::warn!(pid, %error, "co daemon: no thread for a connection");
+            Part::here().does(|| self.takes(stream))?;
+        }
+        Ok(())
+    }
+
+    /// Answers the connection `stream` on a thread of its own.
+    fn takes(self: &Arc<Self>, stream: UnixStream) -> io::Result<()> {
+        let Some(slot) = Slot::take(self) else {
+            tracing::warn!(
+                open = self.limits.connections,
+                "co daemon: a connection past the limit was closed"
+            );
+            return Ok(());
+        };
+        let caller = match Caller::peer(&stream) {
+            Err(error) if Unaccepted::of(&error) == Unaccepted::ForNow => {
+                // Linux names the peer by a descriptor: without one left it waits as an accept does.
+                drop(stream);
+                return Unaccepted::outlast(error);
             }
+            caller => caller,
+        };
+        let pid = caller.as_ref().map_or(0, |caller| caller.pid);
+        let server = Arc::clone(self);
+        let spawned = thread::Builder::new().name("co connection".to_owned()).spawn(move || {
+            Work::of_this_thread();
+            let answered = match &caller {
+                Ok(caller) => server.answer(stream, caller),
+                Err(error) => server.turn_away(stream, error),
+            };
+            if let Err(error) = answered {
+                tracing::warn!(pid, %error, "co daemon: a connection failed");
+            }
+            drop(slot);
+        });
+        if let Err(error) = spawned {
+            // The unspawned closure dropped the connection and its slot with it.
+            tracing::warn!(pid, %error, "co daemon: no thread for a connection");
         }
         Ok(())
     }

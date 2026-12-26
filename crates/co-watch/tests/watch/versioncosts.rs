@@ -213,7 +213,7 @@ fn a_part_costs_its_threads_time_and_its_programs() {
     drop(meter);
 }
 
-/// Breaks: lose what a thread does before its part's work or after it; or count that work in both.
+/// Breaks: lose what a thread does before its part's work or after it, or where it has none; or count that work in both.
 #[test]
 fn what_a_thread_does_beside_its_parts_counts_for_its_name() {
     let meter = meter();
@@ -226,6 +226,12 @@ fn what_a_thread_does_beside_its_parts_counts_for_its_name() {
     };
     let baker = thread::Builder::new().name("co baker".to_owned()).spawn(bakes);
     baker.expect("a thread").join().expect("it ends");
+    let waits = || {
+        Work::of_this_thread();
+        Used::file(3);
+    };
+    let porter = thread::Builder::new().name("co porter".to_owned()).spawn(waits);
+    porter.expect("a thread").join().expect("it ends");
     let parts = Work::take();
     let work = |name: &str| {
         let part = parts.iter().find(|(part, _)| part.to_string() == name);
@@ -233,6 +239,7 @@ fn what_a_thread_does_beside_its_parts_counts_for_its_name() {
     };
     assert_eq!(work("route kneads"), Some((2, 1_010)));
     assert_eq!(work("baker"), Some((0, 10_101)), "{parts:?}");
+    assert_eq!(work("porter"), Some((0, 3)), "{parts:?}");
     drop(meter);
 }
 

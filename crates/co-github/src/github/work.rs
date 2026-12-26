@@ -31,6 +31,11 @@ impl Work {
     pub fn take() -> BTreeMap<Part, Work> {
         mem::take(&mut *DONE.lock().whole())
     }
+
+    /// Counts all that this thread does, from its start to its end, also where no part's work begins on it.
+    pub fn of_this_thread() {
+        BETWEEN.with(|_| ());
+    }
 }
 
 impl AddAssign for Work {

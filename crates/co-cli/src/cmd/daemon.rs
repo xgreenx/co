@@ -63,7 +63,7 @@ use co_core::{
     At, Build, CLAUDE_CHILD, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal,
     SessionRecords, System, SystemClock, Wakes,
 };
-use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook, Work};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -312,6 +312,7 @@ impl Started {
         thread::Builder::new()
             .name("co log".to_owned())
             .spawn(move || {
+                Work::of_this_thread();
                 let opened: Result<(), Refusal> = panic::catch_unwind(AssertUnwindSafe(move || {
                     let opening = Instant::now();
                     room.open(log.open()?);
@@ -342,6 +343,7 @@ impl Started {
         thread::Builder::new()
             .name("co usage".to_owned())
             .spawn(move || {
+                Work::of_this_thread();
                 if let Err(e) = ThisThread::background() {
                     tracing::warn!("co daemon: the usage tally reads at the daemon's own priority: {e}");
                 }
