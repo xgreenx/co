@@ -60,8 +60,9 @@ impl Plan {
                 let Design::Better(key) = &case.design else {
                     continue;
                 };
+                let key = words(key);
                 let told = words(&format!("{}\n{}", case.goals, case.accepted));
-                let shared = asked.intersection(&words(key)).cloned();
+                let shared = asked.intersection(&key).cloned();
                 let shared: BTreeSet<String> = shared
                     .filter(|word| !ordinary.contains(word) && !told.contains(word))
                     .collect();

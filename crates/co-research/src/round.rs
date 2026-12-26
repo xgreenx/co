@@ -220,7 +220,7 @@ impl<'p> Round<'p> {
     /// Each answer: every arm about its cases, as often as the arm says.
     pub fn asks(&self) -> impl Iterator<Item = Ask<'p>> {
         let asks = self.0.iter();
-        asks.flat_map(|ask| (0..ask.arm.runs.get()).map(|_| *ask))
+        asks.flat_map(|ask| (0..ask.arm.runs.get()).map(move |_| *ask))
     }
 
     /// Each arm with a case that it is asked about, once.
