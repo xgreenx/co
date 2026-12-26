@@ -85,7 +85,6 @@ use co_shown::{Line, PageFile, Site};
 use co_staff::staff::Standings;
 use co_store::board::Boards;
 use co_store::publish::LOG;
-use co_store::queue::Queues;
 use co_store::roster::Callers;
 use co_watch::calls::CalledSends;
 use co_watch::conflicts::given::{GivenRoute, Givens};
@@ -94,6 +93,7 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
+use co_watch::queues::Queues;
 use co_watch::stages::StageReads;
 use co_watch::standings::RequestSources;
 
@@ -568,6 +568,20 @@ impl Common<'_> {
         })
     }
 
+    /// What was said about each task.
+    fn talk(&self) -> TaskTalk<Standings> {
+        TaskTalk {
+            store: Arc::clone(self.daemon.store.reading()),
+            words: self.words.clone(),
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
     /// of a wake's end, of the pinned versions, and of the titles of the requests the page lists.
     fn events(
@@ -608,10 +622,8 @@ impl Common<'_> {
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
         let table = WorkTable {
-            store: Arc::clone(store.reading()),
-            staff: staff.clone(),
-            questions: self.room.clone(),
-            screens: self.screens.clone(),
+            talk: Arc::new(self.talk()),
+            seen: Arc::clone(&self.seen),
             stages: stages.clone(),
         };
         let queue = Runs::home(home)
@@ -731,7 +743,7 @@ impl Common<'_> {
         };
         let queues = Queues {
             store: Arc::clone(store.reading()),
-            carry: self.carry.clone(),
+            standings: Arc::clone(&self.standings),
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
@@ -781,16 +793,7 @@ impl Common<'_> {
             clock: self.clock.clone(),
             build: self.daemon.build.clone(),
         };
-        let talk = Arc::new(TaskTalk {
-            store: Arc::clone(store.reading()),
-            words: self.words.clone(),
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
-            screens: self.screens.clone(),
-            build: self.daemon.build.clone(),
-            clock: self.clock.clone(),
-        });
+        let talk = Arc::new(self.talk());
         let unread = Unread {
             talk: Arc::clone(&talk),
             seen: Arc::clone(&self.seen),

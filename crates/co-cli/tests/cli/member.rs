@@ -1,7 +1,7 @@
 //! A member of a made-up company: what a call of it runs under, as the program and as the hook on a tool call.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;
@@ -25,11 +25,16 @@ pub(crate) struct Member<'a> {
 impl Member<'_> {
     /// `co <args>` run by it in the Claude session `claude`, `input` on its standard input.
     pub(crate) fn co(&self, claude: &str, args: &[&str], input: &str) -> Ran {
+        self.co_on(&std::env::var_os("PATH").unwrap_or_default(), claude, args, input)
+    }
+
+    /// The same, with the programs of `path`.
+    pub(crate) fn co_on(&self, path: &OsStr, claude: &str, args: &[&str], input: &str) -> Ran {
         Ran::given(
             Command::new(env!("CARGO_BIN_EXE_co"))
                 .args(args)
                 .env_clear()
-                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("PATH", path)
                 .env("HOME", self.home)
                 .env("CO_STORE", self.store)
                 .env("CLAUDE_CODE_HOST_SESSION_ID", self.session)
