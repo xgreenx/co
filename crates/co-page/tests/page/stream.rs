@@ -602,7 +602,6 @@ fn asked(asks: &[(u32, &str, Waiting)]) -> Moves {
     };
     Moves {
         asks: asks.iter().map(ask).collect(),
-        older: None,
         messages: Vec::new(),
         more: false,
     }
@@ -1712,7 +1711,6 @@ fn messages_and_events_come_once_and_go_with_their_window() {
     let clock = Hands::at(at(10).into());
     let messages = Kept::of(Moves {
         asks: Vec::new(),
-        older: None,
         messages: vec![said(1, 10)],
         more: false,
     });
@@ -1765,7 +1763,6 @@ fn messages_and_events_come_once_and_go_with_their_window() {
 
     messages.is(Ok(Moves {
         asks: Vec::new(),
-        older: None,
         messages: vec![Message {
             from: "ada-lovelace".parse().expect("a name"),
             ..said(1, 10)
@@ -1778,7 +1775,6 @@ fn messages_and_events_come_once_and_go_with_their_window() {
 
     messages.is(Ok(Moves {
         asks: Vec::new(),
-        older: None,
         messages: Vec::new(),
         more: false,
     }));
@@ -1803,7 +1799,6 @@ impl Serves for MessagesSince {
         let messages = self.0.iter().filter(|message| message.at >= since);
         Ok(Moves {
             asks: Vec::new(),
-            older: None,
             messages: messages.cloned().collect(),
             more: false,
         })
