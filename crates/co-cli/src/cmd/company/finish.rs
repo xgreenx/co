@@ -57,7 +57,7 @@ impl Command for FinishArgs {
     }
 
     fn about(&self) -> Option<About> {
-        Some(About::default().rows(self.row.first()))
+        Some(About::default().rows(self.row.first()).within(&self.id))
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {

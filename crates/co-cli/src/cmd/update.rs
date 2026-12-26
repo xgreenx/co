@@ -11,7 +11,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::str::FromStr;
 use std::time::Duration;
@@ -37,6 +37,7 @@ use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
 pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
 pub use swapped::Job;
+use trial::{Trial, Tries as _};
 pub use web::Page;
 
 pub(crate) mod beside;
@@ -117,6 +118,12 @@ pub enum Only {
         /// The commit it was built of.
         commit: Sha,
         /// The program, which reads the settings beside it and the tables in `build` beside its folder.
+        program: PathBuf,
+    },
+    /// Try another program of co as `co version` tries one, on a store of its own under the home folder, which stays where
+    /// a step fails. The program lies in `bin` of a checkout of the company, with its settings beside it.
+    Try {
+        /// The program, such as bin/co of a checkout.
         program: PathBuf,
     },
 }
@@ -216,6 +223,12 @@ impl Only {
                 };
                 let lead = CompanyDaemon { tasks: store.clone() };
                 company.rehearse(version, commit, &program, &lead)
+            }
+            Only::Try { program } => {
+                let program =
+                    path::absolute(&program).map_err(|e| Refusal::new(format!("{}: {e}", program.display())))?;
+                Trial(ctx.company.home()?.clone()).run(&program)?;
+                Ok(format!("{} passed its trial\n", program.display()))
             }
         }
     }

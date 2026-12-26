@@ -62,10 +62,9 @@ impl Command for TakeArgs {
 
     /// The rows it takes; the list of the free ones is about none.
     fn about(&self) -> Option<About> {
-        if self.row.is_empty() {
-            return None;
-        }
-        Some(About::default().rows(self.row.first().into_iter().chain(&self.with)))
+        let id = self.id.as_ref().filter(|_| !self.row.is_empty())?;
+        let rows = self.row.first().into_iter().chain(&self.with);
+        Some(About::default().rows(rows).within(id))
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {

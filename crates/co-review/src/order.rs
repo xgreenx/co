@@ -4,11 +4,10 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 
 use co_core::{MANAGER, Refusal, TaskId};
 use co_store::called::called;
-use co_store::order::{Base, Change, End, Listed, OrderError, Orders, Placed, SetRow, Stamp, Subtask};
+use co_store::order::{Base, Change, End, Listed, Orders, Placed, Put, Stamp, Subtask, Work};
 use co_store::roster::Directory;
 use co_store::store::{ReadStore, Write};
 use co_store::task::{Task, TaskFile, Tasks};
@@ -196,24 +195,6 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 }
 
-/// Every open task with the rows of its plan.
-struct Work(Vec<(Arc<Task>, Vec<Row>)>);
-
-impl Work {
-    fn of(tasks: &impl Tasks) -> Result<Work, CompanyError> {
-        let open = tasks.tasks()?.tasks.into_iter().filter(|task| task.open());
-        let planned = open.map(|task| {
-            let rows = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str()).rows();
-            Ok((task, rows))
-        });
-        Ok(Work(planned.collect::<Result<_, CompanyError>>()?))
-    }
-
-    fn placed(&self, orders: &Orders) -> Vec<Placed<Subtask>> {
-        orders.placed_all(self.0.iter().map(|(task, rows)| (&**task, rows.clone())))
-    }
-}
-
 impl Company<'_> {
     /// Writes the whole order of the board, made from `base`; refused for a caller who is no manager.
     pub fn order_board(&mut self, list: &str, base: Base) -> Result<Set, CompanyError> {
@@ -241,72 +222,42 @@ impl Company<'_> {
 
     /// Puts an open task first or last on the board; refused for a caller who is no manager.
     pub fn place(&mut self, task: &TaskId, to: End) -> Result<(), CompanyError> {
-        self.manages()?;
-        let store = self.store;
-        store.write(|write| {
-            let (orders, listing) = (Orders::of(write)?, write.tasks()?);
-            Epic::of(write, task)?;
-            let keys = to.of(task, orders.placed_tasks(listing.iter()));
-            self.write_board(write, orders.tasks.base, keys)
-        })
+        let (task, at) = (task.clone(), to.place());
+        self.puts(Put::Task { task, at }, None).map(drop)
     }
 
     /// Puts an open row first or last in its task; refused for a caller who is no manager, and for a row that the plan has
     /// not open.
-    pub fn place_row(&mut self, subtask: &Subtask, to: End) -> Result<(), CompanyError> {
-        self.manages()?;
-        let store = self.store;
-        store.write(|write| {
-            let task = &subtask.task;
-            let (orders, epic) = (Orders::of(write)?, Epic::of(write, task)?);
-            let placed = epic.placed(&orders, task);
-            if !placed.iter().any(|one| one.key == *subtask) {
-                return Err(Refusal::new(format!("{task} has no open row {}", subtask.row)).into());
-            }
-            self.write_rows(write, task, orders.of_task(task).base, to.of(subtask, placed))
-        })
+    pub fn place_row(&mut self, row: &Subtask, to: End) -> Result<(), CompanyError> {
+        let (row, at) = (row.clone(), to.place());
+        self.puts(Put::Row { row, at }, None).map(drop)
     }
 
     /// Sets an open row to `place` among all open rows, the first one being 1, whatever the place of its task, made from
     /// `base`; past their end, it is the last. The row set later to a place stands before one set there earlier. Refused for
     /// a caller who is no manager, for another base and for a row that is not open.
     pub fn set_place(&mut self, key: &Subtask, place: NonZeroUsize, base: Base) -> Result<Set, CompanyError> {
-        self.sets(key, base, |orders, all| Ok(orders.set.put(key, place.get() - 1, all)))
+        let (row, at) = (key.clone(), place.get() - 1);
+        self.puts(Put::Set { row, at }, Some(base))
     }
 
     /// Takes the place of its own back from an open row, which goes where the other orders put it; refused as
     /// [`Company::set_place`] is, and for a row that has none.
     pub fn unset_place(&mut self, key: &Subtask, base: Base) -> Result<Set, CompanyError> {
-        self.sets(key, base, |orders, all| match orders.set.holds(key) {
-            true => Ok(orders.set.without(key, all)),
-            false => Err(Refusal::new(format!("{key} has no place of its own")).into()),
-        })
+        self.puts(Put::Unset { row: key.clone() }, Some(base))
     }
 
-    fn sets(
-        &mut self,
-        key: &Subtask,
-        base: Base,
-        list: impl FnOnce(&Orders, &[Placed<Subtask>]) -> Result<Vec<SetRow>, CompanyError>,
-    ) -> Result<Set, CompanyError> {
+    /// Writes the order that `put` makes of `base`; of the one that stands, without it.
+    fn puts(&mut self, put: Put, base: Option<Base>) -> Result<Set, CompanyError> {
         self.manages()?;
         let store = self.store;
         store.write(|write| {
             let orders = Orders::of(write)?;
-            let stands = orders.set.base;
-            if base != stands {
-                return Err(OrderError::Moved { read: base, stands }.into());
-            }
-            Epic::of(write, &key.task)?;
-            let all = Work::of(write)?.placed(&orders);
-            if !all.iter().any(|one| one.key == *key) {
-                return Err(Refusal::new(format!("{key} is no open row")).into());
-            }
-            let keys = list(&orders, &all)?;
-            let written = self.stamp(write, base);
-            write.add_rows(&[Change::Set { written, keys }], "order")?;
+            let written = self.stamp(write, base.unwrap_or_else(|| put.stands(&orders)));
+            let change = put.clone().change(write, &orders, written)?;
+            write.add_rows(&[change], "order")?;
             Ok(Set {
-                base: Orders::of(write)?.set.base,
+                base: put.stands(&Orders::of(write)?),
                 left_out: Vec::new(),
                 new: Vec::new(),
             })
@@ -325,6 +276,7 @@ impl Company<'_> {
             at: write.now().into(),
             by: self.session.id.clone(),
             base,
+            word: None,
         }
     }
 
