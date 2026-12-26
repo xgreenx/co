@@ -58,9 +58,10 @@ use co_messages::{
             routes::{
                 Became,
                 Challenges,
-                FreesDisk,
                 FromBrowser,
                 KeepsSeen,
+                Measured,
+                OwnersDisk,
                 Presses,
                 Unanswered,
             },
@@ -132,12 +133,16 @@ impl Disk {
     }
 }
 
-impl FreesDisk for Disk {
+impl OwnersDisk for Disk {
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
         match marks == [Disk::mark()] {
             true => Ok(AT.parse().expect("a moment")),
             false => Err(Refusal::new("an older look")),
         }
+    }
+
+    fn measure(&self) -> Result<(), Refusal> {
+        Ok(())
     }
 }
 
@@ -687,6 +692,7 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
         Sent::TakeBack { item: 1 },
         Sent::End { list },
         free,
+        Sent::MeasureDisk,
         Sent::Docker { wish: Wish::Hold },
         Sent::SelfMerge {
             switch: SelfMergeSwitch::On,
@@ -936,6 +942,20 @@ fn the_disk_is_freed_for_the_owner_s_browser_alone_and_a_refusal_says_why() {
     assert_eq!(office.takes(&look, free(Disk::mark())), None);
 }
 
+/// Break: begin for a pass that looks alone.
+#[test]
+fn the_disk_is_measured_for_the_owner_s_browser_alone() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let measuring = Became::Measuring {
+        measuring: Measured::Disk,
+    };
+    let line = serde_json::to_string(&measuring).expect("its line");
+    assert_eq!(line, r#"{"measuring":"disk"}"#, "the page reads this field");
+    assert_eq!(office.takes(&press, Sent::MeasureDisk), Some(measuring));
+    assert_eq!(office.takes(&look, Sent::MeasureDisk), None);
+}
+
 /// Breaks: hold it for a pass that no browser holds; or keep the reason for a refusal from the page.
 #[test]
 fn docker_s_machine_is_held_for_the_owner_s_browser_alone() {
@@ -1033,6 +1053,7 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
     for sent in [
         format!(r#"{{"send":"ask","word":{word}}}"#),
         format!(r#"{{"send":"free_disk","marks":["{mark}"]}}"#),
+        r#"{"send":"measure_disk"}"#.to_owned(),
         r#"{"send":"docker","wish":"hold"}"#.to_owned(),
         r#"{"send":"self_merge","switch":"on"}"#.to_owned(),
         format!(r#"{{"send":"word","form":"{number}","word":{word},"mark":"{mark}"}}"#),

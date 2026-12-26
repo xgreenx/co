@@ -55,7 +55,7 @@ use co_messages::{
         Part,
         Room,
     },
-    msg::press::routes::FreesDisk,
+    msg::press::routes::OwnersDisk,
 };
 use co_shown::{
     Line,
@@ -297,17 +297,6 @@ impl DiskLooks {
         }))
     }
 
-    /// Begins a look, unless one is on its way or comes by itself after a run.
-    fn begin(&self) -> Result<(), Refusal> {
-        let mut looks = self.0.looks();
-        if looks.looking || looks.freeing.is_some() {
-            return Ok(());
-        }
-        self.apart(Kept::take)?;
-        looks.looking = true;
-        Ok(())
-    }
-
     /// Does `work` on a thread of its own.
     fn apart(&self, work: impl FnOnce(&Kept) + Send + 'static) -> Result<(), Refusal> {
         let kept = Arc::clone(&self.0);
@@ -320,7 +309,7 @@ impl DiskLooks {
     }
 }
 
-impl FreesDisk for DiskLooks {
+impl OwnersDisk for DiskLooks {
     fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
         let looker = &self.0.looker;
         let mut looks = self.0.looks();
@@ -338,6 +327,18 @@ impl FreesDisk for DiskLooks {
         looker.room.moved(Part::Disk);
         Ok(began)
     }
+
+    fn measure(&self) -> Result<(), Refusal> {
+        let mut looks = self.0.looks();
+        if looks.looking || looks.freeing.is_some() {
+            return Ok(());
+        }
+        self.apart(Kept::take)?;
+        looks.looking = true;
+        drop(looks);
+        self.0.looker.room.moved(Part::Disk);
+        Ok(())
+    }
 }
 
 impl Serves for DiskLooks {
@@ -347,7 +348,7 @@ impl Serves for DiskLooks {
     /// The last look at once, while a new one is on its way too.
     fn serve(&self, AskDisk { again }: AskDisk) -> Result<DiskStands, Refusal> {
         if again {
-            self.begin()?;
+            self.measure()?;
         }
         let free = self.0.looker.home.free_space().map_err(|error| {
             Refusal::new(format!("the disk's free space is not read: {error}"))

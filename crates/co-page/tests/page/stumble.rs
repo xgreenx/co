@@ -233,6 +233,7 @@ fn pressed(sent: &Sent) -> Pressed {
         Sent::Skip { .. } => Pressed::Skip,
         Sent::TakeBack { .. } => Pressed::TakeBack,
         Sent::FreeDisk { .. } => Pressed::FreeDisk,
+        Sent::MeasureDisk => Pressed::MeasureDisk,
         Sent::Docker { .. } => Pressed::Docker,
         Sent::SelfMerge { .. } => Pressed::SelfMerge,
         Sent::Seen { .. } => Pressed::Seen,
