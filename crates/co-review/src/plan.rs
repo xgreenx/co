@@ -142,7 +142,7 @@ impl Freed {
             .filter(|member| {
                 member.role == free_for && limits.off(&member.name).is_none()
             })
-            .filter_map(|member| limits.over(&member.name, row.as_work(&works)))
+            .filter_map(|member| row.over(limits, &member.name, &works))
             .collect();
         Some(Freed {
             row,

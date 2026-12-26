@@ -28,7 +28,9 @@ use std::{
 use co_core::{
     Beginning as _,
     Cell as _,
+    PassedOver,
     PullRequestRef,
+    StaffLimits,
     Work,
     pattern,
 };
@@ -293,14 +295,11 @@ impl Row {
         state.filter(|_| !self.is_waiting())
     }
 
-    /// Whether a review is the row's whole work: its files cell ends with `none, a review`.
-    pub fn is_review(&self) -> bool {
-        READS_ALONE.is_match(&self.files)
-    }
-
-    /// The request whose review is the row's whole work: the first that its label links.
+    /// The request whose review is the row's whole work: the first that its label links, where its files cell ends with
+    /// `none, a review`.
     pub fn review_of(&self) -> Option<PullRequestRef> {
-        self.is_review()
+        let reads = READS_ALONE.is_match(&self.files);
+        reads
             .then(|| PullRequestRef::linked(&self.label).next())
             .flatten()
     }
@@ -329,12 +328,16 @@ impl Row {
         }
     }
 
-    /// The row as what a member's limits are asked about, `repos` being those it works in.
-    pub fn as_work<'a>(&self, repos: &'a [String]) -> Work<'a> {
-        Work::Row {
-            repos,
-            review: self.is_review(),
-        }
+    /// The member `name` passed over for the row, which works in `repos`, by its `limits`; a row that is a review counts as
+    /// the seat of its request too.
+    pub fn over(
+        &self,
+        limits: &StaffLimits,
+        name: &str,
+        repos: &[String],
+    ) -> Option<PassedOver> {
+        let seat = || limits.over(name, Work::Seat(&self.review_of()?));
+        limits.over(name, Work::Row(repos)).or_else(seat)
     }
 
     /// Whether its files cell names none of `repos`.

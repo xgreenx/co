@@ -196,7 +196,7 @@ impl Takes for Task {
             )));
         }
         let reach = row.repos_in(&self.repos);
-        if let Some(over) = limits.over(&member.name, row.as_work(&reach)) {
+        if let Some(over) = row.over(limits, &member.name, &reach) {
             return Some(Refusal::new(format!(
                 "row {} of {} is not for {over}.",
                 row.id(),

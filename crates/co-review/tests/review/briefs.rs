@@ -413,7 +413,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
 
 /// A row whose whole work is a review goes to nobody who takes no reviews, and names them as passed over; any other row does.
 ///
-/// Break: ask the limits about the row's repositories alone.
+/// Break: ask the limits about the row's repositories alone, or take each row that links a request for its review.
 #[test]
 fn a_row_that_is_a_review_passes_over_who_takes_no_reviews() -> Outcome {
     let desk = Desk::open()?;
@@ -437,7 +437,9 @@ fn a_row_that_is_a_review_passes_over_who_takes_no_reviews() -> Outcome {
         ),
         ("`docs/review.md`", vec!["dev-a", "dev-b"], Vec::new()),
     ] {
-        let line = format!("| C. ring | free (developer) | {files} |");
+        let line = format!(
+            "| C. ring, https://github.com/ada/company/pull/9 | free (developer) | {files} |"
+        );
         let one = task.free(&line, &roster, &limits)?;
         let names = one.takers.iter().flatten().map(|m| m.name.as_str());
         assert_eq!(names.collect::<Vec<_>>(), takers, "{files}");
