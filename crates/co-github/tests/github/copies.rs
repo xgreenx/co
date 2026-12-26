@@ -6,11 +6,13 @@ use std::{
         File,
         Permissions,
     },
+    io::Write as _,
     os::unix::fs::{
         PermissionsExt as _,
         symlink,
     },
     path::PathBuf,
+    process::Stdio,
     slice,
     sync::Arc,
 };
@@ -32,6 +34,7 @@ use co_fixtures::{
         TRUNK,
         opened,
     },
+    store::command,
     tasks::{
         URL,
         commit_id,
@@ -236,6 +239,60 @@ impl Shelf {
         self.write("more.txt", "more\n");
         [base, first, self.commit("one more")]
     }
+}
+
+impl Shelf {
+    /// `count` empty commits in a row on a branch of their own, on top of `base`: the last two.
+    fn empty_commits(&self, base: &Sha, count: usize) -> [Sha; 2] {
+        let mut stream = String::new();
+        for n in 0..count {
+            stream
+                .push_str("commit refs/heads/long\ncommitter t <t@t> 1700000000 +0000\n");
+            stream.push_str("data 0\n");
+            if n == 0 {
+                stream.push_str(&format!("from {base}\n"));
+            }
+        }
+        let mut import = command(&self.origin())
+            .args(["fast-import", "--quiet"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("git runs");
+        let mut input = import.stdin.take().expect("its input");
+        input.write_all(stream.as_bytes()).expect("the commits");
+        drop(input);
+        assert!(import.wait().expect("git ends").success());
+        ["long~1", "long"].map(|at| commit_id(&self.origin().run(&["rev-parse", at])))
+    }
+}
+
+/// Whoever pushes says how many commits there are. Breaks: read a list of any length, and one push fills the daemon's memory;
+/// refuse one that GitHub gives whole; tell the 250 newest, or GitHub's own cut list, as if they were all; or count no further
+/// than a list goes.
+#[test]
+fn more_commits_than_a_list_holds_are_an_error_and_counted_all_the_same() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let base = shelf.commit("start");
+    let [most, over] = shelf.empty_commits(&base, 251);
+    let script = ScriptedGh::new(&[Answer::ends(&base, &over, 0)]);
+    let github = script
+        .gh()
+        .reading_with(App(true))
+        .copied_in(Arc::new(shelf.copies()));
+    let name = repo(REPO);
+
+    let whole = shelf.copies().commits(&name, (&base, &most));
+    let whole = whole.expect("as many as a list holds");
+    assert_eq!((whole.len(), whole.last()), (250, Some(&most)));
+    let cut = github.pr_commits(&pull(URL));
+    assert!(
+        matches!(cut, Err(GitHubError::TooMany { most: 250, .. })),
+        "{cut:?}"
+    );
+    assert_eq!(script.calls().len(), 1, "where the ends stand alone");
+    let ahead = github.ahead(&name, &base, over.as_str());
+    assert_eq!(ahead.expect("a number"), 251);
 }
 
 /// Breaks: read any of these from GitHub's own routes though a copy holds it; or name a rename by its new path alone, and
