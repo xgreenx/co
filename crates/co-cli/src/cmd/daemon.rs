@@ -23,6 +23,7 @@ pub mod parts;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
+pub mod reads;
 pub mod rests;
 pub mod routes;
 pub mod serves;
@@ -53,6 +54,7 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_command::aws::Sessions;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
+use co_command::reads::OwnersGh;
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
@@ -116,6 +118,7 @@ use now::Now;
 use open_files::OpenFiles;
 use parts::Parts;
 use pressing::{LiveStages, Tended};
+use reads::OwnersReads;
 use serves::{Rehearsal, Serves};
 use sessions::AwsSessions;
 use tokens::Tokens;
@@ -932,6 +935,18 @@ impl Daemon {
             sessions: (self.serves == Serves::Company).then(|| Sessions::of(System::default(), SystemClock)),
             main: self.main.clone(),
             env: Env::current(),
+            installed: Installed { identify },
+        }
+    }
+
+    /// What reads on the owner's login for the members that `identify` names; over a copy of the store it reads nothing.
+    pub fn owners_reads(&self, identify: Arc<dyn Identify>) -> OwnersReads<System, SystemClock> {
+        let gh = Env::current().real_tool("gh", &self.main);
+        let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
+        OwnersReads {
+            gh: (self.serves == Serves::Company).then_some(gh),
+            mint: self.serves.app(&self.build),
+            build: self.build.clone(),
             installed: Installed { identify },
         }
     }

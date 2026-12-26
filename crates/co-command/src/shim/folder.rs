@@ -4,6 +4,7 @@
 use co_core::{Done, Repo};
 
 use super::{GhCall, Shim, ShimEnv, ShimError};
+use crate::reads::Here;
 
 /// What git's config says of a folder's remotes: the lines of `git config --get-regexp`, each a key and its value.
 struct Remotes<'a>(&'a str);
@@ -56,7 +57,12 @@ impl Shim<'_> {
     }
 
     /// The repository gh takes a call's from in this folder, by its name now: gh is asked, on the owner's login.
+    /// Where that login is closed, git's remotes tell it.
     pub(crate) fn folder_repo(&self) -> Result<String, ShimError> {
+        if self.env.login_closed() {
+            let repo = self.remotes_repo().map(String::from);
+            return repo.ok_or_else(|| ShimError::NoFolderRepo(self.cwd.to_owned()));
+        }
         let argv = [
             self.real,
             "repo",
@@ -73,5 +79,20 @@ impl Shim<'_> {
             return Err(ShimError::NoFolderRepo(self.cwd.to_owned()));
         }
         Ok(repo)
+    }
+}
+
+impl Here for Shim<'_> {
+    fn repo(&self) -> Option<Repo> {
+        match self.env.set("GH_REPO") {
+            Some(named) => GhCall::named(&named),
+            None => self.remotes_repo(),
+        }
+    }
+
+    fn branch(&self) -> Option<String> {
+        let head = ["git", "symbolic-ref", "--short", "HEAD"].map(str::to_owned);
+        let done = self.run(head, Some(self.cwd)).ok()?.checked().ok()?;
+        Some(String::from_utf8_lossy(&done.stdout).trim().to_owned()).filter(|branch| !branch.is_empty())
     }
 }
