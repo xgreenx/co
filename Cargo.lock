@@ -440,6 +440,7 @@ dependencies = [
  "co-sys",
  "flate2",
  "heck",
+ "jiff 0.2.46",
  "proc-macro2",
  "quote",
  "serde",
