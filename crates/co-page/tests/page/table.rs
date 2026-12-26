@@ -198,7 +198,7 @@ fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
     let hidden = Word::About {
         task: task("T-0001"),
         row: Some("Door".parse().expect("a row")),
-        text: format!("Is it as in {HIDDEN}?").into(),
+        text: format!("Is it as in {HIDDEN}?"),
     };
     desk.said.say(4, hidden);
     assert_eq!(said(), [(2, 2), (0, 0)]);

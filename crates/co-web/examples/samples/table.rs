@@ -83,7 +83,8 @@ const ROWS: [Row; 7] = [
 ];
 
 pub(crate) fn sample() -> Outcome<Table> {
-    let company = Company::of(&MEMBERS)?;
+    let members = [&talk::MEMBERS[..], &MEMBERS[1..]].concat();
+    let company = Company::of(&members)?;
     let tasks = company.home.path().join("tasks");
     for (nth, plan) in [SHOP, BUSES].into_iter().enumerate() {
         company.open(&TASKS[nth], nth)?;
@@ -125,7 +126,7 @@ pub(crate) fn sample() -> Outcome<Table> {
     )?;
     let closed = "The 14th and the 25th.";
     said.desk
-        .answer((days.0, &days.1), "2026-05-04T09:05:00+00:00", closed)?;
+        .answer(talk::MEMBERS[0], (days.0, &days.1), "2026-05-04T09:05:00+00:00", closed)?;
     let print = "Print the day on the bill too.";
     said.desk
         .write_at(Some("Calendar"), "2026-05-04T09:20:00Z", "T-0001", print)?;

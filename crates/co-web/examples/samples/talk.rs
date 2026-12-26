@@ -29,7 +29,8 @@ use co_page::talk::{Ask, Talk, TaskTalk};
 use crate::{Build, Company, Hand, LEAD, Mail, Member, Outcome, Present, TASKS};
 
 const MANAGER: &str = "local_manager";
-const MEMBERS: [Member; 2] = [("manager", MANAGER, "manager"), ("team-lead", LEAD, "lead-1")];
+/// The manager and the team lead.
+pub(crate) const MEMBERS: [Member; 2] = [("manager", MANAGER, "manager"), ("team-lead", LEAD, "lead-1")];
 
 /// Every task of the company is open and led by its one team lead.
 pub(crate) struct Led;
@@ -183,11 +184,17 @@ impl Desk {
         Ok((id, first.message()?))
     }
 
-    /// The team lead answers `word`, which reached it as `asked`, at `at`.
-    pub(crate) fn answer(&self, (word, asked): (WordId, &Sent), at: &str, text: &str) -> Outcome {
+    /// `member` answers `word`, which reached it as `asked`, at `at`.
+    pub(crate) fn answer(
+        &self,
+        (_, session, name): Member,
+        (word, asked): (WordId, &Sent),
+        at: &str,
+        text: &str,
+    ) -> Outcome {
         let mail = Mail {
             at,
-            from: (LEAD, "lead-1"),
+            from: (session, name),
             to: &word.to_string(),
             text,
         };
@@ -386,7 +393,7 @@ fn told() -> Outcome<Told> {
     let (word, asked) = desk.write("2026-05-04T09:00:00Z", "T-0001", "When can I see the calendar?")?;
     desk.read(&asked, "2026-05-04T09:01:00+00:00")?;
     let ready = "The calendar is ready: https://github.com/acme/site/pull/12 has it.";
-    desk.answer((word, &asked), "2026-05-04T09:05:00+00:00", ready)?;
+    desk.answer(MEMBERS[1], (word, &asked), "2026-05-04T09:05:00+00:00", ready)?;
     let next = desk.mail.room.read(Mailroom::next_id);
     desk.mail.room.add(sundays(next)?)?;
     desk.write("2026-05-04T09:20:00Z", "T-0001", "Print the day on the bill too.")?;
