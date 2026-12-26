@@ -1,6 +1,7 @@
 //! The daemon's `watch.github` route: which events reach a member as a notice, to whom, in what words, and once.
 
 use std::{
+    cell::OnceCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -43,6 +44,7 @@ use co_core::{
     MANAGER,
     MergesWithoutOwner,
     Never,
+    PrJoined,
     PrLinked,
     PrRow,
     PrSettled,
@@ -382,7 +384,6 @@ impl Settles for NoParks {
         pr: &PullRequestRef,
         _: Option<At>,
         _: Settling,
-        _: &BTreeSet<String>,
     ) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
@@ -2390,6 +2391,39 @@ fn a_pr_merged_while_no_daemon_ran_is_told_and_recorded_at_the_next_start_once()
     );
 }
 
+/// Breaks: record a merge in the task that links the request alone, at its event or after a start, and a row of another
+/// task that went into it waits for good; or tell of the merge for each task.
+#[test]
+fn a_merge_is_recorded_in_each_task_whose_row_went_into_the_pr_and_told_once() {
+    for lost in [false, true] {
+        let github = match lost {
+            true => merged().answering_at_start(),
+            false => merged(),
+        };
+        let joiner = OnceCell::new();
+        let watched = Watched::with(github, false, |folder, _| {
+            let other = folder.create("Another", &session("local_manager")).id;
+            let joined = PrJoined {
+                url: pull(URL),
+                rows: vec!["Crumb".to_owned()],
+            };
+            folder
+                .append(&other, &session("local_architect"), joined.into(), None)
+                .expect("a join");
+            joiner.set(other).expect("one task");
+        });
+        if !lost {
+            watched.event(Kind::PullRequest, Some(9));
+        }
+        assert_eq!(watched.next(), watched.merged());
+        let recorded = BTreeSet::from([watched.recorded().0, watched.recorded().0]);
+        let joiner = joiner.into_inner().expect("the other task");
+        assert_eq!(recorded, BTreeSet::from([watched.task.clone(), joiner]));
+        watched.event(Kind::PullRequestReview, Some(9));
+        assert_eq!(watched.next(), watched.reviewed(), "it is told once");
+    }
+}
+
 /// Break: record only merges and closes, and PR 9, open again on GitHub, stays settled in its task.
 #[test]
 fn a_reopened_pr_is_recorded_open_in_its_task() {
@@ -3834,6 +3868,13 @@ fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in
     });
     watched.event(Kind::CheckSuite, Some(9));
     watched.approve();
+    watched.ground.github.say(URL, comment("bo", 3));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(
+        watched.next(),
+        watched.commented("bo", 3),
+        "the first approve was read, and told nobody"
+    );
     watched
         .folder
         .decided(&watched.task, LEAD, Decision::Approve);
@@ -4577,10 +4618,9 @@ fn a_merge_that_answered_its_linkers_merge_line_is_not_told_again() {
     assert_eq!(watched.next(), watched.merged());
 }
 
-/// Breaks: ask nobody's plan before the merge is told, and the member reads of it beside the ask to end its row, from the
-/// merge line's notice or the linker's; take any row of a merged PR for asked, and one held by a person hears nothing.
+/// Break: leave the merge out for the member whose row it is, and nobody else tells them of it.
 #[test]
-fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
+fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
     let row = |state: &'static str| {
         move |folder: &TaskFolder, task: &Task| {
             folder.link(&task.id, &pr(12));
@@ -4613,13 +4653,9 @@ fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
         }
     };
     let lines = merge_line(&pr(12), HEAD);
-    for (state, records, told) in [
-        ("open", &lines[..], 0),
-        ("open", &[][..], 0),
-        ("held", &lines[..], 1),
-    ] {
+    for state in ["open", "held"] {
         let folder = tempfile::tempdir().expect("a folder");
-        let room = folder.room(records);
+        let room = folder.room(&lines);
         let settles = Arc::new(RoomNotices {
             room: Arc::clone(&room),
             clock: Arc::new(Stopped),
@@ -4649,7 +4685,7 @@ fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
             .into_iter()
             .filter(|sent| sent.sender == WATCHER)
             .count();
-        assert_eq!(notices, told, "{state}, {} records", records.len());
+        assert_eq!(notices, 1, "{state}");
     }
 }
 

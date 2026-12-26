@@ -434,6 +434,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("lints", "git reads each change in a copy"),
     (
+        "left-branches",
+        "it asks git for the branches that runs pushed, whatever tasks there are",
+    ),
+    (
         "left-free",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),

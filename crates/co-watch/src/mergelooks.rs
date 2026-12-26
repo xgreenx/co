@@ -159,8 +159,9 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     /// What the store and the log say of `pr` now.
     fn says(&self, pr: &PullRequestRef) -> Result<Says, Refusal> {
         let stop = self.0.staff.read(|index, roster| {
-            let task = index.task_of(&pr.into()).ok().flatten()?;
-            roster.hold_of_merge(task, pr).map(ToString::to_string)
+            roster
+                .hold_of_merge(index.tasks(), pr)
+                .map(ToString::to_string)
         })?;
         Ok(Says {
             subject: Subject::on(&self.0.room, &self.0.staff, pr)?,

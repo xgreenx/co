@@ -119,3 +119,13 @@ impl Linted {
         (!lines.is_empty()).then_some(lines)
     }
 }
+
+/// Each find, then what did not read, a line each; empty for neither.
+impl fmt::Display for Linted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for found in &self.finds {
+            writeln!(f, "- {found}")?;
+        }
+        f.write_str(&self.unread().unwrap_or_default())
+    }
+}

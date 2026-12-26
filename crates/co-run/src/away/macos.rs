@@ -5,6 +5,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::OsStr,
     ops::RangeInclusive,
     path::Path,
     sync::LazyLock,
@@ -20,6 +21,7 @@ use super::{
     Stays,
     git::Git,
 };
+use crate::lanes::NamedTests;
 
 /// What such code stands under, as git's search and this one's read it.
 const MAC: &str = r#"target_os *= *"macos"|target_vendor *= *"apple""#;
@@ -28,6 +30,9 @@ const MAC: &str = r#"target_os *= *"macos"|target_vendor *= *"apple""#;
 static MAC_ITEM: LazyLock<Regex> = pattern!(&format!(
     r"#\[cfg\([^\]]*(?:{MAC})[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?(mod|fn)\s+(\w+)"
 ));
+/// A test, with its name.
+static TEST: LazyLock<Regex> =
+    pattern!(r"#\[test\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([a-z]+\))?\s+)?fn\s+(\w+)");
 /// A line that starts an attribute, with what it asks.
 static ASKS: LazyLock<Regex> = pattern!(r"^\s*#!?\[cfg\((.*)");
 static NAMED: LazyLock<Regex> = pattern!(MAC);
@@ -42,6 +47,8 @@ static OPEN_ITEM: LazyLock<Regex> =
 static USE: LazyLock<Regex> = pattern!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\b");
 static FIELD: LazyLock<Regex> =
     pattern!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+):(?:[^:]|$)");
+/// The name of a function.
+static FUNCTION: LazyLock<Regex> = pattern!(r"\bfn\s+(\w+)");
 static WORDS: LazyLock<Regex> = pattern!(r"\w+");
 /// The lines that a change takes out, and those it puts in.
 static HUNK: LazyLock<Regex> =
@@ -56,7 +63,7 @@ const OF_RUST: [&str; 15] = [
 /// What a file holds that macOS alone compiles.
 #[derive(Debug, Default)]
 struct Held {
-    /// The names of its modules and functions.
+    /// The names of its modules and functions; of a module for macOS as a whole, those of its tests.
     names: BTreeSet<String>,
     /// The numbers of its lines, from 1 on.
     lines: BTreeSet<usize>,
@@ -92,6 +99,7 @@ impl MacCode {
         let files = git.files(commit)?;
         let ids = named.iter().filter_map(|file| files.get(*file));
         let texts = git.held(ids.map(String::as_str))?;
+        let mut whole = BTreeMap::new();
         for (file, text) in named.into_iter().zip(texts) {
             let text = String::from_utf8_lossy(&text).into_owned();
             let rows = Text::of(&text);
@@ -111,12 +119,18 @@ impl MacCode {
             for module in modules {
                 let places = [format!("{module}.rs"), format!("{module}/")];
                 let own = files
-                    .keys()
-                    .filter(|own| **own == places[0] || own.starts_with(&places[1]));
-                for own in own {
-                    code.0.entry(own.clone()).or_default().whole = true;
-                }
+                    .iter()
+                    .filter(|(own, _)| **own == places[0] || own.starts_with(&places[1]));
+                whole.extend(own.map(|(own, id)| (own, id.as_str())));
             }
+        }
+        let texts = git.held(whole.values().copied())?;
+        for (file, text) in whole.into_keys().zip(texts) {
+            let text = String::from_utf8_lossy(&text);
+            let held = code.0.entry(file.clone()).or_default();
+            held.whole = true;
+            let tests = TEST.captures_iter(&text);
+            held.names.extend(tests.map(|test| test[1].to_owned()));
         }
         Ok(code)
     }
@@ -137,16 +151,41 @@ impl MacCode {
     /// Whether `name` picks a test that macOS alone runs, among those of the programs `suites`, or of all where it names
     /// none.
     pub(crate) fn runs(&self, suites: &[String], name: &str) -> bool {
-        let of_suite = |file: &str| {
-            let program = file.split('/').skip_while(|part| *part != "tests").nth(1);
-            let program =
-                program.map(|program| program.strip_suffix(".rs").unwrap_or(program));
-            program.is_some_and(|program| {
-                suites.is_empty() || suites.iter().any(|suite| suite == program)
-            })
-        };
-        let mut files = self.0.iter().filter(|(file, _)| of_suite(file));
+        let mut files = self
+            .0
+            .iter()
+            .filter(|(file, _)| MacCode::of_suite(file, suites));
         files.any(|(_, held)| held.names.iter().any(|item| MacCode::picks(name, item)))
+    }
+
+    /// Whether `tests` picks a test that macOS alone runs, in `file`, which holds `text`.
+    pub(crate) fn runs_in(&self, file: &str, text: &str, tests: &NamedTests) -> bool {
+        let Some(held) = self.0.get(file) else {
+            return false;
+        };
+        let lines = text.lines().enumerate();
+        let functions = lines
+            .filter(|(at, _)| held.whole || held.lines.contains(&(at + 1)))
+            .filter_map(|(_, line)| Some(FUNCTION.captures(line)?.get(1)?.as_str()));
+        let module = Path::new(file).file_stem().filter(|_| held.whole);
+        let mut items = held
+            .names
+            .iter()
+            .map(String::as_str)
+            .chain(functions)
+            .chain(module.and_then(OsStr::to_str));
+        MacCode::of_suite(file, &tests.suites)
+            && items.any(|item| tests.names.iter().any(|name| MacCode::picks(name, item)))
+    }
+
+    /// Whether `file` belongs to one of the test programs `suites`, or to any where there are none.
+    fn of_suite(file: &str, suites: &[String]) -> bool {
+        let program = file.split('/').skip_while(|part| *part != "tests").nth(1);
+        let program =
+            program.map(|program| program.strip_suffix(".rs").unwrap_or(program));
+        program.is_some_and(|program| {
+            suites.is_empty() || suites.iter().any(|suite| suite == program)
+        })
     }
 
     /// Whether the test or module `item` may lie on a path that holds `name`: between two `::` stands a whole name of it, and

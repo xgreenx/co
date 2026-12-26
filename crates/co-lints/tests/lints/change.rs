@@ -1,6 +1,9 @@
 //! What a change adds, told by its two sides.
 
-use co_lints::Edited;
+use co_lints::{
+    Edited,
+    Found,
+};
 
 use crate::apart::Scripted;
 
@@ -86,11 +89,10 @@ fn a_file_that_does_not_read_is_told_and_adds_nothing() {
         }])
         .expect("it is read");
     assert!(broken.new.is_empty());
+    let unread = broken.linted().unread().unwrap_or_default();
     assert!(
-        broken
-            .to_string()
-            .starts_with("- a.rs does not read, so nothing is said of it: line 1"),
-        "{broken}"
+        unread.starts_with("- a.rs does not read, so nothing is said of it: line 1"),
+        "{unread}"
     );
 }
 
@@ -104,8 +106,11 @@ fn what_is_told_names_the_place_the_type_and_what_to_do() {
             after: Some("\nfn next(row: &Row) {}"),
         }])
         .expect("it is read");
+    let finds: Vec<String> = added.linted().finds.iter().map(Found::to_string).collect();
     assert_eq!(
-        added.to_string(),
-        "- src/a.rs:2: fn next belongs on Row: make it a method, or a trait's where the type is another crate's\n"
+        finds,
+        [
+            "src/a.rs:2: fn next belongs on Row: make it a method, or a trait's where the type is another crate's"
+        ]
     );
 }

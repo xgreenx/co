@@ -5,7 +5,10 @@ use std::{
     fs,
 };
 
-use co_core::RunError;
+use co_core::{
+    RunError,
+    Whole as _,
+};
 use jiff::Timestamp;
 
 use super::{
@@ -16,6 +19,9 @@ use crate::task::{
     TaskFile,
     Tasks as _,
 };
+
+/// How many lines a store knows the first commit of; at one more it forgets them all and asks git anew.
+const LINES_KEPT: usize = 1_000;
 
 impl ReadStore {
     /// When `line` first came into the task's `name`: its first commit on the tasks branch, else the file's last
@@ -32,12 +38,22 @@ impl ReadStore {
             source,
         };
         if self.git {
+            let asked = (path.clone(), line.to_owned());
+            if let Some(added) = self.lines_added.lock().whole().get(&asked) {
+                return Ok(*added);
+            }
             let log = self.run(
                 &["log", "--reverse", "--format=%cI", "-S", line, "--", &path],
                 None,
             )?;
             if let Some(first) = log.lines().next() {
-                return first.parse().map_err(unread);
+                let added = first.parse().map_err(unread)?;
+                let mut kept = self.lines_added.lock().whole();
+                if kept.len() >= LINES_KEPT {
+                    kept.clear();
+                }
+                kept.insert(asked, added);
+                return Ok(added);
             }
         }
         self.changed(&path)

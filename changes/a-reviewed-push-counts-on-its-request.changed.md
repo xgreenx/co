@@ -1,0 +1,1 @@
+- **The verdicts on a push count on the pull request opened from its branch,** at that commit, where the base branch changed none of its files since. `co pr link` says so, and each such verdict names the push it was given on. The author still gives the self-review, and a later commit is read anew.

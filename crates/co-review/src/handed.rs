@@ -3,9 +3,12 @@
 //! a reviewer judges the change and not its author's account of it. How to see it live is its builder's word too, and is
 //! judged with the change.
 
-use std::fmt::{
-    self,
-    Write as _,
+use std::{
+    fmt::{
+        self,
+        Write as _,
+    },
+    iter,
 };
 
 use co_core::{
@@ -151,19 +154,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the reviewer that asks for a change reads before it; none for its author, and for who has no role in its task.
     pub fn handed(&self, asked: &DiffAsk<'_>) -> Result<Option<String>, CompanyError> {
         let DiffAsk { pr, whole, .. } = *asked;
-        let Reviewer { task, member, role } =
-            match self.reviewer(&pr.reference, asked.on_behalf) {
-                Ok(reviewer) => reviewer,
-                Err(CompanyError::Refused(_)) => return Ok(None),
-                Err(other) => return Err(other),
-            };
+        let Reviewer {
+            task,
+            member,
+            role,
+            others,
+        } = match self.reviewer(&pr.reference, asked.on_behalf) {
+            Ok(reviewer) => reviewer,
+            Err(CompanyError::Refused(_)) => return Ok(None),
+            Err(other) => return Err(other),
+        };
         if task.self_reviewer(&pr.reference) == Some(member.as_str()) {
             return Ok(None);
         }
         let files: Vec<&str> = whole.files.lines().collect();
         let size = Size::of(&whole.diff);
         let seat = self.seat(&pr.reference, &role, &files);
-        let purpose = self.purpose(&task, &pr.reference, &files)?;
+        let purpose = self.purpose((&task, &others), &pr.reference, &files)?;
         let paths: Vec<String> = files.iter().copied().map(str::to_owned).collect();
         let approver = Approver {
             config: self.config,
@@ -212,7 +219,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// decisions that hold for them.
     fn purpose(
         &self,
-        task: &Task,
+        (task, others): (&Task, &[Task]),
         pr: &PullRequestRef,
         files: &[&str],
     ) -> Result<String, CompanyError> {
@@ -225,31 +232,38 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             task.title,
             aim.unwrap_or_default()
         );
-        let plan = store.plan(&task.id)?;
         let named = task.rows_of(pr);
         let mut owned = Vec::new();
-        for id in named {
-            let row = plan.one_row(id);
-            owned.extend(row.iter().flat_map(|row| Owned::of(row, task)));
-            let _ = match row {
-                Ok(Row { label, files, .. }) => {
-                    let files = Some(files).filter(|files| !files.trim().is_empty());
-                    let files = files.map(|files| format!(" Files: {}.", files.trim()));
-                    writeln!(
-                        lines,
-                        "row {}{}",
-                        unmarked(&label),
-                        files.unwrap_or_default()
-                    )
-                }
-                Err(why) => writeln!(lines, "row {id}: {why}"),
+        for one in iter::once(task).chain(others) {
+            let plan = store.plan(&one.id)?;
+            let of = match one.id == task.id {
+                true => String::new(),
+                false => format!(" of {} \"{}\"", one.id, one.title),
             };
-            if let Some(look) = task.look_of(id) {
-                let _ = writeln!(
-                    lines,
-                    "how to see {id} live, in its builder's words: `{}`, which has to show: {}",
-                    look.how, look.shows
-                );
+            for id in one.rows_of(pr) {
+                let row = plan.one_row(id);
+                owned.extend(row.iter().flat_map(|row| Owned::of(row, one)));
+                let _ = match row {
+                    Ok(Row { label, files, .. }) => {
+                        let files = Some(files).filter(|files| !files.trim().is_empty());
+                        let files =
+                            files.map(|files| format!(" Files: {}.", files.trim()));
+                        writeln!(
+                            lines,
+                            "row {}{of}{}",
+                            unmarked(&label),
+                            files.unwrap_or_default()
+                        )
+                    }
+                    Err(why) => writeln!(lines, "row {id}{of}: {why}"),
+                };
+                if let Some(look) = one.look_of(id) {
+                    let _ = writeln!(
+                        lines,
+                        "how to see {id} live, in its builder's words: `{}`, which has to show: {}",
+                        look.how, look.shows
+                    );
+                }
             }
         }
         let beside: Vec<&str> = files

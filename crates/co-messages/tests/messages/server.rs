@@ -9,6 +9,7 @@ use std::{
         Read,
         Write,
     },
+    net::Shutdown,
     os::unix::net::{
         UnixListener,
         UnixStream,
@@ -287,6 +288,14 @@ impl Client {
         matches!(self.reply(), Reply::Refused(reason) if reason.contains(why))
     }
 
+    /// Ends the connection itself, not this descriptor of it alone: a program that another test starts meanwhile holds a
+    /// copy of each until it runs.
+    fn hangs_up(self) {
+        self.writer
+            .shutdown(Shutdown::Both)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
     /// Whether the server closed the connection: a read finds its end.
     fn closed(&mut self) -> bool {
         let mut rest = Vec::new();
@@ -380,7 +389,7 @@ fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
     hung_up.ask(HOLD, "hung up");
     bench.holds();
     // Only now: macOS sets no read timeout on a socket whose other end is closed, so the server would read no request.
-    drop(hung_up);
+    hung_up.hangs_up();
     bench.release.send(()).unwrap_or_else(|e| panic!("{e}"));
     let mut client = bench.connected();
     client.ask_within(HOLD, "late", Duration::ZERO);
