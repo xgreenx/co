@@ -251,7 +251,7 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.row_free(),
     },
     Timed {
-        names: &["left-branches", "run-ends", "runs-over"],
+        names: &["hosted-ends", "left-branches", "run-ends", "runs-over"],
         start: |starting| starting.run_ends(),
     },
     Timed {

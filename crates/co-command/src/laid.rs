@@ -42,7 +42,8 @@ pub enum Laid {
     PublicPrePush,
     /// git's settings in each clone of a repository strangers read: the owner's address and the hooks' folder.
     PublicConfig,
-    /// git's settings for every clone, which include [`Laid::PublicConfig`] in a clone of a repository strangers read.
+    /// git's settings for every clone, which include the company's own file in its checkout and [`Laid::PublicConfig`] in a
+    /// clone of a repository strangers read.
     PublicClones,
     /// What the application in Slack can reach on the machine.
     SlackSandbox,
