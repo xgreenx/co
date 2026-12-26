@@ -134,8 +134,8 @@ impl News {
         })
     }
 
-    /// Whether `word` cancelled `row` of `task`, for which `waiting` wait, or took that back, for the team leads of the task and the member who took
-    /// it.
+    /// Whether `word` cancelled `row` of `task`, for which `waiting` wait, or took that back: for the team leads of the task
+    /// and the member who took it.
     fn cancelled(word: WordId, task: &Task, row: &Row, waiting: &[Subtask], directory: &Directory) -> Option<News> {
         let ends = task.events.iter().find_map(|event| match &event.body {
             Body::RowCancelled(cancelled) if cancelled.word == word => Some(cancelled.state.is_some()),
