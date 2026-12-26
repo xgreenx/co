@@ -15,6 +15,7 @@ use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, ses
 use co_github::{Brought, Carry, Ci, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::Part;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
@@ -472,7 +473,13 @@ fn a_start_asks_github_nothing_for_each_merge() {
         program: Some(Arc::new(Newest)),
         ..epic.unread(github)
     };
+    let looks = reads.room.moves(Part::Looks);
     reads.learn().expect("the merges");
+    assert_eq!(
+        reads.room.moves(Part::Looks),
+        looks + 1,
+        "whoever shows a stage looks again"
+    );
     assert_eq!(reads.held.lock().expect("what was told").len(), 40);
     assert!(reads.github.asked.lock().expect("the asks").is_empty());
 }

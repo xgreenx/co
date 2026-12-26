@@ -51,7 +51,8 @@ pub enum Part {
     Staff,
     /// The pull requests, as GitHub tells of them.
     Prs,
-    /// What the daemon keeps of the open requests, which each look at GitHub renews.
+    /// What the daemon keeps of the pull requests: a look at GitHub renewed it, or whether this program holds a merge was
+    /// learned.
     Looks,
     /// Where the buttons of the owner's list stand.
     Buttons,

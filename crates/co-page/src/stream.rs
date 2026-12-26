@@ -234,6 +234,8 @@ impl State {
             self.entries.insert(key, (change, entry));
         }
         changed |= !before.is_empty();
+        // One that came back is among the entries again.
+        self.gone.retain(|(_, key)| !self.entries.contains_key(key));
         self.gone.extend(before.into_keys().map(|key| (next, key)));
         while self.gone.len() > GONE
             && let Some((change, _)) = self.gone.pop_front()
@@ -258,11 +260,7 @@ impl State {
         }
         let from = known.map_or(0, |known| known.change);
         let entries = self.entries.values().filter(|(change, _)| *change > from);
-        // An entry that went and came back is among those that are set.
-        let gone = self
-            .gone
-            .iter()
-            .filter(|(change, key)| known.is_some() && *change > from && !self.entries.contains_key(key));
+        let gone = self.gone.iter().filter(|(change, _)| known.is_some() && *change > from);
         Some(Changes {
             held,
             whole: known.is_none(),

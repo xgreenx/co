@@ -283,6 +283,7 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
             let holds = program.holds(&commit)?;
             self.held.lock().whole().insert(pr, Learned::Holds(holds));
         }
+        self.room.moved(Part::Looks);
         Ok(())
     }
 }
