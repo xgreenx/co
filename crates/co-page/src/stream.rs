@@ -65,8 +65,8 @@ impl Route for StreamRoute {
 pub struct Stream {
     /// What the caller holds; none before its first answer.
     pub known: Option<Held>,
-    /// What it asks for; all there is where it names none.
-    pub topics: Option<BTreeSet<Topic>>,
+    /// What it asks for.
+    pub topics: BTreeSet<Topic>,
     /// How long it may wait, at most [`StreamRoute::POLL`].
     pub poll: Duration,
 }
@@ -526,10 +526,10 @@ impl Streams {
         }
     }
 
-    /// The sources of `topics`, all where it names none.
-    fn asked(&self, topics: Option<&BTreeSet<Topic>>) -> Vec<&dyn Source> {
-        let asked = |source: &&dyn Source| topics.is_none_or(|topics| topics.contains(&source.topic()));
-        self.sources.iter().map(|source| &**source).filter(asked).collect()
+    /// The sources of `topics`.
+    fn asked(&self, topics: &BTreeSet<Topic>) -> Vec<&dyn Source> {
+        let sources = self.sources.iter().map(|source| &**source);
+        sources.filter(|source| topics.contains(&source.topic())).collect()
     }
 
     fn marks(&self, sources: &[&dyn Source], mailroom: &Mailroom) -> Marks {
@@ -577,7 +577,7 @@ impl Serves for Streams {
     fn serve(&self, Stream { known, topics, poll }: Stream) -> Result<Changes, Refusal> {
         let waiting = Waiting::of(&self.waiting, StreamRoute::WAITS)?;
         let deadline = Instant::now() + poll.min(StreamRoute::POLL);
-        let sources = self.asked(topics.as_ref());
+        let sources = self.asked(&topics);
         let changes = loop {
             if self.room.deaf() {
                 return Err(Refusal::new(DEAF));
