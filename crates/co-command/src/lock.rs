@@ -2,10 +2,11 @@
 //! or renamed, however a command spells it. co writes its files into one folder; a script there starts each command.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::mem;
+use std::iter;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -99,8 +100,7 @@ impl<T> Of<T> for io::Result<T> {
     }
 }
 
-/// A path of the lock: from the root, or below the home after `~/`. A `*` stands for any part of one name, and `**`
-/// between two names for folders at any depth, none too.
+/// A path of the lock: from the root, or below the home after `~/`. A `*` stands for any part of one name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub struct LockedPath(String);
@@ -116,8 +116,8 @@ pub enum LockedPathError {
     Misread(String),
     /// It leads elsewhere than it says, or closes all there is.
     #[error(
-        "`{0}` names no place of its own: no empty name, `.` or `..` in it, a name without a `*` first, and at its end no \
-         name that is `*` or `**`"
+        "`{0}` names no place of its own: no empty name, `.`, `..` or `**` in it, a name without a `*` first, and at its \
+         end no name that is `*` alone"
     )]
     Loose(String),
 }
@@ -133,9 +133,8 @@ impl FromStr for LockedPath {
             return Err(LockedPathError::Misread(text.to_owned()));
         }
         let names: Vec<&str> = names.split('/').collect();
-        let odd = |name: &&str| ["", ".", ".."].contains(name) || (name.contains("**") && *name != "**");
-        let every = |name: Option<&&str>| name.is_some_and(|name| ["*", "**"].contains(name));
-        if names.iter().any(odd) || names[0].contains('*') && names.len() > 1 || every(names.last()) {
+        let odd = |name: &&str| ["", ".", ".."].contains(name) || name.contains("**");
+        if names.iter().any(odd) || names[0].contains('*') && names.len() > 1 || names.last() == Some(&"*") {
             return Err(LockedPathError::Loose(text.to_owned()));
         }
         Ok(LockedPath(text.to_owned()))
@@ -175,16 +174,8 @@ impl LockedPath {
     fn expression(fixed: &Path, names: &[&str]) -> String {
         let fixed = fixed.to_string_lossy();
         let mut text = format!("^{}", regex::escape(fixed.trim_end_matches('/')));
-        let mut deep = false;
         for name in names {
-            if *name == "**" {
-                text.push_str("/(.*/)?");
-                deep = true;
-                continue;
-            }
-            if !mem::take(&mut deep) {
-                text.push('/');
-            }
+            text.push('/');
             let parts: Vec<String> = name.split('*').map(regex::escape).collect();
             text.push_str(&parts.join("[^/]*"));
         }
@@ -198,29 +189,24 @@ impl LockedPath {
         Regex::new(&whole).is_ok_and(|whole| whole.is_match(&path.to_string_lossy()))
     }
 
-    /// Whether a `*` stands before its last name: such a path is held by its rule alone, and nobody looks what is there.
-    fn is_pattern(&self) -> bool {
-        self.0
-            .rsplit_once('/')
-            .is_some_and(|(folders, _)| folders.contains('*'))
-    }
-
-    /// What stands there: the path itself, or each beside it whose name starts as it does.
+    /// What stands there: the path itself, or each that its names with a `*` stand for.
     fn found(&self, home: &Path) -> io::Result<Vec<PathBuf>> {
-        let (path, names) = self.split(home);
-        if names.is_empty() {
-            let stands = fs::symlink_metadata(&path).if_there().of(&path)?;
-            return Ok(stands.map(|_| path).into_iter().collect());
-        }
-        let Some(entries) = fs::read_dir(&path).if_there().of(&path)? else {
-            return Ok(Vec::new());
-        };
-        let mut found = Vec::new();
-        for entry in entries {
-            let entry = entry.of(&path)?.path();
-            if self.holds(&entry, home) {
-                found.push(entry);
+        let (fixed, names) = self.split(home);
+        let stands = fs::symlink_metadata(&fixed).if_there().of(&fixed)?;
+        let mut found: Vec<PathBuf> = stands.map(|_| fixed.clone()).into_iter().collect();
+        for count in 1..=names.len() {
+            let whole = format!("{}$", LockedPath::expression(&fixed, &names[..count]));
+            let whole = Regex::new(&whole).map_err(io::Error::other)?;
+            let mut next = Vec::new();
+            for folder in found.iter().filter(|path| path.is_dir()) {
+                for entry in fs::read_dir(folder).if_there().of(folder)?.into_iter().flatten() {
+                    let entry = entry.of(folder)?.path();
+                    if whole.is_match(&entry.to_string_lossy()) {
+                        next.push(entry);
+                    }
+                }
             }
+            found = next;
         }
         Ok(found)
     }
@@ -237,29 +223,35 @@ impl LockedPath {
         Ok(stands)
     }
 
-    /// The real path of each thing in `stands` that a symbolic link leads to.
-    fn real(stands: &[(PathBuf, PathBuf)]) -> io::Result<Vec<LockedPath>> {
-        stands
-            .iter()
-            .filter(|(path, real)| path != real)
-            .map(|(_, real)| {
-                let read = real.to_string_lossy().parse();
-                read.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
-            })
-            .collect()
+    /// Its real paths where they are others than it: that of each thing in `stands`, and its own, for what is made there
+    /// later. That one follows the links in as much of its fixed start as is there.
+    fn real(&self, home: &Path, stands: &[(PathBuf, PathBuf)]) -> io::Result<BTreeSet<LockedPath>> {
+        let mut real = BTreeSet::new();
+        for (path, leads) in stands {
+            if path != leads {
+                real.insert(LockedPath::at(leads)?);
+            }
+        }
+        let (fixed, names) = self.split(home);
+        for there in fixed.ancestors() {
+            let Some(leads) = there.canonicalize().if_there().of(there)? else {
+                continue;
+            };
+            if leads != there {
+                let rest = fixed.strip_prefix(there).map_err(io::Error::other)?;
+                let names = rest.iter().chain(names.iter().map(OsStr::new));
+                let path: PathBuf = iter::once(leads.as_os_str()).chain(names).collect();
+                real.insert(LockedPath::at(&path)?);
+            }
+            break;
+        }
+        Ok(real)
     }
 
-    /// The same with its fixed start by that one's real path; none where that is the same, or isn't there.
-    fn really(&self, home: &Path) -> io::Result<Option<LockedPath>> {
-        let (fixed, names) = self.split(home);
-        let real = fixed
-            .canonicalize()
-            .if_there()
-            .of(&fixed)?
-            .filter(|real| *real != fixed);
-        let path = real.map(|real| [&*real.to_string_lossy(), &names.join("/")].join("/").parse());
-        path.transpose()
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    /// The one that `path` spells.
+    fn at(path: &Path) -> io::Result<LockedPath> {
+        let read = path.to_string_lossy().parse();
+        read.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
     /// The filter of a sandbox profile that holds it and all below it.
@@ -271,7 +263,7 @@ impl LockedPath {
         }
     }
 
-    /// The filters of the folders above it, up to a `**`, so that none is renamed and it stays that path.
+    /// The filters of the folders above it, so that none is renamed and it stays that path.
     fn above(&self, home: &Path) -> BTreeSet<String> {
         let (fixed, names) = self.split(home);
         let own = usize::from(names.is_empty());
@@ -279,10 +271,10 @@ impl LockedPath {
         let mut above: BTreeSet<String> = fixed_ones
             .map(|path| format!("(literal \"{}\")", path.display()))
             .collect();
-        let known = names.iter().take_while(|name| **name != "**").count();
-        above.extend((1..names.len().min(known + 1)).map(|count| {
+        above.extend((1..names.len()).map(|count| {
             let folder = LockedPath::expression(&fixed, &names[..count]);
-            format!("(regex #\"{folder}$\")")
+            // A file beside them has no place below it, and programs replace one by a rename.
+            format!("(require-all (regex #\"{folder}$\") (vnode-type DIRECTORY))")
         }));
         above
     }
@@ -371,26 +363,19 @@ impl Lock {
     /// them. It looks at names, links and counts alone and opens no file.
     pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
         let mut said = Vec::new();
-        let (mut there, mut places) = (Vec::new(), Vec::new());
+        let mut there = Vec::new();
         for place in self.places {
-            if place.is_pattern() {
-                places.extend(place.really(home)?);
-                places.push(place);
-                continue;
-            }
             let stands = place.stands(home)?;
-            match stands.is_empty() {
-                true => {
-                    said.push(Remark::Missing(place.clone()));
-                    places.push(place);
-                }
-                false => there.push((place, stands)),
+            if stands.is_empty() {
+                said.push(Remark::Missing(place.clone()));
             }
+            there.push((place, stands));
         }
         let held: Vec<PathBuf> = there
             .iter()
             .flat_map(|(_, stands)| stands.iter().map(|(_, real)| real.clone()))
             .collect();
+        let mut places = Vec::new();
         let harmless = |path: &PathBuf| self.harmless.iter().any(|one| one.holds(path, home));
         for (place, stands) in there {
             let roots: Vec<PathBuf> = stands.iter().map(|(_, real)| real.clone()).collect();
@@ -415,17 +400,14 @@ impl Lock {
                         link,
                     }),
             );
-            places.extend(LockedPath::real(&stands)?);
+            places.extend(place.real(home, &stands)?);
             places.push(place);
         }
         self.places = places;
         for paths in [&mut self.kept, &mut self.outside, &mut self.free_programs] {
             let mut real = Vec::new();
             for path in paths.iter() {
-                match path.is_pattern() {
-                    true => real.extend(path.really(home)?),
-                    false => real.extend(LockedPath::real(&path.stands(home)?)?),
-                }
+                real.extend(path.real(home, &path.stands(home)?)?);
             }
             paths.extend(real);
         }
@@ -584,9 +566,9 @@ impl LockFolder {
             rule("deny file-write-unlink", &above),
             format!("(deny file-read-data (literal \"{own}/sign\"))\n"),
             rule("deny process-exec*", &each(&lock.outside)),
-            "(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
             // A shell that this machine's own sign-in starts stands outside the lock. `localhost` is each address of it.
             "(deny network-outbound (remote ip \"localhost:22\"))\n".to_owned(),
+            "(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
             rule("allow appleevent-send", &steered),
             rule("allow process-exec* (with no-sandbox)", &each(&lock.free_programs)),
         ]
