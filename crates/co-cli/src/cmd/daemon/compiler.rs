@@ -53,6 +53,8 @@ const GB: u64 = 1_000_000_000;
 const MOST_GB: u64 = 12;
 /// This many GB beyond what a run of the queue needs stay free, or what a build left goes at once.
 const BEYOND_GB: u64 = 5;
+/// The variables that a build gets. The code it compiles starts programs of its own, which would read a token here.
+const KEPT: [&str; 5] = ["PATH", "HOME", "TMPDIR", "CARGO_HOME", "RUSTUP_HOME"];
 
 /// Compiles in a folder for each repository, which holds the build for its next commit.
 #[derive(Debug)]
@@ -65,6 +67,8 @@ pub struct OwnCompiler {
     pub home: Home,
     /// The settings, which say what stays free on the disk.
     pub build: Build,
+    /// The environment of this program.
+    pub env: Env,
 }
 
 impl Compiles for OwnCompiler {
@@ -151,9 +155,10 @@ impl OwnCompiler {
         Ok(index)
     }
 
-    /// The daemon's own, with the folder where rustup puts cargo: launchd starts it without.
+    /// What of this program's own a build needs, with the folder where rustup puts cargo: launchd starts it without.
     fn env(&self) -> Env {
-        let mut env = Env::current().without_builds();
+        let mut env = self.env.clone().without_builds();
+        env.0.retain(|name, _| KEPT.iter().any(|kept| name == kept));
         let cargo = self.home.path().join(".cargo/bin");
         let path = env
             .0

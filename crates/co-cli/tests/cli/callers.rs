@@ -473,7 +473,7 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
 }
 
 /// The daemon's own way, with the real compiler. Breaks: have cargo call another program than this one; read the folder's
-/// files in place of the commit's; keep what a commit left that does not compile for an index; or tell more than its first
+/// files in place of the commit's; hand a build script the daemon's tokens; keep what a commit left that does not compile for an index; or tell more than its first
 /// error.
 #[test]
 fn this_program_compiles_the_index_of_a_commit() -> Outcome {
@@ -491,14 +491,21 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         clone.join("src/main.rs"),
         "fn main() {\n    depart();\n}\n\nfn depart() {}\n",
     )?;
+    fs::write(
+        clone.join("build.rs"),
+        "fn main() {\n    assert!(std::env::var_os(\"STATION_TOKEN\").is_none());\n}\n",
+    )?;
     let good = clone.commit_all("a train").parse()?;
     fs::write(clone.join("src/main.rs"), "fn main() {\n    arrive();\n}\n")?;
     let bad = clone.commit_all("a call of nothing").parse()?;
+    let mut env = Env::current();
+    env.0.insert("STATION_TOKEN".into(), "a secret".into());
     let compiler = OwnCompiler {
         folder: world.folder.path().join("compiled"),
         program: env!("CARGO_BIN_EXE_co").into(),
         home: Home::at(world.folder.path()),
         build: Build::at(world.folder.path().join("build")),
+        env,
     };
     let repo = "acme/station".parse()?;
     let index = compiler.index(&repo, CodeOf::Company, &clone, &good)?;
