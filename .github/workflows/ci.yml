@@ -203,9 +203,40 @@ jobs:
         with:
           do: try
 
+      - name: Have the version that serves try the program by its own trial
+        # The program that serves tries the next version before it installs it, by its own steps and answers; this
+        # change's trial may ask other things. Its code is built from its tag. Both builds share `target`, where the last
+        # one's `co` stands: this build's is kept aside meanwhile.
+        if: matrix.id == 'tests'
+        env:
+          LIVE: ${{ runner.temp }}/versions.live
+          SERVING: ${{ runner.temp }}/serving
+        run: |
+          if [ ! -s "$LIVE" ]; then
+            echo "No version went live: none serves to try the program."
+            exit 0
+          fi
+          tag=$(cat "$LIVE")
+          git fetch --quiet --depth 1 origin "refs/tags/$tag"
+          git worktree add --quiet --detach "$SERVING" FETCH_HEAD
+          cp target/debug/co "$RUNNER_TEMP/co-built"
+          cargo build --locked --quiet --bin co --manifest-path "$SERVING/Cargo.toml" --target-dir target
+          mv target/debug/co "$RUNNER_TEMP/co-serving"
+          mv "$RUNNER_TEMP/co-built" target/debug/co
+          if ! target/debug/examples/trial --serving "$RUNNER_TEMP/co-serving"; then
+            echo "::error::$tag, the version that serves, refuses this program in its trial: no version after it could come live. Let the program answer what the step above names as $tag asks it, or first bring a version live that asks the new way."
+            exit 1
+          fi
+
       - name: Leave the workspace's own output out of the cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo clean --workspace
+        env:
+          SERVING: ${{ runner.temp }}/serving
+        run: |
+          cargo clean --workspace
+          if [ -d "$SERVING" ]; then
+            cargo clean --workspace --manifest-path "$SERVING/Cargo.toml" --target-dir target
+          fi
 
       - name: Save the dependencies' build
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'

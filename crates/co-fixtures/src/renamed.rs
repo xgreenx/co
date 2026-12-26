@@ -4,11 +4,15 @@ use std::{
     env,
     fs,
     io,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
     },
-    process::Command,
+    process::{
+        Command,
+        Output,
+    },
 };
 
 use tempfile::TempDir;
@@ -105,6 +109,24 @@ impl Renamed {
         folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         company.at("bin/co").copy_of(program)?;
         Ok(company)
+    }
+
+    /// Has a copy of `program` serve the company, as `co update` leaves a version: under a name of its own, with the
+    /// settings beside it, and `bin/co-current` a link to it.
+    pub fn serves(&self, program: &Path) -> io::Result<()> {
+        self.at("bin/co-serving").copy_of(program)?;
+        fs::copy(self.at("bin/co.toml"), self.at("bin/co-serving.toml"))?;
+        symlink("co-serving", self.at("bin/co-current"))
+    }
+
+    /// The version that serves tries `bin/co` as it tries the next version before it installs it: by its own trial, on a
+    /// store under `home`.
+    pub fn tried_by_serving(&self, home: &Path) -> io::Result<Output> {
+        Command::new(self.at("bin/co-current"))
+            .args(["update", "try", "co"])
+            .current_dir(self.at("bin"))
+            .env("HOME", home)
+            .output()
     }
 
     /// Runs `tests` of the running suite, each by its whole name, as a program of this company.
