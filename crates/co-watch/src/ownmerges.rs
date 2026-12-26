@@ -1,13 +1,12 @@
 //! Which commits of the company's main came by a merge of its own. Each is the commit by which a pull request merged into
-//! main, as GitHub names it; and the owner merged that, or a merge line named its head and every review it needs is in there.
+//! main, as GitHub names it, at a head whose checks passed and where every review it needs is in. Who merged it says
+//! nothing: the company's merges carry the owner's login too.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use co_core::{PullRequestRef, Refusal, Repo, Sha};
-use co_github::{Base, GitHub, Login, Settlement};
-use co_messages::messages::room::Room;
+use co_github::{Ci, GitHub, RequiredChecks, Settlement};
 
 use crate::followmain::{Comes, MAIN};
 
@@ -23,19 +22,15 @@ pub struct OwnMerges<G, R> {
     pub repo: Repo,
     /// Where it is asked how a commit came.
     pub github: Arc<G>,
-    /// The messages, whose log holds each merge that a merge line named.
-    pub room: Arc<Room>,
     /// The reviews.
     pub reviewed: R,
-    /// How long a merge may take to stand in that log: the daemon hears of the push and of the merge at about once.
-    pub patience: Duration,
 }
 
 /// What GitHub tells of the pull requests that brought commits.
 struct Told {
     /// By commit, the pull request that brought it.
     brought: BTreeMap<Sha, Option<PullRequestRef>>,
-    bases: BTreeMap<PullRequestRef, Base>,
+    checks: BTreeMap<PullRequestRef, Ci>,
     settled: BTreeMap<PullRequestRef, Settlement>,
 }
 
@@ -45,12 +40,6 @@ impl<G: GitHub, R: Reviewed> OwnMerges<G, R> {
         let Some(newest) = commits.first() else {
             return Ok(Vec::new());
         };
-        self.room.wait(Instant::now() + self.patience, |mailroom| {
-            let logged = commits
-                .iter()
-                .all(|commit| mailroom.merge_as(commit.as_str()).is_some());
-            logged.then_some(())
-        });
         let told = self.told(newest, commits)?;
         let mut others = Vec::new();
         for commit in commits {
@@ -68,16 +57,16 @@ impl<G: GitHub, R: Reviewed> OwnMerges<G, R> {
         let brought: BTreeMap<Sha, Option<PullRequestRef>> =
             of_these.map(|landed| (landed.commit, landed.pr)).collect();
         let prs: Vec<PullRequestRef> = brought.values().flatten().cloned().collect();
-        let (bases, settled) = match prs.is_empty() {
+        let (checks, settled) = match prs.is_empty() {
             true => Default::default(),
             false => (
-                self.github.bases(&prs).map_err(Refusal::of)?,
+                self.github.checks(&prs).map_err(Refusal::of)?,
                 self.github.settlements(&prs).map_err(Refusal::of)?,
             ),
         };
         Ok(Told {
             brought,
-            bases,
+            checks,
             settled,
         })
     }
@@ -90,22 +79,24 @@ impl<G: GitHub, R: Reviewed> OwnMerges<G, R> {
         let Some(pr) = brought else {
             return Ok(Some("no pull request brought it".to_owned()));
         };
-        let (Some(base), Some(settled)) = (told.bases.get(pr), told.settled.get(pr)) else {
+        let (Some(ci), Some(settled)) = (told.checks.get(pr), told.settled.get(pr)) else {
             return Ok(Some(format!("GitHub does not tell how {pr} merged")));
         };
-        if base.branch != MAIN || settled.commit.as_ref() != Some(commit) {
+        if ci.base != MAIN || settled.commit.as_ref() != Some(commit) {
             return Ok(Some(format!("it is not the commit by which {pr} merged into {MAIN}")));
         }
-        if Login::from(settled.by.as_str()).is_owner() {
-            return Ok(None);
-        }
         let head = &settled.head;
-        let logged = self.room.read(|mailroom| {
-            let merge = mailroom.merge_as(commit.as_str());
-            merge.is_some_and(|merge| merge.pr == *pr && merge.head == head.as_str())
-        });
-        if !logged {
-            return Ok(Some(format!("{pr} merged at {head} with no merge line")));
+        if ci.head != *head {
+            return Ok(Some(format!(
+                "{pr} merged at {head}, and GitHub tells the checks of {}",
+                ci.head
+            )));
+        }
+        match ci.required_checks() {
+            RequiredChecks::Passed => {}
+            // A head that runs no check, where the branch requires none.
+            RequiredChecks::Absent(required) if required.is_empty() => {}
+            other => return Ok(Some(format!("{pr} merged at {head} with checks {other}"))),
         }
         let lacks = self.reviewed.lacks(pr, head)?;
         Ok(lacks.map(|lacks| format!("{pr} merged at {head} with {lacks}")))

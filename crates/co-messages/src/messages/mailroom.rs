@@ -819,11 +819,6 @@ impl Mailroom {
         Some(self.index.rewritten.get(&n).copied().unwrap_or(added))
     }
 
-    /// The merge that made `commit` on its base, where a merge line named its pull request.
-    pub fn merge_as(&self, commit: &str) -> Option<&Merged> {
-        self.index.merges.get(commit)
-    }
-
     /// How often the owner's list changed since the log's start, or a hold that may close a button of it: it tells one
     /// state of the list from another, over a restart too.
     pub fn list_changes(&self) -> u64 {
@@ -1409,8 +1404,6 @@ struct Index {
     last_list: u32,
     /// How many records changed the owner's list or a hold.
     list_changes: u64,
-    /// Each merge that a merge line named, by the commit it made.
-    merges: HashMap<String, Merged>,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
     /// to tell of its end.
     approved_runs: BTreeMap<RunRef, BTreeSet<String>>,
@@ -1518,7 +1511,6 @@ impl Index {
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
             Record::Merged(merged) => {
                 let pr = &merged.pr;
-                self.merges.insert(merged.commit.clone(), merged.clone());
                 self.self_merges.merged(merged);
                 self.offered.remove(pr);
                 self.unmerged(pr);
