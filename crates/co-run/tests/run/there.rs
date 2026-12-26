@@ -391,7 +391,7 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
     );
     let said = format!("refs/heads/macos/run-{id} runs suite cli, name boxed");
     assert!(queue.output(id).contains(&said), "{}", queue.output(id));
-    assert_eq!(branches(&bench)?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/main");
     Ok(())
 }
 
@@ -405,8 +405,12 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
     let mut told = String::new();
     fs::File::open(&line)?.read_to_string(&mut told)?;
     // One that goes on keeps its branch.
-    clears(&queue, &bench)?;
-    assert!(branches(&bench)?.contains(&format!("refs/heads/macos/run-{id}")));
+    bench.clears(&queue)?;
+    assert!(
+        bench
+            .branches()?
+            .contains(&format!("refs/heads/macos/run-{id}"))
+    );
 
     let out = Out {
         by: "Ada".to_owned(),
@@ -414,7 +418,7 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
         at: SystemClock.now().into(),
     };
     assert!(queue.runs.take_out(id, &out, GRACE)?);
-    assert_eq!(branches(&bench)?, "refs/heads/main");
+    assert_eq!(bench.branches()?, "refs/heads/main");
     Ok(())
 }
 
@@ -431,31 +435,33 @@ fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
     ] {
         bench.push(&branch)?;
     }
-    clears(&queue, &bench)?;
+    bench.clears(&queue)?;
     assert_eq!(
-        branches(&bench)?,
+        bench.branches()?,
         "refs/heads/macos/door\nrefs/heads/macos/run-mine\nrefs/heads/main"
     );
     Ok(())
 }
 
-/// Clears the branches of the bench's GitHub, as the daemon does.
-fn clears(queue: &Queue, bench: &Bench) -> Outcome {
-    let lanes = Lanes::of(&Build::at(bench.folder()))?;
-    let github = format!("file://{}", bench.folder().join("github").display());
-    let branches = Branches {
-        leaves: lanes.leaving().ok_or("nothing leaves")?,
-        github: &github,
-        clone: &bench.folder().join("clone"),
-        runner: &System::default(),
-    };
-    Ok(branches.clear(&queue.runs)?)
-}
+impl Bench {
+    /// Clears the branches of its GitHub that no run of `queue` holds, as the daemon does.
+    fn clears(&self, queue: &Queue) -> Outcome {
+        let lanes = Lanes::of(&Build::at(self.folder()))?;
+        let github = format!("file://{}", self.folder().join("github").display());
+        let branches = Branches {
+            leaves: lanes.leaving().ok_or("nothing leaves")?,
+            github: &github,
+            clone: &self.folder().join("clone"),
+            runner: &System::default(),
+        };
+        Ok(branches.clear(&queue.runs)?)
+    }
 
-/// The branches that the bench's GitHub holds.
-fn branches(bench: &Bench) -> Outcome<String> {
-    Bench::git_in(
-        &bench.shown(),
-        &["for-each-ref", "--format=%(refname)", "refs/heads"],
-    )
+    /// The branches that its GitHub holds.
+    fn branches(&self) -> Outcome<String> {
+        Bench::git_in(
+            &self.shown(),
+            &["for-each-ref", "--format=%(refname)", "refs/heads"],
+        )
+    }
 }
