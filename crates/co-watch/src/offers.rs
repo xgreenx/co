@@ -93,7 +93,8 @@ pub trait Judges: Send + 'static {
 pub(crate) struct Named {
     pub(crate) requests: BTreeSet<PullRequestRef>,
     pub(crate) commits: BTreeSet<(Repo, Sha)>,
-    /// The repositories where checks ended on a commit that is no request's head: a branch's own.
+    /// The repositories where checks ended on a commit that is no request's head, a branch's own, or where the look at the
+    /// version that the main branch names ended.
     pub(crate) branches: BTreeSet<Repo>,
 }
 
@@ -118,6 +119,13 @@ impl OfferNews {
 
     pub(crate) fn named(&self) -> MutexGuard<'_, Named> {
         self.named.lock().whole()
+    }
+
+    /// Has the lines read again that wait for something of the base of `repo`.
+    pub fn base_moved(&self, repo: &Repo) {
+        self.named().branches.insert(repo.clone());
+        self.heard.fetch_add(1, Ordering::SeqCst);
+        self.room.wake();
     }
 
     /// What wakes a duty that follows them: an event of a request with a line, another line, hold or merge on the owner's

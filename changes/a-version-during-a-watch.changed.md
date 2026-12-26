@@ -1,0 +1,1 @@
+- **The next version is tried while the one before is still watched.** Where the daemon brings the versions, its trial runs and its request opens during that look, so the reviews need not wait. It merges by itself only once the look has passed; after one that failed, its merge line says so.

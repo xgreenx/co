@@ -22,6 +22,7 @@ use std::{
     },
     net::TcpListener,
     os::unix::fs::{
+        OpenOptionsExt as _,
         PermissionsExt as _,
         symlink,
     },
@@ -209,6 +210,7 @@ use jiff::{
     SignedDuration,
     Timestamp,
 };
+use nix::libc::O_NONBLOCK;
 use rustix::process::getuid;
 use serde::{
     Deserialize,
@@ -4541,6 +4543,8 @@ impl Versions {
                     if self.told {
                         github.states.insert(link.to_string(), PrState::Closed);
                     }
+                } else {
+                    github.states.insert(link.to_string(), PrState::Open);
                 }
                 github.prs.insert(link.to_string(), request);
             } else {
@@ -5046,6 +5050,174 @@ fn the_daemon_goes_on_where_a_call_by_hand_ended() {
         "{offered:?}"
     );
     assert_eq!(versions.told(), Some(End::Live));
+}
+
+impl Versions {
+    /// A company whose 0.3.0 has its request and its approvals, and serves for `after` before its log is read; 0.4.0 is out.
+    /// Each look runs `look` in the work folder first.
+    fn watched(after: &str, look: &str) -> Versions {
+        let mut versions = Versions::open(&format!(
+            "look = [[\"/bin/sh\", \"-c\", \"cd .. && {look}\"]]\n\
+         log = {{ file = \"daemon.log\", after = \"{after}\", before = \"1h\" }}\n{BY_DAEMON}"
+        ));
+        let answers = [&[RELEASED; 3][..], &[WRONG; 4]].concat();
+        versions.server =
+            Releases::open(answers.into_iter().map(Releases::holds).collect());
+        fs::write(versions.checkout._folder.path().join("daemon.log"), "")
+            .expect("the log");
+        versions.draft = "";
+        versions.approved = true;
+        versions.go("0.3.0").expect("a request");
+        versions
+    }
+}
+
+/// The next version has its request before the look at the one that serves ends, and merges only once that passed. Breaks:
+/// sleep until the log is read; merge beside a look that failed; go to the open request before the look.
+#[test]
+fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
+    let versions = Versions::watched(
+        "2s",
+        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
+    );
+
+    let failed = versions.go("0.3.0").expect_err("a new fault").to_string();
+
+    let next = Origin::link(2);
+    assert!(failed.contains("the step `look`"), "{failed}");
+    assert!(
+        matches!(versions.told(), Some(End::Opened(opened)) if opened.pr == next),
+        "{:?}",
+        versions.told()
+    );
+    let head = versions.origin.run(&["rev-parse", "co-0.4.0"]);
+    let early = versions
+        .merges(&head)
+        .expect_err("the look failed")
+        .to_string();
+    let serves = own(&versions.commits[1]);
+    assert_eq!(
+        early,
+        format!("{serves}, which serves, has not passed its look")
+    );
+
+    let again = versions
+        .go("next")
+        .expect_err("the fault stands")
+        .to_string();
+    assert!(again.contains("the step `look`"), "{again}");
+    let live = versions
+        .go_on("next", Some("a caller went away"))
+        .expect("live");
+    assert!(live.ends_with(&format!("live: {serves}\n")), "{live}");
+    versions.merges(&head).expect("the look passed");
+    assert_eq!(versions.requests.lock().whole().len(), 2);
+}
+
+/// The version after one that the company went back from holds its fault, though its request was open before. Breaks: go on
+/// with that request before an answer; let it merge as it was tried; open a second one.
+#[test]
+fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
+    let versions = Versions::watched(
+        "2s",
+        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
+    );
+    versions.go("0.3.0").expect_err("a new fault");
+    let head = || versions.origin.run(&["rev-parse", "co-0.4.0"]);
+    let before = head();
+
+    versions.go("back").expect("a request");
+    versions.go("back").expect("live");
+
+    let asks = versions.go("next").expect_err("no answer yet").to_string();
+    assert!(asks.contains("the company went back from it"), "{asks}");
+    let early = versions
+        .merges(&before)
+        .expect_err("another main")
+        .to_string();
+    assert_eq!(
+        early,
+        format!("{before} was tried over another version than main names now")
+    );
+    let anew = versions.done("0.4.0 mends it").expect("a trial");
+    assert!(anew.contains("it is tried anew"), "{anew}");
+    assert!(
+        matches!(versions.told(), Some(End::Opened(opened))
+            if opened.pr == Origin::link(2) && opened.head.as_str() == head()),
+        "{:?}",
+        versions.told()
+    );
+    assert_ne!(head(), before);
+    versions
+        .merges(&head())
+        .expect("it was tried over what main names");
+    assert_eq!(versions.requests.lock().whole().len(), 3);
+}
+
+/// A trial of the next version that fails is told by the call after the look. Break: end the look with it.
+#[test]
+fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
+    let mut versions = Versions::watched("2s", "true");
+    versions.faulty = true;
+
+    let live = versions.go("0.3.0").expect("live");
+
+    assert!(live.contains("the next version waits: "), "{live}");
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
+        "{live}"
+    );
+    assert_eq!(versions.told(), Some(End::Live));
+    let stopped = versions.go("next").expect_err("no answer yet").to_string();
+    assert!(stopped.contains("a take is not refused"), "{stopped}");
+}
+
+/// Break: look for the next version once alone, as the look begins.
+#[test]
+fn a_version_that_comes_out_during_the_look_is_tried_then() {
+    let mut versions = Versions::watched("6s", "true");
+    versions.by_itself = true;
+    versions.merged(1);
+    let answers = [&[RELEASED][..], &[WRONG; 4]].concat();
+    versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    let known = folder.join("known.json");
+    // The first look for a newer version reads this, and stops at it.
+    assert!(
+        Command::new("mkfifo")
+            .arg(&known)
+            .status()
+            .expect("mkfifo")
+            .success()
+    );
+
+    let (ends, ended) = mpsc::channel();
+    thread::scope(|scope| {
+        scope.spawn(|| ends.send(versions.go("next").map_err(|e| e.to_string())));
+        // A pipe that nobody reads yet does not open so.
+        let mut pipe = OpenOptions::new();
+        pipe.write(true).custom_flags(O_NONBLOCK);
+        let mut read = loop {
+            match (
+                pipe.open(&known),
+                ended.recv_timeout(Duration::from_millis(20)),
+            ) {
+                (Ok(read), _) => break read,
+                (Err(_), Err(mpsc::RecvTimeoutError::Timeout)) => {}
+                (Err(_), ended) => {
+                    panic!("it ended without a look for a newer version: {ended:?}")
+                }
+            }
+        };
+        read.write_all(b"no table").expect("the look reads it");
+        drop(read);
+        fs::remove_file(&known).expect("the pipe");
+        versions.go("next").expect("it knocks");
+        ended.recv().expect("the first one").expect("live");
+    });
+
+    assert_eq!(versions.told(), Some(End::Live));
+    assert_eq!(versions.requests.lock().whole().len(), 2);
 }
 
 /// Break: hand the daemon a request that the call links itself.
