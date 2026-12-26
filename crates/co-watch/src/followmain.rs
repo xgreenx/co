@@ -90,6 +90,9 @@ pub struct FollowMain<F> {
     bell: MainBell,
     /// Whether the last look left the checkout behind main.
     behind: bool,
+    /// What held it back at the last look. GitHub may tell of a merge a little after its push, so a cause counts once it
+    /// stands at two looks in a row.
+    seen: Option<String>,
 }
 
 impl<F: Follows> FollowMain<F> {
@@ -99,6 +102,7 @@ impl<F: Follows> FollowMain<F> {
             follows,
             bell,
             behind: false,
+            seen: None,
         }
     }
 }
@@ -130,6 +134,11 @@ impl<F: Follows> Duty for FollowMain<F> {
             }
             Followed::Held(why) => Some(why),
         };
+        let stood = held == self.seen;
+        self.seen.clone_from(&held);
+        if held.is_some() && !stood {
+            return Ok(Vec::new());
+        }
         let new = held.as_ref().filter(|why| told.held.as_ref() != Some(why));
         let tells = new.map(|why| {
             let text = format!(

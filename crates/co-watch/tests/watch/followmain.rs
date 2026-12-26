@@ -27,8 +27,8 @@ fn repo(name: &str) -> Repo {
     name.parse().expect("a repository")
 }
 
-/// Breaks: tell the same cause at each look; keep it told once the checkout moved; look again an hour later alone; tell what ends by itself,
-/// or forget by it what was told.
+/// Breaks: tell a cause at its first look, or at each; keep it told once the checkout moved; look again an hour later alone;
+/// tell what ends by itself, or forget by it what was told.
 #[test]
 fn a_lead_hears_once_of_each_cause_that_holds_the_checkout_back() {
     let stands = Stands(Arc::new(Mutex::new(Followed::AtMain)));
@@ -43,19 +43,29 @@ fn a_lead_hears_once_of_each_cause_that_holds_the_checkout_back() {
     let held = |why: &str| Followed::Held(why.to_owned());
     let (hour, soon) = (Duration::from_secs(3600), Duration::from_secs(300));
 
-    assert_eq!(pass(Followed::AtMain), (Vec::new(), hour));
-    let (first, next) = pass(held("a.toml was changed there."));
-    let [tell] = first.as_slice() else { panic!("{first:?}") };
-    assert!(tell.text.contains("a.toml was changed there."), "{}", tell.text);
-    assert_eq!(next, soon);
-    assert_eq!(pass(held("a.toml was changed there.")), (Vec::new(), soon));
     let version = || Followed::Waits("a version is on its way.".to_owned());
-    assert_eq!(pass(version()), (Vec::new(), soon));
-    assert_eq!(pass(held("a.toml was changed there.")), (Vec::new(), soon));
-    assert_eq!(pass(held("b.toml was changed there.")).0.len(), 1);
+    let (by_hand, other) = ("a.toml was changed there.", "b.toml was changed there.");
+
     assert_eq!(pass(Followed::AtMain), (Vec::new(), hour));
+    assert_eq!(
+        pass(held(by_hand)),
+        (Vec::new(), soon),
+        "it may be over by the next look"
+    );
+    let (first, next) = pass(held(by_hand));
+    let [tell] = first.as_slice() else { panic!("{first:?}") };
+    assert!(tell.text.contains(by_hand), "{}", tell.text);
+    assert_eq!(next, soon);
+    assert_eq!(pass(held(by_hand)), (Vec::new(), soon));
     assert_eq!(pass(version()), (Vec::new(), soon));
-    assert_eq!(pass(held("b.toml was changed there.")).0.len(), 1);
+    assert_eq!(pass(held(other)), (Vec::new(), soon));
+    assert_eq!(pass(held(by_hand)), (Vec::new(), soon));
+    assert_eq!(pass(held(by_hand)), (Vec::new(), soon), "it is told already");
+    assert_eq!(pass(held(other)).0.len(), 0);
+    assert_eq!(pass(held(other)).0.len(), 1);
+    assert_eq!(pass(Followed::AtMain), (Vec::new(), hour));
+    assert_eq!(pass(held(other)).0.len(), 0);
+    assert_eq!(pass(held(other)).0.len(), 1);
 }
 
 /// Breaks: ring at a push to another branch or repository; ring at none.
