@@ -316,13 +316,16 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     let mut unreviewed = Complete::open()?;
     unreviewed.desk = Complete::on(Desk::open()?)?;
     unreviewed.line()?.by_itself = None;
-    assert!(matches!(by_hand(&unreviewed)?, Some(Hand::Missing(_))), "{:?}", by_hand(&unreviewed)?);
+    let hand = by_hand(&unreviewed)?;
+    assert!(matches!(hand, Some(Hand::Missing(_))), "{hand:?}");
     let mut unnamed = Complete::open()?;
-    let tested = format!("[[gate.merge.tested]]\nrepo = {REPO:?}\nglobs = [\"web/**\"]\nrun = \"cargo test -p page\"\n");
+    let tested =
+        format!("[[gate.merge.tested]]\nrepo = {REPO:?}\nglobs = [\"web/**\"]\nrun = \"cargo test -p page\"\n");
     unnamed.desk = Complete::on_with(Desk::open()?.approved(URL)?, &tested)?;
     unnamed.changes("web/page.rs");
     unnamed.line()?.by_itself = None;
-    assert!(matches!(by_hand(&unnamed)?, Some(Hand::Missing(_))), "{:?}", by_hand(&unnamed)?);
+    let hand = by_hand(&unnamed)?;
+    assert!(matches!(hand, Some(Hand::Missing(_))), "{hand:?}");
     unworded.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
     assert_eq!(
         by_hand(&unworded)?,
