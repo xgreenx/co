@@ -265,7 +265,7 @@ impl Company<'_> {
     }
 
     fn manages(&self) -> Result<(), CompanyError> {
-        match Directory::load(self.store.as_ref())?.manages(&self.session) {
+        match Directory::managed_by(self.store.as_ref(), &self.session)? {
             true => Ok(()),
             false => Err(Refusal::new(format!("the {} orders the work", called(MANAGER))).into()),
         }

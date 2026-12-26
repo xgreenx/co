@@ -94,7 +94,7 @@ use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
     Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, SettingsReader, System,
-    SystemClock,
+    SystemClock, Used,
 };
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
@@ -640,12 +640,7 @@ impl<'a> Company<'a> {
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
     pub fn caller(&self, store: &ReadStore) -> Result<String, Refusal> {
-        let session = self.session()?;
-        let directory = Directory::load(store)?;
-        Ok(directory
-            .member(session)
-            .map_or(session.id.as_str(), |member| directory.label(member))
-            .to_owned())
+        Ok(Directory::caller(store, self.session()?)?)
     }
 
     /// The member on `store`'s staff whose session runs the command; none, logged, where the session or the staff does
@@ -877,14 +872,20 @@ impl Cli {
             company: Company::new(&env, Build::compiled(), SystemClock),
             out: &mut *out,
         };
-        match ctx.run(self.command) {
-            Ok(code) => code,
-            Err(refusal) => {
-                // Standard error may be closed; the exit code still says co refused.
-                writeln!(io::stderr(), "co: {refusal}").ok();
-                ExitCode::FAILURE
-            }
-        }
+        let code = ctx.run(self.command).unwrap_or_else(|refusal| {
+            // Standard error may be closed; the exit code still says co refused.
+            writeln!(io::stderr(), "co: {refusal}").ok();
+            ExitCode::FAILURE
+        });
+        let used = Used::by_the_process();
+        tracing::debug!(
+            programs = used.programs,
+            files = used.files,
+            bytes = used.bytes,
+            looks = used.looks,
+            "what the command asked of the system"
+        );
+        code
     }
 }
 
