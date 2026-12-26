@@ -200,8 +200,10 @@ impl Pushing {
             return Ok(None);
         }
         let (from_base, to) = (base.to_string(), sha.to_string());
+        // Whole ids: git shortens them by the number of objects it holds, and the digest is of this text.
         let diff = [
             "diff",
+            "--full-index",
             "--no-renames",
             "--text",
             "--no-ext-diff",
@@ -254,6 +256,7 @@ impl Pushing {
                 let mut log = vec![
                     "log",
                     "--patch",
+                    "--full-index",
                     "--no-renames",
                     "--cc",
                     "--text",
