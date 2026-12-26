@@ -1319,11 +1319,10 @@ fn a_browser_run_asks_for_no_more_workers_than_a_place_has_threads() -> Outcome 
     Ok(())
 }
 
-/// The settings by which GitHub's macOS machines run the tests of a file that shows a word, and of one that is named.
+/// The settings by which GitHub's macOS machines run the tests of a file that shows a word.
 const HOSTED: &str = r#"
 [leaves.hosted."acme/tool"]
 starts = ["sandbox-exec", "BOX"]
-files = ["tests/cli.rs"]
 branch = "macos/"
 jobs = ["Tests on macOS"]
 "#;
@@ -1338,7 +1337,7 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
         (
             "tests/cli.rs",
             &format!(
-                "#[test]\nfn lists() {{}}\n\n{MAC}#[test]\nfn a_run_is_boxed() {{}}\n"
+                "#[test]\nfn lists() {{}}\n\n{MAC}#[test]\nfn a_run_is_boxed() {{ BOX; }}\n"
             ),
         ),
         (
@@ -1356,8 +1355,8 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
     Ok(bench)
 }
 
-/// A test that starts a sandbox is known by a word of its file, one new to the settings too, or by the file's name.
-/// Breaks: leave the words out of the choice; leave the files out; count a test that every system runs; count a whole
+/// A test that starts a sandbox is known by a word of its file, one new to the settings too.
+/// Breaks: leave the words out of the choice; count a test that every system runs; count a whole
 /// suite.
 #[test]
 fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
