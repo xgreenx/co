@@ -321,7 +321,12 @@ fn a_verdict_answers_each_trace_once() -> Outcome {
 #[test]
 fn a_trace_comes_back_once_its_function_changes_again() -> Outcome {
     let mut case = Case::of_traces()?;
-    let index = reaches(&[("rule::typed", &[way("co one", 10, &[])])]);
+    let mut index = reaches(&[("rule::typed", &[way("co one", 10, &[])])]);
+    if let Answer::Reaches(reaches) = &mut index.0 {
+        reaches.changed[0].body = 1..4;
+    }
+    let first = ["fn go() {", "    // It goes.", "}", "fn test_of_go() {}"];
+    case.push(HEAD, &first);
     let answer = TraceEntry {
         trace: Number::One(1),
         cannot: "it hands down nothing",
@@ -329,14 +334,18 @@ fn a_trace_comes_back_once_its_function_changes_again() -> Outcome {
     case.before_by("peer", &index)?;
     let given = case.traces_weighed("peer", &[], &[], &[answer])?;
     assert!(given.refused.is_none(), "{given:?}");
-    let pushes: [(&str, &[&str], bool); 4] = [
-        ("c", &["fn go() {}", "fn test_of_go() { go() }"], false),
-        ("d", &["fn go() { strict() }", "fn test_of_go() { go() }"], true),
-        ("e", &["    fn go() { strict() }", "fn test_of_go() {}"], false),
-        ("f", &["fn go() {}", "fn test_of_go() {}"], false),
+    let pushes = [
+        (
+            "c",
+            ["fn go() {", "    // It goes.", "}", "fn test_of_go() { go() }"],
+            false,
+        ),
+        ("d", ["  fn go() {", "", "  }", "fn test_of_go() {}"], false),
+        ("e", ["fn go() {", "    strict()", "}", "fn test_of_go() {}"], true),
+        ("f", first, false),
     ];
     for (head, lines, asked) in pushes {
-        case.push(&head.repeat(40), lines);
+        case.push(&head.repeat(40), &lines);
         let put = case.before_by("peer", &index)?.unwrap_or_default();
         assert_eq!(put.contains("`rule::typed`, changed"), asked, "{head}: {put}");
         if asked {
@@ -347,5 +356,24 @@ fn a_trace_comes_back_once_its_function_changes_again() -> Outcome {
             case.traces_weighed("peer", &[], &[], &[answer])?;
         }
     }
+    Ok(())
+}
+
+/// Break: ask a reviewer that answered something at an earlier head about new code alone, and what it left open is lost.
+#[test]
+fn a_trace_left_open_is_asked_about_after_a_push() -> Outcome {
+    let mut case = Case::of_traces()?;
+    let ways = [way("co one", 10, &[]), way("co two", 20, &[])];
+    let index = reaches(&[("rule::typed", &ways)]);
+    case.before_by("peer", &index)?;
+    let answer = TraceEntry {
+        trace: Number::One(1),
+        cannot: "it hands down nothing",
+    };
+    let given = case.traces_weighed("peer", &[], &[], &[answer])?;
+    assert!(given.refused.is_some(), "{given:?}");
+    case.push(LATER, FILE);
+    let left = case.before_by("peer", &index)?.ok_or("asked nothing")?;
+    assert_eq!(places(&left), ["1. command `co two` at src/cmd.rs:20"]);
     Ok(())
 }
