@@ -160,6 +160,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
 | [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations |
+| [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
 | [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, and what a member never takes |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
@@ -325,6 +326,20 @@ The tests make their own stores and a stand-in for GitHub. Some run on macOS onl
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
 
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
+
+## Try a change as the version before it will
+
+A program that updates itself is tried by the version that serves, before that installs it. `trial/` does the same for each pull request, in any project that keeps its versions as GitHub releases; a pre-release is one that did not go live yet. The project's `trial.toml` names the file by which a version tries the next one, and the command that tries the change with it, as this repository's does. In the workflow, one step stands before any code of the change runs, the other once the program is built:
+
+```yaml
+- uses: xgreenx/co/trial@<commit>
+  with: { do: versions }
+# the project's own build
+- uses: xgreenx/co/trial@<commit>
+  with: { do: try }
+```
+
+The command gets a file of each version that may serve, the newest first, and fails where one would refuse the change. It needs Python 3.11 and `gh`, which GitHub's machines have.
 
 ## Describe a change
 

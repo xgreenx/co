@@ -45,6 +45,7 @@ pub(crate) fn open(n: u64, file: &str) -> OpenPull {
         draft: false,
         opened: opened.parse::<At>().expect("a time"),
         branch: format!("change-{n}"),
+        base: "main".to_owned(),
         fork: false,
         lines: 1,
         files: vec![file.to_owned()],
@@ -72,7 +73,9 @@ impl Judge {
             store: Arc::clone(desk.store.reading()),
             pulls: Arc::new(OpenPulls::of(github)),
             board,
-            line: Arc::new(PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE)).expect("a line")),
+            line: Arc::new(
+                PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE), Arc::clone(&desk.room)).expect("a line"),
+            ),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
         }))
     }
@@ -173,7 +176,7 @@ impl Crowding {
 }
 
 /// Breaks: count a draft whose tests did not pass, or just now, a fork's or a stranger's; pass over one that is finished;
-/// refuse at one more than the setting; or take an empty reason for one.
+/// refuse at one more than the setting; or let one in past the number that says why it stands alone.
 #[test]
 fn a_further_request_waits_while_as_many_as_may_be_are_done() {
     let first = open(5, "a.rs");
@@ -207,8 +210,10 @@ fn a_further_request_waits_while_as_many_as_may_be_are_done() {
         ..second.clone()
     };
     assert!(!refused(stranger, ""), "no open task links it");
-    assert!(!refused(second.clone(), "Mends it.\nAlone: main is red"));
-    assert!(refused(second, "Alone: "), "no reason is given");
+    assert!(
+        refused(second, "Mends it.\nAlone: main is red"),
+        "the number holds whatever its text says"
+    );
 }
 
 /// The branch `name` at the commit of forty `letter`s.
@@ -263,8 +268,37 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
     assert_eq!(in_line(&crowding), ["oven", "door"], "the push that brought it");
     line.hear(&pushed("b"));
     assert_eq!(in_line(&crowding), ["door"]);
-    assert_eq!(asks("door", "Alone: main is red"), None);
+    let mut crowding = crowding;
+    crowding.has(vec![open(5, "a.rs")]);
+    assert_eq!(crowding.judge.refused_at(None, &["c.rs"], "", tip("door", "a")), None);
     assert_eq!(in_line(&crowding), Vec::<String>::new());
+}
+
+/// Breaks: let it in where all places are taken; name one to join; take an empty reason for one; or leave it out of the line,
+/// so that nobody tells its author of a free place.
+#[test]
+fn one_that_stands_alone_waits_for_a_place_and_joins_no_other() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let asks = |crowding: &Crowding, text: &str| crowding.judge.refused_at(None, &["a.rs"], text, tip("oven", "a"));
+    let why = asks(&crowding, "Alone: main is red").expect("both places are taken");
+    assert!(
+        why.contains("Yours says why it stands alone, so it joins none of them") && !why.contains("co pr join"),
+        "{why}"
+    );
+    assert_eq!(in_line(&crowding), ["oven"]);
+    let why = asks(&crowding, "Alone: ").expect("both places are taken");
+    assert!(
+        why.contains(&format!("nearest is {OLDEST} ")),
+        "no reason is given: {why}"
+    );
+
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("is free for your branch `oven`"),
+        "{told:?}"
+    );
+    assert_eq!(asks(&crowding, "Alone: main is red"), None);
 }
 
 /// Break: take a draft for finished that its author has not approved at its last commit.
@@ -387,6 +421,64 @@ fn a_newcomer_goes_behind_those_in_line() {
     assert!(crowding.told()[0].1.contains("`oven`"));
     assert!(refused(&crowding, "sign").is_some(), "the place is kept");
     assert_eq!(refused(&crowding, "oven"), None);
+}
+
+/// Breaks: take the place from whoever pushes after the call; keep it past its time; or keep the place in line of one that
+/// was not called.
+#[test]
+fn a_push_after_the_call_keeps_the_place_for_its_time() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let refused =
+        |crowding: &Crowding, branch, letter| crowding.judge.refused_at(None, &["c.rs"], "", tip(branch, letter));
+    for branch in ["oven", "door"] {
+        assert!(refused(&crowding, branch, "a").is_some());
+    }
+    crowding.has(vec![open(5, "a.rs")]);
+    assert!(crowding.told()[0].1.contains("`oven`"));
+
+    let pushed = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        head: Some("b".repeat(40).parse().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    crowding.judge.0.line.hear(&pushed("oven"));
+    assert!(refused(&crowding, "door", "a").is_some(), "the place is kept");
+    assert_eq!(refused(&crowding, "oven", "b"), None);
+
+    crowding.judge.0.line.hear(&pushed("door"));
+    assert_eq!(in_line(&crowding), Vec::<String>::new(), "it was not called");
+    crowding.desk.at("2026-12-17T10:20:00Z");
+    assert_eq!(crowding.told(), []);
+    assert_eq!(refused(&crowding, "sign", "a"), None, "its time is over");
+}
+
+/// Breaks: let the place go once its draft is open, which does not count yet; keep it for a draft past its time; or for a
+/// request that is ready, which counts itself.
+#[test]
+fn a_place_stays_with_its_change_until_the_draft_is_ready() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let refused = |crowding: &Crowding, own, branch| {
+        crowding
+            .judge
+            .refused_at(own, &["c.rs"], "", tip(branch, "a"))
+            .is_some()
+    };
+    assert!(refused(&crowding, None, "change-9") && refused(&crowding, None, "door"));
+    crowding.has(vec![open(5, "a.rs")]);
+    assert_eq!(crowding.told().len(), 1);
+    assert!(!refused(&crowding, None, "change-9"), "its draft opens");
+
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), draft]);
+    assert_eq!(crowding.told(), [], "the place is not free");
+    assert!(refused(&crowding, None, "door"));
+    assert!(!refused(&crowding, Some(URL), "change-9"), "it is made ready");
+
+    crowding.has(vec![open(9, "c.rs")]);
+    assert!(crowding.told()[0].1.contains("`door`"), "one place for one request");
 }
 
 /// Break: keep a row where its author has two that it may be.
@@ -533,7 +625,8 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
         .judge
         .refused(None, &["a.rs", "b.rs"], "");
     let rest = "What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a \
-                version, or a file that the manager alone pushes stands alone: say why in a line of its text, `Alone: <why>`";
+                version, or a file that the manager alone pushes joins no other: say why in a line of its text, `Alone: \
+                <why>`. It waits for a place too";
     let says = format!(
         "{REPO} has 2 open requests that are ready or finished, and at most 2 may be. Yours goes into another: nearest is \
          {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your files. `co pr join {URL}`, from the folder \
@@ -633,9 +726,10 @@ fn the_author_of_the_youngest_hears_once_which_older_one_to_join() {
     assert_eq!(crowding.told(), []);
 }
 
-/// Breaks: count a draft somebody still works on, or one that stands alone; or pass over a finished draft.
+/// Breaks: count a draft somebody still works on; leave one that stands alone out of the count, or tell its author to join
+/// another; or pass over a finished draft.
 #[test]
-fn only_what_is_done_and_may_be_joined_counts() {
+fn only_what_is_done_counts_and_only_what_may_be_joined_is_told() {
     let draft = OpenPull {
         draft: true,
         ..open(12, "a.rs")
@@ -647,7 +741,12 @@ fn only_what_is_done_and_may_be_joined_counts() {
         body: "Alone: main is red".to_owned(),
         ..open(12, "a.rs")
     };
-    assert_eq!(told(alone), 0, "it says why it stands alone");
+    assert_eq!(told(alone.clone()), 0, "it says why it stands alone");
+    let older = OpenPull {
+        opened: open(1, "").opened,
+        ..alone
+    };
+    assert_eq!(told(older), 1, "it takes a place");
     let passed = Some("2026-12-17T09:54:00+00:00".parse().expect("a time"));
     assert_eq!(
         told(OpenPull { passed, ..draft }),

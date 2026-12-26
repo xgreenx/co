@@ -1484,6 +1484,9 @@ fn a_push_to_a_head_that_runs_no_check_tells_each_reviewer_it_left_behind_once()
 
         watched.event(Kind::PullRequest, Some(9));
         if restarted {
+            // Told of once the worker is done with the push.
+            watched.event(Kind::PullRequestReview, Some(9));
+            assert_eq!(watched.next(), watched.reviewed());
             let again = watched.again();
             assert_eq!(again.next(), watched.past("local_architect"));
             assert_eq!(again.next(), watched.past("local_peer"));

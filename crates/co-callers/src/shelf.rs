@@ -1,7 +1,7 @@
 //! The indexes on disk, packed, one file for each commit: those of main of the last days, and one for each branch under review.
 
 use crate::index::FORM;
-use crate::{Answer, Asked, Index, Traces};
+use crate::{Answer, Asked, Index, Source, Traces};
 use co_core::{Command, CommandRunner, Env, IfThere as _, PullRequestRef, Refuses, Replace as _, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 use flate2::Compression;
@@ -37,7 +37,11 @@ struct Kept {
 
 /// The folder of a repository's indexes.
 #[derive(Clone, Debug)]
-pub struct Shelf(PathBuf);
+pub struct Shelf {
+    folder: PathBuf,
+    /// Who made what it holds.
+    source: Source,
+}
 
 /// Why the indexes gave no answer.
 #[derive(Debug, thiserror::Error)]
@@ -66,14 +70,29 @@ pub enum ShelfError {
 impl Refuses for ShelfError {}
 
 impl Shelf {
-    /// The indexes of `repo` below `state`, the folder of what co keeps between runs.
+    /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. The folder
+    /// `callers` of versions up to 0.8 is not read.
     pub fn of(state: &Path, repo: &Repo) -> Shelf {
-        Shelf(state.join("callers").join(repo.to_string()))
+        Shelf {
+            folder: state.join("indexes").join(repo.to_string()),
+            source: Source::Run,
+        }
+    }
+
+    /// The same indexes, as ones that a member made by hand.
+    pub fn by_hand(self) -> Shelf {
+        Shelf {
+            source: Source::Member,
+            ..self
+        }
     }
 
     /// The indexes of branches, which stand apart from those of main.
     fn branches(&self) -> Shelf {
-        Shelf(self.0.join("branches"))
+        Shelf {
+            folder: self.folder.join("branches"),
+            source: self.source,
+        }
     }
 
     /// Whether it has the index of `commit`, a branch's too.
@@ -121,7 +140,7 @@ impl Shelf {
     }
 
     fn put(&self, index: &Index) -> Result<(), ShelfError> {
-        self.0.make_own().map_err(failed(&self.0))?;
+        self.folder.make_own().map_err(failed(&self.folder))?;
         self.path(index.commit()).pack(index.written())
     }
 
@@ -142,9 +161,9 @@ impl Shelf {
     }
 
     fn nearest(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Index>, ShelfError> {
-        for index in [self.branches().read(&asked.head)?, self.read(&asked.base)?] {
-            if index.is_some() {
-                return Ok(index);
+        for commit in [&asked.head, &asked.base] {
+            if let Some(index) = self.read(commit)? {
+                return Ok(Some(index));
             }
         }
         self.before(asked, runner)
@@ -172,14 +191,19 @@ impl Shelf {
         }
     }
 
-    /// The index of `commit`; none where it is not kept.
+    /// The index of `commit`, a branch's too; none where none is kept.
     fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
-        let path = self.path(commit);
-        path.unpack(Index::read)
+        for path in [self.path(commit), self.branches().path(commit)] {
+            if let Some(index) = path.unpack(Index::read)? {
+                let source = self.source;
+                return Ok(Some(Index { source, ..index }));
+            }
+        }
+        Ok(None)
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {
-        self.0.join(format!("{commit}{}", Shelf::ending()))
+        self.folder.join(format!("{commit}{}", Shelf::ending()))
     }
 
     /// The ending of a file that this program reads.
@@ -189,7 +213,7 @@ impl Shelf {
 
     /// Lets go of the files that a program with another form of the index wrote.
     fn drop_other_forms(&self) -> Result<(), ShelfError> {
-        for (name, path) in self.0.files()? {
+        for (name, path) in self.folder.files()? {
             if name.ends_with(ENDING) && !name.ends_with(&Shelf::ending()) {
                 fs::remove_file(&path).if_there().map_err(failed(&path))?;
             }
@@ -200,7 +224,7 @@ impl Shelf {
     /// The files of the indexes by their commits.
     fn kept(&self) -> Result<BTreeMap<Sha, Kept>, ShelfError> {
         let mut kept = BTreeMap::new();
-        for (name, path) in self.0.files()? {
+        for (name, path) in self.folder.files()? {
             let commit = name
                 .strip_suffix(&Shelf::ending())
                 .and_then(|commit| commit.parse::<Sha>().ok());

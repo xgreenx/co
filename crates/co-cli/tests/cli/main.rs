@@ -17,6 +17,7 @@ mod closed;
 mod command;
 mod company;
 mod context;
+mod copies;
 mod costs;
 mod cut;
 #[cfg(target_os = "macos")]
@@ -70,6 +71,7 @@ mod resumer;
 mod ring;
 mod roles;
 mod run;
+mod sessions;
 mod settings;
 mod shelf;
 mod shims;

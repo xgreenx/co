@@ -3,8 +3,10 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
+pub mod copies;
 pub mod deciding;
 pub mod duties;
+pub mod early;
 pub mod free;
 pub mod fresh;
 pub mod gaps;
@@ -26,6 +28,7 @@ pub mod pressing;
 pub mod rests;
 pub mod routes;
 pub mod serves;
+pub mod sessions;
 pub mod spent;
 pub mod staffed;
 pub mod states;
@@ -50,6 +53,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
+use co_command::aws::Sessions;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
@@ -76,7 +80,7 @@ use co_slack::Doorkeeper;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::called;
-use co_store::publish::{LOG, Spawn};
+use co_store::publish::{Logs, Spawn};
 use co_store::roster::Session;
 use co_store::settings::Settings;
 use co_store::store::{ReadStore, Store, Writers};
@@ -107,6 +111,7 @@ use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use calls::{Calls, Refusals};
 use common::Common;
+use copies::{CopyUse, StateCopies};
 use duties::Starting;
 use hearing::StoreHearing;
 use installed::Installed;
@@ -115,6 +120,7 @@ use open_files::OpenFiles;
 use parts::Parts;
 use pressing::{LiveStages, Tended};
 use serves::{Rehearsal, Serves};
+use sessions::AwsSessions;
 use tokens::Tokens;
 
 use crate::cmd::doers::FetchesAs as _;
@@ -127,10 +133,6 @@ use crate::{Checked, Command as CliCommand, Context};
 const MESSAGES: &str = "messages";
 /// What the stop judgements read of the transcripts, in the daemon's state folder, saved as it ends.
 const READS: &str = "transcript-reads";
-/// The folder of the repositories' copies in the daemon's state.
-pub const MIRRORS: &str = "mirrors";
-/// The folder of the copies in which commits are compared, in the daemon's state: nothing else fetches into them.
-const COMPARED: &str = "compared";
 /// The file of GitHub's news that is taken and not told, in the daemon's state.
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -484,13 +486,13 @@ impl Daemon {
         let store = Arc::new(if serves == Serves::Company {
             let program =
                 env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
-            store.publishing(Spawn::new(program, home.state_dir(&id).join(LOG)))
+            store.publishing(Spawn::new(program, Logs::of(&home, &id).daemon))
         } else {
             store
         });
         let state = home.state_dir(&id);
         let copies = Copies::of(Mirrors {
-            folder: state.join(COMPARED),
+            folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
             source: serves.source(build.fetches_as()),
         });
         let known = Known::new(state).compared_by(Arc::new(copies));
@@ -530,6 +532,9 @@ impl Daemon {
         }
         System::tell_ended(Used::ended);
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        for unmoved in self.copies().take_over() {
+            tracing::warn!(%unmoved, "co daemon: a folder of copies stays where it is");
+        }
         let room = Arc::new(Room::opening());
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.store.reading())).calling(called.clone()));
@@ -892,11 +897,15 @@ impl Daemon {
         }
     }
 
-    /// The copies of the repositories in which git tries merges, in the folder `name` of the daemon's state, signed in as
-    /// the App where it is installed.
-    pub fn mirrors(&self, name: &str) -> Mirrors {
+    /// The folders of the copies in the daemon's state.
+    fn copies(&self) -> StateCopies {
+        StateCopies::of(self.home.state_dir(&self.id))
+    }
+
+    /// The copies of the repositories for `used`, signed in as the App where it is installed.
+    pub fn mirrors(&self, used: CopyUse) -> Mirrors {
         Mirrors {
-            folder: self.home.state_dir(&self.id).join(name),
+            folder: self.copies().at(used),
             source: self.serves.source(self.build.fetches_as()),
         }
     }
@@ -918,6 +927,17 @@ impl Daemon {
         Tokens {
             mint: self.serves.app(&self.build),
             build: self.build.clone(),
+            installed: Installed { identify },
+        }
+    }
+
+    /// What hands out sessions of the company's AWS accounts, to the members that `identify` names; over a copy of the
+    /// store it signs in nowhere.
+    pub fn aws_sessions(&self, identify: Arc<dyn Identify>) -> AwsSessions<System, SystemClock> {
+        AwsSessions {
+            sessions: (self.serves == Serves::Company).then(|| Sessions::of(System::default(), SystemClock)),
+            main: self.main.clone(),
+            env: Env::current(),
             installed: Installed { identify },
         }
     }

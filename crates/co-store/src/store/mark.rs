@@ -13,6 +13,9 @@ use super::{HEADS, Store, StoreError};
 /// The ref that names co's last commit of the store.
 pub const MARK: &str = "refs/co/tasks";
 
+/// What asks git where the branch and the mark stand.
+pub(crate) const REFS: [&str; 4] = ["for-each-ref", "--format=%(refname) %(objectname)", MARK, HEADS];
+
 impl Store {
     /// Commits what is staged with `message`, by the user as their own settings name them, and moves the mark to it. A
     /// name set in the repository's shared settings, which `git config` in any worktree writes, names nobody here.
@@ -47,13 +50,9 @@ impl Store {
         Ok(())
     }
 
-    /// The branch measured against the mark before a write. Without a mark, or with one that names no commit git
-    /// has, the head is taken as co's.
-    pub(crate) fn follow(&self) -> Result<(), StoreError> {
-        let refs = self.run(
-            &["for-each-ref", "--format=%(refname) %(objectname)", MARK, HEADS],
-            None,
-        )?;
+    /// The branch measured against the mark before a write, by what [`REFS`] answered. Without a mark, or with one that
+    /// names no commit git has, the head is taken as co's.
+    pub(crate) fn follow(&self, refs: &str) -> Result<(), StoreError> {
         let named = |name: &str| {
             refs.lines()
                 .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))

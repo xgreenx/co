@@ -1,9 +1,9 @@
 //! The index: each piece of code that runs, and who names it.
 
-use crate::{Kind, Place};
+use crate::{Kind, Place, Source};
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Not;
 
 /// The number of the form below, raised with each change of a field: a file of another form is passed over.
@@ -20,9 +20,16 @@ pub struct Index {
     pub(crate) traits: Vec<(String, Kind)>,
     /// The files of the modules that are compiled for tests alone, without their ending.
     pub(crate) test_modules: BTreeSet<String>,
-    /// What is missing from it, a sentence each.
+    /// What is missing from it wherever a change stands, a sentence each.
     #[serde(default)]
     pub(crate) gaps: Vec<String>,
+    /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
+    /// None where nothing was compiled.
+    #[serde(default)]
+    pub(crate) outside: Option<BTreeMap<String, String>>,
+    /// Who made it, by the place where it was kept.
+    #[serde(skip)]
+    pub(crate) source: Source,
 }
 
 /// A function, a constant or a type.

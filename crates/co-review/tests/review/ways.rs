@@ -1,6 +1,6 @@
 //! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
-use co_callers::{Answer, Changed, Entry, Kind, Place, Reaches, Step, Way};
+use co_callers::{Answer, Changed, Entry, Kind, Place, Reaches, Source, Step, Way};
 use co_core::{PullRequestRef, Sha};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
 use co_review::answers::{AskedAt, Callers, GivenAnswers};
@@ -77,6 +77,7 @@ fn way(name: &str, line: u32, callers: &[&str]) -> Way {
 fn index(ways: Vec<Way>) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
+        source: Source::Run,
         gaps: Vec::new(),
         behind: 0,
         changed: vec![Changed {
@@ -88,6 +89,7 @@ fn index(ways: Vec<Way>) -> Index {
             callers: Vec::new(),
             above: ways.len(),
             ways,
+            open_end: None,
         }],
     }))
 }
@@ -201,9 +203,11 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
         callers: Vec::new(),
         above: ways.len(),
         ways: ways.to_vec(),
+        open_end: None,
     });
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
+        source: Source::Run,
         gaps: Vec::new(),
         behind: 0,
         changed: changed.collect(),
@@ -254,6 +258,46 @@ fn each_reviewer_is_asked_about_traces_of_its_own() -> Outcome {
         "{auditor}"
     );
     assert_eq!(case.recorded("traces-put")?.len(), 2, "once for each reviewer");
+    Ok(())
+}
+
+/// Breaks: say nothing of a gap, and a missing trace looks like none; say it only beside traces; or say it again to a
+/// reviewer who answered them.
+#[test]
+fn what_the_index_lacks_stands_beside_the_traces() -> Outcome {
+    let gap = "The code of `lend` was not read: it is no member of the workspace.";
+    let lacking = |changed: &[(&str, &[Way])]| {
+        let Index(Answer::Reaches(mut reaches)) = reaches(changed) else {
+            return reaches(changed);
+        };
+        reaches.gaps = vec![gap.to_owned()];
+        reaches.changed.iter_mut().for_each(|one| one.off = true);
+        Index(Answer::Reaches(reaches))
+    };
+    let told = "Callers of the change may be missing here, so look for them in the code:\n\
+                - The code of `lend` was not read: it is no member of the workspace.\n";
+    let off = "- `rule::typed` was not compiled where the index was made, so its callers are not known.\n";
+
+    let none = lacking(&[("rule::typed", &[])]);
+    let case = Case::of_traces()?;
+    for _ in 0..2 {
+        let peer = case.before_by("peer", &none)?.ok_or("asked nothing")?;
+        assert!(peer.contains(&format!("{told}{off}")), "{peer}");
+    }
+    assert!(case.traces_weighed("peer", &[], &[], &[])?.refused.is_none());
+    assert_eq!(case.follow(&none, None)?, format!("{told}{off}"));
+
+    let case = Case::of_traces()?;
+    let one = lacking(&[("rule::typed", &[way("co one", 10, &[])])]);
+    let peer = case.before_by("peer", &one)?.ok_or("asked nothing")?;
+    assert!(peer.contains(told) && !peer.contains(off), "{peer}");
+    let answer = TraceEntry {
+        trace: Number::One(1),
+        cannot: "it hands down nothing",
+    };
+    assert!(case.traces_weighed("peer", &[], &[], &[answer])?.refused.is_none());
+    let after = case.before_by("peer", &one)?.unwrap_or_default();
+    assert!(!after.contains(gap), "{after}");
     Ok(())
 }
 

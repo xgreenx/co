@@ -30,17 +30,50 @@ pub enum Answer {
     },
 }
 
+/// Who made an index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// A run at GitHub that passed.
+    #[default]
+    Run,
+    /// A member, by hand.
+    Member,
+}
+
+impl Source {
+    pub(crate) fn is_run(&self) -> bool {
+        *self == Source::Run
+    }
+}
+
 /// The names a change changes and who calls them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaches {
     /// The commit whose index served: the change's head, its base, or one before that.
     pub index: Sha,
+    /// Who made that index.
+    pub source: Source,
     /// How many commits the base holds that the index does not know: calls that they added are missing.
     pub behind: u32,
     /// The changed names.
     pub changed: Vec<Changed>,
-    /// What is missing from the index, a sentence each.
+    /// What is missing from the index for this change, a sentence each.
     pub gaps: Vec<String>,
+}
+
+impl Reaches {
+    /// Why a way up may be missing here, a sentence each: the gaps, and each changed name whose callers are not known.
+    pub fn lacks(&self) -> Vec<String> {
+        let off = self.changed.iter().filter(|one| one.off && one.ways.is_empty());
+        let off = off.map(|one| {
+            format!(
+                "`{}` was not compiled where the index was made, so its callers are not known.",
+                one.name
+            )
+        });
+        self.gaps.iter().cloned().chain(off).collect()
+    }
 }
 
 /// A changed name that reaches more entry points than this has no trace of its own: it tells nothing of any one.
@@ -148,6 +181,9 @@ pub struct Changed {
     pub above: usize,
     /// The shortest way up to each entry point, the shortest first; none where no entry point is known.
     pub ways: Vec<Way>,
+    /// Without a way: the name, its own or one above it, that is newer than the index and that no new line of the change's
+    /// files names, so that who calls it is not known.
+    pub open_end: Option<String>,
 }
 
 /// What names a changed name by itself.
