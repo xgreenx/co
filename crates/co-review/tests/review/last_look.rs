@@ -6,12 +6,14 @@ use std::{
 };
 
 use co_core::{
+    Assigned,
     Found,
     LookOpened,
     PrLinked,
     PrRow,
     PrSettled,
     PrState,
+    TEAM_LEAD,
     TakeSaid,
 };
 use co_fixtures::{
@@ -121,6 +123,28 @@ fn a_look_is_taken_by_one_member_that_did_not_build_the_row() -> Outcome {
         .settle_look(desk.id(), "A", works())
         .refused();
     assert!(other.contains("rel-1 has the look at row A"), "{other}");
+    Ok(())
+}
+
+/// Break: let a lead end the look at what it built itself.
+#[test]
+fn a_lead_ends_a_look_but_not_at_a_row_it_built() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let lead = Assigned {
+        role: TEAM_LEAD.into(),
+        member: "local_dev-9".into(),
+        name: "dev-9".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.write_as("manager", lead)?;
+    let own = desk
+        .co("dev-9")
+        .settle_look(desk.id(), "A", works())
+        .refused();
+    assert!(own.contains("nobody has the look at row A"), "{own}");
+    desk.co("team-lead").settle_look(desk.id(), "A", works())?;
+    assert_eq!(desk.store().load(&desk.task)?.look_at("A"), None);
     Ok(())
 }
 
