@@ -73,8 +73,8 @@ fn numbered(text: &str, lines: usize) -> String {
 }
 
 /// Each kind of change reads as GitHub has it. Breaks, each in turn: decode a patch that is no text, and two binary files
-/// that differ read alike; give a file whose mode changes its patch, and the mode is hidden; take the raw list's first path
-/// of a rename for the new one; or let a repository's own attributes say what is binary.
+/// that differ read alike; give a file whose mode changes its patch, and the mode is hidden; or take the raw list's first path
+/// of a rename for the new one.
 #[test]
 fn a_copy_tells_each_kind_of_change() {
     let shelf = Shelf::open();
@@ -204,19 +204,27 @@ fn a_review_of_more_files_than_github_lists_counts_at_the_next_commit() {
         base_sha: Some(tip),
         ..verdict_of("reviewer", Decision::Approve)
     };
-    let mut github = FakeGitHub::cloned(&at);
-    github.add(URL, edited.as_str(), &["files/7.txt"]);
-    github.prs.get_mut(URL).expect("the request").base_sha = Some(moved);
-    let kept = |known: Known, sha: &Sha| {
-        let mut carry = Carry::new(&github, known, Carry::monotonic());
+    let served = |compare_any: Option<Compare>| {
+        let mut github = FakeGitHub::cloned(&at);
+        github.add(URL, edited.as_str(), &["files/7.txt"]);
+        github.prs.get_mut(URL).expect("the request").base_sha = Some(moved.clone());
+        github.compare_any = compare_any;
+        github
+    };
+    let kept = |github: &FakeGitHub, known: Known, sha: &Sha| {
+        let mut carry = Carry::new(github, known, Carry::monotonic());
         carry.kept(&pull(URL), sha, &approve).expect("an answer")
     };
     let cache = TempDir::new().expect("a folder");
-    let by_github = || Known::new(cache.path());
-    let by_copy = || by_github().compared_by(Arc::new(shelf.copies()));
-    assert!(!kept(by_github(), &merged), "GitHub's list is cut short");
-    assert!(kept(by_copy(), &merged));
-    assert!(!kept(by_copy(), &edited));
+    let known = || Known::new(cache.path());
+    let whole = shelf.compared(&moved, &merged).expect("the copy tells");
+    assert!(
+        !kept(&served(Some(whole)), known(), &merged),
+        "GitHub's list is cut short"
+    );
+    let by_copy = |sha: &Sha| kept(&served(None), known().compared_by(Arc::new(shelf.copies())), sha);
+    assert!(by_copy(&merged));
+    assert!(!by_copy(&edited));
 }
 
 /// Tells of each pair one file whose patch is `0` bytes long, and counts the questions.
