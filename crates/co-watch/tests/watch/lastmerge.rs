@@ -567,7 +567,7 @@ fn a_merged_design_is_told_to_the_team_lead_once_until_its_row_ends() {
     assert_eq!(open(&case), 0);
 }
 
-/// Breaks: tell of a design whose row the owner's stop holds; or never, once he lifts it.
+/// Breaks: tell of a design whose row the owner's stop holds while others go on; or never, once he lifts it.
 #[test]
 fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
     let mut case = Case::new();
@@ -578,7 +578,7 @@ fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
         at: AT.parse().unwrap(),
         entry: "stop".to_owned(),
         words: "stop".to_owned(),
-        except: Except::default(),
+        except: Except::from([format!("{TASK}/Door")]),
     };
     case.desk.roster(held, "held");
     case.settles(URL, PrState::Merged);
