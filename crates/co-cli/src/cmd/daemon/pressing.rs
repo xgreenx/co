@@ -440,8 +440,8 @@ pub struct Tended {
 }
 
 impl Tended {
-    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press about no
-    /// pull request: an event may be lost, and a late act sends none.
+    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press
+    /// about no pull request: an event may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads

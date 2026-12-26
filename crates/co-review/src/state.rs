@@ -467,8 +467,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(state)
     }
 
-    /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them finds
-    /// that kept.
+    /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them
+    /// finds that kept.
     pub(crate) fn judge_pin(&mut self, github: &impl GitHub, pr: &PullRequestRef, state: &State) {
         let config = self.config;
         let table = &config.approvals.merge;

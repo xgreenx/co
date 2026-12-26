@@ -1,7 +1,7 @@
-//! What GitHub last told of the open tasks' requests and of those the owner's list is about: how the checks stand at each head, the merge state and whose merge
-//! it is, and which earlier verdicts count. One thread of the daemon reads it, after an event of GitHub and after a
-//! change of the store, so a command answers from memory and waits for no network. It tells and decides nothing: the
-//! gate of a merge reads GitHub itself.
+//! What GitHub last told of the open tasks' requests and of those the owner's list is about: how the checks stand at
+//! each head, the merge state and whose merge it is, and which earlier verdicts count. One thread of the daemon reads
+//! it, after an event of GitHub and after a change of the store, so a command answers from memory and waits for no
+//! network. It tells and decides nothing: the gate of a merge reads GitHub itself.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
@@ -73,8 +73,8 @@ struct AtMerge {
 /// What GitHub's events named since a look.
 #[derive(Clone, Debug, Default)]
 pub struct MovedRepos {
-    /// Those where the merge state of a request may have moved that the event does not name: another one opened, closed or
-    /// merged, or the event names none.
+    /// Those where the merge state of a request may have moved that the event does not name: another one opened, closed
+    /// or merged, or the event names none.
     any: BTreeSet<Repo>,
     /// The requests an event named.
     named: BTreeSet<PullRequestRef>,
@@ -214,7 +214,8 @@ impl Standing {
         })
     }
 
-    /// The files it changes at its head; none where they are not read, and none within where GitHub may not have told all.
+    /// The files it changes at its head; none where they are not read, and none within where GitHub may not have told
+    /// all.
     pub fn whole_files(&self) -> Option<Option<&[FileDiff]>> {
         let (ci, listed) = (self.ci.as_ref()?, self.listed.as_ref()?);
         (listed.head() == Some(&ci.head)).then(|| listed.files())
@@ -232,8 +233,8 @@ impl Standing {
         self.ci == last.ci && state(self) == state(last) && activity(self) == activity(last)
     }
 
-    /// The head its files are to be listed at; none for a draft that no button is about, or where GitHub refused them there
-    /// within [`PERIOD`] before `now`.
+    /// The head its files are to be listed at; none for a draft that no button is about, or where GitHub refused them
+    /// there within [`PERIOD`] before `now`.
     fn listable(&self, now: Timestamp) -> Option<&Sha> {
         let ci = self.ci.as_ref().filter(|ci| self.named || !ci.draft)?;
         let refused =
@@ -285,7 +286,8 @@ impl Told {
         self.at
     }
 
-    /// How `pr` stands; none for one that neither an open task links nor a button or an open press is about, or not yet.
+    /// How `pr` stands; none for one that neither an open task links nor a button or an open press is about, or not
+    /// yet.
     pub fn of(&self, pr: &PullRequestRef) -> Option<&Standing> {
         self.requests.get(pr)
     }

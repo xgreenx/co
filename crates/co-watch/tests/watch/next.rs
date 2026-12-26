@@ -1117,8 +1117,8 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
 
 /// A merge state is asked again once an event may have moved it, its head moved or GitHub was working it out. Breaks,
 /// each in turn: ask at each look; ask at each event of the repository; pass over a push to its base, a check of its
-/// commit, or another request that merged; never ask again; keep the state of another head, of `Unknown`, or of a request that
-/// GitHub's answer leaves out.
+/// commit, or another request that merged; never ask again; keep the state of another head, of `Unknown`, or of a
+/// request that GitHub's answer leaves out.
 #[test]
 fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     let mut desk = Desk::open();
@@ -1332,8 +1332,8 @@ fn a_request_stands_since_github_first_told_it_so() {
     assert_eq!(stood(&moved).since, desk.now);
 }
 
-/// Breaks: read the open tasks' requests alone; list no files of a draft that has a button; keep one whose item is gone; let an ask wait for an event; or take it for
-/// one.
+/// Breaks: read the open tasks' requests alone; list no files of a draft that has a button; keep one whose item is
+/// gone; let an ask wait for an event; or take it for one.
 #[test]
 fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_asked() {
     let desk = Desk::open();
