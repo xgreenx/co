@@ -42,6 +42,7 @@ use co_review::fresh::{Due, FreshAsk, FreshRoute};
 use co_review::news::NewsRoute;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_session::transcript::Transcript;
+use co_watch::calls::HearRoute;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{self, Read as _, Write as _};
@@ -355,8 +356,9 @@ impl StopInput {
             .flatten()
     }
 
-    /// The caller's next piece of work, which the turn goes on with; none for a conversation that is nearly full, which
-    /// its own summary interrupts soon. It is named once, so it is asked for only where the block that names it follows.
+    /// A review that is open to the caller, else its next piece of work, which the turn goes on with; none for a
+    /// conversation that is nearly full, which its own summary interrupts soon. It is named once, so it is asked for only
+    /// where the block that names it follows.
     fn next_piece(&self, daemon: &impl Daemon) -> Option<String> {
         let read = self.transcript_path.clone().map(|path| Transcript::at(path).context());
         match read {
@@ -366,6 +368,15 @@ impl StopInput {
                 return None;
             }
             _ => {}
+        }
+        // Someone else's request waits for the review: it goes before a piece of its own.
+        let review = ask::<HearRoute>(daemon, &(), DEADLINE)
+            // A daemon of a version before this route refuses it.
+            .inspect_err(|error| tracing::debug!(%error, "co hook stop: no open review was told"))
+            .ok()
+            .flatten();
+        if review.is_some() {
+            return review;
         }
         let when = match self.stop_hook_active {
             true => PieceAsk::KeptGoing,

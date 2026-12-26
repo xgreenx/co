@@ -59,6 +59,7 @@ pub struct LiveLooks {
     known: Known,
     second_look: SecondLook,
     room: Arc<Room>,
+    staff: Arc<dyn Staff>,
     stages: LiveStages,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
@@ -101,8 +102,8 @@ struct RoomHolds<'l>(&'l LiveLooks);
 
 impl Holds for RoomHolds<'_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
-        let LiveLooks { room, store, .. } = self.0;
-        Ok(room.held(&store.reach()?.directory, slice::from_ref(pr)))
+        let LiveLooks { room, staff, .. } = self.0;
+        Ok(room.held(&staff.reach()?.directory, slice::from_ref(pr)))
     }
 
     fn may_be(&self) -> bool {
@@ -246,7 +247,7 @@ impl KeptRequests for PressedRequests {
             return Ok(None);
         };
         let Some(files) = standing.whole_files() else {
-            // GitHub is asked for the files of a draft, and where it did not list them.
+            // GitHub is asked once more for the files it did not list.
             return match standing.lists_soon(store.now()) {
                 true => Ok(None),
                 false => self.looks.look(act).map(Some),
@@ -300,7 +301,7 @@ impl Daemon {
     }
 
     /// What reads an act or a merge line over `room` and from `github`.
-    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>) -> LiveLooks {
+    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> LiveLooks {
         LiveLooks {
             github: Arc::clone(github),
             config: self.config.clone(),
@@ -309,6 +310,7 @@ impl Daemon {
             known: self.known.clone(),
             second_look: self.carry.second_look().clone(),
             room: Arc::clone(room),
+            staff,
             stages: self.stages.clone(),
             mirrors: self.mirrors(PRESSED),
             main: self.main.clone(),
@@ -331,7 +333,7 @@ impl Daemon {
             staff: Arc::clone(staff),
             sending,
             judge: LiveLines {
-                looks: self.looks(room, &github),
+                looks: self.looks(room, &github, Arc::clone(staff) as _),
             },
             acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,
@@ -374,9 +376,9 @@ impl Daemon {
             store: Arc::clone(self.store.reading()),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
-            looks: Arc::new(self.looks(room, github)),
+            looks: Arc::new(self.looks(room, github, Arc::clone(staff))),
             requests: Arc::new(PressedRequests {
-                looks: self.looks(room, github),
+                looks: self.looks(room, github, Arc::clone(staff)),
                 standings: Arc::clone(standings),
             }),
             asked: Asked::default(),
@@ -494,8 +496,8 @@ pub struct Tended {
 }
 
 impl Tended {
-    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press about no
-    /// pull request: an event may be lost, and a late act sends none.
+    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press
+    /// about no pull request: an event may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads

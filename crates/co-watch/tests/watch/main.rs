@@ -10,6 +10,7 @@ mod authorless;
 mod calls;
 mod checks;
 mod conflicts;
+mod crowded;
 mod daemoncost;
 mod dayreader;
 mod deadline;

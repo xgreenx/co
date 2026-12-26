@@ -18,9 +18,9 @@ use crate::messages::room::{Part, Room};
 use crate::msg::press::{NotPressed, Pressing};
 use crate::msg::requests::Stood;
 
-/// The buttons of the owner's list. One that is about a pull request is read when it is new and when that moved, by what
-/// the daemon keeps of it. GitHub is asked for the others: when one is new, when an event names it, when a press on it was
-/// refused and every [`KeptButtons::PERIOD`]. A press never relies on any of this: it reads GitHub itself.
+/// The buttons of the owner's list. One that is about a pull request is read when it is new and when that moved, by
+/// what the daemon keeps of it. GitHub is asked for the others: when one is new, when an event names it, when a press
+/// on it was refused and every [`KeptButtons::PERIOD`]. A press never relies on any of this: it reads GitHub itself.
 pub struct KeptButtons {
     pressing: Pressing,
     kept: Mutex<BTreeMap<u32, Kept>>,
@@ -119,7 +119,8 @@ impl KeptButtons {
     /// How long after a read that failed, or of a button about no pull request that found a stop which was not there
     /// before, it is read again.
     pub const AGAIN: Duration = Duration::from_secs(60);
-    /// The least time between two reads of one button, so that the many events of one CI run cost few.
+    /// The least time between two reads of one button about no pull request, so that the many events of one CI run cost
+    /// few.
     pub const GAP: Duration = Duration::from_secs(10);
     /// How old a stand may be. An older one is no answer.
     pub const STALE: Duration = Duration::from_secs(15 * 60);
@@ -249,8 +250,8 @@ impl KeptButtons {
         }
     }
 
-    /// Reads where the button of `subject` stands, its pull request by how it `stood` as the daemon keeps it, and counts in
-    /// the room a stand that is another one.
+    /// Reads where the button of `subject` stands, its pull request by how it `stood` as the daemon keeps it, and
+    /// counts in the room a stand that is another one.
     fn read(&self, subject: Subject, stood: Option<Stood>, asked: Timestamp) {
         let n = subject.item.n;
         self.begin(subject.clone(), stood, asked);
@@ -288,7 +289,8 @@ impl KeptButtons {
         }
     }
 
-    /// Notes that `subject`, whose pull request `stood` so, is read at `asked`, keeping what was told of the same before.
+    /// Notes that `subject`, whose pull request `stood` so, is read at `asked`, keeping what was told of the same
+    /// before.
     fn begin(&self, subject: Subject, stood: Option<Stood>, asked: Timestamp) {
         let n = subject.item.n;
         let mut kept = self.kept();

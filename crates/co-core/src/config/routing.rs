@@ -154,15 +154,8 @@ impl ForWhom {
 impl Routing {
     /// The route the questions answered yes in `yes` take.
     pub fn route(&self, yes: &BTreeSet<String>) -> Result<Route, ConfigError> {
-        let keys: Vec<&str> = self.questions.iter().map(|q| q.key.as_str()).collect();
-        let unknown: Vec<&String> = yes.iter().filter(|y| !keys.contains(&y.as_str())).collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "triage question",
-                named: unknown.into_iter().cloned().collect(),
-                known: keys.into_iter().map(str::to_owned).collect(),
-            });
-        }
+        let keys = self.questions.iter().map(|question| &question.key);
+        ConfigError::unless_known("triage question", yes, keys)?;
         let answers: IndexMap<String, bool> = self
             .questions
             .iter()

@@ -821,7 +821,7 @@ impl Daemon {
     /// The offers of the free rows, over `room` and the members of `kept`.
     fn offers(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> LiveOffers {
         LiveOffers {
-            looks: self.looks(room, &self.github()),
+            looks: self.looks(room, &self.github(), Arc::clone(kept) as _),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             machine: Machine::of(self.home.clone(), Arc::clone(kept), Arc::new(SystemClock)),

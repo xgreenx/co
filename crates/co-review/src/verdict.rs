@@ -658,6 +658,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(staff.is_claude(&self.session.id))
     }
 
+    /// Why this session's review of `pr`, a draft, is not recorded; none for its author, whose self-review comes before
+    /// it is ready. A review `on_behalf` of another position is never the author's.
+    pub fn too_early(
+        &self,
+        task_id: &str,
+        pr: &PullRequestRef,
+        on_behalf: Option<&str>,
+    ) -> Result<Option<Refusal>, CompanyError> {
+        let task = self.store.as_ref().load(task_id)?;
+        let staff = self.store.as_ref().roster()?;
+        let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
+        if on_behalf.is_none() && task.self_reviewer(pr) == Some(writer) {
+            return Ok(None);
+        }
+        Ok(Some(Refusal::new(format!(
+            "{pr} is a draft: nobody reviews it before its author marks it ready, and `co` calls its reviewers then."
+        ))))
+    }
+
     /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
     /// author, whose self-review takes no seat.
     fn beside(&self, task: &Task, pr: &PullRequestRef) -> Result<Option<String>, CompanyError> {

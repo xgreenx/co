@@ -33,7 +33,7 @@ impl HeadFiles for HeadCheck<'_> {
     fn lets(&self, request: &MergeRequest) -> Result<Files, Refusal> {
         let MergeRequest { pr, sha, .. } = request;
         if !pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
-            return Ok(Files::Pass(None));
+            return Ok(Files::Elsewhere);
         }
         let unchecked = |why: String| Refusal::new(format!("{pr} is not merged: its merge is not checked: {why}"));
         let main = self.fetched(sha.as_str()).map_err(unchecked)?;

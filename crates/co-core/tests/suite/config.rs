@@ -844,6 +844,9 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     assert_eq!(config.approvals.merge.wait_by_itself(), SignedDuration::ZERO);
     let waits = with(&format!("{table}wait = \"5m\"\n")).expect("the table loads");
     assert_eq!(waits.approvals.merge.wait_by_itself(), SignedDuration::from_mins(5));
+    assert!(!config.approvals.merge.takes_settings_check());
+    let settings = with(&format!("{table}settings_check = true\n")).expect("the table loads");
+    assert!(settings.approvals.merge.takes_settings_check());
     assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
     assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
     assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
@@ -883,6 +886,22 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
         let refused = with(&wrong).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
     }
+}
+
+/// Break: pass over the path rules in `Config::check`, or name one importance for each of its rules.
+#[test]
+fn a_path_rule_names_an_importance_there_is() {
+    let sample = build();
+    let loaded = Config::load(&sample).expect("the fixture loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let routing = text("routing.toml").replace("importance = \"security\"", "importance = \"secure\"");
+    assert_eq!(routing.matches("\"secure\"").count(), 2);
+    let refused = loaded.with_merge_gate(&text("approvals.toml"), &routing);
+    let why = refused.expect_err("no such importance").to_string();
+    assert!(
+        why.starts_with("no importance of a path rule \"secure\"; known: "),
+        "{why}"
+    );
 }
 
 /// A list whose entries hold a key that a later version brings.
