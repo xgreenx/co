@@ -1279,7 +1279,9 @@ impl Look<'_> {
     fn called(&mut self, all: &[Ran], stood: &Stood) -> Option<Named> {
         let (ended, moves) = (self.folder.clone(), (self.moves, self.settled, self.surely));
         let named = stood.folders.iter().enumerate().find_map(|(at, folder)| {
+            let mut before = Then::Other;
             all.iter().find_map(|ran| {
+                self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
                 self.once_more(at)?;
                 self.folder.clone_from(folder);
                 self.command(ran.clone())
