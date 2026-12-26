@@ -30,6 +30,7 @@ use co_watch::{
     calls::{
         CalledSends,
         HearRoute,
+        ReadingRoute,
         SeatTakes,
         TakeRoute,
     },
@@ -102,6 +103,10 @@ impl Common<'_> {
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
             Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
+            Arc::new(Served::<ReadingRoute, _>::of(
+                takes.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),

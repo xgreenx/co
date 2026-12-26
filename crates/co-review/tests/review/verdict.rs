@@ -296,6 +296,7 @@ impl Bench {
             words: &[],
             judged: &[],
             clone: None,
+            taken: None,
         }
     }
 

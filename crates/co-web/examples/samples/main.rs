@@ -727,6 +727,7 @@ impl Company {
             beside: None,
             lifts: BTreeMap::new(),
             back: Vec::new(),
+            taken: None,
         };
         self.log(
             task,

@@ -1,0 +1,1 @@
+- **A member's own rows rest while they review a request of somebody else:** `co verdict` records since when they had the review, and that time counts for none of their rows.

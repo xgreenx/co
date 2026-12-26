@@ -557,6 +557,7 @@ impl Case {
             words: &[],
             judged: &[],
             clone: None,
+            taken: None,
         };
         let weighed = self.desk.co(key).weigh(&self.github, &judgment)?;
         if weighed.refused.is_none() && !weighed.judged.is_empty() {
