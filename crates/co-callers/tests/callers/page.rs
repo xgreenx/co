@@ -210,3 +210,15 @@ fn a_new_function_is_known_and_a_comment_changes_nothing() {
     let more = "import { wide } from './wide.js'\nimport { other } from './other.js'";
     assert_eq!(ways("page/card.js", "import { wide } from './wide.js'", more), []);
 }
+
+/// Breaks: say of scripts that nothing compiled them, though their indexer reads the types; or say nothing of Rust that was
+/// read so.
+#[test]
+fn an_index_of_scripts_says_what_scripts_lack() {
+    let gaps = |post: &Post, change: (&str, &str)| post.reaches(&post.base, post.change(&[change])).gaps;
+    let scripts = "In JavaScript and TypeScript a call is missing where nothing says the type of what is called.";
+    assert_eq!(gaps(&page("page/dom.js"), ("detail < 2", "detail < 3")), [scripts]);
+    let rust = Post::new();
+    let unread = rust.reaches(&rust.base, rust.base.clone()).gaps;
+    assert_eq!(unread, ["Many calls are missing: the code was read, not compiled."]);
+}

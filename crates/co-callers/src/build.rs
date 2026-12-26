@@ -77,8 +77,20 @@ impl Index {
             Some(rules) => toml::from_str(rules)?,
             None => Rules::default(),
         };
+        let is_script = |document: &Document<'_>| script::is_script(document.file);
+        let (scripts, others) = (documents.iter().any(is_script), !documents.iter().all(is_script));
         let mut index = Index::build(commit, documents, &texts, &rules);
-        index.gaps = vec!["Many calls are missing: the code was read, not compiled.".to_owned()];
+        let gaps = [
+            (
+                scripts,
+                "In JavaScript and TypeScript a call is missing where nothing says the type of what is called.",
+            ),
+            (others, "Many calls are missing: the code was read, not compiled."),
+        ];
+        index.gaps = gaps
+            .into_iter()
+            .filter_map(|(there, gap)| there.then(|| gap.to_owned()))
+            .collect();
         Ok(index)
     }
 
