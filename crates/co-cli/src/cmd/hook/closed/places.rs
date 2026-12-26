@@ -289,7 +289,7 @@ impl Closed {
     /// Where these rules close a path at any depth, by a walk that begins `now`. It asks each folder when it changed,
     /// and opens those alone that did since the last walk, which left its list and its tree in the daemon's folder.
     pub fn places(&self, now: Timestamp) -> Result<Walk, Refusal> {
-        let state = self.state.as_deref().filter(|_| NUMBERS);
+        let state = self.state().filter(|_| NUMBERS);
         let mark = state.map(Mark::make).transpose().map_err(Refusal::of)?;
         let mut rules: Vec<Deep> = Vec::new();
         for deep in self.rules.iter().filter_map(Deep::of) {
@@ -317,10 +317,7 @@ impl Closed {
             shut: disk.shut.clone(),
             passed: PASSED.map(str::to_owned).to_vec(),
         };
-        let last = self
-            .state
-            .as_deref()
-            .and_then(|state| Last::read(state, &course));
+        let last = self.state().and_then(|state| Last::read(state, &course));
         let mut folders = Folders::begun(now, course, &starts);
         let before = last.as_ref().map(Last::starts).unwrap_or_default();
         // Each folder left to go into, with its place in this tree and in the last one.

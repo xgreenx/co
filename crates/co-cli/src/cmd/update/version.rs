@@ -33,6 +33,7 @@ use co_core::{
     Done,
     IfThere as _,
     ORIGIN_MAIN,
+    PullRequestRef,
     Refusal,
     Replace as _,
     Sha,
@@ -138,7 +139,7 @@ const NUMBER: &str = "CO_VERSION";
 #[derive(Debug, Args)]
 pub struct VersionArgs {
     /// The version to bring live, such as 0.3.0 or main-1a2b3c4d, `back` for the one before the version that main names, or
-    /// `next`: the open request of a version first, then a look that has not passed, else the newest version that is out.
+    /// `next`: a look that has not passed first, then the open request of a version, else the newest version that is out.
     pub to: To,
     /// You looked at the faults that the last look named, and they are no reason to go back: why. It is kept with them, and
     /// the look goes on.
@@ -546,14 +547,9 @@ impl Way<'_> {
     }
 
     /// Whether the settings have the daemon bring the versions.
-    fn by_daemon(&self) -> Result<bool, Refusal> {
+    pub(crate) fn by_daemon(&self) -> Result<bool, Refusal> {
         let trials = Trials::of(&Build::at(self.update.checkout.join(BUILT)))?;
         Ok(trials.next.is_some())
-    }
-
-    /// Whether `version` passed its look.
-    pub(crate) fn passed(&self, version: &Commit) -> Result<bool, Refusal> {
-        Ok(self.proofs().kept::<Passed>(version, LIVE)?.is_some())
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
@@ -566,6 +562,8 @@ impl Way<'_> {
         let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
+        // The open request that is to name the version anew.
+        let mut again = None;
         if let Some(request) = self
             .update
             .github
@@ -586,7 +584,12 @@ impl Way<'_> {
                 );
                 return Err(why).at(Stage::Merge);
             };
-            if args.by_itself && open.draft {
+            if !self.proofs().stands(&open.head_sha).at(Stage::Merge)? {
+                out.print(format_args!(
+                    "main went back since {request} was tried: it is tried anew\n"
+                ))?;
+                again = Some(open.reference);
+            } else if args.by_itself && open.draft {
                 // As it was opened: the call that did ended before it told the daemon, which makes it ready.
                 out.print(format_args!("{request} is open and not offered yet\n"))?;
                 let trials =
@@ -597,29 +600,29 @@ impl Way<'_> {
                     head: open.head_sha,
                     passed: trials.commands(),
                 }));
-            }
-            if args.by_itself {
+            } else if args.by_itself {
                 out.print(format_args!("{request} waits to merge\n"))?;
                 return Ok(End::Waits);
-            }
-            match next.made {
-                Made::Release(_) => self.proofs().sound(&next.commit, &open.head_sha),
-                // It brings what has served.
-                Made::Merge(_) => {
-                    next.commit.prove(self.update.github).map_err(Refusal::from)
+            } else {
+                match next.made {
+                    Made::Release(_) => self.proofs().sound(&next.commit, &open.head_sha),
+                    // It brings what has served.
+                    Made::Merge(_) => {
+                        next.commit.prove(self.update.github).map_err(Refusal::from)
+                    }
                 }
-            }
-            .at(Stage::Merge)?;
-            self.requests
-                .merge(&open.reference, &open.head_sha)
                 .at(Stage::Merge)?;
-            out.print(format_args!("merged {request}\n"))?;
-            let head = main.fetched().at(Stage::Install)?;
-            self.install(&head, &next.commit, to, out)?;
-            return Ok(End::Live);
+                self.requests
+                    .merge(&open.reference, &open.head_sha)
+                    .at(Stage::Merge)?;
+                out.print(format_args!("merged {request}\n"))?;
+                let head = main.fetched().at(Stage::Install)?;
+                self.install(&head, &next.commit, to, out)?;
+                return Ok(End::Live);
+            }
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let opened = self.offered(next, out)?;
+        let opened = self.offered(next, again, out)?;
         let link = &opened.pr;
         out.print(format_args!("{link} names {}\n", next.commit))?;
         if args.by_itself {
@@ -707,8 +710,14 @@ impl Way<'_> {
         Ok(pinned == *version && link == Some(Tree::in_files(checkout)?.binary().into()))
     }
 
-    /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request.
-    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<Opened, Halt> {
+    /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request, or has the open
+    /// one, `again`, name it.
+    fn offered(
+        &self,
+        next: &Next,
+        again: Option<PullRequestRef>,
+        out: &mut dyn Write,
+    ) -> Result<Opened, Halt> {
         let own = self.proofs().own(&next.commit);
         let main = self.main();
         let checkout = own.join(CHECKOUT);
@@ -872,7 +881,9 @@ impl Way<'_> {
             title: &next.title(),
             body: &body,
         };
-        let request = self.requests.open(&offer).at(Stage::Request)?;
+        // One that is open got its new commit by the push.
+        let request = again.map_or_else(|| self.requests.open(&offer), Ok);
+        let request = request.at(Stage::Request)?;
         self.proofs()
             .keep(&next.commit, REQUEST, &request)
             .at(Stage::Request)?;
@@ -972,7 +983,8 @@ impl Way<'_> {
             if left.is_positive() {
                 let shown = SignedDuration::from_secs(left.as_secs());
                 out.print(format_args!("serves; its log is read in {shown:#}\n"))?;
-                SystemClock.sleep(left.unsigned_abs());
+                self.waits(version, began + log.after, out)
+                    .at(Stage::Look)?;
             }
             let mut named: Named = self
                 .proofs()

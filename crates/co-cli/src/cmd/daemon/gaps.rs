@@ -30,7 +30,7 @@ use sha2::{
 use crate::cmd::{
     hook::{
         closed::Places,
-        repaired::ShellToml,
+        shelltoml::ShellToml,
     },
     lock::Ways,
 };

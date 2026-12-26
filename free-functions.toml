@@ -57,11 +57,6 @@
 "crates/co-command/tests/command/gh_login.rs" = ["token"]
 "crates/co-command/tests/command/laid.rs" = ["text"]
 "crates/co-command/tests/command/reads.rs" = ["owners"]
-"crates/co-core/src/config/newer.rs" = [
-    "at",
-    "take",
-    "unname",
-]
 "crates/co-core/tests/suite/acts.rs" = ["all"]
 "crates/co-core/tests/suite/config.rs" = [
     "company_merges",

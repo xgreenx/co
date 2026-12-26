@@ -355,10 +355,38 @@ impl CommandRunner for System {
 /// Hears of each command that ended, by its pid, which is still its own.
 static ENDED: OnceLock<fn(u32)> = OnceLock::new();
 
+/// Asked on the thread that runs a command: what does the work of a thread beside it, and counts it for this one.
+type Meter = fn() -> Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
+
+static BESIDE: OnceLock<Meter> = OnceLock::new();
+
 impl System {
     /// Has `hear` told of each command that ends from now on; the first one given stays.
     pub fn tell_ended(hear: fn(u32)) {
         ENDED.get_or_init(|| hear);
+    }
+
+    /// Has `meter` count the threads that wait on a command or read it, from now on; the first one given stays.
+    pub fn count_beside(meter: Meter) {
+        BESIDE.get_or_init(|| meter);
+    }
+
+    /// The answer of `work`, which runs on a thread of its own and is counted before the answer comes.
+    fn beside<T: Send + 'static>(
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> mpsc::Receiver<T> {
+        let counts = BESIDE.get().map(|meter| meter());
+        let (send, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut work, mut said) = (Some(work), None);
+            let mut works = || said = work.take().map(|work| work());
+            match counts {
+                Some(counts) => counts(&mut works),
+                None => works(),
+            }
+            said.map(|said| send.send(said))
+        });
+        answer
     }
 
     fn spawn(&self, command: &Command) -> io::Result<Child> {
@@ -428,9 +456,7 @@ impl Exited {
     /// Watches `child`'s exit without reaping it.
     pub fn watch(child: &Child) -> Exited {
         let pid = RawPid::from_child(child);
-        let (send, exit) = mpsc::channel();
-        thread::spawn(move || drop(send.send(Exited::unreaped(pid))));
-        Exited(exit)
+        Exited(System::beside(move || Exited::unreaped(pid)))
     }
 
     /// Waits until `pid` exits, leaving it for `Child::wait` to reap.
@@ -484,11 +510,7 @@ struct Background<T>(Option<mpsc::Receiver<T>>);
 
 impl<T: Send + 'static> Background<T> {
     fn start(work: Option<impl FnOnce() -> T + Send + 'static>) -> Background<T> {
-        Background(work.map(|work| {
-            let (send, answer) = mpsc::channel();
-            thread::spawn(move || drop(send.send(work())));
-            answer
-        }))
+        Background(work.map(System::beside))
     }
 
     /// The answer by `until`: `Some(None)` with no work, `None` past the deadline.

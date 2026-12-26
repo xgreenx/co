@@ -1,45 +1,23 @@
-//! `co hook write` over a Bash line that starts a container without a label: the call as it runs, for whom, what the
-//! member reads, what is written down, and which form the refusal judges.
+//! What `co hook write` answers to a call: a build past the queue, a note in a closed folder, and a check that crashes.
 
 use std::{
     error::Error,
     fs,
-    os::unix::fs::PermissionsExt as _,
 };
 
-use co_cli::cmd::hook::{
-    repaired::Repaired,
-    write::{
-        CRASHED,
-        LINE,
-    },
+use co_cli::cmd::hook::write::{
+    CRASHED,
+    LINE,
 };
-use co_core::{
-    Clock,
-    Home,
-};
-use co_fixtures::tasks::{
-    TaskFolder,
-    assigned,
-    session,
-};
+use co_core::Clock;
+use co_fixtures::tasks::TaskFolder;
 use jiff::Timestamp;
 use serde::Deserialize;
 use tempfile::TempDir;
 
-use crate::member::{
-    Member,
-    Takes as _,
-};
+use crate::member::Member;
 
 type Outcome = Result<(), Box<dyn Error>>;
-
-/// The settings that name the one member.
-const ON: &str = "on = true\nmembers = [\"dry-developer\"]\n";
-/// The labels of a member's containers.
-const LABELS: &str = "[container]\ntest_of = \"shop.test-of\"\nkeep = \"shop.keep\"\n";
-/// A line that starts a container without a label.
-const BARE: &str = "docker run -d postgres:18";
 
 /// A home, a build folder and a store of one developer.
 struct Desk {
@@ -63,13 +41,6 @@ impl Desk {
         fs::write(desk.build.path().join("shell.toml"), shell)?;
         desk.member().hired("dry-developer");
         Ok(desk)
-    }
-
-    /// The desk whose `shell.toml` is `shell` with the labels, and whose `dry-developer` has a row; the task.
-    fn labels(shell: &str) -> Result<(Desk, String), Box<dyn Error>> {
-        let desk = Desk::open(&format!("{shell}{LABELS}"))?;
-        let task = desk.tasks.takes("dry-developer", "The menu", "open")?;
-        Ok((desk, task))
     }
 
     fn member(&self) -> Member<'_> {
@@ -103,19 +74,6 @@ impl Desk {
             serde_json::from_slice::<Answer>(&out)?.hook_specific_output,
         ))
     }
-
-    /// The lines written down.
-    fn log(&self) -> Result<Vec<Repaired>, Box<dyn Error>> {
-        let path = Repaired::log(&Home::at(self.home.path()));
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        let log = fs::read_to_string(path)?;
-        Ok(log
-            .lines()
-            .map(serde_json::from_str)
-            .collect::<Result<_, _>>()?)
-    }
 }
 
 /// The hook's answer, every field named.
@@ -131,166 +89,29 @@ struct Decision {
     hook_event_name: String,
     permission_decision: Option<String>,
     permission_decision_reason: Option<String>,
-    updated_input: Option<Given>,
     additional_context: Option<String>,
 }
 
-/// The call's whole input.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Given {
-    command: String,
-    timeout: u64,
-    description: String,
-    run_in_background: bool,
-}
-
-/// Breaks: leave a field of the input out, answer with a permission, or say nothing to the member.
+/// Breaks: leave Monitor out of the tools whose command a shell runs, or refuse a line that writes elsewhere.
 #[test]
-fn a_container_is_labelled_with_the_rest_of_its_call() -> Outcome {
-    let (desk, task) = Desk::labels(ON)?;
-    let label = format!("--label shop.test-of={task}");
-    let expected = Decision {
-        hook_event_name: "PreToolUse".to_owned(),
-        updated_input: Some(Given {
-            command: format!("docker run {label} -d postgres:18"),
-            timeout: 30000,
-            description: "a look".to_owned(),
-            run_in_background: true,
-        }),
-        additional_context: Some(format!(
-            "Its container got `{label}`, so it may be removed once {task} is closed. One that is to stay starts with \
-             `--label shop.keep=<why>`."
-        )),
-        ..Decision::default()
-    };
-    assert_eq!(desk.answer(BARE)?, Some(expected));
-    assert_eq!(
-        desk.answer("docker run --label shop.keep=demo redis")?,
-        None,
-        "it has one"
-    );
-    Ok(())
-}
-
-/// Break: leave Monitor out of the tools whose command a shell runs.
-#[test]
-fn a_monitor_s_container_is_labelled_too() -> Outcome {
-    let (desk, _) = Desk::labels(ON)?;
-    let changed = desk
-        .answer_to("Monitor", BARE)?
-        .is_some_and(|answer| answer.updated_input.is_some());
-    assert!(changed);
-    Ok(())
-}
-
-/// Breaks: change a line where zsh reads it otherwise than bash; or a path that `git grep` holds against whole names.
-#[test]
-fn a_line_that_starts_no_container_runs_as_written() -> Outcome {
-    let (desk, _) = Desk::labels(ON)?;
-    for line in [
-        "git show $REV:crates/a.rs",
-        "echo ====",
-        "LIST=\"a b\"; for x in $LIST; do echo \"$x\"; done",
-        "git grep -n word -- 'crates/*/src'",
-    ] {
-        assert_eq!(desk.answer(line)?, None, "{line}");
-    }
-    Ok(())
-}
-
-/// Break: write the log open to others, or without one of the two forms.
-#[test]
-fn both_forms_are_written_down_for_the_owner_alone() -> Outcome {
-    let (desk, task) = Desk::labels(ON)?;
-    desk.answer(BARE)?;
-    desk.answer("docker ps")?;
-    let log = desk.log()?;
-    let [one] = &log[..] else {
-        return Err(format!("{log:?}").into());
-    };
-    let ran = format!("docker run --label shop.test-of={task} -d postgres:18");
-    assert_eq!(
-        (one.member.as_str(), one.written.as_str(), one.ran.as_str()),
-        ("dry-developer", BARE, ran.as_str())
-    );
-    assert_eq!(one.conversation.as_deref(), Some("5f1c-a7"));
-    assert_eq!(
-        one.call.as_ref().map(|call| call.0.as_str()),
-        Some("toolu_1")
-    );
-    let mode = fs::metadata(Repaired::log(&Home::at(desk.home.path())))?
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
-    Ok(())
-}
-
-/// Breaks: look the name up on the staff alone, where a manager does not stand; serve nobody without the list, or
-/// everybody.
-#[test]
-fn without_a_list_every_standing_member_and_the_manager_are_served() -> Outcome {
-    let (mut desk, task) = Desk::labels("on = true\n")?;
-    desk.tasks.append(
-        &task,
-        &session("local_manager"),
-        assigned("developer", "local_guest", "dry-guest"),
-        None,
-    )?;
-    desk.tasks.takes("dry-guest", "The shop", "open")?;
-    desk.tasks.takes("manager", "The page", "open")?;
-    for (caller, served) in [
-        ("local_developer", true),
-        ("local_manager", true),
-        ("local_guest", false),
-        ("local_stranger", false),
-    ] {
-        desk.session = caller;
-        assert_eq!(desk.answer(BARE)?.is_some(), served, "{caller}");
-    }
-    let log = desk.log()?;
-    let members: Vec<&str> = log.iter().map(|one| one.member.as_str()).collect();
-    assert_eq!(members, ["dry-developer", "manager"]);
-    let (nobody, _) = Desk::labels("on = true\nmembers = []\n")?;
-    assert_eq!(nobody.answer(BARE)?, None, "a list of nobody");
-    Ok(())
-}
-
-/// Break: the word or the names unread.
-#[test]
-fn nobody_else_s_line_changes() -> Outcome {
-    for shell in [
-        "on = false\nmembers = [\"dry-developer\"]\n",
-        "on = true\nmembers = [\"dry-lead\"]\n",
-        "members = [\"dry-developer\"]\n",
-        "on = false\n",
-        "",
-    ] {
-        let (desk, _) = Desk::labels(shell)?;
-        assert_eq!(desk.answer(BARE)?, None, "{shell}");
-        assert!(desk.log()?.is_empty(), "{shell}");
-    }
-    let (unread, _) = Desk::labels("on = maybe\n")?;
-    let told = unread.answer(BARE)?.ok_or("nothing said")?;
-    assert_eq!(told.updated_input, None, "the line runs as it was written");
-    let (desk, _) = Desk::labels(ON)?;
-    fs::remove_file(desk.build.path().join("shell.toml"))?;
-    assert_eq!(desk.answer(BARE)?, None, "without the file");
-    Ok(())
-}
-
-/// Break: let the change answer in the refusal's place.
-#[test]
-fn a_refusal_wins_over_a_label() -> Outcome {
-    let (desk, _) = Desk::labels(ON)?;
+fn a_line_that_writes_a_note_is_refused() -> Outcome {
+    let desk = Desk::open("")?;
     let refused = Decision {
         hook_event_name: "PreToolUse".to_owned(),
         permission_decision: Some("deny".to_owned()),
         permission_decision_reason: Some(LINE.to_owned()),
         ..Decision::default()
     };
-    let line = format!("{BARE} > ~/.claude/projects/-tmp-repo/memory/a.md");
-    assert_eq!(desk.answer(&line)?, Some(refused));
+    for tool in ["Bash", "Monitor"] {
+        let note =
+            desk.answer_to(tool, "echo a > ~/.claude/projects/-tmp-repo/memory/a.md")?;
+        assert_eq!(note.as_ref(), Some(&refused), "{tool}");
+        assert_eq!(
+            desk.answer_to(tool, "docker run -d postgres:18 > a.md")?,
+            None,
+            "{tool}"
+        );
+    }
     Ok(())
 }
 
@@ -306,7 +127,7 @@ impl Clock for Broken {
 /// Breaks: judge the call outside what catches a crash, or refuse without the setting.
 #[test]
 fn a_command_whose_check_crashes_is_refused() -> Outcome {
-    let (desk, _) = Desk::labels(&format!("{ON}refuse_crashed = true\n"))?;
+    let desk = Desk::open("closed = true\nrefuse_crashed = true\n")?;
     let input = |line: &str| {
         format!(
             r#"{{"hook_event_name":"PreToolUse","cwd":"/work","tool_name":"Bash","tool_input":{{"command":"{line}"}}}}"#
@@ -316,7 +137,7 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
         desk.member()
             .hook_by(desk.build.path(), &input(line), Broken)
     };
-    let answer = serde_json::from_slice::<Answer>(&by_broken(BARE))?.hook_specific_output;
+    let answer = serde_json::from_slice::<Answer>(&by_broken("ls"))?.hook_specific_output;
     let refused = Decision {
         hook_event_name: "PreToolUse".to_owned(),
         permission_decision: Some("deny".to_owned()),
@@ -324,13 +145,8 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
         ..Decision::default()
     };
     assert_eq!(answer, refused);
-    assert_eq!(by_broken("ls"), b"", "its check ends without the time");
-    assert_eq!(desk.log()?, []);
-    fs::write(
-        desk.build.path().join("shell.toml"),
-        format!("{ON}{LABELS}"),
-    )?;
-    assert_eq!(by_broken(BARE), b"", "the setting is off");
+    fs::write(desk.build.path().join("shell.toml"), "closed = true\n")?;
+    assert_eq!(by_broken("ls"), b"", "the setting is off");
     Ok(())
 }
 
@@ -559,26 +375,5 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
     ] {
         assert_eq!(desk.answer(line)?, None, "{line}");
     }
-    Ok(())
-}
-
-/// Breaks: label for a member whose row has ended, or by the row it took first; label where the settings name no labels.
-#[test]
-fn a_container_gets_the_label_of_the_task_whose_row_its_member_took_last() -> Outcome {
-    let desk = Desk::open(&format!("{ON}{LABELS}"))?;
-    assert_eq!(desk.answer(BARE)?, None, "no row");
-    desk.tasks.takes("dry-developer", "The menu", "open")?;
-    let last = desk.tasks.takes("dry-developer", "The shop", "open")?;
-    desk.tasks.takes("dry-developer", "The page", "done")?;
-
-    let given = desk
-        .answer(BARE)?
-        .and_then(|answer| answer.updated_input)
-        .ok_or("no change")?;
-
-    let label = format!("--label shop.test-of={last}");
-    assert_eq!(given.command, format!("docker run {label} -d postgres:18"));
-    fs::write(desk.build.path().join("shell.toml"), ON)?;
-    assert_eq!(desk.answer(BARE)?, None, "no labels in the settings");
     Ok(())
 }

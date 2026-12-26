@@ -1,5 +1,6 @@
-//! `co version next`: which version comes next, and what keeps it from coming by itself. An open request goes first, so
-//! that a newer version never starts the way anew; then a look that has not passed; then the newest version that is out.
+//! `co version next`: which version comes next, and what keeps it from coming by itself. A look that has
+//! not passed goes first; then an open request, so that a newer version never starts the way anew; then the newest version
+//! that is out. While the look waits for the log, the version after it goes as far as its request.
 //! It waits for an answer where a version failed its trial, where the company went back from one or closed its request,
 //! and where a note says that a company has something to do.
 
@@ -13,6 +14,7 @@ use std::{
         PathBuf,
     },
     slice,
+    sync::mpsc,
 };
 
 use co_core::{
@@ -28,9 +30,13 @@ use co_github::{
     Answers,
     Commit,
 };
-use co_watch::train::{
-    End,
-    LastCall,
+use co_watch::{
+    kernel::Kernel,
+    train::{
+        End,
+        LastCall,
+    },
+    watcher::Input,
 };
 use jiff::Timestamp;
 use serde::{
@@ -62,7 +68,9 @@ use crate::{
 /// What stopped the way so far and what was done about it, in the folder of the trials.
 const KNOWN: &str = "known.json";
 /// How far the daemon's last call came, in the same folder.
-const LAST_CALL: &str = "next.json";
+pub(crate) const LAST_CALL: &str = "next.json";
+/// What a call of the daemon writes that finds another one under way, in the same folder.
+const KNOCK: &str = "knock";
 /// The history of co's repository, in the same folder.
 const HISTORY: &str = "history.git";
 /// The notes on what a company has to do.
@@ -128,8 +136,18 @@ impl Way<'_> {
             }
             return self.to(to, &stands, args, out);
         }
+        self.newer(&stands, args, out)
+    }
+
+    /// Goes to the newest version that is out, unless something before it waits for an answer.
+    fn newer(
+        &self,
+        stands: &Stands,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<End, Halt> {
         let mut known = self.known().at(Stage::Checks)?;
-        self.leaves(&stands, &mut known).at(Stage::Checks)?;
+        self.leaves(stands, &mut known).at(Stage::Checks)?;
         let mut answer = Answer {
             done: args.done.as_deref(),
             again: args.again,
@@ -153,7 +171,7 @@ impl Way<'_> {
             out.print(format_args!("nothing newer than {named} is out\n"))?;
             return Ok(End::Newest);
         };
-        let went = self.to(To::Version(next.version), &stands, args, out);
+        let went = self.to(To::Version(next.version), stands, args, out);
         went.map_err(|halt| match halt.stage {
             Some(Stage::Trial) => {
                 known.leave(&next.commit.rev, halt.why.to_string());
@@ -192,14 +210,14 @@ impl Way<'_> {
     }
 
     /// Goes on with what comes next and writes how far it came, for the daemon that called it. While another call is
-    /// under way that one writes.
+    /// under way that one writes, and hears that something moved.
     pub fn reports(
         &self,
         args: &VersionArgs,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
         let end = match self.goes(args, out) {
-            Ok(None) => return Ok(()),
+            Ok(None) => return self.knocks(),
             Ok(Some(end)) => end,
             Err(halt) if halt.stage.is_none_or(Stage::may_pass) => {
                 End::Missed(halt.why.to_string())
@@ -228,34 +246,152 @@ impl Way<'_> {
         Proofs::folder_in(builds).join(LAST_CALL)
     }
 
-    /// What is begun and not over: an open request, or the version that main names while it has not passed its look.
+    /// What is begun and not over: a way back; the version that main names while it has not passed its look, for the
+    /// request after it merges no sooner; an open request.
     fn under_way(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
+        let open = self.begun(stands)?;
+        if open == Some(To::Back)
+            || stands.serves && self.proofs().looked(&stands.named)?
+        {
+            return Ok(open);
+        }
+        // A way back, called again once main is back, looks at what serves.
+        if self.went_back(&stands.named)? {
+            return Ok(Some(To::Back));
+        }
+        Ok(self.pinned(&stands.head)?.map(To::Version).or(open))
+    }
+
+    /// Where the open request goes. One from before the company went back holds the fault that it went back for: it waits
+    /// as a new version does, until somebody said what was done about it.
+    fn begun(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
+        let Some((to, head)) = self.open(stands)? else {
+            return Ok(None);
+        };
+        if to == To::Back
+            || !self.went_back(&stands.named)?
+            || self.proofs().stands(&head)?
+        {
+            return Ok(Some(to));
+        }
+        let mut known = self.known()?;
+        self.leaves(stands, &mut known)?;
+        let answered = known.left.values().all(|left| left.done.is_some());
+        Ok(answered.then_some(to))
+    }
+
+    /// Where the open request goes and its head, a way back before another; none where none is open. That of the version which main
+    /// names has merged, also where GitHub still shows it as open.
+    fn open(&self, stands: &Stands) -> Result<Option<(To, Sha)>, Refusal> {
         let main = self.main();
+        let named = self.pinned(&stands.head)?.map(To::Version);
         let ours = main.repository()?;
         let pushed = main.git(&[
             "ls-remote",
             &main.address()?,
             &format!("refs/heads/{BRANCH}*"),
         ])?;
+        let mut first = None;
         for line in pushed.lines() {
-            let branch = line.rsplit("refs/heads/").next().unwrap_or(line);
+            let Some((head, branch)) = line.split_once("\trefs/heads/") else {
+                continue;
+            };
             // Another branch may begin alike.
             let Some(to) = To::of_branch(branch) else {
                 continue
             };
+            if Some(&to) == named.as_ref() || first.is_some() && to != To::Back {
+                continue;
+            }
             let open = self.update.github.open_pr(&ours, branch);
             if open.map_err(Refusal::of)?.is_some() {
-                return Ok(Some(to));
+                let head = head.parse().map_err(Refusal::of)?;
+                if to == To::Back {
+                    return Ok(Some((to, head)));
+                }
+                first = Some((to, head));
             }
         }
-        if stands.serves && self.passed(&stands.named)? {
-            return Ok(None);
+        Ok(first)
+    }
+
+    /// Waits until `until`, when the log of `watched`, which serves, is read. Where the daemon brings the versions, the one
+    /// after it is tried meanwhile and its request opened, also where it comes out by then: each call of the daemon that
+    /// finds this one under way knocks.
+    pub(crate) fn waits(
+        &self,
+        watched: &Commit,
+        until: Timestamp,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        let (inputs, heard) = mpsc::channel();
+        let deaf = |why: &dyn fmt::Display| {
+            Refusal::new(format!("nothing tells when the log is to be read: {why}"))
+        };
+        let kernel = Kernel::start(inputs).map_err(|e| deaf(&e))?;
+        kernel.wake_at(Some(until)).map_err(|e| deaf(&e))?;
+        let mut looks = self.by_daemon()?;
+        if looks {
+            self.knocks()?;
+            // Before the first look, so that no knock during it goes unheard.
+            kernel
+                .follow(&self.folder().join(KNOCK))
+                .map_err(|e| deaf(&e))?;
         }
-        // A way back, called again once main is back, looks at what serves.
-        if self.went_back(&stands.named)? {
-            return Ok(Some(To::Back));
+        loop {
+            if looks {
+                match self.ahead(watched, out) {
+                    Ok(End::Newest) => {}
+                    Ok(_) => looks = false,
+                    // The call after this look meets it again, and tells whom it has to.
+                    Err(halt) => {
+                        out.print(format_args!("the next version waits: {}\n", halt.why))?
+                    }
+                }
+            }
+            loop {
+                match heard.recv().map_err(|e| deaf(&e))? {
+                    Input::Due => return Ok(()),
+                    Input::Stopped(what) => return Err(deaf(&what)),
+                    _ if looks => break,
+                    _ => {}
+                }
+            }
         }
-        Ok(self.pinned(&stands.head)?.map(To::Version))
+    }
+
+    /// Has a call that waits look again for a newer version.
+    fn knocks(&self) -> Result<(), Refusal> {
+        let file = self.folder().join(KNOCK);
+        fs::write(&file, Timestamp::now().to_string())
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
+    }
+
+    /// Goes on with the version after `watched` as far as its request, and tells the daemon of one that it opened.
+    fn ahead(&self, watched: &Commit, out: &mut dyn Write) -> Result<End, Halt> {
+        let stands = self.stands()?;
+        if stands.named != *watched {
+            return Ok(End::Waits);
+        }
+        let args = VersionArgs {
+            to: To::Next,
+            seen: None,
+            done: None,
+            again: false,
+            row: None,
+            // It merges nothing.
+            by_itself: true,
+        };
+        let end = match self.begun(&stands).at(Stage::Checks)? {
+            // Nothing newer comes beside a way back.
+            Some(To::Back) => End::Waits,
+            Some(to) => self.to(to, &stands, &args, out)?,
+            None => self.newer(&stands, &args, out)?,
+        };
+        if matches!(end, End::Opened(_)) {
+            self.ended(end.clone())?;
+        }
+        Ok(end)
     }
 
     /// Leaves the version that the company went back from, and forgets those that the serving one holds.

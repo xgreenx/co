@@ -1,17 +1,11 @@
-# The labels that a member's containers get, by the names `[container]` gives, for the members listed, or without a list
-# for every standing member and the manager, and whether a command that names a path `.claude/settings.json` closes is
-# refused, and with `refuse_crashed = true` one whose check crashes.
+# Whether a command that names a path `.claude/settings.json` closes is refused, and with `refuse_crashed = true` one
+# whose check crashes; the labels of a member's containers; and the lock of its commands.
 # Without the file, none of it happens.
 # `co docker run` gives each container the labels that `[container]` names: `test_of` with the member's task, and `member`
 # with who started it. `keep` is for a container that stays.
 # `[lock]` names the files and folders that macOS itself keeps members' commands out of, such as `~/.ssh` or, at any depth,
 # `~/work/**/.env`, and `co settings lay --lock` writes its files.
 
-# `co hook write` labels the containers of the members named here, by the names `[container]` gives; without the list,
-# those of every standing member and the manager. One word, `on = false`, ends it for all of them from the next
-# command on.
-on = false
-members = []
 # `closed = true` refuses a line that names a path `.claude/settings.json` closes.
 closed = false
 # `refuse_crashed = true` refuses a command whose check crashes.
