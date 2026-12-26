@@ -1429,9 +1429,9 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
     let says = format!(
         "Refused: {REPO} has 2 open requests, and at most 2 may be. Work with their authors: help one of them to its merge, \
          or put your change into one together with its author.\n\
-         - {URL}, yours, waits for its checks: `co pr state {URL}`. It takes your change in, and changes a.rs and 1 more of \
+         - {URL}, yours, is held, or its reviews are not read yet: `co pr state {URL}`. It takes your change in, and changes a.rs and 1 more of \
          your files.\n\
-         - {OLDEST}, dry-team-lead's, waits for its checks: `co pr state {OLDEST}`. It takes your change in, and changes no \
+         - {OLDEST}, dry-team-lead's, is held, or its reviews are not read yet: `co pr state {OLDEST}`. It takes your change in, and changes no \
          file of yours.\n\
          To put yours into one, the nearest is {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your \
          files: `co pr join {URL}`, from the folder of your branch, puts your commits onto its branch.\n\

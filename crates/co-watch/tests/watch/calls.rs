@@ -1407,6 +1407,7 @@ fn the_changes_that_stand_say_whether_its_author_has_to_push() {
     for (changes, lifted) in [(older, false), (newest, true)] {
         let mut seats = Seats::of(READY);
         seats.second("dry-second", Presence::Idle);
+        seats.requests(10..=10);
         seats.verdict(LEAD, "team-lead", Decision::Approve);
         seats.write(FIRST, changes);
         if lifted {
@@ -1422,7 +1423,9 @@ fn the_changes_that_stand_say_whether_its_author_has_to_push() {
             commits: vec![commit_id(NEXT), commit_id(HEAD)],
             ..open(9, PLAIN)
         };
-        github.open_in.insert(REPO.to_owned(), vec![ninth]);
+        github
+            .open_in
+            .insert(REPO.to_owned(), vec![ninth, open(10, "elsewhere.rs")]);
         let board = seats.duty.board.clone();
         let judge = Judge::over(&seats.desk, Arc::new(github), board.clone());
         seats.turn();
