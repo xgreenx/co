@@ -1,4 +1,4 @@
-//! An hour as `co costs` prints it.
+//! A quarter as `co costs` prints it.
 
 use std::{
     cmp::Reverse,
@@ -8,15 +8,15 @@ use std::{
 use super::{
     Compared,
     Cost,
-    Hour,
+    Quarter,
     compared::Middle,
 };
 
-/// The hour, what costs the most first, and what costs clearly more than in the version before.
+/// The quarter, what costs the most first, and what costs clearly more than in the versions before.
 pub struct Table {
-    /// The hour.
-    pub hour: Hour,
-    /// The two versions' first full hours, once there are two.
+    /// The quarter.
+    pub quarter: Quarter,
+    /// The versions' first full quarters, once there are two.
     pub compared: Option<Compared>,
 }
 
@@ -40,7 +40,7 @@ impl fmt::Display for Line<'_> {
 
 impl fmt::Display for Table {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Hour {
+        let Quarter {
             version,
             began,
             served_ms,
@@ -48,7 +48,7 @@ impl fmt::Display for Table {
             parts,
             commands,
             ..
-        } = &self.hour;
+        } = &self.quarter;
         writeln!(
             f,
             "co {version}, {} min from {began:.0}\n",
@@ -81,20 +81,20 @@ impl fmt::Display for Table {
         let Some(compared) = &self.compared else {
             return writeln!(
                 f,
-                "\nNo version before this one has a full hour to compare with."
+                "\nNo version before this one served for a quarter of an hour, to compare with."
             );
         };
         let costlier = compared.costlier();
-        let (now, before) = (&compared.now.version, &compared.before.version);
+        let (now, before) = (&compared.now.version, compared.earlier());
         if costlier.is_empty() {
             return writeln!(
                 f,
-                "\nIn its first full hour {now} costs nowhere clearly more than {before}."
+                "\nIn its first quarter of an hour {now} costs nowhere clearly more than each of {before}."
             );
         }
         writeln!(
             f,
-            "\nIn its first full hour {now} costs clearly more than {before}:"
+            "\nIn its first quarter of an hour {now} costs clearly more than each of {before}:"
         )?;
         for one in costlier {
             writeln!(f, "{one}")?;
