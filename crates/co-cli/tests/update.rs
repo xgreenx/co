@@ -4159,6 +4159,25 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
     assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
 }
 
+/// Another program of the company fetches main at the same push, so git gives the ref up. Break: end at a fetch that
+/// failed though the ref moved.
+#[test]
+fn a_version_goes_on_where_another_fetch_moved_main_under_its_own() {
+    let mut versions = Versions::open("trial = []\n");
+    let git = versions.checkout._folder.path().join("tools/git");
+    // The first fetch of main finds the ref changed under it.
+    git.script(
+        "#!/bin/sh\nmet=\"${0%/*}/met\"\ncase \"$*\" in\n*fetch*:refs/remotes/origin/main)\n  if [ ! -e \"$met\" ]; then\n    : > \"$met\"\n    \
+         /usr/bin/git update-ref -d refs/remotes/origin/main\n    echo 'cannot lock ref' >&2\n    exit 1\n  fi ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+    )
+    .expect("a git");
+
+    let opened = versions.go("0.3.0").expect("a request");
+
+    assert!(git.with_file_name("met").exists());
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+}
+
 /// Breaks: take the newest version before the open request; take a draft for a release.
 #[test]
 fn next_ends_the_open_request_before_a_newer_version_begins() {

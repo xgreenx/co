@@ -13,6 +13,30 @@ use co_store::settings::Settings;
 /// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
 
+/// How often a fetch of main begins again after another one moved origin/main under it.
+const AGAIN: usize = 3;
+
+/// A checkout whose origin/main is fetched.
+pub(crate) trait FetchesMain {
+    /// Runs `fetch`, which writes origin/main, and runs it again where it failed while another fetch moved that ref: git
+    /// gives a ref up that changed since it looked, and at a push several of a company's programs fetch at once.
+    fn fetches_main<E>(&self, fetch: impl Fn() -> Result<(), E>) -> Result<(), E>;
+}
+
+impl FetchesMain for Path {
+    fn fetches_main<E>(&self, fetch: impl Fn() -> Result<(), E>) -> Result<(), E> {
+        let stands = || GitDir::of(self).and_then(|git| git.commit(ORIGIN_MAIN));
+        for _ in 0..AGAIN {
+            let before = stands();
+            let ended = fetch();
+            if ended.is_ok() || stands() == before {
+                return ended;
+            }
+        }
+        fetch()
+    }
+}
+
 /// origin's main in the main checkout, read with the real git and gh.
 pub struct MainHead<'m> {
     git: Git,
@@ -104,9 +128,8 @@ impl<'m> MainHead<'m> {
         ]
         .map(String::from);
         let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
-        System::default()
-            .run(&fetch)
-            .and_then(|done| done.checked())
+        self.main
+            .fetches_main(|| System::default().run(&fetch).and_then(|done| done.checked()).map(drop))
             .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))?;
         let head = self.git.commit(self.main, ORIGIN_MAIN);
         let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));

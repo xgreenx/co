@@ -10,6 +10,7 @@ use co_github::Merging;
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
+use crate::main_head::FetchesMain as _;
 use crate::provenance::Provenance;
 
 /// How long fetching and laying a tree may take, each step.
@@ -102,7 +103,8 @@ impl HeadCheck<'_> {
     /// Fetches main and `sha` into the main checkout: main's commit.
     fn fetched(&self, sha: &str) -> Result<String, String> {
         let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
-        self.git(&["fetch", "--quiet", "--no-tags", "origin", &main, sha], None)?;
+        let fetch = ["fetch", "--quiet", "--no-tags", "origin", &main, sha];
+        self.checkout.fetches_main(|| self.git(&fetch, None).map(drop))?;
         self.git(
             &[
                 "rev-parse",

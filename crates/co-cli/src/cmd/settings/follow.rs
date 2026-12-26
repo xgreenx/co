@@ -13,6 +13,7 @@ use co_watch::followmain::{Comes, Followed, Follows};
 
 use super::head::HeadCheck;
 use crate::cmd::update::version::UNDER_WAY;
+use crate::main_head::FetchesMain as _;
 use crate::provenance::Provenance;
 
 /// How a line of a commit's message begins that keeps the checkout from it.
@@ -43,13 +44,9 @@ impl<C: Comes> Follows for MainCheckout<C> {
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
-        git(&[
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "origin",
-            &format!("+refs/heads/main:{ORIGIN_MAIN}"),
-        ])?;
+        let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
+        self.folder
+            .fetches_main(|| git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop))?;
         let (here, main) = (git(&["rev-parse", "HEAD"])?, git(&["rev-parse", ORIGIN_MAIN])?);
         if here == main {
             return Ok(Followed::AtMain);
