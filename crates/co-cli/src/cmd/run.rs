@@ -146,8 +146,8 @@ pub enum RunCommand {
     /// script gives it the files as they are now; any other run starts in the folder, and only while no file there has
     /// changed. The folder stays until the run ends.
     ///
-    /// Everybody who may list the queue reads the command's words, so put no secret in them, and run no outsider's
-    /// code here.
+    /// Everybody who may list the queue reads the command's words, so put no secret in them. Run no change here that
+    /// an outsider asks of a repository of yours; a public project of other people may run.
     Add(AddArgs),
     /// Start a script that `by_hand` of lanes.toml names, here and now, with the real cargo and forge on PATH: it writes
     /// what it builds into the clone. Any other is refused.
@@ -185,7 +185,8 @@ pub struct AddArgs {
     /// Go ahead of the runs that wait, for one of the reasons `lanes.toml` lists.
     #[arg(long)]
     front: Option<String>,
-    /// Why only this machine can answer it: one of the reasons `lanes.toml` lists.
+    /// Why only this machine can answer it: one of the reasons `lanes.toml` lists, or any words for a repository that it
+    /// names nowhere, whose runs go to the other machine else.
     #[arg(long)]
     mac: Option<String>,
     /// Why it may never run on this machine, in one line: with the other machine silent it waits until that one answers.
@@ -807,10 +808,6 @@ impl AddArgs {
             .as_deref()
             .map(|reason| lanes.front(reason))
             .transpose()?;
-        self.mac
-            .as_deref()
-            .map(|reason| lanes.stays(reason))
-            .transpose()?;
         let folder = std::env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let look = match self.mac {
@@ -818,6 +815,10 @@ impl AddArgs {
             Some(_) => None,
         };
         let files = Files::of(&folder)?;
+        self.mac
+            .as_deref()
+            .map(|reason| lanes.stays(reason, files.repo.as_ref()))
+            .transpose()?;
         // One sent back by the other machine runs in the main lane.
         let back = queue.starts(files.repo.as_ref(), Lane::Main, lanes)?;
         if matches!(back, Starts::Copy(_)) {
