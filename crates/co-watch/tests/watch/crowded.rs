@@ -172,6 +172,25 @@ impl Crowding {
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
     }
+
+    /// The main branch is red by the run at `url`.
+    fn reddens(&self, url: &str) -> WorkflowRun {
+        let runs = [REPO, "ci.yml", "push", "main"].map(str::to_owned);
+        let red = WorkflowRun {
+            id: 7,
+            workflow: "ci.yml".to_owned(),
+            head: HEAD.parse().expect("a commit"),
+            head_repo: REPO.to_owned(),
+            url: url.to_owned(),
+            started: Timestamp::UNIX_EPOCH.into(),
+            changed: Timestamp::UNIX_EPOCH.into(),
+            conclusion: Some(Conclusion::Failure),
+            attempt: 1,
+        };
+        let kept = &self.github.workflow_runs;
+        kept.lock().expect("the runs").insert(runs, vec![red.clone()]);
+        red
+    }
 }
 
 /// Breaks: count a draft whose tests did not pass, or just now, a fork's or a stranger's; pass over one that is finished;
@@ -383,20 +402,7 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
     let passes = asks(&crowding, "sign", &mends).expect("no place");
     assert!(!passes.contains("makes room"), "{passes}");
 
-    let runs = [REPO, "ci.yml", "push", "main"].map(str::to_owned);
-    let red = WorkflowRun {
-        id: 7,
-        workflow: "ci.yml".to_owned(),
-        head: HEAD.parse().expect("a commit"),
-        head_repo: REPO.to_owned(),
-        url: run.to_owned(),
-        started: Timestamp::UNIX_EPOCH.into(),
-        changed: Timestamp::UNIX_EPOCH.into(),
-        conclusion: Some(Conclusion::Failure),
-        attempt: 1,
-    };
-    let kept = &crowding.github.workflow_runs;
-    kept.lock().expect("the runs").insert(runs, vec![red.clone()]);
+    let red = crowding.reddens(run);
     let other = format!("Mends: {run}1");
     for (branch, text) in [("door", ""), ("bell", "Alone: main is red"), ("lamp", &other)] {
         let why = asks(&crowding, branch, text).expect("no place");
@@ -820,4 +826,24 @@ fn only_what_is_done_counts_and_only_what_may_be_joined_is_told() {
         1,
         "nobody pushed for eleven minutes"
     );
+}
+
+/// Break: let a mend of the red main branch take the place that another was called for.
+#[test]
+fn whoever_was_called_keeps_the_place_when_a_mend_comes() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let asks = |crowding: &Crowding, branch: &str, text: &str| {
+        crowding.judge.refused_at(None, &["c.rs"], text, tip(branch, "a"))
+    };
+    assert!(asks(&crowding, "door", "").is_some());
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("is free for your branch `door`"),
+        "{told:?}"
+    );
+    let run = "https://github.com/ada/company/actions/runs/7";
+    crowding.reddens(run);
+    assert!(asks(&crowding, "oven", &format!("Mends: {run}")).is_some());
+    assert_eq!(asks(&crowding, "door", ""), None);
 }

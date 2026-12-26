@@ -140,7 +140,7 @@ impl Taken {
 
 impl Places<'_> {
     /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
-    /// for a while, and whoever waits longer goes first. What mends the red main branch waits for the ready ones alone.
+    /// for a while, whoever joins the line before it, and among the others whoever waits longer goes first. What mends the red main branch waits for the ready ones alone.
     fn taken(&self, line: &[Finished], own: Option<&PullRequestRef>, branch: Option<&str>) -> Taken {
         let line = line
             .iter()
@@ -148,7 +148,8 @@ impl Places<'_> {
         let line: Vec<&Finished> = line.collect();
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
         let at = line.iter().position(|one| is_own(one)).unwrap_or(line.len());
-        let first = |(place, one): &(usize, &&Finished)| !is_own(one) && (*place < at || one.told.is_some());
+        let called = line.get(at).is_some_and(|one| one.told.is_some());
+        let first = |(place, one): &(usize, &&Finished)| !is_own(one) && (one.told.is_some() || !called && *place < at);
         let waits = |pr: &PullRequestRef| line.iter().any(|one| one.own.as_ref() == Some(pr));
         let mends = line.get(at).is_some_and(|one| one.mends.is_some());
         let takes = |one: &&&OpenPull| Some(&one.pr) != own && !waits(&one.pr) && !(mends && one.draft);
