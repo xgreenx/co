@@ -36,6 +36,7 @@ use crate::about::About;
 use crate::cmd::callers::InClone;
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::{ANSWER, BodyFile, Print};
+use crate::cmd::settings::kept::KeptChecks;
 use crate::{Checked, Command, Context};
 
 /// Record this session's role verdict, which answers the PR author's open ask for that review.
@@ -201,10 +202,14 @@ impl VerdictArgs {
         let early = early.inspect_err(|error| {
             tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft did not read");
         });
-        Ok(match early.ok().flatten() {
+        let asked = match early.ok().flatten() {
             Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
             None => asked,
-        })
+        };
+        Ok(asked.map(|asked| match KeptChecks::told(place, pr) {
+            Some(found) => format!("{asked}{found}\n"),
+            None => asked,
+        }))
     }
 
     /// Asks the daemon for what this session wrote on `pr` while it was a draft, and `does` that with it.
