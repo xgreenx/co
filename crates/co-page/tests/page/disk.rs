@@ -53,7 +53,7 @@ use co_messages::{
             Room,
         },
     },
-    msg::press::routes::FreesDisk as _,
+    msg::press::routes::OwnersDisk as _,
 };
 use co_page::{
     disk::{
@@ -302,6 +302,21 @@ fn the_last_look_is_answered_until_the_next_is_ready() {
     assert!(meanwhile.facts.looking);
     assert_eq!(meanwhile.kinds, looked.kinds);
     page.go.send(()).expect("a machine");
+}
+
+/// Breaks: begin a second look beside the first; or leave the other open pages with the old one.
+#[test]
+fn a_press_measures_once_and_tells_each_page() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let moves = page.room.moves(Part::Disk);
+    page.looks.measure().expect("a look");
+    let begun = page.room.moves(Part::Disk);
+    assert!(begun > moves && page.ask(false).facts.looking);
+    page.looks.measure().expect("the same look");
+    assert_eq!(page.room.moves(Part::Disk), begun);
+
+    page.go.send(()).expect("a machine");
+    assert!(page.settled().facts.looked_at.is_some());
 }
 
 /// Break: leave a hold's reason or its task unscreened, and the page names what it never shows.

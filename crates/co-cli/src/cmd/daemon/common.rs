@@ -265,6 +265,7 @@ impl<'d> Common<'d> {
             judged: Mutex::default(),
         };
         let board = CallBoard::default();
+        let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
@@ -273,6 +274,7 @@ impl<'d> Common<'d> {
             pulls: Arc::new(OpenPulls::of(github.clone())),
             checks: Arc::clone(&checks),
             board: board.clone(),
+            standings: Arc::clone(&standings),
             line: Arc::new(PlaceLine::open(
                 daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
                 Arc::clone(&room),
@@ -291,7 +293,6 @@ impl<'d> Common<'d> {
                 )))
             },
         );
-        let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         Ok(Common {
             waiting: Arc::new(Waiting::of(
                 &BOARD_ACCOUNTS,

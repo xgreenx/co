@@ -139,6 +139,7 @@ pub enum Pressed {
     Skip,
     TakeBack,
     FreeDisk,
+    MeasureDisk,
     Docker,
     SelfMerge,
     Seen,

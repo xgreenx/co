@@ -1,7 +1,10 @@
 //! What a command reads of GitHub on the owner's login goes to the daemon, and comes back as the daemon read it.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
     fmt::Debug,
     path::Path,
     slice,
@@ -109,6 +112,34 @@ impl Daemon for Says {
         _: Duration,
     ) -> Result<Box<RawValue>, Unanswered> {
         Ok(to_raw_value(&GitHubReadRoute::reply(ask, |_| (self.0)()))?)
+    }
+}
+
+/// A daemon whose copy holds every file, and which says of some paths together that they are too long.
+struct Short(fn(&[String]) -> bool);
+
+impl Daemon for Short {
+    fn ask_line(
+        &self,
+        _: &str,
+        ask: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
+        Ok(to_raw_value(&GitHubReadRoute::reply(ask, |read| {
+            let Read::CopiedTexts { paths, .. } = read else {
+                return Err("a read of texts alone");
+            };
+            if (self.0)(&paths) {
+                return Ok(Told::TooLong {
+                    what: "the files".to_owned(),
+                    bytes: 2,
+                    most: 1,
+                });
+            }
+            let texts: HashMap<String, Option<String>> =
+                paths.into_iter().map(|path| (path, None)).collect();
+            Ok(Told::Read(to_raw_value(&texts).expect("the texts")))
+        }))?)
     }
 }
 
@@ -511,6 +542,73 @@ fn a_whole_compare_is_the_daemons_and_else_githubs() {
     assert_eq!(read(Some(Reads(held))), "of-the-copy");
     assert_eq!(gh.tokens(), Vec::<String>::new());
     assert_eq!(read(None), HEAD);
+}
+
+/// Breaks: ask GitHub for files at a commit before the daemon's copy; ask the copy for a branch's, which moves; ask for all
+/// of many files at once, whose answer is too long; or give up where no daemon answers.
+#[test]
+fn files_at_a_commit_come_from_the_daemons_copy_and_else_from_github() {
+    let gh = ScriptedGh::new(&[Answer::ok(format!(
+        r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {{"text": "of-github"}}}}}}}}"#
+    ))]);
+    let daemon = || {
+        let mut held = full();
+        let of = |at: &str| ("acme/r".to_owned(), "a.md".to_owned(), at.to_owned());
+        held.texts.insert(of(HEAD), "of-the-copy".to_owned());
+        Some(Reads(held))
+    };
+    let reads = |daemon| DaemonReads {
+        app: gh.gh().reading_with(Installed).app_alone(),
+        daemon,
+        open: None,
+    };
+    let r = repo("acme/r");
+    let by_copy = reads(daemon());
+    let texts = by_copy.file_texts(&r, &["a.md", "none.md"], HEAD);
+    let texts = texts.expect("the texts");
+    assert_eq!(texts["a.md"].as_deref(), Some("of-the-copy"));
+    assert_eq!(texts["none.md"], None);
+    let many: Vec<String> = (0..600).map(|n| format!("{n}.md")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let Some(Reads(held)) = &by_copy.daemon else {
+        panic!("a daemon")
+    };
+    held.take_calls();
+    let all = by_copy.file_texts(&r, &many, HEAD).expect("the texts");
+    assert_eq!(all.len(), 600);
+    assert_eq!(held.take_calls()["file_texts"].calls, 3);
+    assert_eq!(gh.tokens(), Vec::<String>::new());
+
+    for (daemon, at) in [(daemon(), "main"), (None, HEAD)] {
+        let texts = reads(daemon).file_texts(&r, &["a.md"], at);
+        let texts = texts.expect("the texts");
+        assert_eq!(texts["a.md"].as_deref(), Some("of-github"), "{at}");
+    }
+}
+
+/// Files whose texts are too long for one answer are asked for by halves. Breaks: read all of them from GitHub, a query for
+/// each few; or halve one file without end.
+#[test]
+fn texts_too_long_together_are_asked_for_by_halves() {
+    let long =
+        |paths: &[String]| paths.len() > 2 || paths.contains(&"long.md".to_owned());
+    let gh = ScriptedGh::new(&[Answer::ok(format!(
+        r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {{"text": "of-github"}}}}}}}}"#
+    ))]);
+    let reads = DaemonReads {
+        app: gh.gh().reading_with(Installed).app_alone(),
+        daemon: Some(Short(long)),
+        open: None,
+    };
+    let r = repo("acme/r");
+    let paths = ["a.md", "b.md", "c.md", "d.md", "e.md"];
+    let texts = reads.file_texts(&r, &paths, HEAD).expect("the texts");
+    let mut read: Vec<&str> = texts.keys().map(String::as_str).collect();
+    read.sort_unstable();
+    assert_eq!(read, paths);
+    assert_eq!(gh.tokens(), Vec::<String>::new());
+    let one = reads.file_texts(&r, &["long.md"], HEAD).expect("GitHub's");
+    assert_eq!(one["long.md"].as_deref(), Some("of-github"));
 }
 
 /// Break: ask the daemon for all of them again, or leave out what it could not read, and why.

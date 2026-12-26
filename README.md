@@ -8,7 +8,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 
 | Part | What it does | Commands |
 |---|---|---|
-| Tasks | one folder per task with its history, plan, blockers and open questions, on a git branch of the company's repository | `co task`, `co assign`, `co step`, `co plan`, `co block`, `co ask`, `co answer` |
+| Tasks | one folder per task with its history, plan, blockers and open questions, on a git branch of the company's repository | `co task`, `co assign`, `co step`, `co plan`, `co look`, `co block`, `co ask`, `co answer` |
 | Messages | an inbox for each member; a question stays open until it is answered, handed on or parked | `co msg`, `co next` |
 | Reviews | each reviewer's verdict on a pull request at one commit, and the merge | `co pr`, `co verdict`, `co queue` |
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
@@ -172,6 +172,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
 | [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| [`tests.toml`](crates/co-fixtures/build/tests.toml) | how each runner of tests prints how many ran, beside cargo, nextest and Playwright, which `co` knows |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |

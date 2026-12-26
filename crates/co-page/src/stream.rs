@@ -130,7 +130,7 @@ impl StreamRoute {
 impl Route for StreamRoute {
     const NAME: &'static str = "page.stream";
     type Ask = Stream;
-    type Answer = Answer;
+    type Answer = Changes;
     const WRITES: bool = false;
 }
 
@@ -148,9 +148,6 @@ pub struct Stream {
     /// may show nothing from before that.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub anew: bool,
-    /// Whether the answer is [`Answer::ByTopic`].
-    #[serde(default, skip_serializing_if = "ops::Not::not")]
-    pub by_topic: bool,
 }
 
 /// Which state a caller holds.
@@ -164,39 +161,9 @@ pub struct Held {
     pub topics: BTreeSet<Topic>,
 }
 
-/// What a caller has to change in what it holds. Nothing, where the poll ended without a change.
+/// What a caller has to change in what it holds, each topic by itself. Nothing, where the poll ended without a change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Answer {
-    /// For all its topics as one: whoever asks for other topics than it holds gets the whole of those. What
-    /// [`Entry::Decided`] and [`Entry::Requests`] tell stands in the [`Entry::Epic`].
-    Together(Changes),
-    /// Each topic by itself.
-    ByTopic(TopicChanges),
-}
-
-impl Answer {
-    /// For a caller that lacks nothing, and holds `held` now.
-    fn unchanged(held: Held, by_topic: bool) -> Answer {
-        if by_topic {
-            Answer::ByTopic(TopicChanges {
-                held,
-                topics: BTreeMap::new(),
-            })
-        } else {
-            Answer::Together(Changes {
-                held,
-                whole: false,
-                set: Vec::new(),
-                gone: Vec::new(),
-            })
-        }
-    }
-}
-
-/// What changed in each topic.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TopicChanges {
+pub struct Changes {
     /// What the caller holds after them. A topic that it no longer names goes.
     pub held: Held,
     /// The topics in which something changed, and those that the caller held nothing of.
@@ -207,19 +174,6 @@ pub struct TopicChanges {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopicChange {
     /// Whether it is the whole topic, so that whatever else the caller holds of it goes.
-    pub whole: bool,
-    /// The entries that are new or other than before.
-    pub set: Vec<Entry>,
-    /// The entries that are no more.
-    pub gone: Vec<Key>,
-}
-
-/// What a caller has to change in the state of all its topics.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Changes {
-    /// What the caller holds after them.
-    pub held: Held,
-    /// Whether they are the whole state, so that whatever else the caller holds goes.
     pub whole: bool,
     /// The entries that are new or other than before.
     pub set: Vec<Entry>,
@@ -381,20 +335,9 @@ pub struct StreamEpic {
     #[serde(flatten)]
     pub facts: EpicFacts,
     /// What else it is; none where the task came or went between the two reads, and the next look tells.
-    pub more: Option<EpicMore>,
+    pub more: Option<TaskMore>,
     /// Its unfinished rows in their order. One the page never shows is none, so each stands at its place.
     pub rows: Vec<Option<Subtask>>,
-}
-
-/// What an open task is beyond its [`EpicFacts`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EpicMore {
-    /// What the table does not say of it.
-    #[serde(flatten)]
-    pub more: TaskMore,
-    /// What is listed of it; none in an [`Answer::ByTopic`], where each list is an entry.
-    #[serde(flatten)]
-    pub lists: Option<TaskLists>,
 }
 
 /// The owner's decisions in an open task.
@@ -498,20 +441,6 @@ pub struct OffUntil {
     pub until: At,
 }
 
-impl StreamEpic {
-    /// The same with its `lists` in it.
-    fn with(&self, lists: Option<(&TaskRequests, &TaskDecided)>) -> StreamEpic {
-        let mut epic = self.clone();
-        if let Some(more) = &mut epic.more {
-            more.lists = lists.map(|(requests, decided)| TaskLists {
-                prs: requests.prs.clone(),
-                decisions: decided.decisions.clone(),
-            });
-        }
-        epic
-    }
-}
-
 impl Entry {
     /// What names it.
     pub fn key(&self) -> Key {
@@ -591,7 +520,7 @@ impl Entry {
                             }),
                             Entry::Requests(TaskRequests { task, prs }),
                         ]);
-                        EpicMore { more, lists: None }
+                        more
                     });
             entries.push(Entry::Epic(Box::new(StreamEpic {
                 more,
@@ -672,40 +601,6 @@ impl Kept {
     fn after(&self, from: u64) -> Vec<Entry> {
         let moved = self.entries.values().filter(|(change, _)| *change > from);
         moved.map(|(_, entry)| entry.clone()).collect()
-    }
-
-    /// The same, with the lists of each task in its [`Entry::Epic`].
-    fn joined_after(&self, from: u64) -> Vec<Entry> {
-        let joined = self
-            .entries
-            .values()
-            .filter_map(|(change, entry)| match entry {
-                Entry::Decided(_) | Entry::Requests(_) => None,
-                Entry::Epic(epic) => {
-                    let lists = self.lists(&epic.facts.id);
-                    let last = lists.map_or(*change, |(moved, ..)| moved.max(*change));
-                    (last > from).then(|| {
-                        Entry::Epic(Box::new(epic.with(lists.map(|(_, lists)| lists))))
-                    })
-                }
-                entry => (*change > from).then(|| entry.clone()),
-            });
-        joined.collect()
-    }
-
-    /// The lists of `task`, with the change that last moved one; none where the task is read by half.
-    fn lists(&self, task: &TaskId) -> Option<(u64, (&TaskRequests, &TaskDecided))> {
-        let (listed, Entry::Requests(requests)) =
-            self.entries.get(&Key::Requests(task.clone()))?
-        else {
-            return None;
-        };
-        let (said, Entry::Decided(decided)) =
-            self.entries.get(&Key::Decided(task.clone()))?
-        else {
-            return None;
-        };
-        Some((*listed.max(said), (requests, decided)))
     }
 }
 
@@ -808,23 +703,13 @@ impl State {
     }
 
     /// What a caller that asks for the topics of `held` and holds `known` lacks; none where it lacks nothing.
-    fn since(&self, known: Option<&Held>, held: &Held, by_topic: bool) -> Option<Answer> {
+    fn since(&self, known: Option<&Held>, held: &Held) -> Option<Changes> {
         // Numbers of this daemon, none from before an entry that is forgotten.
         let here = |known: &&Held| {
             known.started == held.started
                 && (self.forgotten..=self.change).contains(&known.change)
         };
         let known = known.filter(here);
-        if by_topic {
-            self.each_since(known, held).map(Answer::ByTopic)
-        } else {
-            self.all_since(known.filter(|known| known.topics == held.topics), held)
-                .map(Answer::Together)
-        }
-    }
-
-    /// The same for each topic by itself.
-    fn each_since(&self, known: Option<&Held>, held: &Held) -> Option<TopicChanges> {
         let changes = self.asked(held).map(|(topic, kept)| {
             let from = known.filter(|known| known.topics.contains(topic));
             let from = from.map(|known| known.change);
@@ -841,30 +726,9 @@ impl State {
                 change.whole || !change.set.is_empty() || !change.gone.is_empty()
             })
             .collect();
-        (!topics.is_empty()).then(|| TopicChanges {
+        (!topics.is_empty()).then(|| Changes {
             held: held.clone(),
             topics,
-        })
-    }
-
-    /// The same for all topics as one, of which it holds all or nothing.
-    fn all_since(&self, known: Option<&Held>, held: &Held) -> Option<Changes> {
-        let from = known.map(|known| known.change);
-        let asked = self.asked(held);
-        let set: Vec<Entry> = asked
-            .flat_map(|(_, kept)| kept.joined_after(from.unwrap_or(0)))
-            .collect();
-        let gone = self.gone_after(from).filter(|key| {
-            held.topics.contains(&key.topic())
-                && !matches!(key, Key::Decided(_) | Key::Requests(_))
-        });
-        let gone: Vec<Key> = gone.cloned().collect();
-        let lacks = from.is_none() || !set.is_empty() || !gone.is_empty();
-        lacks.then(|| Changes {
-            held: held.clone(),
-            whole: from.is_none(),
-            set,
-            gone,
         })
     }
 
@@ -895,7 +759,7 @@ struct Marks {
 /// What a look brought one caller.
 enum Found {
     /// What it lacks.
-    Changes(Answer),
+    Changes(Changes),
     /// It lacks nothing, and holds this now, until something moves on from `marks` or a topic is worked out again at
     /// `next`.
     Nothing {
@@ -964,7 +828,7 @@ impl Streams {
             change: state.change,
             topics: sources.iter().map(|source| source.topic()).collect(),
         };
-        match state.since(ask.known.as_ref(), &held, ask.by_topic) {
+        match state.since(ask.known.as_ref(), &held) {
             Some(changes) => Found::Changes(changes),
             None => Found::Nothing { held, marks, next },
         }
@@ -977,7 +841,7 @@ impl Serves for Streams {
 
     /// What the caller lacks, at once or as soon as there is something, else nothing once the poll ends. Refused once
     /// the changes are heard no more.
-    fn serve(&self, mut ask: Stream) -> Result<Answer, Refusal> {
+    fn serve(&self, mut ask: Stream) -> Result<Changes, Refusal> {
         let waiting = Waiting::of(&self.waiting, StreamRoute::WAITS)?;
         let deadline = Instant::now() + ask.poll.min(StreamRoute::POLL);
         let sources = self.asked(&ask.topics);
@@ -986,7 +850,7 @@ impl Serves for Streams {
                 return Err(Refusal::new(DEAF));
             }
             let (held, marks, next) = match self.look(&sources, &ask) {
-                Found::Changes(answer) => break answer,
+                Found::Changes(changes) => break changes,
                 Found::Nothing { held, marks, next } => (held, marks, next),
             };
             ask.anew = false;
@@ -996,7 +860,10 @@ impl Serves for Streams {
                     .then_some(())
             };
             if self.room.wait(until, news).is_none() && until == deadline {
-                break Answer::unchanged(held, ask.by_topic);
+                break Changes {
+                    held,
+                    topics: BTreeMap::new(),
+                };
             }
         };
         drop(waiting);

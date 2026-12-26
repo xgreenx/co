@@ -1,0 +1,1 @@
+- **`co order` and `co task show` say who looks at a merged row:** who has its last look and since when, or that it is free, and what it waits for. A row that did not work shows who saw it, when and what, until somebody takes it.

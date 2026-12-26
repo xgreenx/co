@@ -249,6 +249,7 @@ use reads::{
     OwnersReads,
 };
 use serves::{
+    GitHubParts,
     Rehearsal,
     Serves,
 };
@@ -714,7 +715,15 @@ impl Daemon {
             Serves::Copy(_) => Parts::default(),
             Serves::Rehearsal(_) => Parts::rehearsed(&Build::at(main.join(BUILD))),
         };
-        let github = Arc::new(serves.github(&main, &parts.watched, &refused, &asked));
+        let github = Arc::new(serves.github(
+            &main,
+            GitHubParts {
+                watched: &parts.watched,
+                refused: &refused,
+                asked: &asked,
+                copies: &copies,
+            },
+        ));
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic())
             .looking(second_look);
         Ok(Daemon {
@@ -1140,7 +1149,7 @@ impl Daemon {
     }
 
     /// The offers of the free rows, over `room` and the members of `kept`.
-    fn offers(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> LiveOffers {
+    pub(crate) fn offers(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> LiveOffers {
         LiveOffers {
             looks: self.looks(room, &self.github(), Arc::clone(kept) as _),
             build: self.build.clone(),
@@ -1219,7 +1228,7 @@ impl Daemon {
             // A verdict waits for no limit of the App's.
             github: self
                 .serves
-                .github(&self.main, &self.parts.watched, &self.refused, &self.asked)
+                .github(&self.main, self.github_parts())
                 .with_reserve(),
             compares: Arc::clone(&self.linter.copies) as Arc<dyn TellsCompares>,
             build: Build::at(self.main.join(BUILD)),
@@ -1227,14 +1236,18 @@ impl Daemon {
         }
     }
 
+    fn github_parts(&self) -> GitHubParts<'_> {
+        GitHubParts {
+            watched: &self.parts.watched,
+            refused: &self.refused,
+            asked: &self.asked,
+            copies: &self.linter.copies,
+        }
+    }
+
     /// GitHub, as what it serves may reach it.
     pub fn github(&self) -> Arc<Gh> {
-        Arc::new(self.serves.github(
-            &self.main,
-            &self.parts.watched,
-            &self.refused,
-            &self.asked,
-        ))
+        Arc::new(self.serves.github(&self.main, self.github_parts()))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

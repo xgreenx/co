@@ -1,6 +1,7 @@
 //! Whose reads on the owner's login the daemon runs, and what it says to the others.
 
 use std::{
+    collections::HashMap,
     fs,
     io,
     process::{
@@ -87,8 +88,39 @@ impl TellsCompares for Alike {
         })
     }
 
+    fn listed(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+        self.compare(repo, pair)
+    }
+
     fn holds(&self, _: &Repo, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
         Ok(true)
+    }
+
+    fn fork(&self, _: &Repo, (base, _): (&Sha, &Sha)) -> Result<Sha, GitHubError> {
+        Ok(base.clone())
+    }
+
+    fn parents(&self, _: &Repo, _: &Sha) -> Result<Vec<Sha>, GitHubError> {
+        Ok(Vec::new())
+    }
+
+    fn commits(
+        &self,
+        _: &Repo,
+        (_, head): (&Sha, &Sha),
+    ) -> Result<Vec<Sha>, GitHubError> {
+        Ok(vec![head.clone()])
+    }
+
+    /// Each file holds the commit it is read at.
+    fn texts(
+        &self,
+        _: &Repo,
+        at: &Sha,
+        paths: &[&str],
+    ) -> Result<HashMap<String, Option<String>>, GitHubError> {
+        let text = |path: &&str| ((*path).to_owned(), Some(at.to_string()));
+        Ok(paths.iter().map(text).collect())
     }
 }
 
@@ -350,9 +382,9 @@ fn a_read_of_cos_own_has_the_same_bounds() {
     assert!(why.contains("the installed co alone"), "{why}");
 }
 
-/// Breaks: ask GitHub for a compare that the copy is asked for; or copy a repository of another account, a public one too.
+/// Breaks: ask GitHub for a compare or for texts that the copy is asked for; or copy a repository of another account, a public one too.
 #[test]
-fn a_compare_comes_from_the_copy_of_a_repository_of_ours() {
+fn compares_and_texts_come_from_the_copy_of_a_repository_of_ours() {
     let desk = Desk::over(Open);
     let compared = |repo: &str| {
         let [base, head] =
@@ -368,6 +400,22 @@ fn a_compare_comes_from_the_copy_of_a_repository_of_ours() {
     let read = desk.own(process::id(), &trunk("eve/open"));
     assert!(matches!(read, Ok(Told::Read(_))), "{read:?}");
     let outside = compared("eve/open").expect_err("a refusal");
+    assert!(outside.contains("not on the account eve"), "{outside}");
+
+    let texts = |repo: &str| {
+        let read = Read::CopiedTexts {
+            repo: repo.parse().expect("a repository"),
+            paths: vec!["a.rs".to_owned()],
+            at: "c".repeat(40).parse().expect("a commit"),
+        };
+        desk.own(process::id(), &read)
+    };
+    let own = texts("ada/company").expect("an answer");
+    assert!(
+        matches!(&own, Told::Read(answer) if answer.get().contains(&"c".repeat(40))),
+        "{own:?}"
+    );
+    let outside = texts("eve/open").expect_err("a refusal");
     assert!(outside.contains("not on the account eve"), "{outside}");
 }
 

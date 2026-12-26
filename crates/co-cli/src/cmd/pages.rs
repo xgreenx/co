@@ -9,6 +9,7 @@ use std::{
 
 use co_core::{
     Build,
+    Found,
     Refusal,
     TaskId,
     daemon::{
@@ -201,6 +202,10 @@ impl Pages<'_> {
             }
         }
         for (look, found) in reminders.looked(id.as_str()).take(LOOKED_SHOWN) {
+            let found = match found {
+                Found::Works(seen) => format!("still works: {seen}"),
+                Found::Fails(finding) => format!("works no more: {finding}"),
+            };
             looks += &format!("  {} {found}\n", look.row);
         }
         if !looks.is_empty() {

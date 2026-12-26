@@ -93,6 +93,7 @@ pub use board::{
     HearRoute,
     NotTaken,
     OpenSeat,
+    ReadingRoute,
     SeatTakes,
     TakeRoute,
 };
@@ -157,8 +158,8 @@ pub struct Calls<G, A> {
 struct Reviews {
     /// Its open seats.
     vacant: Vec<Vacant>,
-    /// Whether a reviewer's changes stand, so that its author has to push.
-    changes: bool,
+    /// Whose changes stand, by name, so that its author has to push.
+    changes: Vec<String>,
 }
 
 /// What a pass leaves for the next one.
@@ -611,7 +612,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         groups.retain(|group| *group != [MANAGER]);
         let mut turns = task.turns(carry);
         let reviews = turns.reviews(pr, Some(&live.sha))?;
-        let changes = !turns.objectors(pr, Some(&live.sha), None)?.is_empty();
+        let objectors = turns.objectors(pr, Some(&live.sha), None)?;
+        let objecting: BTreeSet<&str> =
+            objectors.into_iter().map(|(member, _)| member).collect();
+        let changes = objecting
+            .into_iter()
+            .map(|member| task.names.get(member).map_or(member, String::as_str))
+            .map(str::to_owned)
+            .collect();
         let cast = Cast(reviews.into_values().collect());
         let answered = |group: &Group| {
             cast.0
@@ -1132,7 +1140,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 let followed = Followed {
                     author: one.author.clone(),
                     seats: Vec::new(),
-                    changes: *changes,
+                    changes: changes.clone(),
                 };
                 shown.insert(one.pr.clone(), followed);
                 continue;
@@ -1171,7 +1179,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 Followed {
                     author: one.author.clone(),
                     seats: seen,
-                    changes: *changes,
+                    changes: changes.clone(),
                 },
             );
             calls.insert(url, out);

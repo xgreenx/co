@@ -348,6 +348,7 @@ impl Reader {
                     unled: _,
                     beside: _,
                     lifts: _,
+                    taken: _,
                 } = &**verdict;
                 let did = Did::Judged {
                     pr: subject.pull_request().cloned(),
@@ -414,6 +415,11 @@ impl Reader {
             | Body::Resumed(_)
             | Body::Unplaced(_)
             | Body::RowCancelled(_)
+            | Body::LookOpened(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
             | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)

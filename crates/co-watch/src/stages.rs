@@ -71,10 +71,7 @@ use co_store::{
     Waits,
     order::Subtask,
     raised::TellsQuestions as _,
-    roster::{
-        Hold,
-        Roster,
-    },
+    roster::Hold,
     settings::Settings,
     steps::RowSteps,
     store::{
@@ -82,6 +79,7 @@ use co_store::{
         StoreError,
     },
     task::{
+        Helped,
         Task,
         Tasks as _,
     },
@@ -102,7 +100,10 @@ use crate::{
         OpenRequests,
         Told as Kept,
     },
-    taken::Taken,
+    taken::{
+        Rests,
+        Taken,
+    },
 };
 
 mod last;
@@ -301,7 +302,7 @@ impl OpenRow<'_> {
         &self,
         times: &Times,
         plan: &[Row],
-        roster: &Roster,
+        rests: Rests<'_>,
         now: Timestamp,
     ) -> Option<TimeUsed> {
         let taken = Taken::of(self.task, self.row.id())?;
@@ -314,7 +315,7 @@ impl OpenRow<'_> {
         let merges: Option<Vec<Timestamp>> = merges.collect();
         let last = merges.and_then(|merges| merges.into_iter().max());
         let until = last.map_or(now, |last| last.max(since));
-        let clock = taken.clock(self.row, roster, Vec::new(), until);
+        let clock = taken.clock(self.row, rests, Vec::new(), until);
         let since_merge = last.map(|last| now.duration_since(last).into());
         let parts = TimeParts::of(&clock, since_merge);
         Some(TimeUsed {
@@ -529,9 +530,18 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             None
         });
         let now = self.clock.now();
+        let takes = rows
+            .iter()
+            .filter_map(|one| one.task.row_takes.get(one.row.id()));
+        let first = takes.map(|take| Timestamp::from(take.at)).min();
+        let helped = Helped::of(tasks.iter().map(Arc::as_ref), first.unwrap_or(now));
         let used: Vec<Option<TimeUsed>> = self.staff.read(|_, roster| {
+            let rests = Rests {
+                roster,
+                helped: &helped,
+            };
             let used = |one: &OpenRow| {
-                one.time(times.as_ref()?, waits.rows(&one.task.id), roster, now)
+                one.time(times.as_ref()?, waits.rows(&one.task.id), rests, now)
             };
             rows.iter().map(used).collect()
         })?;
@@ -573,10 +583,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             let steps = steps
                 .get(task.id.as_str())
                 .and_then(|steps| steps.of_row(row.id()));
+            // Its builder is done with a row that somebody looks at, whatever steps are open.
+            let to_do = steps.filter(|_| task.open_look(row.id()).is_none());
             let mut stood = Stood::of(
                 &waits.state(&task.id, row),
                 &requests,
-                steps,
+                to_do,
                 task.moved(row, prs),
             );
             if stood.next == Next::Write && resting.holds(task, row) {
@@ -585,7 +597,8 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
-            rows_told.insert(key, Standing::of(&stood, &requests, steps, used));
+            let standing = Standing::of(&stood, &requests, steps, used);
+            rows_told.insert(key, standing.with_look(task, row.id()));
         }
         Ok(Stages {
             before: self.last.keep(ask.task.as_ref(), &rows_told, &left_out),

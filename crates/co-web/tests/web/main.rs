@@ -16,6 +16,7 @@ use std::{
         UnixStream,
     },
     path::PathBuf,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -170,13 +171,13 @@ use co_page::{
         Walked,
     },
     stream::{
-        Answer,
         Changes,
         Held,
         Key,
         Stream,
         StreamRoute,
         Topic,
+        TopicChange,
     },
     switches::{
         Quiet,
@@ -1759,7 +1760,8 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 
 /// Break: leave out what the page holds, and it gets the whole state at every change; or keep a copy of the answer, and
 /// a page that waits gets an old one at once; or refuse or answer whole a page that knows no topics; or let one that asks
-/// for a new look wait for a change; or drop its wish to hold each topic by itself.
+/// for a new look wait for a change; or refuse the word of one that says it holds each topic by
+/// itself.
 #[test]
 fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let held = Held {
@@ -1772,12 +1774,17 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
             change: 8,
             ..held.clone()
         },
-        whole: false,
-        set: Vec::new(),
-        gone: vec![Key::Epic("T-0001".parse().expect("a task"))],
+        topics: [(
+            Topic::Table,
+            TopicChange {
+                gone: vec![Key::Epic("T-0001".parse().expect("a task"))],
+                ..TopicChange::default()
+            },
+        )]
+        .into(),
     };
-    let company = Company::default()
-        .replies::<StreamRoute>(&Reply::Answer(Answer::Together(changes.clone())));
+    let company =
+        Company::default().replies::<StreamRoute>(&Reply::Answer(changes.clone()));
     let page = Page::of(company.clone());
 
     let known = "started=2026-05-04T09:00:00%2B00:00&change=7&of=table,staff";
@@ -1820,7 +1827,6 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
                 topics,
                 poll,
                 anew,
-                by_topic: false,
             }]
         );
     }
@@ -1832,18 +1838,13 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
         topics: staff(),
         poll: Duration::ZERO,
         anew: true,
-        by_topic: false,
     };
-    let by_topic = Stream {
-        by_topic: true,
-        ..asked.clone()
-    };
-    assert_eq!(company.asked::<StreamRoute>(), [asked]);
+    assert_eq!(company.asked::<StreamRoute>(), slice::from_ref(&asked));
 
     page.get(&format!(
         "/answers/page.stream?{known}&topics=staff&anew=true&by_topic=true"
     ));
-    assert_eq!(company.asked::<StreamRoute>(), [by_topic]);
+    assert_eq!(company.asked::<StreamRoute>(), [asked]);
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
@@ -1924,15 +1925,21 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
             change: 7,
             topics: [Topic::Table].into(),
         },
-        whole: true,
-        set: Vec::new(),
-        gone: (1..100).map(Key::Item).collect(),
+        topics: [(
+            Topic::Table,
+            TopicChange {
+                whole: true,
+                gone: (1..100).map(Key::Item).collect(),
+                ..TopicChange::default()
+            },
+        )]
+        .into(),
     };
     let page = Page::of(
         Company::default()
             .replies::<TasksRoute>(&Reply::Answer(standing))
             .replies::<WaitsRoute>(&Reply::Answer(waits))
-            .replies::<StreamRoute>(&Reply::Answer(Answer::Together(changes))),
+            .replies::<StreamRoute>(&Reply::Answer(changes)),
     );
     let takes = |path: &str, encodings: &str| {
         let answer = page.bytes(&format!(

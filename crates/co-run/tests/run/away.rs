@@ -4,6 +4,7 @@ use std::{
     collections::BTreeSet,
     error::Error,
     fs,
+    io::Write,
     os::unix::fs::symlink,
     path::{
         Path,
@@ -17,6 +18,7 @@ use std::{
             Ordering,
         },
     },
+    thread,
     time::Duration,
 };
 
@@ -33,14 +35,17 @@ use co_run::{
     Away,
     Files,
     Goes,
+    Hosted,
     Job,
     Lane,
     Lanes,
     Machine,
     Reach,
+    Runs,
     Search,
     Sends,
     Stays,
+    Tests,
     What,
 };
 use tempfile::TempDir;
@@ -257,6 +262,7 @@ impl Bench {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
         })
     }
@@ -320,6 +326,52 @@ impl Bench {
     }
 }
 
+/// GitHub, which says that the tests passed and keeps what the run pushed.
+#[derive(Default)]
+pub(crate) struct Github {
+    /// Where it holds the repository; nowhere for one that hears of no commit.
+    pub(crate) shown: PathBuf,
+    /// A pipe that hears once the branch is there, where the tests then go on without an end.
+    pub(crate) line: Option<PathBuf>,
+    /// The queue's folder, where the run leaves its number for its commit.
+    pub(crate) queue: PathBuf,
+}
+
+impl Tests for Github {
+    fn ended(
+        &self,
+        _: &Hosted,
+        (id, job): (u64, &Job),
+        log: &mut dyn Write,
+        push: &dyn Fn() -> Result<(), Stays>,
+    ) -> Result<i32, Stays> {
+        let odd = |error: Box<dyn Error>| Stays::Shut(error.to_string());
+        Runs::at(&self.queue)
+            .and_then(|runs| runs.hears_of(&job.commit, id))
+            .map_err(|error| odd(error.into()))?;
+        push()?;
+        let holds = [
+            "for-each-ref",
+            "--format=%(refname)",
+            "--points-at",
+            job.commit.as_str(),
+        ];
+        let holds = Bench::git_in(&self.shown, &holds).map_err(odd)?;
+        let list = format!("{}:macos-tests.txt", job.commit);
+        let list = Bench::git_in(&self.shown, &["show", &list]).map_err(odd)?;
+        writeln!(log, "{holds} runs {}", list.replace('\n', ", "))
+            .map_err(|error| odd(error.into()))?;
+        if let Some(line) = &self.line {
+            let told = fs::write(line, "up\n");
+            told.map_err(|error| odd(error.into()))?;
+            loop {
+                thread::park();
+            }
+        }
+        Ok(0)
+    }
+}
+
 /// Counts the programs that start.
 #[derive(Default)]
 struct Counts(AtomicUsize);
@@ -365,6 +417,7 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
     let what = bench.run(&TEST)?;
     let github = format!("file://{}", bench.folder().join("github").display());
     let asked = Arc::new(Calls::of("ls-remote"));
+    let hears = Github::default();
     let sends = |machine| -> Outcome<Sends<'_>> {
         Ok(Sends {
             leaves: bench.lanes.leaving().ok_or("nothing leaves")?.clone(),
@@ -372,6 +425,7 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
             search: &Finds,
             runner: asked.clone(),
             machine,
+            tests: &hears,
         })
     };
     let repo = "acme/tool".parse()?;
@@ -691,7 +745,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the names a run picks tests by; count a function that is no test, a test of another program, or a part of
+/// Breaks: leave out the names a run picks tests by, or those in a module for macOS as a whole; count a function that is no
+/// test, a test of another program, or a part of
 /// a name where a whole one stands; keep a test or a check of such a file here; miss it among the files left unbuilt; or
 /// count what `cfg!` alone tells apart.
 #[test]
@@ -699,7 +754,10 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
     bench.commit(&[
         ("tests/main.rs", &format!("{MAC}mod launch;\nmod plain;\n")),
-        ("tests/launch.rs", "fn starts() {}\n"),
+        (
+            "tests/launch.rs",
+            "fn helps() {}\n\n#[test]\nfn starts() {}\n",
+        ),
         ("tests/plain.rs", "fn adds() {}\n"),
         (
             "tests/power.rs",
@@ -718,6 +776,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     for command in [
         &["cargo", "test"][..],
         &["cargo", "test", "--test", "launch", "adds"],
+        &["cargo", "test", "--test", "launch", "helps"],
         &["cargo", "test", "file"],
         &["cargo", "test", "-p=launch", "--test=launch", "adds"],
         &["cargo", "test", "--test", "main", "lid"],
@@ -730,6 +789,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     for command in [
         &["cargo", "test", "--workspace", "launch"][..],
         &["cargo", "test", "--workspace", "launch::starts"],
+        &["cargo", "test", "--test", "launch", "starts"],
         &["cargo", "test", "--workspace", "lid"],
         &["cargo", "test", "--test", "power", "lid"],
         &["cargo", "test", "--test", "power", "a_lid"],
@@ -1177,5 +1237,138 @@ fn a_browser_run_asks_for_no_more_workers_than_a_place_has_threads() -> Outcome 
     bench.job(&browsers(&["--workers=4"])?)?;
     bench.job(&browsers(&["--retries", "5"])?)?;
     bench.job(&bench.run(&["cargo", "test", "-j", "5"])?)?;
+    Ok(())
+}
+
+/// The settings by which GitHub's macOS machines run the tests of two files.
+const HOSTED: &str = r#"
+[leaves.hosted."acme/tool"]
+files = ["tests/command/sandbox.rs", "tests/cli.rs"]
+branch = "macos/"
+jobs = ["Tests on macOS"]
+"#;
+
+/// A bench with tests that start a sandbox: a module for macOS alone, and one test beside others.
+pub(crate) fn sandboxes() -> Outcome<Bench> {
+    let bench = Bench::with(&format!("{SETTINGS}{HOSTED}"))?;
+    let starts = "#[test]\nfn a_door_stays_shut() {}\n";
+    bench.commit(&[
+        ("tests/command/main.rs", &format!("{MAC}mod sandbox;\n")),
+        ("tests/command/sandbox.rs", starts),
+        (
+            "tests/cli.rs",
+            &format!(
+                "#[test]\nfn lists() {{}}\n\n{MAC}#[test]\nfn a_run_is_boxed() {{}}\n"
+            ),
+        ),
+        (
+            "tests/power.rs",
+            &format!("{MAC}#[test]\nfn a_lid_closes() {{}}\n"),
+        ),
+    ])?;
+    bench.push("main")?;
+    Ok(bench)
+}
+
+/// Breaks: leave the settings' files out of the choice; count a test that every system runs; count a whole suite.
+#[test]
+fn a_test_that_starts_a_sandbox_goes_to_github_s_mac_by_its_file() -> Outcome {
+    let bench = sandboxes()?;
+    let hosted =
+        |words: &[&str]| -> Outcome<bool> { Ok(bench.job(&bench.run(words)?)?.hosted) };
+    for words in [
+        &["cargo", "test", "--test", "command", "sandbox"][..],
+        &["cargo", "test", "--test", "command", "a_door_stays_shut"],
+        &["cargo", "test", "--workspace", "sandbox::a_door"],
+        &["cargo", "test", "--test", "cli", "boxed"],
+    ] {
+        assert!(hosted(words)?, "{words:?}");
+    }
+    for words in [
+        &["cargo", "test", "--test", "command"][..],
+        &["cargo", "test", "--test", "cli", "lists"],
+        &["cargo", "test", "--test", "other", "sandbox"],
+        &["cargo", "clippy"],
+    ] {
+        assert!(!hosted(words)?, "{words:?}");
+    }
+    // One of another file stays on this machine, as before.
+    bench.stays(
+        "picks tests for macOS",
+        &bench.run(&["cargo", "test", "--test", "power", "lid"])?,
+    )?;
+    Ok(())
+}
+
+/// The commit of such a run holds its files, those not pushed yet too once their owner says so, and the tests that its
+/// words pick. Breaks: leave the list out; push the clone's commit alone; ask nobody.
+#[test]
+fn what_is_pushed_for_github_s_mac_is_the_run_s_files_and_its_tests() -> Outcome {
+    let bench = sandboxes()?;
+    let tree = bench.edited("src/lib.rs", "fn new() {}\n")?;
+    let what = What {
+        tree: Some(tree),
+        ..bench.run(&["cargo", "test", "--test", "cli", "boxed", "lid"])?
+    };
+    let Goes::Not(why) = bench.goes(&what)? else {
+        return Err("nobody said that they may be public".into());
+    };
+    assert!(why.contains("`--public` lets everybody read them"), "{why}");
+    let what = What {
+        public: true,
+        ..what
+    };
+    let job = bench.job(&what)?;
+    let show = |file: &str| bench.git(&["show", &format!("{}:{file}", job.commit)]);
+    assert_eq!(show("src/lib.rs")?, "fn new() {}");
+    assert_eq!(show("macos-tests.txt")?, "suite cli\nname boxed\nname lid");
+    Ok(())
+}
+
+/// Nothing that strangers may not read goes to a public branch, nothing that changes what GitHub's machines do, and whoever
+/// adds the run hears who can run it. Breaks: run it here all the same; leave out the look at `.github/`; compare it with the commit
+/// that main and the run share.
+#[test]
+fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome {
+    let bench = sandboxes()?;
+    let words = ["cargo", "test", "--test", "cli", "boxed"];
+    bench.git(&["switch", "-q", "-c", "private-door"])?;
+    bench.commit(&[("src/lib.rs", "fn door() {}\n")])?;
+    let added = |public| -> Outcome<What> {
+        Ok(What {
+            public,
+            ..bench.run(&words)?
+        })
+    };
+    // The word of whoever adds the run opens no hidden branch.
+    let private = bench.goes(&added(true)?)?;
+    let Goes::Not(why) = private else {
+        return Err(format!("{private:?}").into());
+    };
+    assert!(
+        why.contains("nobody outside may see the branch private-door yet"),
+        "{why}"
+    );
+    assert!(
+        why.contains("ask a team lead, who runs it with `--mac unpublished`"),
+        "{why}"
+    );
+
+    bench.git(&["switch", "-q", "main"])?;
+    bench.commit(&[(".github/workflows/ci.yml", "on: push\n")])?;
+    bench.push("known")?;
+    let changed = bench.goes(&bench.run(&words)?)?;
+    assert!(
+        matches!(&changed, Goes::Not(why) if why.contains("its .github/workflows/ci.yml is not that of main")),
+        "{changed:?}"
+    );
+    // Nor does an older copy than that of main.
+    bench.push("main")?;
+    bench.git(&["switch", "-q", "-c", "older", "HEAD~1"])?;
+    let older = bench.goes(&bench.run(&words)?)?;
+    assert!(
+        matches!(&older, Goes::Not(why) if why.contains("is not that of main")),
+        "{older:?}"
+    );
     Ok(())
 }

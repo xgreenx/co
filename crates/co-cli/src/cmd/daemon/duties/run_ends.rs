@@ -1,8 +1,12 @@
 use std::sync::Arc;
 
-use co_core::Refusal;
+use co_core::{
+    Refusal,
+    System,
+};
 use co_run::Runs as Queue;
 use co_watch::{
+    leftbranches::LeftBranches,
     runends::RunEnds,
     runsover::RunsOver,
 };
@@ -11,7 +15,7 @@ use super::Starting;
 use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
-    /// Starts [`RunsOver`] and [`RunEnds`].
+    /// Starts [`RunsOver`], [`LeftBranches`] and [`RunEnds`].
     pub(crate) fn run_ends(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
@@ -32,9 +36,16 @@ impl Starting<'_> {
                 settings: daemon.settings.clone(),
             };
             self.start(over)?;
+            self.start(LeftBranches {
+                build: daemon.build.clone(),
+                runs: runs.clone(),
+                checkout: daemon.main.clone(),
+                runner: Arc::new(System::default()),
+            })?;
             let room = Arc::clone(room);
             self.start(RunEnds {
                 runs,
+                build: daemon.build.clone(),
                 staff,
                 room,
                 due: None,

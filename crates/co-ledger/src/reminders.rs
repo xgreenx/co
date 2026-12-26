@@ -3,6 +3,7 @@
 
 use co_core::{
     At,
+    Found,
     Refusal,
     ReminderId,
     blank,
@@ -20,7 +21,6 @@ use serde::{
 };
 use std::{
     collections::BTreeMap,
-    fmt,
     str::FromStr,
     sync::LazyLock,
 };
@@ -70,25 +70,6 @@ pub struct Look {
     pub by: String,
     /// Their role: another member of it looks where they are gone.
     pub role: String,
-}
-
-/// What a later look found.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Found {
-    /// It still works, and this was seen.
-    Works(String),
-    /// It does not: the finding.
-    Fails(String),
-}
-
-impl fmt::Display for Found {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Found::Works(seen) => write!(f, "still works: {seen}"),
-            Found::Fails(finding) => write!(f, "works no more: {finding}"),
-        }
-    }
 }
 
 /// The open reminders, each one added less each one done, by id, and how many were ever added.
