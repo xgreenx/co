@@ -2,9 +2,9 @@
 //! compiler (`RUSTC_WORKSPACE_WRAPPER`) and has it write down each function as it first lowers it.
 //!
 //! A list begins with `<form>\t<crate>\t<the compiler's commit>`. Then comes `F\t<function>\t<file>:<line>` for each
-//! function, and `V\t<name>\t<file>:<line>` for each constant and static. Below it stand `T\t<type>\t<file>:<line>` for each type that it holds, written or not,
-//! and `C\t<name>\t<file>:<line>` for each function, constant and static that it names. A constant in a pattern is in no
-//! list: the compiler has put its value there.
+//! function, and `V\t<name>\t<file>:<line>` for each constant and static. Below it stand `T\t<type>\t<file>:<line>` for
+//! each type that it holds, written or not, and `C\t<name>\t<file>:<line>` for each function, constant and static that it
+//! names. A constant in a pattern is in no list: the compiler has put its value there.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -169,19 +169,22 @@ impl<'t> Lowered<'t> {
         let name = Lowered::named(head)?;
         let place = self.0.lines().find_map(|line| {
             let (_, note) = line.rsplit_once("// return place in scope ")?;
-            Some(line_of(note.split_once(" at ")?.1))
+            // What the compiler adds, such as the `main` of a test program, stands nowhere in the code.
+            Some(line_of(note.split_once(" at ")?.1)).filter(|at| At::read(at).is_some())
         })?;
         // What it holds is told once each: a type for the whole function, a call for each line.
         let mut types = BTreeMap::new();
         let mut calls = BTreeSet::new();
         let takes = head.split_once(name).map_or("", |(_, takes)| takes);
         types.extend(Type::all(takes).map(|name| (name, place)));
-        let mut span = "";
+        // Code that a derive or a macro adds can have no place of its own.
+        let placed = |at: &'t str| Some(line_of(at)).filter(|at| At::read(at).is_some()).unwrap_or(place);
+        let mut span = place;
         for line in self.0.lines() {
             let line = line.trim();
             if let Some(told) = line.strip_prefix("// + ") {
-                if let Some(place) = told.strip_prefix("span: ") {
-                    span = line_of(place);
+                if let Some(at) = told.strip_prefix("span: ") {
+                    span = placed(at);
                 } else if let Some(called) = told.strip_prefix("const_: ").and_then(Lowered::called) {
                     calls.insert((called, span));
                 }
@@ -189,7 +192,7 @@ impl<'t> Lowered<'t> {
             }
             let Some((code, at)) = line
                 .rsplit_once("// ")
-                .and_then(|(code, note)| Some((code, line_of(note.split_once(" at ")?.1))))
+                .and_then(|(code, note)| Some((code, placed(note.split_once(" at ")?.1))))
             else {
                 continue;
             };

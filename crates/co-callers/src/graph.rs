@@ -95,6 +95,11 @@ impl<'i> Graph<'i> {
         }
     }
 
+    /// What is missing from the index.
+    pub(crate) fn gaps(&self) -> &'i [String] {
+        &self.index.gaps
+    }
+
     /// Whether the compiler left the item out, so that who calls it is not known.
     pub(crate) fn is_off(&self, number: u32) -> bool {
         self.item(number).is_some_and(|item| item.off)
@@ -215,7 +220,10 @@ impl<'i> Graph<'i> {
                 let mut here: BTreeSet<&str> = BTreeSet::new();
                 for (number, item) in hunk.innermost(items) {
                     let own = own(&item.name);
-                    let stays = || hunk.added.iter().any(|line| defines(line) == Some(own));
+                    let defined = |lines: &[&str]| lines.iter().any(|line| defines(line) == Some(own));
+                    // One that a macro makes has no definition: it stays where the macro's call still names it.
+                    let made = || !defined(&hunk.removed) && hunk.added.iter().any(|line| line.holds(own));
+                    let stays = || defined(&hunk.added) || made();
                     if item.test {
                         continue;
                     }

@@ -35,8 +35,8 @@ pub enum CompileError {
         asked: Sha,
     },
     /// Cargo took a crate for built whose list is not there. All is built anew the next time.
-    #[error("no list of {0}: its build is taken away, so run it again")]
-    NoList(String),
+    #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
+    NoList(PathBuf),
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
     Io {
@@ -151,7 +151,7 @@ impl Build<'_> {
             for folder in [lists, &self.target()] {
                 fs::remove_dir_all(folder).map_err(io_at(folder))?;
             }
-            return Err(CompileError::NoList(name));
+            return Err(CompileError::NoList(file));
         };
         let target = Target {
             package,

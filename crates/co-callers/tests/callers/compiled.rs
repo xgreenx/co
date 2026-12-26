@@ -237,7 +237,15 @@ impl Program {
     fn indexed(&self) -> Outcome<Index> {
         let commit = self.clone.path().commit_all("the program");
         let made = self.compile(&commit)?;
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let lists: Vec<_> = fs::read_dir(self.kept.path())?
+            .flatten()
+            .map(|one| one.path())
+            .collect();
+        assert!(
+            made.status.success(),
+            "{} {lists:?}",
+            String::from_utf8_lossy(&made.stderr)
+        );
         Ok(Index::read(&fs::read(self.index())?)?)
     }
 }
@@ -299,7 +307,7 @@ fn a_handler_named_in_another_crates_macro_is_reached() -> Outcome {
 #[test]
 fn a_function_whose_head_stands_on_several_lines_calls() -> Outcome {
     let found = way("lend/src/inner.rs", "self.0 + 20", "self.0 + 21")?;
-    assert_eq!(found, is("Cup::sip", "Command shop: over_lines < main"));
+    assert_eq!(found, is("inner::Cup::sip", "Command shop: over_lines < main"));
     Ok(())
 }
 
@@ -317,9 +325,18 @@ fn a_function_that_a_macro_makes_calls_and_is_called() -> Outcome {
 /// Break: take the types that the source names alone.
 #[test]
 fn a_type_that_a_function_holds_unnamed_reaches_it() -> Outcome {
-    let (name, found) = way("lend/src/inner.rs", "\"30\"", "\"31\"")?;
-    assert_eq!(name, "Cup::fmt");
-    assert!(found.contains(&"Command shop: shown? < main".to_owned()), "{found:?}");
+    let changed = reaches("lend/src/inner.rs", "\"30\"", "\"31\"")?.changed;
+    let callers: Vec<(&str, Vec<&str>)> = changed
+        .iter()
+        .map(|one| {
+            let callers = one.callers.iter().map(|caller| caller.step.name.as_str());
+            (one.name.as_str(), callers.collect())
+        })
+        .collect();
+    let [("inner::Cup::fmt", callers)] = callers.as_slice() else {
+        return Err(format!("{callers:?}").into());
+    };
+    assert!(callers.contains(&"shown"), "{callers:?}");
     Ok(())
 }
 

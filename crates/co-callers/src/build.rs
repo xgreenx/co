@@ -9,8 +9,8 @@ use crate::rules::Rules;
 use crate::scip::{self, Document, NotScip};
 use crate::symbol::Symbol;
 use crate::testcode::TestCode;
-use crate::texts::Texts;
-use crate::{Kind, Place, texts};
+use crate::texts::{Files, Texts};
+use crate::{Kind, Place};
 use co_core::{CommandRunner, Refuses, RunError, Sha};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
@@ -62,12 +62,19 @@ impl Index {
     pub fn of(clone: &Path, commit: Sha, scip: &[u8], runner: &dyn CommandRunner) -> Result<Index, BuildError> {
         let documents = scip::documents(scip)?;
         let files = documents.iter().map(|document| document.file).chain([RULES]);
-        let texts = texts::read(clone, &commit, files, runner)?;
+        let held = Files {
+            clone,
+            commit: &commit,
+            runner,
+        };
+        let texts = held.texts(files)?;
         let rules = match texts.get(RULES) {
             Some(rules) => toml::from_str(rules)?,
             None => Rules::default(),
         };
-        Ok(Index::build(commit, documents, &texts, &rules))
+        let mut index = Index::build(commit, documents, &texts, &rules);
+        index.gaps = vec!["Many calls are missing: the code was read, not compiled.".to_owned()];
+        Ok(index)
     }
 
     /// The index of `commit` in `clone`, where `compiled` are the lists of its calls.
@@ -77,9 +84,14 @@ impl Index {
         compiled: &Compiled,
         runner: &dyn CommandRunner,
     ) -> Result<Index, BuildError> {
-        let files = texts::files(clone, &commit, runner)?;
-        let code = files.lines().filter(|file| file.ends_with(".rs") || *file == RULES);
-        let texts = texts::read(clone, &commit, code, runner)?;
+        let files = Files {
+            clone,
+            commit: &commit,
+            runner,
+        };
+        let paths = files.paths()?;
+        let code = paths.lines().filter(|file| file.ends_with(".rs") || *file == RULES);
+        let texts = files.texts(code)?;
         let rules = match texts.get(RULES) {
             Some(rules) => toml::from_str(rules)?,
             None => Rules::default(),

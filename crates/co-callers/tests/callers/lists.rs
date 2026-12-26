@@ -50,6 +50,9 @@ pub fn over_lines(
 macro_rules! makes { ($name:ident) => { pub fn $name() { plain() } } }
 makes!(made);
 pub async fn waits(cup: Cup) -> u8 { std::future::ready(()).await; cup.sip() }
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct Derived { pub one: u8, pub text: String }
+pub fn writes(one: &Derived) -> String { format!(\"{one:?} {}\", one.text) }
 ";
 
 /// A workspace whose crate `kinds` holds `code`.
@@ -151,6 +154,11 @@ fn a_call_of_each_kind_is_listed() -> Outcome {
         handed.iter().any(|call| call.starts_with("C\tplain\tlend/src/lib.rs:")),
         "{list}"
     );
+    let placed = |line: &str| {
+        let line = line.rsplit_once(':').map(|(_, line)| line.parse::<u32>());
+        line.is_some_and(|line| line.is_ok())
+    };
+    assert!(list.lines().skip(1).all(placed), "{list}");
     let standard = |line: &str| line.starts_with("C\tstd::") || line.starts_with("C\tcore::");
     assert!(!list.lines().any(standard), "{list}");
     Ok(())

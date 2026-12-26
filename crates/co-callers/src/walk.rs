@@ -3,8 +3,9 @@
 use crate::change::Change;
 use crate::graph::{Graph, Names};
 use crate::index::Index;
+use crate::texts::Files;
 use crate::traces::Traces;
-use crate::{Asked, Caller, Changed, Entry, Kind, Place, Reaches, Step, Way, texts};
+use crate::{Asked, Caller, Changed, Entry, Kind, Place, Reaches, Step, Way};
 use co_core::{Command, CommandRunner, RunError, Sha};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -49,7 +50,12 @@ impl Index {
             .0
             .iter()
             .filter(|(_, hunks)| hunks.0.iter().any(|hunk| !hunk.added.is_empty()));
-        let texts = texts::read(asked.clone, &asked.head, new.map(|(file, _)| *file), runner)?;
+        let head = Files {
+            clone: asked.clone,
+            commit: &asked.head,
+            runner,
+        };
+        let texts = head.texts(new.map(|(file, _)| *file))?;
         let behind = match self.commit == asked.head {
             true => 0,
             false => asked.since(&self.commit, runner)?,

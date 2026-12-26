@@ -198,18 +198,29 @@ impl fmt::Display for Told<'_> {
         } else {
             self.entries(f)?;
         }
-        By(&self.reaches.index, self.reaches.behind).fmt(f)?;
-        self.reaches.gaps.iter().try_for_each(|gap| writeln!(f, "{gap}"))
+        By {
+            index: &self.reaches.index,
+            behind: self.reaches.behind,
+            gaps: &self.reaches.gaps,
+        }
+        .fmt(f)
     }
 }
 
-/// The commit whose index served, and how many commits before the change's base it is.
-struct By<'i>(&'i Sha, u32);
+/// What an answer rests on.
+struct By<'i> {
+    /// The commit whose index served.
+    index: &'i Sha,
+    /// How many commits before the change's base it is.
+    behind: u32,
+    /// What is missing from it, a sentence each.
+    gaps: &'i [String],
+}
 
 impl fmt::Display for By<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let index = self.0.short_sha();
-        match self.1 {
+        let index = self.index.short_sha();
+        match self.behind {
             0 => writeln!(f, "By the index of {index}."),
             1 => writeln!(
                 f,
@@ -219,7 +230,8 @@ impl fmt::Display for By<'_> {
                 f,
                 "By the index of {index}, {behind} commits before its base: calls added since are missing."
             ),
-        }
+        }?;
+        self.gaps.iter().try_for_each(|gap| writeln!(f, "{gap}"))
     }
 }
 
