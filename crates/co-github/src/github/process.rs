@@ -21,6 +21,16 @@ use crate::github::{
 /// How long one `gh` or `git` call may take.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
 
+/// git's settings that name a program which a read, a fetch or a moved ref starts, each at a value that starts none.
+const NO_PROGRAM: [(&str, &str); 5] = [
+    ("core.hooksPath", "/dev/null"),
+    ("core.fsmonitor", "false"),
+    ("core.askPass", ""),
+    // `true` ends well and names no commit.
+    ("core.alternateRefsCommand", "true"),
+    ("log.showSignature", "false"),
+];
+
 /// A program `co` reads through, each call bounded by its deadline.
 pub(crate) struct Tool {
     program: PathBuf,
@@ -49,13 +59,23 @@ impl Tool {
         }
     }
 
-    /// git under the settings of the repository it runs in alone ([`Env::own_git`]).
+    /// git under the settings of the repository it runs in alone ([`Env::own_git`]), and none that starts a program or
+    /// fetches what the repository lacks: whoever can write in its folder could else have a program of theirs run here.
     pub(crate) fn own_git() -> Tool {
         let git = Tool::new("git");
-        Tool {
-            env: git.env.own_git(),
-            ..git
+        let mut env = git.env.own_git();
+        let set = |name: String, value: &str| (name.into(), value.to_owned().into());
+        for (at, (name, value)) in NO_PROGRAM.iter().enumerate() {
+            env.0.extend([
+                set(format!("GIT_CONFIG_KEY_{at}"), name),
+                set(format!("GIT_CONFIG_VALUE_{at}"), value),
+            ]);
         }
+        env.0.extend([
+            set("GIT_CONFIG_COUNT".to_owned(), &NO_PROGRAM.len().to_string()),
+            set("GIT_NO_LAZY_FETCH".to_owned(), "1"),
+        ]);
+        Tool { env, ..git }
     }
 
     /// The same, with each call bounded by `deadline` instead.

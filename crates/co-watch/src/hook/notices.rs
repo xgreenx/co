@@ -654,7 +654,7 @@ impl<G: GitHub> Teller<G> {
             return;
         }
         let open = self.reads.staff.read(|index, _| {
-            let awaited = index.open().flat_map(Task::awaited);
+            let awaited = index.open().flat_map(Task::awaited_prs);
             awaited.cloned().collect::<Vec<PullRequestRef>>()
         });
         let open = open.unwrap_or_else(|e| {
@@ -727,7 +727,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Each open task whose rows' change went into `pr`, which another task links; none when the tasks do not read.
     fn joining(&self, pr: &PullRequestRef) -> Vec<Task> {
-        self.holding(pr, |task| task.joined().any(|joined| joined == pr))
+        self.holding(pr, |task| task.joined_prs().any(|joined| joined == pr))
     }
 
     /// Each open task that holds `pr` as `how` says.

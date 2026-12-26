@@ -197,7 +197,7 @@ impl Seen {
     fn links(&self, url: &str, row: &str) -> String {
         self.after(linked(url));
         self.after(PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         })
@@ -206,7 +206,7 @@ impl Seen {
     #[track_caller]
     fn settles(&self, url: &str, state: PrState) -> String {
         self.after(PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         })
     }
@@ -396,7 +396,7 @@ fn a_row_that_moved_keeps_its_steps_and_what_co_saw_of_it() {
     for body in [
         linked(pr!(9)),
         PrRow {
-            url: pull(pr!(9)),
+            url: pull(pr!(9)).into(),
             row: "Card".to_owned(),
             beside: Vec::new(),
         }

@@ -2,12 +2,17 @@
 
 use std::{
     fmt,
+    hash::{
+        Hash,
+        Hasher,
+    },
     iter,
     str::FromStr,
     sync::LazyLock,
     time::Duration,
 };
 
+use indexmap::Equivalent;
 use regex::Regex;
 
 use crate::{
@@ -25,6 +30,7 @@ use crate::{
         Refusal,
         Refuses,
     },
+    row_id::ChangeId,
     text::Fold,
 };
 
@@ -156,6 +162,11 @@ pub enum SubjectError {
     /// It is no PR's link, where only a PR is taken.
     #[error("not a PR link: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>")]
     PullRequest(String),
+    /// It names no change, where only a change is taken.
+    #[error(
+        "not a change: {0:?}; use its number, C-0001 or later, or https://github.com/<owner>/<repo>/pull/<n>"
+    )]
+    Change(String),
     /// It is no workflow run's link, where only a run is taken.
     #[error(
         "not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>"
@@ -166,7 +177,7 @@ pub enum SubjectError {
     Release(String),
     /// It is nothing a verdict judges.
     #[error(
-        "not a PR link, a release, a push or a route: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>, \
+        "not a change, a release, a push or a route: {0:?}; use C-<n>, https://github.com/<owner>/<repo>/pull/<n>, \
          release:<owner>/<repo>@<tag>, push:<owner>/<repo>@<branch> or route"
     )]
     Subject(String),
@@ -228,6 +239,111 @@ crate::as_text!(PullRequestRef);
 impl fmt::Display for PullRequestRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "https://github.com/{}/pull/{}", self.repo, self.number)
+    }
+}
+
+/// What a change is called: its number in the task store, or the link of the pull request that shows it on GitHub.
+/// Only the second is known to GitHub.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+pub enum ChangeName {
+    /// Its number, `C-0001`.
+    Number(ChangeId),
+    /// Its pull request, by the link.
+    PullRequest(PullRequestRef),
+}
+
+impl ChangeName {
+    /// The pull request it names; none for a number.
+    pub fn pull_request(&self) -> Option<&PullRequestRef> {
+        match self {
+            ChangeName::Number(_) => None,
+            ChangeName::PullRequest(pr) => Some(pr),
+        }
+    }
+}
+
+crate::as_text!(ChangeName);
+
+/// As the name it holds, so that a map keyed by a change finds it by a pull request's link too.
+impl Hash for ChangeName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            ChangeName::Number(number) => number.hash(state),
+            ChangeName::PullRequest(pr) => pr.hash(state),
+        }
+    }
+}
+
+impl Equivalent<ChangeName> for PullRequestRef {
+    fn equivalent(&self, name: &ChangeName) -> bool {
+        name.pull_request() == Some(self)
+    }
+}
+
+/// Whatever names a change: its name, or the pull request that shows it.
+pub trait NamesChange: Hash + Equivalent<ChangeName> {
+    /// What a verdict on the change judges.
+    fn subject(&self) -> Subject;
+    /// The name as a record holds it.
+    fn name(&self) -> ChangeName;
+    /// Whether it is `name`.
+    fn is(&self, name: &ChangeName) -> bool {
+        self.equivalent(name)
+    }
+}
+
+impl NamesChange for ChangeName {
+    fn subject(&self) -> Subject {
+        self.into()
+    }
+
+    fn name(&self) -> ChangeName {
+        self.clone()
+    }
+}
+
+impl NamesChange for PullRequestRef {
+    fn subject(&self) -> Subject {
+        self.into()
+    }
+
+    fn name(&self) -> ChangeName {
+        self.clone().into()
+    }
+}
+
+impl From<ChangeId> for ChangeName {
+    fn from(number: ChangeId) -> ChangeName {
+        ChangeName::Number(number)
+    }
+}
+
+impl From<PullRequestRef> for ChangeName {
+    fn from(pr: PullRequestRef) -> ChangeName {
+        ChangeName::PullRequest(pr)
+    }
+}
+
+impl FromStr for ChangeName {
+    type Err = SubjectError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let number = text.parse().map(ChangeName::Number);
+        number
+            .or_else(|_| text.parse().map(ChangeName::PullRequest))
+            .map_err(|_| SubjectError::Change(text.to_owned()))
+    }
+}
+
+impl fmt::Display for ChangeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ChangeName::Number(number) => number.fmt(f),
+            ChangeName::PullRequest(pr) => pr.fmt(f),
+        }
     }
 }
 
@@ -386,6 +502,8 @@ impl fmt::Display for PushRef {
 )]
 #[serde(try_from = "String", into = "String")]
 pub enum Subject {
+    /// A change, by its number in the task store, `C-0001`.
+    Change(ChangeId),
     /// A PR, by its link.
     PullRequest(PullRequestRef),
     /// A release, `release:<owner/repo>@<tag>`.
@@ -399,13 +517,13 @@ pub enum Subject {
 impl Subject {
     const ROUTE: &str = "route";
 
-    /// The repository it is in; none for the route.
+    /// The repository it is in; none for the route, and for a change, whose own record names it.
     pub fn repo(&self) -> Option<&Repo> {
         match self {
             Subject::PullRequest(PullRequestRef { repo, .. })
             | Subject::Release(ReleaseRef { repo, .. })
             | Subject::Push(PushRef { repo, .. }) => Some(repo),
-            Subject::Route => None,
+            Subject::Change(_) | Subject::Route => None,
         }
     }
 
@@ -413,12 +531,24 @@ impl Subject {
     pub fn pull_request(&self) -> Option<&PullRequestRef> {
         match self {
             Subject::PullRequest(pr) => Some(pr),
-            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
+            Subject::Change(_)
+            | Subject::Release(_)
+            | Subject::Push(_)
+            | Subject::Route => None,
         }
     }
 }
 
 crate::as_text!(Subject);
+
+impl From<&ChangeName> for Subject {
+    fn from(name: &ChangeName) -> Subject {
+        match name {
+            ChangeName::Number(number) => Subject::Change(*number),
+            ChangeName::PullRequest(pr) => pr.into(),
+        }
+    }
+}
 
 impl From<&PullRequestRef> for Subject {
     fn from(pr: &PullRequestRef) -> Subject {
@@ -443,13 +573,15 @@ impl FromStr for Subject {
                 branch: found[2].to_owned(),
             }));
         }
-        text.parse().map(Subject::PullRequest).map_err(|_| error())
+        let name: ChangeName = text.parse().map_err(|_| error())?;
+        Ok(Subject::from(&name))
     }
 }
 
 impl fmt::Display for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Subject::Change(number) => number.fmt(f),
             Subject::PullRequest(pr) => pr.fmt(f),
             Subject::Release(release) => release.fmt(f),
             Subject::Push(push) => push.fmt(f),

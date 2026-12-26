@@ -5,10 +5,14 @@
 use std::{
     fs,
     io,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use crate::hooks::{
+    Hook,
     HookFolder,
     Laying,
     Outside,
@@ -28,11 +32,11 @@ use super::{
 /// The hook's second line, which begins with [`crate::hooks::MARK`].
 const OURS: &str = "# Laid by co: the task store's branch takes co's own commits alone.";
 /// The hook's file in the repository's hooks.
-const HOOK: &str = "reference-transaction";
+pub(crate) const HOOK: &str = "reference-transaction";
 
 /// Why the hook was not laid.
 #[derive(Debug, Error)]
-enum Unlaid {
+pub(crate) enum Unlaid {
     /// git named no folder of the repository.
     #[error(transparent)]
     Git(#[from] RunError),
@@ -49,7 +53,7 @@ impl ReadStore {
     /// does a hook that could not be laid: the store writes on, its next commit still checked against its logs.
     pub(crate) fn guard(&self) {
         self.guarded.get_or_init(|| {
-            let laid = self.hooks().and_then(|hooks| Ok(Self::lay(&hooks)?));
+            let laid = self.hooks_of(&self.root).and_then(|hooks| Ok(Self::lay(&hooks)?));
             if let Err(e) = laid {
                 tracing::warn!(root = %self.root.display(), error = %e, "co-store: the branch's guard is not laid");
             }
@@ -87,15 +91,21 @@ impl ReadStore {
         })
     }
 
-    /// Where git looks for the repository's hooks. co's own git sets the path to nothing on its command line, which is
-    /// no setting of theirs.
-    fn hooks(&self) -> Result<HookFolder, Unlaid> {
-        let common = self.run(&["rev-parse", "--git-common-dir"], None)?;
-        let set = self.run(
+    /// Where git looks for the hooks of the repository at `root`. co's own git sets the path to nothing on its command
+    /// line, which is no setting of theirs.
+    pub(crate) fn hooks_of(&self, root: &Path) -> Result<HookFolder, Unlaid> {
+        let git = self.git_in(root);
+        let common = git.run(&["rev-parse", "--git-common-dir"], None)?;
+        let set = git.run(
             &["config", "--show-origin", "--get-all", "core.hooksPath"],
             None,
         )?;
-        Ok(HookFolder::of(&self.root, &common, &set)?)
+        Ok(HookFolder::of(root, &common, &set)?)
+    }
+
+    /// Whether `hook` is a guard that co laid.
+    pub(crate) fn is_guard(hook: &Hook) -> bool {
+        hook.is_cos(&self::hook())
     }
 
     fn lay(hooks: &HookFolder) -> io::Result<()> {

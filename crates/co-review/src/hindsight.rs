@@ -212,8 +212,10 @@ impl Work<'_> {
         let mut settled: BTreeMap<&PullRequestRef, Timestamp> = BTreeMap::new();
         for event in &task.events {
             let at = Timestamp::from(event.at);
-            if let Body::PrSettled(end) = &event.body {
-                settled.insert(&end.url, at);
+            if let Body::PrSettled(end) = &event.body
+                && let Some(pr) = end.url.pull_request()
+            {
+                settled.insert(pr, at);
             }
             let Body::Verdict(verdict) = &event.body else {
                 continue

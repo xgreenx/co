@@ -237,7 +237,7 @@ impl Reasons {
     ) {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        for (pr, by) in task.unsettled_links() {
+        for (pr, by) in task.unsettled_pr_links() {
             let Some(name) = reader.member(by) else {
                 continue
             };

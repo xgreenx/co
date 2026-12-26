@@ -58,8 +58,8 @@ pub(crate) fn running() -> io::Result<PathBuf> {
     env::current_exe().and_then(fs::canonicalize)
 }
 
-/// The company's own repository, as `owner/name`: on GitHub where the settings name one there ([`remote`]), else `local/` and
-/// the name of the main checkout's folder, which is no address.
+/// The company's own repository, as `owner/name`: on GitHub where the settings name one there ([`remote`]), else
+/// `this.computer/` and the name of the main checkout's folder, which nobody can hold there.
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
@@ -560,7 +560,8 @@ struct Folders {
 }
 
 impl Folders {
-    /// The name of a company's repository that stands on no server: `local/company` for the checkout `work/company`. It
+    /// The name of a company's repository that stands on no server: `this.computer/company` for the checkout
+    /// `work/company`. No login at GitHub holds a dot, so no request, event or merge there is ever this repository's. It
     /// comes from the settings alone, so that a folder moved on the disk renames nothing.
     fn local(&self) -> String {
         let last = self.checkout.0.rsplit('/').find(|part| !part.is_empty());
@@ -569,7 +570,7 @@ impl Folders {
             c if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
             _ => '-',
         });
-        format!("local/{}", name.collect::<String>())
+        format!("this.computer/{}", name.collect::<String>())
     }
 }
 

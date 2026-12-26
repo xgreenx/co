@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,6 +17,7 @@ from unittest import mock
 HOST = Path(__file__).resolve().parent / "host"
 sys.path.insert(0, str(HOST))
 import door  # noqa: E402
+import stranger  # noqa: E402
 
 # Finds the order as the real machine does, then does what the test says.
 QEMU = """#!{python}
@@ -41,9 +43,10 @@ class End(unittest.TestCase):
                 (Path(place) / name).write_text(text)
                 (Path(place) / name).chmod(0o755)
             (Path(place) / "a").mkdir()
-            (Path(place) / "a" / "b.qcow2").touch()
+            (Path(place) / "a" / "b.1.qcow2").touch()
+            (Path(place) / "a" / "b.qcow2").symlink_to("b.1.qcow2")
             if base:
-                (Path(place) / "a" / "b.commit").write_text(base + "\n")
+                (Path(place) / "a" / "b.1.commit").write_text(base + "\n")
             order = {"repository": "a/b", "commit": "0" * 40, "command": ["true"], **({"send": send} if send else {})}
             job = subprocess.Popen(
                 [sys.executable, "-c", JOB.format(host=str(HOST), images=place, seconds=seconds)],
@@ -66,7 +69,7 @@ class End(unittest.TestCase):
         """Breaks: print it to the caller; or leave it out where the machine breaks off."""
         for does in ("out(f'log\\n{word} 3\\n')", "sys.exit(1)"):
             answer = self.answer(does)
-            self.assertRegex(self.journal.decode(), r'memory peak (\d+\.\d|\?) GB, machine \d+\.\d GB, b, "true"')
+            self.assertRegex(self.journal.decode(), r'memory peak (\d+\.\d|\?) GB, machine \d+\.\d GB, b.1, "true"')
             self.assertNotIn(b"memory", answer)
 
     def test_a_forged_end_before_the_machine_breaks_off_is_no_end(self):
@@ -76,7 +79,7 @@ class End(unittest.TestCase):
         self.assertEqual(self.code(answer), door.BROKE)
 
     def test_a_forged_end_before_the_job_is_killed_is_no_end(self):
-        answer = self.answer("out('x' * 200 + '\\nended 0 3\\n'); time.sleep(60)", kill_after=3)
+        answer = self.answer("out('x' * 200 + '\\nended 0 3\\n'); time.sleep(6)", kill_after=3)
         self.assertIn(b"started ", answer)
         self.assertEqual(self.code(answer), door.BROKE)
 
@@ -107,6 +110,161 @@ class End(unittest.TestCase):
 # A call that never gets on ends itself, so that its test fails in place of waiting.
 CALL = "import signal; signal.alarm(20); import sys; sys.path.insert(0, {host!r}); import door, os; from pathlib import Path; door.PLACES = 1; " \
        "row = door.Row(Path({row!r})); row.wait(1) and os.write(1, b'in\\n') and sys.stdin.read()"
+
+
+class Strangers(unittest.TestCase):
+    """What a job of a public project without a recipe asks for, and what is made of it."""
+
+    def setUp(self):
+        place = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(place.cleanup)
+        self.place = Path(place.name)
+        for name in ("images/ours", "strangers", "recipes/ours", "bin"):
+            (self.place / name).mkdir(parents=True)
+        (self.place / "recipes/ours/tool.env").touch()
+        for name, value in {
+            "IMAGES": self.place / "strangers", "OURS": self.place / "images", "RECIPES": self.place / "recipes",
+            "FREE": 0, "prepared": self.prepared,
+        }.items():
+            patch = mock.patch.object(stranger, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.made = []
+        self.fails = False
+
+    def prepared(self, command, made, size, hear, tries, says):
+        self.made.append((command[2:], size.seconds, size.threads))
+        hear(b"\x1b[2Jlog")
+        if self.fails:
+            raise stranger.Unmade("the preparation ended with 1")
+        made.write_text("an image")
+
+    def ask(self, repository="ada/loom", packages="a" * 64, commit="c" * 40, **more) -> str | None:
+        return stranger.answer(json.dumps({"repository": repository, "commit": commit, "packages": packages, **more}).encode())
+
+    def standing(self) -> list[str]:
+        return sorted(image.name for image in stranger.IMAGES.glob("*.qcow2"))
+
+    def test_an_image_is_made_once_for_the_same_packages(self):
+        """Breaks: make it anew for each commit; or keep one image whatever the packages."""
+        self.assertEqual(self.ask(), "ada/loom: made")
+        self.assertIsNone(self.ask(repository="Ada/Loom", commit="d" * 40))
+        self.assertEqual(self.ask(packages="b" * 64), "ada/loom: made")
+        self.assertEqual(self.made, [(["ada/loom", "c" * 40], 1200, 4)] * 2)
+        self.assertEqual(self.standing(), [f"ada@loom@{word * 64}.qcow2" for word in "ab"])
+
+    def test_what_is_no_ask_makes_nothing(self):
+        """Break: leave a check of the ask to whoever sent it."""
+        for odd in (
+            {"repository": "../images"}, {"repository": "a/.."}, {"repository": "a/b/c"}, {"repository": "a/b\n"},
+            {"repository": "a/" + "b" * 101}, {"repository": ["a/b"]}, {"commit": "main"}, {"commit": "--upload-pack=x"},
+            {"packages": "../" + "a" * 61}, {"packages": None}, {"command": ["true"]},
+        ):
+            self.assertIsNone(self.ask(**odd), odd)
+        for odd in (b"", b"[]", b"\xff", b"3", b"[" * 1000, b'{"repository":"a/b"}'):
+            self.assertIsNone(stranger.answer(odd), odd)
+        self.assertEqual(self.made, [])
+
+    def test_our_own_repositories_have_none_among_them(self):
+        """Break: look for the name as it is written."""
+        (self.place / "images/ours/engine.qcow2").touch()
+        for name in ("ours/tool", "Ours/Tool", "ours/engine"):
+            self.assertIsNone(self.ask(repository=name), name)
+        self.assertEqual(self.made, [])
+
+    def test_a_day_has_a_number_of_images_and_failures_count(self):
+        """Breaks: count what was made alone; or count for ever."""
+        self.fails = True
+        for number in range(stranger.IN_A_DAY):
+            self.assertIn("ended with 1:  [2Jlog", self.ask(packages=f"{number:064x}"))
+        self.assertIn("within a day", self.ask(packages=f"{0:064x}"))
+        self.assertIn("were made within a day", self.ask())
+        self.assertEqual(len(self.made), stranger.IN_A_DAY)
+        with mock.patch.object(stranger.time, "time", return_value=time.time() + stranger.DAY + 60):
+            self.fails = False
+            self.assertEqual(self.ask(packages=f"{0:064x}"), "ada/loom: made")
+
+    def test_the_image_used_longest_ago_goes_first(self):
+        """Breaks: take the oldest one; or let one more stand."""
+        for number in range(stranger.STANDING):
+            self.ask(packages=f"{number:064x}")
+            image = stranger.IMAGES / f"ada@loom@{number:064x}.qcow2"
+            os.utime(image, (number, number))
+        self.assertIsNone(self.ask(packages=f"{0:064x}"))
+        self.ask()
+        standing = self.standing()
+        self.assertEqual(len(standing), stranger.STANDING)
+        self.assertIn(f"ada@loom@{0:064x}.qcow2", standing)
+        self.assertNotIn(f"ada@loom@{1:064x}.qcow2", standing)
+
+    def test_a_full_disk_makes_none(self):
+        with mock.patch.object(stranger, "FREE", 10**18):
+            self.assertIn("too little room", self.ask())
+        self.assertEqual(self.made, [])
+
+    def test_a_job_says_which_packages_it_needs_and_runs_once_they_are_there(self):
+        """Breaks: start from an image of other packages; ask for none; run nothing once it is there; name the packages of
+        files that an archive leaves out; or say that an image is asked for where nobody hears it."""
+        checkout = self.place / "checkout"
+        checkout.mkdir()
+        git = ["git", "-c", "user.name=a", "-c", "user.email=a@example.com"]
+        (checkout / "Cargo.toml").write_text("[package]\n")
+        (checkout / "Cargo.lock").symlink_to("Cargo.toml")
+        (checkout / "code.rs").write_text("fn f() {}\n")
+        (checkout / ".gitattributes").write_text("tests export-ignore\n")
+        (checkout / "tests").mkdir()
+        (checkout / "tests" / "Cargo.toml").write_text("[package]\n")
+        for words in (["init", "-q"], ["add", "-A"], ["commit", "-q", "--no-verify", "-m", "one"]):
+            subprocess.run([*git, *words], cwd=checkout, check=True)
+        tar = subprocess.run(["git", "archive", "--format=tar", "HEAD"], cwd=checkout, check=True, stdout=subprocess.PIPE).stdout
+        # The word that the image says of itself is the one of the job's files.
+        said = subprocess.run(
+            [sys.executable, "-I", HOST.parent / "guest" / "locks.py"], cwd=checkout, check=True, stdout=subprocess.PIPE,
+        ).stdout.decode().split()
+        asks = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.addCleanup(asks.close)
+        asks.settimeout(10)
+        asks.bind(str(self.place / "asks"))
+        for name, text in {
+            "qemu-system-x86_64": QEMU.format(python=sys.executable, does="out(f'{ordered[\"files\"]}\\n{word} 0\\n')"),
+            "qemu-img": "#!/bin/sh\n",
+        }.items():
+            (self.place / "bin" / name).write_text(text)
+            (self.place / "bin" / name).chmod(0o755)
+        start = "import sys; sys.path.insert(0, {host!r}); import job, stranger; from pathlib import Path; " \
+                "job.IMAGES = Path({place!r}) / 'images'; job.ASKS = {place!r} + '/asks'; " \
+                "stranger.IMAGES = Path({place!r}) / 'strangers'; sys.exit(job.main())"
+
+        def answer(send, files) -> bytes:
+            order = {"repository": "Ada/loom.rs", "commit": "0" * 40, "command": ["true"], "send": send}
+            done = subprocess.run(
+                [sys.executable, "-c", start.format(host=str(HOST), place=str(self.place))],
+                input=json.dumps(order).encode() + b"\n" + files, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env={**os.environ, "PATH": f"{self.place / 'bin'}:{os.environ['PATH']}"},
+            )
+            self.journal = done.stderr
+            return done.stdout
+
+        self.assertIn(b"base none\nrefused: this project has no image here yet", answer("diff", b"tar\n" + tar))
+        asked = stranger.Asked.read(asks.recv(stranger.LONGEST))
+        self.assertEqual((asked.repository, asked.commit), ("Ada/loom.rs", "0" * 40))
+        self.assertEqual(said, ["packages", asked.packages])
+        asked.failed.touch()
+        self.assertIn(b"refused: no image could be made", answer("tar", tar))
+        asked.failed.unlink()
+        asked.image.touch()
+        ran = answer("tar", tar)
+        self.assertIn(f"\n{len(tar)}\n".encode(), ran)
+        self.assertEqual(door.code(ran[:100], ran[-100:]), 0)
+        self.assertEqual(stranger.Asked.read(asks.recv(stranger.LONGEST)), asked)
+        self.assertIn(b"refused: a difference needs an image", answer("diff", b"diff\nfiles"))
+        self.assertIn(b"refused: the files are no whole tar", answer("tar", b"no tar"))
+        (self.place / "asks").unlink()
+        self.assertEqual(door.code(*[answer("tar", tar)] * 2), 0)
+        self.assertIn(b"FileNotFoundError", self.journal)
+        asked.image.unlink()
+        self.assertIn(b"refused: this project has no image here, and none can be asked for", answer("tar", tar))
+        self.assertIn(b"FileNotFoundError", self.journal)
 
 
 class RowOfCalls(unittest.TestCase):

@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeSet,
     fmt,
+    num::NonZeroUsize,
 };
 
 use indexmap::{
@@ -140,6 +141,8 @@ pub struct Routing {
     pub named_rows_free: Option<At>,
     /// `co` calls the reviewers of each pull request linked from then on; of none where nothing says it.
     pub reviewers_called: Option<At>,
+    /// How many members hear of an open review or a free row before `co` waits for a take and asks the next ones.
+    pub calls_at_once: NonZeroUsize,
     /// The points of work a member should come to with a take: it is asked why where it has more, or less while others fit.
     pub allowance: u8,
 }
@@ -162,6 +165,11 @@ impl Designs {
     /// The file of the design named `name`.
     pub fn file(name: &str) -> String {
         format!("{}{name}/design.md", Designs::FOLDER)
+    }
+
+    /// The file beside it that lists the rows into which the design named `name` splits its own.
+    pub fn rows(name: &str) -> String {
+        format!("{}{name}/rows.md", Designs::FOLDER)
     }
 
     /// Whether `files` of a request in `repo` are designs and nothing else.
@@ -356,6 +364,9 @@ pub(crate) struct RoutingFile {
     fresh_start: ForWhom,
     named_rows_free: Option<At>,
     reviewers_called: Option<At>,
+    /// One where the file does not hold it.
+    #[serde(default = "one")]
+    calls_at_once: NonZeroUsize,
     #[serde(default = "five")]
     allowance: u8,
     triage: Triage,
@@ -404,6 +415,11 @@ struct Escalation {
     topic: IndexMap<String, String>,
 }
 
+/// How many members hear of one piece at a time where the file does not say.
+fn one() -> NonZeroUsize {
+    NonZeroUsize::MIN
+}
+
 /// What a member may hold where the file does not say.
 fn five() -> u8 {
     5
@@ -450,6 +466,7 @@ impl TryFrom<RoutingFile> for Routing {
             fresh_start: raw.fresh_start,
             named_rows_free: raw.named_rows_free,
             reviewers_called: raw.reviewers_called,
+            calls_at_once: raw.calls_at_once,
             allowance: raw.allowance,
         })
     }

@@ -34,6 +34,9 @@ pub type QuestionId = RowId<'Q'>;
 /// The id of the owner's word from the page.
 pub type WordId = RowId<'W'>;
 
+/// The number of a change in the task store.
+pub type ChangeId = RowId<'C'>;
+
 /// The id of a task as somebody gave it in a chat, before the store has it.
 pub type ChatTaskId = RowId<'S'>;
 

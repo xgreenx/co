@@ -302,7 +302,7 @@ fn a_request_that_lacks_another_verdict_too_asks_nobody() {
 #[test]
 fn an_ask_is_taken_back_once_the_request_waits_for_somebody_else() {
     let settled = |state| PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state,
     };
     let passes: [&dyn Fn(&Asks); 4] = [

@@ -17,7 +17,10 @@ use std::{
         Path,
         PathBuf,
     },
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
     thread,
     time::Instant,
 };
@@ -48,11 +51,12 @@ use super::{
     Write,
     Writers,
     files::Blob,
-    logs::Number,
-    turn::{
-        LOCK,
-        Turn,
+    hold::{
+        Hold,
+        Left,
     },
+    logs::Number,
+    turn::Turn,
 };
 use crate::{
     publish::{
@@ -86,6 +90,9 @@ const OWNED: [(&str, Kept); 10] = [
     ("*/meetings.md", Kept::Rewritten),
 ];
 
+/// The lock of the store's start, in the main checkout's git folder.
+pub(crate) const START: &str = "co-store-start.lock";
+
 /// The store open to write; every write goes through [`Store::write`], and every read through the [`ReadStore`] it is.
 pub struct Store {
     read: Arc<ReadStore>,
@@ -96,6 +103,8 @@ pub struct Store {
     beside: Option<LiveStore>,
     /// Who applies its writes; none, and it applies them itself.
     way: Option<Box<dyn Way>>,
+    /// How its last write left the store, where it keeps that: then it looks at the store again only once another wrote.
+    pub(crate) left: Option<Mutex<Option<Left>>>,
 }
 
 impl Deref for Store {
@@ -145,26 +154,32 @@ impl<'s> Writing<'s> {
     }
 
     /// Holds the store lock until [`Writing::release`]: each git the write runs in the store holds it too.
-    fn hold(&self, lock: File, turn: Turn) {
+    pub(crate) fn hold(&self, lock: File, turn: Turn) {
         self.store
             .writing()
             .insert(thread::current().id(), Some(lock));
         self.held.set(Some((Instant::now(), turn)));
     }
 
-    /// Lets the store lock go, the store whole. A write that ends without this leaves the next one to settle the store.
-    fn release(&self) {
+    /// Lets the store lock go, the store whole; the lock's number then. A write that ends without this leaves the next one
+    /// to settle the store.
+    pub(crate) fn release(&self) -> Option<Turn> {
         let lock = self
             .store
             .writing()
             .insert(thread::current().id(), None)
             .flatten();
-        if let (Some((_, turn)), Some(lock)) = (self.held.get(), lock)
-            && let Err(error) = turn.end(&lock)
-        {
-            tracing::debug!(%error, "co-store: the next write settles the store");
-        }
+        let ended = self
+            .held
+            .get()
+            .zip(lock)
+            .map(|((_, turn), lock)| turn.end(&lock));
         self.tell_held();
+        ended?
+            .inspect_err(
+                |error| tracing::debug!(%error, "co-store: the next write settles the store"),
+            )
+            .ok()
     }
 
     /// Tells, at debug level under [`HELD`], how long the write held the store lock: every other writer of the store
@@ -212,6 +227,7 @@ impl Store {
             publish: None,
             beside: None,
             way: None,
+            left: None,
         }
     }
 
@@ -281,6 +297,16 @@ impl Store {
         }
     }
 
+    /// This store, for the one who applies the others' writes: a write looks for edits by hand where another program wrote
+    /// since this store's last write, where that one failed, and where the last look is a minute old. A log edited meanwhile
+    /// is found by the first write that adds to it.
+    pub fn applying(self) -> Store {
+        Store {
+            left: Some(Mutex::default()),
+            ..self
+        }
+    }
+
     /// Whether its writes start a publisher, which leaves each task's `status.md`.
     pub(crate) fn publishes(&self) -> bool {
         self.publish.is_some()
@@ -310,7 +336,8 @@ impl Store {
     /// that write changed, and nothing more.
     ///
     /// Where the store hands its writes over, `decide` runs without the lock, and once more each time a file it read
-    /// moved meanwhile: it changes nothing but its [`Write`].
+    /// moved meanwhile: it changes nothing but its [`Write`]. So it does in a store that is [`Store::applying`] and finds
+    /// a log edited by hand.
     pub fn write<T, E: From<StoreError>>(
         &self,
         mut decide: impl FnMut(&mut Write<'_>) -> Result<T, E>,
@@ -328,72 +355,23 @@ impl Store {
         &self,
         mut decide: impl FnMut(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        let writing = Writing::enter(self)?;
-        self.may_write()?;
-        self.start()?;
-        let look = match self.git {
-            true => {
-                self.own_tree()?;
-                self.guard();
-                self.committer()?;
-                Some(self.look()?)
-            }
-            false => None,
-        };
-        let path = self.root.join(LOCK);
-        let (lock, before, turn) =
-            Turn::take(&path).map_err(|source| StoreError::Io { path, source })?;
-        writing.hold(lock, turn);
-        let tip = match look {
-            None => String::new(),
-            Some(look) => {
-                // An odd number, or none, is a write that was cut.
-                let look = look.filter(|_| before.is_some_and(Turn::is_whole));
-                let standing = match look {
-                    Some(look) => self.standing(&look)?,
-                    None => None,
-                };
-                match standing {
-                    Some(tip) => tip,
-                    None => {
-                        self.settle()?;
-                        self.tip()?
-                    }
+        loop {
+            let hold = Hold::take(self)?;
+            let known = hold.known;
+            let (decided, laid) = match hold.lay(&mut decide) {
+                Ok(made) => made,
+                Err(refused) => {
+                    hold.release();
+                    return Err(refused);
                 }
+            };
+            match hold.land(vec![laid]) {
+                Ok(()) => return Ok(decided),
+                // Nothing looked for that edit: the next round settles it.
+                Err(StoreError::EditedOutside { .. }) if known => {}
+                Err(error) => return Err(error.into()),
             }
-        };
-        let mut write = Write::new(self);
-        let decided = match decide(&mut write) {
-            Ok(decided) => decided,
-            Err(refused) => {
-                writing.release();
-                return Err(refused);
-            }
-        };
-        let current = write.message_log()?;
-        let folders = write.folders();
-        let landed = match write.land(&tip) {
-            Ok(landed) => landed,
-            // The files stay as written, and HEAD may hold them: readers and the publisher hear of them as of any write.
-            Err(error @ StoreError::MayStand { .. }) => {
-                self.journal_folders(&folders);
-                drop(writing);
-                self.publish_after();
-                return Err(error.into());
-            }
-            Err(error) => return Err(error.into()),
-        };
-        self.journal_folders(&folders);
-        let renamed = match &landed.tip {
-            Some(tip) => self.rotate(tip, current.as_deref().unwrap_or_default()),
-            // The next write renames the log.
-            None => Vec::new(),
-        };
-        writing.release();
-        drop(writing);
-        self.follow_index(&[landed.paths, renamed].concat());
-        self.publish_after();
-        Ok(decided)
+        }
     }
 
     /// `write` of the lines `lines` makes from `folder`'s log as it stands under the store lock; a refusal from
@@ -414,13 +392,13 @@ impl Store {
     /// Whether the last commit holds each of these files as given; an error where git can't say.
     pub(crate) fn committed(
         &self,
-        files: &[(String, Vec<u8>)],
+        files: &BTreeMap<&str, &[u8]>,
     ) -> Result<bool, StoreError> {
         if !self.git || files.is_empty() {
             return Ok(false);
         }
         let mut args = vec!["ls-tree", "-z", "HEAD", "--"];
-        args.extend(files.iter().map(|(path, _)| path.as_str()));
+        args.extend(files.keys());
         let listed = self.run(&args, None)?;
         let held: BTreeMap<&str, Blob> = listed
             .split('\0')
@@ -431,13 +409,13 @@ impl Store {
             .collect();
         Ok(files
             .iter()
-            .all(|(path, data)| held.get(path.as_str()) == Some(&Blob::of(Some(data)))))
+            .all(|(path, data)| held.get(path) == Some(&Blob::of(Some(data)))))
     }
 
     /// Renames the message log to an older one once it passed [`ROTATE_AT`], in a commit of its own. The write that
     /// filled it is committed, so a rename that fails takes nothing from it, and the next write tries again.
     /// Answers the files that a commit then renamed; `tip` is the commit of the write.
-    fn rotate(&self, tip: &str, data: &[u8]) -> Vec<String> {
+    pub(crate) fn rotate(&self, tip: &str, data: &[u8]) -> Vec<String> {
         if data.len() <= ROTATE_AT {
             return Vec::new();
         }
@@ -475,7 +453,10 @@ impl Store {
         let Err(error) = renamed else {
             return names;
         };
-        if matches!(self.committed(&[(older, data.to_vec())]), Ok(true)) {
+        if matches!(
+            self.committed(&BTreeMap::from([(older.as_str(), data)])),
+            Ok(true)
+        ) {
             return names;
         }
         if matches!((file.try_exists(), log.try_exists()), (Ok(true), Ok(false)))
@@ -489,7 +470,7 @@ impl Store {
 
     /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and none is at work: one at
     /// work looks for this write once it let the lock go. Says what waits once the oldest of it waited a minute.
-    fn publish_after(&self) {
+    pub(crate) fn publish_after(&self) {
         match self.unpublished() {
             Ok(None) => return,
             Ok(Some(waiting)) if waiting.age(self.now()) > UNPUBLISHED => {
@@ -516,7 +497,7 @@ impl Store {
 
     /// Whether this store may write: the company's is written from one checkout, since two clones that both wrote would
     /// give out the same ids.
-    fn may_write(&self) -> Result<(), StoreError> {
+    pub(crate) fn may_write(&self) -> Result<(), StoreError> {
         let allowed = match &self.writers {
             Writers::Any => return Ok(()),
             Writers::Only(allowed) => allowed.as_ref().ok_or(StoreError::NoWriter)?,
@@ -600,7 +581,7 @@ impl Store {
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
     /// the store lock lives in the work tree it makes.
     fn start_lock(&self) -> Result<FileLock, StoreError> {
-        let path = self.common_dir()?.join("co-store-start.lock");
+        let path = self.common_dir()?.join(START);
         FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 
@@ -618,7 +599,7 @@ impl Store {
 
     /// Brings the index to the branch for `paths`, the files of a write that landed, once the store lock is free: the
     /// next look then finds nothing to settle. It takes them from the disk, so an edit made since shows as one. Where another holds the index, or this fails, the next write settles it.
-    fn follow_index(&self, paths: &[String]) {
+    pub(crate) fn follow_index(&self, paths: &[String]) {
         if !self.git || paths.is_empty() {
             return;
         }

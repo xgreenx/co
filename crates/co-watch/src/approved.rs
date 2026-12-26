@@ -150,7 +150,7 @@ impl Followed {
     ) -> Vec<Followed> {
         let mut followed = Vec::new();
         for task in index.tasks() {
-            for pr in task.unsettled() {
+            for pr in task.unsettled_prs() {
                 let owner = index
                     .task_of(&pr.into())
                     .ok()

@@ -23,6 +23,7 @@ use serde::{
 };
 
 use crate::{
+    away::Host,
     cache::SlowServer,
     in_turn::InTurn,
     lanes::Lane,
@@ -68,6 +69,10 @@ pub struct What {
     /// Whether whoever added it lets files that GitHub does not show yet stand on a public branch while it runs.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub public: bool,
+    /// Which of GitHub's machines have it: it then takes no place of its lane. Where those of Linux don't take it after all,
+    /// it waits for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<Host>,
     /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
     #[serde(default)]
     pub part: Option<SignedDuration>,
@@ -77,6 +82,11 @@ pub struct What {
 }
 
 impl What {
+    /// Whether it needs one of the places of the other machine.
+    pub fn takes_place_there(&self) -> bool {
+        self.lane == Lane::Away && self.github.is_none()
+    }
+
     /// Whether it builds programs to be started.
     pub(crate) fn builds(&self) -> bool {
         self.command

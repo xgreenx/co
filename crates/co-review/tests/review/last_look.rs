@@ -89,11 +89,17 @@ impl Desk {
     fn links_gate(&self, member: &str, url: &str) -> Outcome {
         let (url, author) = (pull(url), String::new());
         let named = PrRow {
-            url: url.clone(),
+            url: url.clone().into(),
             row: "A".into(),
             beside: Vec::new(),
         };
-        self.write_as(member, PrLinked { url, author })?;
+        self.write_as(
+            member,
+            PrLinked {
+                url: url.into(),
+                author,
+            },
+        )?;
         self.write_as(member, named)?;
         Ok(())
     }
@@ -101,7 +107,7 @@ impl Desk {
     /// `url` merges.
     fn merges_gate(&self, url: &str) -> Outcome {
         let merged = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state: PrState::Merged,
         };
         self.write_as("manager", merged)?;
@@ -541,7 +547,7 @@ fn whoever_took_the_row_once_does_not_look_at_it() -> Outcome {
 fn at_gate(prs: &[&str]) -> LookOpened {
     LookOpened {
         row: "A".into(),
-        requests: prs.iter().map(|pr| pull(pr)).collect(),
+        requests: prs.iter().map(|pr| pull(pr).into()).collect(),
     }
 }
 

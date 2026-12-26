@@ -217,8 +217,8 @@ pub struct Searches {
 }
 
 impl Searches {
-    /// Every search of `accounts` on `github`, each on a thread of its own; the first error in field order, once all have
-    /// ended.
+    /// Every search of `accounts` on `github`, each on a thread of its own; without accounts those by the owner's login
+    /// alone. The first error in field order, once all have ended.
     pub fn of(
         github: &(dyn GitHub + Sync),
         accounts: &[&str],
@@ -243,16 +243,24 @@ impl Searches {
                 login()
                     .map(|login| scope.beside(move || prs(&format!("--author={login}"))))
             });
-            let approved = scope.beside(|| prs(APPROVED));
+            // A search without an account would be one of all of GitHub: only those by the owner's login run then.
+            let owned = !accounts.is_empty();
+            let approved = owned.then(|| scope.beside(|| prs(APPROVED)));
             let review = scope.beside(|| prs(&REVIEW_REQUESTED));
-            let blocking = found(SearchKind::Issues, &blocking);
+            let blocking = match owned {
+                true => found(SearchKind::Issues, &blocking),
+                false => Ok(Vec::new()),
+            };
             let [first, second] =
                 ours.map(|search| search.map(ScopedAnswer::joined).transpose());
             let [first, second] =
                 [first?.unwrap_or_default(), second?.unwrap_or_default()];
             Ok(Searches {
                 ours: [first, second],
-                approved: approved.joined()?,
+                approved: approved
+                    .map(ScopedAnswer::joined)
+                    .transpose()?
+                    .unwrap_or_default(),
                 review: review.joined()?,
                 blocking: blocking?,
             })

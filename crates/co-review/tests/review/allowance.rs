@@ -140,14 +140,14 @@ fn a_row_with_an_open_request_takes_nothing_off() -> Outcome {
     assert_eq!(desk.fitting()?, Vec::<String>::new());
     let url: PullRequestRef = pull(pr!(7));
     let linked = PrLinked {
-        url: url.clone(),
+        url: url.clone().into(),
         author: String::new(),
     };
     desk.write_as("dev-a", linked)?;
     desk.write_as(
         "dev-a",
         PrRow {
-            url,
+            url: url.into(),
             row: "A".to_owned(),
             beside: Vec::new(),
         },

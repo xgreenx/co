@@ -139,13 +139,15 @@ enum Table {
 /// The fake GitHub, asked anew for each thing.
 struct Asks<'c> {
     github: &'c FakeGitHub,
+    /// The board's accounts.
+    accounts: &'c [&'static str],
     /// Whether the owner merges a PR.
     owners: &'c (dyn Fn(&PullRequestRef) -> Result<bool, GitHubError> + Sync),
 }
 
 impl Tells for Asks<'_> {
     fn searches(&self) -> Result<Searches, NeedsError> {
-        Searches::of(self.github, &ACCOUNTS)
+        Searches::of(self.github, self.accounts)
     }
 
     fn merge_states(
@@ -175,6 +177,8 @@ struct Case {
     clock: Hands,
     task: String,
     github: FakeGitHub,
+    /// The board's accounts: [`ACCOUNTS`] unless a test sets others.
+    accounts: Vec<&'static str>,
 }
 
 impl Case {
@@ -189,6 +193,7 @@ impl Case {
             clock,
             task,
             github: FakeGitHub::new(),
+            accounts: ACCOUNTS.to_vec(),
         }
     }
 
@@ -203,6 +208,7 @@ impl Case {
         };
         let asks = Asks {
             github: &self.github,
+            accounts: &self.accounts,
             owners: &owners,
         };
         let reads = Reads {
@@ -283,7 +289,7 @@ impl Case {
 
     fn link(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.by("developer", linked, None)
@@ -474,6 +480,31 @@ fn the_searches_go_at_once_then_the_merge_state_and_activity_reads() -> Outcome 
     Ok(())
 }
 
+/// A board without accounts searches no stranger's issue or request: GitHub's answers to a search without an owner are
+/// all of GitHub's. The searches by the owner's login still run. Break: search for approved requests or blocking issues
+/// without an account.
+#[test]
+fn a_board_without_accounts_lists_no_stranger_s_issue() -> Outcome {
+    let mut case = Case::new();
+    case.accounts = Vec::new();
+    case.found(
+        SearchKind::Issues,
+        &format!("--label={BLOCKING_LABEL}"),
+        hits([hit(BLOCKING_P0, 30.0, 30.0).labelled(&[&BLOCKING_LABEL])]),
+    );
+    case.found(
+        SearchKind::Prs,
+        &format!("--review-requested={OWNER_LOGIN}"),
+        hits([hit(REVIEW_NEW, 1.0, 1.0).by("cy")]),
+    );
+
+    let needs = case.needs()?;
+
+    assert_eq!(urls(&needs.blocking), Vec::<&str>::new());
+    assert_eq!(urls(&needs.review), [REVIEW_NEW]);
+    Ok(())
+}
+
 /// test_each_search_lands_in_its_section_p0_first_then_oldest
 #[test]
 fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
@@ -623,7 +654,7 @@ fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -
         .create("Review again", &session("local_manager"))
         .id;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     case.on(&again, "developer", linked, None)?;
@@ -887,6 +918,7 @@ mod waits_on_the_owner {
         ) -> Result<Vec<(String, String)>, Box<dyn Error>> {
             let asks = Asks {
                 github: &self.github,
+                accounts: &self.accounts,
                 owners: &|pr| Ok(owners.contains(&pr.to_string().as_str())),
             };
             let reads = Reads {
@@ -1500,6 +1532,7 @@ fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
     case.github.paused.insert("ada".to_owned());
     let asks = Asks {
         github: &case.github,
+        accounts: &case.accounts,
         owners: &|_| {
             Err(GitHubError::Paused {
                 left: Duration::from_secs(60),

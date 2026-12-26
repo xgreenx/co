@@ -1,8 +1,8 @@
-//! The pinned copies of the owner's personality, and the folder that serves each task's pin.
+//! The copies of the texts that the roles' cards are made from, and the folder that serves each task's pin.
 //!
-//! One shallow cache per machine, in the repository's common git directory, so every worktree shares it; and one
-//! read-only export per personality commit in each checkout, at `personality/<commit>/`, so agents read plain files at
-//! their task's version. A checkout serves its own pin and the company commits its tasks recorded
+//! One read-only export per version of the texts in each checkout, at `personality/<name>/`, so agents read plain files at
+//! their task's version. A company without a pin has its texts in its own repository, and nothing is fetched. A pinned
+//! repository has one shallow cache per machine, in the checkout's common git directory, so every worktree shares it. A checkout serves its own pin and the company commits its tasks recorded
 //! (`personality/.keep`), each with its prompts at `personality/<commit>.agents/`.
 
 use std::{
@@ -36,13 +36,13 @@ use co_core::{
     CommandRunner,
     Env,
     GitDir,
-    Globs,
     IfThere as _,
     Refusal,
     Refuses,
     Replace as _,
     RunError,
     Sha,
+    ShortSha as _,
     StoreJson,
     System,
     pattern,
@@ -62,7 +62,10 @@ use co_store::{
 use co_sys::FileLock;
 use indexmap::IndexMap;
 use regex::Regex;
-use serde::Serialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use sha1::{
     Digest,
     Sha1,
@@ -71,10 +74,15 @@ use thiserror::Error;
 
 use super::{
     catalog::{
+        Paths,
         Pin,
         Section,
+        Texts,
     },
-    pins::PinStateError,
+    pins::{
+        PinStateError,
+        TaskPin,
+    },
 };
 
 /// The folder of a checkout that holds the exports and the task pins' prompts.
@@ -120,6 +128,16 @@ pub enum PersonalityError {
     /// A pattern of the working set that does not read as one.
     #[error("a path of the pin is not a pattern: {0}")]
     Pattern(#[from] globset::Error),
+    /// A commit that holds none of the texts.
+    #[error(
+        "{short} holds nothing at the `paths` of [personality], {paths}: commit the texts first"
+    )]
+    NoTexts {
+        /// The paths.
+        paths: String,
+        /// The short commit.
+        short: String,
+    },
     /// An entry of the commit that is no file: a link or a submodule.
     #[error("{path} at {short} is not a file, so it cannot be exported")]
     NotAFile {
@@ -190,7 +208,7 @@ pub(crate) struct Git<'a> {
 
 impl Git<'_> {
     /// git's standard output with `args`, fed `input`; git never waits for a credential, passphrase or host-key
-    /// answer nobody is there to give.
+    /// answer nobody is there to give, and it runs no hook of the repository.
     pub(crate) fn run(
         &self,
         args: &[&str],
@@ -203,7 +221,7 @@ impl Git<'_> {
         env.0
             .entry(OsString::from("GIT_SSH_COMMAND"))
             .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
-        let mut command = Command::git(&args, DEADLINE).env(env);
+        let mut command = Command::steady_git(&args, DEADLINE).env(env);
         if let Some(cwd) = self.cwd {
             command = command.cwd(cwd);
         }
@@ -293,6 +311,36 @@ pub(crate) fn blob_id(data: &[u8]) -> String {
     hex::encode(hash.finalize())
 }
 
+/// The files of one version of the texts, by path: each one's mode and blob.
+struct Listed(BTreeMap<String, (String, String)>);
+
+impl Listed {
+    /// Those that `paths` hold of what `git ls-tree -r -z` printed.
+    fn of(printed: &str, paths: &Paths) -> Listed {
+        let entries = printed.split('\0').filter_map(|line| {
+            let (meta, path) = line.split_once('\t')?;
+            let mut fields = meta.split_whitespace();
+            let (mode, blob) = (fields.next()?, fields.nth(1)?);
+            paths
+                .hold(path)
+                .then(|| (path.to_owned(), (mode.to_owned(), blob.to_owned())))
+        });
+        Listed(entries.collect())
+    }
+
+    /// What names them: one hash over the mode, the blob and the path of each, in the order of the paths.
+    fn name(&self) -> Result<Sha, PersonalityError> {
+        let mut hash = Sha1::new();
+        for (path, (mode, blob)) in &self.0 {
+            hash.update(format!("{mode} {blob}\t{path}\0").as_bytes());
+        }
+        let name = hex::encode(hash.finalize());
+        name.parse().map_err(|_| {
+            PersonalityError::Pin(format!("the hash of the texts reads {name}"))
+        })
+    }
+}
+
 /// A company checkout: where its exports, keep list and the machine's personality cache are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout(pub PathBuf);
@@ -319,13 +367,35 @@ impl Checkout {
 
     /// The machine's personality cache, in the repository's common git directory.
     pub fn cache(&self) -> Result<PathBuf, PersonalityError> {
-        let common = GitDir::shared(&self.0, &System::default()).map_err(|e| {
-            PersonalityError::Git {
-                command: "rev-parse --git-common-dir".to_owned(),
-                why: e.to_string(),
-            }
-        })?;
-        Ok(common.join("personality.git"))
+        Ok(self.shared()?.join("personality.git"))
+    }
+
+    /// The repository's common git directory.
+    fn shared(&self) -> Result<PathBuf, PersonalityError> {
+        GitDir::shared(&self.0, &System::default()).map_err(|e| PersonalityError::Git {
+            command: "rev-parse --git-common-dir".to_owned(),
+            why: e.to_string(),
+        })
+    }
+
+    /// The checkout's own texts at `commit`, by what `texts` takes of them.
+    pub(crate) fn version(
+        &self,
+        texts: &Texts,
+        commit: Sha,
+    ) -> Result<Version, PersonalityError> {
+        let listed = self.git(&["ls-tree", "-r", "-z", commit.as_str()])?;
+        let listed = Listed::of(&listed, &Paths::of(&texts.paths)?);
+        if listed.0.is_empty() {
+            return Err(PersonalityError::NoTexts {
+                paths: texts.paths.join(", "),
+                short: commit.short_sha().to_owned(),
+            });
+        }
+        Ok(Version {
+            name: listed.name()?,
+            commit,
+        })
     }
 
     /// The machine's writer lock over the cache and every checkout's exports, once no other writer has it.
@@ -529,68 +599,199 @@ impl Checkout {
 }
 
 /// What an export's stamp holds.
-#[derive(Serialize)]
-struct Stamp<'p> {
-    commit: &'p str,
-    paths: &'p [String],
+#[derive(Serialize, Deserialize)]
+struct Stamp {
+    commit: Sha,
+    paths: Vec<String>,
 }
 
-/// One personality commit: its cache objects and its export. Nothing runs git until a read needs a file the export
-/// does not hold, or a sync finds the export missing.
+impl Stamp {
+    /// That of `export`; none for a folder without one.
+    fn of(export: &Path) -> Option<Stamp> {
+        serde_json::from_str(&fs::read_to_string(export.join(STAMP)).ok()?).ok()
+    }
+}
+
+/// One version of the texts: the commit that git reads them at, and what prompts and the export's folder call it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    /// The pinned commit, or the texts' own hash where they are the repository's: a prompt in a commit can't name that
+    /// commit.
+    pub name: Sha,
+    /// A commit that holds them.
+    pub commit: Sha,
+}
+
+impl Version {
+    /// A pinned one, which its commit names.
+    pub fn pinned(commit: Sha) -> Version {
+        Version {
+            name: commit.clone(),
+            commit,
+        }
+    }
+
+    /// What the prompts made from it are stamped with: the commit of a pinned one; of another its name, then the commit.
+    pub(crate) fn stamp(&self) -> String {
+        match self.is_pinned() {
+            true => format!("{}\n", self.commit),
+            false => format!("{} {}\n", self.name, self.commit),
+        }
+    }
+
+    /// The version that the line `stamp` names; none for another line.
+    pub(crate) fn stamped(stamp: &str) -> Option<Version> {
+        match stamp.split_once(' ') {
+            None => Some(Version::pinned(stamp.parse().ok()?)),
+            Some((name, commit)) => Some(Version {
+                name: name.parse().ok()?,
+                commit: commit.parse().ok()?,
+            }),
+        }
+    }
+
+    /// Whether its commit names it.
+    fn is_pinned(&self) -> bool {
+        self.name == self.commit
+    }
+
+    /// The first seven characters of its name.
+    pub fn short(&self) -> &str {
+        self.name.short_sha()
+    }
+}
+
+/// One version of the texts: its objects and its export. Of pinned texts nothing runs git until a read needs a file the
+/// export does not hold, or a sync finds the export missing.
 #[derive(Debug)]
 pub struct Personality {
     checkout: Checkout,
-    /// The pin it serves.
-    pub pin: Pin,
-    cache: OnceCell<PathBuf>,
-    /// Its export, `personality/<commit>/`.
+    /// Which texts, and where they stand.
+    pub texts: Texts,
+    /// The version it serves.
+    pub version: Version,
+    /// The git folder that holds the texts: the cache of pinned ones, else the checkout's.
+    git_dir: OnceCell<PathBuf>,
+    /// Its export, `personality/<name>/`.
     pub export: PathBuf,
     url: Option<String>,
     /// Whether a read may take the export's copy of a file; a check reads the commit alone.
     reads_export: bool,
     blobs: RefCell<HashMap<String, String>>,
     paths: OnceCell<BTreeSet<String>>,
-    globs: OnceCell<Globs>,
+    held: OnceCell<Paths>,
 }
 
 impl Personality {
-    /// The personality `pin` names, served in the checkout at `root`, fetched from `url`, else from GitHub over the
-    /// protocol of the checkout's origin.
-    pub fn new(root: &Path, pin: Pin, url: Option<String>) -> Personality {
-        Personality::of(Checkout(root.to_path_buf()), pin, OnceCell::new(), url)
+    /// The texts that `texts` names, served in the checkout at `root`: pinned ones are fetched from `url`, else from GitHub
+    /// over the protocol of the checkout's origin, and the repository's own are those of the checkout's commit.
+    pub fn new(
+        root: &Path,
+        texts: Texts,
+        url: Option<String>,
+    ) -> Result<Personality, PersonalityError> {
+        let checkout = Checkout(root.to_path_buf());
+        let version = match &texts.pin {
+            Some(pin) => Version::pinned(pin.commit.clone()),
+            None => {
+                let head = checkout.git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+                let head =
+                    head.trim_end().parse().map_err(|_| PersonalityError::Git {
+                        command: "rev-parse HEAD".to_owned(),
+                        why: format!("{head:?} is no commit"),
+                    })?;
+                checkout.version(&texts, head)?
+            }
+        };
+        Ok(Personality::of(
+            checkout,
+            texts,
+            version,
+            OnceCell::new(),
+            url,
+        ))
     }
 
     fn of(
         checkout: Checkout,
-        pin: Pin,
-        cache: OnceCell<PathBuf>,
+        texts: Texts,
+        version: Version,
+        git_dir: OnceCell<PathBuf>,
         url: Option<String>,
     ) -> Personality {
         Personality {
-            export: checkout.0.join(EXPORT).join(pin.commit.as_str()),
+            export: checkout.0.join(EXPORT).join(version.name.as_str()),
             checkout,
-            pin,
-            cache,
+            texts,
+            version,
+            git_dir,
             url,
             reads_export: true,
             blobs: RefCell::default(),
             paths: OnceCell::new(),
-            globs: OnceCell::new(),
+            held: OnceCell::new(),
         }
     }
 
-    /// The same personality at another commit.
-    pub fn at(&self, commit: Sha) -> Personality {
-        let pin = Pin {
-            commit,
-            ..self.pin.clone()
+    /// The version `named` of the texts of the task pin `pin`. Pinned ones are laid by these texts' paths, as every other
+    /// export here is. In a `quick` pass the export's own stamp says which files the repository's texts are.
+    pub(crate) fn of_pin(
+        &self,
+        pin: &TaskPin,
+        named: Version,
+        quick: bool,
+    ) -> Result<Personality, PersonalityError> {
+        let export = self.checkout.0.join(EXPORT).join(named.name.as_str());
+        let stamp = quick.then(|| Stamp::of(&export)).flatten();
+        let texts = match (named.is_pinned(), &self.texts.pin, stamp) {
+            (true, Some(here), _) => Texts {
+                pin: Some(Pin {
+                    commit: named.commit.clone(),
+                    ..here.clone()
+                }),
+                ..self.texts.clone()
+            },
+            (false, _, Some(Stamp { paths, .. })) => Texts {
+                pin: None,
+                paths,
+                start: Vec::new(),
+            },
+            _ => pin.texts()?,
+        };
+        Ok(self.at(texts, named))
+    }
+
+    /// The version `named` of `texts`, which may stand elsewhere than these.
+    fn at(&self, texts: Texts, named: Version) -> Personality {
+        let same_place = texts.pin.is_some() == self.texts.pin.is_some();
+        let git_dir = match same_place {
+            true => self.git_dir.clone(),
+            false => OnceCell::new(),
         };
         Personality::of(
             self.checkout.clone(),
-            pin,
-            self.cache.clone(),
+            texts,
+            named,
+            git_dir,
             self.url.clone(),
         )
+    }
+
+    /// The same texts as `commit` has them: a commit of the repository that they stand in, or the name of an export.
+    pub fn of_commit(&self, commit: Sha) -> Result<Personality, PersonalityError> {
+        let version = match &self.texts.pin {
+            Some(_) => Version::pinned(commit),
+            None => {
+                match Stamp::of(&self.checkout.0.join(EXPORT).join(commit.as_str())) {
+                    Some(stamp) => Version {
+                        name: commit,
+                        commit: stamp.commit,
+                    },
+                    None => self.checkout.version(&self.texts, commit)?,
+                }
+            }
+        };
+        Ok(self.at(self.texts.clone(), version))
     }
 
     /// The same personality read from its commit alone: what a check composes the agents from, so an edited export
@@ -598,13 +799,13 @@ impl Personality {
     pub fn committed(&self) -> Personality {
         Personality {
             reads_export: false,
-            ..self.at(self.pin.commit.clone())
+            ..self.at(self.texts.clone(), self.version.clone())
         }
     }
 
     /// Where the personality is fetched from: the url given, else the personality repo over the same protocol as the
     /// checkout's origin, which is known to authenticate.
-    fn url(&self) -> String {
+    fn url(&self, repo: &str) -> String {
         if let Some(url) = &self.url {
             return url.clone();
         }
@@ -612,24 +813,26 @@ impl Personality {
             .checkout
             .git(&["remote", "get-url", "origin"])
             .unwrap_or_default();
-        let repo = &self.pin.repo;
         match GITHUB_SSH.is_match(origin.trim()) {
             true => format!("git@github.com:{repo}.git"),
             false => format!("https://github.com/{repo}.git"),
         }
     }
 
-    /// The machine's cache, found on first use.
-    fn cache(&self) -> Result<&PathBuf, PersonalityError> {
-        if let Some(cache) = self.cache.get() {
-            return Ok(cache);
+    /// The git folder that holds the texts, found on first use.
+    fn git_dir(&self) -> Result<&PathBuf, PersonalityError> {
+        if let Some(found) = self.git_dir.get() {
+            return Ok(found);
         }
-        let cache = self.checkout.cache()?;
-        Ok(self.cache.get_or_init(|| cache))
+        let found = match self.texts.pin {
+            Some(_) => self.checkout.cache()?,
+            None => self.checkout.shared()?,
+        };
+        Ok(self.git_dir.get_or_init(|| found))
     }
 
-    fn cache_git(&self, args: &[&str]) -> Result<Vec<u8>, PersonalityError> {
-        let dir = format!("--git-dir={}", self.cache()?.display());
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>, PersonalityError> {
+        let dir = format!("--git-dir={}", self.git_dir()?.display());
         let git = Git {
             options: &[&dir],
             ..Git::default()
@@ -656,12 +859,12 @@ impl Personality {
             return Ok(true);
         }
         if self.paths.get().is_none() {
-            let out = self.cache_git(&[
+            let out = self.git(&[
                 "ls-tree",
                 "-r",
                 "-z",
                 "--name-only",
-                self.pin.commit.as_str(),
+                self.version.commit.as_str(),
             ])?;
             let paths = out
                 .split(|b| *b == 0)
@@ -682,7 +885,7 @@ impl Personality {
         {
             return Ok(text);
         }
-        let out = self.cache_git(&["show", &format!("{}:{path}", self.pin.commit)])?;
+        let out = self.git(&["show", &format!("{}:{path}", self.version.commit)])?;
         let text = String::from_utf8_lossy(&out).into_owned();
         self.blobs
             .borrow_mut()
@@ -697,7 +900,7 @@ impl Personality {
         let Some(start) = lines.iter().position(|line| *line == section.heading) else {
             return Err(PersonalityError::NoHeading {
                 file: section.file.clone(),
-                short: self.pin.short().to_owned(),
+                short: self.version.short().to_owned(),
                 heading: section.heading.clone(),
             });
         };
@@ -713,24 +916,32 @@ impl Personality {
         Ok(format!("{}\n", lines[start..end].join("\n").trim()))
     }
 
-    /// The stamp an export at the pin holds, in the layout of Python's `json.dumps`.
+    /// The stamp of the export, in the layout of Python's `json.dumps`.
     fn stamp(&self) -> Result<String, PersonalityError> {
         let stamp = Stamp {
-            commit: self.pin.commit.as_str(),
-            paths: &self.pin.paths,
+            commit: self.version.commit.clone(),
+            paths: self.texts.paths.clone(),
         };
         StoreJson { ascii: true }
             .write(&stamp)
             .map(|json| json + "\n")
             .map_err(|e| {
-                PersonalityError::Pin(format!("the stamp of {}: {e}", self.pin.short()))
+                PersonalityError::Pin(format!(
+                    "the stamp of {}: {e}",
+                    self.version.short()
+                ))
             })
     }
 
-    /// Whether the export is a folder stamped with the pin.
+    /// Whether the export is a folder stamped with this version. Many commits hold the repository's own texts of one name,
+    /// and any of them may stand there.
     fn in_sync(&self) -> Result<bool, PersonalityError> {
         if fs::symlink_metadata(&self.export).is_ok_and(|meta| meta.is_symlink()) {
             return Ok(false);
+        }
+        if self.texts.pin.is_none() {
+            return Ok(Stamp::of(&self.export)
+                .is_some_and(|stamp| stamp.paths == self.texts.paths));
         }
         let stamp = self.stamp()?;
         Ok(fs::read_to_string(self.export.join(STAMP)).is_ok_and(|have| have == stamp))
@@ -775,16 +986,16 @@ impl Personality {
 
     /// Files of the export that differ from the pinned commit, or why the export cannot be checked.
     pub fn drift(&self) -> Result<Vec<String>, PersonalityError> {
-        let commit = &self.pin.commit;
+        let name = &self.version.name;
         if !self.in_sync()? {
             return Ok(vec![format!(
-                "{EXPORT}/{commit}/ is missing or not at the pinned paths"
+                "{EXPORT}/{name}/ is missing or not at the pinned paths"
             )]);
         }
         let differing = self.differing()?;
         Ok(differing
             .iter()
-            .map(|p| format!("{EXPORT}/{commit}/{p} differs from the pin"))
+            .map(|p| format!("{EXPORT}/{name}/{p} differs from the pin"))
             .collect())
     }
 
@@ -842,69 +1053,57 @@ impl Personality {
     }
 
     fn has_commit(&self) -> bool {
-        self.cache_git(&["cat-file", "-e", &format!("{}^{{commit}}", self.pin.commit)])
-            .is_ok()
+        self.git(&[
+            "cat-file",
+            "-e",
+            &format!("{}^{{commit}}", self.version.commit),
+        ])
+        .is_ok()
     }
 
-    /// Brings the pinned commit into the cache; true when it fetched. The caller holds the lock.
+    /// Brings a pinned commit into the cache; true when it fetched. The repository's own texts need none, and nor does a
+    /// commit that is there. The caller holds the lock.
     fn fetch_locked(&self) -> Result<bool, PersonalityError> {
-        if !self.cache()?.exists() {
-            let cache = self.cache()?.to_string_lossy();
+        let Some(pin) = &self.texts.pin else {
+            return Ok(false);
+        };
+        if !self.git_dir()?.exists() {
+            let cache = self.git_dir()?.to_string_lossy();
             Git::default().run(&["init", "--quiet", "--bare", &cache], None)?;
         }
         if self.has_commit() {
             return Ok(false);
         }
-        self.cache_git(&[
+        self.git(&[
             "fetch",
             "--quiet",
             "--depth",
             "1",
             "--no-tags",
-            &self.url(),
-            self.pin.commit.as_str(),
+            &self.url(&pin.repo),
+            self.version.commit.as_str(),
         ])?;
         Ok(true)
     }
 
-    /// The working set's patterns: a glob matches a whole path, its `*` within one folder.
-    fn globs(&self) -> Result<&Globs, PersonalityError> {
-        if let Some(globs) = self.globs.get() {
-            return Ok(globs);
-        }
-        let globs = self.pin.paths.iter().filter(|p| p.contains('*'));
-        let globs = Globs::new(globs.cloned().collect())?;
-        Ok(self.globs.get_or_init(|| globs))
+    /// Whether the working set holds `path`.
+    fn exported(&self, path: &str) -> Result<bool, PersonalityError> {
+        Ok(self.held()?.hold(path))
     }
 
-    /// Whether the working set holds `path`: a glob that matches it whole, or a path it is or lies under.
-    fn exported(&self, path: &str) -> Result<bool, PersonalityError> {
-        Ok(self.globs()?.holds(path)
-            || self.pin.paths.iter().filter(|p| !p.contains('*')).any(|p| {
-                path == p
-                    || path
-                        .strip_prefix(p.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            }))
+    /// The working set's paths.
+    fn held(&self) -> Result<&Paths, PersonalityError> {
+        if let Some(held) = self.held.get() {
+            return Ok(held);
+        }
+        let held = Paths::of(&self.texts.paths)?;
+        Ok(self.held.get_or_init(|| held))
     }
 
     /// Mode and blob id per path of the working set at the pin.
     fn tree(&self) -> Result<BTreeMap<String, (String, String)>, PersonalityError> {
-        let out = self.cache_git(&["ls-tree", "-r", "-z", self.pin.commit.as_str()])?;
-        let mut tree = BTreeMap::new();
-        for line in out.split(|b| *b == 0).filter(|l| !l.is_empty()) {
-            let line = String::from_utf8_lossy(line);
-            let Some((meta, path)) = line.split_once('\t') else {
-                continue;
-            };
-            let fields: Vec<&str> = meta.split_whitespace().collect();
-            if let [mode, _, id] = fields.as_slice()
-                && self.exported(path)?
-            {
-                tree.insert(path.to_owned(), ((*mode).to_owned(), (*id).to_owned()));
-            }
-        }
-        Ok(tree)
+        let out = self.git(&["ls-tree", "-r", "-z", self.version.commit.as_str()])?;
+        Ok(Listed::of(&String::from_utf8_lossy(&out), self.held()?).0)
     }
 
     /// Writes the working set to a new folder, read-only and stamped, then swaps it in for the export.
@@ -922,11 +1121,11 @@ impl Personality {
         {
             return Err(PersonalityError::NotAFile {
                 path: path.clone(),
-                short: self.pin.short().to_owned(),
+                short: self.version.short().to_owned(),
             });
         }
         let ids: Vec<String> = tree.values().map(|(_, id)| id.clone()).collect();
-        let dir = format!("--git-dir={}", self.cache()?.display());
+        let dir = format!("--git-dir={}", self.git_dir()?.display());
         let git = Git {
             options: &[&dir],
             ..Git::default()

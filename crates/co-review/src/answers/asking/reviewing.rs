@@ -49,11 +49,15 @@ use crate::{
         Company,
         CompanyError,
     },
+    design::Behind,
     outside::{
         ChangedFile,
         QuestionName,
     },
-    scope::Touched,
+    scope::{
+        HeadFiles,
+        Touched,
+    },
     sets::Questions,
     verdict::Judgment,
 };
@@ -522,13 +526,17 @@ impl Company<'_, Store> {
         }
         self.ask(texts, questions, Sides::Unread)?;
         let log = AnswerLog::of(self.store, task_id, pr)?;
-        let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
+        let mut scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,
             None => texts
                 .asked(questions, &log, None)?
                 .scopes
                 .unwrap_or_default(),
         };
+        for design in reviewer.task.designs_behind(pr) {
+            let task = task_id;
+            scopes.push(Behind { task, design }.scope()?);
+        }
         Ok(Some(Asker {
             task: reviewer.task,
             role: reviewer.role,
@@ -551,7 +559,7 @@ impl Company<'_, Store> {
             let mut rows = AnswerLog::rows(
                 &*write,
                 at.task_id,
-                asker.task.prs.keys().chain([at.pr]),
+                asker.task.linked_prs().chain([at.pr]),
             )?;
             // They come pull request by pull request, and a line's place counts as its age.
             rows.sort_by_key(|row| row.at);
@@ -614,9 +622,14 @@ impl Company<'_, Store> {
 
 impl Questions {
     /// What a reviewer in `role` is asked about a change of `files` that nobody in the role looked at before; empty where
-    /// the settings ask the role nothing.
-    pub fn first_look(&self, role: &RoleKey, files: &[ChangedFile<'_>]) -> String {
-        let scopes = Touched::scopes(&self.touched(files));
+    /// the settings ask the role nothing. `beside` holds the texts that [`Questions::telling`] names.
+    pub fn first_look(
+        &self,
+        role: &RoleKey,
+        files: &[ChangedFile<'_>],
+        beside: &HeadFiles,
+    ) -> String {
+        let scopes = Touched::scopes(&self.touched(files, beside));
         let of_role = self.of_role(role, &scopes);
         of_role.map_or(String::new(), |of_role| self.listed(&of_role.first_look()))
     }

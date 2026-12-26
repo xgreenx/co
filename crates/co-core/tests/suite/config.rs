@@ -130,6 +130,19 @@ fn a_plan_s_write_asks_for_its_split_and_its_steps_only_where_the_routing_table_
     assert_eq!(asks(), (true, true));
 }
 
+/// Breaks: ask all where the file says nothing, or take a line that lets nobody hear.
+#[test]
+fn one_member_hears_of_a_piece_at_a_time_until_the_routing_table_says_how_many() {
+    let company = Rewritten::new();
+    let at_once =
+        || Config::load(&company.build()).map(|it| it.routing.calls_at_once.get());
+    assert_eq!(at_once().expect("the tables load"), 1);
+    company.rewrite("routing.toml", "", "calls_at_once = 3\n");
+    assert_eq!(at_once().expect("the tables load"), 3);
+    company.rewrite("routing.toml", "calls_at_once = 3", "calls_at_once = 0");
+    assert!(at_once().is_err(), "nobody would hear of anything");
+}
+
 /// Break: take a missing line for every member, read `all` as the name of one, or a role as nobody.
 #[test]
 fn a_rule_for_members_is_on_for_nobody_until_the_routing_table_says_for_whom() {
