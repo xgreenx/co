@@ -401,17 +401,15 @@ impl Checkout {
         };
         let repo = borrowed.path();
         let init = [
-            "git",
             "init",
             "-q",
             "--bare",
             "--template=",
             &format,
             &repo.to_string_lossy(),
-        ]
-        .map(str::to_owned);
+        ];
         System::default()
-            .run(&Command::new(init, DEADLINE).env(unconfigured()))?
+            .run(&Command::git(init, DEADLINE).env(unconfigured()))?
             .checked()?;
         fs::create_dir_all(repo.join("objects/info"))?;
         fs::write(repo.join("objects/info/alternates"), format!("{objects}\n"))?;
@@ -521,23 +519,17 @@ impl Checkout {
 
     /// [`DIFF`] of `revs` here, under no setting of the caller's, so every member's git prints the same bytes.
     fn copy_diff(&self, revs: &[String]) -> Result<Vec<u8>, ChangeError> {
-        let argv = ["git"]
-            .into_iter()
-            .chain(DIFF)
-            .map(str::to_owned)
-            .chain(revs.iter().cloned());
-        let command = Command::new(argv, DEADLINE)
+        let args = DIFF.into_iter().chain(revs.iter().map(String::as_str));
+        let command = Command::git(args, DEADLINE)
             .cwd(&self.path)
             .env(unconfigured());
         Ok(System::default().run(&command)?.checked()?.stdout)
     }
 
     fn git(&self, args: &[&str], env: Env) -> Result<Done, RunError> {
-        let lead = ["git", "-C", &self.path.to_string_lossy()].map(str::to_owned);
-        let argv = lead
-            .into_iter()
-            .chain(args.iter().map(|arg| (*arg).to_owned()));
-        System::default().run(&Command::new(argv, DEADLINE).env(env))
+        let path = self.path.to_string_lossy();
+        let args = ["-C", &path].into_iter().chain(args.iter().copied());
+        System::default().run(&Command::git(args, DEADLINE).env(env))
     }
 }
 

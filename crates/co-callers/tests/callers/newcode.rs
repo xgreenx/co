@@ -10,11 +10,11 @@ use co_callers::{
 use co_core::System;
 
 use crate::{
+    Told as _,
     code::{
         LIB,
         Post,
     },
-    told,
 };
 
 /// The trace of `size` in the program of [`Post`], from its caller on.
@@ -29,7 +29,11 @@ fn named<'c>(changed: &'c [Changed], name: &str) -> &'c Changed {
 
 /// Its ways, the unsure steps marked.
 fn ways(changed: &[Changed], name: &str) -> Vec<String> {
-    named(changed, name).ways.iter().map(told).collect()
+    named(changed, name)
+        .ways
+        .iter()
+        .map(|way| way.told())
+        .collect()
 }
 
 /// Two types with a method `late`, where `size` calls it on a value.
@@ -270,9 +274,9 @@ fn the_same_change_is_told_the_same_each_time() {
             .index
             .traces(&post.asked(&post.base, &head), &System::default())
             .expect("traces");
-        let each: Vec<String> = traces.each("deep::down").map(|way| told(&way)).collect();
+        let each: Vec<String> = traces.each("deep::down").map(|way| way.told()).collect();
         assert_eq!(each.len() % 6, 0);
-        let first = traces.shortest("deep::down").first().map(told);
+        let first = traces.shortest("deep::down").first().map(|way| way.told());
         (each, first)
     };
     let all: Vec<_> = (0..20).map(|_| told()).collect();

@@ -108,6 +108,7 @@ use stopped::{
 pub use stopped::{
     Failed,
     FailedRoute,
+    Serving,
     Step,
     TakeSettingsRoute,
     Tell,
@@ -616,6 +617,10 @@ impl Update<'_> {
             self.restart(&bin, &tree, out, err);
         }
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
+        // One of launchd's that did not restart keeps its marker, and was told of.
+        if !bin.join(Job::Daemon.marker()).exists() {
+            self.left(&binary, out, err);
+        }
         drop(lock);
         answered
     }

@@ -152,14 +152,23 @@ pub struct Calls<G, A> {
     pub looked: Looked,
 }
 
+/// How the reviews of a request stand at one commit.
+#[derive(Clone, Debug)]
+struct Reviews {
+    /// Its open seats.
+    vacant: Vec<Vacant>,
+    /// Whether a reviewer's changes stand, so that its author has to push.
+    changes: bool,
+}
+
 /// What a pass leaves for the next one.
 #[derive(Debug, Default)]
 pub struct Looked {
     /// Each request as GitHub last told it.
     live: HashMap<PullRequestRef, Live>,
-    /// The open seats of each request at the commit named, and how many events its task had then: they stay the same
+    /// How the reviews of each request stand at the commit named, and how many events its task had then: they stay the same
     /// until another event or commit.
-    vacant: HashMap<PullRequestRef, (usize, Sha, Vec<Vacant>)>,
+    vacant: HashMap<PullRequestRef, (usize, Sha, Reviews)>,
     /// The settings they were found by: another set may ask for other reviews.
     by: Option<Arc<SettingsSet>>,
     /// When a request whose files did not read is read again, or a seat that was taken goes back to its role.
@@ -586,15 +595,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         self.looked.next = Some(self.looked.next.map_or(then, |next| next.min(then)));
     }
 
-    /// The open seats of `task`'s request `open` at `live`'s commit: each group its route names there that no verdict
-    /// fills, but for one whose changes its author has to answer.
-    fn vacant(
+    /// How the reviews of `task`'s request `open` stand at `live`'s commit. An open seat is each group its route names there
+    /// that no verdict fills, but for one whose changes its author has to answer.
+    fn reviews(
         &self,
         config: &Config,
         (open, live): (&Open, &Live),
         task: &Task,
         carry: &mut Carry<'_>,
-    ) -> Result<Vec<Vacant>, CarryError> {
+    ) -> Result<Reviews, CarryError> {
         let pr = &open.pr;
         let tags: Vec<Group> = task.tagged_groups(pr).into_iter().cloned().collect();
         let mut groups = config.required(&pr.repo, &live.files, GateName::Merge, &tags);
@@ -605,7 +614,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         }
         // A request's merge takes no manager's verdict.
         groups.retain(|group| *group != [MANAGER]);
-        let reviews = task.turns(carry).reviews(pr, Some(&live.sha))?;
+        let mut turns = task.turns(carry);
+        let reviews = turns.reviews(pr, Some(&live.sha))?;
+        let changes = !turns.objectors(pr, Some(&live.sha), None)?.is_empty();
         let cast = Cast(reviews.into_values().collect());
         let answered = |group: &Group| {
             cast.0
@@ -658,18 +669,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .unmet(&groups, &[])
             .into_iter()
             .filter(|group| !answered(group));
-        Ok(unmet
-            .map(|group| {
-                let (asking, bare) = asking(&group);
-                Vacant {
-                    last: last(&group),
-                    knows: knows(&group),
-                    asking,
-                    bound: bare.into_iter().next(),
-                    group,
-                }
-            })
-            .collect())
+        let vacant = unmet.map(|group| {
+            let (asking, bare) = asking(&group);
+            Vacant {
+                last: last(&group),
+                knows: knows(&group),
+                asking,
+                bound: bare.into_iter().next(),
+                group,
+            }
+        });
+        Ok(Reviews {
+            vacant: vacant.collect(),
+            changes,
+        })
     }
 
     /// Writes whom the files that the approves of `task`'s request `open` name call at `live`'s commit; nothing where
@@ -708,12 +721,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         }
     }
 
-    /// The open seats of each of `open`, which GitHub told as ready, and the requests of which that is not known.
-    fn vacancies(
+    /// How the reviews stand of each of `open`, which GitHub told as ready, and the requests of which that is not known.
+    fn stand(
         &mut self,
         open: &[Open],
         set: &Arc<SettingsSet>,
-    ) -> (HashMap<PullRequestRef, Vec<Vacant>>, BTreeSet<String>) {
+    ) -> (HashMap<PullRequestRef, Reviews>, BTreeSet<String>) {
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
         let moved = open
@@ -739,10 +752,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 if pushed {
                     self.written(one, task, live, &mut carry);
                 }
-                self.vacant(&set.config, (one, live), task, &mut carry)
+                self.reviews(&set.config, (one, live), task, &mut carry)
             };
-            let seats = match (same, &one.changed) {
-                (Some((.., seats)), _) => Ok(seats.clone()),
+            let reviews = match (same, &one.changed) {
+                (Some((.., reviews)), _) => Ok(reviews.clone()),
                 (None, Some(task)) => judged(task),
                 (None, None) => {
                     // Its commit moved and its task did not.
@@ -758,13 +771,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                     }
                 }
             };
-            match seats {
-                Ok(seats) => {
+            match reviews {
+                Ok(reviews) => {
                     kept.insert(
                         one.pr.clone(),
-                        (one.events, live.sha.clone(), seats.clone()),
+                        (one.events, live.sha.clone(), reviews.clone()),
                     );
-                    vacant.insert(one.pr.clone(), seats);
+                    vacant.insert(one.pr.clone(), reviews);
                 }
                 Err(error) => {
                     tracing::warn!(%error, pr = %one.pr, "co_watch::calls: its open seats are not known");
@@ -1083,7 +1096,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         });
         self.looked.next = None;
         self.look(&open, now)?;
-        let (vacant, unknown) = self.vacancies(&open, &set);
+        let (vacant, unknown) = self.stand(&open, &set);
 
         let stop = members.roster.hold.clone();
         let mut rows = None;
@@ -1113,10 +1126,22 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 calls.insert(url, before);
                 continue;
             }
-            let Some(seats) = vacant.get(&one.pr).filter(|seats| !seats.is_empty())
+            let Some(Reviews {
+                vacant: seats,
+                changes,
+            }) = vacant.get(&one.pr)
             else {
                 continue;
             };
+            if seats.is_empty() {
+                let followed = Followed {
+                    author: one.author.clone(),
+                    seats: Vec::new(),
+                    changes: *changes,
+                };
+                shown.insert(one.pr.clone(), followed);
+                continue;
+            }
             let Some(sha) = self.looked.live.get(&one.pr).map(|live| live.sha.clone())
             else {
                 continue;
@@ -1151,6 +1176,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 Followed {
                     author: one.author.clone(),
                     seats: seen,
+                    changes: *changes,
                 },
             );
             calls.insert(url, out);

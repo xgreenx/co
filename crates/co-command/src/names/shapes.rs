@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use co_core::pattern;
 use regex::Regex;
 
-use super::taken;
+use super::Taken as _;
 
 /// Homes with a made-up name, as tests write them, or of GitHub's own machines.
 const MADE_UP: [&str; 10] = [
@@ -48,7 +48,7 @@ impl Shape {
             Shape::Home => &HOME,
             Shape::Token => &TOKEN,
         };
-        taken(pattern, text, move |found| self.counts(found.as_str()))
+        pattern.taken(text, move |found| self.counts(found.as_str()))
     }
 
     fn counts(self, found: &str) -> bool {

@@ -118,6 +118,7 @@ pub use event::{
     PlanSplit,
     PrHeld,
     PrLinked,
+    PrLook,
     PrMends,
     PrOutside,
     PrRow,

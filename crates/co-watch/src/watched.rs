@@ -9,16 +9,12 @@ use std::{
 };
 
 use co_core::{
-    Build,
     Repo,
     Whole as _,
 };
 use co_github::MainRow;
 
-use crate::runwatch::{
-    RunsFileError,
-    Watched,
-};
+use crate::runwatch::Watched;
 
 /// The rows of `runs.toml`, as they stood together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,15 +41,6 @@ pub struct RowsRead {
 impl WatchedRows {
     /// The file's name.
     pub const FILE: &str = "runs.toml";
-
-    /// Those in `build`; none where there is no such file.
-    pub fn of(build: &Build) -> Result<WatchedRows, RunsFileError> {
-        Ok(WatchedRows {
-            runs: Watched::all(build)?,
-            mains: MainRow::all(build)?,
-            stops: Watched::stops(build)?,
-        })
-    }
 }
 
 /// The rows that count now, shared by the parts that go by them: a clone gives the same ones. The default is a daemon's

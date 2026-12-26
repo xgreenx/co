@@ -479,17 +479,25 @@ fn a_verdict_asks_github_once_for_each_thing() {
 /// Break: give `co` a new command and no line.
 #[test]
 fn each_command_has_a_line_of_what_it_may_ask_for() {
-    fn leaves(command: &clap::Command, above: &str) -> Vec<String> {
-        let named = |under: &clap::Command| format!("{above}{}", under.get_name());
-        let under = command.get_subcommands();
-        under
-            .flat_map(|under| match under.has_subcommands() {
-                true => leaves(under, &format!("{} ", named(under))),
-                false => vec![named(under)],
-            })
-            .collect()
+    /// A command that may have others under it.
+    trait Leaves {
+        /// The last commands under it, each with the names `above` it.
+        fn leaves(&self, above: &str) -> Vec<String>;
     }
-    let commands = leaves(&Cli::command(), "");
+
+    impl Leaves for clap::Command {
+        fn leaves(&self, above: &str) -> Vec<String> {
+            let named = |under: &clap::Command| format!("{above}{}", under.get_name());
+            let under = self.get_subcommands();
+            under
+                .flat_map(|under| match under.has_subcommands() {
+                    true => under.leaves(&format!("{} ", named(under))),
+                    false => vec![named(under)],
+                })
+                .collect()
+        }
+    }
+    let commands = Cli::command().leaves("");
     let lines: Vec<&str> = TYPED
         .iter()
         .map(|typed| typed.args)

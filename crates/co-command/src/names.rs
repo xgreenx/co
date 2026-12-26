@@ -490,7 +490,7 @@ impl Names {
                 let public = self.public.as_ref();
                 !public.is_some_and(|public| public.is_match(&line[found.start()..]))
             };
-            words.extend(taken(&self.words, line, named));
+            words.extend(self.words.taken(line, named));
         }
         words.extend(Shape::Home.all(line));
         if counts.ids {
@@ -597,23 +597,36 @@ fn readings(text: &str) -> impl Iterator<Item = Cow<'_, str>> {
     iter::once(text.into()).chain(read)
 }
 
-/// Each match of the first group of `pattern` in `text` that `counts` takes; the search goes on right behind the start of
-/// one it doesn't. The pattern reads the signs beside the group too, and one sign may stand between two matches.
-fn taken<'t>(
-    pattern: &'t Regex,
-    text: &'t str,
-    counts: impl Fn(Match<'t>) -> bool + 't,
-) -> impl Iterator<Item = &'t str> + 't {
-    let mut at = 0;
-    iter::from_fn(move || {
-        while let Some(found) = pattern.captures_at(text, at).and_then(|read| read.get(1))
-        {
-            if counts(found) {
-                at = found.end();
-                return Some(found.as_str());
+/// What a pattern finds in a text.
+trait Taken {
+    /// Each match of the pattern's first group in `text` that `counts` takes; the search goes on right behind the start of
+    /// one it doesn't. The pattern reads the signs beside the group too, and one sign may stand between two matches.
+    fn taken<'t>(
+        &'t self,
+        text: &'t str,
+        counts: impl Fn(Match<'t>) -> bool + 't,
+    ) -> impl Iterator<Item = &'t str> + 't;
+}
+
+impl Taken for Regex {
+    fn taken<'t>(
+        &'t self,
+        text: &'t str,
+        counts: impl Fn(Match<'t>) -> bool + 't,
+    ) -> impl Iterator<Item = &'t str> + 't {
+        let mut at = 0;
+        iter::from_fn(move || {
+            while let Some(found) =
+                self.captures_at(text, at).and_then(|read| read.get(1))
+            {
+                if counts(found) {
+                    at = found.end();
+                    return Some(found.as_str());
+                }
+                at = found.start()
+                    + found.as_str().chars().next().map_or(1, char::len_utf8);
             }
-            at = found.start() + found.as_str().chars().next().map_or(1, char::len_utf8);
-        }
-        None
-    })
+            None
+        })
+    }
 }

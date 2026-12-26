@@ -255,7 +255,7 @@ impl Server {
 
     /// The reads of `script`, those of the App over connections to this server.
     fn gh(&self, script: &ScriptedGh) -> Gh {
-        over(script, self.reach(Duration::from_secs(20)))
+        script.reaching(self.reach(Duration::from_secs(20)))
     }
 
     fn asked(&self) -> Vec<Asked> {
@@ -268,11 +268,17 @@ impl Server {
     }
 }
 
-fn over(script: &ScriptedGh, reach: Reach) -> Gh {
-    script
-        .gh()
-        .reading_with(Installed)
-        .over(Connections::to(reach).expect("connections"))
+/// A client that goes over connections.
+trait Reaching {
+    fn reaching(&self, reach: Reach) -> Gh;
+}
+
+impl Reaching for ScriptedGh {
+    fn reaching(&self, reach: Reach) -> Gh {
+        self.gh()
+            .reading_with(Installed)
+            .over(Connections::to(reach).expect("connections"))
+    }
 }
 
 /// A `gh` that no read should start.
@@ -284,9 +290,27 @@ fn pull() -> PullRequestRef {
     PULL.parse().expect("a PR link")
 }
 
-/// What the read of the main branch's name says.
-fn main_of(gh: &Gh) -> Result<String, GitHubError> {
-    gh.repo_default_branch(&repo("acme/r"))
+/// What a client reads here.
+trait Reads {
+    /// What the read of the main branch's name says.
+    fn main(&self) -> Result<String, GitHubError>;
+
+    /// The seconds a limit's refusal holds the next read.
+    fn held_for(&self) -> u64;
+}
+
+impl Reads for Gh {
+    fn main(&self) -> Result<String, GitHubError> {
+        self.repo_default_branch(&repo("acme/r"))
+    }
+
+    fn held_for(&self) -> u64 {
+        self.pr_states(&[pull()]).expect_err("a refusal");
+        match self.pr_states(&[pull()]).and_then(Answers::whole) {
+            Err(GitHubError::Paused { left }) => left.as_secs(),
+            read => panic!("{read:?}"),
+        }
+    }
 }
 
 /// Why the read got no answer.
@@ -307,13 +331,13 @@ fn the_app_s_reads_share_one_connection() {
     ]);
     let script = unasked();
     let gh = server.gh(&script);
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "main");
     let states = gh
         .pr_states(&[pull()])
         .and_then(Answers::whole)
         .expect("an answer");
     assert_eq!(states[&pull()], PrState::Open);
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "main");
     assert_eq!(server.on(), [0, 0, 0]);
     let asked = server.asked();
     assert!(
@@ -345,10 +369,10 @@ fn github_s_own_answers_read() {
     let server = Server::new(real.map(|answer| Does::Says(answer.to_owned())));
     let script = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "trunk"}"#)]);
     let gh = server.gh(&script);
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "main");
     // GitHub shows the App no such repository, so the other login is asked.
-    assert_eq!(main_of(&gh).expect("an answer"), "trunk");
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "trunk");
+    assert_eq!(gh.main().expect("an answer"), "main");
     assert_eq!(server.on(), [0, 0, 0]);
     assert_eq!(script.calls().len(), 1);
 }
@@ -364,7 +388,7 @@ fn a_read_on_the_other_login_stays_with_gh() {
         "main"
     );
     // What GitHub does not show the App, the other login is asked for.
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "main");
     assert_eq!(script.tokens(), ["", ""]);
     assert_eq!(server.on(), [0]);
 }
@@ -377,8 +401,8 @@ fn a_read_on_a_connection_that_ended_is_asked_on_a_new_one() {
     };
     let server = Server::new([Does::Leaves(first), says(200, "", MAIN)]);
     let gh = server.gh(&unasked());
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "main");
     assert_eq!(server.on(), [0, 1]);
 }
 
@@ -386,7 +410,7 @@ fn a_read_on_a_connection_that_ended_is_asked_on_a_new_one() {
 #[test]
 fn a_new_connection_that_ends_without_an_answer_is_the_read_s_failure() {
     let server = Server::new([Does::Leaves(String::new())]);
-    let error = why(main_of(&server.gh(&unasked())));
+    let error = why((server.gh(&unasked())).main());
     assert!(matches!(error, ConnectionError::Io(_)), "{error}");
     assert_eq!(server.on(), [0]);
 }
@@ -399,9 +423,9 @@ fn a_connection_that_lay_too_long_is_not_used() {
         idle: SignedDuration::ZERO,
         ..server.reach(Duration::from_secs(20))
     };
-    let gh = over(&unasked(), reach);
+    let gh = unasked().reaching(reach);
     for _ in 0..2 {
-        assert_eq!(main_of(&gh).expect("an answer"), "main");
+        assert_eq!(gh.main().expect("an answer"), "main");
     }
     assert_eq!(server.on(), [0, 1]);
 }
@@ -415,9 +439,9 @@ fn a_read_ends_at_its_deadline() {
     let half = half[..half.len() - 5].to_owned();
     for does in [Does::Waits, Does::Says(half)] {
         let server = Server::new([does, says(200, "", MAIN)]);
-        let gh = over(&unasked(), server.reach(Duration::from_secs(1)));
+        let gh = unasked().reaching(server.reach(Duration::from_secs(1)));
         let began = Instant::now();
-        let error = why(main_of(&gh));
+        let error = why(gh.main());
         assert!(error.to_string().contains("timed out"), "{error}");
         assert!(
             began.elapsed() < Duration::from_secs(10),
@@ -425,7 +449,7 @@ fn a_read_ends_at_its_deadline() {
             began.elapsed()
         );
         // Break: keep the connection, and the next read takes the rest of this answer for its own.
-        assert_eq!(main_of(&gh).expect("an answer"), "main");
+        assert_eq!(gh.main().expect("an answer"), "main");
         assert_eq!(server.on(), [0, 1]);
     }
 }
@@ -480,10 +504,10 @@ fn an_answer_that_does_not_read_is_an_error_and_ends_its_connection() {
             says(200, "", MAIN),
         ]);
         let gh = server.gh(&unasked());
-        let error = why(main_of(&gh)).to_string();
+        let error = why(gh.main()).to_string();
         let shown: String = rest.chars().take(80).collect();
         assert!(error.contains(said), "{shown:?}: {error}");
-        assert_eq!(main_of(&gh).expect("an answer"), "main", "{shown:?}");
+        assert_eq!(gh.main().expect("an answer"), "main", "{shown:?}");
         assert_eq!(server.on(), [0, 1], "{shown:?}");
     }
 }
@@ -506,7 +530,7 @@ fn a_redirect_is_followed_on_the_same_machine_alone() {
         .expect("the answers")
         .extend([to(port, "localhost"), says(200, "", MAIN)]);
     let gh = server.gh(&unasked());
-    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(gh.main().expect("an answer"), "main");
     assert!(
         server.asked()[1]
             .text
@@ -518,7 +542,7 @@ fn a_redirect_is_followed_on_the_same_machine_alone() {
         "localhost@example.org",
     ] {
         let server = Server::new([to(port, elsewhere)]);
-        let error = why(main_of(&server.gh(&unasked())));
+        let error = why((server.gh(&unasked())).main());
         assert!(
             matches!(error, ConnectionError::Elsewhere),
             "{elsewhere}: {error}"
@@ -531,7 +555,7 @@ fn a_redirect_is_followed_on_the_same_machine_alone() {
         .lock()
         .expect("the answers")
         .extend(vec![round; 4]);
-    let error = why(main_of(&server.gh(&unasked())));
+    let error = why((server.gh(&unasked())).main());
     assert!(matches!(error, ConnectionError::Elsewhere), "{error}");
 }
 
@@ -609,10 +633,10 @@ fn a_refusal_means_the_same_on_both_ways() {
     for (status, message) in cases {
         // Whether an answer came from the other login; whether the refusal is GitHub's answer; whether the next read of
         // the App's waits.
-        let outcome = |gh: &Gh| match main_of(gh) {
+        let outcome = |gh: &Gh| match gh.main() {
             Ok(_) => (true, false, false),
             Err(error) => {
-                let waits = matches!(main_of(gh), Err(GitHubError::Paused { .. }));
+                let waits = matches!(gh.main(), Err(GitHubError::Paused { .. }));
                 (false, error.answered(), waits)
             }
         };
@@ -634,15 +658,6 @@ fn a_refusal_means_the_same_on_both_ways() {
         ]);
         let over = outcome(&server.gh(&ScriptedGh::new(&[Answer::ok(MAIN)])));
         assert_eq!(over, by_gh, "{status} {message}");
-    }
-}
-
-/// The seconds a limit's refusal holds the next read.
-fn held(gh: &Gh) -> u64 {
-    gh.pr_states(&[pull()]).expect_err("a refusal");
-    match gh.pr_states(&[pull()]).and_then(Answers::whole) {
-        Err(GitHubError::Paused { left }) => left.as_secs(),
-        read => panic!("{read:?}"),
     }
 }
 
@@ -677,7 +692,7 @@ fn a_used_up_limit_holds_as_long_as_github_says() {
     for (headers, holds) in cases {
         for kind in ["RATE_LIMITED", "RATE_LIMIT"] {
             let gh = Server::new([says(200, &headers, &limited(kind))]).gh(&unasked());
-            let held = held(&gh);
+            let held = gh.held_for();
             assert!(holds.contains(&held), "{kind}, {headers:?}: {held} s");
         }
     }
@@ -705,7 +720,7 @@ fn the_answers_tell_the_limits() {
         says(200, "", asked),
     ]);
     let gh = server.gh(&unasked());
-    main_of(&gh).expect("an answer");
+    gh.main().expect("an answer");
     gh.pr_states(&[pull()])
         .and_then(Answers::whole)
         .expect("an answer");
@@ -734,13 +749,13 @@ fn a_machine_nobody_vouches_for_gets_no_request() {
         roots: Certificate::new().vouches(),
         ..server.reach(Duration::from_secs(20))
     };
-    let error = why(main_of(&over(&unasked(), reach))).to_string();
+    let error = why(unasked().reaching(reach).main()).to_string();
     assert!(error.contains("certificate"), "{error}");
     let reach = Reach {
         host: "127.0.0.1".to_owned(),
         ..server.reach(Duration::from_secs(20))
     };
-    let error = why(main_of(&over(&unasked(), reach))).to_string();
+    let error = why(unasked().reaching(reach).main()).to_string();
     assert!(error.contains("certificate"), "{error}");
     assert!(server.asked().is_empty());
 }
@@ -766,7 +781,7 @@ fn a_route_stays_in_the_request_s_first_line() {
     );
     let does = [says(301, &to, ""), says(200, "", MAIN)];
     server.does.lock().expect("the answers").extend(does);
-    assert_eq!(main_of(&server.gh(&unasked())).expect("an answer"), "main");
+    assert_eq!((server.gh(&unasked())).main().expect("an answer"), "main");
     let asked = server.asked();
     assert!(
         asked[1]

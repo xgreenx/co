@@ -18,8 +18,10 @@ use co_ledger::{
     },
 };
 use co_messages::messages::record::Wake;
-use co_store::store::ReadStore;
-use co_usage::stamp::UtcDay as _;
+use co_store::{
+    stamp::UtcDay as _,
+    store::ReadStore,
+};
 use jiff::Timestamp;
 use serde::{
     Deserialize,

@@ -630,25 +630,27 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
     Ok(())
 }
 
-/// How far the daemon tells the member's row `A` to be.
-fn told(desk: &Desk, writes: bool) -> Outcome<Stages> {
-    let next = if writes { Next::Answer } else { Next::Finish };
-    let stood = Stood {
-        next,
-        merged: 0,
-        requests: 1,
-        moved: None,
-    };
-    let subtask = Subtask {
-        task: desk.id().clone(),
-        row: "A".to_owned(),
-    };
-    Ok(Stages {
-        rows: BTreeMap::from([(subtask, Standing::of(&stood, &[], None, None))]),
-        failed: None,
-        before: BTreeMap::new(),
-        at: Some("2026-12-26T00:00:00+00:00".parse()?),
-    })
+impl Desk {
+    /// How far the daemon tells the member's row `A` to be.
+    fn told(&self, writes: bool) -> Outcome<Stages> {
+        let next = if writes { Next::Answer } else { Next::Finish };
+        let stood = Stood {
+            next,
+            merged: 0,
+            requests: 1,
+            moved: None,
+        };
+        let subtask = Subtask {
+            task: self.id().clone(),
+            row: "A".to_owned(),
+        };
+        Ok(Stages {
+            rows: BTreeMap::from([(subtask, Standing::of(&stood, &[], None, None))]),
+            failed: None,
+            before: BTreeMap::new(),
+            at: Some("2026-12-26T00:00:00+00:00".parse()?),
+        })
+    }
 }
 
 /// A member with a piece in work takes no other, whatever its points. Breaks: ask the allowance alone; go by the log where
@@ -689,15 +691,15 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     assert_eq!(take(&at_work, "B", Some("the oven is cold"))?, "B");
 
     let waits = desk(8, &rows)?;
-    *waits.stages.0.borrow_mut() = Some(told(&waits, false)?);
+    *waits.stages.0.borrow_mut() = Some(waits.told(false)?);
     // `C`, which is meant for it, goes before a free one.
     assert!(take(&waits, "B", None).is_err());
     assert_eq!(take(&waits, "C", None)?, "C");
 
     let sent_back = desk(8, &rows[..2])?;
-    *sent_back.stages.0.borrow_mut() = Some(told(&sent_back, false)?);
+    *sent_back.stages.0.borrow_mut() = Some(sent_back.told(false)?);
     assert_eq!(sent_back.fitting()?, ["B"]);
-    *sent_back.stages.0.borrow_mut() = Some(told(&sent_back, true)?);
+    *sent_back.stages.0.borrow_mut() = Some(sent_back.told(true)?);
     assert_eq!(sent_back.fitting()?, Vec::<String>::new());
     assert!(take(&sent_back, "B", None).is_err());
     Ok(())

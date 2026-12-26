@@ -1,0 +1,3 @@
+- **The setup in the README says what it needs:** the company's repository on GitHub and its https address as `origin` before the first push, `co settings lay --hooks`, and `.claude/settings.json` among the files with names to replace.
+- **A daemon over the sample starts without a warning:** what it has to say waits until somebody is hired, and a company without `shell.toml` is told of none.
+- **`scopes.toml` shows a scope for TypeScript and for Python** beside the one for Rust.

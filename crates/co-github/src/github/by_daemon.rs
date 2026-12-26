@@ -247,6 +247,12 @@ pub enum Read {
         base: RefName,
         head: RefName,
     },
+    /// The compare of two commits in the daemon's copy of the repository.
+    Copied {
+        repo: Repo,
+        base: Sha,
+        head: Sha,
+    },
     PrCommits {
         pr: PullRequestRef,
     },
@@ -300,6 +306,7 @@ impl Read {
         match self {
             Read::PullRequest { repo, .. }
             | Read::Compare { repo, .. }
+            | Read::Copied { repo, .. }
             | Read::RepoDefaultBranch { repo }
             | Read::Guarded { repo, .. }
             | Read::OpenPr { repo, .. }
@@ -348,6 +355,9 @@ impl Read {
             Read::PrFiles { pr } => Told::whole(&github.pr_files(pr)?),
             Read::Compare { repo, base, head } => {
                 Told::whole(&github.compare(repo, base.as_str(), head.as_str())?)
+            }
+            Read::Copied { repo, base, head } => {
+                Told::whole(&github.whole_compare(repo, base, head)?)
             }
             Read::PrCommits { pr } => Told::whole(&github.pr_commits(pr)?),
             Read::MergedBelow { pr } => Told::whole(&github.merged_below(pr)?),
@@ -419,6 +429,12 @@ impl Read {
 }
 
 impl Told {
+    /// `read`, for whoever asked for it.
+    pub fn of(read: Result<impl Serialize>) -> Told {
+        read.and_then(|answer| Told::whole(&answer))
+            .unwrap_or_else(Told::from)
+    }
+
     fn whole(answer: &impl Serialize) -> Result<Told> {
         Ok(Told::Read(
             to_raw_value(answer).map_err(GitHubError::untold)?,
@@ -713,6 +729,18 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
                 })
             },
         )
+    }
+
+    fn whole_compare(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Compare> {
+        let ask = Read::Copied {
+            repo: repo.clone(),
+            base: base.clone(),
+            head: head.clone(),
+        };
+        self.told(&ask).and_then(Told::read).or_else(|why| {
+            tracing::debug!(%why, "co: compared by GitHub");
+            self.compare(repo, base.as_str(), head.as_str())
+        })
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
