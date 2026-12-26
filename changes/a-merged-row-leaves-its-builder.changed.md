@@ -1,0 +1,1 @@
+- **A merged row leaves its builder:** the daemon opens its last look, offers it to members at rest once what serves holds the merge, and reminds whoever took it each hour. Its builder is asked once whether more is to come, only where a step that builds something is open; `co look later` keeps the row, and ten minutes without an answer are a no. A row that waits for it can begin.
