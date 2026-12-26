@@ -110,19 +110,26 @@ impl Page {
     }
 }
 
-/// Each entry in short: a merge's link, or a decision's id with the one that replaced it.
-fn told(past: &PartOf<Done>) -> Vec<String> {
-    let entries = past.entries.iter().map(|done| match &done.what {
-        What::Merged { pr } => pr.to_string(),
-        What::Decided {
-            id, replaced_by, ..
-        } => match replaced_by {
-            Some(by) => format!("{id} by {by}"),
-            None => id.to_string(),
-        },
-        What::Asked { n, ended, .. } => format!("{n} {ended:?}"),
-    });
-    entries.collect()
+/// A part of the history in short.
+trait Told {
+    /// Each entry in short: a merge's link, or a decision's id with the one that replaced it.
+    fn told(&self) -> Vec<String>;
+}
+
+impl Told for PartOf<Done> {
+    fn told(&self) -> Vec<String> {
+        let entries = self.entries.iter().map(|done| match &done.what {
+            What::Merged { pr } => pr.to_string(),
+            What::Decided {
+                id, replaced_by, ..
+            } => match replaced_by {
+                Some(by) => format!("{id} by {by}"),
+                None => id.to_string(),
+            },
+            What::Asked { n, ended, .. } => format!("{n} {ended:?}"),
+        });
+        entries.collect()
+    }
 }
 
 /// Break: tell the oldest first, or leave out a request that another task links too.
@@ -142,7 +149,7 @@ fn merges_and_decisions_stand_newest_first_each_with_its_time() {
 
     let past = page.past("T-0001");
     assert_eq!(
-        told(&past),
+        past.told(),
         [
             "P-0002".to_owned(),
             pull(2),
@@ -175,7 +182,7 @@ fn merges_and_decisions_stand_newest_first_each_with_its_time() {
         ["2026-12-19", "2026-12-18", "2026-12-18", "2026-12-17"]
     );
     assert_eq!((past.next, past.hidden), (None, 0));
-    assert_eq!(told(&page.past("T-0002")), [pull(2)]);
+    assert_eq!(page.past("T-0002").told(), [pull(2)]);
 }
 
 /// Break: count every line that a request settled, or one that was closed.
@@ -189,7 +196,7 @@ fn a_request_is_told_once_and_only_while_it_is_merged() {
     page.log("T-0001", 4, DEV, linked(&pull(3)));
     page.log("T-0001", 4, DEV, settled(&pull(3), PrState::Closed));
     let past = page.past("T-0001");
-    assert_eq!(told(&past), [pull(1)]);
+    assert_eq!(past.told(), [pull(1)]);
     let at = past.entries[0].at.expect("a moment");
     assert_eq!(at.to_string(), "2026-12-18T00:00:05+00:00");
 }
@@ -255,7 +262,7 @@ fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
     let past = page.history_with(records, ask).expect("a history");
     let ran = "5 Ran { conclusion: Some(Line(\"failure\")) }".to_owned();
     assert_eq!(
-        told(&past),
+        past.told(),
         [pull(1), ran, "3 Closed".into(), "2 Merged".into()]
     );
     assert_eq!(past.hidden, 2);
@@ -279,14 +286,14 @@ fn a_long_history_comes_in_parts() {
     }
     let first = page.past("T-0001");
     assert_eq!(first.entries.len(), HistoryRoute::MOST);
-    assert_eq!(told(&first)[0], pull(100 + HistoryRoute::MOST));
+    assert_eq!(first.told()[0], pull(100 + HistoryRoute::MOST));
     let place = first.next.expect("a next part").to_string();
     let rest = page.history(Ask {
         task: "T-0001".parse().expect("a task"),
         before: Some(place.parse().expect("a place")),
     });
     let rest = rest.expect("a history");
-    assert_eq!((told(&rest), rest.next), (vec![pull(100)], None));
+    assert_eq!((rest.told(), rest.next), (vec![pull(100)], None));
 }
 
 /// Break: end a part at its last entry, shown or not, and `next` names a request the page never shows.
@@ -302,7 +309,7 @@ fn no_part_ends_at_what_the_page_never_shows() {
     page.merges("T-0001", 1, &pull(2));
 
     let first = page.past("T-0001");
-    let mut seen = told(&first);
+    let mut seen = first.told();
     let mut hidden = first.hidden;
     let mut next = first.next;
     while let Some(place) = next {
@@ -312,7 +319,7 @@ fn no_part_ends_at_what_the_page_never_shows() {
             before: Some(place),
         };
         let part = page.history(ask).expect("a history");
-        seen.extend(told(&part));
+        seen.extend(part.told());
         hidden += part.hidden;
         next = part.next;
     }
@@ -336,7 +343,7 @@ fn what_the_page_never_shows_is_counted_alone() {
     };
     page.says([cart(), held]);
     let past = page.past("T-0001");
-    assert_eq!((told(&past), past.hidden), (vec![pull(1)], 2));
+    assert_eq!((past.told(), past.hidden), (vec![pull(1)], 2));
 }
 
 /// Break: say that the page may not show the task, or answer an empty history for it.

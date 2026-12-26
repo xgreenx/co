@@ -14,8 +14,15 @@ mod public_push;
 #[cfg(target_os = "macos")]
 mod sandbox;
 
-/// `laid`'s text for the company the tests' build serves.
-fn text(laid: Laid) -> String {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
-    laid.text(&Places::at(&fixtures).expect("the places of the tests' company"))
+/// What is laid for the company of the tests.
+trait CompanyText {
+    /// Its text for the company the tests' build serves.
+    fn company_text(self) -> String;
+}
+
+impl CompanyText for Laid {
+    fn company_text(self) -> String {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures");
+        self.text(&Places::at(&fixtures).expect("the places of the tests' company"))
+    }
 }

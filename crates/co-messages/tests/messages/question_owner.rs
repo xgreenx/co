@@ -429,7 +429,7 @@ impl Office {
 
     /// Records a decision for `task`, said `ago` before now.
     fn decided(&self, task: &TaskId, ago: SignedDuration) -> DecisionId {
-        self.took(task, level(task, None), Ends::Task, ago)
+        self.took(task, task.level(None), Ends::Task, ago)
     }
 
     /// Records a decision on `level` until `ends` that the owner took in `task`, `ago`.
@@ -497,19 +497,28 @@ fn off(name: &str) -> Settings {
     })
 }
 
-/// All of `task`, until it ends.
-fn whole(task: &TaskId) -> Reach {
-    Reach::of(level(task, None), Ends::Task).expect("a reach")
+/// What a decision on a task can hold for.
+trait Levels {
+    /// All of it, until it ends.
+    fn whole(&self) -> Reach;
+
+    /// All of it, or its row `row` alone.
+    fn level(&self, row: Option<&str>) -> Level;
 }
 
-/// All of `task`, or its row `row` alone.
-fn level(task: &TaskId, row: Option<&str>) -> Level {
-    Level::Task {
-        task: task.clone(),
-        rows: row
-            .map(|row| row.parse().expect("a row"))
-            .into_iter()
-            .collect(),
+impl Levels for TaskId {
+    fn whole(&self) -> Reach {
+        Reach::of(self.level(None), Ends::Task).expect("a reach")
+    }
+
+    fn level(&self, row: Option<&str>) -> Level {
+        Level::Task {
+            task: self.clone(),
+            rows: row
+                .map(|row| row.parse().expect("a row"))
+                .into_iter()
+                .collect(),
+        }
     }
 }
 
@@ -780,21 +789,21 @@ fn a_choice_replaces_only_a_decision_in_force_that_reaches_no_further_than_its_q
     let more = "it holds for more than";
     for (taken, ends, why) in [
         (Level::Company, Ends::Replaced, more),
-        (level(&another, None), Ends::Task, more),
-        (level(task, None), Ends::Used, "it does not hold any more"),
+        (another.level(None), Ends::Task, more),
+        (task.level(None), Ends::Used, "it does not hold any more"),
     ] {
         let refused = ask(&whole, taken, ends).expect_err(why);
         assert!(refused.contains(why), "{refused}");
     }
     office.kitchen.plans();
     for (taken, ends) in [
-        (level(task, None), Ends::Task),
-        (level(task, Some("Till")), Ends::Rows),
+        (task.level(None), Ends::Task),
+        (task.level(Some("Till")), Ends::Rows),
     ] {
         let refused = ask(&menu, taken, ends).expect_err(more);
         assert!(refused.contains(more), "{refused}");
     }
-    ask(&menu, level(task, Some("Menu")), Ends::Rows).expect("it is the row's own");
+    ask(&menu, task.level(Some("Menu")), Ends::Rows).expect("it is the row's own");
 }
 
 /// Breaks: ask a question of a whole task that has open rows, from a member or on the owner's list; refuse it without
@@ -996,7 +1005,7 @@ fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() 
     sending.settings = configured(config, set.limits.clone());
     let hour = SignedDuration::from_hours(1);
     let task = office.kitchen.task.clone();
-    let kept = office.keeps(&task, whole(&task), hour, Some("each new menu"));
+    let kept = office.keeps(&task, task.whole(), hour, Some("each new menu"));
     let older = office.decided(&task, hour);
     let base = Asking {
         owner: Some(Box::new(beside())),
@@ -1098,14 +1107,14 @@ fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
     let menus = Some("each new menu");
     for (level, ends, keeps, why) in [
         (
-            level(task, Some("Till")),
+            task.level(Some("Till")),
             Ends::Rows,
             menus,
             "it does not hold for",
         ),
-        (level(task, None), Ends::Used, menus, "it does not hold for"),
+        (task.level(None), Ends::Used, menus, "it does not hold for"),
         (
-            level(task, None),
+            task.level(None),
             Ends::Task,
             None,
             "it does not say that it keeps",
@@ -1115,7 +1124,7 @@ fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
         assert!(refused.contains(why), "{refused}");
     }
     assert_eq!(office.items(), []);
-    ask(level(task, Some("Menu")), Ends::Rows, menus).expect("the row's own");
+    ask(task.level(Some("Menu")), Ends::Rows, menus).expect("the row's own");
     ask(Level::Company, Ends::Replaced, menus).expect("the company's");
 }
 
@@ -1125,7 +1134,7 @@ fn a_manager_takes_a_question_off_the_owners_list_and_its_asker_hears_so() {
     let office = Office::new();
     let task = &office.kitchen.task;
     let hour = SignedDuration::from_hours(1);
-    let kept = office.keeps(task, whole(task), hour, Some("each new menu"));
+    let kept = office.keeps(task, task.whole(), hour, Some("each new menu"));
     let question = Asking {
         kept_by: Some(kept),
         owner: Some(Box::new(beside())),

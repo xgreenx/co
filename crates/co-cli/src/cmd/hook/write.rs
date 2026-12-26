@@ -112,14 +112,14 @@ impl PreInput {
     /// What the call is answered: its refusal, that nobody checked it for closed paths, or none.
     fn judged(&self, ctx: &Context<'_>) -> Option<Decision> {
         let refused = self.is_refused(ctx).unwrap_or_else(|why| {
-            goes_on(&why);
+            why.goes_on();
             None
         });
         let closed = self.closed(ctx);
         let refusal = refused.or_else(|| closed.as_ref().ok()?.clone().map(Cow::Owned));
         let refusal = refusal.or_else(|| {
             let past = self.past_queue(ctx).unwrap_or_else(|why| {
-                goes_on(&why);
+                why.goes_on();
                 None
             });
             past.map(Cow::Owned)
@@ -132,7 +132,7 @@ impl PreInput {
             }),
             (None, Ok(_)) => None,
             (None, Err(why)) => {
-                goes_on(&why);
+                why.goes_on();
                 Some(Decision::Told {
                     hook_event_name: Event::PreToolUse,
                     additional_context: format!(
@@ -275,10 +275,17 @@ pub(crate) fn at(home: &Path, folder: &Path, path: &str) -> PathBuf {
     whole
 }
 
-/// Says on standard error why a call is not checked, or not in whole.
-fn goes_on(why: &Refusal) {
-    // Standard error may be closed; the call goes on either way.
-    writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
+/// A reason that stops no call.
+trait GoesOn {
+    /// Says on standard error why a call is not checked, or not in whole.
+    fn goes_on(&self);
+}
+
+impl GoesOn for Refusal {
+    fn goes_on(&self) {
+        // Standard error may be closed; the call goes on either way.
+        writeln!(io::stderr(), "co hook write: {self}; the call goes on").ok();
+    }
 }
 
 impl WriteHook {
@@ -303,9 +310,8 @@ impl WriteHook {
         let input = match serde_json::from_str::<PreInput>(text) {
             Ok(input) => input,
             Err(e) => {
-                goes_on(&Refusal::new(format!(
-                    "standard input is no input of this hook: {e}"
-                )));
+                Refusal::new(format!("standard input is no input of this hook: {e}"))
+                    .goes_on();
                 return Ok(ExitCode::SUCCESS);
             }
         };

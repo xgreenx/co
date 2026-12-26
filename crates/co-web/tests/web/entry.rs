@@ -111,7 +111,7 @@ fn nobody_gets_the_data_over_the_internet() {
 /// Break: leave the path of the data, or a stranger, out of what is asked.
 #[test]
 fn a_page_that_lets_everybody_in_is_wrong_for_all_but_the_owner() {
-    let (all, paths) = of_an_open_page(Way::Inside, 6);
+    let (all, paths) = Way::Inside.on_an_open_page(6);
     assert_eq!(all.len(), 5, "{all:?}");
     assert_eq!(
         all[0],
@@ -119,34 +119,42 @@ fn a_page_that_lets_everybody_in_is_wrong_for_all_but_the_owner() {
     );
     assert_eq!(paths[1], "GET /answers/page.tasks HTTP/1.1");
 
-    let (all, paths) = of_an_open_page(Way::Internet, 3);
+    let (all, paths) = Way::Internet.on_an_open_page(3);
     assert_eq!(all.len(), 3, "{all:?}");
     assert_eq!(all[0], "WRONG  the owner's data, over the internet: 200");
     assert_eq!(paths[0], "GET /answers/page.tasks HTTP/1.1");
 }
 
-/// What is wrong by `way` of a page that lets everybody in, and the first line of each of the `requests` it got.
-fn of_an_open_page(way: Way, requests: usize) -> (Vec<String>, Vec<String>) {
-    let folder = tempfile::tempdir().expect("a folder");
-    let socket = folder.path().join("page.sock");
-    let listener = UnixListener::bind(&socket).expect("a socket");
-    let server = thread::spawn(move || {
-        let mut paths = Vec::new();
-        for stream in listener.incoming().take(requests) {
-            let mut stream = stream.expect("a caller");
-            let lines = BufReader::new(&stream)
-                .lines()
-                .map(|line| line.expect("a line"));
-            let head: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
-            paths.push(head[0].clone());
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
-                .expect("an answer");
-        }
-        paths
-    });
-    let wrong = wrong(&PageSocket(socket).entries(way, &Page::site(), &proxy()));
-    (wrong, server.join().expect("the server"))
+/// A way to a page.
+trait OnAnOpenPage {
+    /// What is wrong by it of a page that lets everybody in, and the first line of each of the `requests` it got.
+    fn on_an_open_page(self, requests: usize) -> (Vec<String>, Vec<String>);
+}
+
+impl OnAnOpenPage for Way {
+    fn on_an_open_page(self, requests: usize) -> (Vec<String>, Vec<String>) {
+        let folder = tempfile::tempdir().expect("a folder");
+        let socket = folder.path().join("page.sock");
+        let listener = UnixListener::bind(&socket).expect("a socket");
+        let server = thread::spawn(move || {
+            let mut paths = Vec::new();
+            for stream in listener.incoming().take(requests) {
+                let mut stream = stream.expect("a caller");
+                let lines = BufReader::new(&stream)
+                    .lines()
+                    .map(|line| line.expect("a line"));
+                let head: Vec<String> =
+                    lines.take_while(|line| !line.is_empty()).collect();
+                paths.push(head[0].clone());
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                    .expect("an answer");
+            }
+            paths
+        });
+        let wrong = wrong(&PageSocket(socket).entries(self, &Page::site(), &proxy()));
+        (wrong, server.join().expect("the server"))
+    }
 }
 
 /// Break: take a page that does not answer for one that refuses.
