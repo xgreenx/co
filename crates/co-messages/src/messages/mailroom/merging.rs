@@ -149,7 +149,7 @@ impl Mailroom {
 
 impl Index {
     /// Adds the merge line `line` to those of its pull request.
-    pub(super) fn asks_to_merge(&mut self, line: &MergeLine) {
+    pub(crate) fn asks_to_merge(&mut self, line: &MergeLine) {
         self.merging
             .entry(line.pr.clone())
             .or_default()
@@ -157,7 +157,7 @@ impl Index {
     }
 
     /// Ends what waited for `merged`: its merge by itself, its buttons and its merge lines.
-    pub(super) fn merged(&mut self, merged: &Merged) {
+    pub(crate) fn merged(&mut self, merged: &Merged) {
         let pr = &merged.pr;
         self.self_merges.merged(merged);
         self.offered.remove(pr);
@@ -165,7 +165,7 @@ impl Index {
     }
 
     /// Folds in what `sent` answers, and which ask it hands on.
-    pub(super) fn answers(&mut self, sent: &Sent) {
+    pub(crate) fn answers(&mut self, sent: &Sent) {
         if sent.notice {
             self.noted.extend(sent.follows);
         }
@@ -187,7 +187,7 @@ impl Index {
 
     /// Answers the ask `id` by what it asked for, a merge or a question's end: it leaves the queue of whoever holds it,
     /// the last member it was handed to.
-    pub(super) fn closed(&mut self, id: MessageId) {
+    pub(crate) fn closed(&mut self, id: MessageId) {
         let held = self.latest(id);
         if !self.answered.insert(held) {
             return;
@@ -198,7 +198,7 @@ impl Index {
     }
 
     /// Ends each merge line naming `pr`, which merged or closed.
-    pub(super) fn unmerged(&mut self, pr: &PullRequestRef) {
+    pub(crate) fn unmerged(&mut self, pr: &PullRequestRef) {
         for line in self.merging.remove(pr).unwrap_or_default() {
             self.closed(line.id);
         }
@@ -206,7 +206,7 @@ impl Index {
 
     /// The ask whose answer settles `id`: the last of the chain of hands from it. Each hand logs a newer id than the
     /// ask it hands, so the chain ends; the bound keeps a log written otherwise from looping.
-    pub(super) fn latest(&self, id: MessageId) -> MessageId {
+    pub(crate) fn latest(&self, id: MessageId) -> MessageId {
         let mut latest = id;
         for _ in 0..=self.handed.len() {
             match self.handed.get(&latest) {
@@ -218,7 +218,7 @@ impl Index {
     }
 
     /// Passes over a line of `kind`, which this co does not know: nothing merges by itself after it.
-    pub(super) fn skips(&mut self, kind: String) {
+    pub(crate) fn skips(&mut self, kind: String) {
         self.unknown.count(kind);
         self.stops.skipped();
     }

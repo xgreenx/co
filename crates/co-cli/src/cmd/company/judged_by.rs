@@ -173,7 +173,7 @@ impl crate::Company<'_> {
     }
 
     /// The main branches whose checks are watched, as origin/main holds them.
-    pub(super) fn mains(&self) -> Result<Vec<MainRow>, Refusal> {
+    pub(crate) fn mains(&self) -> Result<Vec<MainRow>, Refusal> {
         let checkout = self.main_checkout()?;
         let main = MainHead::of(self.env(), &checkout);
         main.mains(&main.pin()?)
@@ -224,7 +224,7 @@ impl crate::Company<'_> {
     }
 
     /// The program `name` the main checkout finds past the company's shims.
-    pub(super) fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
+    fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
         Ok(self.env().real_tool(name, &self.main_checkout()?))
     }
 
