@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver, RecvError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use co_core::{Decision, PullRequestRef, Refusal, Whole as _};
 use co_fixtures::clock::Hands;
@@ -95,7 +96,7 @@ impl Desk {
     }
 
     fn ask(&self) -> Result<MergeLook, Refusal> {
-        ask(&self.looks)
+        ask(&self.looks, URL)
     }
 
     /// The words it is answered with, and whether they are old.
@@ -131,13 +132,13 @@ impl Desk {
     }
 }
 
-fn ask(looks: &MergeLooks<Judge>) -> Result<MergeLook, Refusal> {
+fn ask(looks: &MergeLooks<Judge>, url: &str) -> Result<MergeLook, Refusal> {
     let asking = Asking {
         name: "dry-developer".parse().expect("a name"),
         member: "local_developer".parse().expect("a session"),
         session: "local_developer".parse().expect("a session"),
     };
-    looks.answer(&asking, pull(URL))
+    looks.answer(&asking, pull(url))
 }
 
 fn event(kind: Kind, number: Option<u64>, change: Option<PrChange>) -> GitHubEvent {
@@ -197,6 +198,21 @@ fn a_verdict_makes_the_words_old() {
     desk.is_judged_anew();
 }
 
+/// Breaks: read whatever request a member names; or one that no task links once it is ready.
+#[test]
+fn a_request_that_no_task_links_is_not_read() {
+    let desk = Desk::open();
+    for url in [OTHER, "https://github.com/eve/hidden/pull/3"] {
+        let why = ask(&desk.looks, url).expect_err("it is linked to no task");
+        assert!(why.reason().contains("linked to no task"), "{why}");
+    }
+    let ready = event(Kind::PullRequest, Some(pull(OTHER).number), Some(PrChange::Ready));
+    desk.looks.hear(&ready);
+    // Nothing tells that no look begins.
+    let looked = desk.began.recv_timeout(Duration::from_millis(200));
+    assert!(looked.is_err());
+}
+
 /// Break: let words stand for ever where an event was lost.
 #[test]
 fn words_are_old_after_ten_minutes() {
@@ -213,7 +229,7 @@ fn all_who_ask_first_wait_for_one_judgement() {
     let desk = Desk::open();
     let asks = [(); 5].map(|()| {
         let looks = desk.looks.clone();
-        thread::spawn(move || ask(&looks))
+        thread::spawn(move || ask(&looks, URL))
     });
     desk.began.recv().expect("a look");
     desk.says("first");

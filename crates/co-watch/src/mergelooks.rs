@@ -97,6 +97,13 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         self.0.slots.lock().whole()
     }
 
+    /// Whether a task links `pr`: no other request is judged.
+    fn is_linked(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+        self.0
+            .staff
+            .read(|index, _| index.tasks().any(|task| task.prs.contains_key(pr)))
+    }
+
     /// Begins to judge `pr` where what is kept of it `wants` that; none while somebody does.
     fn begins(&self, pr: &PullRequestRef, wants: impl FnOnce(&Slot) -> bool) -> Result<Option<Begun>, Refusal> {
         let subject = Subject::on(&self.0.room, &self.0.staff, pr)?;
@@ -209,6 +216,11 @@ impl<J: LooksAtMerges> MergeLooks<J> {
 
 impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
     fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<MergeLook, Refusal> {
+        if !self.is_linked(&pr)? {
+            return Err(Refusal::new(format!(
+                "{pr} is linked to no task, so it is not judged: `co pr link` links it"
+            )));
+        }
         let (made, old) = match self.made(&pr)? {
             Some(made) => made,
             None => (self.first(&pr)?, false),
@@ -238,8 +250,8 @@ impl<J: LooksAtMerges> HearsComplete for MergeLooks<J> {
 }
 
 impl<J: LooksAtMerges> Hears for MergeLooks<J> {
-    /// An event of a request or of the checks on a branch of its repository makes its judgement old. One that is ready now is
-    /// judged at once, so that whoever asks first is answered.
+    /// An event of a request or of the checks on a branch of its repository makes its judgement old. One that is ready now and
+    /// that a task links is judged at once, so that whoever asks first is answered.
     fn hear(&self, event: &GitHubEvent) {
         // The end of a run is told by an event of its own.
         if event.going {
@@ -255,7 +267,10 @@ impl<J: LooksAtMerges> Hears for MergeLooks<J> {
             }
         }
         if let (Some(PrChange::Ready), Some(pr)) = (event.change, &request)
-            && let Err(why) = self.judges_beside(pr)
+            && let Err(why) = self.is_linked(pr).and_then(|linked| match linked {
+                true => self.judges_beside(pr),
+                false => Ok(()),
+            })
         {
             tracing::warn!(%pr, %why, "co_watch::mergelooks: a ready request is not judged");
         }

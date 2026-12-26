@@ -370,7 +370,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
 }
 
 /// Breaks: leave a mend of the red main branch at the end of the line; ask nobody to make room, or twice; ask for a change
-/// that mends nothing, or once the branch passes; or count the request that went back to a draft against the mend.
+/// that names no run or another one, or once the branch passes; or count the request that went back to a draft against the mend.
 #[test]
 fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
     let full = || vec![open(5, "a.rs"), open(12, "b.rs")];
@@ -378,8 +378,9 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
     let asks = |crowding: &Crowding, branch: &str, text: &str| {
         crowding.judge.refused_at(None, &["c.rs"], text, tip(branch, "a"))
     };
-    let alone = "Alone: main is red";
-    let passes = asks(&crowding, "sign", alone).expect("no place");
+    let run = "https://github.com/ada/company/actions/runs/7";
+    let mends = format!("Mends: {run}/job/3");
+    let passes = asks(&crowding, "sign", &mends).expect("no place");
     assert!(!passes.contains("makes room"), "{passes}");
 
     let runs = [REPO, "ci.yml", "push", "main"].map(str::to_owned);
@@ -388,7 +389,7 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
         workflow: "ci.yml".to_owned(),
         head: HEAD.parse().expect("a commit"),
         head_repo: REPO.to_owned(),
-        url: "https://github.com/ada/company/actions/runs/7".to_owned(),
+        url: run.to_owned(),
         started: Timestamp::UNIX_EPOCH.into(),
         changed: Timestamp::UNIX_EPOCH.into(),
         conclusion: Some(Conclusion::Failure),
@@ -396,23 +397,27 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
     };
     let kept = &crowding.github.workflow_runs;
     kept.lock().expect("the runs").insert(runs, vec![red.clone()]);
-    assert!(asks(&crowding, "door", "").is_some_and(|why| !why.contains("makes room")));
-    let why = asks(&crowding, "oven", alone).expect("no place");
+    let other = format!("Mends: {run}1");
+    for (branch, text) in [("door", ""), ("bell", "Alone: main is red"), ("lamp", &other)] {
+        let why = asks(&crowding, branch, text).expect("no place");
+        assert!(!why.contains("makes room"), "{text}: {why}");
+    }
+    let why = asks(&crowding, "oven", &mends).expect("no place");
     assert!(
         why.contains(&red.url) && why.contains("makes room") && why.contains("0 before it"),
         "{why}"
     );
-    assert_eq!(in_line(&crowding), ["oven", "sign", "door"]);
+    assert_eq!(in_line(&crowding), ["oven", "sign", "door", "bell", "lamp"]);
 
     let told = crowding.told();
     let [(to, text)] = told.as_slice() else {
         panic!("one hears: {told:?}")
     };
     assert!(
-        to == LEAD && text.contains("`oven`") && text.contains(&red.url),
+        to == LEAD && text.contains("`oven`") && text.contains(&red.url) && text.contains("tell its author"),
         "{to}: {text}"
     );
-    assert!(asks(&crowding, "oven", alone).is_some());
+    assert!(asks(&crowding, "oven", &mends).is_some());
     assert_eq!(crowding.told(), [], "it was asked already");
 
     let aside = OpenPull {
@@ -687,7 +692,8 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
         .refused(None, &["a.rs", "b.rs"], "");
     let rest = "What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a \
                 version, or a file that the manager alone pushes joins no other: say why in a line of its text, `Alone: \
-                <why>`. It waits for a place too";
+                <why>`. It waits for a place too. One that mends the red main branch names the run, `Mends: <its link>`, and \
+                goes first";
     let says = format!(
         "{REPO} has 2 open requests that are ready or finished, and at most 2 may be. Yours goes into another: nearest is \
          {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your files. `co pr join {URL}`, from the folder \

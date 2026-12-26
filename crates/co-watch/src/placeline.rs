@@ -50,7 +50,7 @@ pub struct Finished {
     pub since: At,
     /// When its author heard of a free place; none before.
     pub told: Option<At>,
-    /// The red run on the main branch that it mends, by its link, where nothing else merges there meanwhile.
+    /// The red run on the main branch that its text says it mends, by its link, where nothing else merges there meanwhile.
     #[serde(default)]
     pub mends: Option<String>,
     /// Whether a team lead was asked to make room for it.
@@ -86,7 +86,8 @@ impl Finished {
         let text = format!(
             "**Make room in {} for {what}, {}'s:** it mends the red main branch, {run}, where nothing else merges until \
              then, and all {most} places are taken.\n- **How:** `gh pr ready --undo <link>` on the ready request that can \
-             wait best. It is made ready again after the mend.\n- {} hears of the place by itself.",
+             wait best. Then tell its author to run `gh pr ready <link>` at once: it waits in line, and its author hears \
+             when a place is free.\n- {} hears of the place by itself.",
             self.repo, self.name, self.name
         );
         Some(Tell::ask(TEAM_LEAD, text, Wake::Now))
