@@ -618,11 +618,18 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
     case.gh(&head, &base);
     case.login_closes();
     let clone = checkout.path().display().to_string();
+    let review = case.tools.path().join("review.json");
+    let held = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "a", "held": true, "why": "it holds"}]}"#;
+    fs::write(&review, held).expect("a review");
+    let review = review.display().to_string();
     let calls: [(&str, &[&str]); 4] = [
         ("developer", &["pr", "link", &case.task, NEW]),
         ("developer", &["pr", "state", NEW]),
         ("peer", &["pr", "diff", NEW, "--clone", &clone]),
-        ("peer", &["verdict", &case.task, NEW, "approve", "--sha", &head]),
+        (
+            "peer",
+            &["verdict", &case.task, NEW, "--sha", &head, "--findings", &review],
+        ),
     ];
     for (key, call) in calls {
         let ran = case.co(key, call, &checkout.path());
