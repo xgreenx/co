@@ -85,7 +85,7 @@ impl Command for PushArgs {
     fn run(
         self,
         ctx: &mut Context<'_>,
-        _checked: Checked<Self>,
+        checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?;
@@ -136,7 +136,9 @@ impl Command for PushArgs {
             }
             Next::Push => {}
         }
-        place.reviewing()?.push_let_go(&push, &sha, &shown.base)?;
+        place
+            .judging(place.store(&checked)?)?
+            .push_let_go(&push, &sha, &shown.base)?;
         git.push(&push.branch, &sha)?;
         ctx.out.print(format!(
             "Pushed {sha} of {} onto {push}.\n",

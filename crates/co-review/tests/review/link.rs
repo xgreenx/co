@@ -1216,7 +1216,7 @@ fn a_push_s_reviews_count_on_the_request_of_its_branch_at_that_commit() -> Outco
     let next = commit_id(&"c".repeat(40));
     let Ok(later) = task.turns(&mut NoCarry).reviews(&pull(OTHER), Some(&next));
     assert!(later.is_empty(), "{later:?}");
-    let thread = task.thread(&pull(OTHER).into());
+    let thread = task.thread(&subject(OTHER));
     let heading = task.heading(thread.last().ok_or("a verdict")?);
     assert!(
         heading.ends_with(&format!("given on push:{REPO}@feature")),
