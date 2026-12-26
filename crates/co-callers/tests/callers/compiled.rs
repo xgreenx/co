@@ -749,6 +749,21 @@ fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
     Ok(())
 }
 
+/// Break: expect a list of each crate that lies in the repository.
+#[test]
+fn a_crate_outside_the_workspace_is_told_as_missing() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"shop\"]\nexclude = [\"lend\"]\nresolver = \"3\"\n",
+    )?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    let gap = "The code of `lend` was not read: it is no member of the workspace.";
+    assert!(index.contains(gap), "{index}");
+    assert!(index.contains("shop/src/lib.rs"), "{index}");
+    Ok(())
+}
+
 /// Break: let git take the repository from the names that a hook hands on.
 #[test]
 fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {

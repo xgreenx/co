@@ -5,7 +5,7 @@ use crate::lists::{COMPILER, ENDING, FOLDER, List};
 use crate::source::Target;
 use co_core::{Command, CommandRunner, Env, Refuses, RunError, Sha};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,9 @@ pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// Cargo told the workspace's members in another form.
+    #[error("the answer of `cargo metadata`: {0}")]
+    Metadata(#[from] serde_json::Error),
     /// Cargo took a crate for built whose list is not there. All is built anew the next time.
     #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
     NoList(PathBuf),
@@ -56,13 +59,36 @@ struct Built {
     src_path: PathBuf,
 }
 
+/// What `cargo metadata` says of the checkout.
+#[derive(Debug, Deserialize)]
+struct Metadata {
+    workspace_members: Vec<String>,
+}
+
+/// The checkout as cargo takes it.
+struct Workspace {
+    /// Its folder, by the path without links, as cargo names files.
+    code: PathBuf,
+    /// The packages whose crates cargo has the program compile, each by its id.
+    members: Vec<String>,
+}
+
+impl Workspace {
+    /// Where in the checkout `file` lies.
+    fn within<'f>(&self, file: &'f Path) -> Option<&'f str> {
+        file.strip_prefix(&self.code).ok()?.to_str()
+    }
+}
+
 /// The lists of a repository at a commit.
 #[derive(Debug, Default)]
 pub struct Compiled {
     /// The text of each list, by what it was compiled from.
     pub(crate) lists: BTreeMap<Target, Vec<String>>,
-    /// The package of each crate that is another repository's, by the crate's name.
+    /// The package of each crate without a list, by the crate's name: most are another repository's.
     pub(crate) packages: BTreeMap<String, String>,
+    /// The packages in the repository that are no members of its workspace, so their crates have no list.
+    pub(crate) outside: BTreeSet<String>,
     /// Whether the tests compiled too.
     pub(crate) tests: bool,
 }
@@ -95,18 +121,24 @@ impl Build<'_> {
             tests,
             ..Compiled::default()
         };
-        let code = self.code().canonicalize().map_err(io_at(&self.code()))?;
+        let workspace = self.workspace(&env, runner)?;
         for message in said
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
         {
-            self.take(message, &code, &lists, &mut compiled)?;
+            self.take(message, &workspace, &lists, &mut compiled)?;
         }
         Ok(compiled)
     }
 
     /// Takes in the crate that `message` tells of.
-    fn take(&self, message: Message, code: &Path, lists: &Path, into: &mut Compiled) -> Result<(), CompileError> {
+    fn take(
+        &self,
+        message: Message,
+        workspace: &Workspace,
+        lists: &Path,
+        into: &mut Compiled,
+    ) -> Result<(), CompileError> {
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
         };
@@ -114,7 +146,12 @@ impl Build<'_> {
             return Ok(());
         }
         let (package, name) = (package(&id).to_owned(), built.name.replace('-', "_"));
-        let Some(root) = built.src_path.strip_prefix(code).ok().and_then(Path::to_str) else {
+        let root = workspace.within(&built.src_path);
+        let Some(root) = root.filter(|_| workspace.members.contains(&id)) else {
+            // A registry's package may lie in the repository too, copied by `cargo vendor`.
+            if root.is_some() && id.starts_with("path+") {
+                into.outside.insert(package.clone());
+            }
             into.packages.insert(name, package);
             return Ok(());
         };
@@ -172,6 +209,17 @@ impl Build<'_> {
             env.0.insert(name.into(), value);
         }
         Ok(env)
+    }
+
+    fn workspace(&self, env: &Env, runner: &dyn CommandRunner) -> Result<Workspace, CompileError> {
+        let words = ["cargo", "metadata", "--no-deps", "--format-version=1"].map(str::to_owned);
+        let command = Command::new(words, ASK).cwd(self.code()).env(env.clone());
+        let told = runner.run(&command)?.checked()?.stdout;
+        let told: Metadata = serde_json::from_slice(&told)?;
+        Ok(Workspace {
+            code: self.code().canonicalize().map_err(io_at(&self.code()))?,
+            members: told.workspace_members,
+        })
     }
 
     /// What `cargo check` of the `targets` says of each crate.

@@ -106,6 +106,10 @@ impl Index {
             item.off = joined.not_compiled.contains(&(item.at.file.clone(), item.at.line));
         }
         index.gaps = joined.gaps;
+        let outside = compiled.outside.iter();
+        index.gaps.extend(
+            outside.map(|package| format!("The code of `{package}` was not read: it is no member of the workspace.")),
+        );
         if !compiled.tests {
             index
                 .gaps
