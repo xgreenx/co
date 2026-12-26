@@ -409,16 +409,18 @@ fn a_file_of_others_keeps_its_own_words_and_nothing_else() -> Outcome {
 }
 
 /// A worktree's `.git` is a file with the path of its clone. Break: skip `.git` only where it is a folder, read what a
-/// build left in `target`, wait on a pipe, or count a skill in a folder.
+/// build left in `target` or `node_modules`, wait on a pipe, or count a skill in a folder.
 #[test]
 fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     let company = Company::new()?;
     let folder = company.home.path().join("worktree");
     fs::create_dir_all(folder.join("target"))?;
+    fs::create_dir_all(folder.join("web/node_modules/theirs"))?;
     fs::create_dir_all(folder.join("src/deep"))?;
     let home = format!("/Users/{}", "bo");
     fs::write(folder.join(".git"), format!("gitdir: {home}/clone/.git/worktrees/a"))?;
     fs::write(folder.join("target/out"), OWNER)?;
+    fs::write(folder.join("web/node_modules/theirs/color.ts"), OWNER)?;
     let pipe = Command::new("mkfifo").arg(folder.join("src/pipe")).status()?;
     assert!(pipe.success());
     fs::write(folder.join("src/deep/a.md"), "Read tidy-prose first.")?;
