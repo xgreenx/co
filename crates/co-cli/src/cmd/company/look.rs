@@ -12,7 +12,10 @@ use co_core::{
     TaskId,
 };
 use co_messages::queue::QueueCheck;
-use co_review::last_look::Settled;
+use co_review::last_look::{
+    OpenLooks,
+    Settled,
+};
 
 use super::Post;
 use crate::{
@@ -24,11 +27,12 @@ use crate::{
 };
 
 /// Look whether a row whose work is merged works live, for a member who never took it. It works: the row is over. It does
-/// not: anybody of its role may take it, before all others.
+/// not: anybody of its role may take it, before all others. With nothing after it: each open look, the oldest first, with
+/// who has it and what it waits for.
 #[derive(Debug, Args)]
 pub struct LookArgs {
     #[command(subcommand)]
-    what: What,
+    what: Option<What>,
 }
 
 /// What is said of a look.
@@ -36,7 +40,7 @@ pub struct LookArgs {
 enum What {
     /// Take the look at a row: it is yours until you say what you saw.
     Take(LookedRow),
-    /// It works: the row is over. Refused while a request of it is open.
+    /// It works. Refused while a request of the row is open.
     Works(Saying),
     /// It does not work: the row is free again, with what you saw for whoever takes it.
     Fails(Saying),
@@ -79,11 +83,14 @@ impl What {
 
 impl Command for LookArgs {
     fn queue(&self) -> QueueCheck {
-        QueueCheck::Forward
+        match self.what {
+            Some(_) => QueueCheck::Forward,
+            None => QueueCheck::Read,
+        }
     }
 
     fn about(&self) -> Option<About> {
-        let at = self.what.at();
+        let at = self.what.as_ref()?.at();
         Some(About::default().rows([&at.row]).within(&at.id))
     }
 
@@ -93,15 +100,23 @@ impl Command for LookArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
+        let Some(what) = self.what else {
+            let closed = place.build.closed_tasks();
+            let closed = closed.map_err(|e| Refusal::new(format!("co look: {e}")))?;
+            let looks =
+                OpenLooks::of(place.reader()?, |task| closed.named(&task.id).is_some())?;
+            ctx.out.print(looks)?;
+            return Ok(ExitCode::SUCCESS);
+        };
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;
         let out = &mut *ctx.out;
-        let settled = match self.what {
+        let settled = match what {
             What::Take(LookedRow { id, row }) => {
                 let (_, row) = co.take_look(&id, &row)?;
                 let row = row.id();
                 out.print(format_args!(
-                    "You have the look at row {row} of {id}. `co look works {id} {row} \"<what it showed>\"` ends the row, \
+                    "You have the look at row {row} of {id}. `co look works {id} {row} \"<what it showed>\"` ends the look, \
                      `co look fails` opens it again, and `co look waits` says what has to happen first.\n"
                 ))?;
                 return Ok(ExitCode::SUCCESS);
@@ -137,6 +152,14 @@ impl Command for LookArgs {
                 let ended = Post { place, out }.rows_ended(&mut co, &id, &closed);
                 Post::landed(ended, format!("the messages that rows of {id} are done"));
             }
+            (Settled::Seen { row }, id) => out.print(format_args!(
+                "Noted: row {} of {id} works. It was done at its last merge.\n",
+                row.id()
+            ))?,
+            (Settled::Broken { row }, id) => out.print(format_args!(
+                "Noted: row {} of {id} does not work. {id} is closed, so tell its team lead, who opens a task for the mend.\n",
+                row.id()
+            ))?,
             (Settled::Freed { task: _, row }, id) => out.print(format_args!(
                 "Row {} of {id} is open again and stands before all others; whoever takes it reads what you saw.\n",
                 row.id()

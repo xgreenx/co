@@ -1,9 +1,12 @@
 //! The last look at a plan row whose work is merged: a member who did not build it takes it, and says that it works, that
 //! it does not, or what it still waits for.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
 };
 
 use co_core::{
@@ -17,24 +20,32 @@ use co_core::{
     LookWaits,
     MANAGER,
     PartEnd,
+    PrLook,
     PullRequestRef,
     Refusal,
     TEAM_LEAD,
     TaskId,
     WATCHER,
 };
+use co_ledger::Reminders;
 use co_store::{
     OwnerCell,
     Row,
     Waits,
+    order::Subtask,
     roster::Roster,
-    store::Write,
+    store::{
+        ReadStore,
+        Write,
+    },
     task::{
         LastLook,
         Task,
         Tasks as _,
     },
 };
+
+use jiff::civil::Date;
 
 use crate::{
     company::{
@@ -54,6 +65,11 @@ use crate::{
 pub enum Settled {
     /// It works: the row is over.
     Closed(Box<Closed>),
+    /// It works, and the row was done at its last merge.
+    Seen {
+        /// The row.
+        row: Box<Row>,
+    },
     /// It does not: the row is free again, before all others.
     Freed {
         /// Its task.
@@ -61,6 +77,112 @@ pub enum Settled {
         /// The row as it reads now.
         row: Box<Row>,
     },
+    /// It does not, and its task is closed, so nobody can take it there.
+    Broken {
+        /// The row.
+        row: Box<Row>,
+    },
+}
+
+/// An open look, as the queue of the looks tells it.
+#[derive(Debug)]
+struct OpenLook {
+    /// The row.
+    row: Subtask,
+    /// Who has it, and what it waits for.
+    look: LastLook,
+    /// How to see the row live, in its builder's words.
+    sight: Option<PrLook>,
+    /// The day before which nobody looks, as a member set it.
+    from: Option<Date>,
+}
+
+/// The queue of the last looks: each open one, the oldest first.
+#[derive(Debug)]
+pub struct OpenLooks {
+    looks: Vec<OpenLook>,
+    /// How many more are at tasks whose texts stay with their members.
+    kept: usize,
+}
+
+impl OpenLooks {
+    /// Those of all tasks in `store`; of a task whose texts are `closed`, how many alone.
+    pub fn of(
+        store: &ReadStore,
+        closed: impl Fn(&Task) -> bool,
+    ) -> Result<OpenLooks, CompanyError> {
+        let reminders = Reminders::of(store)?;
+        let days: BTreeMap<&Subtask, Date> = reminders
+            .looks()
+            .into_iter()
+            .map(|(reminder, look)| (&look.row, reminder.due.date()))
+            .collect();
+        let mut open = OpenLooks {
+            looks: Vec::new(),
+            kept: 0,
+        };
+        for task in store.tasks()?.tasks {
+            let rows: Vec<&str> = task.looked_rows().collect();
+            if closed(&task) {
+                open.kept += rows.len();
+                continue;
+            }
+            for row in rows {
+                let (Some(look), Ok(id)) = (task.open_look(row), task.id.parse()) else {
+                    continue;
+                };
+                let of = Subtask {
+                    task: id,
+                    row: row.to_owned(),
+                };
+                open.looks.push(OpenLook {
+                    look: look.clone(),
+                    sight: task.look_of(row).cloned(),
+                    from: days.get(&of).copied(),
+                    row: of,
+                });
+            }
+        }
+        open.looks.sort_by_key(|one| one.look.opened);
+        Ok(open)
+    }
+}
+
+impl fmt::Display for OpenLooks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.looks.len() {
+            0 => writeln!(f, "No look is open.")?,
+            1 => writeln!(f, "1 look is open:")?,
+            many => writeln!(f, "{many} looks are open, the oldest first:")?,
+        }
+        for one in &self.looks {
+            write!(f, "- {}, since {}: ", one.row, one.look.opened)?;
+            match &one.look.holder {
+                Some(holder) => write!(f, "{} has it since {}", holder.name, holder.at)?,
+                None => {
+                    let Subtask { task, row } = &one.row;
+                    write!(f, "free, `co look take {task} {row}`")?;
+                }
+            }
+            if let Some(on) = &one.look.waits {
+                write!(f, "; it waits for: {on}")?;
+            }
+            if let Some(day) = one.from {
+                write!(f, "; not before {day}")?;
+            }
+            writeln!(f)?;
+            if let Some(sight) = &one.sight {
+                writeln!(f, "  See it: {}. It shows: {}", sight.how, sight.shows)?;
+            }
+        }
+        match self.kept {
+            0 => Ok(()),
+            kept => writeln!(
+                f,
+                "{kept} more at tasks whose texts stay with their members."
+            ),
+        }
+    }
 }
 
 impl Company<'_> {
@@ -142,7 +264,7 @@ impl Company<'_> {
             if let Some(hold) = staff.hold.as_ref().filter(|hold| hold.stops(&task, &row)) {
                 return Err(Refusal::of(hold).into());
             }
-            if let Some(state) = row.on_hold() {
+            if let Some(state) = row.on_hold().filter(|_| !row.closed()) {
                 return Err(Refusal::new(format!(
                     "row {} of {task_id} is {state}: nobody looks at it meanwhile.",
                     row.id()
@@ -179,20 +301,60 @@ impl Company<'_> {
         )))
     }
 
-    /// Opens the look that `opened` tells, unless the log had one about the same merges since it was worked out.
-    pub fn open_look(
+    /// Ends the row whose requests are all merged, as `opened` tells, and opens its look beside it, in one write: each only
+    /// where that is still to do. A row whose table has no `state` column ends with its look.
+    pub fn end_merged(
         &mut self,
         task_id: &TaskId,
         opened: LookOpened,
     ) -> Result<(), CompanyError> {
         let store = self.store;
+        let questions = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
-            if let Some(opened) = task.opens_look(&opened.row, opened.requests.clone()) {
-                self.append(write, task_id.as_str(), opened.into(), None)?;
+            let row = Company::one_row(
+                task_id,
+                &*write.plan(&task.id)?,
+                &[opened.row.as_str()],
+            )?;
+            let requests = opened.requests.clone();
+            let opens = task.opens_look(row.id(), requests.clone());
+            let task = match opens {
+                Some(opened) => {
+                    self.append(write, task_id.as_str(), opened.into(), None)?
+                }
+                None => task,
+            };
+            if row.closed() || row.state.is_none() || task.open_look(row.id()).is_none() {
+                return Ok(());
             }
+            let before =
+                Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
+            let (_, by) = self.looker(&task, &*self.staff()?);
+            let results = requests.iter().map(ToString::to_string).collect();
+            let end = RowEnd {
+                finished: Company::whole(&row, results, None),
+                row,
+                by: &by,
+                before: &before,
+                questions: questions.clone(),
+            };
+            self.end_row(write, task_id, end)?;
             Ok(())
         })
+    }
+
+    /// The end of `row` with each sentence of its text done, by its merged `results` and what was `seen` of it.
+    fn whole(row: &Row, results: Vec<String>, seen: Option<String>) -> Finished {
+        let parts = row.sentences().into_iter();
+        Finished {
+            row: row.id().to_owned(),
+            results,
+            dropped: None,
+            seen,
+            parts: parts.map(|says| PartEnd { says, row: None }).collect(),
+            met: Vec::new(),
+        }
     }
 
     /// Notes that more `comes` in the row that `named` gives, as its builder says: nobody looks at what is merged of it
@@ -235,6 +397,9 @@ impl Company<'_> {
                 ))
                 .into());
             };
+            if row.closed() {
+                self.write_state(write, task_id, &row, "open")?;
+            }
             let later = LookLater {
                 row: row.id().to_owned(),
                 requests: merged.iter().map(|(pr, _)| (*pr).clone()).collect::<BTreeSet<_>>(),
@@ -308,18 +473,14 @@ impl Company<'_> {
                     let why = open_first(task_id.as_str(), row.id(), &open);
                     return Err(Refusal::new(why).into());
                 }
+                if row.closed() {
+                    self.append(write, task_id.as_str(), ended.into(), None)?;
+                    return Ok(Settled::Seen { row: Box::new(row) });
+                }
                 let before =
                     Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
                 self.append(write, task_id.as_str(), ended.into(), None)?;
-                let parts = row.sentences().into_iter();
-                let finished = Finished {
-                    row: row.id().to_owned(),
-                    results,
-                    dropped: None,
-                    seen: Some(said.clone()),
-                    parts: parts.map(|says| PartEnd { says, row: None }).collect(),
-                    met: Vec::new(),
-                };
+                let finished = Company::whole(&row, results, Some(said.clone()));
                 let (_, by) = self.looker(&task, &staff);
                 let end = RowEnd {
                     row,
@@ -339,10 +500,18 @@ impl Company<'_> {
                 ))
                 .into());
             };
+            let done = row.closed().then(|| row.clone());
+            if done.is_some() && !task.open() {
+                self.append(write, task_id.as_str(), ended.into(), None)?;
+                return Ok(Settled::Broken { row: Box::new(row) });
+            }
             // One that is meant for that member alone stays so; any other is offered to its role.
-            let alone = row.took(&builder).is_some_and(|was| {
-                matches!(OwnerCell::try_from(was), Ok(OwnerCell::Only(_)))
-            });
+            let alone = match OwnerCell::try_from(row.owner.as_str()) {
+                Ok(OwnerCell::Took { was, .. }) => {
+                    matches!(OwnerCell::try_from(was), Ok(OwnerCell::Only(_)))
+                }
+                _ => false,
+            };
             let left = Left {
                 name: builder,
                 row: row.label,
@@ -358,7 +527,7 @@ impl Company<'_> {
                 handed_on: BTreeMap::new(),
             };
             self.append(write, task_id.as_str(), ended.into(), None)?;
-            let (task, row) = self.let_go(write, task_id, left)?;
+            let (task, row) = self.let_go(write, task_id, left, done.as_ref())?;
             Ok(Settled::Freed {
                 task: Box::new(task),
                 row: Box::new(row),

@@ -1,4 +1,4 @@
-//! The last looks: a row whose requests are all merged leaves its builder, and somebody else looks whether it works.
+//! The last looks: a row whose requests are all merged is done, and somebody else looks beside it whether it works.
 //!
 //! Each pass compares the merged rows with the looks in the tasks' logs and opens each that is missing, so a merge that
 //! nobody heard of has its look too. Where steps that build something are open, the builder is asked once whether more is
@@ -100,7 +100,8 @@ const ASSISTANT: &str = "assistant";
 
 /// Writes the looks into the tasks' logs, and tells who is at rest.
 pub trait Looks: Send + 'static {
-    /// Opens the look at a row of `task`, unless its log has it.
+    /// Ends the row of `task` that is `opened`, whose requests are all merged, and opens its look, each unless that is so
+    /// already.
     fn open(&self, task: &TaskId, opened: LookOpened) -> Result<(), Refusal>;
 
     /// Ends the look at `row` of `task`, which works by what was `seen`.
@@ -406,7 +407,7 @@ impl Merged<'_> {
             waits.map_or(String::new(), |on| format!("You said it waits for: {on}\n"));
         format!(
             "**The last look at row `{row}` of {task} is yours since {}.**\n{}{}{waits}\
-             - It works: `bin/co look works {task} {row} \"<what, where, what it showed>\"` ends the row.\n\
+             - It works: `bin/co look works {task} {row} \"<what, where, what it showed>\"` ends the look.\n\
              - It does not: `bin/co look fails {task} {row} \"<what you saw>\"` opens it for anybody.\n\
              - Nothing to see yet: `bin/co look waits {task} {row} \"<for what>\"`.",
             holder.at,
@@ -532,23 +533,31 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         })?;
         let mut round = Round::default();
         let mut rows = Vec::new();
-        for task in tasks.iter().filter(|task| task.open()) {
-            let merged = task.merged_rows(None);
-            if merged.is_empty() {
+        for task in tasks.iter() {
+            let looked: BTreeSet<&str> = task.looked_rows().collect();
+            let merged = match task.open() {
+                true => task.merged_rows(None),
+                false => BTreeMap::new(),
+            };
+            if merged.is_empty() && looked.is_empty() {
                 continue;
             }
             match self.store.plan(&task.id) {
                 Ok(plan) => {
-                    let open = plan.unfinished().into_iter().filter_map(|row| {
-                        let requests = merged.get(row.id())?.iter();
-                        let requests: BTreeSet<PullRequestRef> =
-                            requests.map(|(pr, _)| (*pr).clone()).collect();
+                    let open = plan.every().iter().filter_map(|row| {
+                        let requests: BTreeSet<PullRequestRef> = if row.closed() {
+                            task.open_look(row.id())?.requests.clone()
+                        } else {
+                            let row = Some(row).filter(|row| row.unfinished())?;
+                            let requests = merged.get(row.id())?.iter();
+                            requests.map(|(pr, _)| (*pr).clone()).collect()
+                        };
                         let held = hold
                             .as_ref()
                             .is_some_and(|hold| hold.holds(&task.id, row.id()));
-                        let whose = row.taker().is_some() && task.take_of(&row).is_some();
-                        (whose && !held && row.on_hold().is_none())
-                            .then_some((task, row, requests))
+                        let whose = row.taker().is_some() && task.take_of(row).is_some();
+                        (whose && !held && (row.closed() || row.on_hold().is_none()))
+                            .then(|| (task, row.clone(), requests))
                     });
                     rows.extend(open);
                 }
@@ -591,6 +600,15 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 merged.opens(before, days.contains(&subtask), &self.looks, &mut round);
                 continue;
             };
+            if !row.closed() && row.state.is_some() {
+                let merged = LookOpened {
+                    row: row.id().to_owned(),
+                    requests: look.requests.clone(),
+                };
+                if let Err(error) = self.looks.open(&id, merged) {
+                    tracing::warn!(task = %id, row = row.id(), %error, "co_watch::lastmerge: a merged row is done at the next pass");
+                }
+            }
             if !requests.is_disjoint(&waiting) || days.contains(&subtask) {
                 continue;
             }

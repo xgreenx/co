@@ -124,7 +124,18 @@ impl Looks for Kept {
         if *self.full.lock().unwrap() {
             return Err(Refusal::new("the disk is full"));
         }
-        self.append(opened);
+        let task = self.store.load(TASK).unwrap();
+        if let Some(opened) = task.opens_look(&opened.row, opened.requests.clone()) {
+            self.append(opened);
+        }
+        let file = self.store.root().join(TASK).join("plan.md");
+        let plan = fs::read_to_string(&file).unwrap();
+        let row = format!("| {}:", opened.row);
+        let lines = plan.lines().map(|line| match line.starts_with(&row) {
+            true => line.replace("| open |", "| done |") + "\n",
+            false => format!("{line}\n"),
+        });
+        fs::write(&file, lines.collect::<String>()).unwrap();
         Ok(())
     }
 
@@ -840,6 +851,31 @@ fn an_offer_says_how_to_see_it_in_the_builders_words() {
     let words = "  How to see it: open /menu\n  It has to show: both dishes\n";
     assert!(told[0].1.contains(words), "{told:?}");
     assert!(!told[0].1.contains("live: the page"), "{told:?}");
+}
+
+/// Breaks: leave a row open that stood merged before a merge ended a row; do it at each pass; or forget the look at a done
+/// row.
+#[test]
+fn a_row_that_stands_merged_is_done_once_and_its_look_is_offered() {
+    let mut case = Case::merged();
+    case.log(LookOpened {
+        row: "Menu".to_owned(),
+        requests: BTreeSet::from([pull(URL)]),
+    });
+    let open = |case: &Case| {
+        let plan = case.desk.store.plan(TASK).unwrap();
+        plan.unfinished_row("Menu").is_some()
+    };
+    assert!(open(&case));
+    case.told();
+    assert!(!open(&case));
+    let events = case.task().events.len();
+    case.rest(&[("dev-3", "developer")]);
+    case.desk.at("2026-12-17T11:06:00Z");
+    let told = case.told();
+    assert_eq!(told.len(), 1);
+    assert!(told[0].1.contains("Menu"), "{told:?}");
+    assert_eq!(case.task().events.len(), events);
 }
 
 /// Breaks: remind at each pass; offer a look that somebody has; leave the reminder open after the look; or go on with one

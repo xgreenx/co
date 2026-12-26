@@ -1,12 +1,10 @@
 //! `co look`: who looks whether a merged row works, and what becomes of the row.
 
-use std::{
-    collections::BTreeSet,
-    fs,
-};
+use std::fs;
 
 use co_core::{
     Assigned,
+    Body,
     Found,
     LookOpened,
     PrLinked,
@@ -26,7 +24,10 @@ use co_review::{
         Done,
         How,
     },
-    last_look::Settled,
+    last_look::{
+        OpenLooks,
+        Settled,
+    },
     leave::Leaving,
     wanted::Wanted,
 };
@@ -74,11 +75,7 @@ fn desk(was: &str) -> Outcome<Desk> {
     desk.co("dev-9").take(desk.id(), alone("A"))?;
     desk.links_gate("dev-9", ONE)?;
     desk.merges_gate(ONE)?;
-    let opened = LookOpened {
-        row: "A".into(),
-        requests: BTreeSet::from([pull(ONE)]),
-    };
-    desk.write_as("manager", opened)?;
+    desk.write_as("manager", at_gate(&[ONE]))?;
     Ok(desk)
 }
 
@@ -410,11 +407,7 @@ fn whoever_took_the_row_once_does_not_look_at_it() -> Outcome {
     desk.co("dev-3").leave(desk.id(), "A", on)?;
     desk.co("dev-9").take(desk.id(), alone("A"))?;
     desk.merges_gate(ONE)?;
-    let opened = LookOpened {
-        row: "A".into(),
-        requests: BTreeSet::from([pull(ONE)]),
-    };
-    desk.write_as("manager", opened)?;
+    desk.write_as("manager", at_gate(&[ONE]))?;
     let taken = desk.co("dev-3").take_look(desk.id(), "A").refused();
     assert!(taken.contains("you built row A"), "{taken}");
 
@@ -431,6 +424,106 @@ fn whoever_took_the_row_once_does_not_look_at_it() -> Outcome {
         .settle_look(desk.id(), "A", works())
         .refused();
     assert!(said.contains("nobody has the look at row A"), "{said}");
+    Ok(())
+}
+
+/// The look at row A about `prs`.
+fn at_gate(prs: &[&str]) -> LookOpened {
+    LookOpened {
+        row: "A".into(),
+        requests: prs.iter().map(|pr| pull(pr)).collect(),
+    }
+}
+
+/// Breaks: leave the row open beside its look; end it a second time; drop who has the look; or, once it was seen to work,
+/// end the row again.
+#[test]
+fn a_row_is_done_at_its_last_merge_and_its_look_goes_on() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    for _ in 0..2 {
+        desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+    }
+    let plan = desk.file("plan.md");
+    let over = "| A. the gate | dev-9 (took; was free (developer)) | | done | 1 |";
+    assert!(plan.contains(over), "{plan}");
+    let task = desk.store().load(&desk.task)?;
+    let ends = || {
+        let events = task.events.iter();
+        events.filter(|event| matches!(event.body, Body::Finished(_)))
+    };
+    assert_eq!(ends().count(), 1);
+    let look = task.open_look("A").ok_or("the look")?;
+    assert!(look.holder.is_some());
+
+    let seen = desk.co("rel-1").settle_look(desk.id(), "A", works())?;
+    assert!(matches!(seen, Settled::Seen { .. }), "{seen:?}");
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.open_look("A"), None);
+    assert_eq!(task.closing_looks().len(), 1);
+    assert!(desk.file("plan.md").contains(over));
+    Ok(())
+}
+
+/// Breaks: leave a look out of the queue once its row is done; keep who has it, what it waits for or how to see it from the
+/// reader; or tell of a task whose texts stay with its members.
+#[test]
+fn the_queue_tells_each_open_look() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let queue = |kept: bool| -> Outcome<String> {
+        Ok(OpenLooks::of(desk.store(), |_| kept)?.to_string())
+    };
+    desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+    let free = queue(false)?;
+    let command = format!("free, `co look take {} A`\n", desk.task);
+    assert!(free.starts_with("1 look is open:\n"), "{free}");
+    assert!(free.contains(&command), "{free}");
+
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    desk.co("rel-1")
+        .look_waits(desk.id(), "A", "the next push")?;
+    let held = queue(false)?;
+    assert!(held.contains(": rel-1 has it since "), "{held}");
+    assert!(held.contains("; it waits for: the next push\n"), "{held}");
+    let kept = queue(true)?;
+    assert_eq!(
+        kept,
+        "No look is open.\n1 more at tasks whose texts stay with their members.\n"
+    );
+
+    desk.co("rel-1").settle_look(desk.id(), "A", works())?;
+    assert_eq!(queue(false)?, "No look is open.\n");
+    Ok(())
+}
+
+/// Breaks: leave a done row closed that does not work, or that its builder has more for.
+#[test]
+fn a_done_row_opens_again_where_it_fails_or_more_comes() -> Outcome {
+    let owner = |desk: &Desk| -> Outcome<String> {
+        let plan = desk.store().plan(&desk.task)?;
+        let row = plan.unfinished_row("A").ok_or("the row is closed")?;
+        Ok(row.owner)
+    };
+    for was in ["free (developer)", "only dev-9"] {
+        let failed = desk(was)?;
+        failed
+            .co("manager")
+            .end_merged(failed.id(), at_gate(&[ONE]))?;
+        failed.co("rel-1").take_look(failed.id(), "A")?;
+        let found = Found::Fails("the second row is missing".into());
+        let settled = failed.co("rel-1").settle_look(failed.id(), "A", found)?;
+        assert!(matches!(settled, Settled::Freed { .. }), "{settled:?}");
+        assert_eq!(owner(&failed)?, was);
+        failed.co("dev-9").take(failed.id(), alone("A"))?;
+    }
+
+    let more = desk("free (developer)")?;
+    more.co("manager").end_merged(more.id(), at_gate(&[ONE]))?;
+    more.co("dev-9")
+        .look_later(more.id(), "A", "the second row")?;
+    assert_eq!(owner(&more)?, "dev-9 (took; was free (developer))");
+    let task = more.store().load(&more.task)?;
+    assert_eq!(task.open_look("A"), None);
     Ok(())
 }
 

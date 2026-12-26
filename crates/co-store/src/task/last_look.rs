@@ -97,7 +97,7 @@ pub enum RowLook {
     Failed(EndedLook),
     /// It ended with what it showed: the row works, or somebody took it since to mend it.
     Over(EndedLook),
-    /// It ended without a word, as somebody took the row or it was closed; it was about these merged requests.
+    /// It ended without a word, as somebody took the row or it was given up; it was about these merged requests.
     Dropped(BTreeSet<PullRequestRef>),
 }
 
@@ -296,7 +296,13 @@ impl Task {
             }
             // Somebody works on the row again, or it is over.
             Body::Taken(taken) => self.ends_look(&taken.row),
-            Body::Finished(finished) => self.ends_look(&finished.row),
+            // A row is done at its last merge, and its look goes on beside it.
+            Body::Finished(finished)
+                if finished.dropped.is_some()
+                    || self.open_look(Row::id_of(&finished.row)).is_none() =>
+            {
+                self.ends_look(&finished.row);
+            }
             // A row that failed is let go of right after its look, and stays failed.
             Body::Left(left) if self.open_look(Row::id_of(&left.row)).is_some() => {
                 self.ends_look(&left.row);

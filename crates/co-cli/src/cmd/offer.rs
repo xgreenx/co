@@ -265,7 +265,7 @@ impl Offering for LiveOffers {
 impl Looks for LiveOffers {
     fn open(&self, task: &TaskId, opened: LookOpened) -> Result<(), Refusal> {
         let set = self.looks.settings();
-        Ok(self.looks.company(&set).open_look(task, opened)?)
+        Ok(self.looks.company(&set).end_merged(task, opened)?)
     }
 
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {

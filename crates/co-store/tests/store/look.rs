@@ -134,28 +134,28 @@ fn a_row_that_does_not_work_is_nobodys_and_one_that_works_keeps_its_builder() {
     }
 }
 
-/// Break: keep a look open at a row that somebody works on again, or that is over.
+/// Breaks: keep a look open at a row that somebody works on again, or that is given up; or end it with a row that is done.
 #[test]
-fn a_look_goes_with_a_new_take_and_with_the_rows_end() {
+fn a_look_goes_with_a_new_take_and_stays_beside_a_done_row() {
     let case = Case::new();
     case.opened(&[ONE]);
     let task = case.taken("local_other", "dev-2");
     assert_eq!(task.open_look("Menu"), None);
 
-    let case = Case::new();
-    case.opened(&[ONE]);
-    let finished = Finished {
-        row: "Menu".into(),
-        results: vec![ONE.into()],
-        dropped: None,
-        seen: None,
-        parts: Vec::new(),
-        met: Vec::new(),
-    };
-    assert_eq!(
-        case.after("local_builder", finished).open_look("Menu"),
-        None
-    );
+    for (dropped, stays) in [(None, true), (Some("nobody needs it".to_owned()), false)] {
+        let case = Case::new();
+        case.opened(&[ONE]);
+        let finished = Finished {
+            row: "Menu".into(),
+            results: vec![ONE.into()],
+            dropped,
+            seen: None,
+            parts: Vec::new(),
+            met: Vec::new(),
+        };
+        let task = case.after("local_builder", finished);
+        assert_eq!(task.open_look("Menu").is_some(), stays);
+    }
 }
 
 /// Breaks: forget what a look saw once somebody mends the row; print it on two lines; call it unmended beside a new request, or one that nobody
