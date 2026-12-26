@@ -10,6 +10,7 @@ use co_github::{FetchesMain as _, Merging};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
+use super::staff::StaffRoll;
 use crate::provenance::Provenance;
 
 /// How long fetching and laying a tree may take, each step.
@@ -25,6 +26,8 @@ pub struct HeadCheck<'a> {
     pub home: &'a Home,
     /// What git runs with and the page the settings name is fetched with.
     pub env: &'a Env,
+    /// The members the settings may name.
+    pub staff: &'a StaffRoll,
 }
 
 impl HeadFiles for HeadCheck<'_> {
@@ -127,6 +130,6 @@ impl HeadCheck<'_> {
             &["-c", "core.symlinks=false", "checkout-index", "--all", &prefix],
             Some(&index),
         )?;
-        Found::at(&laid, self.home, self.env).map_err(|e| e.to_string())
+        Found::at(&laid, self.home, self.env, self.staff).map_err(|e| e.to_string())
     }
 }

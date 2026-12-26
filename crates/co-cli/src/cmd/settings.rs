@@ -7,6 +7,7 @@ mod commands;
 mod expected;
 pub mod follow;
 pub mod head;
+pub mod staff;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -53,6 +54,7 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use self::check::Found;
+use self::staff::StaffRoll;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
@@ -120,6 +122,7 @@ impl Command for SettingsArgs {
                 &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
                 ctx.company.home()?,
                 ctx.company.env(),
+                &StaffRoll::of_place(&ctx.company),
             )?;
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {

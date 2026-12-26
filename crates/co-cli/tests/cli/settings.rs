@@ -8,9 +8,12 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Arc;
 
+use co_cli::cmd::settings::check::Found;
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
+use co_cli::cmd::settings::staff::StaffRoll;
 use co_cli::provenance::Provenance;
 use co_core::company::Settings;
 use co_core::daemon::{Stamp, StoreId};
@@ -1511,6 +1514,7 @@ impl Origin {
             home: Home::at(self.sample.1.path()),
             comes,
             versions: self.folder.path().join("versions"),
+            staff: Arc::new(StaffRoll::Unread),
         };
         let before = Origin::git(&folder, &["rev-parse", "HEAD"])?;
         let followed = checkout.follow()?;
@@ -1530,6 +1534,7 @@ impl Origin {
             checkout: &checkout,
             home: &Home::at(self.sample.1.path()),
             env: &Env::current(),
+            staff: &StaffRoll::Unread,
         };
         let request = MergeRequest {
             pr: pr.parse()?,
@@ -1741,5 +1746,58 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
         return Err("another branch".into());
     };
     assert!(why.contains("not on main"), "{why}");
+    Ok(())
+}
+
+/// A member that `limits.toml` or a `[[limits]]` line names is one of the staff; one who left is no fault, and without a
+/// staff nothing is asked. Break: ask no member, or take one who left for unknown.
+#[test]
+fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let limits = root.join("build/limits.toml");
+    let text = fs::read_to_string(&limits)?;
+    fs::write(
+        &limits,
+        format!("{text}\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n"),
+    )?;
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    let found = |now: &[&str], left: &[&str]| {
+        let staff = StaffRoll::Known {
+            now: names(now),
+            left: names(left),
+        };
+        Found::at(root, &home, &env, &staff)
+    };
+    let members = |found: &Found| -> Vec<String> {
+        let faults = found
+            .wrong()
+            .iter()
+            .filter(|fault| fault.contains("member of the staff"));
+        faults.cloned().collect()
+    };
+
+    assert_eq!(members(&found(&["dev-1", "dev-9"], &[])?), Vec::<String>::new());
+    let unknown = members(&found(&[], &[])?);
+    assert_eq!(
+        unknown,
+        [
+            "build/limits.toml: dev-9 is no member of the staff",
+            "build/expected.toml: [[limits]] names dev-1, no member of the staff",
+        ]
+    );
+    let left = found(&[], &["dev-1", "dev-9"])?;
+    assert_eq!(members(&left), Vec::<String>::new());
+    assert!(
+        left.to_string().contains("build/limits.toml: dev-9 has left the staff"),
+        "{left}"
+    );
+    let unread = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+    assert_eq!(members(&unread), Vec::<String>::new());
+    assert!(
+        unread.to_string().contains("are not asked: no company's staff is here"),
+        "{unread}"
+    );
     Ok(())
 }

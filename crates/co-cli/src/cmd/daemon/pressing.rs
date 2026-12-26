@@ -48,6 +48,7 @@ use super::Daemon;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::settings::head::HeadCheck;
+use crate::cmd::settings::staff::StaffRoll;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::Trials;
@@ -159,6 +160,7 @@ impl Judges for LiveLooks {
             checkout: &self.main,
             home: &self.home,
             env: &env,
+            staff: &StaffRoll::of(&*self.store),
         };
         let set = self.settings.now();
         Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
@@ -221,6 +223,7 @@ impl LineJudges for LiveLines {
             checkout: &self.looks.main,
             home: &self.looks.home,
             env: &env,
+            staff: &StaffRoll::of(&*self.looks.store),
         };
         let by = Judging {
             lines: &RoomLines(&self.looks.room),
