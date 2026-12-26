@@ -77,7 +77,8 @@ pub(crate) struct Impl {
     pub(crate) module: Vec<String>,
     /// The path of its type; none for one that is no path, such as a slice.
     pub(crate) of: Option<Vec<String>>,
-    /// The trait's bare name, and the bare names of what it is generic over.
+    /// The trait's bare name, and the bare name of each type that it is generic over; empty for a parameter of the `impl`
+    /// and for a type without a path.
     pub(crate) implemented: Option<(String, Vec<String>)>,
     /// The symbol of each function and constant in it, by its name.
     pub(crate) items: BTreeMap<String, String>,
@@ -94,6 +95,10 @@ pub(crate) struct Made {
     pub(crate) at: Place,
     /// Its lines.
     pub(crate) lines: RangeInclusive<u32>,
+    /// The macro's own name.
+    pub(crate) by: String,
+    /// The types that its text defines.
+    pub(crate) types: Vec<Place>,
 }
 
 /// The source of a target.
@@ -107,6 +112,8 @@ pub(crate) struct Source {
     pub(crate) impls: Vec<Impl>,
     /// The paths it writes.
     pub(crate) written: Vec<Written>,
+    /// What the macros that it defines derive, by the macro's name.
+    pub(crate) derived: BTreeMap<String, Vec<String>>,
     /// The macros it calls between its items.
     pub(crate) made: Vec<Made>,
     /// The files that do not parse, each with why.
@@ -274,6 +281,9 @@ impl Walk<'_> {
             Item::Macro(called) => match &called.ident {
                 Some(name) => {
                     self.own(name, "!", called, false);
+                    let mut derived = Vec::new();
+                    derives_in(called.mac.tokens.clone(), &mut derived);
+                    self.source.derived.insert(name.to_string(), derived);
                 }
                 None => {
                     let mut words = BTreeSet::new();
@@ -283,7 +293,17 @@ impl Walk<'_> {
                         path: parts(&called.mac.path),
                         at: self.at(called.mac.path.span()),
                     });
+                    // Its text may be items as they are, to which the macro adds something.
+                    let known = self.source.defined.len();
+                    if let Ok(file) = called.mac.parse_body::<syn::File>() {
+                        self.items(&file.items);
+                    }
+                    let types = self.source.defined.iter().skip(known);
+                    let types = types.filter(|one| one.symbol.ends_with('#')).map(|one| one.at.clone());
+                    let types = types.collect();
                     self.source.made.push(Made {
+                        types,
+                        by: parts(&called.mac.path).pop().unwrap_or_default(),
                         module: self.module.clone(),
                         words,
                         at: self.at(called.mac.path.span()),
@@ -350,9 +370,17 @@ impl Walk<'_> {
             of: path_of(&whole.self_ty),
             implemented: whole.trait_.as_ref().and_then(|(implemented, _)| {
                 let last = implemented.segments.last()?;
-                let mut over = Paths::default();
-                over.visit_path_arguments(&last.arguments);
-                let over = over.0.into_iter().filter_map(|(mut path, _)| path.pop());
+                let syn::PathArguments::AngleBracketed(over) = &last.arguments else {
+                    return Some((last.ident.to_string(), Vec::new()));
+                };
+                let own = |name: &String| whole.generics.type_params().any(|own| own.ident == *name);
+                let over = over.args.iter().filter_map(|over| match over {
+                    syn::GenericArgument::Type(of) => {
+                        let name = path_of(of).and_then(|mut path| path.pop());
+                        Some(name.filter(|name| !own(name)).unwrap_or_default())
+                    }
+                    _ => None,
+                });
                 Some((last.ident.to_string(), over.collect()))
             }),
             items,
@@ -492,6 +520,23 @@ fn collect(tokens: TokenStream, words: &mut BTreeSet<String>) {
             TokenTree::Group(group) => collect(group.stream(), words),
             _ => {}
         }
+    }
+}
+
+/// The traits that each `derive(…)` in `tokens` names.
+fn derives_in(tokens: TokenStream, derived: &mut Vec<String>) {
+    let mut derives = false;
+    for token in tokens {
+        if let TokenTree::Group(group) = &token {
+            if derives {
+                let mut words = BTreeSet::new();
+                collect(group.stream(), &mut words);
+                derived.extend(words);
+            } else {
+                derives_in(group.stream(), derived);
+            }
+        }
+        derives = matches!(&token, TokenTree::Ident(word) if word == "derive");
     }
 }
 

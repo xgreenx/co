@@ -23,6 +23,12 @@ pub trait Whole {
     fn whole(&self) -> u8;
 }
 
+impl Whole for u16 {
+    fn whole(&self) -> u8 {
+        12
+    }
+}
+
 impl Whole for u8 {
     fn whole(&self) -> u8 {
         10
@@ -57,6 +63,7 @@ impl fmt::Display for Cup {
 ";
 
 const SHOP: &str = "use lend::{Cup, Whole};
+use std::sync::LazyLock;
 
 pub const SIZE: u8 = 40;
 pub const MOST: u8 = 41;
@@ -146,6 +153,54 @@ pub fn elsewhere() -> u8 {
     100
 }
 
+pub static LAZY: LazyLock<u8> = LazyLock::new(|| 130);
+
+pub fn waits_for_it() -> u8 {
+    *LAZY
+}
+
+mod apart {
+    impl super::Sha {
+        pub fn far(&self) -> u8 {
+            140
+        }
+    }
+}
+
+pub fn goes_far() -> u8 {
+    Sha.far()
+}
+
+#[derive(Clone)]
+pub struct Lid;
+
+pub fn in_closures(cups: &[Cup]) -> Vec<u8> {
+    let _lid = Lid.clone();
+    cups.iter().map(|_| (|| innermost())()).collect()
+}
+
+pub fn innermost() -> u8 {
+    150
+}
+
+pub fn plain_text() -> String {
+    String::from(\"160\")
+}
+
+pub trait Shut {
+    fn shut(self) -> u8;
+}
+
+impl<T> Shut for std::sync::LockResult<T> {
+    fn shut(self) -> u8 {
+        170
+    }
+}
+
+pub fn locks(lock: &std::sync::Mutex<u8>) -> u8 {
+    lock.lock().shut()
+}
+
 pub mod brew {
     pub fn brew() -> u8 {
         110
@@ -173,6 +228,11 @@ const MAIN: &str = "fn main() {
     shop::leftmost();
     shop::brew();
     shop::least(1);
+    shop::waits_for_it();
+    shop::goes_far();
+    shop::in_closures(&[]);
+    shop::plain_text();
+    shop::locks(&std::sync::Mutex::new(1));
 }
 ";
 
@@ -364,6 +424,35 @@ fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {
     Ok(())
 }
 
+#[test]
+fn a_static_behind_a_pointer_reaches_who_reads_it() -> Outcome {
+    let found = way("shop/src/lib.rs", "LazyLock::new(|| 130)", "LazyLock::new(|| 131)")?;
+    assert_eq!(found, is("LAZY", "Command shop: waits_for_it < main"));
+    Ok(())
+}
+
+#[test]
+fn a_method_defined_apart_from_its_type_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "            140\n", "            141\n")?;
+    assert_eq!(found, is("apart::Sha::far", "Command shop: goes_far < main"));
+    Ok(())
+}
+
+#[test]
+fn a_call_in_a_closure_is_its_functions() -> Outcome {
+    let found = way("shop/src/lib.rs", "    150\n", "    151\n")?;
+    assert_eq!(found, is("innermost", "Command shop: in_closures < main"));
+    Ok(())
+}
+
+/// Break: look for the type by the other name that the source has for it.
+#[test]
+fn the_one_type_of_a_trait_is_meant_by_any_name() -> Outcome {
+    let (_, found) = way("shop/src/lib.rs", "        170\n", "        171\n")?;
+    assert_eq!(found, ["Command shop: locks < main"]);
+    Ok(())
+}
+
 /// Break: follow a `use` into itself.
 #[test]
 fn a_function_named_like_its_module_is_reached() -> Outcome {
@@ -380,10 +469,13 @@ fn a_function_beside_the_names_of_another_crate_is_reached() -> Outcome {
     Ok(())
 }
 
+/// Break: join each `String::from` to it.
 #[test]
 fn a_conversion_reaches_who_asks_for_it() -> Outcome {
-    let found = way("shop/src/lib.rs", "\"60\"", "\"61\"")?;
-    assert_eq!(found, is("String::from", "Command shop: turned < main"));
+    let changed = reaches("shop/src/lib.rs", "\"60\"", "\"61\"")?.changed;
+    let callers = changed.iter().flat_map(|one| &one.callers);
+    let callers: Vec<&str> = callers.map(|caller| caller.step.name.as_str()).collect();
+    assert_eq!(callers, ["turned"]);
     Ok(())
 }
 

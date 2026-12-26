@@ -7,6 +7,7 @@ use crate::source::{Defined, Impl, Meant, Source, Target};
 use crate::texts::Texts;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::iter;
 use std::ops::RangeInclusive;
 use std::slice;
 
@@ -48,12 +49,23 @@ impl Joined {
         }));
         let mut held = Vec::new();
         for (number, (_, lists)) in crates.iter().enumerate() {
-            let mut told = BTreeSet::new();
-            for body in lists.iter().flat_map(|list| &list.bodies) {
-                if !told.insert(body) {
-                    continue;
-                }
+            let bodies: BTreeSet<&Body<'_>> = lists.iter().flat_map(|list| &list.bodies).collect();
+            let mut inner = Vec::new();
+            let mut named: HashMap<&str, Holder> = HashMap::new();
+            for body in bodies {
                 match code.holder(number, body) {
+                    Some(holder) => {
+                        named.insert(body.name, holder.clone());
+                        held.push((number, holder, body));
+                    }
+                    None => inner.push(body),
+                }
+            }
+            for body in inner {
+                // A closure or constant in what a package's macro adds belongs to the function around it.
+                let mut around = iter::successors(outer(body.name), |name| outer(name));
+                let holder = around.find_map(|name| named.get(name).cloned());
+                match holder.or_else(|| code.of_macro(body)) {
                     Some(holder) => held.push((number, holder, body)),
                     None => joined.gaps.push(format!(
                         "The calls of `{}` are missing: its place is in no item.",
@@ -122,12 +134,20 @@ impl Joined {
 
     /// Joins the paths that the source alone tells of.
     fn join_written(&mut self, code: &Crates<'_>, number: usize, source: &Source) {
+        for made in &source.made {
+            let derived = code.sources.iter().filter_map(|source| source.derived.get(&made.by));
+            for name in derived.flatten().filter(|name| CLAP.contains(&name.as_str())) {
+                for at in &made.types {
+                    self.name(at, derive_of(name), true);
+                }
+            }
+        }
         for written in &source.written {
             if let [first, .., last] = written.path.as_slice()
                 && first == "derive"
             {
-                if matches!(last.as_str(), "Parser" | "Subcommand") {
-                    self.name(&written.at, format!("rust-analyzer cargo clap_derive . {last}!"), true);
+                if CLAP.contains(&last.as_str()) {
+                    self.name(&written.at, derive_of(last), true);
                 }
                 continue;
             }
@@ -166,6 +186,20 @@ impl Joined {
             }
         }
     }
+}
+
+/// The traits of clap by whose derives a command is known.
+const CLAP: [&str; 2] = ["Parser", "Subcommand"];
+
+/// The symbol of clap's derive for `name`.
+fn derive_of(name: &str) -> String {
+    format!("rust-analyzer cargo clap_derive . {name}!")
+}
+
+/// The name of what the code `name` stands in.
+fn outer(name: &str) -> Option<&str> {
+    let ends = plain(name).filter(|(at, _)| name.get(*at..).is_some_and(|rest| rest.starts_with("::")));
+    name.get(..ends.last()?.0)
 }
 
 /// The item that a body belongs to.
@@ -237,6 +271,21 @@ impl OnType {
 
 impl Written {
     fn read(name: &str) -> Option<Written> {
+        // `other::<impl Word>::far`: an `impl` in another module than its type's.
+        let own_impl = plain(name).find_map(|(at, _)| name.get(at..)?.strip_prefix("::<impl "));
+        if let Some(inner) = own_impl.or_else(|| name.strip_prefix("<impl "))
+            && !inner.starts_with("at ")
+            && let Some((of, after)) = inner.split_at_checked(closing(inner)?)
+            // `<impl Whole as Whole>::whole`: a trait's function on an argument of that kind.
+            && split_as(of).is_none()
+        {
+            return Some(Written::Of(OnType {
+                of: type_path(of),
+                implemented: Vec::new(),
+                over: Vec::new(),
+                item: segments(after.strip_prefix('>')?).into_iter().next()?,
+            }));
+        }
         let Some(inner) = name.strip_prefix('<') else {
             let path = segments(name);
             return (!path.is_empty()).then_some(Written::Path(path));
@@ -563,7 +612,7 @@ impl Crates<'_> {
                 let first = items.filter(of_impl).min_by_key(|one| one.at.line);
                 sure(first.map(|one| one.symbol.clone()).into_iter().collect())
             }
-            Some(Written::Of(call)) => sure(self.on_type(number, &call)),
+            Some(Written::Of(call)) => self.on_type(number, &call),
             Some(Written::Path(path)) => {
                 let found = self.items(number, &[], &path);
                 if !found.is_empty() {
@@ -602,8 +651,9 @@ impl Crates<'_> {
         named.map(|one| one.symbol.clone()).collect()
     }
 
-    /// The item that a call of a trait's means: the type's own one, or else the trait's, for which each type's may stand.
-    fn on_type(&self, number: usize, call: &OnType) -> Vec<String> {
+    /// The items that a call of a trait's means, each with whether it is sure: the type's own one, or else the trait's, for
+    /// which each type's may stand.
+    fn on_type(&self, number: usize, call: &OnType) -> Vec<(String, bool)> {
         if let Some(turned) = call.turned() {
             return self.on_type(number, &turned);
         }
@@ -613,9 +663,9 @@ impl Crates<'_> {
             over,
             item,
         } = call;
+        let sure = |symbols: Vec<String>| symbols.into_iter().map(|symbol| (symbol, true)).collect();
         let Some(name) = implemented.last() else {
-            let path = [&of[..], slice::from_ref(item)].concat();
-            return self.items(number, &[], &path);
+            return sure(self.items(number, &[], &[&of[..], slice::from_ref(item)].concat()));
         };
         let fits = |one: &&Impl| {
             one.implemented
@@ -629,20 +679,50 @@ impl Crates<'_> {
             let same = |one: &&Impl| one.of.as_ref().and_then(|written| written.last()) == of.last();
             on = self.all_impls().filter(fits).filter(same).collect();
         }
-        // Of several, those for what the trait is generic over here.
-        let over: Vec<&String> = over.iter().filter_map(|over| over.last()).collect();
-        let exact = |one: &&Impl| {
-            let written = one.implemented.as_ref().map_or(&[][..], |(_, written)| written);
-            written.iter().zip(&over).all(|(one, other)| one == *other)
+        // Of several, those for what the trait is generic over here; by itself that is the type.
+        let over: Vec<&str> = match over.as_slice() {
+            [] => vec![of.last().map_or("", String::as_str)],
+            over => over.iter().map(|over| self.bare_type(number, over)).collect(),
         };
-        if on.iter().any(exact) {
-            on.retain(exact);
-        }
+        on.retain(|one| {
+            let own = one.of.as_ref().and_then(|of| of.last()).map_or("", String::as_str);
+            let written: Vec<&str> = match one.implemented.as_ref().map(|(_, over)| over.as_slice()) {
+                None | Some([]) => vec![own],
+                Some(over) => over.iter().map(String::as_str).collect(),
+            };
+            let mut pairs = written.iter().zip(&over);
+            pairs.all(|(one, other)| one == other || one.is_empty() || other.is_empty())
+        });
         let own: Vec<String> = on.iter().filter_map(|one| one.items.get(item).cloned()).collect();
         if !own.is_empty() {
-            return own;
+            let known = own.len() == 1 || !over.contains(&"");
+            return own.into_iter().map(|symbol| (symbol, known)).collect();
         }
-        self.items(number, &[], &[&implemented[..], slice::from_ref(item)].concat())
+        let of_trait = self.items(number, &[], &[&implemented[..], slice::from_ref(item)].concat());
+        // A trait of ours that one type alone has means that one, by whatever name the type goes.
+        if let (false, [one]) = (
+            of_trait.is_empty(),
+            self.all_impls().filter(fits).collect::<Vec<_>>().as_slice(),
+        ) && let Some(own) = one.items.get(item)
+        {
+            return vec![(own.clone(), true)];
+        }
+        sure(of_trait)
+    }
+
+    /// The bare name of a type that a trait is generic over; empty for a parameter of the code around the call.
+    fn bare_type<'p>(&self, number: usize, path: &'p [String]) -> &'p str {
+        match path {
+            [one] if one.starts_with(char::is_uppercase) && self.items(number, &[], path).is_empty() => "",
+            path => path.last().map_or("", String::as_str),
+        }
+    }
+
+    /// The macro of any crate here in whose text `body` stands.
+    fn of_macro(&self, body: &Body<'_>) -> Option<Holder> {
+        let mut sources = self.sources.iter();
+        let own = sources.find_map(|source| innermost(source, body.at, |item| item.symbol.ends_with('!')))?;
+        Some(own.into())
     }
 
     /// The item that `body` of the crate `number` belongs to.
@@ -656,7 +736,10 @@ impl Crates<'_> {
             // A closure belongs to what it stands in.
             false => segments(body.name.split_once("::{").map_or(body.name, |(before, _)| before)),
         };
-        let (name, module) = path.split_last()?;
+        let Some((name, module)) = path.split_last() else {
+            // What a type derives.
+            return innermost(source, body.at, |_| true).map(Holder::from);
+        };
         let own = self.items(number, module, slice::from_ref(name));
         let source = self.sources.get_mut(number)?;
         if let Some(item) = source

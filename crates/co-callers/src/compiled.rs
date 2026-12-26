@@ -17,6 +17,8 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 const ASK: Duration = Duration::from_secs(60);
 /// The time of a file that is as it was: older than any build.
 const OLD: Duration = Duration::from_secs(1_000_000_000);
+/// What is compiled where all of it compiles. `--tests` alone leaves out a program whose own tests are off.
+const TARGETS: [&str; 3] = ["--lib", "--bins", "--tests"];
 /// The file that names the commit of a build that passed.
 const PASSED: &str = "commit";
 
@@ -107,7 +109,7 @@ impl Build<'_> {
             fs::remove_file(&passed).map_err(io_at(&passed))?;
         }
         let env = self.env(&lists, runner)?;
-        let (said, tests) = match self.check(&["--lib", "--bins", "--tests"], &env, runner) {
+        let (said, tests) = match self.check(&TARGETS, &env, runner) {
             Ok(said) => (said, true),
             Err(_) => (self.check(&[], &env, runner)?, false),
         };

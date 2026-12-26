@@ -175,6 +175,15 @@ impl<'t> Lowered<'t> {
         // What it holds is told once each: a type for the whole function, a call for each line.
         let mut types = BTreeMap::new();
         let mut calls = BTreeSet::new();
+        // `alloc1 (static: names::WORD, size: 16, align: 8) {`, below the code that reads it.
+        let statics: BTreeMap<&str, &str> = self
+            .0
+            .lines()
+            .filter_map(|line| {
+                let (memory, held) = line.split_once(" (static: ")?;
+                Some((memory, held.split_once(", size: ")?.0))
+            })
+            .collect();
         let takes = head.split_once(name).map_or("", |(_, takes)| takes);
         types.extend(Type::all(takes).map(|name| (name, place)));
         // Code that a derive or a macro adds can have no place of its own.
@@ -185,7 +194,10 @@ impl<'t> Lowered<'t> {
             if let Some(told) = line.strip_prefix("// + ") {
                 if let Some(at) = told.strip_prefix("span: ") {
                     span = placed(at);
-                } else if let Some(called) = told.strip_prefix("const_: ").and_then(Lowered::called) {
+                } else if let Some(called) = told
+                    .strip_prefix("const_: ")
+                    .and_then(|note| Lowered::called(note, &statics))
+                {
                     calls.insert((called, span));
                 }
                 continue;
@@ -229,9 +241,13 @@ impl<'t> Lowered<'t> {
 
     /// The function or static that a constant's note tells of; none for one of the standard library. A trait's function
     /// stays, whatever type it is called on: the trait can be the repository's own.
-    fn called(note: &'t str) -> Option<Cow<'t, str>> {
+    fn called(note: &'t str, statics: &BTreeMap<&str, &'t str>) -> Option<Cow<'t, str>> {
         let (of, value) = note.strip_prefix("Const { ty: ")?.rsplit_once(", val: Value(")?;
         let value = value.strip_suffix(") }")?;
+        if let Some((memory, _)) = value.strip_prefix('{').and_then(|value| value.split_once(": ")) {
+            let name = statics.get(memory)?;
+            return (!is_standard(name)).then_some((*name).into());
+        }
         if let Some((_, held)) = value.split_once("<static(DefId(") {
             // `<crate's number>:<number> ~ <crate>[<hash>]::<path>`: the number 0 is the crate itself.
             let (number, name) = held.strip_suffix("))>")?.split_once(" ~ ")?;
