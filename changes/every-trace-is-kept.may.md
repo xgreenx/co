@@ -5,3 +5,4 @@
   `co callers traces <link>` prints them.
 - **`co callers of` leaves no changed name out for want of time,** and follows a call that the change adds between two
   functions it leaves as they are.
+- **The daemon keeps the indexes of each repository** whose workflow `callers.yml` ran, and takes none from a run of a fork.
