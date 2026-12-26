@@ -21,6 +21,7 @@ enum PartKind {
     Module,
     Type,
     Method,
+    Macro,
     Term,
     /// What an `impl` is for, and its trait.
     Of,
@@ -43,6 +44,7 @@ impl<'s> Symbol<'s> {
             };
             let ends = [
                 ("().", PartKind::Method),
+                ("!", PartKind::Macro),
                 ("/", PartKind::Module),
                 ("#", PartKind::Type),
                 (".", PartKind::Term),
@@ -74,14 +76,15 @@ impl<'s> Symbol<'s> {
         self.last().map_or("", |part| part.name)
     }
 
-    /// Whether it is code that runs: a function, or a constant, whose value a function reads. A field is none, and what a
+    /// Whether it is code that runs: a function, a macro, or a constant, whose value a function reads. A field is none, and what a
     /// trait names is none but its functions.
     pub(crate) fn runs(&self) -> bool {
         match self.parts.as_slice() {
             [
                 ..,
                 Part {
-                    kind: PartKind::Method, ..
+                    kind: PartKind::Method | PartKind::Macro,
+                    ..
                 },
             ] => true,
             [
