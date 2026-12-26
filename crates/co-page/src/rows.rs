@@ -1,5 +1,6 @@
 //! `page.rows`: every row of one task's plan, how far it is and what it comes after.
 
+use crate::OneTask;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -20,17 +21,9 @@ pub struct RowsRoute;
 
 impl Route for RowsRoute {
     const NAME: &'static str = "page.rows";
-    type Ask = Ask;
+    type Ask = OneTask;
     type Answer = Rows;
     const WRITES: bool = false;
-}
-
-/// Whose plan is asked for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ask {
-    /// The task.
-    pub task: TaskId,
 }
 
 /// The rows of a plan, in its order. One that names what the page never shows is missing.
@@ -90,7 +83,7 @@ impl Serves for TaskPlan {
     type Error = Refusal;
 
     /// The rows of the task's plan. A task the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task }: Ask) -> Result<Rows, Refusal> {
+    fn serve(&self, OneTask { task }: OneTask) -> Result<Rows, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let (title, places) = self.staff.read(|index, _| {
             let known = index.task(&task);

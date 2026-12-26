@@ -81,8 +81,8 @@ impl PushSearch {
         if !self.public.contains(&repo) {
             return Ok(());
         }
-        let asks = ["git", "config", "--type=path", "--get", "core.hooksPath"].map(str::to_owned);
-        let command = Command::new(asks, TIMEOUT).cwd(cwd).env(env.clone().real());
+        let asks = ["config", "--type=path", "--get", "core.hooksPath"];
+        let command = Command::git(asks, TIMEOUT).cwd(cwd).env(env.clone().real());
         let told = match System::default().run(&command) {
             Ok(done) => String::from_utf8_lossy(&done.stdout).trim_end().to_owned(),
             Err(source) => return Err(Unsearched::Unasked { repo, source }),

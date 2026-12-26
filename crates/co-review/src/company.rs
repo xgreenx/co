@@ -12,7 +12,7 @@ use co_core::{
     PrRow, PullRequestRef, REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR,
     SessionRecords, Sha, TEAM_LEAD, TakeSaid, Taken, TaskId, Titled, Unassigned,
 };
-use co_github::{GitHubError, GitReads, PinState};
+use co_github::{Carry, GitHubError, GitReads, PinState};
 use co_ledger::LogError;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
@@ -32,7 +32,7 @@ use crate::allowance::InWork;
 use crate::at_work::Known;
 use crate::beside::{Area, Group};
 use crate::free::FreeRow;
-use crate::holds::{Holds, TellsStages};
+use crate::holds::{Holds, TellsStages, Untold};
 use crate::last_row::Open;
 use crate::live::ReadFirst;
 use crate::plan::{HandFile, Planned, Rewrite};
@@ -258,6 +258,22 @@ pub struct Company<'a, S = Store> {
     pub questions: Box<dyn TellsQuestions + 'a>,
     /// How far the open rows are.
     pub stages: Box<dyn TellsStages + 'a>,
+}
+
+impl<'a, S> Company<'a, S> {
+    /// The watcher's company over `store`: it carries no verdict, and holds, questions and stages tell nothing.
+    pub fn watcher(config: &'a Config, build: &'a Build, store: &'a S) -> Company<'a, S> {
+        Company {
+            config,
+            build,
+            store,
+            session: Session::watcher(),
+            carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
+            questions: Box::new(Untold),
+            stages: Box::new(Untold),
+        }
+    }
 }
 
 /// Which open tasks' questions must be asked of the daemon before a write.

@@ -1,11 +1,12 @@
 //! `page.steps`: the steps of the flow that one task went through, each with its time.
 
+use crate::OneTask;
 use std::slice;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal, TaskId};
+use co_core::{At, Refusal};
 use co_messages::members::KeptStaff;
 use co_shown::Screens;
 use co_store::raised::{Stands, TaskQuestions, TellsQuestions};
@@ -19,17 +20,9 @@ pub struct StepsRoute;
 
 impl Route for StepsRoute {
     const NAME: &'static str = "page.steps";
-    type Ask = Ask;
+    type Ask = OneTask;
     type Answer = Walked;
     const WRITES: bool = false;
-}
-
-/// Which task's.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ask {
-    /// The task.
-    pub task: TaskId,
 }
 
 /// The steps of a task.
@@ -90,7 +83,7 @@ impl Serves for TaskSteps {
     type Error = Refusal;
 
     /// The steps. A task the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task }: Ask) -> Result<Walked, Refusal> {
+    fn serve(&self, OneTask { task }: OneTask) -> Result<Walked, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let questions = self.questions.of(slice::from_ref(&task))?;
         let known = self.staff.read(|index, _| {
