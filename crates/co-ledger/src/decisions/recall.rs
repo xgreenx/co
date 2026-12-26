@@ -426,8 +426,15 @@ impl<'r> Found<'r> {
                 ledger.superseded(decision.id).collect(),
                 standing.state == State::Holds,
             ),
-            Record::Unit(unit, _) => {
-                (unit.head(), String::new(), vec![unit.numbered()], false)
+            Record::Unit(unit, quotes) => {
+                let above = unit.dated_above().filter(|_| !quotes.is_empty());
+                let dated = above.map(|day| format!(", {OWNER} {day}"));
+                (
+                    unit.head(),
+                    dated.unwrap_or_default(),
+                    vec![unit.numbered()],
+                    false,
+                )
             }
         };
         Hit {
