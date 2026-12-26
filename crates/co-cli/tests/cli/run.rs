@@ -1187,6 +1187,34 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
     assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
 }
 
+/// `co cargo fmt` starts the toolchain that the repository's settings name for the format, a stand-in's call too; one that
+/// names a toolchain keeps it, and so does each other command. Breaks: leave the setting out; put it before a named
+/// toolchain; or put it before a command that does not format.
+#[test]
+fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
+    let (company, case) = Case::scripted("format = \"nightly-2026-08-10\"");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    fs::write(&lanes, format!("by_hand = [\"cargo fmt\"]\n{settings}")).expect("the settings");
+    let cargo = |args: &[&str]| {
+        let mut command = case.co(&case.path("clone"), "ada");
+        let ran = command.arg("cargo").args(args).output().expect("co runs");
+        assert!(
+            ran.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    };
+    cargo(&["fmt", "--all"]);
+    cargo(&["--stand-in", "fmt", "--check"]);
+    cargo(&["+stable", "fmt"]);
+    cargo(&["tree"]);
+    assert_eq!(
+        case.journal(),
+        "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo +stable fmt\ncargo tree\n"
+    );
+}
+
 /// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx
 /// playwright test`, a report opens at once with `npx --yes=false`, which installs no Playwright (it may start one from
 /// npx's cache or a global install), and the rest is refused. Breaks: start `playwright` from PATH, where the project
