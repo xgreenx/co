@@ -159,8 +159,9 @@ impl Task {
         let RowLook::Failed(look) = self.row_looks.get(row)? else {
             return None;
         };
-        let found = look.saw.lines().next().unwrap_or_default();
-        Some(format!("built; the last look found: {found}"))
+        let (Found::Works(saw) | Found::Fails(saw)) = &look.found;
+        let first = saw.lines().next().unwrap_or_default();
+        Some(format!("built; the last look found: {first}"))
     }
 
     /// The open look at `row`: its builder has nothing left to do there, so it counts among nobody's rows in work.
