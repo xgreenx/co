@@ -23,6 +23,7 @@ use co_store::task::{Approvals, ChangedPaths, Judge, Listing, MissingError, OwnC
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 
+use crate::ahead::{Ahead, Stood};
 use crate::company::{Company, CompanyError};
 use crate::holds::Held;
 
@@ -183,6 +184,15 @@ pub struct Head {
     pub branch: String,
 }
 
+impl From<&Ci> for Head {
+    fn from(ci: &Ci) -> Head {
+        Head {
+            sha: ci.head.clone(),
+            branch: ci.branch.clone(),
+        }
+    }
+}
+
 /// An open pull request whose head was pushed so lately that GitHub, or the daemon, tells only of the one before.
 #[derive(Clone, Debug)]
 pub struct JustPushed {
@@ -332,31 +342,39 @@ impl Standing {
         if ci.head != look.tips.head {
             (ci, look) = Self::ask(github, pr)?;
         }
-        let Look { merge, activity, tips } = look;
-        if ci.head != tips.head {
+        if ci.head != look.tips.head {
             return Err(CompanyError::Moved {
                 pr: pr.clone(),
-                heads: [ci.head, tips.head],
+                heads: [ci.head, look.tips.head],
             });
         }
+        Ok(Self::told(pr, ci, look))
+    }
+
+    /// `pr` by the two answers, which tell of one head.
+    fn told(pr: &PullRequestRef, ci: Ci, look: Look) -> (Standing, Tips) {
+        let Look { merge, activity, tips } = look;
         let standing = Standing {
             pr: pr.clone(),
             ci,
             merge,
             activity,
         };
-        Ok((standing, tips))
+        (standing, tips)
     }
 
     /// The checks of `pr` and the rest of it, asked together.
     fn ask(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Ci, Look), Refusal> {
         let (look, checks) = thread::scope(|scope| {
-            let look = scope.beside(|| github.look(pr));
+            let look = scope.beside(|| github.looks(slice::from_ref(pr)));
             let checks = github.checks(slice::from_ref(pr));
             (look.joined(), checks)
         });
         let unread = || Refusal::new(format!("GitHub shows no {pr}."));
-        Ok((checks?.remove(pr).ok_or_else(unread)?, look?.ok_or_else(unread)?))
+        Ok((
+            checks?.remove(pr).ok_or_else(unread)?,
+            look?.remove(pr).ok_or_else(unread)?,
+        ))
     }
 
     /// What people of the repo said since the last push, oldest first; all of it where the newest commits hold no push.
@@ -475,20 +493,35 @@ impl LastVerdict {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
-        self.gathered(github, pr, || None)
+        self.gathered(github, pr, None, || None)
     }
 
-    /// [`Company::state`] with the pull request's `files` where they were asked for meanwhile; none where that read
-    /// failed, so that whoever needs them asks again.
+    /// [`Company::state`] by what was read `ahead` of it, else as `github` has it now.
+    pub(crate) fn state_ahead(
+        &mut self,
+        github: &impl GitHub,
+        ahead: &Ahead,
+        pr: &PullRequestRef,
+    ) -> Result<State, CompanyError> {
+        self.gathered(github, pr, ahead.stood(pr), || None)
+    }
+
+    /// [`Company::state`] by what `stood` ahead, where it was read, with the pull request's `files` where they were asked
+    /// for meanwhile; none where that read failed, so that whoever needs them asks again.
     fn gathered(
         &mut self,
         github: &impl GitHub,
         pr: &PullRequestRef,
+        stood: Option<Stood>,
         files: impl FnOnce() -> Option<Option<Vec<FileDiff>>>,
     ) -> Result<State, CompanyError> {
-        let at = At::from(self.store.as_ref().now());
-        let asked = Instant::now();
-        let (standing, tips) = Standing::read(github, pr)?;
+        let ((at, asked), (standing, tips)) = match stood {
+            Some(Stood { asked, ci, look }) => (asked, Standing::told(pr, ci, look)),
+            None => {
+                let asked = (At::from(self.store.as_ref().now()), Instant::now());
+                (asked, Standing::read(github, pr)?)
+            }
+        };
         self.carry.told(pr, &tips, asked.elapsed());
         let state = State {
             at,
@@ -522,7 +555,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn stands(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
         let mut state = thread::scope(|scope| {
             let files = scope.beside(|| github.whole_files(pr));
-            self.gathered(github, pr, || files.joined().ok())
+            self.gathered(github, pr, None, || files.joined().ok())
         })?;
         if state.standing.merge.state != PrState::Open || state.reviews.is_none() {
             return Ok(state);

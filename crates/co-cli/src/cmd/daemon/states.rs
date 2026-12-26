@@ -50,10 +50,7 @@ impl Answer<StateRoute> for States {
         Ok(state.map(|state| Remembered {
             text: state.to_string(),
             at: state.at,
-            head: Some(Head {
-                sha: state.standing.ci.head,
-                branch: state.standing.ci.branch,
-            }),
+            head: Some(Head::from(&state.standing.ci)),
         }))
     }
 }

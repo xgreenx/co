@@ -86,7 +86,8 @@ pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, CLAUDE_CHILD, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
     HoldError, LauncherRecord, LauncherRoots, LimitWindow, OthersClone, Own, Owned, Pid, PlanLimit, Presence, Proc,
-    ProcessStart, Program, RunError, SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
+    ProcessStart, Program, RunError, SANDBOX, SessionRecord, SessionRecords, Sessions, SessionsError, System,
+    UNSTARTED, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::{Refusal, Refuses};
