@@ -105,13 +105,13 @@ use co_store::{
         Roster,
         Session,
     },
+    stamp::UtcDay as _,
     store::{
         ReadStore,
         Store,
     },
     task::Tasks as _,
 };
-use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use serde::{
     Deserialize,

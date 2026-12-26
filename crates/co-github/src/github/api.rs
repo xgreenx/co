@@ -67,7 +67,7 @@ use crate::github::{
 };
 
 /// How many queries go out together: GitHub refuses a login that has too many open at once.
-const AT_ONCE: usize = 8;
+pub(crate) const AT_ONCE: usize = 8;
 
 /// `gh`, asked for text, JSON, REST routes and GraphQL.
 pub(crate) struct Api {

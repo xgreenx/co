@@ -19,6 +19,7 @@ use std::{
     },
     slice,
     sync::Mutex,
+    thread,
 };
 
 use co_core::{
@@ -29,6 +30,7 @@ use co_core::{
     ReleaseRef,
     Repo,
     RunRef,
+    ScopedAnswer,
     Sha,
     SystemClock,
     UrlWord,
@@ -58,7 +60,11 @@ use crate::{
             Answers,
             Unread,
         },
-        api::Api,
+        api::{
+            AT_ONCE,
+            Api,
+        },
+        beside::Beside as _,
         commit::{
             Commit,
             MAIN,
@@ -367,6 +373,52 @@ impl Gh {
     fn pr_head(&self, pr: &PullRequestRef) -> Result<Sha> {
         let route = format!("repos/{}/pulls/{}", pr.repo, pr.number);
         Ok(self.api.of(&pr.repo).rest::<Pull>(&route)?.head.sha)
+    }
+
+    /// The text of each of `paths` at `git_ref`, in one query.
+    fn texts_of(
+        &self,
+        repo: &Repo,
+        paths: &[&str],
+        git_ref: &str,
+    ) -> Result<HashMap<String, Option<String>>> {
+        let mut texts = HashMap::new();
+        let fields = FilesAt::fields(git_ref, paths);
+        let fields: Vec<(&str, &str)> = fields
+            .iter()
+            .map(|(name, at)| (name.as_str(), at.as_str()))
+            .collect();
+        let query = FilesAt::query(paths.len());
+        let mut found: FilesAt = self.api.repository(
+            repo,
+            &query,
+            &[&[("ref", git_ref)], &fields[..]].concat(),
+        )?;
+        if found.commit.is_none() {
+            return Err(GitHubError::NoRef {
+                repo: repo.to_owned(),
+                refs: git_ref.to_owned(),
+            });
+        }
+        for ((name, _), path) in fields.iter().zip(paths) {
+            // GitHub names each file it was asked for, null for one that is not there.
+            let file = found
+                .files
+                .remove(*name)
+                .ok_or_else(|| GitHubError::Shape {
+                    what: format!("{path} of {repo} at {git_ref}"),
+                    answer: "no answer for this file".to_owned(),
+                })?;
+            let text = match file {
+                Some(blob) => Some(blob.text.ok_or_else(|| GitHubError::NoText {
+                    repo: repo.to_owned(),
+                    path: (*path).to_owned(),
+                })?),
+                None => None,
+            };
+            texts.insert((*path).to_owned(), text);
+        }
+        Ok(texts)
     }
 
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
@@ -958,44 +1010,19 @@ impl GitHub for Gh {
         paths: &[&str],
         git_ref: &str,
     ) -> Result<HashMap<String, Option<String>>> {
+        let batches: Vec<&[&str]> = paths.chunks(FilesAt::BATCH).collect();
         let mut texts = HashMap::new();
-        for paths in paths.chunks(FilesAt::BATCH) {
-            let fields = FilesAt::fields(git_ref, paths);
-            let fields: Vec<(&str, &str)> = fields
-                .iter()
-                .map(|(name, at)| (name.as_str(), at.as_str()))
-                .collect();
-            let query = FilesAt::query(paths.len());
-            let mut found: FilesAt = self.api.repository(
-                repo,
-                &query,
-                &[&[("ref", git_ref)], &fields[..]].concat(),
-            )?;
-            if found.commit.is_none() {
-                return Err(GitHubError::NoRef {
-                    repo: repo.to_owned(),
-                    refs: git_ref.to_owned(),
-                });
-            }
-            for ((name, _), path) in fields.iter().zip(paths) {
-                // GitHub names each file it was asked for, null for one that is not there.
-                let file =
-                    found
-                        .files
-                        .remove(*name)
-                        .ok_or_else(|| GitHubError::Shape {
-                            what: format!("{path} of {repo} at {git_ref}"),
-                            answer: "no answer for this file".to_owned(),
-                        })?;
-                let text = match file {
-                    Some(blob) => Some(blob.text.ok_or_else(|| GitHubError::NoText {
-                        repo: repo.to_owned(),
-                        path: (*path).to_owned(),
-                    })?),
-                    None => None,
-                };
-                texts.insert((*path).to_owned(), text);
-            }
+        for together in batches.chunks(AT_ONCE) {
+            thread::scope(|scope| {
+                let asked = together
+                    .iter()
+                    .map(|batch| scope.beside(|| self.texts_of(repo, batch, git_ref)));
+                let asked: Vec<_> = asked.collect();
+                for answer in asked.into_iter().map(ScopedAnswer::joined) {
+                    texts.extend(answer?);
+                }
+                Ok::<_, GitHubError>(())
+            })?;
         }
         Ok(texts)
     }

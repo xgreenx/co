@@ -1,0 +1,1 @@
+- **The daemon compares two commits once, also after a reformat of a whole repository.** It keeps up to 256 MiB of patches in place of 32: such pairs did not fit, so each look read every one of them anew.

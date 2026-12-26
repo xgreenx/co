@@ -231,7 +231,7 @@ impl Company<'_, Store> {
             return Ok(String::new());
         }
         // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
-        if let Some(files) = texts.files()? {
+        if let Some(files) = texts.files(questions)? {
             let files: Vec<String> = files
                 .iter()
                 .flat_map(FileDiff::paths)
@@ -472,11 +472,13 @@ impl Company<'_, Store> {
             return Ok(Vec::new());
         };
         self.store.write(|write| {
-            let rows = AnswerLog::rows(
+            let mut rows = AnswerLog::rows(
                 &*write,
                 at.task_id,
                 asker.task.prs.keys().chain([at.pr]),
             )?;
+            // They come pull request by pull request, and a line's place counts as its age.
+            rows.sort_by_key(|row| row.at);
             let past = Past {
                 rows: &rows,
                 task: &asker.task,

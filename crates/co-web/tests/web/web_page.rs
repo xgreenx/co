@@ -144,9 +144,9 @@ fn a_question_waits_for_the_server_that_takes_over() {
     let first = UnixListener::bind(&socket).expect("a socket");
     thread::scope(|scope| {
         scope.spawn(|| {
-            answer(&first, &old);
+            first.answer(&old);
             fs::remove_file(&socket).expect("its socket");
-            answer(&UnixListener::bind(&socket).expect("a socket"), &new);
+            UnixListener::bind(&socket).expect("a socket").answer(&new);
         });
         let served = PageSocket(socket.clone()).serves(&commit, Duration::from_secs(20));
         assert_eq!(served.expect("an answer"), Served::Commit(commit.clone()));
@@ -171,17 +171,24 @@ fn a_question_gives_a_slow_server_all_of_its_time_and_no_more() {
     );
 }
 
-/// Takes one question and answers it with `body`.
-fn answer(server: &UnixListener, body: &str) {
-    let (stream, _) = server.accept().expect("a question");
-    let mut lines = BufReader::new(&stream).lines();
-    while lines
-        .next()
-        .is_some_and(|line| !line.expect("a line").is_empty())
-    {}
-    (&stream)
-        .write_all(format!("HTTP/1.1 200 OK\r\n\r\n{body}").as_bytes())
-        .expect("an answer");
+/// A server that a test answers for.
+trait Answers {
+    /// Takes one question and answers it with `body`.
+    fn answer(&self, body: &str);
+}
+
+impl Answers for UnixListener {
+    fn answer(&self, body: &str) {
+        let (stream, _) = self.accept().expect("a question");
+        let mut lines = BufReader::new(&stream).lines();
+        while lines
+            .next()
+            .is_some_and(|line| !line.expect("a line").is_empty())
+        {}
+        (&stream)
+            .write_all(format!("HTTP/1.1 200 OK\r\n\r\n{body}").as_bytes())
+            .expect("an answer");
+    }
 }
 
 /// Break: name the documents and the open files in the program, whatever the list says.

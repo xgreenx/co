@@ -67,7 +67,7 @@ pub struct Leadless {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lack {
-    /// Nobody on the staff leads it.
+    /// Each of its team leads and managers left the staff.
     Lead,
     /// Its plan has rows, and none is unfinished.
     Rows,
@@ -90,7 +90,14 @@ impl Leadless {
         {
             return Ok(lacks);
         }
-        if task.standing_lead(roster).is_none() {
+        // A session the task names and the staff never hired, such as the first one of a new company, still leads it.
+        let left: BTreeSet<String> = roster
+            .former()
+            .map(|(session, _)| session)
+            .filter(|session| task.members.contains_key(*session))
+            .map(str::to_owned)
+            .collect();
+        if task.lead(&left).is_none() {
             lacks.insert(Lack::Lead);
         }
         if task.step() == Step::Execution {

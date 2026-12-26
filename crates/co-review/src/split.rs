@@ -354,29 +354,53 @@ pub enum SplitAnswer<'a> {
     Owed,
 }
 
-/// What each row that a plan opens needs from the open rows it waits for, a question a row.
+/// What each row that a plan opens needs from the open rows it waits for, or says it comes after, a question a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Needs(Vec<(String, String)>);
+pub struct Needs {
+    /// Those that its `after` cell names.
+    waits: Vec<(String, String)>,
+    /// Those that its text alone names.
+    said: Vec<(String, String)>,
+}
 
 impl Needs {
     /// Those of the rows that `after` opens over `before`.
     pub fn of(before: &str, after: &str) -> Needs {
-        let waiting = Plan::from(after).waiting_since(&Plan::from(before));
+        let (before, after) = (Plan::from(before), Plan::from(after));
         let named = |(row, first): (Row, BTreeSet<String>)| {
             let first: Vec<String> = first.into_iter().collect();
             (row.id().to_owned(), first.join("`, `"))
         };
-        Needs(waiting.into_iter().map(named).collect())
+        Needs {
+            waits: after
+                .waiting_since(&before)
+                .into_iter()
+                .map(named)
+                .collect(),
+            said: after
+                .said_to_wait_since(&before)
+                .into_iter()
+                .map(named)
+                .collect(),
+        }
     }
 }
 
 impl fmt::Display for Needs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|(row, first)| {
+        self.waits.iter().try_for_each(|(row, first)| {
             writeln!(
                 f,
                 "- `{row}` waits for `{first}`. What does it need from it: a type, a trait, an endpoint? Make that a small \
                  first row with the simplest working body, and start both now. If it must wait, write why."
+            )
+        })?;
+        self.said.iter().try_for_each(|(row, first)| {
+            writeln!(
+                f,
+                "- The text of `{row}` says that it comes after `{first}`, which is open, and its `after` cell does not. Does it \
+                 wait? Then write it there with `co plan row <task>/{row} --set \"after={first}\"`, so that nobody is offered it \
+                 too early."
             )
         })
     }

@@ -547,7 +547,8 @@ impl Lanes {
             .collect::<Vec<_>>()
             .join(" ");
         Err(Refusal::new(format!(
-            "the queue does not start `{asked}`; it starts: {}",
+            "the queue does not start `{asked}`; it starts: {}. A program of the company's own starts once `programs` of \
+             `build/{FILE}` names it",
             known.join(", ")
         )))
     }

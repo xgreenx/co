@@ -441,23 +441,39 @@ impl Said {
     }
 }
 
-/// The text and the decisions' ids of an entry of the owner's.
-fn heard(entry: &Entry) -> (&str, Vec<String>) {
-    let (What::Word { text, settled, .. } | What::Said { text, settled }) = &entry.what
-    else {
-        panic!("the owner said {entry:?}")
-    };
-    (
-        text.as_str(),
-        settled
-            .iter()
-            .map(|settled| settled.id.to_string())
-            .collect(),
-    )
+/// An entry that the owner wrote.
+trait OfTheOwner {
+    /// Its text and the ids of its decisions.
+    fn heard(&self) -> (&str, Vec<String>);
 }
 
-fn texts(talk: &PartOf<Entry>) -> Vec<&str> {
-    talk.entries.iter().map(|entry| heard(entry).0).collect()
+impl OfTheOwner for Entry {
+    fn heard(&self) -> (&str, Vec<String>) {
+        let (What::Word { text, settled, .. } | What::Said { text, settled }) =
+            &self.what
+        else {
+            panic!("the owner said {self:?}")
+        };
+        (
+            text.as_str(),
+            settled
+                .iter()
+                .map(|settled| settled.id.to_string())
+                .collect(),
+        )
+    }
+}
+
+/// A part of a talk that the owner alone wrote.
+trait Texts {
+    /// The text of each entry.
+    fn texts(&self) -> Vec<&str>;
+}
+
+impl Texts for PartOf<Entry> {
+    fn texts(&self) -> Vec<&str> {
+        self.entries.iter().map(|entry| entry.heard().0).collect()
+    }
 }
 
 fn asked(member: &str) -> WordReader {
@@ -612,7 +628,7 @@ fn a_decision_stands_at_the_words_of_its_moment_or_brings_them() {
 
     let talk = said.of("T-0001");
 
-    let heard: Vec<_> = talk.entries.iter().map(heard).collect();
+    let heard: Vec<_> = talk.entries.iter().map(OfTheOwner::heard).collect();
     let none = Vec::<String>::new;
     assert_eq!(
         heard,
@@ -686,7 +702,7 @@ fn a_replaced_decision_names_the_one_that_replaced_it() {
 
     said.page.says([again("P-0002", "As T-0008 does.")]);
     let talk = said.of("T-0001");
-    assert_eq!((texts(&talk), talk.hidden), (vec!["Yes, red."], 2));
+    assert_eq!((talk.texts(), talk.hidden), (vec!["Yes, red."], 2));
     let [Settled { replaced_by, .. }] = &settled(talk)[..] else {
         panic!("one decision")
     };
@@ -711,7 +727,7 @@ fn a_saying_that_names_a_held_task_or_a_person_is_counted_alone() {
         ..cart()
     }]);
     let talk = said.of("T-0001");
-    assert_eq!((texts(&talk), talk.hidden), (vec!["Go on."], 4));
+    assert_eq!((talk.texts(), talk.hidden), (vec!["Go on."], 4));
 }
 
 /// Breaks: answer the whole talk, or the comments without what came back; leave the row off a comment, and the whole talk
@@ -786,7 +802,7 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
     said.page.write("T-0001", "intake.md", &lines);
     let first = said.of("T-0001");
     assert_eq!(first.entries.len(), TalkRoute::MOST);
-    assert_eq!(texts(&first)[0], format!("line {}", TalkRoute::MOST));
+    assert_eq!(first.texts()[0], format!("line {}", TalkRoute::MOST));
     let place = first.next.expect("a next part").to_string();
     let rest = said.talk(Ask {
         task: Some(task("T-0001")),
@@ -794,7 +810,7 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
         before: Some(place.parse().expect("a place")),
     });
     let rest = rest.expect("a talk");
-    assert_eq!((texts(&rest), &rest.next), (vec!["line 0"], &None));
+    assert_eq!((rest.texts(), &rest.next), (vec!["line 0"], &None));
 }
 
 /// Break: answer the copy as read once the member read its own message, leave the answer out, or show no more what a parked ask
@@ -1094,7 +1110,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let general = said.general();
     assert_eq!(ids(&general), [3]);
     assert_eq!(
-        heard(&general.entries[0]),
+        general.entries[0].heard(),
         ("Yes, red.", vec!["P-0001".to_owned()])
     );
 }

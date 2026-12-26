@@ -29,9 +29,8 @@ use std::{
     time::Duration,
 };
 
-use co_command::ghapp::CurlQuoted;
+use co_command::curl::CurlCall;
 use co_core::{
-    Command,
     CommandRunner as _,
     Env,
     Hex as _,
@@ -421,23 +420,15 @@ impl Release {
             url: url.to_owned(),
             why,
         };
-        let asked = [
-            format!("url = {}", CurlQuoted(url)),
-            "location".to_owned(),
-            "proto = \"=https\"".to_owned(),
-            "proto-redir = \"=https\"".to_owned(),
-            "fail".to_owned(),
-            "silent".to_owned(),
-            "show-error".to_owned(),
-            format!("connect-timeout = {}", CONNECT.as_secs()),
-            format!("max-time = {}", FETCH.as_secs()),
-            format!("max-filesize = {LARGEST}"),
-        ];
-        // -q first: no ~/.curlrc, which could send the call elsewhere.
-        let argv = ["curl", "-q", "--config", "-"].map(str::to_owned);
-        let curl = Command::new(argv, FETCH + CONNECT)
-            .env(env.clone())
-            .input(asked.join("\n") + "\n");
+        let curl = CurlCall::to(url, FETCH)
+            .flag("location")
+            .flag("fail")
+            .text("proto", "=https")
+            .text("proto-redir", "=https")
+            .number("connect-timeout", CONNECT.as_secs())
+            .number("max-filesize", LARGEST)
+            .command(CONNECT)
+            .env(env.clone());
         let done = System::default()
             .run(&curl)
             .map_err(|e| absent(e.to_string()))?;

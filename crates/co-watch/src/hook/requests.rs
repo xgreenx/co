@@ -6,7 +6,7 @@
 use crate::hook::{
     linked::{
         Linked,
-        since,
+        Since as _,
     },
     logged::{
         Logged,
@@ -58,7 +58,7 @@ impl Reviews {
     /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening
     /// told the request.
     fn opening(&self, pr: &PullRequestRef, sha: &Sha, asked: &Asked) -> String {
-        let since = since(asked.at);
+        let since = asked.at.since();
         format!(
             "{}: {pr} requests {OWNER}'s review at {sha}{since}, ",
             self.task

@@ -25,7 +25,6 @@ use super::{
     By,
     Here,
     NoWay,
-    name,
 };
 use crate::Context;
 
@@ -200,7 +199,7 @@ struct OneLine<'w>(&'w Way, &'w str);
 impl std::fmt::Display for OneLine<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let OneLine(way, changed) = self;
-        write!(f, "{} `{}`: ", name(way.entry.kind), way.entry.name)?;
+        write!(f, "{} `{}`: ", way.entry.kind, way.entry.name)?;
         for Step {
             name, at, unsure, ..
         } in way.through.iter().rev()

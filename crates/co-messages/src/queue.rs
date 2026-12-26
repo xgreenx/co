@@ -20,12 +20,12 @@ use co_core::{
 use co_store::{
     called::called,
     roster::Directory,
+    stamp::UtcDay as _,
 };
 use jiff::{
     Timestamp,
     ToSpan as _,
     civil::Date,
-    tz::TimeZone,
 };
 use serde::{
     Deserialize,
@@ -308,9 +308,7 @@ impl SelfMergesRoute {
 
     /// The first UTC day it goes back to at `now` when none is asked.
     pub fn first_day(now: Timestamp) -> Date {
-        now.to_zoned(TimeZone::UTC)
-            .date()
-            .saturating_sub(Self::DAYS.days())
+        now.utc_day().saturating_sub(Self::DAYS.days())
     }
 }
 

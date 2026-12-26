@@ -14,6 +14,7 @@ use crate::{
 use co_core::{
     At,
     PullRequestRef,
+    Repo,
     Sha,
     Whole as _,
 };
@@ -23,15 +24,22 @@ use co_github::{
     Ci,
     GitHub,
     GitHubError,
+    Outcome,
     Unread,
 };
 use co_messages::messages::room::{
     Part,
     Room,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use std::{
-    collections::HashMap,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
     sync::{
         Arc,
         Mutex,
@@ -49,6 +57,23 @@ pub struct HeadChecks<G> {
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two who ask at once read it once.
     reading: Mutex<()>,
+}
+
+/// How far the checks at the head of a PR are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tested {
+    /// Whether one failed, so that the head merges no more.
+    pub red: bool,
+    /// How many tenths of them are done, by the time that those of a head of the repository usually take; none done where
+    /// nothing tells that.
+    pub tenths: u8,
+}
+
+impl Tested {
+    /// Whether more than half of them are done and none failed.
+    pub fn past_half(self) -> bool {
+        !self.red && self.tenths > 5
+    }
 }
 
 /// What is kept of a PR.
@@ -194,6 +219,44 @@ impl<G: GitHub> HeadChecks<G> {
             found.extend(read);
         }
         Ok(Answers::new(found, unread))
+    }
+
+    /// How far the checks of each of `prs` are at `now`; one that GitHub does not tell of is left out.
+    pub fn tested(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> Result<BTreeMap<PullRequestRef, Tested>, GitHubError> {
+        let (read, _) = self.read(prs, now)?.apart();
+        let far = |(pr, ci): (PullRequestRef, Ci)| {
+            let tenths = match ci.outcome() {
+                Some(Outcome::Passed) => 10,
+                Some(Outcome::Failed) => 0,
+                None => self.tenths(&pr.repo, &ci, now).unwrap_or(0),
+            };
+            let red = ci.outcome() == Some(Outcome::Failed);
+            (pr, Tested { red, tenths })
+        };
+        Ok(read.into_iter().map(far).collect())
+    }
+
+    /// How many tenths of the usual time in `repo` the checks of `ci` have run at `now`, nine at most while they do.
+    fn tenths(&self, repo: &Repo, ci: &Ci, now: Timestamp) -> Option<u8> {
+        // GitHub's clock may be ahead of this one.
+        let ran = now.duration_since(ci.began()?.into()).as_millis().max(0);
+        let usual = self.usual(repo)?.as_millis().max(1);
+        Some(u8::try_from(ran * 10 / usual).map_or(9, |tenths| tenths.min(9)))
+    }
+
+    /// How long the checks of a head of `repo` take: the median of those that passed.
+    fn usual(&self, repo: &Repo) -> Option<SignedDuration> {
+        let kept = self.kept.lock().whole();
+        let own = kept.iter().filter(|(pr, _)| pr.repo == *repo);
+        let mut took: Vec<SignedDuration> = own
+            .filter_map(|(_, one)| one.told.as_ref()?.0.took())
+            .collect();
+        took.sort_unstable();
+        took.get(took.len() / 2).copied()
     }
 
     /// The answers that stand for `prs` at `now`, and the PRs without one, each marked as being read.

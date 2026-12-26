@@ -12,6 +12,7 @@ use std::{
 use co_core::{
     At,
     Clock,
+    Env,
     PullRequestRef,
     Refusal,
 };
@@ -130,7 +131,7 @@ impl Common<'_> {
             home, store, id, ..
         } = self.daemon;
         let staff = self.staff.clone();
-        let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
+        let checks = self.checks.clone();
         self.follow_requests(checks.clone(), presses.clone())?;
         self.follow_waiting()?;
         let route = self.daemon.notices(
@@ -342,10 +343,11 @@ impl Common<'_> {
         RequestMerges {
             room: self.room.clone(),
             staff: self.staff.clone(),
-            alone: Arc::new(MainSettings {
-                main: self.daemon.main.clone(),
-                settings: self.daemon.settings.clone(),
-            }),
+            alone: Arc::new(MainSettings::of(
+                Env::current(),
+                self.daemon.main.clone(),
+                self.daemon.settings.clone(),
+            )),
             screens: self.screens.clone(),
             clock: self.clock.clone(),
         }
