@@ -97,6 +97,8 @@ pub struct Hits {
     /// The places in the company's own texts that come nearest.
     guides: Vec<Hit>,
     of: Matched,
+    /// Whether one that prints answers with the owner's words: it holds a term as a phrase, or half of the words.
+    answered: bool,
 }
 
 /// How much of the search a printed record holds, which ends its head line: `[exact phrase]` for a one-term search,
@@ -151,6 +153,11 @@ impl Hits {
     /// Whether no record matched.
     pub fn is_empty(&self) -> bool {
         self.hits.is_empty()
+    }
+
+    /// Whether it asks in words and no record of the owner's answers it: each holds less than half of them.
+    pub fn unanswered(&self) -> bool {
+        self.asks() && !self.answered
     }
 
     /// Whether the search asks in words, and not for the records of ids alone.
@@ -426,8 +433,15 @@ impl<'r> Found<'r> {
                 ledger.superseded(decision.id).collect(),
                 standing.state == State::Holds,
             ),
-            Record::Unit(unit, _) => {
-                (unit.head(), String::new(), vec![unit.numbered()], false)
+            Record::Unit(unit, quotes) => {
+                let above = unit.dated_above().filter(|_| !quotes.is_empty());
+                let dated = above.map(|day| format!(", {OWNER} {day}"));
+                (
+                    unit.head(),
+                    dated.unwrap_or_default(),
+                    vec![unit.numbered()],
+                    false,
+                )
             }
         };
         Hit {
@@ -600,6 +614,8 @@ impl Recall {
             });
         let mut others = self.best(rest);
         let mut last = None;
+        let of = self.asked.whole();
+        let mut answered = false;
         for place in 0..limit - hits.len() {
             let next = match place % (SAID + 1) < SAID {
                 true => found
@@ -614,6 +630,8 @@ impl Recall {
             let Some((one, said)) = next else { break };
             hits.push(one.hit(ledger, TEXT));
             if said {
+                let held = one.answer.matched;
+                answered |= held.phrases > 0 || held.words * 2 >= of.words;
                 last = Some(one.answer);
             }
         }
@@ -631,7 +649,8 @@ impl Recall {
                 .map(|one| one.hit(ledger, GUIDE))
                 .collect(),
             hits,
-            of: self.asked.whole(),
+            of,
+            answered,
         }
     }
 }
