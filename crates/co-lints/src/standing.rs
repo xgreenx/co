@@ -19,7 +19,7 @@ pub struct Standing {
 }
 
 /// What a repository's files say beside its list.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct Judged {
     /// The functions that the list doesn't name, each with its file.
     pub new: Vec<(String, Free)>,
@@ -27,6 +27,8 @@ pub struct Judged {
     pub stays: Vec<(String, Free)>,
     /// The functions that the list names and no file holds any more, each with its file.
     pub gone: Vec<(String, String)>,
+    /// The files that do not read as Rust; nothing is said of their functions.
+    pub unread: Vec<Unread>,
 }
 
 /// A file of the repository that does not read as Rust.
@@ -38,27 +40,29 @@ pub struct Unread {
 }
 
 impl Standing {
-    /// The free functions of `files` that belong on a type, by file; none for a type that the repository calls plain.
-    fn found<'f>(
-        &self,
-        files: impl IntoIterator<Item = (&'f str, &'f str)>,
-    ) -> Result<BTreeMap<&'f str, Vec<Free>>, Unread> {
-        let read = files.into_iter().map(|(file, text)| {
-            let mut free = Free::of(text).map_err(|source| Unread {
-                file: file.to_owned(),
-                source,
-            })?;
-            free.retain(|free| !self.plain.contains(&free.on));
-            Ok((file, free))
-        });
-        read.collect()
+    /// The free functions of `text` that belong on a type, in `file`; none for a type that the repository calls plain.
+    fn found(&self, file: &str, text: &str) -> Result<Vec<Free>, Unread> {
+        let mut free = Free::of(text).map_err(|source| Unread {
+            file: file.to_owned(),
+            source,
+        })?;
+        free.retain(|free| !self.plain.contains(&free.on));
+        Ok(free)
     }
 
     /// What `files`, each with its text, say beside the list.
-    pub fn judge<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Judged, Unread> {
+    pub fn judge<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Judged {
         let mut left = self.standing.clone();
         let mut judged = Judged::default();
-        for (file, free) in self.found(files)? {
+        for (file, text) in files {
+            let free = match self.found(file, text) {
+                Ok(free) => free,
+                Err(unread) => {
+                    left.remove(file);
+                    judged.unread.push(unread);
+                    continue;
+                }
+            };
             for free in free {
                 if free.stays.is_some() {
                     judged.stays.push((file.to_owned(), free));
@@ -78,32 +82,91 @@ impl Standing {
             .into_iter()
             .flat_map(|(file, names)| names.into_iter().map(move |name| (file.clone(), name)));
         judged.gone = gone.collect();
-        Ok(judged)
+        judged
     }
 
     /// The list with every function that `files` hold now, and the same plain types.
     pub fn taken_anew<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Standing, Unread> {
-        let mut found = self.found(files)?;
-        found
-            .values_mut()
-            .for_each(|free| free.retain(|free| free.stays.is_none()));
-        let found = found.into_iter().filter(|(_, free)| !free.is_empty());
+        let mut standing = BTreeMap::new();
+        for (file, text) in files {
+            let free = self.found(file, text)?.into_iter().filter(|free| free.stays.is_none());
+            let names: Vec<String> = free.map(|free| free.name).collect();
+            if !names.is_empty() {
+                standing.insert(file.to_owned(), names);
+            }
+        }
         Ok(Standing {
             plain: self.plain.clone(),
-            standing: found
-                .map(|(file, free)| (file.to_owned(), free.into_iter().map(|free| free.name).collect()))
-                .collect(),
+            standing,
         })
+    }
+}
+
+/// What to do with a function that belongs on a type.
+const MEND: &str =
+    "make it a method, or a trait's where the type is another crate's; or write `// stays free: <why>` above it";
+
+impl Judged {
+    /// Whether the files say what the list says.
+    pub fn passes(&self) -> bool {
+        self.new.is_empty() && self.gone.is_empty() && self.unread.is_empty()
+    }
+
+    /// The same as GitHub shows it on a pull request: a warning at the line of each thing to mend.
+    pub fn on_github(&self) -> OnGitHub<'_> {
+        OnGitHub(self)
+    }
+}
+
+/// What GitHub reads in a job's output.
+pub struct OnGitHub<'j>(&'j Judged);
+
+impl OnGitHub<'_> {
+    /// `text` in a field of a warning, whose signs of its own GitHub reads otherwise.
+    fn field(text: &str) -> String {
+        let text = text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A");
+        text.replace(':', "%3A").replace(',', "%2C")
+    }
+
+    fn warn(f: &mut fmt::Formatter<'_>, file: &str, line: usize, says: &str) -> fmt::Result {
+        let (file, says) = (OnGitHub::field(file), says.replace('%', "%25").replace('\n', "%0A"));
+        writeln!(f, "::warning file={file},line={line}::{says}")
+    }
+}
+
+impl fmt::Display for OnGitHub<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Judged {
+            new,
+            stays,
+            gone,
+            unread,
+        } = self.0;
+        for Unread { file, source } in unread {
+            OnGitHub::warn(f, file, source.line, &format!("it does not read: {source}"))?;
+        }
+        for (file, free) in new {
+            OnGitHub::warn(f, file, free.line, &format!("{}: {MEND}", free.says()))?;
+        }
+        for (file, name) in gone {
+            OnGitHub::warn(
+                f,
+                file,
+                1,
+                &format!("fn {name} is free no more: take it out of the list"),
+            )?;
+        }
+        stays.iter().try_for_each(|(file, free)| writeln!(f, "{file}:{free}"))
     }
 }
 
 impl fmt::Display for Judged {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for unread in &self.unread {
+            writeln!(f, "{unread}")?;
+        }
         for (file, free) in &self.new {
-            writeln!(
-                f,
-                "{file}:{free}: make it a method, or a trait's where the type is another crate's; or write `// stays free: <why>` above it"
-            )?;
+            writeln!(f, "{file}:{free}: {MEND}")?;
         }
         for (file, free) in &self.stays {
             writeln!(f, "{file}:{free}")?;

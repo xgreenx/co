@@ -4,11 +4,11 @@ use crate::taken::Taken;
 use std::fmt;
 use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
-use syn::{Attribute, FnArg, GenericParam, ItemFn, Pat, Signature};
+use syn::{Attribute, FnArg, GenericParam, ItemFn, ItemMod, Pat, Signature};
 
-/// The attributes that the compiler and `tracing` read. Any other hands the function to a framework or to a macro, which
-/// wants it free.
-const KNOWN: [&str; 14] = [
+/// The attributes that the compiler and `tracing` read. Any other hands the function, or the module around it, to a
+/// framework or to a macro, which wants it free.
+const KNOWN: [&str; 16] = [
     "allow",
     "cfg",
     "cfg_attr",
@@ -19,7 +19,9 @@ const KNOWN: [&str; 14] = [
     "expect",
     "inline",
     "instrument",
+    "macro_use",
     "must_use",
+    "path",
     "rustfmt",
     "track_caller",
     "warn",
@@ -43,11 +45,7 @@ pub struct Free {
 
 impl fmt::Display for Free {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Free { line, name, on, stays } = self;
-        match stays {
-            Some(why) => write!(f, "{line}: fn {name} stays free: {why}"),
-            None => write!(f, "{line}: fn {name} belongs on {on}"),
-        }
+        write!(f, "{}: {}", self.line, self.says())
     }
 }
 
@@ -55,7 +53,7 @@ impl fmt::Display for Free {
 #[derive(Debug, thiserror::Error)]
 #[error("line {line}: {source}")]
 pub struct NotRust {
-    line: usize,
+    pub(crate) line: usize,
     source: syn::Error,
 }
 
@@ -69,6 +67,15 @@ impl From<syn::Error> for NotRust {
 }
 
 impl Free {
+    /// What is said of it.
+    pub(crate) fn says(&self) -> String {
+        let Free { name, on, stays, .. } = self;
+        match stays {
+            Some(why) => format!("fn {name} stays free: {why}"),
+            None => format!("fn {name} belongs on {on}"),
+        }
+    }
+
     /// Those of the file `text`, tests and functions inside functions too, by line.
     pub fn of(text: &str) -> Result<Vec<Free>, NotRust> {
         let mut functions = Functions {
@@ -126,17 +133,25 @@ impl Functions<'_> {
     }
 }
 
+/// Whether each of `attributes` is one of [`KNOWN`].
+fn known(attributes: &[Attribute]) -> bool {
+    attributes.iter().all(|attribute| {
+        let first = attribute.path().segments.first();
+        let last = attribute.path().segments.last();
+        let mut ends = [first, last].into_iter().flatten();
+        ends.any(|segment| KNOWN.iter().any(|known| segment.ident == known))
+    })
+}
+
 impl<'ast> Visit<'ast> for Functions<'_> {
+    fn visit_item_mod(&mut self, module: &'ast ItemMod) {
+        if known(&module.attrs) {
+            visit::visit_item_mod(self, module);
+        }
+    }
+
     fn visit_item_fn(&mut self, function: &'ast ItemFn) {
-        let known = |attribute: &Attribute| {
-            let first = attribute.path().segments.first();
-            let last = attribute.path().segments.last();
-            [first, last]
-                .into_iter()
-                .flatten()
-                .any(|segment| KNOWN.iter().any(|known| segment.ident == known))
-        };
-        if function.attrs.iter().all(known)
+        if known(&function.attrs)
             && let Some(free) = Free::from(&function.sig)
         {
             let stays = self.stays(function);

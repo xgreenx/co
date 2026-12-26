@@ -17,7 +17,7 @@ fn list(text: &str) -> Standing {
 /// Breaks: let one name in the list stand for two functions; read a name for every file; or pass over a plain type.
 #[test]
 fn only_a_function_that_the_list_does_not_name_is_new() {
-    let judged = |text: &str| list(text).judge(FILES).expect("the files are Rust").to_string();
+    let judged = |text: &str| list(text).judge(FILES).to_string();
     let told = "belongs on Way: make it a method, or a trait's where the type is another crate's; or write `// stays free: <why>` above it\n";
     let ask = "b.rs:1: fn ask belongs on Room: make it a method, or a trait's where the type is another crate's; or write `// stays free: <why>` above it\n";
     let plain = "plain = [\"Sha\"]\n[standing]\n";
@@ -41,7 +41,7 @@ fn only_a_function_that_the_list_does_not_name_is_new() {
 fn a_name_whose_function_is_gone_leaves_the_list() {
     let judged =
         list("plain = [\"Sha\", \"Way\", \"Room\"]\n[standing]\n\"a.rs\" = [\"told\"]\n\"c.rs\" = [\"old\"]\n");
-    let judged = judged.judge(FILES).expect("the files are Rust");
+    let judged = judged.judge(FILES);
     assert_eq!(judged.new, []);
     assert_eq!(
         judged.gone,
@@ -59,19 +59,61 @@ fn the_list_taken_anew_passes_and_keeps_its_plain_types() {
     let anew = old.taken_anew(FILES).expect("the files are Rust");
     assert_eq!(anew.plain, old.plain);
     assert_eq!(anew.standing, [("a.rs".to_owned(), vec!["told".to_owned(); 2])].into());
-    let judged = anew.judge(FILES).expect("the files are Rust");
+    let judged = anew.judge(FILES);
     assert_eq!(judged.to_string(), "");
     let read = list(&toml::to_string_pretty(&anew).expect("it is written"));
     assert_eq!(read, anew);
 }
 
-/// Break: leave out the file's name.
+/// Breaks: end the reading at the first file that is no Rust; leave out its name or line; or call the functions gone that
+/// the list names in it.
 #[test]
-fn a_file_that_does_not_read_is_named() {
-    let unread = Standing::default()
-        .judge([("bad.rs", "fn {}")])
-        .expect_err("it is no Rust");
-    assert!(unread.to_string().starts_with("bad.rs, line 1: "), "{unread}");
+fn a_file_that_does_not_read_is_named_and_the_others_are_judged() {
+    let list = list("[standing]\n\"bad.rs\" = [\"old\"]\n");
+    let files = [
+        ("a.rs", "fn {}\n"),
+        ("bad.rs", "\nfn {}\n"),
+        ("c.rs", "fn told(way: &Way) {}\n"),
+    ];
+    let judged = list.judge(files);
+    assert!(!judged.passes());
+    assert_eq!((judged.unread.len(), judged.new.len(), judged.gone.len()), (2, 1, 0));
+    let said = judged.to_string();
+    assert!(
+        said.starts_with("a.rs, line 1: ") && said.contains("\nbad.rs, line 2: "),
+        "{said}"
+    );
+    let unread = list.taken_anew(files).expect_err("a list of half the files");
+    assert!(unread.to_string().starts_with("a.rs, line 1: "), "{unread}");
+}
+
+/// Breaks: print the plain lines, and GitHub shows nothing on the request; or leave a comma in the name of a file, which
+/// ends the field.
+#[test]
+fn github_shows_each_thing_to_mend_at_its_line() {
+    let list = list("[standing]\n\"c.rs\" = [\"old\"]\n");
+    let text = "\nfn told(way: &Way) {}\n// stays free: a table takes it\nfn a(way: &Way) {}\n";
+    let shown = list
+        .judge([("a,b.rs", text), ("bad.rs", "fn {}\n")])
+        .on_github()
+        .to_string();
+    let lines: Vec<&str> = shown.lines().collect();
+    let [unread, new, gone, stays] = lines.as_slice() else {
+        panic!("{shown}")
+    };
+    assert!(
+        unread.starts_with("::warning file=bad.rs,line=1::it does not read: "),
+        "{unread}"
+    );
+    assert!(
+        new.starts_with("::warning file=a%2Cb.rs,line=2::fn told belongs on Way: "),
+        "{new}"
+    );
+    assert_eq!(
+        *gone,
+        "::warning file=c.rs,line=1::fn old is free no more: take it out of the list"
+    );
+    assert_eq!(*stays, "a,b.rs:4: fn a stays free: a table takes it");
 }
 
 /// Breaks: let a function stay without a reason; read a comment that stands above another item; or write one that stays
@@ -92,7 +134,7 @@ fn c(way: &Way) {}
 // stays free: among its attributes
 fn d(way: &Way) {}
 ";
-    let judged = Standing::default().judge([("a.rs", text)]).expect("the file is Rust");
+    let judged = Standing::default().judge([("a.rs", text)]);
     let names = |found: &[(String, Free)]| -> Vec<String> { found.iter().map(|(_, free)| free.name.clone()).collect() };
     assert_eq!(names(&judged.stays), ["a", "d"]);
     assert_eq!(names(&judged.new), ["b", "c"]);

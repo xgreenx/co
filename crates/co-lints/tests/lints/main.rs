@@ -16,7 +16,7 @@ fn named(text: &str) -> Vec<String> {
 #[test]
 fn a_free_function_that_takes_an_object_is_named_and_a_method_is_not() {
     let text = "
-        fn waits(table: &Table) -> bool { true }
+        fn waits(table: &Table) -> bool { fn holds(cell: &Cell) {} true }
         impl Table {
             fn open(&self) {}
             fn joined(table: &Table) {
@@ -26,7 +26,10 @@ fn a_free_function_that_takes_an_object_is_named_and_a_method_is_not() {
         trait Reads { fn read(file: &File) {} }
         mod below { async fn get(pool: &PgPool, path: &str) {} }
     ";
-    assert_eq!(named(text), ["waits on Table", "inner on Row", "get on PgPool"]);
+    assert_eq!(
+        named(text),
+        ["waits on Table", "holds on Cell", "inner on Row", "get on PgPool"]
+    );
 }
 
 /// Break: drop a type from the plain ones, or the look inside what holds one value.
@@ -95,7 +98,7 @@ fn a_function_that_makes_a_value_of_another_is_a_constructor() {
     }
 }
 
-/// Break: read a function without its attributes, or name one whose first parameter has no name of its own.
+/// Breaks: read a function without its attributes or those of the module around it; or name one whose first parameter has no name of its own.
 #[test]
 fn what_a_framework_or_another_signature_asks_for_stays_free() {
     let text = "
@@ -104,8 +107,10 @@ fn what_a_framework_or_another_signature_asks_for_stays_free() {
         fn c(_: &Event) {}
         #[test] fn d(site: Site) {}
         #[inline] #[tracing::instrument] fn e(site: &Site) {}
+        #[program] pub mod shop { pub fn f(ctx: Context<Buy>) {} mod g { fn h(row: &Row) {} } }
+        #[cfg(test)] mod i { fn j(row: &Row) {} }
     ";
-    assert_eq!(named(text), ["e on Site"]);
+    assert_eq!(named(text), ["e on Site", "j on Row"]);
 }
 
 /// Break: give the line of the attribute or of the comment above.

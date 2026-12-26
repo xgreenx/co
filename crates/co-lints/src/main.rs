@@ -1,8 +1,8 @@
 //! `co-lints`: names each free function of the repository it stands in that takes an object first and that the
-//! repository's list doesn't name; it fails where there is one. `co-lints tell` names them and passes. `co-lints list`
-//! writes the list anew.
+//! repository's list doesn't name; it fails where there is one, or a file that does not read. `co-lints tell` names both
+//! and passes. `co-lints list` writes the list anew. In a job of GitHub each is a warning on the pull request.
 
-use co_core::{Command, CommandRunner as _, Refusal, System};
+use co_core::{Command, CommandRunner as _, IfThere as _, Refusal, System};
 use co_lints::Standing;
 use std::collections::BTreeMap;
 use std::io::{self, Write as _};
@@ -40,19 +40,28 @@ impl Asked {
         let named = String::from_utf8_lossy(&named);
         let mut texts = BTreeMap::new();
         for file in named.split_terminator('\0') {
-            texts.insert(file, fs::read_to_string(file).map_err(|error| said(file, &error))?);
+            // One that git knows and that is deleted here holds nothing.
+            let bytes = fs::read(file).if_there().map_err(|error| said(file, &error))?;
+            if let Some(bytes) = bytes {
+                texts.insert(file, String::from_utf8_lossy(&bytes).into_owned());
+            }
         }
         let files = texts.iter().map(|(file, text)| (*file, text.as_str()));
-        let refused = |error| Refusal::new(format!("{error}"));
         if self == Asked::List {
-            let anew = list.taken_anew(files).map_err(refused)?;
+            let anew = list
+                .taken_anew(files)
+                .map_err(|error| Refusal::new(error.to_string()))?;
             let text = toml::to_string_pretty(&anew).map_err(|error| said(LIST, &error))?;
             fs::write(LIST, text).map_err(|error| said(LIST, &error))?;
             return Ok(true);
         }
-        let judged = list.judge(files).map_err(refused)?;
-        write!(io::stdout(), "{judged}").map_err(|error| said("standard output", &error))?;
-        Ok(self == Asked::Tell || judged.new.is_empty() && judged.gone.is_empty())
+        let judged = list.judge(files);
+        let printed = match env::var_os("GITHUB_ACTIONS") {
+            Some(_) => write!(io::stdout(), "{}", judged.on_github()),
+            None => write!(io::stdout(), "{judged}"),
+        };
+        printed.map_err(|error| said("standard output", &error))?;
+        Ok(self == Asked::Tell || judged.passes())
     }
 }
 
