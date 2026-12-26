@@ -894,9 +894,9 @@ impl LockFolder {
 
     /// The text of the profile that closes reading alone: no file in a place is read but those `[lock.readers]` opens.
     /// Folders stay listed, so a look through the places still goes. Nothing in a place, nor a folder above one, is
-    /// renamed, removed or given a second name, so no file leaves a place to be read elsewhere; all else is written,
-    /// the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open ones, with the
-    /// folders above it.
+    /// renamed, removed, given a second name or copied whole, so no file leaves a place to be read elsewhere; all else is
+    /// written, the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open
+    /// ones, with the folders above it.
     fn reading(&self, lock: &Lock) -> String {
         let none = Readers {
             open: Vec::new(),
@@ -951,6 +951,7 @@ impl LockFolder {
                 "deny file-write-unlink file-link",
                 &format!("{again}{again_above}"),
             ),
+            rule("deny file-clone", &format!("{places}{above}")),
             format!(
                 "(deny file-read-data (literal \"{}/{}\"))\n",
                 self.folder.display(),
@@ -967,7 +968,7 @@ impl LockFolder {
         let deep = self.filters(lock.places.iter().filter(|place| place.is_deep()));
         let places = self.filters(lock.places.iter().filter(|place| !place.is_deep()));
         let own = self.folder.display();
-        // No folder above a closed or kept place is renamed or removed, so each path stays its path.
+        // No folder above a closed or kept place is renamed, removed or copied whole, so each path stays its path.
         let mut above: BTreeSet<String> = lock
             .places
             .iter()
@@ -1005,6 +1006,7 @@ impl LockFolder {
                 &format!(" (subpath \"{own}\"){}", self.filters(&lock.kept)),
             ),
             rule("deny file-write-unlink", &above),
+            rule("deny file-clone", &format!("{deep}{places}{above}")),
             format!(
                 "(deny file-read-data (literal \"{own}/{}\") (literal \"{own}/{}\"))\n",
                 SIGNS[0], SIGNS[1]
