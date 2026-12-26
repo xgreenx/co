@@ -17,6 +17,7 @@ use crate::company::{Company, CompanyError};
 use crate::decided::WholeTask;
 use crate::free::FreeRow;
 use crate::last_row::Board;
+use crate::untaken::OfferedRow;
 
 /// So long a piece is not named to a member again.
 pub(crate) const NAMED: SignedDuration = SignedDuration::from_hours(24);
@@ -180,13 +181,23 @@ impl Named<'_> {
 
 impl Board<'_> {
     /// The rows, each after its task, that do not join `first` when `member` takes it at `now`: others heard of them a
-    /// moment ago, and neither `member` nor anybody who heard of `first` did.
-    pub(crate) fn on_offer(&self, member: &Member, first: (&str, &str), now: Timestamp) -> BTreeSet<(String, String)> {
+    /// moment ago, and neither `member` nor anybody who heard of `first` did. `told` are offers of this moment that the
+    /// store does not hold yet.
+    pub(crate) fn on_offer(
+        &self,
+        member: &Member,
+        first: (&str, &str),
+        now: Timestamp,
+        told: &[OfferedRow],
+    ) -> BTreeSet<(String, String)> {
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
         let named = self.named(lately);
         let mut hearers: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
         for one in &named {
             hearers.entry((one.task, one.row)).or_default().insert(one.member);
+        }
+        for one in told {
+            hearers.entry((&one.task, &one.row)).or_default().insert(&one.member);
         }
         let mut with = hearers.get(&first).cloned().unwrap_or_default();
         with.insert(&member.session);

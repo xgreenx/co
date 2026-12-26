@@ -5,6 +5,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::slice;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use co_core::{At, Body, Event, PrSettled, PrState, PullRequestRef, checked_text};
 use serde::{Deserialize, Serialize};
@@ -351,9 +352,11 @@ impl StepRow {
                 since: steps.since,
             },
         };
-        let marks = steps.iter().filter_map(|step| {
-            let mark = step.mark.as_ref()?;
-            Some(StepRow::done(mark.at, &mark.session, row, &step.text))
+        let marks = steps.iter().flat_map(|step| {
+            let opened = step.opened.iter();
+            let opened = opened.map(|mark| StepRow::reopened(mark.at, &mark.session, row, &step.text));
+            let done = step.mark.iter();
+            opened.chain(done.map(|mark| StepRow::done(mark.at, &mark.session, row, &step.text)))
         });
         [written].into_iter().chain(marks).collect()
     }
@@ -397,6 +400,15 @@ pub struct RowStep {
     pub mark: Option<Mark>,
     /// The step of `co`'s that shows it done: itself, or one that stands behind it. Its mark is not a member's to take.
     pub shown: Option<StepText>,
+    /// When it was last opened again. A look at the row live counts for it only after that.
+    opened: Option<Mark>,
+}
+
+impl RowStep {
+    /// Whether it was opened again since `at`, or in that same moment.
+    fn opened_since(&self, at: At) -> bool {
+        self.opened.as_ref().is_some_and(|opened| opened.at >= at)
+    }
 }
 
 /// The steps of one row, in their order. Printed as `3 of 5`.
@@ -482,14 +494,14 @@ impl Steps {
     /// The steps `texts` of a list written `at`, each with the mark that the same text has here; a row that was others
     /// `was` before, with a first list from `since`, or that was some already, stays theirs.
     fn rewritten(&self, at: At, texts: Vec<StepText>, was: Vec<Subtask>, since: Option<At>) -> Steps {
-        let step = |text: StepText| RowStep {
-            mark: self
-                .list
-                .iter()
-                .find(|step| step.text == text)
-                .and_then(|step| step.mark.clone()),
-            text,
-            shown: None,
+        let step = |text: StepText| {
+            let held = self.list.iter().find(|step| step.text == text);
+            RowStep {
+                mark: held.and_then(|step| step.mark.clone()),
+                opened: held.and_then(|step| step.opened.clone()),
+                text,
+                shown: None,
+            }
         };
         let first = self.list.is_empty();
         Steps {
@@ -537,6 +549,7 @@ impl Steps {
                         by_hand += 1;
                         None
                     }
+                    None if sight == Sight::Live => Steps::look(step, &mut others),
                     None => others.pop().map(|seen| seen.mark),
                 };
                 if let Some(mark) = seen {
@@ -547,12 +560,25 @@ impl Steps {
         }
     }
 
+    /// The first of `looks`, the latest of which stands first, that came after `step` was opened again; else the last one
+    /// before it.
+    fn look(step: &RowStep, looks: &mut Vec<Sighted<'_>>) -> Option<Mark> {
+        let mut look = looks.pop()?.mark;
+        while step.opened_since(look.at)
+            && let Some(later) = looks.pop()
+        {
+            look = later.mark;
+        }
+        Some(look)
+    }
+
     /// Whether the row's first list was begun after the request that `seen` tells of was over.
     fn begun_after(&self, seen: &Sighted<'_>) -> bool {
         self.since.zip(seen.over).is_some_and(|(since, over)| over < since)
     }
 
-    /// Marks the step at `at`, which `co` saw done, and those before it that are done with it.
+    /// Marks the step at `at`, which `co` saw done, and those before it that are done with it. A look at the row live from
+    /// before that step was opened again marks those before it alone.
     fn show(&mut self, at: usize, sight: Sight, mark: &Mark) {
         let shown = self.list[at].text.clone();
         self.list[at].mark = Some(mark.clone());
@@ -561,6 +587,11 @@ impl Steps {
                 step.mark.get_or_insert_with(|| mark.clone());
                 step.shown = Some(shown.clone());
             }
+        }
+        let step = &mut self.list[at];
+        if sight == Sight::Live && step.opened_since(mark.at) {
+            step.mark = None;
+            step.shown = None;
         }
     }
 
@@ -629,32 +660,41 @@ pub struct RowSteps(BTreeMap<String, Steps>);
 impl RowSteps {
     /// Those of the task `task_id`, with the marks of their members and those that `co` sees by itself.
     pub fn of(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
-        let mut rows = RowSteps::written(tasks, task_id)?;
+        let rows = RowSteps::written(tasks, task_id)?;
         if rows.0.is_empty() {
             return Ok(rows);
         }
-        let mut held = BTreeMap::from([(task_id.to_owned(), tasks.load(task_id)?)]);
+        let mut held = vec![Arc::new(tasks.load(task_id)?)];
         for was in rows.0.values().flat_map(|steps| &steps.was) {
-            if held.contains_key(was.task.as_str()) {
+            if held.iter().any(|task| task.id == was.task.as_str()) {
                 continue;
             }
             match tasks.load(was.task.as_str()) {
-                Ok(task) => {
-                    held.insert(was.task.to_string(), task);
-                }
+                Ok(task) => held.push(Arc::new(task)),
                 // Only what `co` saw of the row there is then missing.
                 Err(error) => tracing::warn!(%was, %error, "a row's steps are read without the task it came from"),
             }
         }
-        for (row, steps) in &mut rows.0 {
+        Ok(rows.seen(&held[0], &held))
+    }
+
+    /// The same of `task`, whose log and those of the tasks its rows came from are read already: they are of `held`.
+    pub fn among(tasks: &(impl Tasks + ?Sized), task: &Task, held: &[Arc<Task>]) -> Result<RowSteps, StepsError> {
+        Ok(RowSteps::written(tasks, &task.id)?.seen(task, held))
+    }
+
+    /// These of `task` with what `co` sees by itself, in it and in the tasks of `held` that its rows came from.
+    fn seen(mut self, task: &Task, held: &[Arc<Task>]) -> RowSteps {
+        for (row, steps) in &mut self.0 {
             let was = steps.was.clone();
-            let before = was
-                .iter()
-                .filter_map(|was| Some((held.get(was.task.as_str())?, was.row.as_str())));
-            let names: Vec<(&Task, &str)> = [(&held[task_id], row.as_str())].into_iter().chain(before).collect();
+            let before = was.iter().filter_map(|was| {
+                let from = held.iter().find(|task| task.id == was.task.as_str())?;
+                Some((&**from, was.row.as_str()))
+            });
+            let names: Vec<(&Task, &str)> = [(task, row.as_str())].into_iter().chain(before).collect();
             steps.see(&names);
         }
-        Ok(rows)
+        self
     }
 
     /// Those of the task `task_id` with the marks of its members alone, without a last line cut short.
@@ -706,8 +746,14 @@ impl RowSteps {
                 steps.marked(&step, mark);
             }
             StepBody::Reopened { step } => {
-                let named = steps.list.iter_mut().filter(|held| held.text == step);
-                named.for_each(|held| held.mark = None);
+                let opened = Mark {
+                    at: row.at,
+                    session: row.session,
+                };
+                for held in steps.list.iter_mut().filter(|held| held.text == step) {
+                    held.mark = None;
+                    held.opened = Some(opened.clone());
+                }
             }
             StepBody::Unknown => {}
         }

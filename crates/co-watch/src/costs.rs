@@ -26,6 +26,7 @@ pub use compared::{Compared, Costed};
 pub use ran::Ran;
 pub use table::Table;
 
+use crate::checks::Worked;
 use crate::duty::{Duty, Tell};
 use crate::program::Program;
 use crate::state::{StateError, StateFile};
@@ -182,6 +183,17 @@ impl Hours {
         }
         kept.sort_unstable();
         Ok(kept)
+    }
+
+    /// What the daemon worked in the hours that began since `since`, whichever version served them.
+    pub(crate) fn since(&self, since: Timestamp) -> Result<Worked, StateError> {
+        let mut worked = Worked::default();
+        for hour in self.kept()?.iter().filter(|hour| hour.began >= since) {
+            let file = self.file(hour)?;
+            worked.own += Duration::from_micros(file.state().whole.own_us);
+            worked.commands += file.state().runs();
+        }
+        Ok(worked)
     }
 
     fn file(&self, hour: &Kept) -> Result<StateFile<Hour>, StateError> {

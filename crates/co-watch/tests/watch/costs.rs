@@ -288,7 +288,7 @@ impl Company {
     }
 
     fn staff(&self) -> Arc<KeptStaff> {
-        Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())))
+        Arc::clone(&self.desk.staff)
     }
 
     fn approved(&self) -> Approved<FakeGitHub> {
@@ -429,6 +429,7 @@ impl Company {
     fn resolved(&self) -> Resolved<ToNobody> {
         Resolved {
             store: Arc::clone(self.desk.store.reading()),
+            staff: self.staff(),
             room: Arc::clone(&self.desk.room),
             offers: ToNobody,
         }

@@ -49,10 +49,12 @@ pub const KEPT_PATCHES: usize = 32 << 20;
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
 /// carries, or None. It holds for good, and stays in this process: the merge gate reads it, so no file any session can
 /// write decides it.
+///
+/// What a look judged by the copies counts for no merge.
 static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// A merge judged: its repository, base branch and merge commit.
-type Judged = (Repo, String, Sha);
+/// A merge judged: its repository, base branch and merge commit, and whether GitHub told that the branch holds it.
+type Judged = (Repo, String, Sha, bool);
 
 /// A lock whose holder may have panicked: what it guards is written whole, or not at all.
 trait Entered<T> {
@@ -103,10 +105,15 @@ impl Known {
 
     /// Whether the history of `newer` holds `older`.
     fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
-        match &self.by {
-            Some(by) if !self.merges => by.holds(repo, newer, older),
-            _ => github.contains(repo, older, newer.as_str()),
+        match self.copies() {
+            Some(by) => by.holds(repo, newer, older),
+            None => github.contains(repo, older, newer.as_str()),
         }
+    }
+
+    /// Who tells which commit holds which in place of the GitHub at hand; none for who merges.
+    fn copies(&self) -> Option<&dyn TellsCompares> {
+        self.by.as_deref().filter(|_| !self.merges)
     }
 
     /// The same, whose commits `by` compares.
@@ -748,7 +755,7 @@ impl<'a> Carry<'a> {
     }
 
     /// Whether `line`, a branch or a head whose last commit is `tip`, holds `sha`.
-    fn holds(&mut self, repo: &Repo, line: &str, tip: &Sha, sha: &Sha) -> Result<bool> {
+    fn holds(&self, repo: &Repo, line: &str, tip: &Sha, sha: &Sha) -> Result<bool> {
         let key = (repo.clone(), line.to_owned(), sha.clone());
         // Neither says when it was read.
         let anew = self.since > Duration::ZERO;
@@ -768,9 +775,15 @@ impl<'a> Carry<'a> {
         Ok(held)
     }
 
-    /// Whether `branch` holds `sha` at its tip. A no stands until a push to it, where events come.
-    fn in_branch(&self, repo: &Repo, branch: &str, sha: &Sha) -> Result<bool> {
-        let key = (repo.clone(), branch.to_owned(), sha.clone());
+    /// Whether the branch of `base` holds `sha`, which a head of the PR merged. The copies are asked about the base's
+    /// tip: GitHub names it anew with each push of the PR, so it holds what that head took from the branch. GitHub is
+    /// asked about the branch as it stands, and its no stands until a push to it, where events come.
+    fn in_branch(&self, repo: &Repo, base: &Base, sha: &Sha) -> Result<bool> {
+        let Base { branch, tip } = base;
+        if self.known.copies().is_some() {
+            return self.holds(repo, branch, tip, sha);
+        }
+        let key = (repo.clone(), branch.clone(), sha.clone());
         let now = (self.clock)();
         let apart = self.read.apart.enter().get(&key).map(|(asked, ())| *asked);
         if apart.is_some_and(|asked| asked >= self.since && self.stood(repo, branch, asked, now)) {
@@ -803,8 +816,9 @@ impl<'a> Carry<'a> {
         let [head, merged] = parents.as_slice() else {
             return Ok(None);
         };
-        let base = self.base(pr)?.branch;
-        let key = (repo.to_owned(), base.clone(), merge.clone());
+        let base = self.base(pr)?;
+        let by_github = self.known.copies().is_none();
+        let key = (repo.to_owned(), base.branch.clone(), merge.clone(), by_github);
         if let Some(judged) = JUDGED.enter().get(&key) {
             return Ok(judged.clone());
         }

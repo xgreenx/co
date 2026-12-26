@@ -4,6 +4,7 @@
 
 mod away;
 mod builds;
+mod cache;
 mod door;
 mod lanes;
 mod machine;
@@ -672,6 +673,7 @@ fn a_started_run_whose_file_names_no_place_has_the_first() {
     machine.started("first");
     let entry = Entry {
         place: None,
+        slow_server: None,
         shut: None,
         ..machine.runs.one(first).expect("the run").entry
     };

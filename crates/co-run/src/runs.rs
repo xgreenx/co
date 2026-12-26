@@ -38,6 +38,9 @@ pub const GRACE: Duration = Duration::from_secs(10);
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// The most of a run's output that is read, from its end, in bytes.
 const OUTPUT: u64 = 4 << 20;
+/// How many ends say how long a command usually takes, and with how few nothing says it.
+const USUAL_OF: usize = 20;
+const USUAL_FROM: usize = 5;
 /// The queue's folder, among the members' clones.
 const FOLDER: &str = "runs";
 
@@ -285,6 +288,7 @@ impl Runs {
             started: None,
             place: None,
             quiet: false,
+            slow_server: None,
             shut: None,
             ended: None,
             end: None,
@@ -522,6 +526,24 @@ impl Runs {
                 .flatten()
         };
         Ok(self.ids()?.into_iter().rev().filter_map(read))
+    }
+
+    /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same
+    /// repository, lane and words that came to an end of their own, quiet ones aside; none with fewer than
+    /// [`USUAL_FROM`].
+    pub fn usual(&self, what: &What) -> Result<Option<SignedDuration>, RunsError> {
+        let mut took = Vec::new();
+        for id in self.ids()?.into_iter().rev() {
+            match Runs::read::<Entry>(&self.file(id, "json")) {
+                Ok(entry) => took.extend(entry.and_then(|entry| entry.took_as(what))),
+                Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::usual: a run is left out"),
+            }
+            if took.len() == USUAL_OF {
+                break;
+            }
+        }
+        took.sort_unstable();
+        Ok(took.get(took.len() / 2).copied().filter(|_| took.len() >= USUAL_FROM))
     }
 
     /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no

@@ -5,6 +5,7 @@ pub mod closedplaces;
 pub mod common;
 pub mod deciding;
 pub mod duties;
+pub mod free;
 pub mod fresh;
 pub mod gaps;
 mod givesback;
@@ -866,6 +867,7 @@ impl Daemon {
     pub fn resolved(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> Resolved<LiveOffers> {
         Resolved {
             store: Arc::clone(self.store.reading()),
+            staff: Arc::clone(kept),
             room: Arc::clone(room),
             offers: self.offers(room, kept),
         }
