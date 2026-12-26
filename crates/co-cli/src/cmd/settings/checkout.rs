@@ -1,5 +1,6 @@
 //! One checkout's settings and texts, each read once, and the blanks that a line of `build/expected.toml` may hold.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
 
@@ -42,6 +43,25 @@ impl Within for Path {
             return Err(outside());
         }
         fs::read_to_string(resolved)
+    }
+}
+
+/// A folder that holds settings.
+pub(crate) trait Tables {
+    /// The names of its `.toml` files, in their order.
+    fn tables(&self) -> io::Result<BTreeSet<String>>;
+}
+
+impl Tables for Path {
+    fn tables(&self) -> io::Result<BTreeSet<String>> {
+        let mut tables = BTreeSet::new();
+        for entry in fs::read_dir(self)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if name.ends_with(".toml") {
+                tables.insert(name);
+            }
+        }
+        Ok(tables)
     }
 }
 

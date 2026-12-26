@@ -372,7 +372,7 @@ impl Case {
     }
 
     /// The same, with the questions past the limit where `all`.
-    fn linked(&self, key: &str, answers: Option<&[Entry]>, all: bool) -> Outcome<String> {
+    pub(crate) fn linked(&self, key: &str, answers: Option<&[Entry]>, all: bool) -> Outcome<String> {
         let answers = answers
             .map(|answers| serde_json::to_string(&List { answers }))
             .transpose()?;

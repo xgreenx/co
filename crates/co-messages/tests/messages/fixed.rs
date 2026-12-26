@@ -134,7 +134,7 @@ fn file(text: Option<&str>) -> Answer {
         format!(r#"{{"text": "{}"}}"#, text.replace('\n', "\\n"))
     });
     Answer::ok(format!(
-        r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": {file}}}}}}}"#
+        r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "file": {file}}}}}}}"#
     ))
 }
 
