@@ -92,6 +92,7 @@ use co_store::{
         RosterError,
         Session,
     },
+    stamp::UtcDay as _,
     steps::StepsError,
     store::{
         ReadStore,
@@ -114,7 +115,6 @@ use co_store::{
 use jiff::{
     SignedDuration,
     Timestamp,
-    tz::TimeZone,
 };
 use thiserror::Error;
 
@@ -1516,7 +1516,7 @@ impl Company<'_> {
             if let Merges::Company(id) = to {
                 let ledger = Ledger::of(write)?;
                 let now = store.now();
-                let today = now.to_zoned(TimeZone::UTC).date();
+                let today = now.utc_day();
                 let decision = ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
                 // The ledger keeps the minute it was said in, not the second.
                 let from = |since: At| Timestamp::from(since).saturating_sub(SignedDuration::from_mins(1));

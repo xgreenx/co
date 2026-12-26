@@ -18,13 +18,13 @@ use co_ledger::{
 use co_messages::queue::Item;
 use co_store::{
     raised::TaskQuestions,
+    stamp::UtcDay as _,
     store::ReadStore,
     task::{
         Task,
         Tasks,
     },
 };
-use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use std::{
     cmp::Reverse,

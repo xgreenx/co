@@ -103,9 +103,7 @@ impl Cut<'_> {
             session: company.session()?,
             company,
         };
-        Ok(cut.verdict().unwrap_or_else(|why| {
-            Self::wait(format!("cannot tell: {why}; wait for {OWNER}"))
-        }))
+        Ok(cut.verdict().unwrap_or_else(Verdict::untold))
     }
 
     /// The owner's hold first; then, once this member's newest marker has settled, the cuts' verdict on it. After each

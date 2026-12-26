@@ -461,6 +461,61 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     );
 }
 
+/// Breaks: drop the words of the first link, or of a later one; let a later one's row stand in place of the request's rows;
+/// or take how to look without what that has to show.
+#[test]
+fn a_link_takes_how_to_see_each_row_live() {
+    let case = Case::new();
+    let plan = "| task | owner | state |\n|---|---|---|\n| Lock: one key | dry-developer | open |\n\
+                | Door: it is red | dry-developer | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)
+        .expect("the plan");
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = |words: &[&str]| {
+        let mut call = vec!["pr", "link", &case.task, NEW];
+        call.extend(words);
+        case.co("developer", &call, &checkout.path())
+    };
+    let looks = || {
+        let looks = case.task().looks.into_values();
+        looks
+            .map(|look| (look.row, look.how, look.shows))
+            .collect::<Vec<_>>()
+    };
+    let said = |row: &str, how: &str, shows: &str| {
+        (row.to_owned(), how.to_owned(), shows.to_owned())
+    };
+
+    assert_eq!(link(&["--look", "co costs"]).code, Some(2));
+    let words = ["--row", "Lock", "--look", "co costs", "--shows", "a line"];
+    let first = link(&words);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert_eq!(looks(), [said("Lock", "co costs", "a line")]);
+
+    let both = link(&["--row", "Lock", "--row", "Door"]);
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    let words = [
+        "--row",
+        "Door",
+        "--look",
+        "the door",
+        "--shows",
+        "it is red",
+    ];
+    let later = link(&words);
+    assert_eq!(later.code, Some(0), "{}", later.err);
+    let of_both = [
+        said("Door", "the door", "it is red"),
+        said("Lock", "co costs", "a line"),
+    ];
+    assert_eq!(looks(), of_both);
+    let mut rows = case.task().rows_of(&pull(NEW)).to_vec();
+    rows.sort();
+    assert_eq!(rows, ["Door", "Lock"]);
+}
+
 /// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
 #[test]
 fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author() {
