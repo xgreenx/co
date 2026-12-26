@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use co_core::PullRequestRef;
-use co_github::{Carry, KeptCarry};
+use co_github::{Beside as _, Carry, KeptCarry};
 
 use super::{Task, Tasks as _};
 use crate::store::{ReadStore, StoreError};
@@ -40,7 +40,7 @@ impl Ahead for KeptCarry {
             };
             thread::scope(|scope| {
                 for _ in 0..AT_ONCE.min(prs.len()) {
-                    scope.spawn(|| self.lend(look));
+                    scope.beside(|| self.lend(look));
                 }
             });
             Ok(())
