@@ -96,8 +96,11 @@ impl Costlier {
 
 impl fmt::Display for Costlier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (before, now) = (self.measure.said(self.before), self.measure.said(self.now));
-        write!(f, "- **{}:** {now}, before {before}", self.what)?;
+        write!(f, "- **{}:** {}, ", self.what, self.measure.said(self.now))?;
+        if self.before == 0.0 {
+            return f.write_str("none before");
+        }
+        write!(f, "before {}", self.measure.said(self.before))?;
         let Some((before, now)) = self.each else { return Ok(()) };
         write!(f, "; {:.1} times as much for each command that ran", now / before)
     }

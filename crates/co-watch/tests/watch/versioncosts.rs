@@ -242,6 +242,13 @@ fn a_part_is_costlier_by_the_hour_and_by_the_run() {
     let compared = Compared::before(&hours, &hours[1]).expect("a version before");
     assert_eq!(compared.costlier(), [], "they last as long as what they wait for");
 
+    let mut new = hour("2.0", 1, (100, 50), 40);
+    new.parts = BTreeMap::from([("route fresh".to_owned(), new.parts["duty offers"])]);
+    let hours = [hour("1.0", 0, (100, 50), 40), new];
+    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
+    let said: Vec<String> = compared.costlier().iter().map(ToString::to_string).collect();
+    assert_eq!(said, ["- **route fresh:** 40.0 s of processor time, none before"]);
+
     let small = [hour("1.0", 0, (100, 50), 1), hour("2.0", 1, (100, 50), 9)];
     let compared = Compared::before(&small, &small[1]).expect("a version before");
     assert_eq!(compared.costlier(), [], "eight seconds an hour are nothing");
