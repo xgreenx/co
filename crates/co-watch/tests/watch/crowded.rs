@@ -202,7 +202,7 @@ fn a_draft_is_held_against_the_others_alone() {
 }
 
 /// Breaks, one for each line: go by folders before files; pass over the folders; name a draft before one that is ready; or
-/// name a large one, one that stands alone, or one somebody read.
+/// name one that stands alone.
 #[test]
 fn the_nearest_shares_files_then_folders_and_takes_others_in() {
     let mine = ["net/a.rs", "disk/b.rs"];
@@ -220,28 +220,43 @@ fn the_nearest_shares_files_then_folders_and_takes_others_in() {
         ..open(3, "net/a.rs")
     };
     assert_eq!(nearest(&[draft, file.clone(), none.clone()]), Some(12));
-    let large = OpenPull {
-        lines: 500,
-        ..file.clone()
-    };
-    assert_eq!(nearest(&[large, none.clone()]), Some(4));
     let alone = OpenPull {
         body: "Alone: a version".to_owned(),
-        ..file.clone()
+        ..file
     };
-    assert_eq!(nearest(&[alone, none.clone()]), Some(4));
-    let crowding = Crowding::new(vec![file, none]);
-    let read = verdict_of("developer", Decision::Changes);
-    let read = Verdict {
-        subject: (&pull(LEADS)).into(),
-        ..read
+    assert_eq!(nearest(&[alone, none]), Some(4));
+}
+
+/// Breaks: leave out one that is large or that somebody read; or go by the files before the size, the readers or how many of
+/// them there are.
+#[test]
+fn a_small_unread_request_comes_before_a_large_one_and_that_before_the_least_read() {
+    let large = OpenPull {
+        lines: 500,
+        ..open(5, "a.rs")
     };
-    crowding
-        .desk
-        .tasks
-        .append(TASK, &session("local_developer"), read.into(), None)
-        .expect("a verdict");
-    assert_eq!(crowding.judge.nearest(&mine), Some(4), "a join sends its reader back");
+    let crowding = Crowding::new(vec![open(12, "a.rs"), open(4, "elsewhere.rs"), large]);
+    let nearest = || crowding.judge.nearest(&["a.rs"]);
+    let judged = |n: u64, by: &str| {
+        let verdict = Verdict {
+            subject: (&open(n, "").pr).into(),
+            ..verdict_of("developer", Decision::Changes)
+        };
+        let tasks = &crowding.desk.tasks;
+        tasks
+            .append(TASK, &session(by), verdict.into(), None)
+            .expect("a verdict");
+    };
+    assert_eq!(nearest(), Some(12));
+    judged(12, "local_developer");
+    assert_eq!(nearest(), Some(4), "a join sends the reader of 12 back");
+    judged(4, "local_developer");
+    assert_eq!(nearest(), Some(5), "nobody reads the large one");
+    judged(5, "local_developer");
+    assert_eq!(nearest(), Some(5), "one reader each");
+    judged(5, "local_peer");
+    judged(12, "local_peer");
+    assert_eq!(nearest(), Some(4), "the others have two");
 }
 
 /// Breaks: open one more where none takes another in; or name none of what the refusal has to name.
@@ -262,10 +277,16 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
          of your branch, puts your commits onto its branch and tells its author. {rest}"
     );
     assert_eq!(why, Some(says));
-    let large = |one: OpenPull| OpenPull { lines: 900, ..one };
-    let none = Crowding::new(vec![large(two), large(open(5, "c.rs"))]);
+    let alone = |one: OpenPull| OpenPull {
+        body: "Alone: main is red".to_owned(),
+        ..one
+    };
+    let none = Crowding::new(vec![alone(two), alone(open(5, "c.rs"))]);
     let why = none.judge.refused(None, &["a.rs"], "").expect("two are ready");
-    assert!(why.contains("None of them takes another in now"), "{why}");
+    assert!(
+        why.contains("None of them takes another in, as each says why it stands alone"),
+        "{why}"
+    );
 }
 
 /// Breaks: ask GitHub at each question; go on with what it told before once an event came; or judge a draft that is to be

@@ -219,6 +219,13 @@ impl Company<'_> {
         })
     }
 
+    /// The rows that `pr` is for, as the open task that links it records them.
+    pub fn rows_of(&self, pr: &PullRequestRef) -> Result<Vec<String>, CompanyError> {
+        let tasks = self.store.tasks()?.tasks;
+        let task = tasks.iter().find(|task| task.open() && task.prs.contains_key(pr));
+        Ok(task.map_or_else(Vec::new, |task| task.rows_of(pr).to_vec()))
+    }
+
     /// The rows that a change of the caller without a request of its own is for, which is to go into `into`: `named`, or
     /// without one its only open row that works in that repository; none where it has none. Refused for a row that is not
     /// the caller's, and where it has several and names none.

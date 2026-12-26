@@ -160,22 +160,34 @@ impl<'l> Look<'l> {
         self.roster.goes_on(self.index.open(), pr)
     }
 
-    /// Whether somebody else than its author reads `pr` now or gave a verdict on it: a join sends each of them back.
-    fn is_read(&self, pr: &PullRequestRef) -> bool {
+    /// What a join into `one` holds up.
+    fn holds_up(&self, one: &OpenPull) -> HoldsUp {
         let reads = |seats: Followed| seats.seats.iter().any(|seat| seat.to.is_some());
-        let author = self.author(pr).map(|(member, _)| member);
-        let judged = self.index.open().any(|task| {
-            let mut verdicts = task
+        let author = self.author(&one.pr).map(|(member, _)| member);
+        let judges = self.index.open().flat_map(|task| {
+            let verdicts = task
                 .verdicts()
-                .filter(|given| given.body.subject == Subject::PullRequest(pr.clone()));
-            verdicts.any(|given| Some(task.member_id(given.session)) != author)
+                .filter(|given| given.body.subject == Subject::PullRequest(one.pr.clone()));
+            verdicts.map(|given| task.member_id(given.session))
         });
-        judged || self.board.seats(pr).is_some_and(reads)
+        let judges: BTreeSet<&str> = judges.filter(|judge| Some(*judge) != author).collect();
+        if !judges.is_empty() || self.board.seats(&one.pr).is_some_and(reads) {
+            HoldsUp::Readers(judges.len())
+        } else if one.is_large() {
+            HoldsUp::Large
+        } else {
+            HoldsUp::Nothing
+        }
     }
 
-    /// The one of `others` that `change` is best joined with; none where none takes another in now.
+    /// The one of `others` that `change` is best joined with, of those where that holds up least; none where none takes
+    /// another in.
     fn nearest(&self, change: &Change<'_>, others: impl Iterator<Item = &'l OpenPull>) -> Option<Nearest<'l>> {
-        let takes: Vec<&OpenPull> = others.filter(|one| one.takes_in() && !self.is_read(&one.pr)).collect();
+        let takes = others.filter(|one| one.takes_in());
+        let takes: Vec<(HoldsUp, &OpenPull)> = takes.map(|one| (self.holds_up(one), one)).collect();
+        let least = takes.iter().map(|(holds_up, _)| *holds_up).min()?;
+        let takes = takes.into_iter().filter(|(holds_up, _)| *holds_up == least);
+        let takes: Vec<&OpenPull> = takes.map(|(_, one)| one).collect();
         let into = change.nearest(&takes)?;
         Some(Nearest {
             shared: change.shares(into),
@@ -183,6 +195,17 @@ impl<'l> Look<'l> {
             into,
         })
     }
+}
+
+/// What a join into a request holds up, the least first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum HoldsUp {
+    /// Nobody reads it, and it is small.
+    Nothing,
+    /// Nobody reads it, and it is large.
+    Large,
+    /// Somebody else than its author reads it or gave a verdict, as so many did: a join sends each of them back.
+    Readers(usize),
 }
 
 /// The request a change is best joined with.
@@ -241,8 +264,8 @@ impl<G: GitHub> Crowd<G> {
                      your commits onto its branch and tells its author",
                     nearest.into.pr
                 ),
-                None => "None of them takes another in now, as each is being read, large or stands alone: keep yours on its \
-                         branch, and ask again once one of them merged"
+                None => "None of them takes another in, as each says why it stands alone: keep yours on its branch, and ask \
+                         again once one of them merged"
                     .to_owned(),
             };
             Some(format!(
@@ -302,7 +325,7 @@ impl Look<'_> {
         };
         let young = done.iter().enumerate().skip(most);
         young
-            .filter(|(_, one)| !told.0.contains(&one.pr) && !self.is_read(&one.pr))
+            .filter(|(_, one)| !told.0.contains(&one.pr) && !matches!(self.holds_up(one), HoldsUp::Readers(_)))
             .filter_map(tell)
             .collect()
     }

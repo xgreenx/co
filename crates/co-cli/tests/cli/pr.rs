@@ -920,7 +920,12 @@ impl Joining {
     }
 
     fn joins(&self) -> Ran {
-        self.case.co("team-lead", &["pr", "join", URL], &self.checkout.path())
+        self.joins_with(&[])
+    }
+
+    fn joins_with(&self, more: &[&str]) -> Ran {
+        let call = [&["pr", "join", URL], more].concat();
+        self.case.co("team-lead", &call, &self.checkout.path())
     }
 
     /// The subjects of the branch of [`URL`] at origin.
@@ -931,13 +936,14 @@ impl Joining {
     }
 }
 
-/// Breaks: push nothing; leave out the piece in the text; tell the author nothing; leave the row behind; or leave the own
-/// request open.
+/// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;
+/// or leave the own request open.
 #[test]
 fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     let why = format!("Why it is. Follows {NEW}\nand {NEW}5");
     let theirs = Listed {
         body: &why,
+        additions: 900,
         ..Listed::of(9, Joining::THEIRS, "b.txt")
     };
     let listed = [theirs, Listed::of(31, BRANCH, "c.txt")];
@@ -986,6 +992,36 @@ fn a_branch_without_a_request_brings_its_row_along() {
     assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
     let calls = case.gh_calls();
     assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
+/// Break: pass over `--row` where the branch has a request, and its caller believes that the row went along.
+#[test]
+fn a_row_named_beside_a_request_is_refused_with_the_rows_it_brings() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.links_for_a_row(NEW);
+    let ran = joining.joins_with(&["--row", "Butter"]);
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(
+        ran.err.contains(&format!("this one has {NEW}: it brings Bread.")),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+}
+
+/// Break: join a request whose text says why it stands alone.
+#[test]
+fn a_request_that_stands_alone_takes_nothing_in() {
+    let theirs = Listed {
+        body: "Alone: main is red",
+        ..Listed::of(9, Joining::THEIRS, "b.txt")
+    };
+    let joining = Joining::of("b.txt", "c.txt", &[theirs], "OPEN");
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("says why it stands alone"), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
 }
 
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.

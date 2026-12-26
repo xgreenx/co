@@ -74,7 +74,7 @@ impl Command for JoinArgs {
         };
         if !into.takes_in() {
             return Err(Refusal::new(format!(
-                "{url} takes nothing in: it is large, or its text says why it stands alone"
+                "{url} takes nothing in: its text says why it stands alone"
             )));
         }
         let branch = here.git(&["branch", "--show-current"])?;
@@ -85,7 +85,17 @@ impl Command for JoinArgs {
         }
         let own = open.into_iter().find(|one| !one.fork && one.branch == branch);
         // Before anything is pushed: whoever has several rows there has to name one.
-        let rows = match own {
+        let rows = match &own {
+            Some(own) if !row.is_empty() => {
+                let brings = match co.rows_of(&own.pr)?.as_slice() {
+                    [] => "it is for none yet, `co pr link` names one".to_owned(),
+                    rows => format!("it brings {}", rows.join(", ")),
+                };
+                return Err(Refusal::new(format!(
+                    "`--row` is for a branch without a request, and this one has {}: {brings}. Run it again without `--row`",
+                    own.pr
+                )));
+            }
             Some(_) => Vec::new(),
             None => co.rows_to_join(&url, &row)?,
         };
