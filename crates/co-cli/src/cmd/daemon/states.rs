@@ -69,12 +69,13 @@ pub struct FilesAtMerge {
 impl Answer<FilesRoute> for FilesAtMerge {
     fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<Option<String>, Refusal> {
         let told = self.standings.told();
-        let standing = told.of(&pr).filter(|standing| standing.open());
-        let Some((ci, paths)) = standing.and_then(|standing| Some((standing.ci.as_ref()?, standing.files()?))) else {
+        let Some(standing) = told.of(&pr).filter(|standing| standing.open()) else {
             return Ok(None);
         };
+        let paths = standing.files();
+        let head = standing.ci.as_ref().map(|ci| &ci.head).zip(paths.as_deref());
         // A merge that can't be checked is told too: silence would read as nothing found.
-        let found = self.checks.at_merge(&pr, &ci.head, &paths);
+        let found = self.checks.at_merge(&pr, head);
         Ok(found.unwrap_or_else(|why| Some(why.to_string())))
     }
 }

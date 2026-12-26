@@ -34,8 +34,12 @@ pub struct KeptChecks {
 pub struct AtMain {
     main: String,
     staff: StaffRoll,
-    found: BTreeMap<(PullRequestRef, Sha), String>,
+    found: BTreeMap<(PullRequestRef, Sha), Slot>,
 }
+
+/// What was found of one head, locked while it is checked: who asks for the same meanwhile gets its answer, and nobody
+/// waits for the check of another.
+type Slot = Arc<Mutex<Option<String>>>;
 
 impl KeptChecks {
     /// What the daemon of `place` tells of `pr`; none where it has nothing to tell, or none runs.
@@ -57,11 +61,19 @@ impl KeptChecks {
         }
     }
 
-    /// What the check finds at the merge of `pr` at `sha`, which changes `paths`, or why it can't be checked; none where
-    /// the check reads none of them.
-    pub fn at_merge(&self, pr: &PullRequestRef, sha: &Sha, paths: &[String]) -> Result<Option<String>, Refusal> {
-        let ours = pr.repo.as_str().eq_ignore_ascii_case(&self.repository);
-        if !ours || !Found::reads(&Build::at(self.checkout.join("build")), paths) {
+    /// What the check finds at the merge of `pr`, or why it can't be checked; none where the check reads none of the
+    /// files it changes. `head` is its head with their paths, none while they are not read: that is told, since silence
+    /// would read as nothing found.
+    pub fn at_merge(&self, pr: &PullRequestRef, head: Option<(&Sha, &[String])>) -> Result<Option<String>, Refusal> {
+        if !pr.repo.as_str().eq_ignore_ascii_case(&self.repository) {
+            return Ok(None);
+        }
+        let Some((sha, paths)) = head else {
+            return Ok(Some(format!(
+                "`co settings check` at the merge of {pr} is not made: the files it changes at its head are not read yet"
+            )));
+        };
+        if !Found::reads(&Build::at(self.checkout.join("build")), paths) {
             return Ok(None);
         }
         let env = Env::current();
@@ -74,17 +86,9 @@ impl KeptChecks {
             staff: &staff,
         };
         let main = check.git(&["rev-parse", ORIGIN_MAIN], None).map_err(Refusal::new)?;
-        // Held during the check: who asks for the same meanwhile gets its answer.
-        let mut kept = self.kept.lock().whole();
-        if kept.main != main || kept.staff != staff {
-            *kept = AtMain {
-                main,
-                staff: staff.clone(),
-                found: BTreeMap::new(),
-            };
-        }
-        let at = (pr.clone(), sha.clone());
-        if let Some(found) = kept.found.get(&at) {
+        let slot = self.slot(main, &staff, (pr.clone(), sha.clone()));
+        let mut kept = slot.lock().whole();
+        if let Some(found) = &*kept {
             return Ok(Some(found.clone()));
         }
         let found = match check.merging(pr, sha)? {
@@ -93,8 +97,21 @@ impl KeptChecks {
         };
         // The trial of a version, which may still pass, says which texts its request may bring.
         if !paths.iter().any(|path| path == PIN) {
-            kept.found.insert(at, found.clone());
+            *kept = Some(found.clone());
         }
         Ok(Some(found))
+    }
+
+    /// The slot of the head `at` for this `main` and `staff`; what was found with others goes.
+    fn slot(&self, main: String, staff: &StaffRoll, at: (PullRequestRef, Sha)) -> Slot {
+        let mut kept = self.kept.lock().whole();
+        if kept.main != main || kept.staff != *staff {
+            *kept = AtMain {
+                main,
+                staff: staff.clone(),
+                found: BTreeMap::new(),
+            };
+        }
+        Arc::clone(kept.found.entry(at).or_default())
     }
 }

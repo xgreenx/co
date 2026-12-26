@@ -11,6 +11,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use co_cli::cmd::settings::check::Found;
@@ -1512,6 +1513,17 @@ impl Origin {
         Ok(sha)
     }
 
+    /// The checks of the requests into it.
+    fn checks(&self) -> KeptChecks {
+        KeptChecks {
+            repository: "your-login/your-company".to_owned(),
+            checkout: self.folder.path().join("main"),
+            home: Home::at(self.sample.1.path()),
+            staff: Arc::new(StaffRoll::Unread),
+            kept: Mutex::default(),
+        }
+    }
+
     /// Has the main checkout follow main: where it stands then.
     fn follows(&self) -> Result<Followed, Box<dyn Error>> {
         self.follows_as(Came(None))
@@ -1628,16 +1640,11 @@ fn what_the_check_finds_at_a_merge_is_kept_while_the_commits_stand() -> Outcome 
     let origin = Origin::open()?;
     let sample = origin.sample.0.path();
     let brief = "build/templates/brief/developer.md";
-    let checks = KeptChecks {
-        repository: "your-login/your-company".to_owned(),
-        checkout: origin.folder.path().join("main"),
-        home: Home::at(origin.sample.1.path()),
-        staff: Arc::new(StaffRoll::Unread),
-        kept: Mutex::default(),
-    };
+    let checks = origin.checks();
     let stale: Sha = origin.commit("main~0", brief, STALE.0)?.parse()?;
-    let asked =
-        |pr: &str, sha: &Sha, path: &str| checks.at_merge(&pr.parse().expect("a request"), sha, &[path.to_owned()]);
+    let asked = |pr: &str, sha: &Sha, path: &str| {
+        checks.at_merge(&pr.parse().expect("a request"), Some((sha, &[path.to_owned()])))
+    };
     let away = sample.with_extension("away");
     let unreachable = |ask: &dyn Fn() -> Result<Option<String>, Refusal>| -> Result<_, Box<dyn Error>> {
         fs::rename(sample, &away)?;
@@ -1660,6 +1667,57 @@ fn what_the_check_finds_at_a_merge_is_kept_while_the_commits_stand() -> Outcome 
     let pin = "build/co/Cargo.toml";
     asked(COMPANY, &stale, pin)?.ok_or("a version's request")?;
     unreachable(&|| asked(COMPANY, &stale, pin))?.expect_err("its trial may pass");
+    Ok(())
+}
+
+/// The check of one request waits for no other's. Break: hold one lock during each check.
+#[test]
+fn a_check_waits_for_no_other_request_s() -> Outcome {
+    let origin = Origin::open()?;
+    let brief = "build/templates/brief/developer.md";
+    let checks = origin.checks();
+    let [first, second] = ["one\n", "two\n"].map(|text| origin.commit("main~0", brief, text));
+    let (first, second): (Sha, Sha) = (first?.parse()?, second?.parse()?);
+    let paths = [brief.to_owned()];
+    let folder = origin.folder.path();
+    let (gate, begun, serves) = (folder.join("gate"), folder.join("begun"), folder.join("serves"));
+    assert!(Command::new("mkfifo").arg(&gate).status()?.success());
+    // The first fetch stands until the gate has been opened and closed; each later one goes through.
+    let script = format!(
+        "#!/bin/sh\nmkdir '{}' 2>/dev/null && cat '{}' >&2\nexec git-upload-pack \"$@\"\n",
+        begun.display(),
+        gate.display()
+    );
+    fs::write(&serves, script)?;
+    fs::set_permissions(&serves, fs::Permissions::from_mode(0o755))?;
+    let serves = serves.to_str().ok_or("a path in UTF-8")?;
+    Origin::git(&checks.checkout, &["config", "remote.origin.uploadpack", serves])?;
+
+    thread::scope(|scope| -> Outcome {
+        let held = scope.spawn(|| checks.at_merge(&COMPANY.parse().expect("a request"), Some((&first, &paths))));
+        let gate = fs::File::options().write(true).open(&gate)?;
+        let other = "https://github.com/your-login/your-company/pull/6".parse()?;
+        let told = checks.at_merge(&other, Some((&second, &paths)))?.ok_or("the other's")?;
+        assert!(told.contains(second.as_str()), "{told}");
+        assert!(!held.is_finished());
+        drop(gate);
+        let told = held.join().expect("the first check")?.ok_or("the first's")?;
+        assert!(told.contains(first.as_str()), "{told}");
+        Ok(())
+    })
+}
+
+/// A head whose files are not read yet is told in the company's repository alone. Break: tell nothing.
+#[test]
+fn a_head_whose_files_are_not_read_is_told() -> Outcome {
+    let origin = Origin::open()?;
+    let checks = origin.checks();
+    let told = checks.at_merge(&COMPANY.parse()?, None)?.ok_or("words")?;
+    assert!(told.ends_with("are not read yet"), "{told}");
+    assert_eq!(
+        checks.at_merge(&"https://github.com/lin/other/pull/2".parse()?, None)?,
+        None
+    );
     Ok(())
 }
 
