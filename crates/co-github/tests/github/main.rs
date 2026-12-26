@@ -6,6 +6,7 @@ mod activity;
 mod ancestry;
 mod carry;
 mod carry_warnings;
+mod connection;
 mod copies;
 mod counts;
 mod doers;

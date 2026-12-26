@@ -216,6 +216,11 @@ impl Store {
         }
     }
 
+    /// Whether its writes start a publisher, which leaves each task's `status.md`.
+    pub(crate) fn publishes(&self) -> bool {
+        self.publish.is_some()
+    }
+
     /// Whether only co writes `path`, in any spelling a disk that ignores case finds it by.
     pub fn owned(path: &str) -> bool {
         Store::kept(path).is_some()

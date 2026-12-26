@@ -7,23 +7,29 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, LazyLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
-use co_core::{Command as Run, CommandRunner, Done, RunError, System};
+use co_core::{Build, Command as Run, CommandRunner, Config, Done, Routing, RunError, System, Titled};
 use co_fixtures::Program;
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::store::{Clones, command, git};
+use co_fixtures::tasks::session;
 use co_store::board::Table;
 use co_store::origin::{Origin, OriginError};
 use co_store::publish::{
     AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall, TOGETHER, UNPUBLISHED, Woke,
 };
-use co_store::store::{Store, StoreError, Writers};
+use co_store::store::{Store, StoreError, Writer, Writers};
+use co_store::task::{LoadError, NoCarry};
 use jiff::Timestamp;
 use serde::Deserialize;
+
+/// The build's routing.
+static ROUTING: LazyLock<Routing> =
+    LazyLock::new(|| Config::load(&Build::compiled()).expect("the build's config").routing);
 
 /// The App's helper as `.claude/settings.json` names it: a program the shell runs, under the home.
 const HELPER: &str = "bin/gh-app";
@@ -205,7 +211,7 @@ fn a_commit_is_pushed_once() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let mut told = Vec::new();
 
     publisher
@@ -218,6 +224,101 @@ fn a_commit_is_pushed_once() {
     assert_eq!(publisher.turn(&held).expect("a turn"), Push::Clean);
 }
 
+/// A task's writes leave its `status.md` to the publisher, which commits it once before the push. Breaks: render it in each
+/// write; push before it is left; commit it again though it reads the same.
+#[test]
+fn a_task_s_status_is_left_once_before_the_push() {
+    let main = Main::open();
+    let store = main
+        .store()
+        .publishing(Spawn::new("/usr/bin/true".into(), main.home.join("publish.log")));
+    let session = session("local_m");
+    let writer = Writer {
+        session: &session,
+        routing: &ROUTING,
+        carry: &mut NoCarry,
+    };
+    let created = store.write(|write| write.create("One", &["acme/r".to_owned()], writer, &Build::compiled()));
+    let mut task = created.expect("a task");
+    for title in ["Two", "Three"] {
+        let titled = Titled {
+            title: title.to_owned(),
+        };
+        let writer = Writer {
+            session: &session,
+            routing: &ROUTING,
+            carry: &mut NoCarry,
+        };
+        let written = store.append(&task.id, |_| Ok::<_, LoadError>(titled.into()), writer, None);
+        task = written.expect("an event");
+    }
+    let log = format!("{}/status.md", task.id);
+    let commits = || git(&main.checkout, &["log", "--format=%s", "tasks", "--", &log]);
+    assert_eq!(commits(), "");
+    assert!(!store.root().join(&log).exists());
+
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
+    publisher.run(&mut Due, &mut |_| {}).expect("the run");
+    let shown = git(
+        &main.clones.dir().join("origin.git"),
+        &["show", &format!("tasks:{log}")],
+    );
+    assert_eq!(shown, task.status(&ROUTING, &mut NoCarry));
+    assert_eq!(commits(), "status\n");
+
+    Main::write(&store, "{}");
+    publisher.run(&mut Due, &mut |_| {}).expect("the run");
+    assert_eq!(commits(), "status\n");
+    assert_eq!(main.origin(), main.heads());
+
+    let titled = Titled {
+        title: "Four".to_owned(),
+    };
+    let writer = Writer {
+        session: &session,
+        routing: &ROUTING,
+        carry: &mut NoCarry,
+    };
+    let written = store.append(&task.id, |_| Ok::<_, LoadError>(titled.into()), writer, None);
+    let task = written.expect("an event");
+    let held = publisher.lock().expect("the lock").expect("free");
+    assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
+    let shown = git(
+        &main.clones.dir().join("origin.git"),
+        &["show", &format!("tasks:{log}")],
+    );
+    assert_eq!(shown, task.status(&ROUTING, &mut NoCarry));
+}
+
+/// Without an App no push starts, and the statuses are left all the same. Breaks: leave none; or let the write that leaves
+/// them start the next publisher, which leaves them again, without an end.
+#[test]
+fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
+    let main = Main::open();
+    let session = session("local_m");
+    let writer = Writer {
+        session: &session,
+        routing: &ROUTING,
+        carry: &mut NoCarry,
+    };
+    let started = main.clones.dir().join("publish.log");
+    let store = main
+        .store()
+        .publishing(Spawn::new("/usr/bin/true".into(), started.clone()));
+    let created = store.write(|write| write.create("One", &["acme/r".to_owned()], writer, &Build::compiled()));
+    let task = created.expect("a task");
+    let status = store.root().join(&task.id).join("status.md");
+    assert!(!status.exists());
+    fs::remove_file(&started).expect("the write started one");
+
+    for _ in 0..2 {
+        store.leave_unpushed_statuses(&ROUTING).expect("they are left");
+        let read = fs::read_to_string(&status).expect("the status");
+        assert_eq!(read, task.status(&ROUTING, &mut NoCarry));
+        assert!(!started.exists());
+    }
+}
+
 /// Break: push to `origin` by its name, or skip the comparison, and the store's commits land where `origin` points.
 #[test]
 fn a_push_goes_nowhere_while_origin_names_another_repository() {
@@ -228,7 +329,7 @@ fn a_push_goes_nowhere_while_origin_names_another_repository() {
     git(main.clones.dir(), &["init", "-q", "--bare", "elsewhere.git"]);
     let named = elsewhere.display().to_string();
     git(&main.checkout, &["remote", "set-url", "origin", &named]);
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
     let refused = publisher.turn(&held);
@@ -253,7 +354,7 @@ fn a_push_writes_the_commit_graph_with_its_changed_path_filters() {
         Main::write(&store, &format!("{{\"n\": {n}}}"));
     }
 
-    Publisher::new(&store, main.login(), main.address())
+    Publisher::new(&store, &ROUTING, main.login(), main.address())
         .run(&mut Never, &mut |stall| panic!("{stall:?}"))
         .expect("the run");
 
@@ -281,7 +382,7 @@ fn a_remote_named_as_the_address_or_a_base_with_a_space_stops_the_push() {
             &address
         };
         git(&main.checkout, &["config", &key, value]);
-        let mut publisher = Publisher::new(&store, main.login(), main.address());
+        let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
         let held = publisher.lock().expect("the lock").expect("free");
 
         let refused = publisher.turn(&held);
@@ -352,7 +453,7 @@ fn the_writes_after_a_push_go_together_in_the_next() {
     let store = Store::branch(main.checkout.join(".tasks"), Writers::Any, counts.clone());
     Main::write(&store, "{}");
     let publish = |pause: &mut dyn Pause| {
-        Publisher::new(&store, main.login(), main.address())
+        Publisher::new(&store, &ROUTING, main.login(), main.address())
             .run(pause, &mut |stall| panic!("{stall:?}"))
             .expect("the run");
     };
@@ -385,7 +486,7 @@ fn a_write_during_the_push_waits_for_the_next() {
     Main::write(&main.store(), "{}");
     let tasks = main.checkout.join(".tasks");
     let store = Store::branch(&tasks, Writers::Any, WritesDuringPush { tasks: tasks.clone() });
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
     assert_eq!(publisher.turn(&held).expect("the push"), Push::Pushed);
@@ -394,7 +495,7 @@ fn a_write_during_the_push_waits_for_the_next() {
     drop(publisher);
 
     let store = main.store();
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
     assert_eq!(publisher.turn(&held).expect("the next push"), Push::Pushed);
     assert_eq!(main.origin(), main.heads());
@@ -416,7 +517,7 @@ fn a_push_runs_under_the_home_the_apps_helper_was_found_in() {
         format!("[url \"file:///the-helpers-home.git\"]\n\tpushInsteadOf = {address}\n"),
     )
     .expect("the home's git settings");
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
     let refused = publisher.turn(&held);
@@ -442,7 +543,7 @@ fn a_setting_that_sends_the_address_elsewhere_stops_the_push() {
             &main.checkout,
             &["config", &format!("url.{}.{kind}", elsewhere.display()), &origin],
         );
-        let mut publisher = Publisher::new(&store, main.login(), main.address());
+        let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
         let held = publisher.lock().expect("the lock").expect("free");
 
         let refused = publisher.turn(&held);
@@ -461,7 +562,7 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    Publisher::new(&store, main.login(), main.address())
+    Publisher::new(&store, &ROUTING, main.login(), main.address())
         .run(&mut Never, &mut |_| {})
         .expect("the first publish");
     let other = main.clones.clone("other");
@@ -472,7 +573,7 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     let foreign = main.origin();
     Main::write(&store, "{\"n\": 2}");
     let local = main.heads();
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let mut told = Vec::new();
     let mut stop = Stop::default();
 
@@ -515,13 +616,13 @@ fn a_long_backlog_goes_in_parts() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    Publisher::new(&store, main.login(), main.address())
+    Publisher::new(&store, &ROUTING, main.login(), main.address())
         .run(&mut Never, &mut |_| {})
         .expect("the first publish");
     let published = main.origin_count();
     let backlog = 2 * AT_ONCE + 100;
     main.write_behind(backlog);
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
 
     let mut counts = Vec::new();
@@ -540,7 +641,7 @@ fn a_long_first_push_goes_in_parts() {
     let store = main.store();
     Main::write(&store, "{}");
     main.write_behind(AT_ONCE);
-    let mut publisher = Publisher::new(&store, main.login(), main.address());
+    let mut publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
     assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
     assert_eq!(main.origin_count(), AT_ONCE);
@@ -551,7 +652,7 @@ fn a_write_while_the_publisher_lets_go_is_pushed_by_it() {
     let main = Main::open();
     let store = main.store();
     Main::write(&store, "{}");
-    let publisher = Publisher::new(&store, main.login(), main.address());
+    let publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let mut publisher = publisher;
     let held = publisher.lock().expect("the lock").expect("free");
     while publisher.turn(&held).expect("a turn") == Push::Pushed {}
@@ -559,7 +660,7 @@ fn a_write_while_the_publisher_lets_go_is_pushed_by_it() {
     // The publisher found origin clean; a write lands before it lets go, and the write's own publisher finds the
     // lock held and leaves.
     Main::write(&store, "{\"n\": 2}");
-    let theirs = Publisher::new(&store, main.login(), main.address());
+    let theirs = Publisher::new(&store, &ROUTING, main.login(), main.address());
     assert!(theirs.lock().expect("the lock").is_none());
     let again = publisher.release(held).expect("the release").expect("taken again");
 
@@ -748,7 +849,7 @@ fn a_write_starts_a_publisher_only_while_none_is_at_work() {
     let store = main
         .store()
         .publishing(Spawn::new(PathBuf::from("/usr/bin/true"), log.clone()));
-    let publisher = Publisher::new(&store, main.login(), main.address());
+    let publisher = Publisher::new(&store, &ROUTING, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
     Main::write(&store, "{\"n\": 2}");
     assert!(!log.exists(), "one is at work");

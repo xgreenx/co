@@ -1,10 +1,13 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
 use co_core::{Refuses, Repo, RunError, Sha};
+use jiff::Timestamp;
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
+
+use crate::github::connection::ConnectionError;
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
 /// never judges on.
@@ -26,6 +29,37 @@ pub enum GitHubError {
         /// Why it gave no answer.
         #[source]
         source: RunError,
+    },
+    /// A connection to GitHub gave no answer.
+    #[error("{what} got no answer: {source}")]
+    Connection {
+        /// What was asked.
+        what: String,
+        /// Why there is none.
+        #[source]
+        source: ConnectionError,
+    },
+    /// GitHub refused a read on a connection.
+    #[error("GitHub refused {what}: {message} (HTTP {status})")]
+    Refused {
+        /// What was asked.
+        what: String,
+        /// The answer's HTTP status.
+        status: u16,
+        /// GitHub's words.
+        message: String,
+    },
+    /// GitHub refused a read on a connection for a limit that is used up.
+    #[error("GitHub refused {what}: {message} (HTTP {status})")]
+    Limited {
+        /// What was asked.
+        what: String,
+        /// The answer's HTTP status: a used-up limit of GraphQL comes with 200.
+        status: u16,
+        /// GitHub's words.
+        message: String,
+        /// When it says to ask again.
+        until: Option<Timestamp>,
     },
     /// Not asked: GitHub refused a call for a rate limit a moment ago.
     #[error("GitHub's rate limit is used up; nothing is asked of it for another {} s", left.as_secs())]
@@ -151,9 +185,13 @@ impl GitHubError {
     /// call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
-            Self::Failed { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
+            Self::Failed { .. } | Self::Refused { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
             Self::Kept(error) => error.answered(),
-            Self::Run { .. } | Self::Paused { .. } | Self::Untold(_) => false,
+            Self::Run { .. }
+            | Self::Connection { .. }
+            | Self::Limited { .. }
+            | Self::Paused { .. }
+            | Self::Untold(_) => false,
             _ => true,
         }
     }
@@ -166,20 +204,30 @@ impl GitHubError {
         self.refused(|status| matches!(status, 401 | 404))
     }
 
-    /// Whether `gh` failed over an answer of GitHub's whose HTTP status is one of `statuses`.
+    /// Whether it is an answer of GitHub's whose HTTP status is one of `statuses`.
     pub(crate) fn refused(&self, statuses: impl Fn(u16) -> bool) -> bool {
-        let Self::Failed { stderr, .. } = self else {
-            return false;
+        let stderr = match self {
+            Self::Failed { stderr, .. } => stderr,
+            Self::Refused { status, .. } | Self::Limited { status, .. } => return statuses(*status),
+            _ => return false,
         };
         let named = stderr.split("(HTTP ").skip(1);
         named.filter_map(|rest| rest.get(..3)?.parse().ok()).any(statuses)
+    }
+
+    /// When GitHub said to ask again; none where it named no time.
+    pub(crate) fn until(&self) -> Option<Timestamp> {
+        match self {
+            Self::Limited { until, .. } => *until,
+            _ => None,
+        }
     }
 
     /// Whether a rate limit is used up, as GitHub said just now or a moment ago.
     pub(crate) fn limited(&self) -> bool {
         match self {
             Self::Failed { stderr, .. } => stderr.contains("rate limit"),
-            Self::Paused { .. } => true,
+            Self::Limited { .. } | Self::Paused { .. } => true,
             _ => false,
         }
     }
