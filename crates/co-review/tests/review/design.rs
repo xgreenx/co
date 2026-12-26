@@ -40,8 +40,11 @@ fn desk() -> Outcome<Desk> {
     Ok(desk)
 }
 
-fn row(desk: &Desk, id: &str) -> Outcome<Subtask> {
-    Ok(format!("{}/{id}", desk.task).parse()?)
+impl Desk {
+    /// The row `id` of its task.
+    fn row(&self, id: &str) -> Outcome<Subtask> {
+        Ok(format!("{}/{id}", self.task).parse()?)
+    }
 }
 
 fn named(roles: &[&str]) -> Vec<String> {
@@ -70,7 +73,7 @@ fn link(url: &str, files: &[&str], draft: bool) -> Outcome<Link> {
 fn a_design_holds_the_goal_and_calls_an_architect_and_a_developer_always() -> Outcome {
     let desk = desk()?;
     let roles = named(&["security-auditor", "architect"]);
-    let design = desk.co("team-lead").design(&row(&desk, "Menu")?, &roles)?;
+    let design = desk.co("team-lead").design(&desk.row("Menu")?, &roles)?;
     assert_eq!(design.roles, ["architect", "developer", "security-auditor"]);
     assert_eq!(design.repository.as_str(), DESIGNS);
     assert_eq!(
@@ -95,7 +98,7 @@ fn a_design_is_a_lead_s_to_open_for_an_open_row_and_known_roles() -> Outcome {
     let desk = desk()?;
     let refused = |key: &str, id: &str, roles: &[&str]| -> Outcome<String> {
         let co = desk.co(key);
-        Ok(co.design(&row(&desk, id)?, &named(roles)).refused())
+        Ok(co.design(&desk.row(id)?, &named(roles)).refused())
     };
     let why = refused("developer", "Menu", &[])?;
     assert!(why.starts_with("this belongs to"), "{why}");
@@ -114,7 +117,7 @@ fn a_design_is_a_lead_s_to_open_for_an_open_row_and_known_roles() -> Outcome {
     let why = refused("team-lead", "Menu", &many)?;
     assert!(why.starts_with("at most 5 roles"), "{why}");
     let unnamed = Desk::open()?;
-    let menu = row(&unnamed, "Menu")?;
+    let menu = unnamed.row("Menu")?;
     let why = unnamed.co("team-lead").design(&menu, &[]).refused();
     assert!(why.contains("names no repository for designs"), "{why}");
     Ok(())
@@ -124,7 +127,7 @@ fn a_design_is_a_lead_s_to_open_for_an_open_row_and_known_roles() -> Outcome {
 #[test]
 fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
     let desk = desk()?;
-    let menu = row(&desk, "Menu")?;
+    let menu = desk.row("Menu")?;
     let mut lead = desk.co("team-lead");
     let design = lead.design(&menu, &named(&["security-auditor"]))?;
     lead.opens_design(&design, &pull(DRAFT))?;
@@ -148,7 +151,7 @@ fn an_open_design_stands_at_its_row_with_a_seat_for_each_role() -> Outcome {
 fn the_manager_alone_takes_a_named_role_off_with_a_reason() -> Outcome {
     let desk = desk()?;
     let mut lead = desk.co("team-lead");
-    let design = lead.design(&row(&desk, "Menu")?, &named(&["security-auditor"]))?;
+    let design = lead.design(&desk.row("Menu")?, &named(&["security-auditor"]))?;
     lead.opens_design(&design, &pull(DRAFT))?;
     let tag = "design:security-auditor";
     let why = Some("no key is near it");
@@ -197,7 +200,7 @@ fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
             desk.hire(key, "architect", "claude")?;
         }
         let mut lead = desk.co("team-lead");
-        let design = lead.design(&row(&desk, "Menu")?, &[])?;
+        let design = lead.design(&desk.row("Menu")?, &[])?;
         lead.opens_design(&design, &pull(DRAFT))?;
         let own = link(DRAFT, &[file], draft)?;
         let refused = desk.co("architect").link(&desk.task, &own).err();
