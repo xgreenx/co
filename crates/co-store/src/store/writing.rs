@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::collections::hash_map::Entry;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -12,14 +12,14 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
-use co_core::{Approvals, Clock, CommandRunner, Fold as _, IfThere as _, RunError};
+use co_core::{Approvals, Clock, CommandRunner, Fold as _, RunError};
 use co_sys::FileLock;
 
 use super::files::{Blob, OnDisk};
 use super::logs::Number;
+use super::turn::{LOCK, Turn};
 use super::{
-    BRANCH, CURRENT, HEADS, HELD, LiveStore, MESSAGES, ROTATE_AT, ReadStore, Remake, SEEN, StoreError, TRIES, Write,
-    Writers, write,
+    BRANCH, CURRENT, HEADS, HELD, LiveStore, MESSAGES, ROTATE_AT, ReadStore, Remake, SEEN, StoreError, Write, Writers,
 };
 use crate::publish::{Held, Spawn, UNPUBLISHED};
 use crate::task::TaskFile;
@@ -84,8 +84,8 @@ impl fmt::Debug for Store {
 /// This thread's write of a store, from its start to its end; ends it, and lets its lock go, when dropped.
 struct Writing<'s> {
     store: &'s Store,
-    /// When it took the store lock; none before that and once it let the lock go.
-    held: Cell<Option<Instant>>,
+    /// When it took the store lock, and the lock's number; none before that and once it let the lock go.
+    held: Cell<Option<(Instant, Turn)>>,
 }
 
 impl<'s> Writing<'s> {
@@ -104,21 +104,26 @@ impl<'s> Writing<'s> {
     }
 
     /// Holds the store lock until [`Writing::release`]: each git the write runs in the store holds it too.
-    fn hold(&self, lock: File) {
+    fn hold(&self, lock: File, turn: Turn) {
         self.store.writing().insert(thread::current().id(), Some(lock));
-        self.held.set(Some(Instant::now()));
+        self.held.set(Some((Instant::now(), turn)));
     }
 
-    /// Lets the store lock go.
+    /// Lets the store lock go, the store whole. A write that ends without this leaves the next one to settle the store.
     fn release(&self) {
-        self.store.writing().insert(thread::current().id(), None);
+        let lock = self.store.writing().insert(thread::current().id(), None).flatten();
+        if let (Some((_, turn)), Some(lock)) = (self.held.get(), lock)
+            && let Err(error) = turn.end(&lock)
+        {
+            tracing::debug!(%error, "co-store: the next write settles the store");
+        }
         self.tell_held();
     }
 
     /// Tells, at debug level under [`HELD`], how long the write held the store lock: every other writer of the store
     /// waited that long.
     fn tell_held(&self) {
-        if let Some(since) = self.held.take() {
+        if let Some((since, _)) = self.held.take() {
             let held = since.elapsed();
             tracing::debug!(
                 target: HELD,
@@ -239,23 +244,45 @@ impl Store {
 
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,
     /// lands in one commit, or nothing does, and the folders it changed go to the journal. An error from
-    /// `decide` writes nothing.
+    /// `decide` writes nothing. Whether anything is to settle first is asked before the lock, and again under it where
+    /// another write came in between; the commit is then the one git that starts under it.
     pub fn write<T, E: From<StoreError>>(&self, decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>) -> Result<T, E> {
         let writing = Writing::enter(self)?;
         self.may_write()?;
         self.start()?;
-        writing.hold(self.lock()?);
-        if self.git {
-            self.own_tree()?;
-            self.guard();
-            self.settle()?;
-        }
+        let look = match self.git {
+            true => {
+                self.own_tree()?;
+                self.guard();
+                self.committer()?;
+                Some(self.look()?)
+            }
+            false => None,
+        };
+        let path = self.root.join(LOCK);
+        let (lock, before, turn) = Turn::take(&path).map_err(|source| StoreError::Io { path, source })?;
+        writing.hold(lock, turn);
+        let tip = match look {
+            None => String::new(),
+            // A write by a co that does not count its turns shows in the branch.
+            Some(Some(look)) if Some(look.turn) == before && self.tip()? == look.tip => look.tip,
+            Some(_) => {
+                self.settle()?;
+                self.tip()?
+            }
+        };
         let mut write = Write::new(self);
-        let decided = decide(&mut write)?;
+        let decided = match decide(&mut write) {
+            Ok(decided) => decided,
+            Err(refused) => {
+                writing.release();
+                return Err(refused);
+            }
+        };
         let current = write.message_log()?;
         let folders = write.folders();
-        match write.land() {
-            Ok(()) => {}
+        let landed = match write.land(&tip) {
+            Ok(landed) => landed,
             // The files stay as written, and HEAD may hold them: readers and the publisher hear of them as of any write.
             Err(error @ StoreError::MayStand { .. }) => {
                 self.journal_folders(&folders);
@@ -264,11 +291,12 @@ impl Store {
                 return Err(error.into());
             }
             Err(error) => return Err(error.into()),
-        }
+        };
         self.journal_folders(&folders);
-        self.rotate(current.as_deref().unwrap_or_default());
+        let renamed = self.rotate(&landed.tip, current.as_deref().unwrap_or_default());
         writing.release();
         drop(writing);
+        self.follow_index(&[landed.paths, renamed].concat());
         self.publish_after();
         Ok(decided)
     }
@@ -285,64 +313,6 @@ impl Store {
         self.write(|write| {
             let lines = lines(&write.read_log(folder)?)?;
             Ok(write.add_lines(folder, &lines, kind)?)
-        })
-    }
-
-    /// Commits one write: the files only co writes, each with its content before and after, and the hand files it
-    /// added to. The commit holds exactly that: what was staged is compared with it, so an edit made meanwhile is put
-    /// back, and a file that was not its last commit's when the write added to it stops the write.
-    pub(crate) fn commit(&self, owned: &[write::Change], hand: &[String], message: &str) -> Result<(), StoreError> {
-        if !self.git {
-            return Ok(());
-        }
-        let paths: Vec<String> = owned
-            .iter()
-            .map(|(path, ..)| path.clone())
-            .chain(hand.iter().cloned())
-            .collect();
-        let mut altered = Vec::new();
-        for _ in 0..TRIES {
-            self.run(&["add", "-f", "--sparse"], Some(&paths))?;
-            let staged = self.staged()?;
-            let others: Vec<String> = staged.keys().filter(|path| !paths.contains(path)).cloned().collect();
-            if !others.is_empty() {
-                self.run(&["reset", "-q"], Some(&others))?;
-            }
-            altered = owned
-                .iter()
-                .filter(|(path, before, after)| {
-                    staged.get(path) != Some(&(Blob::of(before.as_deref()), Some(Blob::of(after.as_deref()))))
-                })
-                .collect();
-            if altered.is_empty() {
-                return self.commit_staged(message);
-            }
-            for (path, before, after) in &altered {
-                if staged
-                    .get(path)
-                    .is_some_and(|(was, _)| *was != Blob::of(before.as_deref()))
-                {
-                    return Err(StoreError::EditedOutside {
-                        path: self.root.join(path),
-                    });
-                }
-                tracing::warn!(%path, "co-store: dropped a change no co write committed");
-                match after {
-                    None => {
-                        fs::remove_file(self.writable(path)?)
-                            .if_there()
-                            .map_err(|e| self.io(path, e))?;
-                    }
-                    Some(after) => self.replace(path, after)?,
-                }
-            }
-            // `add` takes a missing file for a mistake once the index has no entry of it.
-            self.run(&["reset", "-q"], None)?;
-            self.unflag()?;
-        }
-        Err(StoreError::EditedEachTry {
-            paths: altered.iter().map(|(path, ..)| path.clone()).collect(),
-            root: self.root.clone(),
         })
     }
 
@@ -366,13 +336,14 @@ impl Store {
 
     /// Renames the message log to an older one once it passed [`ROTATE_AT`], in a commit of its own. The write that
     /// filled it is committed, so a rename that fails takes nothing from it, and the next write tries again.
-    fn rotate(&self, data: &[u8]) {
+    /// Answers the files that a commit then renamed; `tip` is the commit of the write.
+    fn rotate(&self, tip: &str, data: &[u8]) -> Vec<String> {
         if data.len() <= ROTATE_AT {
-            return;
+            return Vec::new();
         }
         let current = format!("{MESSAGES}/{CURRENT}");
         let Ok(names) = self.logs(MESSAGES) else {
-            return;
+            return Vec::new();
         };
         let last = names
             .iter()
@@ -381,38 +352,39 @@ impl Store {
             .unwrap_or(0);
         let Some(number) = last.checked_add(1) else {
             tracing::warn!(log = %current, "co-store: the log is not renamed: its older files' numbers reach the end of u64");
-            return;
+            return Vec::new();
         };
         let older = format!("{MESSAGES}/{number:04}.jsonl");
         let (log, file) = match (self.writable(&current), self.writable(&older)) {
             (Ok(log), Ok(file)) => (log, file),
             (Err(error), _) | (_, Err(error)) => {
                 tracing::warn!(log = %current, %error, "co-store: a later write renames the log");
-                return;
+                return Vec::new();
             }
         };
+        let names = vec![current.clone(), older.clone()];
         let renamed = fs::rename(&log, &file)
             .map_err(|e| self.io(&current, e))
             .and_then(|()| {
-                let changes = [
+                let changes = vec![
                     (current.clone(), Some(data.to_vec()), None),
                     (older.clone(), None, Some(data.to_vec())),
                 ];
-                self.commit(&changes, &[], &format!("{MESSAGES}: {number:04}.jsonl"))
+                self.commit(tip, changes, &format!("{MESSAGES}: {number:04}.jsonl"))
             });
         let Err(error) = renamed else {
-            return;
+            return names;
         };
         if matches!(self.committed(&[(older, data.to_vec())]), Ok(true)) {
-            return;
+            return names;
         }
         if matches!((file.try_exists(), log.try_exists()), (Ok(true), Ok(false)))
             && let Err(e) = fs::rename(&file, &log)
         {
             tracing::warn!(log = %log.display(), renamed = %file.display(), error = %e, "co-store: the log did not get its name back");
         }
-        self.unstage();
         tracing::warn!(log = %current, %error, "co-store: a later write renames the log");
+        Vec::new()
     }
 
     /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and none is at work: one at
@@ -526,26 +498,38 @@ impl Store {
         FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 
-    /// The store lock: one writer at a time across the store, which also orders its git commits. It is a `flock`, so a
-    /// git that inherited it keeps it after its writer is killed. Its file is closed and never unlocked: an unlock would
-    /// free the store under a git the writer gave up on.
-    fn lock(&self) -> Result<File, StoreError> {
-        let path = self.root.join(".lock");
-        let lock = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&path)
-            .map_err(|e| self.io(".lock", e))?;
-        lock.lock().map_err(|source| StoreError::Io { path, source })?;
-        Ok(lock)
+    /// The lock of the index, for whoever writes it; one that also holds the store lock took that first. Without it git's
+    /// own lock would fail the second of two.
+    pub(crate) fn index_lock(&self) -> Result<FileLock, StoreError> {
+        let path = self.index_lock_file()?;
+        FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 
-    /// Takes everything out of the next commit; best effort, since it follows a git that failed.
-    pub(crate) fn unstage(&self) {
-        if self.git
-            && let Err(error) = self.run(&["reset", "-q"], None)
-        {
-            tracing::debug!(%error, "unstaging after a failed write");
+    /// The file of the index's lock.
+    fn index_lock_file(&self) -> Result<PathBuf, StoreError> {
+        Ok(self.git_folder()?.join("co-index.lock"))
+    }
+
+    /// Brings the index to the branch for `paths`, the files of a write that landed, once the store lock is free: the
+    /// next look then finds nothing to settle. It takes them from the disk, so an edit made since shows as one. Where another holds the index, or this fails, the next write settles it.
+    fn follow_index(&self, paths: &[String]) {
+        if !self.git || paths.is_empty() {
+            return;
+        }
+        let followed = (|| {
+            let path = self.index_lock_file()?;
+            let Some(lock) = FileLock::try_open(&path).map_err(|source| StoreError::Io { path, source })? else {
+                return Ok(());
+            };
+            // A `git reset` of these paths looks at every file of the index again, and costs as much as a status.
+            let paths = paths.join("\0").into_bytes();
+            let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
+            self.git_in(&self.root).bytes(&args, paths)?;
+            drop(lock);
+            Ok::<_, StoreError>(())
+        })();
+        if let Err(error) = followed {
+            tracing::debug!(%error, "co-store: the next write brings the index to the branch");
         }
     }
 

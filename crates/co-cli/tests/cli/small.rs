@@ -217,8 +217,10 @@ impl Small {
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder)? {
                 let path = entry?.path();
+                // The lock's file counts its takers, those that were refused too.
                 match path.is_dir() {
                     true => folders.push(path),
+                    false if path.ends_with(".lock") => {}
                     false => drop(written.insert(path.clone(), fs::read_to_string(path)?)),
                 }
             }
