@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use co_core::replace::beside;
+use co_core::replace::{SPARE, beside};
 use co_core::{Command, CommandRunner as _, Env, IfThere as _, RunError, System};
 
 /// The longest a git that reads a setting may take.
@@ -165,7 +165,7 @@ impl ReplaceAs for Path {
                 format!("mode {mode:o} lets others write"),
             ));
         }
-        let (spare, _) = beside(self, bytes, mode)?;
+        let (spare, _) = beside(self, SPARE, bytes, mode)?;
         spare.persist(self).map_err(|error| error.error)?;
         Ok(())
     }

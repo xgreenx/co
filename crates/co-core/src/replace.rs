@@ -17,27 +17,30 @@ pub trait Replace {
     fn replace_synced(&self, bytes: &[u8]) -> io::Result<()>;
 }
 
-/// A new file of `mode` with `bytes` in the folder of `path`, and that folder.
-pub fn beside<'p>(path: &'p Path, bytes: &[u8], mode: u32) -> io::Result<(NamedTempFile, &'p Path)> {
+/// How the name of a new file begins that is to take another's place.
+pub const SPARE: &str = ".tmp";
+
+/// A new file with `bytes` in the folder of `path`, and that folder. It has `mode` whatever the umask, and its name
+/// begins with `name`, by which one that a kill leaves behind is known.
+pub fn beside<'p>(path: &'p Path, name: &str, bytes: &[u8], mode: u32) -> io::Result<(NamedTempFile, &'p Path)> {
     let folder = path
         .parent()
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "a file needs a folder"))?;
-    let mut spare = tempfile::Builder::new()
-        .permissions(Permissions::from_mode(mode))
-        .tempfile_in(folder)?;
+    let mut spare = tempfile::Builder::new().prefix(name).tempfile_in(folder)?;
     spare.write_all(bytes)?;
+    spare.as_file().set_permissions(Permissions::from_mode(mode))?;
     Ok((spare, folder))
 }
 
 impl Replace for Path {
     fn replace_with(&self, bytes: &[u8]) -> io::Result<()> {
-        let (spare, _) = beside(self, bytes, 0o600)?;
+        let (spare, _) = beside(self, SPARE, bytes, 0o600)?;
         spare.persist(self).map_err(|error| error.error)?;
         Ok(())
     }
 
     fn replace_synced(&self, bytes: &[u8]) -> io::Result<()> {
-        let (spare, folder) = beside(self, bytes, 0o600)?;
+        let (spare, folder) = beside(self, SPARE, bytes, 0o600)?;
         spare.as_file().sync_all()?;
         spare.persist(self).map_err(|error| error.error)?;
         File::open(folder)?.sync_all()

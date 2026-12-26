@@ -1,6 +1,7 @@
 //! One write of the store: all of it in one commit or none of it, whoever edits or dies meanwhile.
 
-use std::ffi::OsStr;
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -18,6 +19,7 @@ use co_fixtures::Program;
 use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
+use co_fixtures::tasks::{TaskFolder, session};
 use co_store::log::LogRow;
 use co_store::publish::Spawn;
 use co_store::roster::Roster;
@@ -1540,6 +1542,30 @@ fn a_line_forged_as_the_log_is_renamed_is_in_neither() {
         assert_eq!(fixture.files(), listed(&[("0001.jsonl", 1)]), "{at}");
         assert_eq!(store.texts(), [big("a")], "{at}");
     }
+}
+
+/// A folder comes to stand where the new file goes, so the rename fails. Break: rename by hand, and the new file stays
+/// beside it.
+#[test]
+fn a_file_that_does_not_take_its_place_leaves_nothing_behind() {
+    let folder = TaskFolder::open();
+    folder.create("One", &session("local_x"));
+    let task = folder.root().join(TASK);
+    let names = || -> BTreeSet<OsString> {
+        let entries = fs::read_dir(&task).expect("the task's folder");
+        entries.map(|entry| entry.expect("an entry").file_name()).collect()
+    };
+    let mut before = names();
+    let text = |_: &str| {
+        fs::create_dir_all(task.join("discovery.md/kept")).expect("a folder in its place");
+        Ok::<_, StoreError>("found\n".to_owned())
+    };
+    folder
+        .store()
+        .write(|write| write.replace(TASK, TaskFile::Discovery, text, "discovery.md"))
+        .expect_err("a folder stands there");
+    before.insert("discovery.md".into());
+    assert_eq!(names(), before);
 }
 
 #[test]
