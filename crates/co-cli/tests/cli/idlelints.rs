@@ -14,7 +14,10 @@ use co_fixtures::tasks::{
     TaskFolder,
     URL,
 };
-use co_review::answers::AnswerRow;
+use co_review::answers::{
+    AnswerRow,
+    LintCount,
+};
 use co_watch::duty::Duty as _;
 use jiff::Timestamp;
 
@@ -31,15 +34,19 @@ fn a_lint_with_more_reasons_than_mends_is_told_once() {
             sha.repeat(40)
         )
     };
-    let point = |lint: &str| {
+    let each = |one: &dyn Fn(usize) -> String| {
+        let all: Vec<String> = (1..=LintCount::JUDGED_FROM).map(one).collect();
+        all.join(",")
+    };
+    let point = |lint: &str, nth: usize| {
         format!(
-            r#"{{"set":"lints","place":{{"file":"a.rs","text":"fn {lint}","nth":1,"of":"{lint}","line":1}},"questions":["{lint}"]}}"#
+            r#"{{"set":"lints","place":{{"file":"a.rs","text":"fn {lint}","nth":{nth},"of":"{lint}","line":1}},"questions":["{lint}"]}}"#
         )
     };
     let read = r#""lints":["idle","mended"]"#;
-    let why = |lint: &str| {
+    let why = |lint: &str, nth: usize| {
         format!(
-            r#"{{"set":"lints","place":{{"file":"a.rs","text":"fn {lint}","nth":1}},"question":"{lint}","cannot":"a macro takes it"}}"#
+            r#"{{"set":"lints","place":{{"file":"a.rs","text":"fn {lint}","nth":{nth}}},"question":"{lint}","cannot":"a macro takes it"}}"#
         )
     };
     let lines = [
@@ -47,17 +54,23 @@ fn a_lint_with_more_reasons_than_mends_is_told_once() {
             "a",
             &format!(
                 r#""kind":"asked","points":[{},{}],{read}"#,
-                point("idle"),
-                point("mended")
+                each(&|nth| point("idle", nth)),
+                each(&|nth| point("mended", nth))
             ),
         ),
         line(
             "a",
-            &format!(r#""kind":"answered","answers":[{}]"#, why("idle")),
+            &format!(
+                r#""kind":"answered","answers":[{}]"#,
+                each(&|nth| why("idle", nth))
+            ),
         ),
         line(
             "b",
-            &format!(r#""kind":"asked","points":[{}],{read}"#, point("idle")),
+            &format!(
+                r#""kind":"asked","points":[{}],{read}"#,
+                each(&|nth| point("idle", nth))
+            ),
         ),
     ];
     let rows: Vec<AnswerRow> = lines

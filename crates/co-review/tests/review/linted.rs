@@ -131,7 +131,6 @@ fn one_find_is_mended_and_the_other_is_answered() -> Outcome {
         open: 0,
     };
     assert_eq!(case.count()?, Some(came));
-    assert!(!came.is_idle(), "it asks in vain no more often than not");
     Ok(())
 }
 
@@ -174,6 +173,24 @@ fn an_approve_waits_for_the_answers_of_a_lint_that_asks() -> Outcome {
     Ok(())
 }
 
+/// Breaks: judge a lint by its first answer; or call one idle whose finds are mended as often.
+#[test]
+fn a_lint_is_judged_once_enough_of_its_finds_came_to_an_end() {
+    let idle = |mended, why_not| {
+        let count = LintCount {
+            mended,
+            why_not,
+            open: 0,
+        };
+        count.is_idle()
+    };
+    let enough = LintCount::JUDGED_FROM;
+    assert!(!idle(0, enough - 1));
+    assert!(idle(0, enough));
+    assert!(!idle(enough, enough));
+    assert!(idle(enough, enough + 1));
+}
+
 /// Breaks: ask nothing of a head that somebody asked while the lints were out of reach; end the answers given since; or
 /// count a find as mended where its lint did not look again.
 #[test]
@@ -193,7 +210,6 @@ fn a_lint_that_did_not_look_changes_nothing() -> Outcome {
         mended: 0,
     };
     assert_eq!(case.count()?, Some(came));
-    assert!(came.is_idle());
     Ok(())
 }
 

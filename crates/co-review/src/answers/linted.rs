@@ -129,9 +129,12 @@ pub struct LintCount {
 }
 
 impl LintCount {
-    /// Whether it asks in vain more often than not.
+    /// How many finds came to an end before a lint is judged by them.
+    pub const JUDGED_FROM: usize = 10;
+
+    /// Whether it asks in vain more often than not, once enough of its finds came to an end.
     pub fn is_idle(&self) -> bool {
-        self.why_not > self.mended
+        self.mended + self.why_not >= LintCount::JUDGED_FROM && self.why_not > self.mended
     }
 }
 
