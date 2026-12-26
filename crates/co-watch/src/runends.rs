@@ -1,20 +1,22 @@
 //! The run ends duty: tells each member once that its hold of the machine's queue began, that a run of its own keeps the
-//! short ones waiting for long, and how each run of its own ended, with how many tests ran and what failed, so nobody
+//! short ones waiting for long or takes far longer than usual, and how each run of its own ended, with how many tests ran and what failed, so nobody
 //! watches the queue or opens a log to learn that. What one pass finds for a member is one message, and so are ends that
 //! come within a minute while another run of the member is open. A passed run is told with the last end of its member's
 //! runs in the same clone, or with the first that did not pass. A message wakes the member, but for passed runs while
-//! another run of its own is not over: that one's end wakes it.
+//! another run of its own is not over: that one's end wakes it. A team lead hears once of a compiler's cache on the slow
+//! cores.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{At, Refusal};
+use co_core::{At, Refusal, TEAM_LEAD};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_run::{End, Entry, Lane, Runs, Seen, State};
+use co_sys::Load;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +32,9 @@ const TOGETHER: SignedDuration = SignedDuration::from_mins(1);
 const LONG: SignedDuration = SignedDuration::from_mins(5);
 /// The same for a quiet run, which builds with one job.
 const LONG_QUIET: SignedDuration = SignedDuration::from_mins(20);
+/// Under this time from its turn on no run is slow, and how many times its usual time a slow one takes.
+const SLOW_FROM: SignedDuration = SignedDuration::from_mins(10);
+const SLOW_TIMES: i32 = 3;
 /// How many failures a message names.
 const NAMED: usize = 5;
 
@@ -60,6 +65,12 @@ pub struct RunEndsTold {
     /// Those of them that keep the short lane for long, as their owners heard.
     #[serde(default)]
     pub long: BTreeSet<u64>,
+    /// How long each of them that goes on for long usually takes; none where nothing says it, or once its owner heard.
+    #[serde(default)]
+    pub usual: BTreeMap<u64, Option<SignedDuration>>,
+    /// The compiler's cache on the slow cores that a lead last heard of.
+    #[serde(default)]
+    pub slow_server: Option<(i32, Option<At>)>,
 }
 
 /// What a run's output says of its end.
@@ -164,6 +175,80 @@ impl RunEnds {
             "**Run {id} may hang:** it has had the short lane for {minutes} minutes, and {behind} behind it. Look at \
              its output, and end it if it hangs: `co run out {id} --because …`."
         )
+    }
+
+    /// How long `seen` has gone here by `now` at the class and with the jobs it was meant for; none before that is long.
+    fn goes_on(seen: &Seen, now: Timestamp) -> Option<SignedDuration> {
+        let entry = &seen.entry;
+        let here = entry.what.lane != Lane::Away && !entry.quiet && !entry.what.command.is_empty();
+        let started = entry.started.filter(|_| here && matches!(seen.state, State::Running))?;
+        let had = now.duration_since(Timestamp::from(started));
+        (had >= SLOW_FROM).then_some(had)
+    }
+
+    /// What the owner of each run reads that takes [`SLOW_TIMES`] its usual time by `now`, once.
+    fn slow<'s>(&self, open: &'s [Seen], told: &mut RunEndsTold, now: Timestamp) -> Vec<(&'s String, String)> {
+        told.usual.retain(|id, _| open.iter().any(|seen| seen.entry.id == *id));
+        let mut slow = Vec::new();
+        for seen in open {
+            let Some(had) = RunEnds::goes_on(seen, now) else {
+                continue;
+            };
+            let Entry { id, what, .. } = &seen.entry;
+            // Asked once: it reads the files of the runs before it.
+            let usual = told.usual.entry(*id).or_insert_with(|| {
+                self.runs.usual(what).unwrap_or_else(|error| {
+                    tracing::warn!(id, %error, "co_watch::runends::RunEnds::slow: how long a run usually takes is not told");
+                    None
+                })
+            });
+            if let Some(time) = usual.take_if(|usual| had >= *usual * SLOW_TIMES) {
+                let load = Load::now().map(|load| format!(" The machine's load is {load}."));
+                let text = format!(
+                    "**Run {id} is slow:** it has gone for {} minutes, and the same command usually takes {} here.{} Its \
+                     output: {}",
+                    had.as_mins(),
+                    match time.as_mins() {
+                        0 => "under a minute".to_owned(),
+                        1 => "1 minute".to_owned(),
+                        minutes => format!("{minutes} minutes"),
+                    },
+                    load.unwrap_or_default(),
+                    self.runs.log(*id).display()
+                );
+                slow.push((&what.owner, text));
+            }
+        }
+        slow
+    }
+
+    /// What a lead reads of the newest cache on the slow cores that one of `runs` passed by, once.
+    fn slow_server<'s>(runs: impl Iterator<Item = &'s Seen>, told: &mut RunEndsTold) -> Option<Tell> {
+        let entry = runs.map(|seen| &seen.entry).filter(|entry| entry.slow_server.is_some());
+        let entry = entry.max_by_key(|entry| entry.id)?;
+        let server = entry.slow_server?;
+        let named = Some((server.pid, server.since));
+        if told.slow_server == named {
+            return None;
+        }
+        told.slow_server = named;
+        let since = server
+            .since
+            .map(|since| format!(", started at {since}"))
+            .unwrap_or_default();
+        let took = match server.taken == server.port {
+            true => format!("Run {} had to use it: no port near it is free.", entry.id),
+            false => format!(
+                "Run {} took port {} in its place, as each run does while it stands.",
+                entry.id, server.taken
+            ),
+        };
+        let text = format!(
+            "**The compiler's cache on port {} is in the background class,** so all it compiles goes on the slow cores: \
+             process {}{since}. {took} Whoever started it ends it.",
+            server.port, server.pid
+        );
+        Some(Tell::notice(TEAM_LEAD, text, Wake::Now))
     }
 
     /// The path of each program that a run which passed built, as the message says it.
@@ -278,7 +363,9 @@ impl Duty for RunEnds {
             .collect();
         let short = open.iter().filter(|seen| seen.entry.what.lane == Lane::Short);
         let behind = short.filter(|seen| seen.entry.started.is_none()).count();
-        let tells = self.staff.read(|_, roster| {
+        let slow = self.slow(&open, told, now);
+        let server = RunEnds::slow_server(open.iter().chain(&over), told);
+        let mut tells: Vec<Tell> = self.staff.read(|_, roster| {
             let began = begun
                 .iter()
                 .filter(|(id, _)| !told.begun.contains(id))
@@ -288,6 +375,7 @@ impl Duty for RunEnds {
                 let text = RunEnds::hangs(entry, *minutes, behind);
                 (&entry.what.owner, text, Wake::Now)
             });
+            let slow = slow.into_iter().map(|(owner, text)| (owner, text, Wake::Now));
             let over = ended.iter().filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
                 let wake = match passed(seen) && awaiting.contains(owner) {
@@ -299,6 +387,7 @@ impl Duty for RunEnds {
             let mut texts: BTreeMap<&String, (Vec<String>, Wake)> = BTreeMap::new();
             for (owner, text, wake) in began
                 .chain(hangs)
+                .chain(slow)
                 .chain(over)
                 .filter(|(owner, ..)| roster.member(owner).is_some())
             {
@@ -313,6 +402,7 @@ impl Duty for RunEnds {
                 .map(|(owner, (texts, wake))| Tell::notice(owner, texts.join("\n\n"), wake))
                 .collect()
         })?;
+        tells.extend(server);
         told.begun = begun.into_keys().collect();
         told.long = long.into_keys().collect();
         told.last = open
