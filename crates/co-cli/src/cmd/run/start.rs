@@ -1,6 +1,6 @@
-//! `co cargo` and `co forge`: the program with its own words, as `bin/shims/cargo` and `bin/shims/forge` name them. What
-//! `lanes.toml` has the queue start goes into it, as `co run add` puts it there; a light command starts at once, and the
-//! rest is refused.
+//! `co cargo`, `co forge` and `co playwright`: the program with its own words, as the stand-ins in `bin/builds` name
+//! them. What `lanes.toml` has the queue start goes into it, as `co run add` puts it there; a light command starts at
+//! once, and the rest is refused.
 
 use std::io::{self, Write as _};
 use std::iter;
@@ -27,9 +27,13 @@ pub enum StartCommand {
     /// at once, the rest is refused.
     #[command(disable_help_flag = true, disable_version_flag = true)]
     Forge(StartArgs),
+    /// Playwright with its own words, read by no shell, started as `npx playwright`: what the queue starts goes into it,
+    /// show-report, show-trace and help start at once, the rest is refused.
+    #[command(disable_help_flag = true, disable_version_flag = true)]
+    Playwright(StartArgs),
 }
 
-/// `co cargo` and `co forge`.
+/// `co cargo`, `co forge` and `co playwright`.
 #[derive(Debug, Args)]
 pub struct StartArgs {
     /// The task a queued run is for.
@@ -50,6 +54,8 @@ pub enum Program {
     Cargo,
     /// Forge.
     Forge,
+    /// Playwright, the browser tests of a Node project.
+    Playwright,
 }
 
 /// The words that ask a program for its help, wherever they stand, and start nothing heavy.
@@ -65,6 +71,16 @@ impl Program {
         match self {
             Program::Cargo => "cargo",
             Program::Forge => "forge",
+            Program::Playwright => "playwright",
+        }
+    }
+
+    /// The program that starts it, and the words before its own: Playwright lies in the project's own folder of
+    /// programs, which npx finds.
+    fn start(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Program::Cargo | Program::Forge => (self.name(), &[]),
+            Program::Playwright => ("npx", &["playwright"]),
         }
     }
 
@@ -73,7 +89,7 @@ impl Program {
     fn owners(self) -> &'static [&'static str] {
         match self {
             Program::Cargo => &["login", "logout", "owner", "publish", "yank"],
-            Program::Forge => &[],
+            Program::Forge | Program::Playwright => &[],
         }
     }
 
@@ -90,6 +106,7 @@ impl Program {
                 "help",
             ],
             Program::Forge => &["config", "remappings", "tree", "help"],
+            Program::Playwright => &["show-report", "show-trace", "help"],
         }
     }
 
@@ -104,13 +121,14 @@ impl Program {
                 ("t", "test"),
             ],
             Program::Forge => &[("b", "build"), ("t", "test")],
+            Program::Playwright => &[],
         }
     }
 
     /// Its own options before its command that take the next word as their value, besides cargo's.
     fn valued(self) -> &'static [&'static str] {
         match self {
-            Program::Cargo => &[],
+            Program::Cargo | Program::Playwright => &[],
             Program::Forge => &["--root", "--config-path"],
         }
     }
@@ -124,11 +142,13 @@ impl Program {
         let line: Vec<String> = iter::once(self.name().to_owned())
             .chain(words.into_iter().cloned())
             .collect();
+        let (first, before) = self.start();
+        let started = || iter::once(first).chain(before.iter().copied()).map(str::to_owned);
         let Some(at) = line.verb_at(self.valued()) else {
             return Asked {
                 verb: None,
                 toolchain,
-                command: line,
+                command: started().chain(line[1..].iter().cloned()).collect(),
             };
         };
         let verb = line[at].as_str();
@@ -139,7 +159,7 @@ impl Program {
             .map_or(verb, |(_, long)| long)
             .to_owned();
         // The command first and the options after it, as the queue's list names commands.
-        let command = iter::once(self.name().to_owned())
+        let command = started()
             .chain(toolchain.iter().cloned())
             .chain(iter::once(verb.clone()))
             .chain(line[1..at].iter().cloned())
@@ -159,7 +179,7 @@ struct Asked {
     verb: Option<String>,
     /// The toolchain that rustup reads, as `+nightly`.
     toolchain: Vec<String>,
-    /// The whole command with the program's name, its command first and the options after it.
+    /// The whole command with the words that start the program, its command first and the options after it.
     command: Vec<String>,
 }
 
@@ -188,6 +208,7 @@ impl StartCommand {
         match self {
             StartCommand::Cargo(args) => (Program::Cargo, args),
             StartCommand::Forge(args) => (Program::Forge, args),
+            StartCommand::Playwright(args) => (Program::Playwright, args),
         }
     }
 }
@@ -251,7 +272,9 @@ impl StartCommand {
     fn now(program: Program, words: &[String]) -> ExitCode {
         let Env(env) = Env::current().without_builds();
         // `bin/co` set the variable for this call alone: a co the program runs from another checkout serves its own.
-        let started = process::Command::new(program.name())
+        let (first, before) = program.start();
+        let started = process::Command::new(first)
+            .args(before)
             .args(words)
             .env_clear()
             .envs(env)

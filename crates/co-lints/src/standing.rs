@@ -4,7 +4,7 @@
 use crate::free::{Free, NotRust};
 use co_core::Refuses;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// A repository's own list, `free-functions.toml` in its root.
@@ -115,14 +115,19 @@ impl Judged {
         self.new.is_empty() && self.gone.is_empty() && self.unread.is_empty()
     }
 
-    /// The same as GitHub shows it on a pull request: a warning at the line of each thing to mend.
-    pub fn on_github(&self) -> OnGitHub<'_> {
-        OnGitHub(self)
+    /// The same as GitHub shows it: a warning at the line of each thing to mend, but only a line of the log in a file
+    /// that is not among `changed`, where a pull request names those it changes.
+    pub fn on_github<'j>(&'j self, changed: Option<&'j BTreeSet<String>>) -> OnGitHub<'j> {
+        OnGitHub { judged: self, changed }
     }
 }
 
 /// What GitHub reads in a job's output.
-pub struct OnGitHub<'j>(&'j Judged);
+pub struct OnGitHub<'j> {
+    judged: &'j Judged,
+    /// The files a pull request changes; none where every file counts.
+    changed: Option<&'j BTreeSet<String>>,
+}
 
 impl OnGitHub<'_> {
     /// `text` on the one line that a warning has.
@@ -135,7 +140,10 @@ impl OnGitHub<'_> {
         OnGitHub::text(text).replace(':', "%3A").replace(',', "%2C")
     }
 
-    fn warn(f: &mut fmt::Formatter<'_>, file: &str, line: usize, says: &str) -> fmt::Result {
+    fn show(&self, f: &mut fmt::Formatter<'_>, file: &str, line: usize, says: &str) -> fmt::Result {
+        if self.changed.is_some_and(|changed| !changed.contains(file)) {
+            return writeln!(f, "{file}:{line}: {says}");
+        }
         let (file, says) = (OnGitHub::field(file), OnGitHub::text(says));
         writeln!(f, "::warning file={file},line={line}::{says}")
     }
@@ -148,20 +156,16 @@ impl fmt::Display for OnGitHub<'_> {
             stays,
             gone,
             unread,
-        } = self.0;
+        } = self.judged;
         for Unread { file, source } in unread {
-            OnGitHub::warn(f, file, source.line, &format!("it does not read: {source}"))?;
+            self.show(f, file, source.line, &format!("it does not read: {source}"))?;
         }
         for (file, free) in new {
-            OnGitHub::warn(f, file, free.line, &format!("{}: {MEND}", free.says()))?;
+            self.show(f, file, free.line, &format!("{}: {MEND}", free.says()))?;
         }
         for (file, name) in gone {
-            OnGitHub::warn(
-                f,
-                file,
-                1,
-                &format!("fn {name} is free no more: take it out of the list"),
-            )?;
+            let says = format!("fn {name} is free no more: take it out of the list");
+            self.show(f, file, 1, &says)?;
         }
         stays.iter().try_for_each(|(file, free)| writeln!(f, "{file}:{free}"))
     }

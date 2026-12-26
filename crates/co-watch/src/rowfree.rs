@@ -275,6 +275,8 @@ impl<'l> Taken<'l> {
             known: String::new(),
             changes: String::new(),
             because: Some(because),
+            back: None,
+            handed_on: BTreeMap::new(),
         }
     }
 }

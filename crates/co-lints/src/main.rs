@@ -1,10 +1,11 @@
 //! `co-lints`: names each free function of the repository it stands in that takes an object first and that the
 //! repository's list doesn't name; it fails where there is one, or a file that does not read. `co-lints tell` names both
-//! and passes. `co-lints list` writes the list anew. In a job of GitHub each is a warning on the pull request.
+//! and passes. `co-lints list` writes the list anew. In a job of GitHub each is a warning; for a pull request only those in
+//! the files it changes are.
 
 use co_core::{Command, CommandRunner as _, IfThere as _, Refusal, System};
 use co_lints::Standing;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
@@ -24,6 +25,23 @@ enum Asked {
     List,
 }
 
+/// The files that git names for `asked`.
+fn named(asked: &[&str]) -> Result<BTreeSet<String>, Refusal> {
+    let said = System::default().run(&Command::git(asked, GIT))?.checked()?.stdout;
+    let named = String::from_utf8_lossy(&said);
+    Ok(named.split_terminator('\0').map(str::to_owned).collect())
+}
+
+/// The files that a pull request changes, in a job for one, whose checkout is the request's merge; else none.
+fn changed() -> Result<Option<BTreeSet<String>>, Refusal> {
+    match env::var_os("GITHUB_EVENT_NAME") {
+        Some(event) if event == "pull_request" => {
+            named(&["diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"]).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
 impl Asked {
     /// Does it, and says whether the repository passes.
     fn run(self) -> Result<bool, Refusal> {
@@ -35,15 +53,13 @@ impl Asked {
                 toml::from_str(&text).map_err(|error| said(LIST, &error))?
             }
         };
-        let command = Command::git(["ls-files", "-z", "--", "*.rs"], GIT);
-        let named = System::default().run(&command)?.checked()?.stdout;
-        let named = String::from_utf8_lossy(&named);
+        let files = named(&["ls-files", "-z", "--", "*.rs"])?;
         let mut texts = BTreeMap::new();
-        for file in named.split_terminator('\0') {
+        for file in &files {
             // One that git knows and that is deleted here holds nothing.
             let bytes = fs::read(file).if_there().map_err(|error| said(file, &error))?;
             if let Some(bytes) = bytes {
-                texts.insert(file, String::from_utf8_lossy(&bytes).into_owned());
+                texts.insert(file.as_str(), String::from_utf8_lossy(&bytes).into_owned());
             }
         }
         let files = texts.iter().map(|(file, text)| (*file, text.as_str()));
@@ -55,7 +71,7 @@ impl Asked {
         }
         let judged = list.judge(files);
         let printed = match env::var_os("GITHUB_ACTIONS") {
-            Some(_) => write!(io::stdout(), "{}", judged.on_github()),
+            Some(_) => write!(io::stdout(), "{}", judged.on_github(changed()?.as_ref())),
             None => write!(io::stdout(), "{judged}"),
         };
         printed.map_err(|error| said("standard output", &error))?;

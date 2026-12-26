@@ -1,6 +1,7 @@
 //! A repository's own list beside what its files hold.
 
 use co_lints::{Free, Standing};
+use std::collections::BTreeSet;
 
 const FILES: [(&str, &str); 2] = [
     (
@@ -95,7 +96,7 @@ fn github_shows_each_thing_to_mend_at_its_line() {
     let text = "\nfn told(way: &Way) {}\n// stays free: a table takes it\nfn a(way: &Way) {}\n";
     let shown = list
         .judge([("a,b.rs", text), ("bad.rs", "fn {}\n")])
-        .on_github()
+        .on_github(None)
         .to_string();
     let lines: Vec<&str> = shown.lines().collect();
     let [unread, new, gone, stays] = lines.as_slice() else {
@@ -114,6 +115,26 @@ fn github_shows_each_thing_to_mend_at_its_line() {
         "::warning file=c.rs,line=1::fn old%0D is free no more: take it out of the list"
     );
     assert_eq!(*stays, "a,b.rs:4: fn a stays free: a table takes it");
+}
+
+/// Break: warn of every file, and each request shows what others merged.
+#[test]
+fn a_request_is_warned_only_of_the_files_it_changes() {
+    let list = list("[standing]\n\"gone.rs\" = [\"old\"]\n");
+    let judged = list.judge([("bad.rs", "fn {}\n"), FILES[1], ("mine.rs", FILES[1].1)]);
+    let changed = BTreeSet::from(["mine.rs".to_owned()]);
+    let shown = judged.on_github(Some(&changed)).to_string();
+    let lines: Vec<&str> = shown.lines().collect();
+    let [unread, theirs, mine, gone] = lines.as_slice() else {
+        panic!("{shown}")
+    };
+    assert!(unread.starts_with("bad.rs:1: it does not read: "), "{unread}");
+    assert!(theirs.starts_with("b.rs:1: fn ask belongs on Room: "), "{theirs}");
+    assert!(
+        mine.starts_with("::warning file=mine.rs,line=1::fn ask belongs on Room: "),
+        "{mine}"
+    );
+    assert_eq!(*gone, "gone.rs:1: fn old is free no more: take it out of the list");
 }
 
 /// Breaks: let a function stay without a reason; read a comment that stands above another item; or write one that stays

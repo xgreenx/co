@@ -154,6 +154,7 @@ plain = [
     "moved",
 ]
 "crates/co-watch/tests/watch/checks.rs" = ["disk_looks"]
+"crates/co-watch/tests/watch/crowded.rs" = ["in_line"]
 "crates/co-watch/tests/watch/moves.rs" = ["end"]
 "crates/co-watch/tests/watch/notices.rs" = [
     "twelve_linked",

@@ -13,6 +13,7 @@ mod crowded;
 mod days;
 mod deploys;
 mod disk_space;
+mod follow_main;
 mod github_calls;
 mod gripes;
 mod last_merge;
@@ -21,6 +22,7 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
+mod lock_gaps;
 mod locked;
 mod lost_entries;
 mod note_sources;
@@ -121,6 +123,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.disk_space(),
     },
     Timed {
+        names: &["follow-main"],
+        start: |starting| starting.follow_main(),
+    },
+    Timed {
         names: &["github-calls"],
         start: |starting| starting.github_calls(),
     },
@@ -151,6 +157,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["left-rows"],
         start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["lock-gaps"],
+        start: |starting| starting.lock_gaps(),
     },
     Timed {
         names: &["locked sessions"],
