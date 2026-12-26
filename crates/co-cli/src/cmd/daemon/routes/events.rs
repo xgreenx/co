@@ -135,6 +135,7 @@ impl Common<'_> {
             presses,
             self.runs.clone(),
             self.conflicts.clone(),
+            self.indexes.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
             Arc::new(self.calls.clone()),

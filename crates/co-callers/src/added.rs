@@ -16,6 +16,8 @@ pub(crate) struct Added {
     pub(crate) name: String,
     /// Where it stands at the head.
     pub(crate) at: Place,
+    /// Its first line there, its comment's.
+    pub(crate) first: u32,
     /// Its last line there.
     pub(crate) last: u32,
     /// The type of the `impl` around it.
@@ -33,14 +35,19 @@ impl Added {
     /// What begins on the line `line` of `file`, whose text at the head is `lines`.
     pub(crate) fn read(file: &str, lines: &[&str], line: u32) -> Option<Added> {
         let at = line.checked_sub(1)? as usize;
-        let first = lines.get(at)?;
-        let own = defines(first)?;
-        let indent = indent(first);
-        let one_line = first.trim_end().ends_with([';', '}']);
+        let text = lines.get(at)?;
+        let own = defines(text)?;
+        let indent = indent(text);
+        let one_line = text.trim_end().ends_with([';', '}']);
         let more = lines.iter().skip(at + 1).position(|line| {
             let closes = line.trim_start().starts_with('}') || line.trim_end().ends_with(';');
             closes && self::indent(line) <= indent
         });
+        let above = lines.iter().take(at).rev().take_while(|line| {
+            let line = line.trim_start();
+            line.starts_with("///") || line.starts_with("#[")
+        });
+        let first = line - u32::try_from(above.count()).ok()?;
         let last = if one_line { at } else { at + 1 + more? };
         let around = lines
             .iter()
@@ -57,6 +64,7 @@ impl Added {
                 file: file.to_owned(),
                 line,
             },
+            first,
             last: u32::try_from(last + 1).ok()?,
             of,
             implements: implements.flatten(),

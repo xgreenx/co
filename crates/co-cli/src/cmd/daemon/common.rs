@@ -18,6 +18,7 @@ use co_messages::word::Words;
 use co_page::seen::Seen;
 use co_store::roster::Callers;
 use co_usage::{Places, Tally};
+use co_watch::callersindex::{IndexHeard, IndexNews};
 use co_watch::calls::{CallBoard, CallNews};
 use co_watch::conflicts::{ConflictNews, ConflictsHeard};
 use co_watch::deploys::{Heard, RunNews};
@@ -89,6 +90,10 @@ pub struct Common<'d> {
     pub conflicts: Arc<ConflictNews>,
     /// What it heard, for the duty.
     pub conflicts_heard: ConflictsHeard,
+    /// What hears of a run that made an index of callers.
+    pub indexes: Arc<IndexNews>,
+    /// What it heard, for the duty.
+    pub indexes_heard: IndexHeard,
     /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
@@ -122,6 +127,7 @@ impl<'d> Common<'d> {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let (indexes, indexes_heard) = IndexNews::of();
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
@@ -182,6 +188,8 @@ impl<'d> Common<'d> {
             underway,
             conflicts: Arc::new(conflicts),
             conflicts_heard,
+            indexes: Arc::new(indexes),
+            indexes_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             calls: CallNews::of(Arc::clone(&room)),

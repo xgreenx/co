@@ -5,23 +5,27 @@ use crate::change::{Change, Hunk};
 use crate::index::{How, Index, Item};
 use crate::texts::Texts;
 use crate::{Kind, Place};
+use co_core::Sha;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 /// The code at the head of a change: the items of the index by their numbers, then those that the change adds.
 pub(crate) struct Graph<'i> {
     index: &'i Index,
     change: &'i Change<'i>,
     texts: &'i Texts,
+    /// The same by their lines.
+    lines: HashMap<&'i str, Vec<&'i str>>,
     added: Vec<Added>,
     /// The changed items of the index, each with where it stands at the head.
     changed: BTreeMap<u32, Place>,
     /// Who names a changed or added item on a new line.
-    calls: HashMap<u32, Vec<Caller>>,
+    calls: HashMap<u32, Vec<Names>>,
 }
 
 /// Who names an item, with the line at the head.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Caller {
+pub(crate) struct Names {
     pub(crate) by: u32,
     pub(crate) line: u32,
     pub(crate) how: How,
@@ -31,8 +35,8 @@ pub(crate) struct Caller {
 type Touched<'i> = BTreeMap<&'i str, Vec<(u32, &'i Item)>>;
 
 impl<'i> Graph<'i> {
-    /// `index` after `change`, whose files have the `texts` at its head.
-    pub(crate) fn of(index: &'i Index, change: &'i Change<'i>, texts: &'i Texts) -> Graph<'i> {
+    /// `index` after `change` to the commit `head`, where the changed files have the `texts`.
+    pub(crate) fn of(index: &'i Index, change: &'i Change<'i>, texts: &'i Texts, head: &Sha) -> Graph<'i> {
         let mut touched = Touched::new();
         for (number, item) in (0..).zip(&index.items) {
             if change.0.contains_key(item.at.file.as_str()) {
@@ -43,12 +47,19 @@ impl<'i> Graph<'i> {
             index,
             change,
             texts,
+            lines: texts
+                .iter()
+                .map(|(file, text)| (file.as_str(), text.lines().collect()))
+                .collect(),
             added: Vec::new(),
             changed: BTreeMap::new(),
             calls: HashMap::new(),
         };
         graph.find_changed(&touched);
-        graph.join_new_lines(&touched);
+        // An index of the head knows them.
+        if index.commit != *head {
+            graph.join_new_lines(&touched);
+        }
         graph
     }
 
@@ -98,6 +109,24 @@ impl<'i> Graph<'i> {
         }
     }
 
+    /// The item's lines at the head: as its text there has them where its file changes, since a new item beside it may
+    /// share its closing line in git's eyes.
+    pub(crate) fn body(&self, number: u32) -> Range<u32> {
+        match (self.item(number), self.added(number)) {
+            (Some(item), _) => {
+                let at = self.place(number);
+                let lines = self.lines.get(at.file.as_str());
+                if let Some(read) = lines.and_then(|lines| Added::read(&at.file, lines, at.line)) {
+                    return read.first..read.last + 1;
+                }
+                let line = |line| self.line(&item.at.file, line);
+                line(item.first)..line(item.last) + 1
+            }
+            (None, Some(added)) => added.first..added.last + 1,
+            (None, None) => 0..0,
+        }
+    }
+
     /// Where the line `line` of `file` in the index stands at the head.
     fn line(&self, file: &str, line: u32) -> u32 {
         self.change.0.get(file).map_or(line, |hunks| hunks.moved(line))
@@ -120,7 +149,7 @@ impl<'i> Graph<'i> {
     }
 
     /// Who names the item at the head, tests left out.
-    pub(crate) fn callers(&self, number: u32) -> Vec<Caller> {
+    pub(crate) fn callers(&self, number: u32) -> Vec<Names> {
         let mut callers = self.calls.get(&number).cloned().unwrap_or_default();
         if let Some(item) = self.item(number) {
             for call in &item.callers {
@@ -128,7 +157,7 @@ impl<'i> Graph<'i> {
                     continue;
                 };
                 if !self.takes_out(item, call.line, by) {
-                    callers.push(Caller {
+                    callers.push(Names {
                         by: call.by,
                         line: self.line(&by.at.file, call.line),
                         how: call.how,
@@ -179,9 +208,8 @@ impl<'i> Graph<'i> {
             if let Some(number) = gone.get(name) {
                 let file = file.to_owned();
                 self.changed.entry(*number).or_insert(Place { file, line });
-            } else if let Some(text) = self.texts.get(file) {
-                let lines: Vec<&str> = text.lines().collect();
-                self.added.extend(Added::read(file, &lines, line));
+            } else if let Some(lines) = self.lines.get(file) {
+                self.added.extend(Added::read(file, lines, line));
             }
         }
     }
@@ -230,7 +258,7 @@ impl<'i> Graph<'i> {
                         let within = self.type_of(by);
                         found.extend(named.iter().filter_map(|(before, meant)| {
                             let how = meant.named_after(before, file, within)?;
-                            (meant.number != by).then_some((meant.number, Caller { by, line, how }))
+                            (meant.number != by).then_some((meant.number, Names { by, line, how }))
                         }));
                     }
                 }

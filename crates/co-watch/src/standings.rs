@@ -302,6 +302,17 @@ impl Told {
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
     }
 
+    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own.
+    pub(crate) fn heads(&self, repo: &Repo) -> BTreeSet<Sha> {
+        let open = |one: &Standing| one.told().is_none_or(|(state, _)| state.state == PrState::Open);
+        let requests = self.requests.iter().filter(|(pr, one)| pr.repo == *repo && open(one));
+        requests
+            .filter_map(|(_, one)| one.ci.as_ref())
+            .filter(|ci| !ci.draft && !ci.cross)
+            .map(|ci| ci.head.clone())
+            .collect()
+    }
+
     /// Whether an open task links `pr`, so that [`Told::carried`] tells of its verdicts.
     pub fn links(&self, pr: &PullRequestRef) -> bool {
         self.tasks.iter().any(|task| task.open() && task.prs.contains_key(pr))

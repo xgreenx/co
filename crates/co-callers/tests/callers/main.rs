@@ -167,6 +167,29 @@ fn a_call_that_is_taken_out_leads_nowhere() {
 }
 
 #[test]
+fn the_body_of_each_function_on_a_way_is_told() {
+    let post = Post::new();
+    let new = "    fresh();\n}\n\n/// New.\n#[inline]\nfn fresh() {\n    8;\n}\n";
+    let changed = post.changed(&[("    1;\n}\n", new)]);
+    let fresh = changed
+        .iter()
+        .find(|changed| changed.name == "fresh")
+        .expect("it is told");
+    let text = post.text();
+    let lines = |body: &std::ops::Range<u32>| -> Vec<&str> {
+        let (first, end) = (body.start as usize, body.end as usize);
+        text.lines().skip(first - 1).take(end - first).collect()
+    };
+    assert_eq!(
+        lines(&fresh.body),
+        ["/// New.", "#[inline]", "fn fresh() {", "    8;", "}"]
+    );
+    let through = &fresh.ways[0].through;
+    assert_eq!(lines(&through[0].body), ["fn size() {", "    fresh();", "}"]);
+    assert_eq!(lines(&through[1].body), ["fn checked() {", "    size();", "}"]);
+}
+
+#[test]
 fn a_function_that_moves_keeps_its_callers() {
     let body = "fn size() {\n    1;\n}\n\n";
     let moved = format!("{body}fn read_settings");
@@ -261,6 +284,70 @@ fn a_shelf_answers_by_the_nearest_index_before_the_base() {
 }
 
 #[test]
+fn each_direct_caller_is_told_though_two_lead_to_one_command() {
+    let twice = (
+        "        deliver();\n    }\n}\n\npub struct Watch",
+        "        deliver();\n        size();\n    }\n}\n\npub struct Watch",
+    );
+    let changed = Post::new().changed(&[twice, ("    1;", "    4;")]);
+    let size = changed
+        .iter()
+        .find(|changed| changed.name == "size")
+        .expect("it is told");
+    let callers: Vec<(&str, Option<String>)> = size
+        .callers
+        .iter()
+        .map(|caller| (caller.step.name.as_str(), caller.way.as_ref().map(told)))
+        .collect();
+    let command = |through: &str| Some(format!("Command send: {through}"));
+    assert_eq!(
+        callers,
+        [
+            ("SendArgs::run", command("SendArgs::run")),
+            ("checked", command("checked < deliver < SendArgs::run")),
+        ]
+    );
+    assert_eq!(size.above, 4);
+}
+
+#[test]
+fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    // The indexer knows nothing of the new caller, so that the answer shows whose index served.
+    let head = post.change(&[("    1;", "    4;"), ("        2;", "        size();")]);
+    let asked = post.asked(&post.base, &head);
+    shelf.keep(&post.index).expect("kept");
+    let callers = |answer: Answer| -> (Sha, u32, Vec<String>) {
+        let Answer::Reaches(reaches) = answer else {
+            panic!("it has an index")
+        };
+        let size = reaches
+            .changed
+            .iter()
+            .find(|changed| changed.name == "size")
+            .expect("it is told");
+        let names = size.callers.iter().map(|caller| caller.step.name.clone()).collect();
+        (reaches.index, reaches.behind, names)
+    };
+    let by_base = callers(shelf.reaches(&asked, &System::default()).expect("an answer"));
+    assert_eq!(
+        by_base,
+        (post.base.clone(), 0, vec!["checked".into(), "Post::carry".into()])
+    );
+
+    shelf
+        .keep_branch(&post.indexed(&head, &scip()).expect("an index"))
+        .expect("kept");
+    let by_head = callers(shelf.reaches(&asked, &System::default()).expect("an answer"));
+    assert_eq!(by_head, (head.clone(), 0, vec!["checked".into()]));
+
+    shelf.keep_branches(&[post.base.clone()].into()).expect("let go");
+    assert!(!shelf.holds(&head).expect("a look"));
+    assert!(shelf.holds(&post.base).expect("a look"), "main's stays");
+}
+
+#[test]
 fn a_shelf_keeps_the_last_few() {
     let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
@@ -278,7 +365,7 @@ fn a_shelf_keeps_the_last_few() {
         .map(|file| file.expect("a file").file_name().to_string_lossy().into_owned())
         .collect();
     kept.sort_unstable();
-    let mut last: Vec<String> = commits[2..].iter().map(|commit| format!("{commit}.json")).collect();
+    let mut last: Vec<String> = commits[2..].iter().map(|commit| format!("{commit}.gz")).collect();
     last.sort_unstable();
     assert_eq!(kept, last);
 }

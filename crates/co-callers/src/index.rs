@@ -80,4 +80,14 @@ impl Index {
     pub fn commit(&self) -> &Sha {
         &self.commit
     }
+
+    /// The index as a file holds it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+
+    /// The index that `bytes` hold.
+    pub fn read(bytes: &[u8]) -> serde_json::Result<Index> {
+        serde_json::from_slice(bytes)
+    }
 }

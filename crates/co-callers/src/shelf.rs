@@ -1,11 +1,14 @@
-//! The indexes on disk, one file for each commit, the last few alone.
+//! The indexes on disk, packed, one file for each commit: the last few of main, and one for each branch under review.
 
 use crate::{Answer, Asked, Index};
 use co_core::{Command, CommandRunner, IfThere as _, Refuses, Replace as _, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
-use std::collections::BTreeMap;
-use std::fs;
-use std::io;
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -17,7 +20,7 @@ const BEHIND: &str = "--max-count=400";
 /// How long git may take to list them.
 const GIT: Duration = Duration::from_secs(10);
 /// The ending of an index's file.
-const ENDING: &str = "json";
+const ENDING: &str = "gz";
 
 /// The folder of a repository's indexes.
 #[derive(Clone, Debug)]
@@ -55,15 +58,24 @@ impl Shelf {
         Shelf(state.join("callers").join(repo.to_string()))
     }
 
-    /// Keeps `index`, and lets go of the oldest beyond the last few.
+    /// The indexes of branches, which stand apart from those of main.
+    fn branches(&self) -> Shelf {
+        Shelf(self.0.join("branches"))
+    }
+
+    /// Whether it has the index of `commit`, a branch's too.
+    pub fn holds(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        for path in [self.path(commit), self.branches().path(commit)] {
+            if path.try_exists().map_err(failed(&path))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Keeps `index`, one of main, and lets go of the oldest beyond the last few.
     pub fn keep(&self, index: &Index) -> Result<(), ShelfError> {
-        self.0.make_own().map_err(failed(&self.0))?;
-        let path = self.path(index.commit());
-        let bytes = serde_json::to_vec(index).map_err(|source| ShelfError::Garbled {
-            path: path.clone(),
-            source,
-        })?;
-        path.replace_with(&bytes).map_err(failed(&path))?;
+        self.put(index)?;
         let mut kept: Vec<(SystemTime, PathBuf)> = self.kept()?.into_values().collect();
         kept.sort_unstable();
         for (_, old) in kept.iter().rev().skip(KEPT) {
@@ -72,35 +84,79 @@ impl Shelf {
         Ok(())
     }
 
-    /// What `asked` reaches, by the index of its base or of the nearest commit before it that has one.
-    pub fn reaches(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Answer, ShelfError> {
-        let kept = self.kept()?;
-        let none = || Answer::NoIndex {
-            base: asked.base.clone(),
-        };
-        if kept.is_empty() {
-            return Ok(none());
-        }
-        let path = match kept.get(asked.base.as_str()) {
-            Some((_, path)) => path,
-            None => {
-                let args = ["rev-list", BEHIND, asked.base.as_str(), "--"];
-                let before = runner.run(&Command::git(args, GIT).cwd(asked.clone))?.checked()?;
-                let before = String::from_utf8_lossy(&before.stdout).into_owned();
-                match before.lines().find_map(|commit| kept.get(commit)) {
-                    Some((_, path)) => path,
-                    None => return Ok(none()),
-                }
+    /// Keeps `index`, one of a branch, until [`Shelf::keep_branches`] lets it go.
+    pub fn keep_branch(&self, index: &Index) -> Result<(), ShelfError> {
+        self.branches().put(index)
+    }
+
+    /// Lets go of the index of each branch whose head is none of `heads`.
+    pub fn keep_branches(&self, heads: &BTreeSet<Sha>) -> Result<(), ShelfError> {
+        for (commit, (_, path)) in self.branches().kept()? {
+            if !heads.contains(&commit) {
+                fs::remove_file(&path).if_there().map_err(failed(&path))?;
             }
-        };
-        let Some(bytes) = fs::read(path).if_there().map_err(failed(path))? else {
-            return Ok(none());
-        };
-        let index: Index = serde_json::from_slice(&bytes).map_err(|source| ShelfError::Garbled {
+        }
+        Ok(())
+    }
+
+    fn put(&self, index: &Index) -> Result<(), ShelfError> {
+        self.0.make_own().map_err(failed(&self.0))?;
+        let path = self.path(index.commit());
+        let bytes = index.written().map_err(|source| ShelfError::Garbled {
             path: path.clone(),
             source,
         })?;
-        Ok(index.reaches(asked, runner)?)
+        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+        let packed = packed.write_all(&bytes).and_then(|()| packed.finish());
+        path.replace_with(&packed.map_err(failed(&path))?)
+            .map_err(failed(&path))
+    }
+
+    /// What `asked` reaches, by the index of its head, else of its base or of the nearest commit before that has one.
+    pub fn reaches(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Answer, ShelfError> {
+        if let Some(index) = self.branches().read(&asked.head)? {
+            return Ok(index.reaches(asked, runner)?);
+        }
+        let index = match self.read(&asked.base)? {
+            Some(index) => Some(index),
+            None => self.before(asked, runner)?,
+        };
+        match index {
+            Some(index) => Ok(index.reaches(asked, runner)?),
+            None => Ok(Answer::NoIndex {
+                base: asked.base.clone(),
+            }),
+        }
+    }
+
+    /// The index of the nearest commit before the base that has one.
+    fn before(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Index>, ShelfError> {
+        let kept = self.kept()?;
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        let args = ["rev-list", BEHIND, asked.base.as_str(), "--"];
+        let before = runner.run(&Command::git(args, GIT).cwd(asked.clone))?.checked()?;
+        let before = String::from_utf8_lossy(&before.stdout).into_owned();
+        let mut commits = before.lines().filter_map(|line| line.parse::<Sha>().ok());
+        match commits.find(|commit| kept.contains_key(commit)) {
+            Some(commit) => self.read(&commit),
+            None => Ok(None),
+        }
+    }
+
+    /// The index of `commit`; none where it is not kept.
+    fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
+        let path = self.path(commit);
+        let Some(file) = File::open(&path).if_there().map_err(failed(&path))? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        GzDecoder::new(BufReader::new(file))
+            .read_to_end(&mut bytes)
+            .map_err(failed(&path))?;
+        let index = Index::read(&bytes);
+        index.map(Some).map_err(|source| ShelfError::Garbled { path, source })
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {
@@ -108,7 +164,7 @@ impl Shelf {
     }
 
     /// The files of the indexes by their commits, each with when it was written.
-    fn kept(&self) -> Result<BTreeMap<String, (SystemTime, PathBuf)>, ShelfError> {
+    fn kept(&self) -> Result<BTreeMap<Sha, (SystemTime, PathBuf)>, ShelfError> {
         let mut kept = BTreeMap::new();
         let Some(files) = fs::read_dir(&self.0).if_there().map_err(failed(&self.0))? else {
             return Ok(kept);
@@ -120,7 +176,7 @@ impl Shelf {
                 && let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))?
             {
                 let written = about.modified().map_err(failed(&path))?;
-                kept.insert(commit.to_string(), (written, path));
+                kept.insert(commit, (written, path));
             }
         }
         Ok(kept)

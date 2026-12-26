@@ -438,6 +438,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-sys",
+ "flate2",
  "serde",
  "serde_json",
  "tempfile",
@@ -948,6 +949,7 @@ dependencies = [
 name = "co-watch"
 version = "0.1.0"
 dependencies = [
+ "co-callers",
  "co-core",
  "co-docker",
  "co-fixtures",
