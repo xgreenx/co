@@ -119,11 +119,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The bonds of the rows of `task`, by the `shares` cells of its plan and of every other open task's. A dropped row has
     /// none, and the rows of another task whose texts stay with its members are passed over.
     pub fn bonds_of(&self, task: &TaskId) -> Result<Bonds, CompanyError> {
+        self.bonds_among(&self.store.as_ref().tasks()?.tasks, task)
+    }
+
+    /// [`Company::bonds_of`], where `tasks` are all.
+    fn bonds_among(
+        &self,
+        tasks: &[Arc<Task>],
+        task: &TaskId,
+    ) -> Result<Bonds, CompanyError> {
         let store = self.store.as_ref();
         let closed = self.build.closed_tasks()?;
         let mut dropped = BTreeSet::new();
         let mut shared = Vec::new();
-        for one in store.tasks()?.tasks {
+        for one in tasks {
             let own = one.id == task.as_str();
             if !own && (!one.open() || closed.named(&one.id).is_some()) {
                 continue;
@@ -166,16 +175,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(bonds)
     }
 
-    /// The bonds of each row of `task` that the write `planned` added or changed, a line each.
+    /// The bonds of each row of `task`, one of `tasks`, that the write `planned` added or changed, a line each.
     pub fn bonds_told(
         &self,
+        tasks: &[Arc<Task>],
         task: &TaskId,
         planned: &Planned,
     ) -> Result<Vec<String>, CompanyError> {
         if planned.file != HandFile::Plan {
             return Ok(Vec::new());
         }
-        let bonds = self.bonds_of(task)?;
+        let bonds = self.bonds_among(tasks, task)?;
         let (before, after) = (
             Plan::from(planned.before.as_str()),
             Plan::from(planned.after.as_str()),

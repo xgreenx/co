@@ -3,6 +3,7 @@
 use co_core::TaskId;
 use co_fixtures::tasks::REPO;
 use co_review::plan::HandFile;
+use co_store::task::Tasks as _;
 
 use crate::fixture::{
     Desk,
@@ -57,7 +58,8 @@ fn a_bond_stands_at_both_ends_though_one_row_names_it() -> Outcome {
         [format!("shares the marks with {id}/Marks")]
     );
     assert_eq!(
-        desk.co("team-lead").bonds_told(id, &planned)?,
+        desk.co("team-lead")
+            .bonds_told(&desk.store().tasks()?.tasks, id, &planned)?,
         [
             format!("{id}/Stream shares the marks with {id}/Marks"),
             format!("{id}/Marks shares the marks with {id}/Stream"),
@@ -93,6 +95,28 @@ fn a_bond_of_another_task_stands_at_its_other_end_too() -> Outcome {
         bonds(&desk, &page, "Stream")?,
         [format!("shares the marks with {}/Marks", desk.id())]
     );
+    Ok(())
+}
+
+/// The task of `Marks` stays with its members. Break: read its plan for the readers of the other task.
+#[test]
+fn a_bond_of_a_task_that_stays_with_its_members_is_told_there_alone() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    let page: TaskId = desk.open_task("The page")?.parse()?;
+    let kept = format!("task = \"\"\nclosed = [\"{}\"]\n", desk.id());
+    let at = tempfile::tempdir()?;
+    let desk = desk.with_settings(at.path(), "notes.toml", &kept)?;
+    let stream = plan(&[("Stream", REPO, "–", "open")]);
+    let mut other = desk.rewrite(HandFile::Plan, &stream, None);
+    other.task_id = &page;
+    desk.co("manager").plan(&other)?;
+    let shares = format!("{page}/Stream: the marks");
+    let marks = plan(&[("Marks", SECOND_REPO, &shares, "open")]);
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &marks, None))?;
+
+    assert_eq!(bonds(&desk, &page, "Stream")?, [] as [&str; 0]);
+    assert_eq!(bonds(&desk, desk.id(), "Marks")?.len(), 1);
     Ok(())
 }
 

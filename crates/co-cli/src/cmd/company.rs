@@ -784,14 +784,15 @@ impl Post<'_, '_> {
                 .map(|line| format!("{id}: {line}\n"))
                 .collect::<String>(),
         )?;
-        let astray = planned.astray(&task, &co.store.tasks()?.tasks);
+        let tasks = co.store.tasks()?.tasks;
+        let astray = planned.astray(&task, &tasks);
         self.out.print(
             astray
                 .iter()
                 .map(|line| format!("{id}: {line}\n"))
                 .collect::<String>(),
         )?;
-        let bonds = co.bonds_told(id, planned)?;
+        let bonds = co.bonds_told(&tasks, id, planned)?;
         self.out.print(
             bonds
                 .iter()

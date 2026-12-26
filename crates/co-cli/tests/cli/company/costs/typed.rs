@@ -188,7 +188,7 @@ pub(super) const TYPED: &[Typed] = &[
     ])
     .then(&[NAMED]),
     typed("team-lead", "plan row --set points=2 $TASK/Menu")
-        .may(&[LOGS, STAMPS])
+        .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("developer", "plan steps $TASK/Menu").may(&[NAMED]),
     typed("developer", "decision list $TASK").may(&[NAMED]),
