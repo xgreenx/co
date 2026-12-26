@@ -2,7 +2,10 @@
 
 use std::{
     collections::BTreeSet,
-    fs::OpenOptions,
+    fs::{
+        self,
+        OpenOptions,
+    },
     io::Write as _,
     path::Path,
     sync::{
@@ -150,6 +153,26 @@ fn a_task_that_stays_with_its_members_has_no_page_there() {
         refused.to_string(),
         "co task show: T-0008 stays with its members"
     );
+}
+
+/// T-0008 stays with its members, and an order asks nobody who they are. Break: print what its rows share as any task's.
+#[test]
+fn the_order_of_a_task_that_stays_with_its_members_tells_not_what_its_rows_share() {
+    let folder = TaskFolder::open();
+    let open = folder.staffed().id;
+    folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    let mail = tempfile::tempdir().expect("a folder");
+    let orders = TellsOrders(folder.kept(mail.path()));
+    for (task, told) in [(open.as_str(), true), ("T-0008", false)] {
+        let plan = "| task | owner | points | shares | state |\n|---|---|---|---|---|\n\
+                    | Oven: it bakes | free (developer) | 1 | – | open |\n\
+                    | Menu: it lists | free (developer) | 1 | Oven: the prices | open |\n";
+        fs::write(folder.root().join(task).join("plan.md"), plan).expect("a plan");
+        let which = Which::RowsOf(task.parse().expect("a task"));
+        let order = orders.serve(which).expect("the order").text;
+        assert!(order.contains(&format!("{task}/Menu")), "{order}");
+        assert_eq!(order.contains("the prices"), told, "{order}");
+    }
 }
 
 /// A page rests on the tasks that the store keeps read, so a line still being written to the log hides nothing. Break:

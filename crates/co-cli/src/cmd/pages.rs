@@ -230,7 +230,14 @@ impl Pages<'_> {
         Ok(format!("{page}{closed}{looks}{split}{}", decided.page()))
     }
 
-    /// The order `which`, each row with how far it is.
+    /// Whether the texts of `task` stay with its members.
+    fn stays_with_members(&self, task: &TaskId) -> Result<bool, Refusal> {
+        let closed = self.company.build.closed_tasks();
+        let closed = closed.map_err(|e| Refusal::new(format!("co order: {e}")))?;
+        Ok(closed.named(task.as_str()).is_some())
+    }
+
+    /// The order `which`, each row with how far it is and, but for a task whose texts stay with its members, what it shares.
     pub fn order(&self, which: &Which) -> Result<Ordered, Refusal> {
         let (order, task) = match which {
             Which::Tasks => {
@@ -244,8 +251,11 @@ impl Pages<'_> {
         };
         let short = task.is_none();
         let bonds = match &task {
-            Some(task) => self.company.bonds_of(task)?,
-            None => Bonds::default(),
+            // An order asks nobody who they are, and what a row shares is a text of its task.
+            Some(task) if !self.stays_with_members(task)? => {
+                self.company.bonds_of(task)?
+            }
+            _ => Bonds::default(),
         };
         let now = Timestamp::now();
         let stages = (self.stages)(Ask { task });

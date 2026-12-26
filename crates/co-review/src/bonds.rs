@@ -46,11 +46,17 @@ pub struct Bond {
     pub with: Subtask,
     /// What both hold to.
     pub what: String,
+    /// No plan has the other row any more: it went, or has another id.
+    pub gone: bool,
 }
 
 impl fmt::Display for Bond {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "shares {} with {}", self.what, self.with)
+        write!(f, "shares {} with {}", self.what, self.with)?;
+        match self.gone {
+            true => f.write_str(", which no plan has now: mend its cell `shares`"),
+            false => Ok(()),
+        }
     }
 }
 
@@ -75,6 +81,8 @@ impl Bonds {
 /// Why a row's `shares` cell does not stand.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Unbound {
+    /// It names its own row.
+    Itself,
     /// No plan has the row it names.
     Nowhere,
     /// Both rows work in this repository alone, where one request can hold them.
@@ -84,6 +92,7 @@ enum Unbound {
 impl fmt::Display for Unbound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Unbound::Itself => f.write_str("which is the row itself"),
             Unbound::Nowhere => f.write_str("which no plan has"),
             Unbound::Together(repo) => write!(
                 f,
@@ -117,7 +126,8 @@ impl End<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The bonds of the rows of `task`, by the `shares` cells of its plan and of every other open task's. A dropped row has
-    /// none, and the rows of another task whose texts stay with its members are passed over.
+    /// none, one that no plan has is named as gone, and the rows of another task whose texts stay with its members are passed
+    /// over.
     pub fn bonds_of(&self, task: &TaskId) -> Result<Bonds, CompanyError> {
         self.bonds_among(&self.store.as_ref().tasks()?.tasks, task)
     }
@@ -130,43 +140,49 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Bonds, CompanyError> {
         let store = self.store.as_ref();
         let closed = self.build.closed_tasks()?;
-        let mut dropped = BTreeSet::new();
-        let mut shared = Vec::new();
+        let mut plans: BTreeMap<TaskId, Arc<Plan>> = BTreeMap::new();
         for one in tasks {
             let own = one.id == task.as_str();
             if !own && (!one.open() || closed.named(&one.id).is_some()) {
                 continue;
             }
-            let Ok(of) = one.id.parse::<TaskId>() else {
-                continue;
-            };
-            for row in store.plan(&one.id)?.every() {
-                let end = Subtask {
-                    task: of.clone(),
-                    row: row.id().to_owned(),
-                };
-                if row.closed() && !row.done() {
-                    dropped.insert(end);
-                    continue;
-                }
+            if let Ok(of) = one.id.parse() {
+                plans.insert(of, store.plan(&one.id)?);
+            }
+        }
+        let mut shared = Vec::new();
+        for (of, plan) in &plans {
+            for row in plan.every().iter().filter(|row| !row.dropped()) {
                 for share in row.shares.iter().flatten() {
-                    let other = share.with(&of);
-                    if own || other.task == *task {
-                        shared.push((end.clone(), other, share.what.clone()));
+                    let other = share.with(of);
+                    if of == task || other.task == *task {
+                        let one = Subtask {
+                            task: of.clone(),
+                            row: row.id().to_owned(),
+                        };
+                        shared.push((one, other, share.what.clone()));
                     }
                 }
             }
         }
         let mut bonds = Bonds::default();
         for (one, other, what) in shared {
-            if dropped.contains(&one) || dropped.contains(&other) {
+            // The other row may be of a task that ended.
+            let plan = match plans.get(&other.task) {
+                Some(plan) => Arc::clone(plan),
+                None => store.plan(other.task.as_str())?,
+            };
+            let there = plan.every().iter().find(|row| row.id() == other.row);
+            if there.is_some_and(Row::dropped) {
                 continue;
             }
-            for (here, there) in [(&one, &other), (&other, &one)] {
+            let gone = there.is_none();
+            for (here, with) in [(&one, &other), (&other, &one)] {
                 if here.task == *task {
                     let bond = Bond {
-                        with: there.clone(),
+                        with: with.clone(),
                         what: what.clone(),
+                        gone,
                     };
                     bonds.add(here.row.clone(), bond);
                 }
@@ -231,6 +247,11 @@ impl Company<'_> {
             for share in shares {
                 let other = share.with(rewrite.task_id);
                 let own = other.task == *rewrite.task_id;
+                if own && other.row == row.id() {
+                    let itself = Unbound::Itself;
+                    faults.push(format!("- {} shares with {other}, {itself}", row.id()));
+                    continue;
+                }
                 if stood && !own {
                     continue;
                 }

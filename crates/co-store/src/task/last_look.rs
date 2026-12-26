@@ -8,15 +8,20 @@ use std::{
 
 use co_core::{
     At,
+    Beginning,
     Body,
     Event,
     Found,
     LookOpened,
+    OneLine as _,
     PullRequestRef,
 };
 
 use super::Task;
 use crate::plan::Row;
+
+/// The most letters of what a look found that a list of rows shows.
+const FOUND_SHOWN: usize = 150;
 
 /// The open look at a plan row. The row's last take names who built it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +79,12 @@ impl fmt::Display for EndedLook {
             Found::Works(saw) => ("it works", saw),
             Found::Fails(saw) => ("it does not work", saw),
         };
-        write!(f, "{by} saw at {} that {works}: {saw}", self.at)
+        write!(
+            f,
+            "{by} saw at {} that {works}: {}",
+            self.at,
+            saw.one_line()
+        )
     }
 }
 
@@ -154,13 +164,14 @@ impl Task {
     }
 
     /// What whoever may take `row` reads of it where a look found that it does not work and nobody took it since: that it is
-    /// built, and the first line of what was found.
+    /// built, and the first words of what was found.
     pub fn reopened(&self, row: &str) -> Option<String> {
         let RowLook::Failed(look) = self.row_looks.get(row)? else {
             return None;
         };
         let (Found::Works(saw) | Found::Fails(saw)) = &look.found;
         let first = saw.lines().next().unwrap_or_default();
+        let first = first.first_words(FOUND_SHOWN);
         Some(format!("built; the last look found: {first}"))
     }
 

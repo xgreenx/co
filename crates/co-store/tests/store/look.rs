@@ -158,7 +158,7 @@ fn a_look_goes_with_a_new_take_and_with_the_rows_end() {
     );
 }
 
-/// Breaks: forget what a look saw once somebody mends the row; call it unmended beside a new request, or one that nobody
+/// Breaks: forget what a look saw once somebody mends the row; print it on two lines; call it unmended beside a new request, or one that nobody
 /// found broken; or name among the closed rows one that was mended.
 #[test]
 fn what_a_look_saw_stands_after_it() {
@@ -170,7 +170,7 @@ fn what_a_look_saw_stands_after_it() {
         name: "rel-1".into(),
     };
     case.after("local_other", looks);
-    case.ended(Found::Fails("the second is missing".into()));
+    case.ended(Found::Fails("the second\nis missing".into()));
 
     let task = case.taken("local_third", "dev-3");
     let tells = task.look_tells("Menu").expect("the last look");

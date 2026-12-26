@@ -493,6 +493,11 @@ impl Row {
         more.is_some_and(|more| more.starts_with(|c| !name_char(c)))
     }
 
+    /// Whether it was given up: it is over and nothing of it was done.
+    pub fn dropped(&self) -> bool {
+        self.closed() && !self.done()
+    }
+
     /// Whether it is closed as done.
     pub fn done(&self) -> bool {
         self.standing() == DONE
