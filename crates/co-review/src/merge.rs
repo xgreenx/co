@@ -579,8 +579,9 @@ impl Company<'_, Store> {
         by: &Merging<'_, G, A>,
         request: &MergeRequest,
     ) -> Result<(Option<String>, Option<Yes>), Refusal> {
-        match by.files.map_or(Ok(Files::Pass(None)), |files| files.lets(request))? {
+        match by.files.map_or(Ok(Files::Elsewhere), |files| files.lets(request))? {
             Files::Pass(told) => Ok((told, None)),
+            Files::Elsewhere => Ok((None, None)),
             Files::Faulty(why) => {
                 let yes = self.yes_over(request, &request.pr, &why)?;
                 Ok((Some(why), Some(yes)))

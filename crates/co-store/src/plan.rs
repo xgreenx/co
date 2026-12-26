@@ -683,20 +683,21 @@ impl Plan {
     }
 
     /// The text with a row more, `cells` by the headings they stand under and `label` in its first column: the last of
-    /// the last table that has a column for each of them, or of one added at the end. A column that `cells` leaves out
-    /// is empty.
-    pub fn with_new_row(&self, label: &str, cells: &[(&str, &str)]) -> String {
+    /// the last table that has a column for each of them, or of one added at the end. `more` are cells that such a table
+    /// may have no column for, which leaves them out. A column that neither names is empty.
+    pub fn with_new_row(&self, label: &str, cells: &[(&str, &str)], more: &[(&str, &str)]) -> String {
         let heads = |name: &str, held: &str| name == held || [name, held].iter().all(|name| FILES.contains(name));
         let has = |table: &&Table| {
             let mut names = cells.iter().map(|(name, _)| *name);
             names.all(|name| table.header.iter().any(|held| heads(name, held)))
         };
         let Some(table) = self.tables.iter().rfind(has) else {
-            let header: Vec<&str> = iter::once("task").chain(cells.iter().map(|(name, _)| *name)).collect();
-            let row: Vec<&str> = iter::once(label).chain(cells.iter().map(|(_, cell)| *cell)).collect();
+            let all = || cells.iter().chain(more);
+            let header: Vec<&str> = iter::once("task").chain(all().map(|(name, _)| *name)).collect();
+            let row: Vec<&str> = iter::once(label).chain(all().map(|(_, cell)| *cell)).collect();
             return self.with_row("## Rows", &header, &row);
         };
-        let given = |held: &str| cells.iter().find(|(name, _)| heads(name, held));
+        let given = |held: &str| cells.iter().chain(more).find(|(name, _)| heads(name, held));
         let rest = table.header.iter().skip(1);
         let rest = rest.map(|held| given(held).map_or("", |(_, cell)| *cell));
         self.with_line_in(table, &iter::once(label).chain(rest).collect::<Vec<_>>())

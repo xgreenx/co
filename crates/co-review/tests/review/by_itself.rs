@@ -1,6 +1,5 @@
 //! What keeps a merge line from merging by itself: a complete one is kept by nothing, and each reason alone keeps it.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
@@ -13,15 +12,15 @@ use co_fixtures::github::{FakeGitHub, TRUNK, app};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
 use co_github::{
-    Act, Committed, JobAttempt, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
+    Act, Ci, Committed, JobAttempt, Login, MainRow, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
 use co_review::by_itself::{Found, Hand, Judging, Leaves, MergeLines};
-use co_review::merge::{Files, HeadFiles, MergeRequest};
+use co_review::merge::Files;
 use co_store::roster::Change;
 
-use crate::fixture::{Desk, LATER, Outcome, RUN, Told};
+use crate::fixture::{Checks, Desk, LATER, Outcome, RUN, Told};
 use crate::merge::github;
 
 /// When the head was made, and a moment on each side of it.
@@ -91,21 +90,7 @@ struct Complete {
     github: FakeGitHub,
     lines: Lines,
     mains: Vec<MainRow>,
-    files: Checked,
-}
-
-/// A check of a merge's files: what it finds, and how often it was asked.
-#[derive(Default)]
-struct Checked {
-    faulty: Option<String>,
-    asked: Cell<usize>,
-}
-
-impl HeadFiles for Checked {
-    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
-        self.asked.set(self.asked.get() + 1);
-        Ok(self.faulty.clone().map_or(Files::Pass(None), Files::Faulty))
-    }
+    files: Checks,
 }
 
 impl Complete {
@@ -130,7 +115,7 @@ impl Complete {
             github,
             lines: Lines(BTreeMap::from([(URL.to_owned(), vec![line(URL, &[])?])])),
             mains,
-            files: Checked::default(),
+            files: Checks::telling(Ok(Files::Pass(None))),
         };
         for workflow in ["ci.yml", "macos.yml"] {
             request.pushes(workflow, vec![pushed(1, workflow, Conclusion::Success)?]);
@@ -143,12 +128,37 @@ impl Complete {
         Complete::on_with(desk, "")
     }
 
+    /// One whose repository has no check on GitHub: the settings check, which tells `tells`, is its only one.
+    fn unchecked(tells: Result<Files, String>) -> Outcome<Complete> {
+        let mut request = Complete::open()?;
+        request.desk = Desk::open()?
+            .approved(URL)?
+            .with_merge_table(&Complete::table("settings_check = true", ""))?;
+        let ci = request.ci()?;
+        ci.required.clear();
+        ci.state = None;
+        request.mains.clear();
+        request.files = Checks::telling(tells);
+        Ok(request)
+    }
+
+    /// How its checks stand.
+    fn ci(&mut self) -> Outcome<&mut Ci> {
+        Ok(self.github.ci.get_mut(URL).ok_or("PR 9's checks")?)
+    }
+
     /// `desk`, where requests of the company's repo may merge by themselves, with `more` rows of the merge gate.
     fn on_with(desk: Desk, more: &str) -> Outcome<Desk> {
-        desk.with_merge_table(&format!(
-            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n\
+        desk.with_merge_table(&Complete::table("", more))
+    }
+
+    /// The table under which requests of the company's repo merge by themselves, with one `line` more, and `more` rows
+    /// after it.
+    fn table(line: &str, more: &str) -> String {
+        format!(
+            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n{line}\n\
              [[gate.merge.self.after_merge]]\nrepo = {REPO:?}\njobs = [\"The page\"]\npaths = [\"web/**\"]\n{more}"
-        ))
+        )
     }
 
     /// Has it change `path` alone.
@@ -204,7 +214,7 @@ impl Complete {
     }
 
     /// What tells of it besides GitHub and the store.
-    fn judging(&self) -> Judging<'_, Lines, Checked> {
+    fn judging(&self) -> Judging<'_, Lines, Checks> {
         Judging {
             lines: &self.lines,
             mains: &self.mains,
@@ -363,7 +373,8 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
     ];
     let others: &[(&str, Edit)] = &[
         ("build/runs.toml: unknown field `later`", |request| {
-            request.files.faulty = Some("build/runs.toml: unknown field `later`".to_owned());
+            let fault = "build/runs.toml: unknown field `later`".to_owned();
+            request.files = Checks::telling(Ok(Files::Faulty(fault)));
             Ok(())
         }),
         ("all work is held by", Complete::stop_all_work),
@@ -861,17 +872,77 @@ fn a_hold_stops_a_merge_by_itself_unless_it_leaves_the_requests_row_out() -> Out
 #[test]
 fn faulty_files_keep_a_request_until_the_check_takes_them() -> Outcome {
     let mut request = Complete::open()?;
-    request.files.faulty = Some("build/runs.toml: unknown field `later`".to_owned());
+    let fault = "build/runs.toml: unknown field `later`".to_owned();
+    request.files = Checks::telling(Ok(Files::Faulty(fault)));
     let Standing::Left { why, .. } = request.found()?.standing() else {
         return Err("faulty files keep it".into());
     };
     assert!(why.concat().contains("unknown field `later`"), "{why:?}");
-    request.files = Checked::default();
+    request.files = Checks::telling(Ok(Files::Pass(None)));
     assert!(matches!(request.found()?.standing(), Standing::Merges(_)));
     assert_eq!(request.files.asked.get(), 1);
     request.changes("Cargo.lock");
     assert!(matches!(request.found()?.standing(), Standing::Left { .. }));
     assert_eq!(request.files.asked.get(), 1, "a person merges it anyway");
+    Ok(())
+}
+
+/// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository; let it
+/// stand beside a check that GitHub requires; or pass over a job that runs all the same, or a branch whose jobs are named.
+#[test]
+fn the_settings_check_stands_where_github_requires_none() -> Outcome {
+    let passes = || Complete::unchecked(Ok(Files::Pass(None)));
+    let request = passes()?;
+    assert!(matches!(request.found()?.standing(), Standing::Merges(_)));
+    assert_eq!(request.files.asked.get(), 1);
+    assert_eq!(
+        Complete::unchecked(Ok(Files::Faulty("a stale command".to_owned())))?.leaves()?,
+        ["a stale command"]
+    );
+    let unchecked = "no check is required of it, or none ran at its head";
+    assert_eq!(Complete::unchecked(Ok(Files::Elsewhere))?.leaves()?, [unchecked]);
+    let unmade = Complete::unchecked(Err("the fetch failed".to_owned()))?.found();
+    assert!(unmade.is_err_and(|error| error.to_string().contains("the fetch failed")));
+
+    let mut request = passes()?;
+    request.desk = Complete::on(Desk::open()?.approved(URL)?)?;
+    let unwatched = format!("no [[main]] row of runs.toml names the checks on {TRUNK}");
+    assert_eq!(request.leaves()?, [unchecked, &unwatched], "without the settings' word");
+    assert_eq!(request.files.asked.get(), 0);
+
+    let cases: &[(&str, Edit)] = &[
+        ("none ran at its head", |request| {
+            request.ci()?.required = vec!["tests".to_owned()];
+            Ok(())
+        }),
+        ("these checks failed: lint", |request| {
+            let ci = request.ci()?;
+            ci.state = Some(RollupState::Failure);
+            ci.failing = vec!["lint".to_owned()];
+            Ok(())
+        }),
+        ("its checks still run", |request| {
+            let ci = request.ci()?;
+            ci.state = Some(RollupState::Pending);
+            ci.running = vec!["lint".to_owned()];
+            Ok(())
+        }),
+        ("read what changed first", |request| {
+            request.line()?.sha = OLDER.to_owned();
+            Ok(())
+        }),
+        ("is red: the job", |request| {
+            request.mains = Complete::open()?.mains;
+            request.pushes("ci.yml", vec![pushed(1, "ci.yml", Conclusion::Failure)?]);
+            Ok(())
+        }),
+    ];
+    for (why, edit) in cases {
+        let mut request = passes()?;
+        edit(&mut request)?;
+        let leaves = request.leaves()?;
+        assert!(leaves.iter().any(|leaf| leaf.contains(why)), "{why}: {leaves:?}");
+    }
     Ok(())
 }
 

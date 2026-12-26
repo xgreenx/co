@@ -7,11 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{
-    At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, Refuses, RouteName, StaffLimits, StoreJson, TaskId,
-};
-use co_github::LinkState;
-use co_github::github::{ByPr, GitHub};
+use co_core::{At, Body, Group, Orbit, PullRequestRef, Refusal, Refuses, RouteName, StaffLimits, StoreJson, TaskId};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
@@ -53,13 +49,10 @@ pub struct Printed(pub String);
 /// How many of the owner's decisions hold in each open task of a store that has one, which co-store cannot read itself.
 pub type DecisionCounts = dyn Fn(&ReadStore) -> BTreeMap<String, usize> + Send + Sync;
 
-/// The daemon's answer to [`BoardRoute`]: its store folded from every task's log at each ask, and for the table, each
-/// open task's PR states from GitHub.
+/// The daemon's answer to [`BoardRoute`], from its store as it stands at each ask.
 pub struct Boards {
     /// The store.
     pub store: Arc<ReadStore>,
-    /// Where the table reads PR states.
-    pub github: Arc<dyn GitHub + Send + Sync>,
     /// The log `co publish` writes, which the table names while commits wait.
     pub publish_log: PathBuf,
     /// What the standing members never take.
@@ -78,7 +71,7 @@ impl Boards {
             Form::Json => Board::asked(&self.store, &self.limits, |tasks| self.questions.of(tasks))?
                 .with_decisions(&decisions)
                 .to_json()?,
-            Form::Table => Table::of(&self.store, self.github.as_ref(), &self.publish_log, &decisions)?.to_string(),
+            Form::Table => Table::of(&self.store, &self.publish_log, &decisions)?.to_string(),
         }))
     }
 }
@@ -360,45 +353,6 @@ struct Document<'b> {
     unreadable: &'b BTreeMap<String, String>,
 }
 
-/// What GitHub said of the PRs of some tasks.
-#[derive(Default)]
-pub(crate) struct Links(ByPr<LinkState>);
-
-impl Links {
-    /// The states of each PR of `tasks` that co's sync recorded no merge of, asked of `github` in one question; none
-    /// with no answer.
-    pub(crate) fn of<'t>(github: &dyn GitHub, tasks: impl IntoIterator<Item = &'t Task>) -> Links {
-        let prs: Vec<PullRequestRef> = tasks
-            .into_iter()
-            .flat_map(|task| task.prs.keys().filter(|pr| !task.merged(pr)))
-            .cloned()
-            .collect();
-        Links(github.links(&prs).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co-store: the table shows each PR by its turn, without GitHub's state");
-            ByPr::default()
-        }))
-    }
-
-    /// A line for each PR of `task`, and whether it is open: merged or closed, else whose move it waits on.
-    pub(crate) fn lines(&self, task: &Task) -> Vec<(bool, String)> {
-        let mut carry = NoCarry;
-        let mut turns = task.turns(&mut carry);
-        let line = |pr: &PullRequestRef| {
-            let state = match task.merged(pr) {
-                true => Some(PrState::Merged),
-                false => self.0.get(pr).map(|link| link.state),
-            };
-            if let Some(state @ (PrState::Merged | PrState::Closed)) = state {
-                return Some((false, format!("  {pr}  {state}\n")));
-            }
-            let Ok(turn) = turns.turn(pr);
-            let turn = turn?;
-            Some((true, format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since)))
-        };
-        task.prs.keys().filter_map(line).collect()
-    }
-}
-
 /// `co task list`'s table: each task's place in the order of the tasks, or its orbit before the first order, then its id,
 /// step and title, the open ones in that order, then the closed ones;
 /// under an open task how many of the owner's decisions hold, with their page, and each PR merged or closed, else whose
@@ -407,18 +361,10 @@ impl Links {
 pub struct Table(String);
 
 impl Table {
-    /// The table of `store`: a PR co's sync recorded merged prints so, and each other PR of an open task has its state
-    /// read from `github` in one question; with no answer, those PRs print their move. A line for unpublished commits
-    /// names `publish_log`, and `decisions` counts those that hold in a task.
-    pub fn of(
-        store: &ReadStore,
-        github: &dyn GitHub,
-        publish_log: &Path,
-        decisions: &BTreeMap<String, usize>,
-    ) -> Result<Table, BoardError> {
+    /// The table of `store`: a PR of an open task prints merged or closed where co's sync recorded it so, else its move. A
+    /// line for unpublished commits names `publish_log`, and `decisions` counts those that hold in a task.
+    pub fn of(store: &ReadStore, publish_log: &Path, decisions: &BTreeMap<String, usize>) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
-        let open = lineup.tasks.iter().map(|task| &**task).filter(|task| task.open());
-        let links = Links::of(github, open);
         let mut table = String::new();
         for task in &lineup.tasks {
             let place = match lineup.places.get(&task.id) {
@@ -436,7 +382,7 @@ impl Table {
             if let Some(count) = decisions.get(&task.id) {
                 table += &format!("  decisions that hold: {count}, .tasks/{}/decisions.md\n", task.id);
             }
-            table.extend(links.lines(task).into_iter().map(|(_, line)| line));
+            table.extend(Table::prs(task));
         }
         for (task, error) in &lineup.broken {
             table += &format!("{task}  unreadable     {error}\n");
@@ -449,6 +395,21 @@ impl Table {
             );
         }
         Ok(Table(table))
+    }
+
+    /// A line for each PR of `task`: merged or closed, else whose move it waits on.
+    fn prs(task: &Task) -> Vec<String> {
+        let mut carry = NoCarry;
+        let mut turns = task.turns(&mut carry);
+        let line = |pr: &PullRequestRef| {
+            if let Some(settled) = task.settled.get(pr) {
+                return Some(format!("  {pr}  {}\n", settled.body.state));
+            }
+            let Ok(turn) = turns.turn(pr);
+            let turn = turn?;
+            Some(format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since))
+        };
+        task.prs.keys().filter_map(line).collect()
     }
 }
 

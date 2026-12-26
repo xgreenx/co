@@ -332,6 +332,7 @@ const UNMEASURED: &[&str] = &[
     "deploys",
     "disk-space",
     "drill",
+    "github-calls",
     "gripes",
     "left-approvals",
     "left-free",

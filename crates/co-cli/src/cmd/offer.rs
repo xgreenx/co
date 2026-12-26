@@ -16,7 +16,7 @@ use co_review::plan::Freed;
 use co_review::untaken::Untaken;
 use co_store::Row;
 use co_store::called::{self, called};
-use co_store::roster::{Member, Roster};
+use co_store::roster::Member;
 use co_store::store::Store;
 use co_watch::duty::Tell;
 use co_watch::resolved::{Offer, Offering, Vacancy};
@@ -152,7 +152,7 @@ pub struct LiveOffers {
 impl Offering for LiveOffers {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         let store = self.store.reading();
-        let roster = Roster::of(&**store)?;
+        let roster = store.roster()?;
         let limits = self.build.limits()?;
         let mut company = self.looks.company();
         let MembersNow { busy, turns, rest } = company.members_now(&roster)?;

@@ -12,6 +12,7 @@ mod days;
 mod deploys;
 mod disk_space;
 mod drill;
+mod github_calls;
 mod gripes;
 mod last_merge;
 mod lead_last;
@@ -112,6 +113,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["drill"],
         start: |starting| starting.drill(),
+    },
+    Timed {
+        names: &["github-calls"],
+        start: |starting| starting.github_calls(),
     },
     Timed {
         names: &["gripes"],
