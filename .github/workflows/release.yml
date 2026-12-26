@@ -74,9 +74,10 @@ jobs:
           { echo version=yes; echo build=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
 
   # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
-  # on no output. A state of main is tried once. A version is tried twelve times, one after the other. No newer push stops
-  # a build that goes on; of the states of main that wait for it the newest alone stays. A try that had a machine is the
-  # last, whatever its result. The build waits for `ci`: in queues of their own the two would keep different states.
+  # on no output. A state of main is tried once. A version is tried three times, one after the other; where none had a
+  # machine, a person runs the workflow's run again. No newer push stops a build that goes on; of the states of main that
+  # wait for it the newest alone stays. A try that had a machine is the last, whatever its result. The build waits for
+  # `ci`: in queues of their own the two would keep different states.
   build:
     name: Build
     needs: [ci, number]
@@ -185,102 +186,12 @@ jobs:
     env: *env
     steps: *steps
 
-  build-fourth:
-    name: Build, fourth try
-    needs: [number, build-third]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-third.result) && !needs.build-third.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-fifth:
-    name: Build, fifth try
-    needs: [number, build-fourth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-fourth.result) && !needs.build-fourth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-sixth:
-    name: Build, sixth try
-    needs: [number, build-fifth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-fifth.result) && !needs.build-fifth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-seventh:
-    name: Build, seventh try
-    needs: [number, build-sixth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-sixth.result) && !needs.build-sixth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-eighth:
-    name: Build, eighth try
-    needs: [number, build-seventh]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-seventh.result) && !needs.build-seventh.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-ninth:
-    name: Build, ninth try
-    needs: [number, build-eighth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-eighth.result) && !needs.build-eighth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-tenth:
-    name: Build, tenth try
-    needs: [number, build-ninth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-ninth.result) && !needs.build-ninth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-eleventh:
-    name: Build, eleventh try
-    needs: [number, build-tenth]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-tenth.result) && !needs.build-tenth.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
-  build-twelfth:
-    name: Build, twelfth try
-    needs: [number, build-eleventh]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-eleventh.result) && !needs.build-eleventh.outputs.machine }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    outputs: *outputs
-    env: *env
-    steps: *steps
-
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
   # helps then: the version needs a new number.
   publish:
     name: Publish
-    needs: [ci, number, build, build-second, build-third, build-fourth, build-fifth, build-sixth, build-seventh, build-eighth, build-ninth, build-tenth, build-eleventh, build-twelfth]
+    needs: [ci, number, build, build-second, build-third]
     if: ${{ !cancelled() && needs.ci.result == 'success' && join(needs.*.outputs.sha256, '') != '' }}
     concurrency:
       # Of the states of main one is published at a time; a version waits for nothing.
