@@ -10,7 +10,7 @@ use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
 use co_page::table::{Awaited, Awaits, Plain, RequestState, Sum, Table, TableRoute, TableRow, WorkTable};
 use co_shown::Line;
-use co_store::{Points, Stage};
+use co_store::{OwnerWords, Points, Stage};
 
 use crate::day::{HIDDEN, at, created, settled};
 use crate::mail::Desk;
@@ -65,7 +65,7 @@ pub(crate) fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing 
         steps: Some(StepsDone { done: 1, all: 3 }),
         time: None,
         next: next.to_owned(),
-        unnamed: None,
+        for_owner: None,
         merged: 0,
         requests: requests.collect(),
         drafts: Vec::new(),
@@ -212,7 +212,10 @@ fn a_waiting_row_lists_what_it_waits_for() {
     );
     desk.said.asks(question());
     let waiting = Standing {
-        unnamed: Some("waits for".to_owned()),
+        for_owner: Some(OwnerWords {
+            says: "waits for".to_owned(),
+            lists: true,
+        }),
         ..standing(Stage::Waiting, "waits for `Till`", &[])
     };
     let stages = Stages {

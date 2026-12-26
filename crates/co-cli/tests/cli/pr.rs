@@ -230,7 +230,11 @@ impl Case {
         );
         let script = [
             "#!/bin/sh".to_owned(),
-            format!("echo \"$*\" >> '{}'", self.calls().display()),
+            // `cat` adds a call in one write: two go out at once, and a shell writes a long one in several parts.
+            format!(
+                "echo \"$*\" > '{calls}'.$$; cat '{calls}'.$$ >> '{calls}'",
+                calls = self.calls().display()
+            ),
             "case \"$*\" in".to_owned(),
             format!("\"pr view {NEW} \"*) echo '{}' ;;", viewed(NEW)),
             format!("\"pr view {LATER} \"*) echo '{}' ;;", viewed(LATER)),
@@ -931,7 +935,19 @@ struct Listed<'a> {
     additions: u64,
     deletions: u64,
     files: Nodes<Changed<'a>>,
-    commits: Nodes<Tip<'a>>,
+    head: Nodes<Tip<'a>>,
+    commits: Nodes<Held>,
+}
+
+/// One of its commits.
+#[derive(Serialize)]
+struct Held {
+    commit: Oid,
+}
+
+#[derive(Serialize)]
+struct Oid {
+    oid: String,
 }
 
 #[derive(Serialize)]
@@ -978,12 +994,17 @@ impl<'a> Listed<'a> {
             files: Nodes {
                 nodes: vec![Changed { path }],
             },
-            commits: Nodes {
+            head: Nodes {
                 nodes: vec![Tip {
                     commit: Committed {
                         committed_date: "2026-01-02T03:04:05Z",
                         status_check_rollup: Some(Rollup { state: "SUCCESS" }),
                     },
+                }],
+            },
+            commits: Nodes {
+                nodes: vec![Held {
+                    commit: Oid { oid: "c".repeat(40) },
                 }],
             },
         }
@@ -1116,7 +1137,8 @@ fn a_join_names_no_commit_that_the_base_brought() {
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(ran.out.starts_with("1 commit put onto the branch of"), "{}", ran.out);
     let body = fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
-    assert!(body.ends_with("**Joined**\n\n- c.txt\n"), "{body}");
+    let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
+    assert!(body.ends_with(&line), "{body}");
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
-    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WATCHER, WordId, Work,
+    At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, OneLine as _, PERFORMANCE_ENGINEER, PassedOver,
+    PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, TooLong, WATCHER, WordId, Work,
 };
 use co_github::Seen;
 use co_store::called::called;
@@ -41,6 +41,25 @@ pub trait Settlements: Send + Sync {
 pub trait Secrets: Send + Sync {
     /// The first credential-shaped string in `text`, shortened, or none.
     fn secret(&self, text: &str) -> Option<String>;
+
+    /// `reason` as others read it and a log keeps it. Refused where it is empty, long, takes more than one line or holds a
+    /// credential.
+    fn reason(&self, reason: &str) -> Result<String, Refusal> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(Refusal::new("the reason says why, in words: it is empty."));
+        }
+        if !reason.is_one_line() {
+            return Err(Refusal::new("the reason is one line: others read it in a notice."));
+        }
+        TooLong::check(reason)?;
+        match self.secret(reason) {
+            Some(found) => Err(Refusal::new(format!(
+                "the reason holds a credential ({found}); the log keeps every reason."
+            ))),
+            None => Ok(reason.to_owned()),
+        }
+    }
 
     /// `why`, or that its words are left out where they hold a credential.
     fn clean(&self, why: String) -> String {

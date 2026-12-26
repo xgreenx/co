@@ -302,7 +302,6 @@ impl Shim<'_> {
             out: String::from_utf8_lossy(&done.stdout).into_owned(),
             err: String::from_utf8_lossy(&done.stderr).into_owned(),
             code: done.code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1),
-            told: None,
         })
     }
 }

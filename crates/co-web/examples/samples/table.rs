@@ -7,7 +7,7 @@ use co_core::RowCancelled;
 use co_core::daemon::Serves as _;
 use co_ledger::stages::{Stages, StagesRoute, Standing, StepsDone};
 use co_page::table::{Table, WorkTable};
-use co_store::Stage;
+use co_store::{OwnerWords, Stage};
 
 use crate::{Company, MEMBERS, Outcome, TASKS, Told, talk};
 
@@ -48,7 +48,7 @@ const ROWS: [Row; 7] = [
     (
         "T-0001/Calendar",
         Stage::InReview,
-        "waits for the approval of architect",
+        "waits for the approval of an architect",
         Some("2026-05-04T09:40:00+00:00"),
         &["https://github.com/acme/site/pull/12"],
     ),
@@ -83,7 +83,7 @@ const ROWS: [Row; 7] = [
     (
         "T-0002/Routes",
         Stage::Stopped,
-        "goes on once the owner lifts the stop; it stood at: working: is being written",
+        "Stopped by you. Before that: is being written",
         None,
         &[],
     ),
@@ -119,7 +119,10 @@ pub(crate) fn sample() -> Outcome<Table> {
             steps: (stage == Stage::InReview).then_some(StepsDone { done: 3, all: 5 }),
             time: None,
             next: next.to_owned(),
-            unnamed: (stage == Stage::Waiting).then(|| "waits for".to_owned()),
+            for_owner: (stage == Stage::Waiting).then(|| OwnerWords {
+                says: "waits for".to_owned(),
+                lists: true,
+            }),
             merged: 0,
             requests: Vec::new(),
             drafts: Vec::new(),

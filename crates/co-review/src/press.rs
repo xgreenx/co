@@ -228,12 +228,12 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
                 }
                 StopKind::Conflict => blocks.push(why),
                 StopKind::Approval if approves => {} // the press gives it
-                StopKind::Approval | StopKind::Rule if merges.is_some() => {
+                StopKind::Approval | StopKind::Rule | StopKind::Denied if merges.is_some() => {
                     notes.push(format!(
                         "{why} If you press, we try to merge it anyway; GitHub may refuse."
                     ));
                 }
-                StopKind::Approval | StopKind::Rule => blocks.push(why),
+                StopKind::Approval | StopKind::Rule | StopKind::Denied => blocks.push(why),
                 StopKind::Draft if merges.is_some() => {
                     notes.push(format!(
                         "The author of {pr} hasn't marked it finished. If you press, it is marked finished and merged."

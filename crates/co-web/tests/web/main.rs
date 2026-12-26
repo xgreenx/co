@@ -1400,7 +1400,8 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 }
 
 /// Break: leave out what the page holds, and it gets the whole state at every change; or keep a copy of the answer, and
-/// a page that waits gets an old one at once; or refuse or answer whole a page that knows no topics.
+/// a page that waits gets an old one at once; or refuse or answer whole a page that knows no topics; or let one that asks
+/// for a new look wait for a change.
 #[test]
 fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let held = Held {
@@ -1436,7 +1437,7 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
             table(),
         ),
         (format!("?{known}&topics=staff"), Some(held.clone()), staff()),
-        (format!("?{known}&topics=staff"), Some(held), staff()),
+        (format!("?{known}&topics=staff"), Some(held.clone()), staff()),
     ] {
         let answer = page.get(&format!("/answers/page.stream{query}"));
         assert_eq!(
@@ -1444,8 +1445,25 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
             changes
         );
         let poll = StreamRoute::POLL;
-        assert_eq!(company.asked::<StreamRoute>(), [Stream { known, topics, poll }]);
+        let anew = false;
+        assert_eq!(
+            company.asked::<StreamRoute>(),
+            [Stream {
+                known,
+                topics,
+                poll,
+                anew
+            }]
+        );
     }
+    page.get(&format!("/answers/page.stream?{known}&topics=staff&anew=true"));
+    let asked = Stream {
+        known: Some(held),
+        topics: staff(),
+        poll: Duration::ZERO,
+        anew: true,
+    };
+    assert_eq!(company.asked::<StreamRoute>(), [asked]);
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;

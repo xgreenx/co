@@ -406,6 +406,49 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
     Ok(())
 }
 
+/// GitHub tells an App that may not write workflows that a request with one is blocked: where every check its rules
+/// require passed, the start asks GitHub with the login that merges. Breaks, each in turn: stop at that word, merge while a check runs or where none is required, or tell a
+/// refusal at the start in other words than GitHub's.
+#[test]
+fn a_block_that_the_checks_deny_leaves_the_merge_to_its_start() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let blocked = |passed: &[&str], required: &[&str]| {
+        with(|ci, merge, _| {
+            let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+            ci.passed = names(passed);
+            ci.required = names(required);
+            merge.status = MergeStatus::Blocked;
+            merge.decision = Some(ReviewDecision::Approved);
+        })
+    };
+    let merged = |github: &FakeGitHub| -> Outcome<Result<(), String>> {
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        let mut co = desk.co("manager");
+        let attempt = co.merge(github.merging(), slice::from_ref(&request), |_, _| ()).next();
+        let merged = attempt.ok_or("the attempt")?.merged;
+        Ok(merged.map(|_| ()).map_err(|why| why.to_string()))
+    };
+    let stopped = "does not merge: a required check";
+    for (passed, required) in [(&[][..], &["ci"][..]), (&["ci"], &[])] {
+        let why = merged(&blocked(passed, required)?)?.unwrap_err();
+        assert!(why.contains(stopped), "{passed:?} {required:?}: {why}");
+    }
+    let mut denied = blocked(&["ci"], &["ci"])?;
+    let why = merged(&denied)?.unwrap_err();
+    assert!(why.contains("a rule holds it back") && !why.contains(stopped), "{why}");
+    denied.unblocked = true;
+    assert_eq!(merged(&denied)?, Ok(()));
+    Ok(())
+}
+
 /// Break: tell nothing of the run, and a change of these files merges with no word that nobody ran its tests; take the
 /// missing run for a stop that stands, and it does not merge.
 #[test]

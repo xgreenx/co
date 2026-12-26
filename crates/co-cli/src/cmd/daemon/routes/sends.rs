@@ -8,7 +8,7 @@ use co_messages::envelope::SendRoute;
 use co_messages::files::Files;
 use co_messages::members::KeptBlockers;
 use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
-use co_messages::msg::awaited::Following;
+use co_messages::msg::awaited::OpenBlockers;
 use co_messages::msg::moved::MoveRoute;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::msg::press::judged::Judges;
@@ -48,13 +48,10 @@ impl Common<'_> {
             sending: sending.clone(),
             files,
         };
-        let following = Following {
-            sending: sending.clone(),
-            blockers: Arc::new(KeptBlockers {
-                staff: self.staff.clone(),
-                build: self.daemon.build.clone(),
-            }),
-        };
+        let blockers = OpenBlockers(Arc::new(KeptBlockers {
+            staff: self.staff.clone(),
+            build: self.daemon.build.clone(),
+        }));
         let called = CalledSends {
             sending: sending.clone(),
             board: self.board.clone(),
@@ -93,11 +90,7 @@ impl Common<'_> {
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending, identify.clone())),
-            Arc::new(Served::<awaited::BlockersRoute, _>::of(
-                following.clone(),
-                identify.clone(),
-            )),
-            Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
+            Arc::new(Served::<awaited::BlockersRoute, _>::of(blockers, identify.clone())),
         ]
     }
 }

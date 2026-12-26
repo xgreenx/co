@@ -112,7 +112,9 @@ impl DiffArgs {
             Ok(None) => change,
             // Whoever sees the top of a long change alone knows of them too.
             Ok(Some(questions)) => {
-                format!("your verdict answers the questions at the end of this\n{change}\n{questions}")
+                format!(
+                    "read the end of this before your verdict: what to look at, and the questions it answers\n{change}\n{questions}"
+                )
             }
             Err(why) => format!("{change}\nthe questions of your role were not put: {why}\n"),
         })

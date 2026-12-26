@@ -230,7 +230,7 @@ pub(crate) struct Desk {
     state: TempDir,
     pub(crate) room: Arc<Room>,
     clusters: Clusters,
-    now: Hands,
+    pub(crate) now: Hands,
     pub(crate) duties: Arc<Duties>,
     source: Arc<AlertSource>,
     /// The mailroom's seq once it started, before any message.
