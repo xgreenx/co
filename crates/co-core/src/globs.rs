@@ -35,12 +35,6 @@ impl Globs {
         Ok(Globs { globs, held })
     }
 
-    /// Those that name one path alone, each as written.
-    pub fn plain(&self) -> impl Iterator<Item = &str> {
-        let globs = self.globs.iter().map(String::as_str);
-        globs.filter(|glob| !glob.contains(['*', '?', '[', '{']))
-    }
-
     /// Whether one of them matches `path`.
     pub fn holds(&self, path: &str) -> bool {
         let path = posix(path);

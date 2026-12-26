@@ -34,10 +34,6 @@ use super::{
         FILE,
     },
     head::HeadCheck,
-    named::{
-        NewestMains,
-        Own,
-    },
     staff::RollCall,
 };
 use crate::{
@@ -65,8 +61,6 @@ pub struct MainCheckout<C> {
     pub versions: PathBuf,
     /// The staff whose members the settings may name.
     pub staff: Arc<dyn RollCall + Send + Sync>,
-    /// What holds the files that the settings may name.
-    pub mains: NewestMains,
 }
 
 impl<C: Comes> Follows for MainCheckout<C> {
@@ -145,16 +139,11 @@ impl<C: Comes> Follows for MainCheckout<C> {
         followed
     }
 
-    fn astray(&self) -> Option<Vec<String>> {
+    fn strangers(&self) -> Option<Vec<String>> {
         let build = Build::at(self.folder.join("build"));
         // One that does not read is told by `co settings check` as a fault, and holds the checkout back.
         let expected = build.read::<Expected>(FILE).ok();
-        let mut astray = self.staff.roll().strangers(&build, expected.as_ref())?;
-        astray.extend(self.mains.lacking(Own {
-            repository: &self.repository,
-            root: &self.folder,
-        }));
-        Some(astray)
+        self.staff.roll().strangers(&build, expected.as_ref())
     }
 }
 

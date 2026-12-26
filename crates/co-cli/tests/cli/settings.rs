@@ -42,7 +42,6 @@ use co_cli::{
             follow::MainCheckout,
             head::HeadCheck,
             kept::KeptChecks,
-            named::NewestMains,
             staff::{
                 RollCall,
                 StaffRoll,
@@ -2028,7 +2027,6 @@ impl Origin {
             comes,
             versions: self.folder.path().join("versions"),
             staff: Arc::new(StaffRoll::Unread),
-            mains: NewestMains::of(self.folder.path().join("state")),
         };
         let before = Origin::git(&folder, &["rev-parse", "HEAD"])?;
         let followed = checkout.follow()?;
@@ -2566,13 +2564,12 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
     Ok(())
 }
 
-/// A file that `routing.toml` names and its repository no longer has is told, by the check and to whoever hears of the main
-/// checkout, and refuses nothing. Breaks: tell none; ask the copy for the company's own files, whose newest may be older than
-/// the checkout; or tell a path with a `*`, a file that is there, or one of a repository without a copy.
+/// A file that `routing.toml` names and its repository no longer has is told and refuses nothing. Breaks: tell none; or tell a
+/// path with a `*`, a file that is there, or one of a repository without a copy.
 #[test]
 fn a_review_path_without_its_file_is_told() -> Outcome {
     let checkout = Checkout::open()?;
-    let (root, state) = (checkout.0.path(), checkout.1.path().join("state"));
+    let (root, copies) = (checkout.0.path(), checkout.1.path().join("names"));
     let routing = root.join("build/routing.toml");
     let kinds = "[review.importance]\n";
     let rules = r#"security = [["developer"]]
@@ -2580,11 +2577,6 @@ fn a_review_path_without_its_file_is_told() -> Outcome {
 [[review.path]]
 repo = "lin/tool"
 globs = ["src/kept.rs", "src/moved.rs", "src/gone/**"]
-importance = "security"
-
-[[review.path]]
-repo = "ada/company"
-globs = ["build/routing.toml", "build/none.toml"]
 importance = "security"
 
 [[review.path]]
@@ -2597,7 +2589,7 @@ importance = "security"
         &routing,
         text.replacen(kinds, &format!("{kinds}{rules}"), 1),
     )?;
-    let tool = Mirrors::git_dir(&state.join("copies/names"), &"lin/tool".parse()?);
+    let tool = Mirrors::git_dir(&copies, &"lin/tool".parse()?);
     fs::create_dir_all(&tool)?;
     let from = checkout.1.path().join("tool");
     fs::create_dir_all(from.join("src"))?;
@@ -2609,38 +2601,13 @@ importance = "security"
     let into = format!("HEAD:{}", Mirror::NEWEST);
     git(&from, &["push", "-q", &tool.display().to_string(), &into]);
 
-    let mains = NewestMains::of(state);
     let home = Home::at(checkout.1.path());
     let mut found = Found::at(root, &home, &Env::current(), &StaffRoll::Unread)?;
-    let wrong = found.wrong().to_vec();
-    found.paths(&mains, "ada/company");
-    let gone = [
-        "build/routing.toml: build/none.toml is no file on the main of ada/company, so nobody is asked to review it",
-        "build/routing.toml: src/moved.rs is no file on the main of lin/tool, so nobody is asked to review it",
-    ];
-    let said = found.to_string();
-    let told: Vec<&str> = said
-        .lines()
-        .filter_map(|line| line.strip_prefix("Nothing wrong: build/routing.toml: "))
-        .collect();
-    let named = gone.map(|line| line.trim_start_matches("build/routing.toml: "));
-    assert_eq!(told, named, "{said}");
+    let (wrong, before) = (found.wrong().to_vec(), found.to_string());
+    found.paths(&copies);
+    let gone = "Nothing wrong: build/routing.toml: src/moved.rs is no file on the main of lin/tool, so nobody is asked to review it";
+    assert_eq!(found.to_string(), format!("{before}{gone}\n"));
     assert_eq!(found.wrong(), wrong, "none of it is wrong");
-
-    let main = MainCheckout {
-        repository: "ada/company".to_owned(),
-        folder: root.to_owned(),
-        home,
-        comes: Came(None),
-        versions: checkout.1.path().join("versions"),
-        staff: Arc::new(StaffRoll::Known {
-            now: ["dev-1".to_owned()].into(),
-            left: BTreeSet::new(),
-        }),
-        mains,
-    };
-    let astray = main.astray().ok_or("the staff reads")?;
-    assert_eq!(astray, gone);
     Ok(())
 }
 

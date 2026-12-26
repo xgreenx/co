@@ -17,7 +17,6 @@ use crate::cmd::{
     },
     settings::{
         follow::MainCheckout,
-        named::NewestMains,
         staff::RollCall,
     },
     update::{
@@ -52,7 +51,6 @@ impl Starting<'_> {
             },
             versions: Proofs::folder_in(&daemon.home.work().join(BUILDS)),
             staff: Arc::clone(&daemon.store) as Arc<dyn RollCall + Send + Sync>,
-            mains: NewestMains::of(daemon.home.state_dir(&daemon.id)),
         };
         self.start(FollowMain::of(checkout, main_heard.clone()))
     }

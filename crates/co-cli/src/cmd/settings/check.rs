@@ -1,7 +1,10 @@
 //! `co settings check`: all that is wrong in a checkout's settings and texts, as a list.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     path::{
@@ -35,6 +38,7 @@ use co_core::{
     company::Settings,
     pattern,
 };
+use co_github::Mirror;
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_store::hooks::HookFolder;
@@ -57,10 +61,6 @@ use super::{
     expected::{
         Expected,
         FILE,
-    },
-    named::{
-        NewestMains,
-        Own,
     },
     staff::StaffRoll,
 };
@@ -169,13 +169,28 @@ impl Found {
         Ok(found)
     }
 
-    /// Tells each path whose reviewers nobody asks, since the repository it names holds no such file: `repository` as this
-    /// checkout, the others by `mains`. None of it is wrong: a file may come later than its reviewers.
-    pub fn paths(&mut self, mains: &NewestMains, repository: &str) {
-        self.told.extend(mains.lacking(Own {
-            repository,
-            root: &self.root,
-        }));
+    /// Tells each file that `routing.toml` names by its whole path and the newest main of its repository, as the daemon's
+    /// `copies` hold it, does not have: renamed, split or gone, nobody is asked to review it. It is not wrong, since a file
+    /// may come later than its reviewers. A repository without a copy is not asked.
+    pub fn paths(&mut self, copies: &Path) {
+        // Settings that do not load are told as a fault.
+        let Ok(config) = Config::load(&Build::at(self.root.join("build"))) else {
+            return;
+        };
+        let mut mains = BTreeMap::new();
+        for rule in &config.routing.paths {
+            let repo = &rule.repo;
+            let main = mains
+                .entry(repo)
+                .or_insert_with(|| Mirror::newest_files(copies, &repo.parse().ok()?));
+            let Some(main) = main else { continue };
+            let gone = rule.globs.globs.iter().filter(|path| {
+                !path.contains(['*', '?', '[', '{']) && !main.contains(*path)
+            });
+            self.told.extend(gone.map(|path| {
+                format!("build/routing.toml: {path} is no file on the main of {repo}, so nobody is asked to review it")
+            }));
+        }
     }
 
     /// Whether the check reads one of `paths` of the checkout whose settings are `build`.

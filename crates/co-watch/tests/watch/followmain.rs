@@ -56,7 +56,7 @@ impl Follows for Stands {
         Ok(self.0.lock().whole().clone())
     }
 
-    fn astray(&self) -> Option<Vec<String>> {
+    fn strangers(&self) -> Option<Vec<String>> {
         self.1.lock().whole().clone()
     }
 }

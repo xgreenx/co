@@ -8,7 +8,6 @@ mod expected;
 pub mod follow;
 pub mod head;
 pub mod kept;
-pub mod named;
 mod project;
 pub mod staff;
 
@@ -49,10 +48,7 @@ use co_core::{
     Refusal,
     SettingsReader,
     System,
-    company::{
-        REPOSITORY,
-        claude_env,
-    },
+    company::claude_env,
 };
 use co_disk::DiskRules;
 use co_docker::DockerRules;
@@ -108,7 +104,6 @@ use thiserror::Error;
 
 use self::{
     check::Found,
-    named::NewestMains,
     project::RustProject,
     staff::StaffRoll,
 };
@@ -118,6 +113,10 @@ use crate::{
     Context,
     NO,
     cmd::{
+        daemon::copies::{
+            CopyUse,
+            StateCopies,
+        },
         hook::{
             shelltoml::ShellToml,
             triggers::Table,
@@ -195,16 +194,15 @@ impl Command for SettingsArgs {
         _checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         if let Some(Alone::Check { folder }) = self.alone {
-            let root = folder.map_or_else(|| ctx.company.main_checkout(), Ok)?;
             let mut found = Found::at(
-                &root,
+                &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
                 ctx.company.home()?,
                 ctx.company.env(),
                 &StaffRoll::of_place(&ctx.company),
             )?;
             // Outside a company no daemon keeps copies.
             if let Ok(state) = ctx.company.state_dir() {
-                found.paths(&NewestMains::of(state), &REPOSITORY);
+                found.paths(&StateCopies::of(state).at(CopyUse::Names));
             }
             ctx.out.print(&found)?;
             return Ok(match found.wrong().is_empty() {
