@@ -5,17 +5,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Approvals, At, NoteId, Refusal, Repo, WATCHER};
+use co_core::{Approvals, At, NoteId, Repo, WATCHER};
 use co_github::{GitHub, GitHubError};
+use co_ledger::Signature;
 use co_ledger::notes::{Move, Moving, Notes, Quotation, Source};
-use co_ledger::{LogError, Signature};
-use co_store::store::{Store, StoreError};
+use co_store::store::Store;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::day::DAY;
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 
 /// The ref a file is read at: the tip of its repository's default branch.
 const DEFAULT_BRANCH: &str = "HEAD";
@@ -37,20 +36,6 @@ pub struct SourcesTold {
     /// the words stood there once more and went again.
     #[serde(default)]
     pub lost: BTreeSet<NoteId>,
-}
-
-/// Why a pass moved no note.
-#[derive(Debug, Error)]
-pub enum SourcesError {
-    /// The store did not read or write.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The notes log does not read.
-    #[error(transparent)]
-    Log(#[from] LogError),
-    /// A note did not move.
-    #[error(transparent)]
-    Moved(#[from] Refusal),
 }
 
 /// A file a note rests on, and what a pass found there.
@@ -82,7 +67,7 @@ impl<G: GitHub> Files<'_, G> {
 impl<G: GitHub> NoteSources<G> {
     /// Each shown note whose file lacks its words, with why, once per loss; `told` counts it from then on. A file that
     /// does not read is logged and changes nothing.
-    fn lost(&self, told: &mut SourcesTold) -> Result<BTreeMap<NoteId, String>, SourcesError> {
+    fn lost(&self, told: &mut SourcesTold) -> Result<BTreeMap<NoteId, String>, PassError> {
         let notes = Notes::of(&*self.store)?;
         let mut files = Files {
             github: &*self.github,
@@ -117,16 +102,13 @@ impl<G: GitHub> NoteSources<G> {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
     const NAME: &'static str = "note-sources";
+    const EVERY: Duration = DAY;
 
     type Told = SourcesTold;
-    type Error = SourcesError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        DAY
-    }
+    type Error = PassError;
 
     /// The files are read before the store is locked, so a note that moved meanwhile stays where it went.
-    fn pass(&mut self, told: &mut SourcesTold, now: Timestamp) -> Result<Vec<Tell>, SourcesError> {
+    fn pass(&mut self, told: &mut SourcesTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let lost = self.lost(told)?;
         if lost.is_empty() {
             return Ok(Vec::new());

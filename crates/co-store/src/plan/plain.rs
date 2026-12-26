@@ -1,6 +1,12 @@
 //! What a row is in plain words.
 
+use std::iter;
+
 use super::WHAT;
+
+/// The columns of the two cells beside [`WHAT`].
+const WHY: &str = "why";
+const GIVES: &str = "gives";
 
 /// What a row is, for a reader who does not work on it, as its three cells say it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,8 +25,17 @@ impl Plain {
         let written = |heading| get(heading).filter(|cell| !cell.is_empty());
         Some(Plain {
             what: written(WHAT)?,
-            why: written("why"),
-            gives: written("gives"),
+            why: written(WHY),
+            gives: written(GIVES),
         })
+    }
+
+    /// Its cells, each with its heading.
+    pub fn cells(&self) -> Vec<(&'static str, &str)> {
+        let others = [(WHY, &self.why), (GIVES, &self.gives)];
+        let others = others
+            .into_iter()
+            .filter_map(|(heading, cell)| Some((heading, cell.as_deref()?)));
+        iter::once((WHAT, self.what.as_str())).chain(others).collect()
     }
 }

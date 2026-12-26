@@ -26,12 +26,9 @@ pub struct GitHubCalls {
 
 impl Duty for GitHubCalls {
     const NAME: &'static str = "github-calls";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         for (payer, routes) in self.counts.take() {

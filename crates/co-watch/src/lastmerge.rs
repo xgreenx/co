@@ -13,11 +13,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{At, PullRequestRef, Refusal};
+use co_core::{At, PullRequestRef};
 use co_github::{GitHub, GitHubError};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_messages::msg::notices::WatcherSends;
 use co_store::steps::RowSteps;
 use co_store::store::ReadStore;
 use co_store::task::{Take, Task, Tasks as _};
@@ -25,9 +25,8 @@ use co_store::{Label, Plan, Row};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, News, STORE_REST, Tell};
+use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
 use crate::leadlast::TaskNews;
 use crate::program::Program;
 
@@ -117,20 +116,6 @@ impl Ask {
         let since = |looked: At| now.duration_since(looked.into());
         self.with == Some(With::Held) && self.looked.is_none_or(|looked| since(looked) >= LOOK_AGAIN)
     }
-}
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum LastMergeError {
-    /// The tasks or the staff did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// An ask was not taken back.
-    #[error(transparent)]
-    Taking(#[from] NoticeError),
-    /// GitHub did not tell a merge's commit, or whether the program holds it.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
 }
 
 /// The merged requests of one task's rows that have no open one, by row, each with when its merge was recorded.
@@ -274,18 +259,15 @@ impl Merged {
 impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "last-merge";
+    const EVERY: Duration = EVERY;
     type Told = LastMergeTold;
-    type Error = LastMergeError;
-
-    fn every(&self, _now: Timestamp) -> Duration {
-        EVERY
-    }
+    type Error = PassError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(TaskNews::of(&self.sends.room))))
     }
 
-    fn pass(&mut self, told: &mut LastMergeTold, now: Timestamp) -> Result<Vec<Tell>, LastMergeError> {
+    fn pass(&mut self, told: &mut LastMergeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let (merged, hold): (Vec<Merged>, _) = self.staff.read(|index, roster| {
             let merged = index.tasks().filter_map(Merged::of).collect();
             (merged, roster.hold.clone())

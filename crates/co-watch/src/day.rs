@@ -5,21 +5,21 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-/// How long until the next day if the calendar cannot say when it starts.
+/// The length of a UTC day.
 pub(crate) const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// A time's distance to the next day in UTC.
+/// A time's next day in UTC.
 pub(crate) trait NextDay {
-    /// How long until the next day starts.
-    fn until_next_day(self) -> Duration;
+    /// When the next day starts; none if the calendar cannot say.
+    fn next_day(self) -> Option<Timestamp>;
 }
 
 impl NextDay for Timestamp {
-    fn until_next_day(self) -> Duration {
-        let now = self.to_zoned(TimeZone::UTC);
-        let next = now.tomorrow().and_then(|day| day.start_of_day());
-        next.ok()
-            .and_then(|next| Duration::try_from(now.duration_until(&next)).ok())
-            .unwrap_or(DAY)
+    fn next_day(self) -> Option<Timestamp> {
+        let next = self
+            .to_zoned(TimeZone::UTC)
+            .tomorrow()
+            .and_then(|day| day.start_of_day());
+        next.ok().map(|next| next.timestamp())
     }
 }

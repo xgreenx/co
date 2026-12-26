@@ -19,6 +19,7 @@ use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 
+use crate::day::DAY;
 use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
 use crate::tried::Tried;
@@ -234,15 +235,12 @@ impl AlertSource {
         !self.clusters.is_empty() && now.to_zoned(TimeZone::UTC).time() >= self.daily && last != Day::of(now)
     }
 
-    /// How long from `now` until the next `daily` UTC: today's while it is ahead, else tomorrow's; [`ALERT_WATCH`] if
-    /// the calendar cannot say.
-    pub fn until_daily(&self, now: Timestamp) -> Duration {
+    /// The next `daily` UTC after `now`: today's while it is ahead, else tomorrow's; none if the calendar cannot say.
+    pub fn next_daily(&self, now: Timestamp) -> Option<Timestamp> {
         let now = now.to_zoned(TimeZone::UTC);
         let today = now.with().time(self.daily).build();
         let next = today.and_then(|at| if at > now { Ok(at) } else { at.checked_add(1.day()) });
-        next.ok()
-            .and_then(|next| Duration::try_from(now.duration_until(&next)).ok())
-            .unwrap_or(ALERT_WATCH)
+        next.ok().map(|next| next.timestamp())
     }
 
     /// The managers' daily text: one line per cluster.
@@ -658,12 +656,9 @@ pub struct AlertsTold {
 
 impl<K: Kube + Send + 'static> Duty for SiteAlerts<K> {
     const NAME: &'static str = "alerts";
+    const EVERY: Duration = ALERT_WATCH;
     type Told = AlertsTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        ALERT_WATCH
-    }
 
     fn pass(&mut self, told: &mut AlertsTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         let read = self.source.due(&self.kube, &told.firing);
@@ -729,12 +724,13 @@ impl From<Day> for String {
 
 impl<K: Kube + Send + 'static> Duty for DailyLine<K> {
     const NAME: &'static str = "daily";
+    const EVERY: Duration = DAY;
     type Told = DailyTold;
     type Error = Infallible;
 
     /// Until the next `daily` UTC: today's while it is ahead, else tomorrow's.
-    fn every(&self, now: Timestamp) -> Duration {
-        self.source.until_daily(now)
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.source.next_daily(now)
     }
 
     fn pass(&mut self, told: &mut DailyTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {

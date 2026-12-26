@@ -444,12 +444,9 @@ impl<O: Owner> StillNeeded<O> {
 
 impl<O: Owner> Duty for StillNeeded<O> {
     const NAME: &'static str = "still-needed";
+    const EVERY: Duration = EVERY;
     type Told = StillNeededTold;
     type Error = StillNeededError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, told: &mut StillNeededTold, now: Timestamp) -> Result<Vec<Tell>, StillNeededError> {
         self.answered(told, now)?;
