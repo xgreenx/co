@@ -192,6 +192,12 @@ impl<'s> Write<'s> {
         self.added.iter().map(|(path, _)| path.as_str())
     }
 
+    /// Each file whose text is another for this write than on the disk: it appends to it or writes it whole.
+    pub(crate) fn changed_paths(&self) -> impl Iterator<Item = &str> {
+        self.added_paths()
+            .chain(self.replaced.iter().map(|(path, ..)| path.as_str()))
+    }
+
     /// What this write added to `path`.
     pub(crate) fn added(&self, path: &str) -> Option<&[u8]> {
         self.added
