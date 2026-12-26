@@ -405,6 +405,13 @@ pub struct RowMoved {
     pub word: Option<WordId>,
 }
 
+/// The task got another title.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Titled {
+    /// The title.
+    pub title: String,
+}
+
 /// The owner cancelled a row of the task's plan, or took that back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowCancelled {
@@ -1189,6 +1196,7 @@ bodies! {
     Unplaced => "unplaced",
     RowMoved => "row-moved",
     RowCancelled => "row-cancelled",
+    Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",
