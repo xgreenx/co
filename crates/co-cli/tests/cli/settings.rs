@@ -1401,7 +1401,7 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
 
 /// A key that this program does not know stops the merge that brings it, by the key and the program's version: once merged
 /// it would stop every command. Breaks: compare the merge's faults with nothing; or name no version, and nobody knows
-/// what the request waits for.
+/// what the request waits for; or name main's commit, and its author hears of the same fault each time main moves.
 #[test]
 fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() -> Outcome {
     let origin = Origin::open()?;
@@ -1412,6 +1412,12 @@ fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() ->
     assert!(refused.contains("of_a_later_version"), "{refused}");
     let runs = format!("of {}, which runs here", Provenance::here());
     assert!(refused.contains(&runs), "{refused}");
+    Origin::git(
+        origin.sample.0.path(),
+        &["commit", "--quiet", "--allow-empty", "--message", "main moves"],
+    )?;
+    let again = origin.lets(COMPANY, &later)?.expect_err("it still does");
+    assert_eq!(again, refused, "the same fault is told once");
     Ok(())
 }
 
