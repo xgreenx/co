@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use co_core::{Decision, MANAGER, PrState, PullRequestRef, Routing, Sha, ShortSha as _};
 use co_github::github::{ByPr, GitHub};
-use co_github::{Carry, CarryError, KeptCarry};
+use co_github::{Answers, Carry, CarryError, KeptCarry, Unread};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
@@ -35,6 +35,8 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
 const PAUSE: Duration = Duration::from_secs(60);
+/// How soon a request that GitHub did not tell of is asked about again.
+const AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// How long changes stand before their lead is asked to decide them.
 pub const CALM: Duration = Duration::from_secs(30 * 60);
@@ -344,11 +346,22 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LeadLast<G> {
         });
         let prs: Vec<PullRequestRef> = wanted.values().map(|(pr, _)| pr.clone()).collect();
         // GitHub first: without its answer the pass leaves no record, and an ask taken back by then would count as out.
-        let heads = if prs.is_empty() {
-            ByPr::new()
+        let (heads, unread) = if prs.is_empty() {
+            (ByPr::new(), Unread::default())
         } else {
-            self.github.heads(&prs)?
+            Answers::past_limit(self.github.heads(&prs), &prs)?.apart()
         };
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::leadlast: their leads are asked once they are read");
+            let again = now + AGAIN;
+            self.looked.next = Some(self.looked.next.map_or(again, |next| next.min(again)));
+        }
+        // What was told of one that was not read stands until it is.
+        for url in unread.prs().map(ToString::to_string) {
+            if let Some(rung) = told.0.get(&url) {
+                stand.insert(url, rung.clone());
+            }
+        }
         for (_, rung) in told.0.iter().filter(|(url, _)| !stand.contains_key(*url)) {
             self.sends.take_back(&rung.text)?;
         }

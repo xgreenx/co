@@ -2,6 +2,7 @@
 //! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
 use co_store::store::ReadStore;
+use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -13,8 +14,8 @@ use co_core::{
     PullRequestRef, Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
 };
 use co_github::{
-    Activity, Beside as _, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState, MergeStatus, Note,
-    RequiredChecks, RollupState, Tips,
+    Activity, Answers, Beside as _, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState,
+    MergeStatus, Note, RequiredChecks, RollupState, Tips,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -141,14 +142,8 @@ impl State {
         if let Some(pin) = self.pin.get() {
             return Ok(pin);
         }
-        let repo = &self.standing.pr.repo;
-        let pin = match table.pins.iter().any(|pin| pin.repo == *repo) {
-            true => match self.files(github)? {
-                Some(files) => Judge { table, github }.pin(repo, files, approvals)?,
-                None => Pin::Not,
-            },
-            false => Pin::Not,
-        };
+        let judge = Judge { table, github };
+        let pin = judge.pin_of(&self.standing.pr.repo, || self.files(github), approvals)?;
         Ok(self.pin.get_or_init(|| pin))
     }
 }
@@ -328,6 +323,20 @@ impl Approved {
             None => Some("no approval of its newest version".to_owned()),
         }
     }
+
+    /// What the change lacks for its merge, in words, if anything: a pinned line whose five facts hold, as `pin` says,
+    /// and that asks no role needs no approve.
+    pub(crate) fn lacks_beside<P: Borrow<Pin>>(&self, pin: impl FnOnce() -> Result<P, GitHubError>) -> Option<String> {
+        let lacks = self.lacks()?;
+        match pin().as_ref().map(P::borrow) {
+            Ok(Pin::Proven(proven)) if proven.groups.is_empty() => None,
+            Ok(Pin::Not | Pin::Proven(_)) => Some(lacks),
+            Ok(Pin::Unproven(fact)) => Some(format!("{lacks}, since its pinned line's fact fails: {fact}")),
+            Err(error) => Some(format!(
+                "{lacks}, since GitHub did not say whether its pinned line may move on no review: {error}"
+            )),
+        }
+    }
 }
 
 impl Standing {
@@ -366,8 +375,8 @@ impl Standing {
     /// The checks of `pr` and the rest of it, asked together.
     fn ask(github: &impl GitHub, pr: &PullRequestRef) -> Result<(Ci, Look), Refusal> {
         let (look, checks) = thread::scope(|scope| {
-            let look = scope.beside(|| github.looks(slice::from_ref(pr)));
-            let checks = github.checks(slice::from_ref(pr));
+            let look = scope.beside(|| github.looks(slice::from_ref(pr)).and_then(Answers::whole));
+            let checks = github.checks(slice::from_ref(pr)).and_then(Answers::whole);
             (look.joined(), checks)
         });
         let unread = || Refusal::new(format!("GitHub shows no {pr}."));
@@ -691,7 +700,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
 
-    /// What the approves of `pr` at `head` lack for its merge, in words; none where every review it needs is in.
+    /// What `pr` lacks at `head` for its merge, in words; none where every review it needs is in, or its pinned line
+    /// moves on none.
     pub fn lacks_at(
         &mut self,
         github: &impl GitHub,
@@ -700,7 +710,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Option<String>, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let approved = Approved::read(&listing, self.config, github, self.carry.as_mut(), (pr, head))?;
-        Ok(approved.lacks())
+        if listing.task_of(&pr.into()).is_none() {
+            return Ok(approved.lacks());
+        }
+        let table = &self.config.approvals.merge;
+        let reviews = self.stored_reviews(github);
+        let judge = Judge { table, github };
+        Ok(approved.lacks_beside(|| judge.pin_of(&pr.repo, || github.whole_files(pr), &reviews)))
     }
 
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task

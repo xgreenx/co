@@ -63,7 +63,11 @@ impl Desk {
         let buttons = Buttons::of(co.build)?;
         let look = co.before_press(github, &buttons, act)?;
         let pr = slice::from_ref(act.pr().ok_or("an act of no pull request")?);
-        let (checks, states, spoken) = (github.checks(pr)?, github.merge_states(pr)?, github.activity(pr)?);
+        let (checks, states, spoken) = (
+            github.checks(pr)?.whole()?,
+            github.merge_states(pr)?.whole()?,
+            github.activity(pr)?.whole()?,
+        );
         let files = github.whole_files(&pr[0])?;
         let asked = || {
             let read = [Batch::MergeStates, Batch::Activity].map(|batch| github.batched(batch).len());

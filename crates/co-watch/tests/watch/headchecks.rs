@@ -1,8 +1,8 @@
 //! How often GitHub is read for the checks at a PR's head, over the events of its CI.
 
 use co_core::{Clock as _, PullRequestRef, SystemClock};
-use co_fixtures::github::{Answer, SIGNED_OFF, ScriptedGh};
-use co_github::{Ci, Gh};
+use co_fixtures::github::{Answer, FakeGitHub, SIGNED_OFF, ScriptedGh, ci_at};
+use co_github::{Answers, Ci, Gh};
 use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
 use co_watch::headchecks::HeadChecks;
@@ -56,7 +56,12 @@ impl Asked {
     fn running(&self) -> [Option<Vec<String>>; 2] {
         let pr = PR.parse().expect("a PR link");
         [(); 2].map(|()| {
-            let read = self.checks.read(slice::from_ref(&pr), Timestamp::UNIX_EPOCH).ok()?;
+            let read = self
+                .checks
+                .read(slice::from_ref(&pr), Timestamp::UNIX_EPOCH)
+                .ok()?
+                .whole()
+                .ok()?;
             Some(read[&pr].running.clone())
         })
     }
@@ -150,8 +155,25 @@ fn a_head_without_a_workflow_is_read_again_once_its_wait_ends() {
     ] {
         let read = asked
             .checks
-            .read(slice::from_ref(&pr), now + SignedDuration::from_secs(later));
+            .read(slice::from_ref(&pr), now + SignedDuration::from_secs(later))
+            .and_then(Answers::whole);
         assert_eq!(read.expect("the checks")[&pr].running, running, "after {later} s");
         assert_eq!(asked.reads(), reads, "after {later} s");
     }
+}
+
+/// Break: fail the read for all, or leave the request that was not read out as one that GitHub does not show.
+#[test]
+fn a_paused_accounts_checks_are_named_as_unread_beside_the_others() {
+    let elsewhere = "https://github.com/elsewhere/shop/pull/3";
+    let mut github = FakeGitHub::default();
+    for url in [PR, elsewhere] {
+        github.ci.insert(url.to_owned(), ci_at(HEAD, None, "work", "main"));
+    }
+    github.paused.insert("elsewhere".to_owned());
+    let checks = HeadChecks::of(Arc::new(github), Arc::new(Room::opening()));
+    let prs = [PR, elsewhere].map(|url| url.parse::<PullRequestRef>().expect("a PR link"));
+    let (told, unread) = checks.read(&prs, SystemClock.now()).expect("a part").apart();
+    assert_eq!(told.into_keys().collect::<Vec<_>>(), prs[..1]);
+    assert_eq!(unread.prs().collect::<Vec<_>>(), [&prs[1]]);
 }

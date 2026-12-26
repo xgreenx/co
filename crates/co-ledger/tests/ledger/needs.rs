@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::fs;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use co_core::company::{
     APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
@@ -1126,5 +1127,61 @@ fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
     let text = needs.text();
     assert_eq!(text.matches("from outside").count(), 2, "{text}");
     assert_eq!(text.matches("title of").count(), 3, "{text}");
+    Ok(())
+}
+
+/// Breaks: print no board while one account's limit is used up; or leave out what was not read and say nothing.
+#[test]
+fn a_paused_accounts_requests_are_named_as_not_read_beside_the_board() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([
+            hit(URL, 1.0, 0.5).by(APP),
+            hit(OTHER_PR, 30.0, 20.0).by(APP),
+            hit(STALE_PR, 30.0, 20.0).by(APP),
+        ]),
+    );
+    case.merge_state(URL, MergeStatus::Clean, None, None);
+    case.github
+        .activities
+        .insert(URL.to_owned(), activity(&[note("bo", 0.5)]));
+    case.github.paused.insert("acme-labs".to_owned());
+    let needs = case.needs()?;
+    assert_eq!(urls(&needs.merge), [URL]);
+    assert_eq!(needs.unread, [OTHER_PR, STALE_PR].map(pull).into());
+    let text = needs.text();
+    let (_, said) = text
+        .split_once("Not read, so a section may lack them\n")
+        .expect("the section");
+    assert!(said.contains(OTHER_PR), "{text}");
+    Ok(())
+}
+
+/// Break: fail where whose merge it is could not be told for a used-up limit.
+#[test]
+fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([hit(URL, 1.0, 0.5).by(APP)]),
+    );
+    case.github.paused.insert("ada".to_owned());
+    let reads = Reads {
+        store: &case.store,
+        github: &case.github,
+        accounts: &ACCOUNTS,
+    };
+    let used_up = |_: &PullRequestRef, _: &Said| {
+        Err(GitHubError::Paused {
+            left: Duration::from_secs(60),
+        })
+    };
+    let needs = Needs::of(&reads, at(NOW), used_up)?;
+    assert_eq!((needs.merge.len(), needs.unread), (0, [pull(URL)].into()));
     Ok(())
 }

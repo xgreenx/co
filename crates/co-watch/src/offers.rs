@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use std::{io, mem};
 
 use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha, Whole as _};
-use co_github::GitHub;
+use co_github::{Answers, ByPr, GitHub, Unread};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::presses::PressedAct;
@@ -307,11 +307,20 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             return Ok(Vec::new());
         }
         let prs: Vec<PullRequestRef> = due.keys().cloned().collect();
-        let heads = self.github.heads(&prs);
+        let (heads, unread, failed) = match Answers::past_limit(self.github.heads(&prs), &prs) {
+            Ok(answers) => {
+                let (heads, unread) = answers.apart();
+                (heads, unread, None)
+            }
+            Err(error) => (ByPr::new(), Unread::default(), Some(error)),
+        };
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::offers: they wait");
+        }
         // One that does not read waits too: what stays wrong is not asked at each change.
         for (pr, subject) in due {
             let mut again = Some(AGAIN);
-            if let Ok(heads) = &heads {
+            if failed.is_none() && unread.why(&pr).is_none() {
                 let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
                 let head = head.map(|head| head.sha.clone());
                 again = self.look(&pr, subject.line(), head.as_ref()).unwrap_or_else(|error| {
@@ -322,7 +331,6 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             let at = now;
             self.read.insert(pr, Read { subject, at, again });
         }
-        heads?;
-        Ok(Vec::new())
+        failed.map_or(Ok(Vec::new()), |error| Err(error.into()))
     }
 }
