@@ -31,7 +31,7 @@ env:
 
 jobs:
   # Main is not tested while a run of its build goes on, whose job for the machine may come only later: that run's end starts
-  # this workflow again. Where main had no test for six hours, it is tested all the same. A commit is tested once, however
+  # this workflow again. Where main had no test for two hours, it is tested all the same. A commit is tested once, however
   # many runs of the build end while it is the newest. Where GitHub does not say, the tests run.
   due:
     name: Whether main is tested now
@@ -77,11 +77,11 @@ jobs:
           [ -n "$build" ] || exit 0
           # Only a run of more than two minutes, or one that goes on, can have tested main.
           runs=$(gh run list --workflow macos.yml --branch main --limit 100 --json databaseId,status,startedAt,updatedAt \
-            --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber) and (.startedAt | fromdate) > now - 6 * 3600
+            --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber) and (.startedAt | fromdate) > now - 2 * 3600
               and (.status != "completed" or (.updatedAt | fromdate) - (.startedAt | fromdate) > 120)).databaseId')
           job=$(tested "$runs")
           [ -z "$job" ] || stand_back "a build goes on, and its end starts this again: $build"
-          echo "::notice::main had no test on macOS for six hours, so it is tested beside a build: $build"
+          echo "::notice::main had no test on macOS for two hours, so it is tested beside a build: $build"
 
   # GitHub gives a job up when no macOS machine takes it within 15 minutes. Its result is `abandoned`,
   # which GitHub's documentation does not list, or `cancelled`, and it hands on no output: the next one tries again. A job
