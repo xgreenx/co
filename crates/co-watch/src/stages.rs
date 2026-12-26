@@ -330,8 +330,8 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
             return Ok(());
         }
         let mut news = false;
-        let mut settled = self.github.settlements(&due)?.whole()?.into_iter();
-        let learned = settled.try_for_each(|(pr, settlement)| {
+        let (settled, unread) = self.github.settlements(&due)?.apart();
+        let learned: Result<(), Refusal> = settled.into_iter().try_for_each(|(pr, settlement)| {
             if let Some(commit) = settlement.commit {
                 let holds = program.holds(&commit)?;
                 self.held.lock().whole().insert(pr, Learned::Holds(holds));
@@ -343,7 +343,11 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         if news {
             self.room.moved(Part::Served);
         }
-        learned
+        learned?;
+        match unread.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(unread.to_string())),
+        }
     }
 }
 
