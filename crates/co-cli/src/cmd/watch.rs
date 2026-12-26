@@ -7,10 +7,14 @@ use co_core::{
     daemon,
     daemon::StoreId,
 };
-use co_ledger::decisions::Ledger;
+use co_ledger::{
+    decisions::Ledger,
+    gripes::Minutes,
+};
 use co_messages::queue::QueueCheck;
 use co_review::{
     answers::CountsLints as _,
+    helped::HelpDays,
     joined::Joined,
 };
 use co_store::{
@@ -39,6 +43,7 @@ use co_watch::{
         NextRoute,
         Reads,
     },
+    placeline::Waited,
 };
 use jiff::{
     SignedDuration,
@@ -66,7 +71,7 @@ use crate::{
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
 
-/// How far back `costs` counts what was joined.
+/// How far back `costs` counts what was joined and who helped.
 const JOINED: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// `next`, `costs`, `github` and `webhook`.
@@ -78,7 +83,9 @@ pub enum WatchArgs {
     /// What co itself costs: its daemon by part and its commands by name, in the last full eight minutes, the dearest
     /// first, and what costs clearly more than in each of the three versions before. Then what joining pull requests
     /// spared in the last seven days, a line for each repository: every piece that went into a request after its link
-    /// counts as one that would have had the same reviews and one run of ci in a request of its own.
+    /// counts as one that would have had the same reviews and one run of ci in a request of its own. Then for each of these
+    /// days how many requests somebody else than their author helped with (`co pr helped`) or put a change into, and how
+    /// long the finished branches waited that got a place or went into another request.
     Costs,
     /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
     /// beside what GitHub says is used of its limits.
@@ -145,11 +152,24 @@ impl Company<'_> {
         let table = Table { stretch, compared };
         out.print(table)?;
         let since = Timestamp::now() - JOINED;
-        let joined = Joined::of(&self.reader()?.tasks()?.tasks, since.into());
+        let reader = self.reader()?;
+        let tasks = reader.tasks()?;
+        let joined = Joined::of(&tasks.tasks, since.into());
         if !joined.0.is_empty() {
             out.print(format_args!("\njoined in the last seven days\n{joined}"))?;
         }
-        let lints = self.reader()?.lint_counts(Timestamp::now())?;
+        let daemon = self.home()?.state_dir(&StoreId::of(reader.root())?);
+        let waits = Waited::kept(daemon.join(Waited::FILE)).map_err(Refusal::of)?;
+        let waits = waits
+            .iter()
+            .map(|one| (one.until, Minutes::from(one.time())));
+        let helped = HelpDays::of(&tasks.tasks, waits, since.into());
+        if !helped.0.is_empty() {
+            out.print(format_args!(
+                "\nhelped in the last seven days, by day in UTC\n{helped}"
+            ))?;
+        }
+        let lints = reader.lint_counts(Timestamp::now())?;
         if !lints.0.is_empty() {
             out.print(format_args!(
                 "\nwhat the lints found in the last thirty days\n{lints}"

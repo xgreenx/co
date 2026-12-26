@@ -569,12 +569,12 @@ impl Store {
 }
 
 impl Write<'_> {
-    /// Opens a task under the next free id: its hand-written files from the build's templates, `$id`, `$title` and
-    /// `$repos` filled in, and its creation as the first event.
+    /// Opens the task `created` under the next free id: its hand-written files from the build's templates, `$id`,
+    /// `$title`, `$goal` and `$repos` filled in, and its creation as the first event.
     pub fn create(
         &mut self,
-        title: &str,
-        repos: &[String],
+        created: Created,
+        goal: &str,
         writer: Writer<'_, impl Carries + ?Sized>,
         build: &Build,
     ) -> Result<Task, LoadError> {
@@ -590,10 +590,11 @@ impl Write<'_> {
             .filter(|path| path.extension().is_some_and(|e| e == "md"))
             .collect();
         templates.sort();
-        let repos_text = repos.join(", ");
+        let repos_text = created.repos.join(", ");
         let values = [
             ("id", task_id.as_str()),
-            ("title", title),
+            ("title", created.title.as_str()),
+            ("goal", goal),
             ("repos", repos_text.as_str()),
         ];
         for template in templates {
@@ -611,10 +612,6 @@ impl Write<'_> {
                 &Template(&text).safe_substitute(&values),
             )?;
         }
-        let created = Created {
-            title: title.to_owned(),
-            repos: repos.to_vec(),
-        };
         self.append(&task_id, created.into(), writer, None)
     }
 
@@ -650,6 +647,11 @@ impl Write<'_> {
             session: writer.session.id.clone(),
             body,
         };
+        if let Body::PrHelped(help) = &event.body {
+            let path = format!("{task_id}/{}", Task::thread_path(&help.url));
+            let new = Write::read(self, &path)?.is_none();
+            self.add(&path, &Task::help_entry(event.at, help, new))?;
+        }
         if let Some(entry) = Entry::of(&event) {
             let before = self.store.aside(|| self.load(&task_id))?;
             let pr = entry

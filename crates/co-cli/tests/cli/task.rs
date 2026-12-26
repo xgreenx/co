@@ -318,6 +318,35 @@ fn a_task_with_no_repo_opens_none() {
     assert_eq!(case.count(), before);
 }
 
+/// A task with no goal is refused before co reads anything, and the refusal prints the command again with a place for
+/// it. Break: take the goal after the pin, and the run reaches the pin check.
+#[test]
+fn a_task_with_no_goal_is_given_its_command_back() {
+    let case = Case::new();
+    let before = case.count();
+    let pin = "0".repeat(40);
+
+    let goalless = case.co(
+        "manager",
+        &[
+            "task",
+            "new",
+            "Postcards",
+            "--repo",
+            "acme/cards",
+            "--pin",
+            &pin,
+        ],
+        &[] as &[&str],
+    );
+
+    let again =
+        format!("`co task new Postcards --repo acme/cards --pin {pin} --goal \"<…>\"`");
+    assert_eq!(goalless.code, Some(1), "{}", goalless.err);
+    assert!(goalless.err.contains(&again), "{}", goalless.err);
+    assert_eq!(case.count(), before);
+}
+
 /// What the daemon says of an order, in the fields of its route.
 #[derive(Serialize)]
 struct Ordered {

@@ -15,6 +15,7 @@ use std::{
 use co_core::{
     Blocker,
     Body,
+    Created,
 };
 use co_fixtures::{
     store::GitStore,
@@ -259,8 +260,18 @@ fn two_new_tasks_never_get_one_number() -> Outcome {
         routing: folder.routing(),
         carry: &mut NoCarry,
     };
-    let task =
-        store.write(|write| write.create("ours", &[], writer.again(), folder.build()))?;
+    let task = store.write(|write| {
+        write.create(
+            Created {
+                title: "ours".into(),
+                repos: vec![],
+                differs: None,
+            },
+            "",
+            writer.again(),
+            folder.build(),
+        )
+    })?;
     assert_eq!(task.id, "T-0002");
     assert_eq!(folder.store().load("T-0001")?.title, "theirs");
     assert_eq!(folder.store().load("T-0002")?.title, "ours");

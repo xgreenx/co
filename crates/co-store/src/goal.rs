@@ -1,6 +1,9 @@
 //! What a task is for, as its `intake.md` says it.
 
-use crate::unmarked;
+use crate::{
+    plan::sentences_of,
+    unmarked,
+};
 
 /// What the goal's item in an `intake.md` starts with; it runs over the lines after it to the next item or heading.
 const GOAL: &str = "- **Goal**:";
@@ -36,5 +39,15 @@ impl Goal {
             whole: lines.join(" "),
             sentence: unmarked(&paragraph[..end]),
         })
+    }
+
+    /// The goal of the words `said`, as the intake's item holds them; none where they are empty.
+    pub fn said(said: &str) -> Option<Goal> {
+        Goal::of(&format!("{GOAL} {said}"))
+    }
+
+    /// The sentences of the whole goal, as a reader takes them in.
+    pub fn sentences(&self) -> Vec<String> {
+        sentences_of(&self.whole)
     }
 }

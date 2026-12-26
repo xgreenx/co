@@ -327,6 +327,7 @@ impl Machine {
             server: None,
             public: false,
             part: None,
+            in_turn: None,
         }
     }
 

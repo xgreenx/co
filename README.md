@@ -80,7 +80,7 @@ Make the folder and its first task, which your session manages:
 ```sh
 export CO_STORE="$PWD/target/store"
 git init -q -b tasks "$CO_STORE"
-target/debug/co task new --repo acme/site "Set up the company"
+target/debug/co task new --repo acme/site --goal "The company runs its first task." "Set up the company"
 git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
@@ -95,7 +95,7 @@ Then open a task, move it on and look at it:
 
 ```sh
 export CO_STORE="$PWD/target/store"
-target/debug/co task new --repo acme/site "The sign-in page"
+target/debug/co task new --repo acme/site --goal "Users sign in with their email." "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
 target/debug/co task list
@@ -168,7 +168,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
 | [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |
-| [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project |
+| [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project, and for one that began before its record the day the record begins and the files from before it |
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
@@ -223,7 +223,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
    `bin/co roles gen` then writes the prompts to `.claude/agents`, a line for each. It fetches the commit from GitHub. `bin/co roles check` says whether they still match.
 4. **Task store:** commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
-   bin/co task new --repo your-org/your-repo "Set up the company"
+   bin/co task new --repo your-org/your-repo --goal "The company runs its first task." "Set up the company"
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.

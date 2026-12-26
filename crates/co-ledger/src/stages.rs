@@ -7,6 +7,7 @@ use std::{
 
 use co_core::{
     At,
+    PrHelped,
     PullRequestRef,
     TaskId,
     TimePart,
@@ -25,6 +26,7 @@ use co_store::{
         Goes,
         Task,
         Turned,
+        Work,
     },
 };
 use jiff::Timestamp;
@@ -128,6 +130,9 @@ impl fmt::Display for ShownAt<'_> {
         if standing.merged > 0 && standing.merged < all {
             write!(f, "; {} of {all} requests merged", standing.merged)?;
         }
+        for help in &standing.helps {
+            write!(f, "; helped by {help}")?;
+        }
         if let Some(moved) = &standing.moved {
             write!(f, "; last change {moved}")?;
         }
@@ -170,6 +175,9 @@ pub struct Standing {
     /// Those of them that are drafts.
     #[serde(default)]
     pub drafts: Vec<PullRequestRef>,
+    /// What members did for its requests beside a review, in the order told.
+    #[serde(default)]
+    pub helps: Vec<PrHelped>,
     /// When something of it last changed in the tasks' logs.
     pub moved: Option<At>,
 }
@@ -221,8 +229,18 @@ impl Standing {
             merged: stood.merged,
             drafts: drafts.map(|one| one.pr.clone()).collect(),
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
+            helps: Vec::new(),
             moved: stood.moved,
         }
+    }
+
+    /// This, with what the logs of `tasks` tell of the helps for its requests.
+    #[must_use]
+    pub fn with_helps<'t>(mut self, tasks: impl Iterator<Item = &'t Task>) -> Standing {
+        let helps = tasks.flat_map(|task| &task.helps);
+        let own = helps.filter(|help| self.requests.contains(&help.body.url));
+        self.helps = own.map(|help| help.body.clone()).collect();
+        self
     }
 
     /// This, with what the last look at `row` of `task` came to so far.
@@ -324,7 +342,7 @@ impl fmt::Display for LateAnswer {
 
 /// The time a row has and what it used of it, from its take to its last merge, as moments: an answer stays the same
 /// while nothing turns, and a reader counts the minutes at its own now. At a now it reads as `40 min of 55 min used: 25
-/// min of work, 10 min for reviews, 5 min in queues; 15 min left`, and goes on with `; merged 30 min ago` for one whose
+/// min of work, 15 min of it writing, 10 min for reviews, 5 min in queues; 15 min left`, and goes on with `; merged 30 min ago` for one whose
 /// requests all merged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeUsed {
@@ -336,6 +354,9 @@ pub struct TimeUsed {
     pub at: At,
     /// The part that grows since `at`; none while nothing does: it is held, let go or merged.
     pub runs: Option<TimePart>,
+    /// The part of the work that grows with it; none while the work does not, and in the answer of an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub works: Option<WorkPart>,
     /// When its requests all merged; none before.
     pub merged: Option<At>,
 }
@@ -345,17 +366,113 @@ pub struct TimeUsed {
 pub struct TimeParts {
     /// Its member's own part: until the request is ready, and each mend after a review.
     pub work: Minutes,
+    /// What that work went to; none in the answer of an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of_work: Option<WorkParts>,
     /// The wait for the reviews.
     pub reviews: Minutes,
     /// The wait for a run's turn and for the merge.
     pub queue: Minutes,
 }
 
+/// A part of the work on a row. It reads as what the time went to: `in its own test runs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkPart {
+    /// All that no record names anything for.
+    Writing,
+    /// Its member's own runs, from their turns on.
+    Tests,
+    /// The wait of the finished change for a place among the open requests.
+    Place,
+    /// What its member mended after a review.
+    Mends,
+}
+
+impl fmt::Display for WorkPart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            WorkPart::Writing => "writing",
+            WorkPart::Tests => "in its own test runs",
+            WorkPart::Place => "waiting for a place among the open requests",
+            WorkPart::Mends => "in mends after a review",
+        })
+    }
+}
+
+/// What the work on a row went to. Together they are the work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkParts {
+    /// All but the other three.
+    pub writing: Minutes,
+    /// Its member's own runs, from their turns on.
+    pub tests: Minutes,
+    /// The wait of the finished change for a place among the open requests.
+    pub place: Minutes,
+    /// What its member mended after a review.
+    pub mends: Minutes,
+}
+
+/// The part that took the most of the work, and how much. It reads as `25 min of it in its own test runs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MostWork {
+    /// The part.
+    pub part: WorkPart,
+    /// What it took.
+    pub took: Minutes,
+}
+
+impl fmt::Display for MostWork {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} of it {}", self.took, self.part)
+    }
+}
+
+impl From<&Work> for WorkParts {
+    fn from(work: &Work) -> WorkParts {
+        let [whole, tests, place, mends] =
+            [work.whole(), work.tests, work.place, work.mends].map(Minutes::from);
+        // The minutes that rounding leaves over are the writing's, so that together they are the work.
+        let writing = whole.0.saturating_sub(tests.0 + place.0 + mends.0);
+        WorkParts {
+            writing: Minutes(writing),
+            tests,
+            place,
+            mends,
+        }
+    }
+}
+
+impl WorkParts {
+    fn part(&mut self, part: WorkPart) -> &mut Minutes {
+        match part {
+            WorkPart::Writing => &mut self.writing,
+            WorkPart::Tests => &mut self.tests,
+            WorkPart::Place => &mut self.place,
+            WorkPart::Mends => &mut self.mends,
+        }
+    }
+
+    /// The part that took the most; none of no work.
+    fn most(&self) -> Option<MostWork> {
+        let parts = [
+            (self.mends, WorkPart::Mends),
+            (self.place, WorkPart::Place),
+            (self.tests, WorkPart::Tests),
+            (self.writing, WorkPart::Writing),
+        ];
+        let most = parts.into_iter().max_by_key(|(minutes, _)| *minutes);
+        most.filter(|(took, _)| took.0 > 0)
+            .map(|(took, part)| MostWork { part, took })
+    }
+}
+
 impl TimeParts {
     /// What the time on `clock` went to.
     pub fn of(clock: &Clock) -> TimeParts {
         TimeParts {
-            work: clock.work.into(),
+            work: clock.work.whole().into(),
+            of_work: Some(WorkParts::from(&clock.work)),
             reviews: clock.reviews.into(),
             queue: clock.queue.into(),
         }
@@ -377,6 +494,11 @@ impl TimeParts {
         longest.map_or(TimePart::Work, |(_, part)| *part)
     }
 
+    /// The part that took the most of the work; none where there was none, or an older daemon told of it.
+    pub fn most_work(&self) -> Option<MostWork> {
+        self.of_work?.most()
+    }
+
     fn part(&mut self, part: TimePart) -> &mut Minutes {
         match part {
             TimePart::Work => &mut self.work,
@@ -394,8 +516,8 @@ impl TimeUsed {
         merged: Option<Timestamp>,
         until: Timestamp,
     ) -> TimeUsed {
-        let (parts, at, runs) = match merged {
-            Some(_) => (TimeParts::of(&turned.until(until)), until, None),
+        let (parts, at, (runs, works)) = match merged {
+            Some(_) => (TimeParts::of(&turned.until(until)), until, (None, None)),
             None => (
                 TimeParts::of(&turned.before),
                 turned.at,
@@ -407,6 +529,7 @@ impl TimeUsed {
             parts,
             at: at.into(),
             runs,
+            works,
             merged: merged.map(At::from),
         }
     }
@@ -417,6 +540,9 @@ impl TimeUsed {
         if let Some(runs) = self.runs {
             let since: Minutes = now.duration_since(self.at.into()).into();
             parts.part(runs).0 += since.0;
+            if let (Some(of_work), Some(works)) = (&mut parts.of_work, self.works) {
+                of_work.part(works).0 += since.0;
+            }
         }
         parts
     }
@@ -426,13 +552,18 @@ impl TimeUsed {
         TimeAt { time: self, now }
     }
 
-    /// The part of a row's time that what it goes to counts to; none for a wait that counts to nobody.
-    fn part_of(goes: Option<Goes>) -> Option<TimePart> {
+    /// The part of a row's time that what it goes to counts to, and the part of its work; none for a wait that counts to
+    /// nobody.
+    fn part_of(goes: Option<Goes>) -> (Option<TimePart>, Option<WorkPart>) {
+        let works = |part| (Some(TimePart::Work), Some(part));
         match goes {
-            None => Some(TimePart::Work),
-            Some(Goes::InReview) => Some(TimePart::Reviews),
-            Some(Goes::InQueue | Goes::ReadyToMerge) => Some(TimePart::Queues),
-            Some(Goes::Waiting | Goes::Helping) => None,
+            None => works(WorkPart::Writing),
+            Some(Goes::Testing) => works(WorkPart::Tests),
+            Some(Goes::InLine) => works(WorkPart::Place),
+            Some(Goes::Mending) => works(WorkPart::Mends),
+            Some(Goes::InReview) => (Some(TimePart::Reviews), None),
+            Some(Goes::InQueue | Goes::ReadyToMerge) => (Some(TimePart::Queues), None),
+            Some(Goes::Waiting | Goes::Helping) => (None, None),
         }
     }
 }
@@ -453,10 +584,13 @@ impl fmt::Display for TimeAt<'_> {
             work,
             reviews,
             queue,
+            ..
         } = parts;
+        let most = parts.most_work();
+        let most = most.map_or(String::new(), |most| format!(", {most}"));
         write!(
             f,
-            "{used} of {given} used: {work} of work, {reviews} for reviews, {queue} in queues;"
+            "{used} of {given} used: {work} of work{most}, {reviews} for reviews, {queue} in queues;"
         )?;
         match given.0.checked_sub(used.0) {
             Some(left) => write!(f, " {} left", Minutes(left))?,

@@ -303,6 +303,7 @@ impl Reader {
                 let Created {
                     title,
                     repos: named,
+                    ..
                 } = &**created;
                 let texts = named.iter().map(String::as_str).chain([title.as_str()]);
                 (Did::Created, texts.map(Cow::from).collect())
@@ -451,6 +452,7 @@ impl Reader {
             | Body::PushLetGo(_)
             | Body::PushCounts(_)
             | Body::PrLook(_)
+            | Body::PrHelped(_)
             | Body::Published(_)
             | Body::RunOver(_)
             | Body::PrHeld(_)

@@ -639,6 +639,7 @@ impl Company {
         let created = Created {
             title: task.title.into(),
             repos: vec!["acme/site".into(), "acme/app".into()],
+            differs: None,
         };
         self.log(task.id, at, LEAD, created.into())?;
         for (role, member, name) in MEMBERS {
