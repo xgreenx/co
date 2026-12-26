@@ -6,6 +6,9 @@ use co_roles::roles::{Part, Templates};
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Member};
 
+/// How a Claude member gets its messages.
+const BROUGHT: &str = "Company messages come with their text, beside a prompt or with a tool result, and count as read";
+
 /// A standing member's card, with what the build's tables say of its role.
 #[derive(Clone, Debug)]
 pub struct Card<'m> {
@@ -106,6 +109,12 @@ impl<'m> Card<'m> {
         }
     }
 
+    /// What the member reads after its card where a compaction shortened its conversation; empty where the checkout has
+    /// no such text.
+    pub fn compacted(&self) -> String {
+        self.line(Part::COMPACTED, &[])
+    }
+
     /// `part` as whole lines of the card.
     fn line(&self, part: Part, values: &[(&str, &str)]) -> String {
         match self.templates.shown(part, values) {
@@ -189,15 +198,13 @@ impl<'m> Card<'m> {
             );
         }
         let wait = format!(
-            "Run `{co} msg wait` as a background command, with no `--timeout`, and look for none first: where \
-             one of yours still runs, also from before a cleared conversation, it says so and ends, and you keep that \
-             one. It exits on a message, while a member's notice rides with the next one. When it exits, "
+            "Run `{co} msg wait` as a background command, with no `--timeout`: where one of yours still runs, it says \
+             so and ends, and you keep that one. When it exits, "
         );
         let run = match self.member.harness == CLAUDE {
-            true => format!(
-                "Company messages come with their text, beside a prompt or with a tool result, and count as read: \
-                 {act}. {wait}run it again, and the message comes with that call."
-            ),
+            true if self.briefed => format!("{BROUGHT}: {act}. {wait}run it again."),
+            // What brings a message says beside it how to answer.
+            true => format!("{BROUGHT}: do the work each asks. {wait}run it again."),
             false => format!("{wait}run `{co} msg inbox`, {act}, then run `{co} msg wait` again."),
         };
         (
