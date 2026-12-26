@@ -260,19 +260,27 @@ fn a_row_s_time_rests_while_its_member_reviews_for_another() -> Outcome {
     Ok(())
 }
 
-/// Ada helped another with a merge for ten minutes, and Bob did too. Breaks: leave the helps out, or take Bob's for hers.
+/// Ada helped another with a merge for ten minutes, and Bob did too. Breaks: leave the helps out; take Bob's for
+/// hers; or let the ten hours she types rest her row for more than half an hour.
 #[test]
 fn a_row_s_time_rests_while_its_member_helps_another() -> Outcome {
     let own = task([takes("10:00")])?;
-    let tells = |clock: &str, who: &str| {
-        let help = r#""url":"https://github.com/o/r/pull/9","name":"WHO","what":"merged main in","minutes":10"#;
-        line(clock, "pr-helped", who, &help.replace("WHO", who))
+    let tells = |clock: &str, who: &str, minutes: &str| {
+        let help = r#""url":"https://github.com/o/r/pull/9","name":"WHO","what":"merged main in","minutes":MANY"#;
+        let help = help.replace("WHO", who).replace("MANY", minutes);
+        line(clock, "pr-helped", who, &help)
     };
-    let other = task([tells("10:20", "ada"), tells("10:40", "bob")])?;
+    let other = task([
+        tells("10:20", "ada", "10"),
+        tells("10:40", "bob", "10"),
+        tells("11:30", "ada", "600"),
+    ])?;
 
     let helped = Helped::of([&own, &other], at("10:00")?);
 
-    assert_eq!(helped.beside(&own, "Oven"), [at("10:10")?..at("10:20")?]);
+    // The newest first.
+    let rests = [at("11:00")?..at("11:30")?, at("10:10")?..at("10:20")?];
+    assert_eq!(helped.beside(&own, "Oven"), rests);
     Ok(())
 }
 
