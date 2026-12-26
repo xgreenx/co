@@ -18,6 +18,7 @@ pub mod cmd {
     pub mod callers;
     pub mod claude;
     pub mod company;
+    mod counted;
     pub mod daemon;
     pub mod disk;
     pub mod docker;

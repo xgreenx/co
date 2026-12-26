@@ -15,6 +15,8 @@ use co_watch::ring::RingState;
 use co_watch::safeguards::{Row, Staffed};
 use co_watch::toolless::Given;
 
+use crate::cmd::counted::Counted;
+
 /// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
 pub struct StoreStaffed {
     staff: Arc<KeptStaff>,
@@ -64,21 +66,18 @@ impl Staffed for StoreStaffed {
             }
         };
         let directory = &members.directory;
-        let counted: BTreeSet<&String> = directory
-            .staff
-            .keys()
-            .chain(directory.roles.get(MANAGER).into_iter().flatten())
-            .collect();
+        let counted = Counted::of(&state, &records, directory, &[]);
         counted
-            .into_iter()
+            .members
+            .iter()
             .filter_map(|member| {
-                let session = state.current(&records, directory, member)?;
+                let session = counted.sessions.get(member)?;
                 let name = directory
                     .names
                     .get(member)
                     .filter(|name| !name.is_empty())
                     .unwrap_or(member);
-                match Transcript::of_session(&self.projects, &session) {
+                match Transcript::of_session(&self.projects, session) {
                     Ok(transcript) => Some((name.clone(), transcript?)),
                     Err(error) => {
                         tracing::warn!(%error, %member, "co daemon: a member's transcript is not found");
