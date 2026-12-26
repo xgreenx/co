@@ -743,13 +743,14 @@ impl LockFolder {
         };
         [
             "(version 1)\n(allow default)\n".to_owned(),
-            // The last rule that fits holds, so what lies in a place of its own is closed whole. One at any depth is
+            // macOS goes by the rules of the narrowest operation first, and by the last of them that fits. So a place of
+            // its own refuses by name what is allowed at any depth, and closes such a file in it whole. One at any depth is
             // made where none stands, and never overwritten. To macOS a rename is a removal, and a renamed file reads:
             // neither goes.
             rule("deny file*", &deep),
             rule("allow file-write* file-read-metadata", &deep),
             rule("deny file-write-data file-write-unlink", &deep),
-            rule("deny file*", &places),
+            rule("deny file* file-write* file-read-metadata", &places),
             rule("deny file-write*", &format!(" (subpath \"{own}\"){}", each(&lock.kept))),
             rule("deny file-write-unlink", &above),
             format!("(deny file-read-data (literal \"{own}/sign\"))\n"),
