@@ -56,7 +56,7 @@ impl Login {
     fn env(&self, env: &Env, mint: &impl Mint) -> Result<Env, ShimError> {
         Ok(match self {
             Login::Write(write) if write.account == Account::App => env.clone().for_gh(Some(&mint.token(&write.repo)?)),
-            Login::Read(account, age) => env.clone().for_gh(mint.reads(account, *age).as_deref()),
+            Login::Read(account, age) => env.clone().for_gh(mint.reads(account, *age).ok().flatten().as_deref()),
             _ => env.clone().for_gh(None),
         })
     }

@@ -550,7 +550,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 files: &head.files,
             };
             if seated && decision == Decision::Approve && typed.back().is_none() && approver.asked() {
-                return Err(Refusal::new(format!("no verdict is recorded. {}", approver.offer())).into());
+                let offer = approver.offer();
+                if offer.any() {
+                    return Err(Refusal::new(format!("no verdict is recorded. {offer}")).into());
+                }
             }
             back = typed.back().unwrap_or_default().to_vec();
             tags = typed.tags();

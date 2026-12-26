@@ -14,7 +14,7 @@ use co_store::task::{LoadError, TaskFile, Tasks};
 use super::catalog::{Catalog, Role};
 use super::personality::{Checkout, PersonalityError};
 use super::pins::{PinStates, TaskPin};
-use super::work::{Folder, WorkError};
+use super::work::{Folders, WorkError};
 
 /// A checkout's task pins, each checked against the pin its task recorded and against origin's main.
 #[derive(Clone, Copy)]
@@ -133,7 +133,7 @@ impl Members<'_> {
         Ok(found.map(|(member, _)| directory.label(member).to_owned()))
     }
 
-    /// Removes `name`'s work folder under `work` and drops the pins `task` kept in the checkout at `root`; refuses,
+    /// Removes `name`'s work folder of `folders` and drops the pins `task` kept in the checkout at `root`; refuses,
     /// changing nothing, while either names a member that holds an open task other than `task`, or the folder keeps
     /// unsaved work. Returns the folder removed.
     pub fn release(
@@ -141,7 +141,7 @@ impl Members<'_> {
         root: &Path,
         task: Option<&str>,
         name: Option<&MemberName>,
-        work: &Path,
+        folders: &Folders<'_>,
     ) -> Result<Option<PathBuf>, WorkError> {
         let roster = Roster::of(self.store)?;
         let listing = self.store.tasks()?;
@@ -175,7 +175,7 @@ impl Members<'_> {
             }
         }
         let removed = match name {
-            Some(name) => Folder::new(name, work)?.remove()?,
+            Some(name) => folders.of(name)?.remove()?,
             None => None,
         };
         if let Some(task) = task {

@@ -1,0 +1,270 @@
+{
+  "epics": [
+    {
+      "id": "T-0001",
+      "title": "Garden shop",
+      "place": 1,
+      "new": false,
+      "base": 0,
+      "step": "execution",
+      "paused": null,
+      "sum": {
+        "rows": 4,
+        "points": 10,
+        "without_points": 1,
+        "stages": {
+          "not_started": 1,
+          "working": 2,
+          "in_review": 1
+        }
+      },
+      "rows": [
+        {
+          "key": "T-0001/Calendar",
+          "id": "Calendar",
+          "label": "Days without delivery",
+          "place": 1,
+          "new": false,
+          "global": 2,
+          "set": false,
+          "points": 5,
+          "owners": [
+            "dev-1"
+          ],
+          "free_for": null,
+          "after": [],
+          "stage": "in_review",
+          "next": "approves by architect",
+          "steps": {
+            "done": 3,
+            "all": 5
+          },
+          "moved": "2026-05-04T09:40:00+00:00",
+          "requests": [
+            {
+              "owner": "acme",
+              "repo": "site",
+              "number": 12,
+              "state": "open"
+            }
+          ],
+          "plain": {
+            "what": "Customers see which days have no delivery and cannot choose them.",
+            "why": "Three orders came for a holiday, and nobody could bring them.",
+            "gives": "No more calls about a delivery that never comes."
+          }
+        },
+        {
+          "key": "T-0001/Basket",
+          "id": "Basket",
+          "label": "Seeds by weight",
+          "place": 2,
+          "new": false,
+          "global": 1,
+          "set": true,
+          "points": 3,
+          "owners": [
+            "dev-2",
+            "rev-1"
+          ],
+          "free_for": null,
+          "after": [],
+          "stage": "working",
+          "next": "dev-2 opens a request",
+          "steps": null,
+          "moved": "2026-05-04T09:10:00+00:00",
+          "requests": [],
+          "plain": {
+            "what": "A customer types how many grams of a seed they want.",
+            "why": "Until now they could only buy whole bags.",
+            "gives": "Small gardens buy too."
+          }
+        },
+        {
+          "key": "T-0001/Receipt",
+          "id": "Receipt",
+          "label": "Receipt",
+          "place": 3,
+          "new": false,
+          "global": 3,
+          "set": false,
+          "points": 2,
+          "owners": [
+            "dev-1"
+          ],
+          "free_for": null,
+          "after": [],
+          "stage": "working",
+          "next": "dev-1 makes the draft ready",
+          "steps": null,
+          "moved": "2026-05-04T08:55:00+00:00",
+          "requests": [
+            {
+              "owner": "acme",
+              "repo": "site",
+              "number": 14,
+              "state": "draft"
+            }
+          ],
+          "plain": null
+        },
+        {
+          "key": "T-0001/Search",
+          "id": "Search",
+          "label": "Search",
+          "place": 4,
+          "new": false,
+          "global": 4,
+          "set": false,
+          "points": null,
+          "owners": [],
+          "free_for": "developer",
+          "after": [],
+          "stage": "not_started",
+          "next": "free (developer)",
+          "steps": null,
+          "moved": null,
+          "requests": [],
+          "plain": null
+        }
+      ]
+    },
+    {
+      "id": "T-0002",
+      "title": "Bus times",
+      "place": 2,
+      "new": false,
+      "base": 1,
+      "step": "execution",
+      "paused": null,
+      "sum": {
+        "rows": 4,
+        "points": 17,
+        "without_points": 0,
+        "stages": {
+          "stopped": 1,
+          "waiting": 1,
+          "ready_to_merge": 1
+        }
+      },
+      "rows": [
+        {
+          "key": "T-0002/Stops",
+          "id": "Stops",
+          "label": "The next three buses",
+          "place": 1,
+          "new": false,
+          "global": 5,
+          "set": false,
+          "points": 8,
+          "owners": [
+            "rev-1"
+          ],
+          "free_for": null,
+          "after": [],
+          "stage": "ready_to_merge",
+          "next": "it is merged",
+          "steps": null,
+          "moved": "2026-05-03T16:00:00+00:00",
+          "requests": [
+            {
+              "owner": "acme",
+              "repo": "app",
+              "number": 3,
+              "state": "open"
+            }
+          ],
+          "plain": {
+            "what": "Each stop shows when the next three buses come.",
+            "why": "People waited without knowing how long.",
+            "gives": null
+          }
+        },
+        {
+          "key": "T-0002/Routes",
+          "id": "Routes",
+          "label": "Routes",
+          "place": 2,
+          "new": false,
+          "global": 6,
+          "set": false,
+          "points": 5,
+          "owners": [
+            "dev-2"
+          ],
+          "free_for": null,
+          "after": [],
+          "stage": "stopped",
+          "next": "the owner lifts the stop; it stood at: working",
+          "steps": null,
+          "moved": null,
+          "requests": [],
+          "plain": null
+        },
+        {
+          "key": "T-0002/Delays",
+          "id": "Delays",
+          "label": "Delays",
+          "place": 3,
+          "new": false,
+          "global": 7,
+          "set": false,
+          "points": 3,
+          "owners": [],
+          "free_for": "developer",
+          "after": [
+            "Routes"
+          ],
+          "stage": "waiting",
+          "next": "Routes is done",
+          "steps": null,
+          "moved": null,
+          "requests": [],
+          "plain": null
+        },
+        {
+          "key": "T-0002/Fares",
+          "id": "Fares",
+          "label": "Fares",
+          "place": 4,
+          "new": true,
+          "global": 8,
+          "set": false,
+          "points": 1,
+          "owners": [
+            "dev-2"
+          ],
+          "free_for": null,
+          "after": [],
+          "stage": null,
+          "next": null,
+          "steps": null,
+          "moved": null,
+          "requests": [],
+          "plain": null
+        }
+      ]
+    }
+  ],
+  "sum": {
+    "rows": 8,
+    "points": 27,
+    "without_points": 1,
+    "stages": {
+      "stopped": 1,
+      "waiting": 1,
+      "not_started": 1,
+      "working": 2,
+      "in_review": 1,
+      "ready_to_merge": 1
+    }
+  },
+  "hidden": 0,
+  "bases": {
+    "board": 1,
+    "global": 1
+  },
+  "stages_at": "2026-05-04T09:41:00+00:00",
+  "stages_missing": "https://github.com/acme/app/pull/8 is not read yet",
+  "unread_in": []
+}

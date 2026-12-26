@@ -167,7 +167,7 @@ Every file of the settings, those it leaves out too, has an example in `crates/c
 | `projects.toml` | the repositories of each project |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
-| `checks.toml`, `checks` | what the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the containers that tests of closed tasks left, and what the daemon itself costs |
+| `checks.toml`, `checks` | what the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the containers that tests of closed tasks left, what the daemon itself costs, and whether a copy of files still holds what they hold |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `times.toml` | how long a row may take, by its points: `[points]` with a line for each number, as `5 = "1h30m"`. `co take` tells it, rows taken together add up, and it names each row whose points have no time; a weekly run counts by points how long the rows took, and a member hears once at half of a row's time with no request open, and once at its end, with the question what holds it up; an ask has the time of one point, from its first read or the end of its park, and one question at the end of it; without the file no time is told and nobody is asked |
 | `triggers.toml` | the hints a session gets at a certain command or output |
