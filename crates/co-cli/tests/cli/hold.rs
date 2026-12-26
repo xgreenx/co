@@ -346,6 +346,7 @@ fn a_lift_clears_the_hold() {
             .to_vec(),
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         },

@@ -14,7 +14,7 @@ use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of
 use co_github::{Head, RollupState};
 use co_messages::answer::Answer;
 use co_messages::doubles::{OpenPrs, Password, Unasked};
-use co_messages::envelope::{Asking, Kind, MessageId, Outgoing};
+use co_messages::envelope::{Asking, Kind, MessageId, Outgoing, SentTo};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
 use co_messages::messages::taken::Taken as Marked;
@@ -313,6 +313,11 @@ impl Seats {
 
     /// What the author is told who sends `to` the words `text` as `kind`: none where it goes out.
     fn by_hand(&self, to: &str, text: &str, kind: Kind) -> Option<String> {
+        self.sends(to, text, kind).err().map(|refusal| refusal.to_string())
+    }
+
+    /// What the author is answered who sends `to` the words `text` as `kind`.
+    fn sends(&self, to: &str, text: &str, kind: Kind) -> Result<SentTo, Refusal> {
         let sends = &self.desk.duties.sends;
         let called = CalledSends {
             sending: Sending {
@@ -334,10 +339,7 @@ impl Seats {
             no_deadline: false,
             merge: None,
         };
-        called
-            .answer(&asking(AUTHOR), ask)
-            .err()
-            .map(|refusal| refusal.to_string())
+        called.answer(&asking(AUTHOR), ask)
     }
 }
 
@@ -662,6 +664,37 @@ fn a_seat_that_its_last_reader_let_pass_stays_open_to_the_role() {
     seats.take(SECOND, None).unwrap();
 }
 
+/// Break: hand an open seat to its last reader, who rests again, though the role heard that the first take gets it.
+#[test]
+fn an_open_seat_is_only_taken() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), [SECOND, LEAD]);
+    seats.is(FIRST, "developer", Presence::Idle);
+    seats.called();
+    assert_eq!(seats.open(FIRST), 0, "it hears of the seat and has no ask");
+    seats.take(SECOND, None).unwrap();
+}
+
+/// Break: tell who alone can fill a seat that others get it after a time.
+#[test]
+fn who_alone_can_fill_a_seat_is_told_of_no_time() {
+    let mut seats = Seats::of(READY);
+    seats.verdict(FIRST, "developer", Decision::Changes);
+    seats.github(Told { sha: NEXT, ..READY });
+    let told = seats.turn();
+    let (_, ask) = told.iter().find(|(to, _)| to == FIRST).unwrap();
+    for said in [ask, &again] {
+        assert!(
+            said.contains("your review again") && !said.contains("minutes"),
+            "{said}"
+        );
+    }
+}
+
 /// Break: keep the call of a member that left the staff, and nobody reads.
 #[test]
 fn a_member_that_leaves_the_staff_leaves_its_call_to_another() {
@@ -831,31 +864,23 @@ fn an_author_asks_no_reader_by_hand_whom_the_duty_calls() {
     }
 }
 
-/// Breaks: let the ask for a review of a draft go out; refuse a question about one, or what its author is told; or go
-/// on refusing it once it is ready.
+/// Breaks: tell no sender that the request is a draft; tell it of a question, a notice or a word to its author; refuse
+/// the message; or go on telling it once the request is ready.
 #[test]
-fn nobody_is_asked_for_a_review_of_a_draft() {
+fn who_asks_for_a_review_of_a_draft_is_told_so() {
     let mut seats = Seats::of(Told { draft: true, ..READY });
     seats.called();
-    for text in [
-        format!("Please review {URL}."),
-        format!("{URL} needs your approve."),
-        format!("Your verdict on {URL}, please."),
-    ] {
-        let refused = seats.by_hand("dry-peer", &text, Kind::Ask).unwrap();
-        assert!(
-            refused.contains("is a draft: make it ready with `gh pr ready`"),
-            "{refused}"
-        );
-    }
-    let question = format!("Which menu does {URL} show first?");
     let review = format!("Please review {URL}.");
-    for (to, text, kind) in [
-        ("dry-peer", question.as_str(), Kind::Ask),
-        ("dry-peer", review.as_str(), Kind::Notice),
-        ("dry-developer", review.as_str(), Kind::Ask),
+    let question = format!("Which menu does {URL} show first?");
+    for (to, text, kind, told) in [
+        ("dry-peer", review.as_str(), Kind::Ask, true),
+        ("dry-peer", &format!("{URL} needs your approve."), Kind::Ask, true),
+        ("dry-peer", &question, Kind::Ask, false),
+        ("dry-peer", &review, Kind::Notice, false),
+        ("dry-developer", &review, Kind::Ask, false),
     ] {
-        assert_eq!(seats.by_hand(to, text, kind), None, "{to}: {text}");
+        let sent = seats.sends(to, text, kind).unwrap();
+        assert_eq!(sent.draft.is_some(), told, "{to}: {text}");
     }
     seats.github(READY);
     seats.called();
@@ -869,7 +894,7 @@ fn an_approve_stands_for_a_request_that_was_a_draft_again() {
     let mut seats = Seats::of(READY);
     seats.called();
     seats.take(FIRST, Some(URL)).unwrap();
-    seats.verdict("peer", "developer", Decision::Approve);
+    seats.verdict(FIRST, "developer", Decision::Approve);
     seats.github(Told { draft: true, ..READY });
     assert_eq!(seats.called(), [""; 0]);
     seats.github(READY);

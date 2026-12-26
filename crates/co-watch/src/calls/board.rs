@@ -57,6 +57,9 @@ pub struct OpenSeat {
     /// Whether who reads asked for more time.
     #[serde(skip)]
     pub longer: bool,
+    /// Whether who reads keeps it until its verdict, as nobody else can fill it.
+    #[serde(skip)]
+    pub alone: bool,
     /// The sessions of those who heard that it is open.
     #[serde(skip)]
     pub heard: BTreeSet<String>,
@@ -151,7 +154,7 @@ impl CallBoard {
         let mut followed = self.followed.lock().whole();
         let mut seats = followed.get_mut(pr)?.seats.iter_mut();
         let seat = seats.find(|seat| seat.to.as_deref() == Some(member))?;
-        Some(!mem::replace(&mut seat.longer, true))
+        Some(seat.alone || !mem::replace(&mut seat.longer, true))
     }
 
     /// What `change` makes of the open seat that has waited longest of those `member` may take and `fits` lets through;
@@ -220,12 +223,30 @@ impl Answer<SendRoute> for CalledSends {
         if let Some(refusal) = self.refused(asking, &ask)? {
             return Err(refusal);
         }
-        Answer::<SendRoute>::answer(&self.sending, asking, ask)
+        let draft = self.draft(&ask)?;
+        let sent = Answer::<SendRoute>::answer(&self.sending, asking, ask)?;
+        Ok(SentTo { draft, ..sent })
     }
 }
 
 impl CalledSends {
-    /// Why `ask` does not go out: it asks for a review of a draft, or for one whose seat is the duty's to call.
+    /// The draft whose review `ask` may ask of another than its author. Words alone don't tell an ask for a review from a
+    /// report of one, so the message goes out and its sender is told.
+    fn draft(&self, ask: &Outgoing) -> Result<Option<PullRequestRef>, Refusal> {
+        if ask.kind != Kind::Ask || ask.merge.is_some() || !REVIEW.is_match(&ask.text) {
+            return Ok(None);
+        }
+        let Some(pr) = PullRequestRef::sole_link(&ask.text) else {
+            return Ok(None);
+        };
+        let Some(author) = self.board.drafted(&pr) else {
+            return Ok(None);
+        };
+        let to = self.sending.staff.reach()?.directory.resolve(&ask.address)?;
+        Ok(to.iter().any(|member| *member != author).then_some(pr))
+    }
+
+    /// Why `ask` does not go out: it asks for a review whose seat is the duty's to call.
     fn refused(&self, asking: &Asking, ask: &Outgoing) -> Result<Option<Refusal>, Refusal> {
         if ask.kind != Kind::Ask || ask.merge.is_some() {
             return Ok(None);
@@ -233,20 +254,10 @@ impl CalledSends {
         let Some(pr) = PullRequestRef::sole_link(&ask.text) else {
             return Ok(None);
         };
-        let to = || self.sending.staff.reach()?.directory.resolve(&ask.address);
-        if let Some(author) = self.board.drafted(&pr) {
-            let asks = REVIEW.is_match(&ask.text) && to()?.iter().any(|member| *member != author);
-            return Ok(asks.then(|| {
-                Refusal::new(format!(
-                    "{pr} is a draft: make it ready with `gh pr ready`, and `co` calls its reviewers by itself. A \
-                     question about it goes out where it asks for no review."
-                ))
-            }));
-        }
         let Some(followed) = self.board.seats(&pr).filter(|it| it.author == asking.member.as_str()) else {
             return Ok(None);
         };
-        let to = to()?;
+        let to = self.sending.staff.reach()?.directory.resolve(&ask.address)?;
         let sits = |seat: &&OpenSeat| to.iter().any(|member| seat.readers.contains(member));
         let Some(seat) = followed.seats.iter().find(sits) else {
             return Ok(None);
@@ -332,7 +343,7 @@ impl SeatTakes {
         let turn = self.board.turn();
         if let Some(pr) = pr {
             match self.board.longer(pr, member) {
-                Some(true) => return Ok(format!("{pr} stays yours for as long again.")),
+                Some(true) => return Ok(format!("{pr} stays yours.")),
                 Some(false) => return Err(NotTaken::Longer(pr.clone())),
                 None => {}
             }

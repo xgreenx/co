@@ -129,9 +129,6 @@ struct Call {
     /// Who was told so beside its work, which its turn may end without reading.
     #[serde(default)]
     rode: BTreeSet<String>,
-    /// Who had it for its time and gave no verdict. From the first of them on it is the role's, until a verdict.
-    #[serde(default)]
-    passed: BTreeSet<String>,
 }
 
 /// Why a pass told nothing.
@@ -295,7 +292,8 @@ impl Words {
         }
     }
 
-    fn of(round: &Round<'_>, vacant: &Vacant) -> Words {
+    /// What is said of `vacant`; `alone` where one member keeps it until its verdict.
+    fn of(round: &Round<'_>, vacant: &Vacant, alone: bool) -> Words {
         let Round { open, sha, members, .. } = round;
         let Open {
             pr,
@@ -308,13 +306,19 @@ impl Words {
         let author = members.directory.label(author);
         let whose = format!("It is {author}'s, for {task}, \"{title}\".");
         let sha = sha.short_sha();
+        let minutes = READ.as_secs() / 60;
+        let until = match alone {
+            true => String::new(),
+            false => format!(
+                " In {minutes} minutes without one the seat is open to its role again; `co pr take {pr}` keeps it once \
+                 for {minutes} more."
+            ),
+        };
         let ask = |what: &str, since: &str| {
             format!(
                 "{pr} waits for {what}, as {positions}, at `{sha}`. {whose}\n`co pr diff {pr}{since}` shows it, and `co \
                  verdict {task} {pr} --sha <head> --findings <file>` ends this ask. After a push, read the newest commit: \
-                 no other call comes before your verdict. In {minutes} minutes without one the seat is open to its role \
-                 again; `co pr take {pr}` keeps it once for {minutes} more.",
-                minutes = READ.as_secs() / 60
+                 no other call comes before your verdict.{until}"
             )
         };
         Words {
@@ -640,12 +644,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         now: Timestamp,
     ) -> Seated {
         let (pr, group) = (&round.open.pr, &vacant.group);
-        let words = Words::of(round, vacant);
         let sitters = self.sitters(round, vacant, busy);
         let given = self.given(round, vacant, &sitters);
+        let alone = given.as_ref().is_some_and(|given| given.alone);
+        let words = Words::of(round, vacant, alone);
         let reading = self.reading(round, vacant, &words, last);
-        let mut passed = last.map(|last| last.passed.clone()).unwrap_or_default();
-        let had = reading.as_ref().and_then(|reading| reading.to.clone());
         let mut tells = Vec::new();
         let mut call = Call {
             group: group.clone(),
@@ -656,12 +659,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             longer: false,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
-            passed: BTreeSet::new(),
         };
         if let Some(reading) = reading.filter(|reading| self.reads_on(reading, given.as_ref(), now)) {
             call = reading;
-        } else if let Some(Given { to, .. }) = given.filter(|given| given.alone || (had.is_none() && passed.is_empty()))
-        {
+        } else if let Some(Given { to, .. }) = given.filter(|given| given.alone || last.is_none()) {
+            // An open seat is only taken.
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
             tells.push(Tell::owed(&to, &call.text, Wake::Now));
             call.to = Some(to);
@@ -694,10 +696,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
             call.heard.extend(sitters.free);
         }
-        if call.to.is_none() {
-            passed.extend(had);
-        }
-        call.passed = passed;
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
@@ -710,6 +708,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             since: call.at,
             text: call.text.clone(),
             longer: call.longer,
+            alone,
             heard: call.heard.clone(),
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             words,
@@ -743,7 +742,6 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             nobody: false,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
-            passed: BTreeSet::new(),
         })
     }
 
