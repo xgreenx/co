@@ -67,6 +67,8 @@ struct Viewed<'a> {
 #[derive(Serialize)]
 struct Author<'a> {
     login: &'a str,
+    /// Whether it is an app.
+    is_bot: bool,
 }
 
 /// co-fixtures' staffed task, a home short enough for the daemon's socket under it, a folder for stand-in tools, and
@@ -203,7 +205,10 @@ impl Case {
                 head_ref_oid: head,
                 base_ref_name: "main",
                 base_ref_oid: base,
-                author: Author { login: &APP_LOGIN },
+                author: Author {
+                    login: &APP_LOGIN,
+                    is_bot: true,
+                },
                 changed_files: 1,
                 state: "OPEN",
                 head_ref_name: BRANCH,
@@ -1000,7 +1005,10 @@ impl Joining {
             head_ref_oid: &head,
             base_ref_name: "main",
             base_ref_oid: &head,
-            author: Author { login: &APP_LOGIN },
+            author: Author {
+                login: &APP_LOGIN,
+                is_bot: true,
+            },
             changed_files: 1,
             state,
             head_ref_name: Self::THEIRS,

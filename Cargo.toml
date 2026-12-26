@@ -22,6 +22,7 @@ co-fixtures = { path = "crates/co-fixtures" }
 co-github = { path = "crates/co-github" }
 co-growth = { path = "crates/co-growth" }
 co-ledger = { path = "crates/co-ledger" }
+co-lints = { path = "crates/co-lints" }
 co-memory = { path = "crates/co-memory" }
 co-messages = { path = "crates/co-messages" }
 co-page = { path = "crates/co-page" }
