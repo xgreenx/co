@@ -146,6 +146,8 @@ impl Command for ResearchCommand {
             ResearchCommand::Agree { name, dollars } => {
                 let research = Research::at(&researches, &name);
                 let plan = research.plan(&build.roles()?)?;
+                // While a round runs, its cost and the number of the next one are not known.
+                let _held = research.hold()?;
                 let store = ctx.company.store(&checked)?;
                 let session = ctx.company.session()?;
                 if !Directory::managed_by(store, session)? {

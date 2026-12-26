@@ -2,6 +2,7 @@
 //! today's on the same cases by the plan's bar.
 
 use std::{
+    cmp::Ordering,
     collections::{
         BTreeSet,
         HashMap,
@@ -12,6 +13,7 @@ use std::{
 use crate::{
     AnswerMark,
     Asks,
+    Bar,
     Ended,
     KeyMark,
     Name,
@@ -127,9 +129,17 @@ impl ArmScore {
         self.runs >= RUNS && self.cases > 1 && self.unscored == 0
     }
 
-    /// `part` of its runs, in percent.
-    fn share(&self, part: usize) -> usize {
-        part * 100 / self.runs.max(1)
+    /// How the share of `part` in its runs stands to that of `other` in the runs of `today` and `points` hundredths more, with no
+    /// share rounded.
+    fn beside(
+        &self,
+        part: usize,
+        today: &ArmScore,
+        other: usize,
+        points: u8,
+    ) -> Ordering {
+        let own = part * 100 * today.runs;
+        own.cmp(&(other * 100 * self.runs + usize::from(points) * self.runs * today.runs))
     }
 }
 
@@ -186,13 +196,19 @@ impl RoundTable {
             let standing = match (&arm.asks, &beside) {
                 (Asks::Today, _) => ArmStands::Today,
                 (_, Some(today)) if own.tells() && today.tells() => {
-                    let hits = own.share(own.hits)
-                        >= today.share(today.hits)
-                            + usize::from(plan.bar.hits_percent.get());
-                    let alarms = own.share(own.false_alarms)
-                        <= today.share(today.false_alarms)
-                            + usize::from(plan.bar.false_alarms_percent.get());
-                    match hits && alarms {
+                    let Bar {
+                        hits_percent,
+                        false_alarms_percent,
+                    } = plan.bar;
+                    let hits =
+                        own.beside(own.hits, today, today.hits, hits_percent.get());
+                    let alarms = own.beside(
+                        own.false_alarms,
+                        today,
+                        today.false_alarms,
+                        false_alarms_percent.get(),
+                    );
+                    match hits.is_ge() && alarms.is_le() {
                         true => ArmStands::Better,
                         false => ArmStands::NotBetter,
                     }

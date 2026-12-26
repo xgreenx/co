@@ -26,6 +26,7 @@ use co_fixtures::{
     Program as _,
     github::Repo as _,
 };
+use co_research::Research;
 use co_roles::roles::AGENTS;
 use co_store::{
     roster::{
@@ -258,7 +259,8 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     Ok(())
 }
 
-/// Break: start from a plan without a hit, and its table says nothing.
+/// Breaks: start from a plan without a hit, and its table says nothing; or take a yes while a round runs, whose cost nobody
+/// knows yet.
 #[test]
 fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Outcome {
     let desk = Desk(tempfile::tempdir()?);
@@ -291,6 +293,12 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
          nothing about the code of a case, so its arm can't ask what co asks today\n"
     );
 
+    let research = Research::at(&desk.0.path().join("ada/research"), &"wallet".parse()?);
+    let held = research.hold()?;
+    let early = desk.co(&["agree", "wallet", "--dollars", "30"])?;
+    let why = String::from_utf8(early.stderr)?;
+    assert!(why.contains("runs already"), "{why}");
+    drop(held);
     let agreed = desk.co(&["agree", "wallet", "--dollars", "30"])?;
     assert_eq!(agreed.status.code(), Some(1), "{agreed:?}");
     assert!(

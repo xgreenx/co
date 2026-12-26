@@ -389,6 +389,27 @@ fn a_run_that_tells_nothing_of_its_arm_is_in_no_score() -> Outcome {
     Ok(())
 }
 
+/// Break: hold rounded shares against the bar: 3 of 3 beside 2 of 3 is 33.3 points more, and 100 less 66 is 34.
+#[test]
+fn an_arm_below_the_bar_by_a_part_of_a_point_is_not_better() -> Outcome {
+    let root = tempfile::tempdir()?;
+    let research = Research::at(root.path(), &name("guard"));
+    research.create()?;
+    let cases = ["wallet", "guard", "wallet"];
+    let drawn = Drawn {
+        runs: [runs(1, "today", &cases), runs(4, "two-steps", &cases)].concat(),
+    };
+    let round = research.answered(&drawn, Some(KeyMark::Hit))?;
+    round.keep(3, &judged(KeyMark::None, 0))?;
+    let mut plan = plan(&["today", "two-steps"])?;
+    for (bar, stands) in [(33, ArmStands::Better), (34, ArmStands::NotBetter)] {
+        plan.bar.hits_percent = bar.try_into()?;
+        let table = research.table(&plan)?.ok_or("no table")?;
+        assert_eq!(table.lines[1].standing, stands, "{bar}");
+    }
+    Ok(())
+}
+
 /// Break: call an arm better than a today whose runs claude failed.
 #[test]
 fn no_arm_is_better_than_a_today_that_never_answered() -> Outcome {
