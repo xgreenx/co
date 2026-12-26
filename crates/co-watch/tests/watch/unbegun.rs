@@ -9,7 +9,7 @@ use co_core::{
 use co_fixtures::tasks::{URL, pull, session, verdict_of};
 use co_messages::members::{KeptStaff, Reach, Staff};
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Record, Sent, Wake};
+use co_messages::messages::record::{Read, Record, Sent, Wake};
 use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_watch::duty::Passed;
@@ -108,6 +108,27 @@ impl Asks {
 
     /// `sender` asks `to` with the words `text`.
     fn ask(&self, sender: &str, to: &[&str], text: &str) {
+        let address = to.iter().map(|member| name(member)).collect::<Vec<_>>().join(",");
+        self.asks_at(sender, to, &address, text);
+    }
+
+    /// `member` reads all it has.
+    fn reads(&self, member: &str) {
+        let room = &self.desk.duties.sends.room;
+        let unread: Vec<_> = room.read(|mailroom| mailroom.inbox(member).unread().map(|sent| sent.id).collect());
+        let at = self.desk.duties.clock.now().into();
+        let read = |id| {
+            Record::Read(Read {
+                id,
+                reader: member.to_owned(),
+                at,
+            })
+        };
+        room.add(unread.into_iter().map(read).collect()).unwrap();
+    }
+
+    /// The same, sent to `address`, which gave it to `to`.
+    fn asks_at(&self, sender: &str, to: &[&str], address: &str, text: &str) {
         let room = &self.desk.duties.sends.room;
         let ask = Sent {
             id: room.read(Mailroom::next_id),
@@ -115,7 +136,7 @@ impl Asks {
             sender: sender.into(),
             name: name(sender),
             to: to.iter().map(|&member| member.to_owned()).collect(),
-            address: to.iter().map(|member| name(member)).collect::<Vec<_>>().join(","),
+            address: address.to_owned(),
             text: text.into(),
             meeting: None,
             notice: false,
@@ -430,4 +451,40 @@ fn a_call_of_the_watchers_moves_as_an_authors_ask_does_but_for_the_leads() {
     assert!(held.contains(&holding(LEAD, WATCHER, None)), "{held:?}");
     let unread = asks.desk.room.read(|mailroom| mailroom.inbox(WATCHER).unread().count());
     assert_eq!(unread, 0);
+}
+
+/// An ask to a role that nobody began moves as a read does, and one that its reader has read stays while that one works.
+/// Break: move a member's own ask, or one whose reader may be writing the answer; or let the asker get its own.
+#[test]
+fn an_ask_to_a_role_moves_to_a_free_member_unless_its_reader_works_on_it() {
+    let asked = |address: &str, reads: bool| {
+        let mut asks = Asks::new();
+        asks.member(FIRST, "developer", Presence::Working);
+        asks.asks_at(AUTHOR, &[FIRST], address, "Which key opens the menu?");
+        asks.told("2026-12-18T10:00:00Z");
+        if reads {
+            asks.reads(FIRST);
+        }
+        let told = asks.told("2026-12-18T10:10:00Z");
+        (told, asks.queues())
+    };
+    let moved = vec![holding(SECOND, AUTHOR, Some(FIRST))];
+    let stays = vec![holding(FIRST, AUTHOR, None)];
+    assert_eq!(asked("developer", false).1, moved);
+    assert_eq!(asked("developer", true), (vec![AUTHOR.to_owned()], stays.clone()));
+    assert_eq!(asked(&name(FIRST), false).1, stays);
+}
+
+/// Break: use up the one move while nobody is free.
+#[test]
+fn an_ask_to_a_role_waits_for_the_first_member_that_is_free() {
+    let mut asks = Asks::new();
+    asks.member(SECOND, "developer", Presence::Working);
+    asks.asks_at(AUTHOR, &[FIRST], "developer", "Which key opens the menu?");
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+    asks.member(SECOND, "developer", Presence::Idle);
+    asks.told("2026-12-18T10:20:00Z");
+    assert_eq!(asks.queues(), vec![holding(SECOND, AUTHOR, Some(FIRST))]);
 }

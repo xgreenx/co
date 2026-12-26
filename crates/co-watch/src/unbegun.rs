@@ -1,5 +1,5 @@
-//! Asks nobody has begun: ten minutes after a member got one, a first read of a pull request moves to a free member of
-//! the same role. Any that stays is told once: a review to its reader, and each to its asker, with what the member
+//! Asks nobody has begun: ten minutes after a member got one, a first read of a pull request or an ask to a role moves to
+//! a free member of the same role. Any that stays is told once: a review to its reader, and each to its asker, with what the member
 //! does now. One that stood open when the daemon started, that is older than a day, or whose pull request merged or
 //! closed is no news.
 
@@ -167,6 +167,8 @@ struct Over {
     ask: Sent,
     /// Whether the member parked it before: it said when it comes back to it.
     kept: bool,
+    /// Whether the member read it.
+    read: bool,
 }
 
 impl Over {
@@ -208,29 +210,43 @@ impl<A: Attendance> Unbegun<A> {
             Some(Over {
                 ask: inbox.ask(*id)?.clone(),
                 kept: inbox.kept(*id),
+                read: inbox.read_at(*id).is_some(),
             })
         })
     }
 
-    /// Whether `over` moved to a free one of `rows` in the reader's position: a first read asked of one member, which
-    /// moved from none before, that no decision gives to its reader and its reader did not park.
-    fn moved(&self, over: &Over, review: &Review, reader: &StaffRow, staff: &Staffed<'_>) -> Result<bool, NoticeError> {
+    /// Whether `over` moved to a free member in the reader's position: a first read or an ask to a role, asked of one
+    /// member, which moved from none before, that no decision gives to its reader and its reader did not park. An ask to a
+    /// role that its reader read stays while that one works: it may be writing the answer.
+    fn moved(
+        &self,
+        over: &Over,
+        review: Option<&Review>,
+        reader: &StaffRow,
+        staff: &Staffed<'_>,
+    ) -> Result<bool, NoticeError> {
         let ask = &over.ask;
         let stays = over.kept
             || ask.to.len() != 1
             || ask.moved_from.is_some()
             // An ask that names a decision of the owner's is its reader's alone.
             || DecisionId::named_in(&ask.text).next().is_some()
-            || review.judged.contains(&reader.session);
+            || match review {
+                Some(review) => review.judged.contains(&reader.session),
+                None => {
+                    let to_role = staff.directory.is_role(&ask.address) && ask.address != MANAGER;
+                    !to_role || (over.read && reader.state == Presence::Working)
+                }
+            };
         if stays {
             return Ok(false);
         }
         let takes = |row: &&StaffRow| {
             row.role == reader.role
                 && row.session != reader.session
-                && row.session != review.author
+                && row.session != ask.sender
+                && review.is_none_or(|review| row.session != review.author && !review.judged.contains(&row.session))
                 && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
-                && !review.judged.contains(&row.session)
                 && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
         };
         let able: Vec<&str> = staff
@@ -244,7 +260,7 @@ impl<A: Attendance> Unbegun<A> {
         }
         let moving = Move {
             ask: ask.id,
-            pr: &review.pr,
+            pr: review.map(|review| &review.pr),
             from: &reader.session,
             able: &able,
             directory: staff.directory,
@@ -356,9 +372,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
         }
         let mut tells = Vec::new();
         for (held, over, review, between) in due {
-            if let Some(review) = &review
-                && self.moved(&over, review, between.reader, &staff)?
-            {
+            if self.moved(&over, review.as_ref(), between.reader, &staff)? {
                 continue;
             }
             if told.0.insert(held) {
