@@ -14,7 +14,7 @@ mod verdict;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
-use std::io::{self, ErrorKind, Read as _, Write};
+use std::io::Write;
 use std::iter;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;

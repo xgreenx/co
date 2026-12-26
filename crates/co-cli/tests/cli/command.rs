@@ -332,7 +332,7 @@ fn a_message_shown_to_a_reader_that_left_still_holds_the_step() {
         assert!(!refused.to_string().contains("now read"), "{refused}");
     }
     assert!(case.run(Step(QueueCheck::Forward)).is_err(), "it comes again");
-    case.run(Step(QueueCheck::Forward)).expect("the message was read");
+    assert!(case.run(Step(QueueCheck::Forward)).is_ok(), "the message was read");
 }
 
 /// A forward step on the pull request [`URL`].
