@@ -199,6 +199,52 @@ fn the_owner_reads_how_a_row_stands_without_our_own_words() {
     }
 }
 
+/// The owner reads of a stopped row how it stood, as something past. Break: give what the row says while it goes on.
+#[test]
+fn a_stopped_row_says_how_it_stood() {
+    let approve = |groups: &[&str]| Next::Approve(groups.iter().map(|role| vec![(*role).to_owned()]).collect());
+    let build = Next::Build(OpenStep {
+        number: 2,
+        all: 3,
+        text: "Build it".parse().expect("a step"),
+    });
+    for (next, stood) in [
+        (Next::Begin("ada may begin it".to_owned()), "nobody had begun it"),
+        (Next::Write, "it was being written"),
+        (build, "it was being written, step 2 of 3"),
+        (Next::Finish, "it was a draft, not finished yet"),
+        (
+            Next::Place,
+            "it was finished and waited for a place among the requests in review",
+        ),
+        (
+            Next::Theirs,
+            "it was finished and went on with the request that took it in",
+        ),
+        (Next::Mend, "a check had failed, and it was being mended"),
+        (
+            Next::Answer,
+            "a reviewer had asked for changes, and they were being made",
+        ),
+        (approve(&[]), "it waited for a reviewer to approve its newest version"),
+        (approve(&["developer"]), "it waited for the approval of a developer"),
+        (Next::Check, "it was approved, and its checks still ran"),
+        (Next::Merge, "it was approved, to be merged next"),
+        (Next::Serve, "it was merged and waited for the next version of co"),
+        (
+            Next::Confirm,
+            "it was merged, and nobody had looked yet whether it serves",
+        ),
+        (Next::Look, "it was live, and waited for a last look"),
+    ] {
+        let words = OwnerWords {
+            says: format!("Stopped by you. Before that {stood}"),
+            lists: false,
+        };
+        assert_eq!(next.stopped().for_owner(), words);
+    }
+}
+
 /// Each form of an owner cell says who may begin the row. Break: show the cell as the plan writes it.
 #[test]
 fn a_row_to_begin_says_who_may() {

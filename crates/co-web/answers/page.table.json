@@ -230,7 +230,7 @@
           "after": [],
           "stage": "stopped",
           "last_known": false,
-          "next": "Stopped by you. Before that: is being written",
+          "next": "Stopped by you. Before that it was being written",
           "waits": null,
           "steps": null,
           "moved": null,

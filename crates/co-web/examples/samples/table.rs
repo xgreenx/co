@@ -83,7 +83,7 @@ const ROWS: [Row; 7] = [
     (
         "T-0002/Routes",
         Stage::Stopped,
-        "Stopped by you. Before that: is being written",
+        "Stopped by you. Before that it was being written",
         None,
         &[],
     ),
