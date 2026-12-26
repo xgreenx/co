@@ -214,7 +214,7 @@ impl<'s> Write<'s> {
             new.extend_from_slice(text.as_bytes());
             return Ok(());
         }
-        self.before(path)?;
+        self.store.aside(|| self.before(path))?;
         match self.added.iter_mut().find(|(p, _)| p == path) {
             Some((_, added)) => added.extend_from_slice(text.as_bytes()),
             None => self.added.push((path.to_owned(), text.as_bytes().to_vec())),
@@ -224,16 +224,33 @@ impl<'s> Write<'s> {
 
     /// Refuses `task_id` unless it is spelt as a task's id and its log exists, on disk or in this write.
     fn task_exists(&self, task_id: &str) -> Result<(), StoreError> {
-        if self
-            .read(&format!("{}/{CURRENT}", self.store.spelt(task_id)?))?
-            .is_none()
-        {
+        let log = format!("{}/{CURRENT}", self.store.spelt(task_id)?);
+        if self.store.aside(|| self.read(&log))?.is_none() {
             return Err(StoreError::NoTask {
                 task: task_id.to_owned(),
                 root: self.store.root.clone(),
             });
         }
         Ok(())
+    }
+
+    /// Writes `path` whole as `text`, over what the disk holds.
+    pub(crate) fn write_whole(
+        &mut self,
+        path: &str,
+        text: &str,
+    ) -> Result<(), StoreError> {
+        let old = self.store.disk(path)?;
+        self.replaced
+            .push((path.to_owned(), old, text.as_bytes().to_vec()));
+        Ok(())
+    }
+
+    /// Each file this write writes whole, with its new content.
+    pub(crate) fn replaced(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.replaced
+            .iter()
+            .map(|(path, _, new)| (path.as_str(), new.as_slice()))
     }
 
     /// Each file this write appends to, in the order it first added to it.
@@ -260,6 +277,8 @@ impl<'s> Write<'s> {
         if !Store::owned(path) {
             return self.store.disk(path);
         }
+        // What was read before without counting may be decided from now.
+        self.store.see(path)?;
         if let Some((_, data)) = self.base.borrow().iter().find(|(p, _)| p == path) {
             return Ok(data.clone());
         }

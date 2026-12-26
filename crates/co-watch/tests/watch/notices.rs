@@ -444,9 +444,12 @@ impl TaskSettles for Recording {
                 carry: &mut NoCarry,
             };
             let body = Body::from(settled);
-            let appended =
-                self.store
-                    .append(&task.id, |_| Ok::<_, LoadError>(body), writer, None);
+            let appended = self.store.append(
+                &task.id,
+                |_| Ok::<_, LoadError>(body.clone()),
+                writer,
+                None,
+            );
             appended.map_err(|e| Refusal::new(e.to_string()))?;
             let sent = self.recorded.send((task.id.clone(), pr.to_string(), state));
             sent.map_err(|e| Refusal::new(e.to_string()))?;

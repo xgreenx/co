@@ -214,7 +214,7 @@ impl GripesEnd {
             };
             let (gripe, line) = Gripes::of(write)?.end(self.id, end.clone(), signature, &office.config.approvals)?;
             write.add_rows(&[line], "gripe ended")?;
-            Ok(Answered { gripe, end, by })
+            Ok(Answered { gripe, end: end.clone(), by })
         })
     }
 }

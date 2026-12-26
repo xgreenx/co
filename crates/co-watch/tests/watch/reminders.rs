@@ -31,7 +31,7 @@ const ENDS: &str = "Reminders due. End each with `co remind done <id>` or `co re
 
 impl Desk {
     /// Writes one line of the reminders log, as `co remind` does.
-    fn remind(&self, line: impl FnOnce(&Reminders, Timestamp) -> Line) {
+    fn remind(&self, line: impl Fn(&Reminders, Timestamp) -> Line) {
         self.store
             .write(|write| {
                 let open = Reminders::of(write).unwrap();

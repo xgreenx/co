@@ -3,6 +3,7 @@
 
 use std::{
     cell::Cell,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -345,7 +346,7 @@ fn a_stop_of_all_work_makes_the_words_old() {
     let line = held.line().expect("a line");
     let store = desk.tasks.shared();
     store
-        .write(|write| write.add_lines(FOLDER, &[line], "staff hold"))
+        .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), "staff hold"))
         .expect("a stop");
     desk.is_judged_anew();
 }

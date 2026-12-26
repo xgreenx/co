@@ -171,7 +171,12 @@ impl TakesBack for Gives {
             carry: &mut NoCarry,
         };
         self.store
-            .append(&id, |_| Ok::<_, LoadError>(left.into()), writer, None)
+            .append(
+                &id,
+                |_| Ok::<_, LoadError>(left.clone().into()),
+                writer,
+                None,
+            )
             .unwrap();
         Ok(())
     }

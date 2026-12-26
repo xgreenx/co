@@ -71,6 +71,7 @@ pub use co_web;
 
 pub mod about;
 mod git_in;
+mod handing;
 mod landing;
 pub mod main_head;
 pub mod piped;
@@ -355,10 +356,13 @@ mod gate {
         Refusal,
         Shared,
     };
-    use crate::cmd::msg::{
-        ANSWER,
-        Reads,
-        Show,
+    use crate::{
+        cmd::msg::{
+            ANSWER,
+            Reads,
+            Show,
+        },
+        handing::ToDaemon,
     };
     use co_core::{
         System,
@@ -596,6 +600,12 @@ mod gate {
                 ),
             };
             store.start()?;
+            // The company's daemon applies its commands' writes; it starts again by itself, so nobody waits for it here.
+            let store = match own.then(|| self.socket()).transpose()? {
+                Some(socket) => store
+                    .handing(ToDaemon(socket.clone().restarting_within(Duration::ZERO))),
+                None => store,
+            };
             // The publisher's log is named by the store's folder, which has to stand.
             let store = match own.then(|| self.publish(store.root())).flatten() {
                 Some(publish) => store.publishing(publish),

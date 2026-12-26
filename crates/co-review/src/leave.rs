@@ -270,7 +270,7 @@ impl Company<'_> {
                 branch,
                 waits,
                 back,
-            } = leaving;
+            } = leaving.clone();
             let mut left = Left {
                 name,
                 row: named.to_owned(),
@@ -387,7 +387,7 @@ impl Company<'_> {
                 );
                 return Err(Refusal::new(text).into());
             }
-            self.let_go(write, task_id, left)
+            self.let_go(write, task_id, left.clone())
         })
     }
 

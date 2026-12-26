@@ -288,7 +288,7 @@ impl Company<'_, Store> {
         let store = self.store;
         store
             .write(|write: &mut Write<'_>| {
-                self.append(write, &given.task, said.into(), Some(text))
+                self.append(write, &given.task, said.clone().into(), Some(text))
             })
             .map_err(|why: CompanyError| {
                 given.request.unapproved(format!(

@@ -43,6 +43,7 @@ use super::{
     Remake,
     SEEN,
     StoreError,
+    Way,
     Write,
     Writers,
     files::{
@@ -95,6 +96,8 @@ pub struct Store {
     publish: Option<Box<Spawn>>,
     /// The company's store, when this store is a copy beside it: each write that would land there is refused.
     beside: Option<LiveStore>,
+    /// Who applies its writes; none, and it applies them itself.
+    way: Option<Box<dyn Way>>,
 }
 
 impl Deref for Store {
@@ -122,7 +125,7 @@ impl fmt::Debug for Store {
 }
 
 /// This thread's write of a store, from its start to its end; ends it, and lets its lock go, when dropped.
-struct Writing<'s> {
+pub(crate) struct Writing<'s> {
     store: &'s Store,
     /// When it took the store lock, and the lock's number; none before that and once it let the lock go.
     held: Cell<Option<(Instant, Turn)>>,
@@ -130,7 +133,7 @@ struct Writing<'s> {
 
 impl<'s> Writing<'s> {
     /// The write this thread starts; none inside another of the same store, which holds the lock it would wait for.
-    fn enter(store: &'s Store) -> Result<Writing<'s>, StoreError> {
+    pub(crate) fn enter(store: &'s Store) -> Result<Writing<'s>, StoreError> {
         match store.writing().entry(thread::current().id()) {
             Entry::Occupied(_) => Err(StoreError::Nested),
             Entry::Vacant(entry) => {
@@ -210,6 +213,7 @@ impl Store {
             writers,
             publish: None,
             beside: None,
+            way: None,
         }
     }
 
@@ -271,6 +275,14 @@ impl Store {
         }
     }
 
+    /// This store, its writes handed over by `way`, and applied here where nobody takes them there.
+    pub fn handing(self, way: impl Way + 'static) -> Store {
+        Store {
+            way: Some(Box::new(way)),
+            ..self
+        }
+    }
+
     /// Whether its writes start a publisher, which leaves each task's `status.md`.
     pub(crate) fn publishes(&self) -> bool {
         self.publish.is_some()
@@ -298,9 +310,25 @@ impl Store {
     /// `decide` writes nothing. Whether anything is to settle first is asked before the lock, and the commit is then
     /// the one git that starts under it. Where another write was at work meanwhile, git is asked under it for the files
     /// that write changed, and nothing more.
+    ///
+    /// Where the store hands its writes over, `decide` runs without the lock, and once more each time a file it read
+    /// moved meanwhile: it changes nothing but its [`Write`].
     pub fn write<T, E: From<StoreError>>(
         &self,
-        decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>,
+        mut decide: impl FnMut(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        if let Some(way) = &self.way
+            && let Some(decided) = self.hand_over(&**way, &mut decide)?
+        {
+            return Ok(decided);
+        }
+        self.write_here(decide)
+    }
+
+    /// [`Store::write`] by this program itself, whoever else takes writes.
+    pub(crate) fn write_here<T, E: From<StoreError>>(
+        &self,
+        mut decide: impl FnMut(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let writing = Writing::enter(self)?;
         self.may_write()?;
@@ -377,7 +405,7 @@ impl Store {
         &self,
         folder: &str,
         kind: &str,
-        lines: impl FnOnce(&str) -> Result<Vec<String>, E>,
+        mut lines: impl FnMut(&str) -> Result<Vec<String>, E>,
     ) -> Result<(), E> {
         self.write(|write| {
             let lines = lines(&write.read_log(folder)?)?;

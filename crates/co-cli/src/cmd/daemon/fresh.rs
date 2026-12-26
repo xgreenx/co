@@ -76,8 +76,9 @@ impl Freshness {
                     conversation,
                     empty: false,
                 };
-                self.store
-                    .write(|write| write.add_rows(&[Change::Began(began)], "began"))?;
+                self.store.write(|write| {
+                    write.add_rows(&[Change::Began(began.clone())], "began")
+                })?;
             }
             return Ok(None);
         };

@@ -44,7 +44,7 @@ use crate::company::{
 };
 
 /// What the note of a step begins with that co takes because the task's events already decided it.
-const AUTO: &str = "auto:";
+pub(crate) const AUTO: &str = "auto:";
 /// What the closing note of a task begins with whose work merged before its steps caught up.
 const FINISHED: &str = "finished:";
 /// The closing note of a task stopped before its work was done: its close asks nobody what they learned.

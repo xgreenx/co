@@ -7,6 +7,7 @@ mod copy;
 mod files;
 mod git;
 mod guard;
+mod handed;
 mod journal;
 mod live;
 mod logs;
@@ -79,6 +80,12 @@ use crate::{
     task::Task,
 };
 
+pub use handed::{
+    Hand,
+    Handed,
+    NotOurs,
+    Way,
+};
 pub use journal::{
     JOURNAL,
     JOURNAL_LIMIT,
@@ -95,6 +102,7 @@ use files::{
     OnDisk,
 };
 use git::Git;
+use handed::Seen;
 use logs::Number;
 use plans::Plans;
 
@@ -281,6 +289,20 @@ pub enum StoreError {
         /// Where it stops being UTF-8.
         source: Utf8Error,
     },
+    /// A file that a write was decided from changed at each try.
+    #[error(
+        "{path} changes faster than this write can be decided from it: nothing was written, run the command again"
+    )]
+    Moving {
+        /// The file.
+        path: String,
+    },
+    /// Nobody knows whether a write that was handed over is kept.
+    #[error("{0}: look whether the write stands before you give it again")]
+    Unheard(String),
+    /// The one who applies the writes did not take this one.
+    #[error("the write was not taken: {0}")]
+    NotTaken(String),
     /// No task folder of that id.
     #[error("no task {task} in {}", root.display())]
     NoTask {
@@ -423,6 +445,8 @@ pub struct ReadStore {
     roster: Mutex<Option<Kept<Roster>>>,
     /// Each task's plan as its file held it at the last ask, by the task's id, with how the file stood just before.
     read_plans: Mutex<HashMap<String, Kept<Plan>>>,
+    /// What each thread that decides a write to hand over read so far.
+    seen: Mutex<HashMap<ThreadId, Seen>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -456,6 +480,7 @@ impl ReadStore {
             plans: Mutex::default(),
             roster: Mutex::default(),
             read_plans: Mutex::default(),
+            seen: Mutex::default(),
         }
     }
 
@@ -511,6 +536,7 @@ impl ReadStore {
     /// A regular file's content: git lists no named pipe, so nothing drops one, and a link's target is not ours. No
     /// file is read as absent from a store that is gone.
     pub fn disk(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.see(path)?;
         let file = self.root.join(path);
         let content = OnDisk(&file)
             .read()

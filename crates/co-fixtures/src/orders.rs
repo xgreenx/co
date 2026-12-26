@@ -29,7 +29,9 @@ pub trait Orders {
 
 impl Orders for Store {
     fn order(&self, change: impl FnOnce(Stamp) -> Change) {
+        let mut change = Some(change);
         let written = self.write(|write| {
+            let change = change.take().expect("a store of its own decides once");
             let stamp = Stamp {
                 at: At::from(write.now()),
                 by: "local_manager".to_owned(),

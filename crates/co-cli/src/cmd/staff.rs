@@ -547,7 +547,7 @@ impl QuietArgs {
             by: MANAGER.to_owned(),
             word: None,
         };
-        store.write(|write| write.add_rows(&[Change::Quiet(quieted)], QUIET))?;
+        store.write(|write| write.add_rows(&[Change::Quiet(quieted.clone())], QUIET))?;
         ctx.out.print(match self.to {
             Pace::On => "this machine builds one thing at a time, slowly\n",
             Pace::Off => "this machine builds at full speed\n",
@@ -912,7 +912,7 @@ impl<'w> Words<'w> {
     fn change<T: Clone>(
         &self,
         kind: &str,
-        make: impl FnOnce(&Roster, &Proof<'_>, Timestamp) -> Result<T, Refusal>,
+        mut make: impl FnMut(&Roster, &Proof<'_>, Timestamp) -> Result<T, Refusal>,
     ) -> Result<T, Refusal>
     where
         Change: From<T>,

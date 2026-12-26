@@ -44,6 +44,7 @@ use crate::{
 };
 
 /// What the daemon tells of the open tasks, asked before a write holds the store.
+#[derive(Clone)]
 pub(crate) struct Known {
     /// The questions that rows wait for.
     pub(crate) questions: TaskQuestions,

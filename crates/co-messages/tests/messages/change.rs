@@ -379,7 +379,7 @@ fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
     let lines = desk
         .tasks
         .store()
-        .write(|write| write.add_rows(&[board, rows], "order"));
+        .write(|write| write.add_rows(&[board.clone(), rows.clone()], "order"));
     lines.expect("two orders");
 
     let later = desk.orbit(Orbit::Later);
@@ -1000,7 +1000,9 @@ fn a_stop_holds_all_work_once_and_is_not_taken_back() {
         stops: None,
     };
     let line = lifted.line().expect("a line");
-    let written = store.log(FOLDER, "lifted", |_| Ok::<_, StoreError>(vec![line]));
+    let written = store.log(FOLDER, "lifted", |_| {
+        Ok::<_, StoreError>(vec![line.clone()])
+    });
     written.expect("the staff log");
     for said in [&first, &second] {
         assert!(!held(said), "a lifted word again");

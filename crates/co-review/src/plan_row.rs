@@ -110,7 +110,11 @@ impl Company<'_> {
         let known = self.known_for(&over(task, &text, split, steps))?;
         let planned = store.write(|write| {
             let held = write.text(task.as_str(), HandFile::Plan.file())?;
-            self.written(write, &over(task, &row.over(&held)?, split, steps), known)
+            self.written(
+                write,
+                &over(task, &row.over(&held)?, split, steps),
+                known.clone(),
+            )
         });
         planned.map_err(|error| self.counted(error))
     }

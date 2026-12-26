@@ -1,0 +1,365 @@
+//! A write that a command decides without the lock and hands over: it lands as one of the applier's own, is decided anew
+//! where what it was decided from moved, and changes no file that a command does not write.
+
+use std::{
+    collections::VecDeque,
+    convert::Infallible,
+    fs,
+    os::unix::fs::symlink,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
+
+use co_core::{
+    Blocker,
+    Body,
+};
+use co_fixtures::{
+    store::GitStore,
+    tasks::{
+        TaskFolder,
+        blocker,
+        session,
+    },
+};
+use co_store::{
+    log::LogRow,
+    store::{
+        Hand,
+        Handed,
+        NotOurs,
+        Store,
+        StoreError,
+        Way,
+        Write,
+        Writer,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        TaskFile,
+        Tasks as _,
+    },
+};
+
+type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
+/// Reads of the task named and counts what it read.
+type Read = fn(&Write<'_>, &str) -> usize;
+/// What another writer does just before a write arrives.
+type Meanwhile = Box<dyn FnOnce(&Store) + Send>;
+
+/// The one who applies the writes, over a store of its own at the same folder.
+#[derive(Clone)]
+struct Applier(Arc<Inner>);
+
+struct Inner {
+    store: Store,
+    meanwhile: Mutex<VecDeque<Meanwhile>>,
+    /// What it made of each write.
+    made: Mutex<Vec<Hand>>,
+    serves: bool,
+}
+
+impl Applier {
+    fn of(store: Store, meanwhile: impl IntoIterator<Item = Meanwhile>) -> Applier {
+        Applier(Arc::new(Inner {
+            store,
+            meanwhile: Mutex::new(meanwhile.into_iter().collect()),
+            made: Mutex::default(),
+            serves: true,
+        }))
+    }
+
+    fn made(&self) -> Vec<Hand> {
+        self.0.made.lock().expect("the list").clone()
+    }
+}
+
+impl Way for Applier {
+    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError> {
+        if !self.0.serves {
+            return Ok(None);
+        }
+        let next = self.0.meanwhile.lock().expect("the list").pop_front();
+        if let Some(meanwhile) = next {
+            meanwhile(&self.0.store);
+        }
+        // As over the socket.
+        let line = serde_json::to_string(handed).expect("a line");
+        let handed: Handed = serde_json::from_str(&line).expect("the same write");
+        let made = self.0.store.take(&handed, |_| Ok::<_, Wrong>(()));
+        let made = made.map_err(|why| StoreError::NotTaken(why.to_string()))?;
+        self.0.made.lock().expect("the list").push(made.clone());
+        Ok(Some(made))
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Wrong {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Shape(#[from] NotOurs),
+}
+
+/// A line of a log outside every task.
+#[derive(serde::Serialize)]
+struct Line {
+    text: &'static str,
+}
+
+impl LogRow for Line {
+    const FOLDER: &'static str = "gripes";
+}
+
+fn body(id: &str) -> Body {
+    let blocker: Blocker = blocker(id, "a wait");
+    blocker.into()
+}
+
+/// Appends a blocker to `task`, whatever it holds.
+fn blocks(store: &Store, folder: &TaskFolder, task: &str, id: &str) -> Outcome {
+    let writer = Writer {
+        session: &session("local_a"),
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    store.append(task, |_| Ok::<_, LoadError>(body(id)), writer, None)?;
+    Ok(())
+}
+
+/// Break: apply the lines without the commit's subject, or by a commit for each file.
+#[test]
+fn a_write_that_is_handed_over_lands_in_one_commit_of_the_applier() -> Outcome {
+    let git = GitStore::open();
+    let applier = Applier::of(git.store(), []);
+    let store = git.store().handing(applier.clone());
+    let before = git.subjects().len();
+    store.write(|write| {
+        write.add_rows(&[Line { text: "one" }, Line { text: "two" }], "said")
+    })?;
+    assert_eq!(applier.made(), [Hand::Kept]);
+    assert_eq!(git.subjects().len(), before + 1);
+    assert_eq!(
+        git.committed("gripes/events.jsonl"),
+        "{\"text\": \"one\"}\n{\"text\": \"two\"}\n"
+    );
+    assert_eq!(git.status(), "");
+    Ok(())
+}
+
+/// Breaks: note no file that the store's index or its kept plan answers for; or look at the files before the lock.
+#[test]
+fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
+    let folder = Arc::new(TaskFolder::open());
+    let task = folder.create("a task", &session("local_a")).id;
+    let reads: [(&str, Read); 4] = [
+        ("load", |write, task| {
+            write.load(task).map_or(0, |task| task.events.len())
+        }),
+        ("shared", |write, task| {
+            write.shared(task).map_or(0, |task| task.events.len())
+        }),
+        ("tasks", |write, _| {
+            let tasks = write.tasks().expect("the tasks");
+            tasks.iter().map(|task| task.events.len()).sum()
+        }),
+        ("plan", |write, task| {
+            write.plan(task).map_or(0, |plan| plan.rows().len())
+        }),
+    ];
+    for (number, (name, read)) in reads.into_iter().enumerate() {
+        let (other, moved) = (Arc::clone(&folder), task.clone());
+        let applier = Applier::of(
+            Store::folder(folder.root()),
+            [Box::new(move |store: &Store| match name {
+                "plan" => {
+                    let plan = "| a row |\n";
+                    let write = |write: &mut Write<'_>| {
+                        write.replace(
+                            &moved,
+                            TaskFile::Plan,
+                            |_| Ok::<_, StoreError>(plan.to_owned()),
+                            "plan",
+                        )
+                    };
+                    store.write(write).expect("another plan");
+                }
+                _ => blocks(store, &other, &moved, &format!("b-{number}"))
+                    .expect("another event"),
+            }) as Meanwhile],
+        );
+        let store = Store::folder(folder.root()).handing(applier.clone());
+        let mut seen = Vec::new();
+        store.write(|write| {
+            seen.push(read(write, &task));
+            write.add_rows(&[Line { text: "decided" }], "said")
+        })?;
+        let file = if name == "plan" {
+            "plan.md"
+        } else {
+            "events.jsonl"
+        };
+        let stale = Hand::Moved(format!("{task}/{file}"));
+        assert_eq!(applier.made(), [stale, Hand::Kept], "{name}");
+        assert_eq!(seen.len(), 2, "{name}");
+        assert!(name == "plan" || seen[1] == seen[0] + 1, "{name}: {seen:?}");
+    }
+    let lines = folder.store().read_log("gripes")?;
+    assert_eq!(lines.lines().count(), 4, "each decision landed once");
+    Ok(())
+}
+
+/// Break: count the read before an append, or the look whether the task is there, as one that the write goes by.
+#[test]
+fn a_write_that_only_appends_goes_through_beside_others_to_the_same_file() -> Outcome {
+    let folder = TaskFolder::open();
+    let applier = Applier::of(
+        Store::folder(folder.root()),
+        [Box::new(|store: &Store| {
+            store
+                .write(|write| write.add_rows(&[Line { text: "theirs" }], "said"))
+                .expect("another line");
+        }) as Meanwhile],
+    );
+    let store = Store::folder(folder.root()).handing(applier.clone());
+    store.write(|write| write.add_rows(&[Line { text: "ours" }], "said"))?;
+    assert_eq!(applier.made(), [Hand::Kept]);
+    assert_eq!(
+        folder.store().read_log("gripes")?,
+        "{\"text\": \"theirs\"}\n{\"text\": \"ours\"}\n"
+    );
+    Ok(())
+}
+
+/// Break: number a new task by a list of tasks that nobody looks at again.
+#[test]
+fn two_new_tasks_never_get_one_number() -> Outcome {
+    let folder = Arc::new(TaskFolder::open());
+    let other = Arc::clone(&folder);
+    let applier = Applier::of(
+        Store::folder(folder.root()),
+        [Box::new(move |_: &Store| {
+            other.create("theirs", &session("local_b"));
+        }) as Meanwhile],
+    );
+    let store = Store::folder(folder.root()).handing(applier);
+    let by = session("local_a");
+    let mut writer = Writer {
+        session: &by,
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let task =
+        store.write(|write| write.create("ours", &[], writer.again(), folder.build()))?;
+    assert_eq!(task.id, "T-0002");
+    assert_eq!(folder.store().load("T-0001")?.title, "theirs");
+    assert_eq!(folder.store().load("T-0002")?.title, "ours");
+    Ok(())
+}
+
+/// Breaks: hand over a decision that refuses, or a write that changes nothing.
+#[test]
+fn a_refusal_and_an_empty_write_are_handed_to_nobody() -> Outcome {
+    let folder = TaskFolder::open();
+    let applier = Applier::of(Store::folder(folder.root()), []);
+    let store = Store::folder(folder.root()).handing(applier.clone());
+    let refused = store.write(|write| {
+        write.add_rows(&[Line { text: "no" }], "said")?;
+        Err::<Infallible, _>(StoreError::NotTaken("mine".to_owned()))
+    });
+    assert!(refused.is_err());
+    assert_eq!(store.write(|_| Ok::<_, StoreError>(7))?, 7);
+    assert_eq!(applier.made(), []);
+    assert_eq!(folder.store().read_log("gripes")?, "");
+    Ok(())
+}
+
+/// Break: refuse where nobody serves.
+#[test]
+fn a_command_writes_by_itself_where_nobody_takes_writes() -> Outcome {
+    let folder = TaskFolder::open();
+    let nobody = Applier(Arc::new(Inner {
+        store: Store::folder(folder.root()),
+        meanwhile: Mutex::default(),
+        made: Mutex::default(),
+        serves: false,
+    }));
+    let store = Store::folder(folder.root()).handing(nobody);
+    store.write(|write| write.add_rows(&[Line { text: "alone" }], "said"))?;
+    assert_eq!(
+        folder.store().read_log("gripes")?,
+        "{\"text\": \"alone\"}\n"
+    );
+    Ok(())
+}
+
+/// Breaks: take a path with a line end, which begins a command of its own in git's stream; one that climbs out, or is
+/// hidden; a file that co makes from others; a log's text put whole; or half a line.
+#[test]
+fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
+    let folder = TaskFolder::open();
+    let applier = Store::folder(folder.root());
+    let payload = |added: &str, replaced: &str, kinds: &str| -> Handed {
+        serde_json::from_str(&format!(
+            "{{\"read\":{{\"gripes/events.jsonl\":null}},\"names\":null,\"added\":[{added}],\"replaced\":[{replaced}],\"status\":{{}},\"kinds\":[{kinds}]}}"
+        ))
+        .expect("a write's form")
+    };
+    let bad = [
+        payload(r#"["gripes/events.jsonl\nD T-0001","{}\n"]"#, "", ""),
+        payload(r#"["../gripes/events.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["/gripes/events.jsonl","{}\n"]"#, "", ""),
+        payload(r#"[".git/config","x\n"]"#, "", ""),
+        payload(r#"["T-0001/status.md","x\n"]"#, "", ""),
+        payload(r#"["page/events.txt","x\n"]"#, "", ""),
+        payload(r#"["gripes/events.jsonl","{}"]"#, "", ""),
+        payload("", r#"["gripes/events.jsonl",""]"#, ""),
+        payload("", r#"["T-0001/plan.md","mine"]"#, ""),
+        payload(r#"["gripes/events.jsonl","{}\n"]"#, "", r#""a\nb""#),
+    ];
+    for handed in bad {
+        let taken = applier.take(&handed, |_| Ok::<_, Wrong>(()));
+        assert!(
+            matches!(taken, Err(Wrong::Shape(_))),
+            "{handed:?}: {taken:?}"
+        );
+    }
+    let good = payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\"");
+    assert_eq!(applier.take(&good, |_| Ok::<_, Wrong>(()))?, Hand::Kept);
+    Ok(())
+}
+
+/// Break: open a folder or a file of the store through a link.
+#[test]
+fn a_planted_link_leads_no_write_out_of_the_store() -> Outcome {
+    for at in ["gripes", "gripes/events.jsonl"] {
+        let folder = TaskFolder::open();
+        let outside = folder.suite().root().join("outside");
+        fs::create_dir_all(&outside)?;
+        fs::write(outside.join("events.jsonl"), "")?;
+        let link = folder.root().join(at);
+        fs::create_dir_all(link.parent().ok_or("a folder above")?)?;
+        let target = match at {
+            "gripes" => outside.clone(),
+            _ => outside.join("events.jsonl"),
+        };
+        symlink(target, &link)?;
+        let applier = Applier::of(Store::folder(folder.root()), []);
+        let store = Store::folder(folder.root()).handing(applier);
+        let refused =
+            store.write(|write| write.add_rows(&[Line { text: "out" }], "said"));
+        assert!(
+            matches!(refused, Err(StoreError::NotTaken(_))),
+            "{at}: {refused:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(outside.join("events.jsonl"))?,
+            "",
+            "{at}"
+        );
+    }
+    Ok(())
+}

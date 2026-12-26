@@ -58,7 +58,7 @@ impl Mac {
             .expect("a line");
         let written = self
             .store
-            .log(FOLDER, "quiet", |_| Ok::<_, StoreError>(vec![line]));
+            .log(FOLDER, "quiet", |_| Ok::<_, StoreError>(vec![line.clone()]));
         written.expect("the staff log");
     }
 

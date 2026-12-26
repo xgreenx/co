@@ -37,6 +37,7 @@ pub mod taking;
 pub mod tokens;
 pub mod train;
 pub mod untaken;
+pub mod writes;
 
 use std::{
     env,

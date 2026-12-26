@@ -823,7 +823,7 @@ fn griped(desk: &Desk, by: &str, text: &str) -> Outcome {
         return Err("a new gripe is recorded".into());
     };
     desk.store()
-        .write(|write| write.add_rows(&[line], "gripe"))?;
+        .write(|write| write.add_rows(slice::from_ref(&line), "gripe"))?;
     Ok(())
 }
 
@@ -939,7 +939,7 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
         )?;
         Ok(desk
             .store()
-            .write(|write| write.add_rows(&[line], "gripe ended"))?)
+            .write(|write| write.add_rows(slice::from_ref(&line), "gripe ended"))?)
     };
     end("A")?;
     let mend: Subtask = format!("{}/A", desk.id()).parse()?;

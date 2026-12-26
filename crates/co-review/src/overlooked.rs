@@ -221,7 +221,7 @@ impl Company<'_> {
                 tasks: &tasks,
                 waits: "no verdict is recorded yet.",
             };
-            let met = self.said(write, &speaker, asked)?;
+            let met = self.said(write, &speaker, asked.clone())?;
             self.append(write, task_id.as_str(), ReviewsJudged { met }.into(), None)?;
             Ok(())
         })

@@ -105,6 +105,7 @@ impl ReadStore {
 
     /// When the file at `path` in the store last changed.
     fn changed(&self, path: &str) -> Result<Timestamp, StoreError> {
+        self.see(path)?;
         let file = self.root.join(path);
         let modified = fs::metadata(&file)
             .and_then(|metadata| metadata.modified())

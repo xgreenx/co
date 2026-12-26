@@ -726,7 +726,7 @@ fn a_store_reads_its_roster_again_only_once_the_staff_log_changed() {
     let hire = |name: &str| {
         let line = hired(name, "developer", CLAUDE).line().expect("a line");
         store
-            .log(FOLDER, "hire", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "hire", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("the hire");
     };
     let names = |roster: &Roster| {
