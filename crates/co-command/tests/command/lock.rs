@@ -223,6 +223,7 @@ fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
     for line in [
         "cat keys/shut/inner/word",
         "mv keys/shut/inner/word moved; cat moved",
+        "mv keys/shut/inner/word keys/shut/w; cat keys/shut/w",
         "ln keys/shut/inner/word linked; cat linked",
         "mv keys/shut/inner gone; cat gone/word",
         "mv keys/shut gone; cat gone/inner/word",
