@@ -2,13 +2,14 @@
 //! and what an approve and a merge wait for.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
-use co_core::{PrState, Sha, Subject, Verdict};
+use co_core::{PrOutside, PrState, Sha, Subject, Verdict};
 use co_fixtures::Suite;
 use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
 use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
-use co_github::RollupState;
+use co_github::{PR_FILES, RollupState};
 use co_review::answers::{AskedAt, AskedTask, Callers, GivenAnswers, NoCallers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
@@ -277,6 +278,15 @@ impl Case {
         case.set("scopes.toml", SCOPES)?;
         case.push(HEAD, &["#[derive(Serialize)]", "struct Row;"]);
         Ok(case)
+    }
+
+    /// Someone outside the staff opened the pull request.
+    fn by_outsider(&self) -> Outcome {
+        let outside = PrOutside {
+            url: pull(URL),
+            author: "grace".to_owned(),
+        };
+        self.desk.write_as("local_lead", outside)
     }
 
     /// What `co verdict` without a decision prints for `key`.
@@ -893,6 +903,98 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     case.link("developer", Some(&ANSWERS))?;
     assert_eq!(case.refused(&HELD)?, "");
     assert_eq!(stops(&case)?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: ask the author from outside by `co pr link`, or hold its request back as a draft; let the approve or the merge
+/// wait for its answers; or record an answer or a judgement of one.
+#[test]
+fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    case.by_outsider()?;
+
+    assert_eq!(case.link("developer", None)?, "");
+    let pr = case.github.prs.get(URL).ok_or("the request")?;
+    assert_eq!(case.desk.co("developer").stays_draft(&case.github, pr)?, None);
+    let answered = case.link("developer", Some(&ANSWERS)).expect_err("an answer");
+    assert!(answered.to_string().contains("no answer is recorded"), "{answered}");
+
+    let weighed = case.weigh("peer", &[], &[])?;
+    assert!(weighed.refused.is_none() && weighed.rings.is_none(), "{weighed:?}");
+    let judged = case.weigh("peer", &[], &HELD).expect_err("a judgement");
+    assert!(judged.to_string().contains("gave none to judge"), "{judged}");
+
+    let request = MergeRequest {
+        pr: pull(URL),
+        sha: case.head.clone(),
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+        decision: None,
+        reverts: None,
+    };
+    let mut co = case.desk.co("manager");
+    let state = co.state(&case.github, &request.pr)?;
+    let stops = co.stops(&case.github, &request, &state)?;
+    assert!(stops.is_empty(), "{stops:?}");
+    Ok(())
+}
+
+/// Breaks: leave the calls out for the reviewer that judges a member's answers, by `co verdict` or by `co pr diff`; put
+/// them to another reviewer, or where a member wrote the change; go by the new path alone of a renamed file; read the list
+/// of files a second time; or tell one reviewer alone of a list that GitHub cuts.
+#[test]
+fn the_calls_of_a_change_from_outside_stand_before_the_auditor() -> Outcome {
+    let mut case = Case::open("held")?;
+    case.set("questions.toml", ROLES)?;
+    case.set("scopes.toml", SCOPES)?;
+    case.desk = case.desk.audited("guard/**")?;
+    // The change takes the file out of the auditor's folder.
+    let moved = ("src/net.rs".to_owned(), "guard/net.rs".to_owned());
+    case.github.renamed.extend([moved]);
+    let point = "- src/net.rs:2 `http.get(first);` (site-read): silent, refusing\n";
+    let read = |case: &Case, key: &str| -> Outcome<String> {
+        let pr = case.github.prs.get(URL).ok_or("the request")?;
+        let put = case.desk.co(key).ask_reader(&case.github, pr, &NoCallers, None)?;
+        Ok(put.unwrap_or_default())
+    };
+    let before = |case: &Case, key: &str| -> Outcome<String> { Ok(case.before(key)?.unwrap_or_default()) };
+
+    for said in [before(&case, "security-auditor")?, read(&case, "security-auditor")?] {
+        assert!(
+            said.contains("- blank: ") && !said.contains(point),
+            "a member's change: {said}"
+        );
+    }
+    case.by_outsider()?;
+    case.push(&"b".repeat(40), ONE);
+    let reads = || case.github.file_reads.load(Ordering::Relaxed);
+    let earlier = reads();
+    before(&case, "security-auditor")?;
+    assert_eq!(reads() - earlier, 1, "the list of files is read once");
+    for said in [before(&case, "security-auditor")?, read(&case, "security-auditor")?] {
+        assert!(said.starts_with("This change calls other services"), "{said}");
+        assert!(said.contains("silent: It never answers?\n"), "{said}");
+        assert!(said.contains(point) && said.contains("- blank: "), "{said}");
+    }
+    for said in [before(&case, "peer")?, read(&case, "peer")?] {
+        assert!(
+            said.contains("- past: ") && !said.contains(point),
+            "another reviewer: {said}"
+        );
+    }
+
+    case.push_files(&"c".repeat(40), PR_FILES);
+    for key in ["security-auditor", "peer"] {
+        let said = before(&case, key)?;
+        assert!(
+            said.starts_with("not read for the questions: the files past the end"),
+            "{said}"
+        );
+    }
     Ok(())
 }
 
