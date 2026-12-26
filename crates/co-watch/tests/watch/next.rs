@@ -1,6 +1,7 @@
 //! `co next`: a member's moves on open tasks as the owner watch reads them, the asks of its queue, its move PRs red at
 //! their head, and the PRs GitHub did not tell, on co-fixtures' staffed task, whose developer linked PR 9.
 
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,12 +20,13 @@ use co_fixtures::staff::{fired, hired};
 use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
 use co_github::carry::FRESH;
 use co_github::{
-    Activity, Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
+    Act, Activity, Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState,
+    Tips,
 };
 use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record, Wake};
 use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
@@ -62,6 +64,8 @@ struct Desk {
     holds: Result<Vec<HeldPr>, Refusal>,
     /// The moment of a look.
     now: Timestamp,
+    /// The requests a look reads beside those of the open tasks.
+    named: BTreeSet<PullRequestRef>,
 }
 
 impl Desk {
@@ -76,6 +80,7 @@ impl Desk {
             conflicts: Some(ConflictsTold::default()),
             holds: Ok(Vec::new()),
             now: Stopped.now(),
+            named: BTreeSet::new(),
         }
     }
 
@@ -122,6 +127,7 @@ impl Desk {
             github,
             files: &KeptFiles::default(),
             checks: &|prs| github.checks(prs),
+            named: self.named.clone(),
             now: self.now,
         };
         Told::read(&outside, carry, last, moved).expect("a look")
@@ -178,6 +184,28 @@ fn moved(kind: Kind) -> MovedRepos {
     let mut moved = MovedRepos::default();
     moved.hear(&event(kind));
     moved
+}
+
+/// A PR that no task links.
+const ASIDE: &str = "https://github.com/ada/company/pull/12";
+
+/// [`github`] with [`ASIDE`] as PR 9 is, but for `status` as its merge state.
+fn github_aside(status: MergeStatus) -> FakeGitHub {
+    let ci = ci(HEAD, RollupState::Success, &[]);
+    let mut github = github(ci.clone());
+    let state = MergeState {
+        status,
+        ..github.merge_state[URL].clone()
+    };
+    let nothing = Activity {
+        pushed: None,
+        notes: Vec::new(),
+        opener: app(),
+    };
+    github.merge_state.insert(ASIDE.to_owned(), state);
+    github.ci.insert(ASIDE.to_owned(), ci);
+    github.activities.insert(ASIDE.to_owned(), nothing);
+    github
 }
 
 /// GitHub with PR 9 open and clean to merge, and its CI as `ci`.
@@ -1268,6 +1296,96 @@ fn a_task_is_read_anew_only_once_it_moved() {
     assert!(read(&desk, HEAD, &told, &none).0, "a verdict came");
 }
 
+/// Breaks: say that it stands anew at each read, and a button is read for nothing; keep the first moment for ever, and
+/// none is read once it moved.
+#[test]
+fn a_request_stands_since_github_first_told_it_so() {
+    let mut desk = Desk::open();
+    desk.named = [pull(ASIDE)].into();
+    let stood = |told: &Told| told.of(&pull(ASIDE)).expect("the request").stood().expect("all of it");
+    let none = MovedRepos::default();
+    let clean = github_aside(MergeStatus::Clean);
+    let first = desk.look(&clean, &mut NoCarry, &Told::default(), &none);
+    let began = desk.now;
+    assert_eq!((stood(&first).since, stood(&first).read), (began, began));
+    assert!(!first.links(&pull(ASIDE)) && first.links(&pull(URL)));
+
+    desk.now = began + Duration::from_secs(300);
+    let same = desk.look(&clean, &mut NoCarry, &first, &none);
+    assert_eq!((stood(&same).since, stood(&same).read), (began, desk.now));
+
+    desk.now = began + Duration::from_secs(310);
+    let behind = github_aside(MergeStatus::Behind);
+    let moved = desk.look(&behind, &mut NoCarry, &same, &moved(Kind::Push));
+    assert_eq!(stood(&moved).since, desk.now);
+}
+
+/// Breaks: read the open tasks' requests alone; keep one whose item is gone; let an ask wait for an event; or take it for
+/// one.
+#[test]
+fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_asked() {
+    let desk = Desk::open();
+    let cache = TempDir::new().expect("a folder");
+    let room = room(cache.path());
+    let standings = OpenRequests::of(room.clone());
+    let github = Arc::new(github_aside(MergeStatus::Clean));
+    let reading = github.clone();
+    let looks = RequestSources {
+        store: Arc::clone(desk.folder.shared().reading()),
+        merge: desk.config.approvals.merge.clone(),
+        github: github.clone(),
+        carry: Arc::new(KeptCarry::new(
+            github.clone(),
+            Known::new(cache.path()),
+            Carry::monotonic(),
+        )),
+        checks: Box::new(move |prs| reading.checks(prs)),
+    };
+    let look = || {
+        standings.look(&looks, &KeptFiles::default()).expect("a look");
+        standings.told().of(&pull(ASIDE)).is_some()
+    };
+    assert!(!look());
+    let before = standings.changes();
+    let item = Awaited {
+        n: 1,
+        by: "local_manager".to_owned(),
+        at: Stopped.now().into(),
+        what: "Approve the shop".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        run: None,
+        details: None,
+        button: Some(Act::Approve {
+            pr: pull(ASIDE),
+            head: commit_id(HEAD),
+        }),
+    };
+    room.add(vec![Record::Awaited(item)]).expect("the item");
+    assert_ne!(standings.changes(), before);
+    assert!(look());
+
+    let before = standings.changes();
+    standings.ask(&pull(ASIDE));
+    assert!(standings.changes() != before && !standings.hears());
+    standings.hear(&event(Kind::Push));
+    assert!(look());
+    assert_eq!(github.batched(Batch::MergeStates).len(), 2, "the repository moved");
+    standings.ask(&pull(ASIDE));
+    for _ in 0..2 {
+        assert!(look());
+        assert_eq!(github.batched(Batch::MergeStates), [ASIDE], "that one alone, once");
+    }
+
+    let gone = AwaitedDone {
+        n: 1,
+        at: Stopped.now().into(),
+        ending: Ending::Closed,
+    };
+    room.add(vec![Record::AwaitedDone(gone)]).expect("its end");
+    assert!(!look());
+}
+
 /// The files of a request are told after a look, at its head alone, and read once while they stand. Breaks, each in
 /// turn: list them at each look; tell the ones of an older head; list a draft's.
 #[test]
@@ -1396,7 +1514,7 @@ fn an_event_has_the_thread_look_again() {
             reading.checks(prs)
         }),
     };
-    Arc::clone(&standings).follow(looks).expect("a thread");
+    Arc::clone(&standings).follow(looks, || ()).expect("a thread");
     // Listing the files counts as told anew, so the looks are counted where each reads the checks.
     let looked = |times: usize| {
         let deadline = Instant::now() + Duration::from_secs(20);

@@ -4050,7 +4050,7 @@ fn next_waits_for_an_answer_after_a_trial_that_failed() {
     assert_eq!(versions.tried.lock().whole().len(), 1);
 }
 
-/// Break: wait for an answer about the version that serves.
+/// Breaks: wait for an answer about the version that serves; about one that is older than it.
 #[test]
 fn next_goes_on_once_a_version_that_failed_its_trial_went_live_by_its_number() {
     let mut versions = Versions::open("");
@@ -4062,7 +4062,18 @@ fn next_goes_on_once_a_version_that_failed_its_trial_went_live_by_its_number() {
     versions.go("0.3.0").expect("live");
 
     let next = versions.go("next").expect("an answer");
+    assert!(next.starts_with("nothing newer than "), "{next}");
 
+    let mut versions = Versions::open("");
+    versions.faulty = true;
+    versions.go("next").expect_err("the trial fails");
+    versions.faulty = false;
+    versions.approved = true;
+    versions.draft = "";
+    versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+    versions.go("0.4.0").expect("a request");
+    versions.go("0.4.0").expect("live");
+    let next = versions.go("next").expect("an answer");
     assert!(next.starts_with("nothing newer than "), "{next}");
 }
 

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Acts, Clock, Doer, Refusal, Sha};
+use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
 use co_fixtures::github::nothing_before;
 use co_github::{ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
@@ -16,6 +16,7 @@ use co_messages::members::{Reach, Staff};
 use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
+use co_messages::msg::requests::{Asked, KeptRequests, Stood};
 use co_messages::queue::HeldPr;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
@@ -45,13 +46,16 @@ pub(crate) enum Told {
 impl Told {
     /// The buttons of the list in `room`, none of whose acts starts; `none` is no file.
     pub(crate) fn pressing(self, room: &Arc<Room>, none: PathBuf) -> Pressing {
+        let told = Arc::new(self);
         Pressing {
             room: Arc::clone(room),
             staff: Arc::new(Nobody),
             store: Arc::new(ReadStore::folder(&none)),
             clock: Arc::new(Noon),
             acts: Arc::new(Acts::read(&none, false).expect("the owner does each")),
-            looks: Arc::new(self),
+            looks: Arc::clone(&told) as Arc<dyn Looks>,
+            requests: told,
+            asked: Asked::default(),
             acting: Arc::new(Nobody),
             secrets: Arc::new(NoSecret),
             busy: Busy::default(),
@@ -78,6 +82,26 @@ impl Looks for Told {
 
     fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
         Ok(None)
+    }
+}
+
+impl KeptRequests for Told {
+    fn stood(&self, _: &PullRequestRef) -> Option<Stood> {
+        let told = Noon.now();
+        Some(Stood {
+            since: told,
+            read: told,
+        })
+    }
+
+    fn look(&self, act: &Act) -> Result<Option<Look>, Refusal> {
+        Looks::look(self, act).map(Some)
+    }
+
+    fn ask(&self, _: &PullRequestRef) {}
+
+    fn moves(&self) -> u64 {
+        0
     }
 }
 

@@ -132,9 +132,9 @@ pub trait Hears: Send + Sync {
 }
 
 impl Hears for KeptButtons {
-    /// Has each button read again soon whose act is on the PR or the commit `event` names.
+    /// Has each button about no PR read again soon whose act is on the commit `event` names.
     fn hear(&self, event: &GitHubEvent) {
-        KeptButtons::hear(self, &event.repo, event.number, event.head.as_ref());
+        KeptButtons::hear(self, &event.repo, event.head.as_ref());
     }
 }
 

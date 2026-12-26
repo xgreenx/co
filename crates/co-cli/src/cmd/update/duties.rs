@@ -3,6 +3,7 @@
 //! goes live. It runs beside `co version`, and a team lead is told of what it found.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom, Write as _};
@@ -103,7 +104,8 @@ const NOT_OF_THE_VERSION: [&str; 2] = [ABOUT_THE_DISK, NOBODY_TOOK];
 /// The most a daemon at rest may take of one core, in percent.
 const AT_REST: u32 = 5;
 
-/// What was wrong in a rehearsal. It holds no words, so no caller writes the team lead's message.
+/// What was wrong in a rehearsal. It holds no words, so no caller writes the team lead's message. The version before
+/// sends it to the one that has just gone live, so a kind may be added, and none is renamed or taken out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Fault {
@@ -263,7 +265,8 @@ impl Company<'_> {
             faults,
             midnight: today() != began,
         };
-        let told = match self.told(&rehearsed, lead) {
+        // Once: the ask waits out a daemon that starts anew, and one without an answer may have been told all the same.
+        let told = match lead.tell(&rehearsed) {
             Ok(()) => String::new(),
             Err(e) => format!("no team lead was told: {e}\n"),
         };
@@ -271,17 +274,6 @@ impl Company<'_> {
             "{rehearsed}\n{why}{told}its folder stays for a week: {}",
             folder.display()
         )))
-    }
-
-    /// Tells a team lead of `rehearsed`, again where that fails: the daemon may be starting anew, as the version goes live.
-    fn told(&self, rehearsed: &Rehearsed, lead: &dyn TellLead) -> Result<(), Refusal> {
-        for _ in 1..TRIES {
-            if lead.tell(rehearsed).is_ok() {
-                return Ok(());
-            }
-            SystemClock.sleep(self.pace.again);
-        }
-        lead.tell(rehearsed)
     }
 }
 
@@ -400,14 +392,14 @@ impl Copy {
         for folder in [home.claude_sessions(), home.watcher()] {
             fs::create_dir_all(folder)?;
         }
-        for entry in fs::read_dir(from)? {
-            let name = entry?.file_name();
-            let named = name.to_str();
-            if named.is_some_and(|name| name.starts_with(TASKS) || COPIED.contains(&name)) {
-                from.join(&name).copy_into(&store.join(&name))?;
-            }
-        }
-        Ok(())
+        let names = fs::read_dir(from)?.map(|entry| Ok(entry?.file_name()));
+        let copied = names.filter(|name: &io::Result<OsString>| {
+            let named = name.as_ref().map(|name| name.to_str());
+            named.map_or(true, |name| {
+                name.is_some_and(|name| name.starts_with(TASKS) || COPIED.contains(&name))
+            })
+        });
+        from.copy_each(copied, &store)
     }
 
     /// Ends the owner's hold of the copy, under which no duty runs.
@@ -557,8 +549,12 @@ impl Copy {
 }
 
 /// A folder or a file that a copy takes: what is a link, or a lock, stays behind.
-trait CopyInto {
+pub trait CopyInto {
+    /// Copies this file or folder to `to`.
     fn copy_into(&self, to: &Path) -> io::Result<()>;
+    /// Copies those of `names` in this folder into the folder `to`. One that is gone by now is passed over: whoever
+    /// writes a file anew lays it beside the old one for a moment.
+    fn copy_each(&self, names: impl IntoIterator<Item = io::Result<OsString>>, to: &Path) -> io::Result<()>;
 }
 
 impl CopyInto for Path {
@@ -570,11 +566,16 @@ impl CopyInto for Path {
         if !kind.is_dir() {
             return Ok(());
         }
+        let entries = fs::read_dir(self)?;
         fs::create_dir_all(to)?;
-        for entry in fs::read_dir(self)? {
-            let name = entry?.file_name();
+        self.copy_each(entries.map(|entry| Ok(entry?.file_name())), to)
+    }
+
+    fn copy_each(&self, names: impl IntoIterator<Item = io::Result<OsString>>, to: &Path) -> io::Result<()> {
+        for name in names {
+            let name = name?;
             if !name.to_string_lossy().ends_with(LOCK) {
-                self.join(&name).copy_into(&to.join(&name))?;
+                self.join(&name).copy_into(&to.join(&name)).if_there()?;
             }
         }
         Ok(())

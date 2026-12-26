@@ -1,4 +1,4 @@
-//! `hook write`: Claude Code's PreToolUse hook. It puts a Bash or Monitor line right that zsh would misread, for the members
+//! `hook write`: Claude Code's PreToolUse hook. It labels the containers that a Bash or Monitor line starts, for the members
 //! `build/shell.toml` serves, and judges the line that runs. While `build/memory.toml` has `only_way = true`, a
 //! call that writes into the memory folder of a Claude project, `~/.claude/projects/<project>/memory`, is refused with
 //! the command that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
@@ -106,9 +106,9 @@ enum Decision {
 }
 
 impl PreInput {
-    /// What the call is answered, `text` being the input as it came: its refusal, itself put right, or none.
+    /// What the call is answered, `text` being the input as it came: its refusal, itself with its containers labelled, or none.
     fn judged(&mut self, ctx: &Context<'_>, text: &str) -> Option<Decision> {
-        let changed = self.put_right(ctx, text).unwrap_or_else(|why| {
+        let changed = self.labelled(ctx, text).unwrap_or_else(|why| {
             goes_on(&why);
             None
         });
@@ -154,9 +154,9 @@ impl PreInput {
         }
     }
 
-    /// Puts the Bash line right that zsh would misread, `text` being the input as it came: the call as it runs, or none
+    /// Labels each container that the Bash line starts, `text` being the input as it came: the call as it runs, or none
     /// when nothing changes.
-    fn put_right(&mut self, ctx: &Context<'_>, text: &str) -> Result<Option<Decision>, Refusal> {
+    fn labelled(&mut self, ctx: &Context<'_>, text: &str) -> Result<Option<Decision>, Refusal> {
         if !SHELL.contains(&self.call.tool_name.as_str()) {
             return Ok(None);
         }
@@ -321,7 +321,7 @@ impl WriteHook {
         self.answer(ctx, &text)
     }
 
-    /// Prints the answer to the hook's input `text`: the refusal of the call, the call put right, or nothing. An input
+    /// Prints the answer to the hook's input `text`: the refusal of the call, the call with its containers labelled, or nothing. An input
     /// or a setting that does not read changes and refuses nothing, with one line on standard error; `memory.toml` alone
     /// refuses a write into a memory folder then. A check that crashes refuses the command where the settings say so.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {

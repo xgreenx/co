@@ -2,11 +2,12 @@
 //! build over a small company's store.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::time::{Duration, SystemTime};
 
 use co_cli::cmd::daemon::untaken::NOBODY_TOOK;
 use co_cli::cmd::offer::FREE;
-use co_cli::cmd::update::duties::{Fault, OldRehearsals, Said, Worked};
+use co_cli::cmd::update::duties::{CopyInto as _, Fault, OldRehearsals, Said, Worked};
 use co_core::{At, Home, WATCHER};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_watch::diskspace::ABOUT_THE_DISK;
@@ -124,6 +125,23 @@ fn the_disk_and_rows_that_nobody_took_are_told_to_a_member_at_most_twice() {
     }
 }
 
+/// Breaks: end the copy at a file that is gone; take a missing folder for an empty one.
+#[test]
+fn a_copy_passes_over_a_file_that_was_renamed_meanwhile() {
+    let folder = TempDir::new().expect("a folder");
+    let (from, to) = (folder.path().join("from"), folder.path().join("to"));
+    fs::create_dir_all(from.join("deep")).expect("a folder");
+    fs::create_dir(&to).expect("a folder");
+    fs::write(from.join("deep/b"), "two").expect("a file");
+    let names = ["a.new", "deep"].map(|name| Ok(name.into()));
+
+    from.copy_each(names, &to).expect("the copy");
+
+    assert_eq!(fs::read_to_string(to.join("deep/b")).expect("the file"), "two");
+    let missing = folder.path().join("missing").copy_into(&to.join("missing"));
+    assert_eq!(missing.expect_err("no folder").kind(), ErrorKind::NotFound);
+}
+
 /// Break: count what the daemon took before it rested.
 #[test]
 fn a_daemon_at_rest_takes_at_most_a_twentieth_of_a_core() {
@@ -154,7 +172,7 @@ fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
 /// macOS alone has the sandbox, and names a daemon's callers.
 #[cfg(target_os = "macos")]
 mod sandboxed {
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::fs;
     use std::net::TcpListener;
     use std::path::{Path, PathBuf};
@@ -211,20 +229,14 @@ mod sandboxed {
         assert_eq!((connected, signalled, started), (false, false, false));
     }
 
-    /// The team lead of the test, whom the first call does not reach.
+    /// The team lead of the test, whose answer to a call that reached it is lost.
     #[derive(Default)]
-    struct Lead {
-        called: Cell<bool>,
-        told: RefCell<Vec<Rehearsed>>,
-    }
+    struct Lead(RefCell<Vec<Rehearsed>>);
 
     impl TellLead for Lead {
         fn tell(&self, rehearsed: &Rehearsed) -> Result<(), Refusal> {
-            if !self.called.replace(true) {
-                return Err(Refusal::new("the daemon starts anew"));
-            }
-            self.told.borrow_mut().push(rehearsed.clone());
-            Ok(())
+            self.0.borrow_mut().push(rehearsed.clone());
+            Err(Refusal::new("no answer: it may have acted on the ask"))
         }
     }
 
@@ -260,7 +272,7 @@ mod sandboxed {
         );
         let why = rehearsed.rehearse(version, commit, program, &lead);
         let why = why.expect_err("something was wrong").to_string();
-        let told = lead.told.take();
+        let told = lead.0.take();
         assert_eq!(told.len(), 1, "{why}");
         told[0].faults.clone()
     }
@@ -287,7 +299,7 @@ mod sandboxed {
 
     /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
     /// told of it, which the lead hears; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-    /// whole folder; copy links; leave the hold; tell nobody; call the lead once;
+    /// whole folder; copy links; leave the hold; tell nobody; call the lead again;
     /// name the store's author for the copy's first commit alone.
     #[test]
     fn a_rehearsal_serves_a_copy_and_tells_a_lead_what_it_found() {

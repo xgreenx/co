@@ -163,7 +163,8 @@ impl Serves for Leads {
     fn serve(&self, rehearsed: Rehearsed) -> Result<(), Refusal> {
         let report = Way::report(&self.0.builds, &rehearsed.commit);
         let text = format!(
-            "{rehearsed}\nWhat the watcher said, and each fault: `{}`",
+            "{rehearsed}\nWhat the watcher said, and each fault: `{}`. Read it first: a message whose words the version \
+             changed counts with the others.\nEach team lead has this: the first to look tells the others.",
             report.display()
         );
         self.0.send(TEAM_LEAD, &text)

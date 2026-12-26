@@ -12,12 +12,12 @@ use co_core::{Env, MergeTable, Refusal};
 use co_github::{Gh, GitHub as _};
 use co_messages::envelope::MergeAsk;
 use co_messages::messages::record::ByItself;
-use co_messages::messages::room::Room;
 use co_messages::msg::notices::WatcherSends;
 use co_store::order::Subtask;
-use co_watch::train::{Drives, Opened, Train, TrainBell};
+use co_watch::train::{Drives, Opened, Train};
 
 use super::Daemon;
+use super::common::Common;
 use super::pressing::LiveLooks;
 use super::serves::Serves;
 use crate::cmd::update::BUILDS;
@@ -101,14 +101,9 @@ impl Drives for LiveDrives {
 }
 
 impl Daemon {
-    /// The duty that brings the versions, which `bell` rings; none over a copy of the store, nor where `version.toml`
+    /// The duty that brings the versions, which what the routes heard rings; none over a copy of the store, nor where `version.toml`
     /// leaves them to the members.
-    pub(super) fn train(
-        &self,
-        room: &Arc<Room>,
-        sends: WatcherSends,
-        bell: TrainBell,
-    ) -> Result<Option<Train<LiveDrives>>, Refusal> {
+    pub(super) fn train(&self, common: &Common<'_>, sends: WatcherSends) -> Result<Option<Train<LiveDrives>>, Refusal> {
         if self.serves != Serves::Company {
             return Ok(None);
         }
@@ -120,7 +115,7 @@ impl Daemon {
         Ok(Some(Train {
             drives: LiveDrives {
                 row: next.row,
-                looks: self.looks(room, &github),
+                looks: self.looks(&common.room, &github),
                 github,
                 sends,
                 merges: self.config.approvals.merge.clone(),
@@ -128,7 +123,7 @@ impl Daemon {
                 log: Proofs::folder_in(&builds).join(LOG),
             },
             last_call: Way::last_call(&builds),
-            bell,
+            bell: common.train_heard.clone(),
             started: false,
         }))
     }

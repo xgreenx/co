@@ -111,7 +111,7 @@ pub struct State {
     /// The path that still waits for a check of a reviewer, once [`Company::stands`] asked, or why nobody tells it.
     waits: Result<Option<Critical>, Refusal>,
     /// The files it changes, once somebody asked for them.
-    files: OnceLock<Option<Vec<FileDiff>>>,
+    pub(crate) files: OnceLock<Option<Vec<FileDiff>>>,
     /// What GitHub says of the facts on which it moves a pinned line, once somebody asked.
     pin: OnceLock<Pin>,
 }
@@ -192,6 +192,28 @@ pub struct Kept<'k, F, C> {
     pub carry: C,
     /// When the oldest of these was told.
     pub at: At,
+}
+
+impl<'k, F, C> Kept<'k, F, C> {
+    /// The same, but `carry` tells which earlier verdicts count.
+    pub fn carried_by<D>(self, carry: D) -> Kept<'k, F, D> {
+        let Kept {
+            ci,
+            merge,
+            activity,
+            files,
+            at,
+            ..
+        } = self;
+        Kept {
+            ci,
+            merge,
+            activity,
+            files,
+            carry,
+            at,
+        }
+    }
 }
 
 /// What the approves that count at a PR's head come to.
@@ -441,15 +463,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             files: files().map_or_else(OnceLock::new, OnceLock::from),
             pin: OnceLock::new(),
         };
-        // The pin is judged here, where the store's reviews are at hand; a later read without them finds it kept.
+        self.judge_pin(github, pr, &state);
+        Ok(state)
+    }
+
+    /// Judges the pinned lines of `pr` where the store's reviews are at hand; a later read of `state` without them finds
+    /// that kept.
+    pub(crate) fn judge_pin(&mut self, github: &impl GitHub, pr: &PullRequestRef, state: &State) {
         let config = self.config;
         let table = &config.approvals.merge;
         if table.pins.iter().any(|pin| pin.repo == pr.repo)
             && let Err(error) = state.pin(github, table, &self.stored_reviews(github))
         {
-            tracing::warn!(%pr, %error, "co_review::state::Company::state: a pinned line's facts were not read");
+            tracing::warn!(%pr, %error, "co_review::state::Company::judge_pin: a pinned line's facts were not read");
         }
-        Ok(state)
     }
 
     /// Where `pr` stands, as [`Company::state`] has it, with the path of an open one whose merge waits for a check that
@@ -484,7 +511,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn remembered<F: ChangedPaths, C: Carries>(
         &self,
         pr: &PullRequestRef,
-        mut kept: Kept<'_, F, C>,
+        kept: Kept<'_, F, C>,
     ) -> Result<Option<State>, CompanyError> {
         let settled = kept.merge.state != PrState::Open;
         if settled || kept.merge.status == MergeStatus::Unknown {
@@ -493,15 +520,29 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(paths) = kept.files.paths(pr)? else {
             return Ok(None);
         };
+        let Some(state) = self.kept_state(pr, kept)? else {
+            return Ok(None);
+        };
+        let waits = self.waits(pr, &paths, &state.approved.said);
+        Ok(waits.map(|waits| State {
+            waits: Ok(waits),
+            ..state
+        }))
+    }
+
+    /// Where `pr` stands by what was `kept`, its path that waits for a check left out; none where a verdict on it was
+    /// carried by nobody yet.
+    pub(crate) fn kept_state<F: ChangedPaths, C: Carries>(
+        &self,
+        pr: &PullRequestRef,
+        mut kept: Kept<'_, F, C>,
+    ) -> Result<Option<State>, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let at_head = (pr, &kept.ci.head);
         let approved = match Approved::read(&listing, self.config, kept.files, &mut kept.carry, at_head) {
             Ok(approved) => approved,
             Err(MissingError::Carry(_)) => return Ok(None),
             Err(MissingError::GitHub(error)) => return Err(error.into()),
-        };
-        let Some(waits) = self.waits(pr, &paths, &approved.said) else {
-            return Ok(None);
         };
         Ok(Some(State {
             at: kept.at,
@@ -514,7 +555,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reviews: self.reviews(pr)?,
             approved,
             holds: self.holds.on(pr),
-            waits: Ok(waits),
+            waits: Ok(None),
             files: OnceLock::new(),
             pin: OnceLock::new(),
         }))

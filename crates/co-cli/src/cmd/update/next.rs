@@ -182,10 +182,8 @@ impl Way<'_> {
         if self.went_back(&stands.named)? {
             let left = Next::of(&To::Back, &self.main(), (&stands.head, &stands.named))?;
             known.leave(&left.commit.rev, "the company went back from it".to_owned());
-        } else if known.left.remove(&stands.named.rev).is_some() {
-            // It passed its look since, by its number.
-            self.keep_known(known)?;
         }
+        self.drop_older(&stands.named, known)?;
         let open = known.left.iter_mut().filter(|(_, left)| left.done.is_none());
         let open: Vec<_> = open.collect();
         if open.is_empty() {
@@ -197,6 +195,28 @@ impl Way<'_> {
         };
         for (_, left) in open {
             left.done = Some(what.to_owned());
+        }
+        self.keep_known(known)
+    }
+
+    /// Forgets each version that waits for an answer and that `named`, which serves, holds already: somebody brought one at
+    /// least as new by its number.
+    fn drop_older(&self, named: &Commit, known: &mut Known) -> Result<(), Refusal> {
+        let open = known.left.iter().filter(|(_, left)| left.done.is_none());
+        let open: Vec<Sha> = open.map(|(rev, _)| rev.clone()).collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let history = self.history(named)?;
+        let there = MainGit {
+            main: &history,
+            env: self.update.env,
+        };
+        for rev in open {
+            let more = there.git(&["rev-list", "--count", rev.as_str(), &format!("^{}", named.rev)])?;
+            if more.trim() == "0" {
+                known.left.remove(&rev);
+            }
         }
         self.keep_known(known)
     }
