@@ -1,0 +1,38 @@
+use std::sync::Arc;
+
+use co_core::Refusal;
+use co_run::Runs as Queue;
+use co_watch::runends::RunEnds;
+use co_watch::runsover::RunsOver;
+
+use crate::cmd::daemon::common::Common;
+
+use super::Starting;
+
+impl Starting<'_> {
+    /// Starts [`RunsOver`] and [`RunEnds`].
+    pub fn run_ends(&mut self) -> Result<(), Refusal> {
+        let Common {
+            daemon, room, staff, ..
+        } = self.common;
+        let runs = Queue::home(&daemon.home).map(Some);
+        if let Some(runs) = self.starts.part("no member is told how its run ended", runs) {
+            let staff = Arc::clone(staff);
+            let over = RunsOver {
+                runs: runs.clone(),
+                store: daemon.store.clone(),
+                room: Arc::clone(room),
+                routing: daemon.config.routing.clone(),
+            };
+            self.start(over)?;
+            let room = Arc::clone(room);
+            self.start(RunEnds {
+                runs,
+                staff,
+                room,
+                due: None,
+            })?;
+        }
+        Ok(())
+    }
+}

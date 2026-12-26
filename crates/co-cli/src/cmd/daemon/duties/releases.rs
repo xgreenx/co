@@ -1,0 +1,21 @@
+use std::sync::Arc;
+
+use co_core::Refusal;
+use co_watch::published::Releases;
+
+use crate::cmd::daemon::common::Common;
+
+use super::Starting;
+
+impl Starting<'_> {
+    /// Starts [`Releases`].
+    pub fn releases(&mut self) -> Result<(), Refusal> {
+        let Common { daemon, room, .. } = self.common;
+        self.start(Releases {
+            store: daemon.store.clone(),
+            github: daemon.github(),
+            room: Arc::clone(room),
+            routing: daemon.config.routing.clone(),
+        })
+    }
+}

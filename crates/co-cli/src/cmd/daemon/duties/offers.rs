@@ -1,0 +1,31 @@
+use std::sync::Arc;
+
+use co_core::Refusal;
+use co_watch::offers::Offers;
+
+use crate::cmd::daemon::common::Common;
+
+use super::Starting;
+
+impl Starting<'_> {
+    /// Starts [`Offers`].
+    pub fn offers(&mut self) -> Result<(), Refusal> {
+        let common = self.common;
+        let Common {
+            daemon,
+            room,
+            staff,
+            offers,
+            ..
+        } = self.common;
+        let judge = daemon.looks(room, &daemon.github());
+        let offers = Offers::of(
+            Arc::clone(staff),
+            common.sending(),
+            daemon.github(),
+            judge,
+            offers.clone(),
+        );
+        self.start(offers)
+    }
+}
