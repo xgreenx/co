@@ -1499,11 +1499,11 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     assert_eq!(origin.follows()?, None, "nothing merged");
     origin.commit("main", "docs/org.md", "A line.\n")?;
 
-    let by_hand = main.join("docs/keys.md");
+    let by_hand = main.join("agents/CORE.md");
     let was = fs::read_to_string(&by_hand)?;
     fs::write(&by_hand, format!("{was}By hand.\n"))?;
     let why = origin.follows()?.ok_or("a file changed by hand")?;
-    assert!(why.contains("by hand:\ndocs/keys.md"), "{why}");
+    assert!(why.contains("by hand:\nagents/CORE.md"), "{why}");
     fs::write(&by_hand, was)?;
 
     let versions = origin.folder.path().join("versions");
