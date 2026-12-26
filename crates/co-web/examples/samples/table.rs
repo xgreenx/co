@@ -155,10 +155,12 @@ pub(crate) fn sample() -> Outcome<Table> {
             time: None,
             next: next.to_owned(),
             looker: None,
+            helps: Vec::new(),
             for_owner: (stage == Stage::Waiting).then(|| OwnerWords {
                 says: "waits for".to_owned(),
                 lists: true,
             }),
+            late: None,
             merged: 0,
             requests: Vec::new(),
             drafts: Vec::new(),

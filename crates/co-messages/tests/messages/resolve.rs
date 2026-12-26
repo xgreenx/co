@@ -147,7 +147,10 @@ use co_store::{
     Needed,
     Stands,
     called::called,
-    roster::Directory,
+    roster::{
+        Directory,
+        Former,
+    },
     store::CURRENT,
 };
 use jiff::{
@@ -201,8 +204,14 @@ fn directory() -> Directory {
         ]
         .into(),
         aliases: Default::default(),
-        former: [(BEFORE, "other"), (GONE, "gone")]
-            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+        former: [(BEFORE, "other", Some(OTHER)), (GONE, "gone", None)]
+            .map(|(id, name, heir)| {
+                let former = Former {
+                    name: name.to_owned(),
+                    heir: heir.map(str::to_owned),
+                };
+                (id.to_owned(), former)
+            })
             .into(),
         staff: [
             (ME, "developer"),

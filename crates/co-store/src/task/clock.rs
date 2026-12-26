@@ -27,7 +27,7 @@ use super::Task;
 /// for its merge and another for its reviews is in review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Goes {
-    /// Its member reviews a request of somebody else. It rests the member's own work alone: a wait goes on beside it.
+    /// Its member reviews a request of somebody else or helps with it. It rests the member's own work alone: a wait goes on beside it.
     Helping,
     /// A run waits for its turn.
     InQueue,
@@ -56,21 +56,55 @@ pub struct Clock {
     pub parked: SignedDuration,
 }
 
+/// A row's clock as of its last turn: what its time went to until then, and what it goes to since. It stays the same
+/// while nothing turns, however long that lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turned {
+    /// What the time went to until `at`.
+    pub before: Clock,
+    /// When it last turned to another part: the take, or the start or end of a wait.
+    pub at: Timestamp,
+    /// What it goes to since: its member's own work where none.
+    pub since: Option<Goes>,
+}
+
+impl Turned {
+    /// What the time went to until `end`.
+    pub fn until(&self, end: Timestamp) -> Clock {
+        let mut clock = self.before;
+        *clock.part(self.since) += end.duration_since(self.at);
+        clock
+    }
+}
+
 impl Clock {
     /// What the time of `whole` went to: work, but for what `stretches` tell.
     pub fn over(whole: &Range<Timestamp>, stretches: &[Stretch]) -> Clock {
+        Clock::turned(whole, stretches).until(whole.end)
+    }
+
+    /// The same as of the last turn within `whole`.
+    pub fn turned(whole: &Range<Timestamp>, stretches: &[Stretch]) -> Turned {
         let within = |at: &Timestamp| *at > whole.start && *at < whole.end;
         let ends = stretches
             .iter()
             .flat_map(|(range, _)| [range.start, range.end]);
         let mut marks: BTreeSet<Timestamp> = ends.filter(within).collect();
-        marks.extend([whole.start, whole.end]);
-        let mut clock = Clock::default();
-        for (from, to) in marks.iter().zip(marks.iter().skip(1)) {
+        marks.insert(whole.start);
+        let goes = |from: &Timestamp| {
             let over = stretches.iter().filter(|(range, _)| range.contains(from));
-            *clock.part(over.map(|(_, goes)| *goes).max()) += to.duration_since(*from);
+            over.map(|(_, goes)| *goes).max()
+        };
+        let mut before = Clock::default();
+        for (from, to) in marks.iter().zip(marks.iter().skip(1)) {
+            *before.part(goes(from)) += to.duration_since(*from);
         }
-        clock
+        let at = marks.last().copied().unwrap_or(whole.start);
+        Turned {
+            before,
+            at,
+            since: goes(&at),
+        }
     }
 
     /// The time used.
@@ -95,11 +129,11 @@ pub struct Beside {
     pub turns: Vec<Range<Timestamp>>,
     /// When the owner held it.
     pub held: Vec<Range<Timestamp>>,
-    /// When its member reviewed requests of others.
+    /// When its member reviewed requests of others or helped with them.
     pub helped: Vec<Range<Timestamp>>,
 }
 
-/// When each member reviewed requests of others, by the member's name.
+/// When each member reviewed requests of others or helped with them, by the member's name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Helped(BTreeMap<String, Vec<Range<Timestamp>>>);
 
@@ -108,27 +142,34 @@ impl Helped {
     /// for hours before they begin.
     const LONGEST: SignedDuration = SignedDuration::from_mins(30);
 
-    /// The reviews that ended with a verdict from `since` on, by the logs of `tasks`. One that does not say when it was
-    /// taken is left out.
+    /// The reviews that ended with a verdict from `since` on and the helps told since, by the logs of `tasks`. A review
+    /// that does not say when it was taken is left out.
     pub fn of<'t>(tasks: impl IntoIterator<Item = &'t Task>, since: Timestamp) -> Helped {
         let mut helped = Helped::default();
         for task in tasks {
             let late = task.events.iter().rev();
             let late = late.take_while(|event| Timestamp::from(event.at) >= since);
             for event in late {
-                let Body::Verdict(verdict) = &event.body else {
-                    continue;
-                };
-                let Some(taken) = verdict.taken else {
-                    continue;
-                };
-                let member = task.member_id(&event.session);
-                let name = match verdict.name.is_empty() {
-                    true => task.names.get(member).map_or(member, String::as_str),
-                    false => &verdict.name,
-                };
                 let end = Timestamp::from(event.at);
-                let from = Timestamp::from(taken).max(end - Helped::LONGEST);
+                let (name, from) = match &event.body {
+                    Body::Verdict(verdict) => {
+                        let Some(taken) = verdict.taken else {
+                            continue;
+                        };
+                        let member = task.member_id(&event.session);
+                        let name = match verdict.name.is_empty() {
+                            true => task.names.get(member).map_or(member, String::as_str),
+                            false => &verdict.name,
+                        };
+                        let from = Timestamp::from(taken).max(end - Helped::LONGEST);
+                        (name, from)
+                    }
+                    Body::PrHelped(help) => {
+                        let took = SignedDuration::from_mins(help.minutes.into());
+                        (help.name.as_str(), end - took)
+                    }
+                    _ => continue,
+                };
                 let own = helped.0.entry(name.to_owned()).or_default();
                 own.push(from..end);
             }
@@ -221,6 +262,11 @@ impl Task {
 
     /// What the time `whole` of `row` went to; `beside` holds the waits that the log does not tell.
     pub fn clock(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Clock {
+        self.turned(row, whole, beside).until(whole.end)
+    }
+
+    /// The same as of its last turn within `whole`.
+    pub fn turned(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Turned {
         let until = whole.end;
         let mut let_go = None;
         let turns = beside
@@ -256,7 +302,7 @@ impl Task {
             }
         }
 
-        Clock::over(whole, &stretches)
+        Clock::turned(whole, &stretches)
     }
 
     /// The rows of the take that gave `row` last: one member's takes that stand side by side in the log, itself among them.

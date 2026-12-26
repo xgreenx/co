@@ -648,6 +648,11 @@ impl Write<'_> {
             session: writer.session.id.clone(),
             body,
         };
+        if let Body::PrHelped(help) = &event.body {
+            let path = format!("{task_id}/{}", Task::thread_path(&help.url));
+            let new = Write::read(self, &path)?.is_none();
+            self.add(&path, &Task::help_entry(event.at, help, new))?;
+        }
         if let Some(entry) = Entry::of(&event) {
             let before = self.load(&task_id)?;
             let pr = entry

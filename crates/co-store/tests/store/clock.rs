@@ -260,6 +260,22 @@ fn a_row_s_time_rests_while_its_member_reviews_for_another() -> Outcome {
     Ok(())
 }
 
+/// Ada helped another with a merge for ten minutes, and Bob did too. Breaks: leave the helps out, or take Bob's for hers.
+#[test]
+fn a_row_s_time_rests_while_its_member_helps_another() -> Outcome {
+    let own = task([takes("10:00")])?;
+    let tells = |clock: &str, who: &str| {
+        let help = r#""url":"https://github.com/o/r/pull/9","name":"WHO","what":"merged main in","minutes":10"#;
+        line(clock, "pr-helped", who, &help.replace("WHO", who))
+    };
+    let other = task([tells("10:20", "ada"), tells("10:40", "bob")])?;
+
+    let helped = Helped::of([&own, &other], at("10:00")?);
+
+    assert_eq!(helped.beside(&own, "Oven"), [at("10:10")?..at("10:20")?]);
+    Ok(())
+}
+
 /// Ada reviews for another while her own request waits for its reviews, then for its merge. Break: let her review stand before
 /// those waits, which then look shorter than they were.
 #[test]

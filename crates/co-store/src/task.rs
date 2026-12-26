@@ -44,6 +44,7 @@ use co_core::{
     Minute,
     NoteId,
     Orbit,
+    PrHelped,
     PrLook,
     PrSettled,
     PrState,
@@ -94,6 +95,7 @@ pub use clock::{
     Goes,
     Helped,
     Stretch,
+    Turned,
 };
 pub use co_github::{
     Carries,
@@ -436,6 +438,8 @@ pub struct Task {
     pub pushed: BTreeMap<PullRequestRef, PushCounts>,
     /// How to see each row live, by its id, where its builder said it with a linked PR.
     pub looks: BTreeMap<String, PrLook>,
+    /// What members did for linked PRs of others beside a review, in the order told.
+    pub helps: Vec<Recorded<PrHelped>>,
     /// Each PR it links or joined that GitHub reported merged or closed and not reopened since, with the event that
     /// recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
@@ -663,6 +667,7 @@ impl Task {
             Body::PrLook(look) => {
                 self.looks.insert(look.row.clone(), (**look).clone());
             }
+            Body::PrHelped(helped) => self.helps.push(Recorded::of(&event, helped)),
             Body::PrOutside(outside) => {
                 self.outside
                     .insert(outside.url.clone(), outside.author.clone());
@@ -1137,6 +1142,14 @@ impl Task {
         merged
     }
 
+    /// What members did for `pr` beside a review, in the order told.
+    pub fn helps_of<'t>(
+        &'t self,
+        pr: &'t PullRequestRef,
+    ) -> impl Iterator<Item = &'t Recorded<PrHelped>> {
+        self.helps.iter().filter(move |help| help.body.url == *pr)
+    }
+
     /// How to see `row` live, as its builder last said; none where that was with a PR that closed unmerged.
     pub fn look_of(&self, row: &str) -> Option<&PrLook> {
         let closed = |look: &&PrLook| {
@@ -1251,6 +1264,32 @@ impl Task {
                 }),
                 _ => None,
             })
+    }
+
+    /// The newest note by a member who took `row` that answers why it took longer than its time; another member's answer
+    /// is none.
+    pub fn late_answer(&self, row: &str) -> Option<Note<'_>> {
+        let answers = self.notes().filter(|note| {
+            self.held(row, note.by)
+                && note.told.late.as_ref().is_some_and(|late| late.row == row)
+        });
+        answers.last()
+    }
+
+    /// Whether `member`, called `name`, ever took the row of id `row`: by its id, or by its name where it was hired anew
+    /// since.
+    pub fn took(&self, row: &str, member: &str, name: Option<&str>) -> bool {
+        let named = |holder: &String| {
+            name.is_some_and(|name| self.names.get(holder).is_some_and(|is| is == name))
+        };
+        self.row_holders
+            .get(row)
+            .is_some_and(|holders| holders.contains(member) || holders.iter().any(named))
+    }
+
+    /// Whether `member` ever took the row of id `row`, under any session of its name, and so answers for its time.
+    pub fn held(&self, row: &str, member: &str) -> bool {
+        self.took(row, member, self.names.get(member).map(String::as_str))
     }
 
     /// The assigned session id `session` runs as.

@@ -23,6 +23,7 @@ mod fixture;
 mod free;
 mod fresh;
 mod handover;
+mod helped;
 mod hindsight;
 mod joined;
 mod last_look;

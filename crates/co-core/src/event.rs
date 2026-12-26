@@ -98,6 +98,12 @@ pub enum EventError {
         /// The text given.
         found: String,
     },
+    /// A text that names no part of a row's time.
+    #[error("`{found}` is no part of a row's time: work, reviews or queues")]
+    TimePart {
+        /// The text given.
+        found: String,
+    },
     /// A line of a known kind whose `at` names no moment in co's form.
     #[error("a {kind} event at no moment: {source}")]
     At {
@@ -644,6 +650,44 @@ pub struct Told {
     /// The files it carries, as the machine of the page holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,
+    /// The row whose time ran out that it answers for, and the part of that time it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<Late>,
+}
+
+/// A note's answer to why a row of the plan took longer than its time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Late {
+    /// The row's short name.
+    pub row: String,
+    /// The part of its time that the note is about.
+    pub part: TimePart,
+}
+
+/// A part of a row's time.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum TimePart {
+    /// Its member's own work.
+    Work,
+    /// The wait for the reviews.
+    Reviews,
+    /// The wait for a run's turn and for the merge.
+    Queues,
+}
+
+crate::named!(TimePart);
+
+impl FromStr for TimePart {
+    type Err = EventError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        named(text).ok_or_else(|| EventError::TimePart {
+            found: text.to_owned(),
+        })
+    }
 }
 
 /// The members a task's close left owing their answer on what they learned, by session: each one's queue holds the
@@ -778,6 +822,26 @@ pub struct PrLook {
     pub how: String,
     /// What it has to show.
     pub shows: String,
+}
+
+/// What a member did for a PR of somebody else beside a review, such as a mend or a merge of main, as they said after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrHelped {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The helper's name.
+    pub name: String,
+    /// What they did, in one line.
+    pub what: String,
+    /// How many minutes it took them.
+    pub minutes: u32,
+}
+
+impl fmt::Display for PrHelped {
+    /// `dry-peer, 10 min: merged main in`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}, {} min: {}", self.name, self.minutes, self.what)
+    }
 }
 
 /// The GitHub login of someone outside the company who opened a PR, read from GitHub for a link that recorded no author,
@@ -1246,8 +1310,8 @@ impl Named {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "pr-row-left" | "pr-look" | "outside" | "settled"
-            | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "pr-look" | "pr-helped" | "outside"
+            | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
             "held" => {
                 names_no::<PullRequestRef>(&named.url)
                     || names_no::<PullRequestRef>(&named.until)
@@ -1353,6 +1417,7 @@ bodies! {
     PushLetGo => "push-let-go",
     PushCounts => "push-counts",
     PrLook => "pr-look",
+    PrHelped => "pr-helped",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",

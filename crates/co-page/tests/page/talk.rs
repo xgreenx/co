@@ -12,6 +12,7 @@ use std::{
 use co_core::{
     Build,
     DecisionId,
+    Late,
     MemberName,
     Presence,
     Refusal,
@@ -19,6 +20,7 @@ use co_core::{
     StaffRow,
     SystemClock,
     TaskId,
+    TimePart,
     Told,
     Way,
     WordId,
@@ -92,6 +94,7 @@ use co_page::{
     talk::{
         Ask,
         Entry,
+        LateRow,
         Settled,
         Stands,
         TalkRoute,
@@ -1025,6 +1028,7 @@ fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
         let told = Told {
             text: text.into(),
             files: vec![file("oven.png"), file("T-0008.png")],
+            late: None,
         };
         said.page.log("T-0001", second, "local_dev", told.into());
         match said.of("T-0001").entries.remove(0).what {
@@ -1034,6 +1038,36 @@ fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
     };
     assert_eq!(notes(50, "The oven is in."), [file("oven.png")]);
     assert_eq!(notes(51, "The oven is in, after T-0008."), []);
+}
+
+/// A note's answer to why a row's time ran out names its row as the page names every other. Break: hand the row's name on
+/// as written, so one that names what the page never shows stands in the talk.
+#[test]
+fn a_late_note_names_its_row_only_where_the_page_may_show_it() {
+    let said = Said::open();
+    let late = |second, row: &str| {
+        let told = Told {
+            text: "Reviews came late.".into(),
+            files: Vec::new(),
+            late: Some(Late {
+                row: row.to_owned(),
+                part: TimePart::Reviews,
+            }),
+        };
+        said.page.log("T-0001", second, "local_dev", told.into());
+        match said.of("T-0001").entries.remove(0).what {
+            What::Note { late, text, .. } => (
+                late.map(|LateRow { row, part }| (row.to_string(), part)),
+                text.is_some(),
+            ),
+            what => panic!("a note: {what:?}"),
+        }
+    };
+    assert_eq!(
+        late(50, "Oven"),
+        (Some(("Oven".to_owned(), TimePart::Reviews)), true)
+    );
+    assert_eq!(late(51, "T-0008-lamp"), (None, true));
 }
 
 /// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about it, on

@@ -38,12 +38,16 @@ use co_core::{
     },
 };
 use co_disk::KindName;
-use co_messages::messages::{
-    mailroom::Mailroom,
-    room::{
-        Part,
-        Room,
+use co_messages::{
+    messages::{
+        mailroom::Mailroom,
+        record::MessageId,
+        room::{
+            Part,
+            Room,
+        },
     },
+    traffic::OpenAsk,
 };
 use co_shown::Line;
 use co_store::order::Subtask;
@@ -54,6 +58,7 @@ use serde::{
 };
 
 pub use topics::{
+    OpenMail,
     OpenWork,
     Source,
     Told,
@@ -221,6 +226,8 @@ pub enum Entry {
     Merged(MergedRequest),
     /// What the owner has not read in a task; none for one where everything is.
     Mail(TaskMail),
+    /// An ask that a member has not answered or handed on.
+    Ask(OpenAsk),
     /// What waits for the owner, in its order.
     Waits(WaitsHead),
     /// An item of the owner's list, also one that is put off.
@@ -275,6 +282,8 @@ pub enum Key {
     Merged(PrLink, At),
     /// The [`Entry::Mail`] of this task.
     Mail(TaskId),
+    /// The [`Entry::Ask`] of this message, which waits for this member.
+    Ask(MessageId, MemberName),
     /// [`Entry::Waits`].
     Waits,
     /// The [`Entry::Item`] of this number.
@@ -305,7 +314,7 @@ impl Key {
             Key::Staff | Key::Member(_) => Topic::Staff,
             Key::Runs | Key::TestsRead | Key::Tested(_) | Key::Run(_) => Topic::Runs,
             Key::Merges | Key::Hold(..) | Key::Merged(..) => Topic::Merges,
-            Key::Mail(_) => Topic::Mail,
+            Key::Mail(_) | Key::Ask(..) => Topic::Mail,
             Key::Waits | Key::Item(_) | Key::Blocker(_) | Key::Pressed(_) => Topic::Waits,
             Key::Disk | Key::DiskKind(_) => Topic::Disk,
             Key::Unread(topic) => *topic,
@@ -462,6 +471,7 @@ impl Entry {
             Entry::Hold(held) => Key::Hold(held.pr.clone(), held.since, held.by.clone()),
             Entry::Merged(merged) => Key::Merged(merged.pr.clone(), merged.at),
             Entry::Mail(mail) => Key::Mail(mail.task.clone()),
+            Entry::Ask(ask) => Key::Ask(ask.id, ask.to.clone()),
             Entry::Waits(_) => Key::Waits,
             Entry::Item(item) => Key::Item(item.n),
             Entry::Blocker(blocker) => Key::Blocker(blocker.blocker.clone()),
@@ -640,11 +650,13 @@ impl State {
     /// Takes `now` for all of `topic`.
     fn take(&mut self, topic: Topic, now: Vec<Entry>) {
         let next = self.change + 1;
+        // Two members of one name owe the answer to one ask: as one entry, or each look would find the other changed.
+        let now: BTreeMap<Key, Entry> =
+            now.into_iter().map(|entry| (entry.key(), entry)).collect();
         let kept = self.topics.entry(topic).or_default();
         let mut before = mem::take(&mut kept.entries);
         let mut changed = false;
-        for entry in now {
-            let key = entry.key();
+        for (key, entry) in now {
             let change = match before.remove(&key) {
                 Some((change, last)) if last == entry => change,
                 _ => {

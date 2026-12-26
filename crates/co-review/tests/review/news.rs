@@ -154,6 +154,7 @@ fn told() -> Told {
     Told {
         text: "the oven is in".to_owned(),
         files: Vec::new(),
+        late: None,
     }
 }
 

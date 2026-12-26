@@ -487,8 +487,14 @@ impl Connections {
         })
     }
 
-    /// What GitHub answers `asks`, asked with `token`: the pages of a list one after the other.
-    pub(crate) fn read(&self, asks: &Asks<'_>, token: &str) -> Result<Reply> {
+    /// What GitHub answers `asks`, asked with `token`: the pages of a list one after the other. `hears` gets the words on
+    /// the limits of each answer, a refusal's too.
+    pub(crate) fn read(
+        &self,
+        asks: &Asks<'_>,
+        token: &str,
+        mut hears: impl FnMut(Rate),
+    ) -> Result<Reply> {
         let until = Until(Instant::now() + self.reach.deadline);
         let failed = |source| GitHubError::Connection {
             what: asks.to_string(),
@@ -509,6 +515,7 @@ impl Connections {
             let request = self.request(&route, sent.as_deref(), token);
             let (head, body) =
                 self.exchange(request.as_bytes(), until).map_err(failed)?;
+            hears(head.rate);
             let body = String::from_utf8_lossy(&body);
             let leads = |url: Option<&str>| {
                 let path = url.and_then(|url| self.reach.path(url));
