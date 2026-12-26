@@ -90,7 +90,9 @@ Whoever takes `co` from its releases gets what `main` has got since {self.last}.
 - `main` at {self.served[:8]} served and passed its look.
 
 **Not verified**
-- What `main` got after {self.served[:8]}. The release holds that too, and `CHANGELOG.md` tells it.
+- What `main` got after {self.served[:8]}. The release holds that too, and `CHANGELOG.md` tells it up to \
+{self.commit[:8]}. Did a `.do.md` come to `main` since? Then close this and cut the number again, or no \
+version tells that step before the update.
 """
 
     def moved(self, text: str, before: str) -> str:
@@ -139,8 +141,11 @@ def due() -> Number:
         raise NotDue(f"{last} is not published yet")
     if not notes(commit):
         raise NotDue(f"main at {commit[:8]} has no note")
+    told = notes(main)
+    if not told:
+        raise NotDue("main has no note left")
     first, middle, end = map(int, last.split("."))
-    asks = any(note.endswith(".do.md") for note in notes(main))
+    asks = any(note.endswith(".do.md") for note in told)
     return Number(last, f"{first}.{middle + 1}.0" if asks else f"{first}.{middle}.{end + 1}", main, commit)
 
 

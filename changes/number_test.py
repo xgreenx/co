@@ -160,6 +160,7 @@ class Numbers(unittest.TestCase):
         opened = self.gh.with_name("gh.opened").read_text()
         self.assertIn(f"`main` at {served[:8]} served", opened)
         self.assertIn(f"from `main` at {main[:8]}", opened)
+        self.assertIn(f"tells it up to {main[:8]}", opened)
 
     def test_a_look_alone_opens_nothing(self) -> None:
         """Breaks: cut what it names; print why no number is due where a caller reads the number."""
@@ -205,6 +206,11 @@ class Numbers(unittest.TestCase):
             commit = self.git("rev-parse", "HEAD")
             self.released((f"main-{commit[:8]}", False))
             self.assertIn("has no note", self.not_due())
+        with self.subTest("a note taken back since"):
+            self.noted("a.changed.md")
+            self.git("rm", "--quiet", "changes/a.changed.md")
+            self.state()
+            self.assertIn("main has no note", self.not_due())
         with self.subTest("an open request"):
             # The note makes the next number another one than the open request has.
             self.noted("a.do.md")
