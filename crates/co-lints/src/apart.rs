@@ -142,11 +142,7 @@ impl Sides {
                 .transpose()
                 .map_err(io::Error::other)?;
             let changed: Vec<Edited<'_>> = files.iter().map(Edited::of).collect();
-            let tree = Tree {
-                changed: &changed,
-                files: &tree,
-                entries: entries.as_ref(),
-            };
+            let tree = Tree::of(&changed, &tree, entries.as_ref());
             let finds = lints.iter().flat_map(|lint| Lint::in_tree(lint, &tree));
             let finds: Vec<Found> = finds.collect();
             serde_json::to_writer(&mut output, &finds)?;

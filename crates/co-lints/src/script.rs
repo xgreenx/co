@@ -15,8 +15,10 @@ use tree_sitter_typescript::{
     LANGUAGE_TYPESCRIPT,
 };
 
-/// The longest text that is read: what is longer is a program's output, and no person mends it.
-const LONGEST: usize = 2 * 1024 * 1024;
+use crate::words::{
+    LONGEST,
+    Tongue,
+};
 
 /// Why a text is not read.
 #[derive(Debug, Error)]
@@ -45,7 +47,7 @@ pub struct Script<'t> {
 impl<'t> Script<'t> {
     /// How the names of the files end that may be one.
     pub(crate) const READS: &'static [&'static str] =
-        &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+        Tongue::ENDINGS.split_at(Tongue::COMPILED).1;
 
     /// Whether the file at `path` is one, by its name. One that holds declarations alone says what stands elsewhere.
     pub fn is_at(path: &str) -> bool {
@@ -69,11 +71,6 @@ impl<'t> Script<'t> {
         parser.set_language(&language.into())?;
         let tree = parser.parse(text, None).ok_or(Unparsed::NoTree)?;
         Ok(Script { text, tree })
-    }
-
-    /// Whether a part of it did not read; nothing is known of what stands there.
-    pub fn is_broken(&self) -> bool {
-        self.tree.root_node().has_error()
     }
 
     /// Each node, whoever holds another one before it, in the text's order.

@@ -100,9 +100,9 @@ impl<'t> Script<'t> {
             if node.kind() == "comment" {
                 continue;
             }
-            let alone =
-                node.kind() == "if_statement" && Script::otherwise(node).is_none();
-            let on = match alone && node.child_by_field_name("alternative").is_none() {
+            let alone = node.kind() == "if_statement"
+                && node.child_by_field_name("alternative").is_none();
+            let on = match alone {
                 true => self.asks(node),
                 false => None,
             };

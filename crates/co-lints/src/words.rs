@@ -7,7 +7,7 @@ const TOP: usize = 10;
 /// How a line of a comment begins.
 const COMMENT: [&str; 3] = ["//", "/*", "*"];
 /// The longest text in bytes that a person writes; a longer one is a program's.
-const LONGEST: usize = 1024 * 1024;
+pub(crate) const LONGEST: usize = 1024 * 1024;
 
 /// A language whose files are cut into words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,7 +30,9 @@ pub(crate) struct Word<'t> {
 }
 
 impl Tongue {
-    /// How the names of the files end that are cut.
+    /// How many of [`Tongue::ENDINGS`] stand before those of [`Tongue::Script`].
+    pub(crate) const COMPILED: usize = 2;
+    /// How the names of the files end that are cut, those of [`Tongue::Script`] last.
     pub(crate) const ENDINGS: &[&str] = &[
         ".rs", ".sol", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
     ];

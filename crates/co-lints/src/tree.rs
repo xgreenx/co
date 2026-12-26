@@ -1,8 +1,11 @@
 //! A repository at the head of a change, for the lints that compare the change with what it does not touch.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    cell::OnceCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
 };
 
 use co_core::Globs;
@@ -18,26 +21,48 @@ use crate::{
 };
 
 /// A repository at the head of a change.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct Tree<'c> {
     /// The files that the change touches.
-    pub changed: &'c [Edited<'c>],
+    pub(crate) changed: &'c [Edited<'c>],
     /// Each file at the head that [`Tree::reads`], by its path.
-    pub files: &'c BTreeMap<String, String>,
+    pub(crate) files: &'c BTreeMap<String, String>,
     /// The files where its programs start; none where nobody named them.
-    pub entries: Option<&'c Globs>,
+    pub(crate) entries: Option<&'c Globs>,
+    /// What its scripts say of each other, and what they said before the change; made for the first lint that asks.
+    projects: OnceCell<[Project; 2]>,
 }
 
-impl Tree<'_> {
+impl<'c> Tree<'c> {
+    /// The repository of `files`, which holds the change of `changed`, whose programs start in `entries`.
+    pub(crate) fn of(
+        changed: &'c [Edited<'c>],
+        files: &'c BTreeMap<String, String>,
+        entries: Option<&'c Globs>,
+    ) -> Tree<'c> {
+        Tree {
+            changed,
+            files,
+            entries,
+            projects: OnceCell::new(),
+        }
+    }
+
     /// Whether the lints over a whole repository read the file at `path`.
     pub fn reads(path: &str) -> bool {
         Tongue::of(path).is_some()
     }
 
-    /// What its scripts say of each other.
-    pub(crate) fn project(&self) -> Project {
-        let texts = self.files.iter();
-        Project::of(texts.map(|(path, text)| (path.as_str(), text.as_str())))
+    /// What its scripts say of each other, and what they said before the change. A project is long to read, so it is read
+    /// once for all lints.
+    pub(crate) fn projects(&self) -> &[Project; 2] {
+        self.projects.get_or_init(|| {
+            let texts = self.files.iter();
+            let project =
+                Project::of(texts.map(|(path, text)| (path.as_str(), text.as_str())));
+            let before = project.before(self.changed);
+            [project, before]
+        })
     }
 }
 

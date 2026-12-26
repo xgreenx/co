@@ -126,8 +126,6 @@ fn a_text_that_nests_deep_ends_nothing_and_a_broken_one_gives_the_rest() {
     assert!(deep.nodes().count() > 100_000);
     let broken =
         "const = ;\nif (k === 1) go(1);\nif (k === 2) go(2);\nif (k === 3) go(3);";
-    let script = Script::of("a.ts", broken).expect("it is read");
-    assert!(script.is_broken());
     assert_eq!(chains(None, broken), ["2 3 branches on `k`"]);
 }
 

@@ -98,8 +98,8 @@ impl Lint {
             starts: LintMode::Told,
             reads: Script::READS,
             finds: Finds::InTree(|tree| {
-                let project = tree.project();
-                project.new_doubles(&project.before(tree.changed))
+                let [project, before] = tree.projects();
+                project.new_doubles(before)
             }),
         },
         Lint {
@@ -108,11 +108,10 @@ impl Lint {
             starts: LintMode::Told,
             reads: Script::READS,
             finds: Finds::InTree(|tree| {
-                let project = tree.project();
-                let before = project.before(tree.changed);
-                let unused = tree
-                    .entries
-                    .map(|entries| project.newly_unused(&before, entries));
+                let unused = tree.entries.map(|entries| {
+                    let [project, before] = tree.projects();
+                    project.newly_unused(before, entries)
+                });
                 unused.unwrap_or_default()
             }),
         },
