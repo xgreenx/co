@@ -68,7 +68,7 @@ impl<'a> Clone<'a> {
             "objects",
             "HEAD^{commit}",
         ];
-        let command = Command::git(&asked, DEADLINE).cwd(self.top);
+        let command = Command::git(asked, DEADLINE).cwd(self.top);
         let done = self
             .runner
             .run(&command.env(Env::current().real().own_git()))?
