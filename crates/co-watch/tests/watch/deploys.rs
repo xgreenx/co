@@ -145,6 +145,7 @@ impl Desk {
             id,
             workflow: "deploy.yml".to_owned(),
             head: head.repeat(40).parse().expect("a commit"),
+            head_repo: REPO.to_owned(),
             url: link(id).to_string(),
             started: at("2026-12-20T09:50:00+00:00"),
             changed: at("2026-12-20T09:58:00+00:00"),

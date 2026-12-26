@@ -280,7 +280,7 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(missing)
     }
 
-    /// The runs of the workflow that `event` started and that passed, the newest first; none where the repository has no
+    /// The runs of the workflow from the repository itself that `event` started and that passed, the newest first; none where the repository has no
     /// such workflow.
     fn passed(&self, event: &str, branch: Option<&str>) -> Result<Option<Vec<WorkflowRun>>, GitHubError> {
         let mut runs = match self.duty.github.runs(self.repo, WORKFLOW, event, branch) {
@@ -290,7 +290,8 @@ impl<G: GitHub> Watched<'_, G> {
             }
             runs => runs?,
         };
-        runs.retain(|run| run.conclusion == Some(Conclusion::Success));
+        // A fork's request can have the same head.
+        runs.retain(|run| run.conclusion == Some(Conclusion::Success) && run.head_repo == self.repo.as_str());
         runs.sort_by_key(|run| Reverse(run.id));
         Ok(Some(runs))
     }

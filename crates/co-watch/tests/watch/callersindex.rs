@@ -88,6 +88,7 @@ impl Desk {
             id,
             workflow: "callers.yml".to_owned(),
             head: head.clone(),
+            head_repo: "o/r".to_owned(),
             url: format!("https://github.com/o/r/actions/runs/{id}"),
             started: At::from(Timestamp::UNIX_EPOCH),
             changed: At::from(Timestamp::UNIX_EPOCH),
@@ -219,6 +220,30 @@ fn a_head_under_review_has_an_index_until_it_moves() {
     assert_eq!(desk.kept_in(branches), ["b"]);
 }
 
+/// Break: take a run by its commit alone, which a fork's request can have too.
+#[test]
+fn a_run_from_a_fork_gives_no_index() {
+    let desk = Desk::new();
+    let head = Desk::commit("a");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut github = FakeGitHub::new();
+    let index = Desk::index(&head, "");
+    github.run_files.insert((1, format!("callers-{head}")), index);
+    let asked = ["o/r", "callers.yml", "pull_request", ""].map(str::to_owned);
+    let forked = WorkflowRun {
+        head_repo: "guest/r".to_owned(),
+        ..Desk::run(1, &head, Conclusion::Success)
+    };
+    github
+        .workflow_runs
+        .lock()
+        .expect("the runs")
+        .insert(asked, vec![forked]);
+    let mut duty = desk.duty(github, slice::from_ref(&head));
+    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    assert_eq!(desk.kept_in("callers/o/r/branches"), Vec::<String>::new());
+}
+
 /// Break: make them of the base's index, or for a request whose head has no index.
 #[test]
 fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
@@ -298,7 +323,10 @@ fn each_repository_whose_workflow_ran_has_its_index() {
             .run_files
             .insert((id, format!("callers-{head}")), Desk::index(&head, ""));
         let asked = [repo, "callers.yml", "push", "trunk"].map(str::to_owned);
-        let runs = vec![Desk::run(id, &head, Conclusion::Success)];
+        let runs = vec![WorkflowRun {
+            head_repo: repo.to_owned(),
+            ..Desk::run(id, &head, Conclusion::Success)
+        }];
         github.workflow_runs.lock().expect("the runs").insert(asked, runs);
     }
     let mut duty = desk.duty(github, &[]);
