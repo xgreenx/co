@@ -77,6 +77,7 @@ use std::{
     error::Error,
     fs,
     os::unix::fs::PermissionsExt,
+    slice,
 };
 
 use crate::msg::Scripted;
