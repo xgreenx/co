@@ -17,7 +17,6 @@ mod closed;
 mod command;
 mod company;
 mod context;
-mod copies;
 mod costs;
 mod cut;
 #[cfg(target_os = "macos")]

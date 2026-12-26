@@ -47,7 +47,7 @@ pub struct LastRow {
 const NAMED: usize = 5;
 
 /// How many of `what` there are, `no` for none.
-fn count(many: usize, what: &str) -> String {
+pub(crate) fn count(many: usize, what: &str) -> String {
     match many {
         0 => format!("no {what}"),
         1 => format!("1 {what}"),

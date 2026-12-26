@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use crate::button::Mark;
 use crate::door::{Pass, Through};
-use crate::files::{Attached, Picked};
+use crate::files::{Attached, LaidName, Picked, Stored};
 
 mod change;
 mod log;
@@ -27,7 +27,7 @@ use change::Thing;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Speakers, Words};
+pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Speakers, TakesFiles, Words};
 pub use tell::WorkNotices;
 
 /// What the owner says with a form of the page.
@@ -584,14 +584,14 @@ impl Route for SpeakerRoute {
     type Answer = bool;
 }
 
-/// `word.answer_room`: whether a member may store one more file for an answer now, by the room the owner's own files
-/// have. It deletes the files that waited too long.
-pub struct AnswerRoomRoute;
+/// `word.take_file`: takes a file that a member's command laid, for an answer or a note, where there is the room that the
+/// owner's own files need; none where there is not. It deletes the files that waited too long.
+pub struct TakeFileRoute;
 
-impl Route for AnswerRoomRoute {
-    const NAME: &'static str = "word.answer_room";
-    type Ask = ();
-    type Answer = bool;
+impl Route for TakeFileRoute {
+    const NAME: &'static str = "word.take_file";
+    type Ask = LaidName;
+    type Answer = Option<Stored>;
 }
 
 /// `word.show`: the owner's word of a number, for any member. No route writes one.

@@ -31,7 +31,7 @@ use co_cli::piped::{Output, Piped};
 use co_cli::{Command as _, Context};
 use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
-use co_core::daemon::{Request, Route as _};
+use co_core::daemon::{Request, Route as _, StoreId};
 use co_core::{
     At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
     SessionRecord, SystemClock, TaskId, WATCHER,
@@ -47,7 +47,7 @@ use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
 };
-use co_messages::files::Picked;
+use co_messages::files::{FileKind, LaidName, Picked, Stored};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Wake;
@@ -57,7 +57,7 @@ use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::msg::taken::{Marked, TakenRoute};
 use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
-use co_messages::word::AnswerRoomRoute;
+use co_messages::word::TakeFileRoute;
 use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::at_work::SENT_BACK;
 use co_review::early::{EarlyAsk, EarlyRoute, EarlyWords};
@@ -167,6 +167,7 @@ enum Written {
     Tasks(Vec<TaskId>),
     Piece(PieceAsk),
     Files(Vec<Picked>),
+    Laid(LaidName),
     Question(Box<Asking>),
 }
 
@@ -339,6 +340,7 @@ impl Case {
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
         let tasks = self.folder.root().to_owned();
+        let members = Home::at(self.home.path()).members_dir(&StoreId::of(&tasks).expect("the store"));
         let words = EarlyWords::of(&self.home.path().join("words"));
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
         // ids, the questions' the tasks; every other route asks nothing.
@@ -379,8 +381,17 @@ impl Case {
                 (EarlyRoute::NAME, Some(Written::Early(ask)), _) => {
                     Answer::of(&words.does("local_peer", &ask).expect("the words of a draft"))
                 }
+                (TakeFileRoute::NAME, Some(Written::Laid(name)), _) => {
+                    let picture = Stored {
+                        sum: "a".repeat(64).parse().expect("a sum"),
+                        kind: FileKind::Png,
+                        size: fs::metadata(members.join("files").join(name.to_string()))
+                            .expect("it is laid")
+                            .len(),
+                    };
+                    Answer::of(&taken.1.lock().expect("the queue").roomy.then_some(picture))
+                }
                 (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
-                (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ApprovedRoute::NAME, Some(Written::Approved(_)), Some(refusal)) => Answer::refused(refusal),
                 (ApprovedRoute::NAME, Some(Written::Approved(pr)), None) => {
