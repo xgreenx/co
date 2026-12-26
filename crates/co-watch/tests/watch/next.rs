@@ -1161,6 +1161,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
             head: HEAD.parse().expect("a commit"),
             draft: false,
             clean: None,
+            tried: None,
             conflict: Some(Conflict {
                 untold,
                 ..conflict.clone()

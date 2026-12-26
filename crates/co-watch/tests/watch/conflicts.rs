@@ -15,7 +15,7 @@ use co_messages::messages::record::{Awaited, Record, Wake};
 use co_messages::messages::room::Room;
 use co_store::called::called;
 use co_watch::conflicts::given::Landed;
-use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsTold};
+use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsTold, Tried};
 use co_watch::duty::{Duty as _, Tell};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -230,6 +230,29 @@ fn the_merge_that_breaks_a_request_is_told_to_its_author_once() {
     desk.pushes();
     assert_eq!(desk.look(), [], "nobody is told that it is gone");
     assert_eq!(desk.files(), None);
+}
+
+/// The kept merge says clean where git would find a conflict, so a second try shows. Breaks: try it all the same; or
+/// pass over a merge of which one commit is another.
+#[test]
+fn a_merge_already_tried_is_not_tried_again() {
+    let mut desk = Desk::open();
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    let base = commit_id(&desk.work().head());
+    let head = desk.head().sha.clone();
+    let request = desk.told.0.get_mut(&pull(9)).expect("the request");
+    assert_ne!(
+        request.tried.as_ref().map(|tried| &tried.base),
+        Some(&base),
+        "a new base is a new merge"
+    );
+    request.tried = Some(Tried { base, head });
+    assert_eq!(desk.look(), []);
+    desk.put("b.txt", "beside it\n");
+    desk.lands("Beside it (#12)");
+    let by = URL.replace("/9", "/11");
+    assert_eq!(desk.look(), [conflict(&format!("{by} merged"))]);
 }
 
 /// Break: leave the item out, and the author gets approvals at a head that no button merges; or name one whose button
