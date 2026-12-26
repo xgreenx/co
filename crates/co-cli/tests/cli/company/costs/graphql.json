@@ -1,0 +1,62 @@
+{
+  "data": {
+    "p0": {
+      "pullRequest": {
+        "title": "The page",
+        "state": "OPEN",
+        "isDraft": false,
+        "isCrossRepository": false,
+        "author": { "login": "ada", "__typename": "User" },
+        "authorAssociation": "MEMBER",
+        "headRefName": "the-page",
+        "headRefOid": "$HEAD",
+        "baseRefName": "main",
+        "baseRefOid": "$BASE",
+        "baseRef": { "associatedPullRequests": { "nodes": [] }, "rules": { "nodes": [] } },
+        "baseRepository": {
+          "defaultBranchRef": { "name": "main" },
+          "rebaseMergeAllowed": true,
+          "mergeCommitAllowed": true,
+          "squashMergeAllowed": true
+        },
+        "mergeStateStatus": "CLEAN",
+        "reviewDecision": null,
+        "canBeRebased": true,
+        "autoMergeRequest": null,
+        "mergedAt": null,
+        "mergedBy": null,
+        "closedAt": null,
+        "mergeCommit": null,
+        "additions": 1,
+        "deletions": 1,
+        "changedFiles": 1,
+        "files": { "nodes": [{ "path": "a.txt", "changeType": "MODIFIED" }], "pageInfo": { "hasNextPage": false } },
+        "timelineItems": { "nodes": [] },
+        "reviewRequests": { "nodes": [] },
+        "requests": { "nodes": [] },
+        "comments": { "totalCount": 0, "nodes": [] },
+        "reviews": { "totalCount": 0, "nodes": [] },
+        "commits": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "commit": {
+                "oid": "$HEAD",
+                "committedDate": "2026-12-17T10:00:00Z",
+                "url": "https://github.com/ada/shop/commit/$HEAD",
+                "message": "The page",
+                "author": { "user": { "login": "ada" } },
+                "parents": { "totalCount": 1 },
+                "associatedPullRequests": { "nodes": [] }
+              }
+            }
+          ]
+        },
+        "newest": { "nodes": [{ "commit": { "oid": "$HEAD", "parents": { "nodes": [{ "oid": "$BASE" }] } } }] },
+        "head": {
+          "nodes": [{ "commit": { "oid": "$HEAD", "checkSuites": { "nodes": [] }, "statusCheckRollup": null } }]
+        }
+      }
+    }
+  }
+}

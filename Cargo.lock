@@ -439,8 +439,11 @@ dependencies = [
  "co-fixtures",
  "co-sys",
  "flate2",
+ "proc-macro2",
+ "quote",
  "serde",
  "serde_json",
+ "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -608,11 +611,14 @@ dependencies = [
  "co-github",
  "co-sys",
  "hex",
+ "httparse",
  "indexmap",
  "jiff",
  "lru",
  "regex",
  "rustix",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "tempfile",
@@ -648,6 +654,18 @@ dependencies = [
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "co-lints"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "proc-macro2",
+ "serde",
+ "syn 3.0.10",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

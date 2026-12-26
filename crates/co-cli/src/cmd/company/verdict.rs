@@ -19,7 +19,7 @@ use co_messages::queue::{QueueCheck, Stop};
 use co_review::answers::{AskedAt, Callers, NoCallers, Ring};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::{Company, CompanyError};
-use co_review::diff::DiffAsk;
+use co_review::diff::{DiffAsk, Whole};
 use co_review::early::{Early, EarlyFile};
 use co_review::findings::Findings;
 use co_review::finish::MetAnswer;
@@ -155,6 +155,7 @@ impl VerdictArgs {
             None => co.diff(&DiffAsk {
                 pr: &pull,
                 clone,
+                whole: &Whole::of(&pull, clone)?,
                 since: false,
                 on_behalf: self.on_behalf.as_deref(),
             })?,

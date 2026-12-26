@@ -17,6 +17,7 @@ pub mod deploys;
 pub mod disk;
 pub mod features;
 pub mod follow;
+pub mod gripes;
 pub mod history;
 pub mod link;
 pub mod look;
