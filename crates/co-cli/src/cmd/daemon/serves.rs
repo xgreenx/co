@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_core::{Build, Env, Home, Refusal};
-use co_github::{FetchLogin, Gh, Source};
+use co_github::{Counts, FetchLogin, Gh, Source};
 use co_watch::ownlogin::Refused;
 
 use super::BUILD;
@@ -40,8 +40,9 @@ impl Serves {
     }
 
     /// GitHub through the real `gh` of the main checkout `main`, past the shims, read as the App where it is installed;
-    /// for a rehearsal a `gh` that never starts. `refused` hears of each account the App gives no token for.
-    pub fn github(&self, main: &Path, refused: &Refused) -> Arc<Gh> {
+    /// for a rehearsal a `gh` that never starts. `refused` hears of each account the App gives no token for,
+    /// `asked` of each call.
+    pub fn github(&self, main: &Path, refused: &Refused, asked: &Counts) -> Arc<Gh> {
         Arc::new(match self {
             Serves::Company | Serves::Copy(_) => {
                 let build = Build::at(main.join(BUILD));
@@ -50,7 +51,9 @@ impl Serves {
                     build,
                     refused: refused.clone(),
                 };
-                reads.github(Env::current().real_tool("gh", main))
+                reads
+                    .github(Env::current().real_tool("gh", main))
+                    .counted_in(asked.clone())
             }
             Serves::Rehearsal(_) => Gh::new(NO_GH),
         })

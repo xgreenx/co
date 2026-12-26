@@ -78,6 +78,7 @@ use std::time::Duration;
 
 use about::About;
 use clap::{Parser, Subcommand};
+use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
@@ -86,8 +87,8 @@ use cmd::{
     daemon::DaemonArgs, disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs,
     ledger::LedgerArgs, limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs,
     page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
-    self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs,
-    task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
+    run::start::StartCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs,
+    staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
     update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
@@ -763,6 +764,18 @@ impl<'a> Company<'a> {
         Ok(self.daemon.get_or_init(|| socket))
     }
 
+    /// The daemon's door to the other machine; none where the store is a copy, or the daemon has none.
+    pub fn calls(&self) -> Result<Option<PathBuf>, Refusal> {
+        let (id, kind) = self.served()?;
+        if matches!(kind, StoreKind::Copy(_)) {
+            return Ok(None);
+        }
+        let home = kind
+            .home()
+            .map_err(|e| Refusal::new(format!("this user's home folder: {e}")))?;
+        Ok(Some(Calls::socket(&home, &id)).filter(|door| door.exists()))
+    }
+
     /// The store the servers serve, and which one it is.
     fn served(&self) -> Result<(StoreId, StoreKind<'_>), Refusal> {
         let id = StoreId::of(self.reader()?.root())?;
@@ -973,6 +986,9 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
+    /// `cargo` and `forge`: each with its own words, queued where they compile.
+    #[command(flatten)]
+    Start(StartCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
@@ -1018,6 +1034,7 @@ impl Command for Area {
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
+            Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
         }
@@ -1074,6 +1091,7 @@ impl Command for Area {
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
+            Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
         }

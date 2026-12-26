@@ -24,6 +24,7 @@ use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::day::DAY;
 use crate::dockerkeep::DockerHeard;
 use crate::duty::{Duty, News, RETRY, Tell};
 use crate::tried::Tried;
@@ -240,8 +241,8 @@ pub struct Checks<R> {
     docker: Option<DockerHeard>,
     /// What co's own checks look at.
     own: OwnChecks,
-    /// How long after the last pass the next check is due.
-    next: Duration,
+    /// When the next check is due, as the last pass saw it.
+    next: Option<Timestamp>,
     /// The checks the last pass ran.
     tried: Vec<Tried>,
 }
@@ -258,7 +259,7 @@ impl<R> Checks<R> {
             env,
             docker: None,
             own,
-            next: RETRY,
+            next: None,
             tried: Vec::new(),
         }
     }
@@ -454,10 +455,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
     /// The record `checks` is that of co 0.3.0, which reads times alone in it: under a name of its own, what this duty
     /// remembers of a bar stops no check of that version.
     const NAME: &'static str = "company-checks";
+    const EVERY: Duration = DAY;
     type Told = ChecksTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
         self.next
     }
 
@@ -518,7 +520,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 }
             }
         }
-        self.next = next;
+        self.next = (next < Duration::MAX).then(|| now + next);
         self.tried = tried;
         Ok(tells)
     }

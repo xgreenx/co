@@ -30,13 +30,10 @@ pub struct StoreLinkTold {
 
 impl Duty for StoreLink {
     const NAME: &'static str = "store-link";
+    const EVERY: Duration = EVERY;
 
     type Told = StoreLinkTold;
     type Error = StoreError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         self.store.link_folders().unwrap_or_else(|error| {

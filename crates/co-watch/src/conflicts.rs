@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Refuses, Repo, Sha, Whole as _, WrittenOut};
+use co_core::{MANAGER, PrState, PullRequestRef, Refuses, Repo, Sha, Whole as _, WrittenOut};
 use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
@@ -26,7 +26,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
@@ -247,17 +247,6 @@ impl fmt::Display for Told<'_> {
     }
 }
 
-/// Why a pass looked at nothing.
-#[derive(Debug, Error)]
-pub enum ConflictsError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-}
-
 /// Why a merge was not tried.
 #[derive(Debug, Error)]
 pub enum Untried {
@@ -426,7 +415,7 @@ impl<G: GitHub> Conflicts<G> {
         whole: bool,
         told: &mut ConflictsTold,
         now: Timestamp,
-    ) -> Result<Vec<Tell>, ConflictsError> {
+    ) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
@@ -609,18 +598,26 @@ impl Again {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     const NAME: &'static str = "conflicts";
+    const EVERY: Duration = WHOLE.unsigned_abs();
+    const PAUSE: Duration = AGAIN;
 
     type Told = ConflictsTold;
-    type Error = ConflictsError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        let again = self.again.as_ref().map(|again| again.wait);
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let whole = self.left.as_ref().map(|(_, whole)| *whole + WHOLE);
-        // Overdue only where no pass could run, which is no reason to turn without a pause.
-        let whole =
-            whole.map(|whole| Duration::try_from(whole.duration_since(now)).map_or(AGAIN, |left| left.max(AGAIN)));
-        let blocked = self.left.as_ref().filter(|(left, _)| left.untold()).map(|_| BLOCKED);
-        again.into_iter().chain(whole).chain(blocked).min().unwrap_or(AGAIN)
+        let again = self.again.as_ref().map(|again| now + again.wait);
+        let blocked = self
+            .left
+            .as_ref()
+            .filter(|(left, _)| left.untold())
+            .map(|_| now + BLOCKED);
+        whole
+            .into_iter()
+            .chain(again)
+            .chain(blocked)
+            .min()
+            .or(Some(now + AGAIN))
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -628,7 +625,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
         Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
     }
 
-    fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, ConflictsError> {
+    fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let mut due = mem::take(&mut self.heard.shared.lock().whole().due);
         let last = self
             .left

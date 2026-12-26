@@ -49,11 +49,12 @@ pub trait Takes {
     /// across more than one repo.
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal>;
 
-    /// Why a take refuses `taker` every row of the task: no standing Claude Code member, a closed or paused task,
-    /// another role held in it, or a peer bound to review an author.
+    /// Why a take refuses `taker` every row of the task: a closed or paused task, another role held in it, or a peer bound
+    /// to review an author.
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal>;
 
-    /// Why a take refuses `taker` the open `row`; none where it gives it.
+    /// Why a take refuses `taker` the open `row`; none where it gives it. A member of another harness than Claude Code
+    /// gets one that names it, and no other.
     fn take_refusal(&self, taker: &Taker<'_>, row: &Row) -> Option<Refusal>;
 
     /// `refused`, a take's refusal of `taker`, followed by the open rows of `plan` that a take gives it now by `waits`, as
@@ -82,12 +83,6 @@ impl Takes for Task {
 
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal> {
         let Taker { member, session, .. } = *taker;
-        if member.harness != CLAUDE {
-            return Some(Refusal::new(format!(
-                "session {} is no standing Claude Code member, and only a standing member takes a row.",
-                session.id
-            )));
-        }
         if !self.open() {
             return Some(Refusal::new(format!("{} is closed.", self.id)));
         }
@@ -131,6 +126,12 @@ impl Takes for Task {
         let known = self.member_of(session).unwrap_or(&session.id);
         let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);
         let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
+        if member.harness != CLAUDE && !begins {
+            return Some(Refusal::new(format!(
+                "{name} works in {}, not in Claude Code, and takes only a row whose owner cell names it: `only {name}`.",
+                member.harness
+            )));
+        }
         let meant = match row.cell() {
             Some(OwnerCell::Wish(one)) if row.open() && one != OWNER => staff.map(|staff| staff.member(one)),
             _ => None,
@@ -180,7 +181,7 @@ impl Takes for Task {
     }
 
     fn refused_take(&self, refused: Refusal, plan: &Plan, waits: &Waits, taker: &Taker<'_>) -> Refusal {
-        if self.member_refusal(taker).is_some() {
+        if taker.member.harness != CLAUDE || self.member_refusal(taker).is_some() {
             return refused;
         }
         let free: Vec<String> = plan

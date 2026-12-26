@@ -7,32 +7,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Routing, RunOver};
-use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::room::Room;
 use co_run::{Runs, RunsError};
 use co_store::store::Store;
 use co_store::task::{LoadError, Tasks as _};
 use co_store::{Need, Needed, Stands, What};
 use jiff::Timestamp;
-use thiserror::Error;
 
 use crate::awaited::Awaited as _;
-use crate::duty::{Duty, STORE_REST, Tell};
+use crate::duty::{Duty, PassError, STORE_REST, Tell};
 
 /// How long after a pass the next one looks: a plan that names a run which is over, and a run whose process died, change
 /// no file of the queue.
 const EVERY: Duration = Duration::from_secs(300);
-
-/// Why a pass did not end.
-#[derive(Debug, Error)]
-pub enum RunsOverError {
-    /// A task or its plan does not read.
-    #[error(transparent)]
-    Task(#[from] LoadError),
-    /// The return of a parked ask did not log.
-    #[error(transparent)]
-    Log(#[from] MailroomError),
-}
 
 /// The duty that looks in the machine's queue for the runs that open plans name and that asks are parked until.
 pub struct RunsOver {
@@ -75,19 +62,16 @@ impl RunsOver {
 impl Duty for RunsOver {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "runs-over";
+    const EVERY: Duration = EVERY;
 
     type Told = ();
-    type Error = RunsOverError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
+    type Error = PassError;
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![self.runs.folder().to_owned()]
     }
 
-    fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, RunsOverError> {
+    fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let parked: Vec<Need> = self.room.read(|mailroom| mailroom.needs().cloned().collect());
         let over = |need: &Need| matches!(need.what, What::Run(run) if self.over(run));
         let ended = parked.into_iter().filter(over).map(|need| Needed {
