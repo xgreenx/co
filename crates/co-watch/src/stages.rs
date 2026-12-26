@@ -329,14 +329,21 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         if due.is_empty() {
             return Ok(());
         }
-        for (pr, settlement) in self.github.settlements(&due)? {
-            let Some(commit) = settlement.commit else {
-                continue;
-            };
-            let holds = program.holds(&commit)?;
-            self.held.lock().whole().insert(pr, Learned::Holds(holds));
+        let mut news = false;
+        let mut settled = self.github.settlements(&due)?.into_iter();
+        let learned = settled.try_for_each(|(pr, settlement)| {
+            if let Some(commit) = settlement.commit {
+                let holds = program.holds(&commit)?;
+                self.held.lock().whole().insert(pr, Learned::Holds(holds));
+                news = true;
+            }
+            Ok(())
+        });
+        // Before a failure too: what was learned until then shows already.
+        if news {
+            self.room.moved(Part::Served);
         }
-        Ok(())
+        learned
     }
 }
 

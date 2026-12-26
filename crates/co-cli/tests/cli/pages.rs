@@ -40,7 +40,7 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         room: Arc::clone(&room),
         program: None,
         held: Mutex::default(),
-        line: Arc::new(PlaceLine::open(mail.join(PlaceLine::FILE)).expect("a line")),
+        line: Arc::new(PlaceLine::open(mail.join(PlaceLine::FILE), Arc::clone(&room)).expect("a line")),
         clock: Arc::new(SystemClock),
     };
     Arc::new(KeptPages {

@@ -72,7 +72,9 @@ impl Judge {
             store: Arc::clone(desk.store.reading()),
             pulls: Arc::new(OpenPulls::of(github)),
             board,
-            line: Arc::new(PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE)).expect("a line")),
+            line: Arc::new(
+                PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE), Arc::clone(&desk.room)).expect("a line"),
+            ),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
         }))
     }
