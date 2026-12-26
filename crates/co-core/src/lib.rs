@@ -51,6 +51,7 @@ mod text;
 mod there;
 mod tool_use;
 mod url_path;
+mod used;
 mod way;
 mod whole;
 mod written;
@@ -107,6 +108,7 @@ pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneL
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
 pub use url_path::{UrlPath, UrlWord};
+pub use used::Used;
 pub use way::{EachWay, Way};
 pub use whole::Whole;
 pub use written::named;

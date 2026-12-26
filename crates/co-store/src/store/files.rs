@@ -5,6 +5,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+use co_core::Used;
 use co_core::replace::beside;
 use co_sys::PlainFile as _;
 use sha1::{Digest, Sha1};
@@ -38,6 +39,7 @@ impl OnDisk<'_> {
         };
         let mut data = Vec::new();
         file.read_to_end(&mut data)?;
+        Used::file(data.len());
         Ok(Some(data))
     }
 

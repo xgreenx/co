@@ -15,7 +15,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::StoreId;
-use co_core::{Clock, Home, MANAGER, TEAM_LEAD};
+use co_core::{Clock, Home, MANAGER, TEAM_LEAD, Used};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
@@ -328,7 +328,17 @@ impl Duties {
     /// duty's thread goes on. A failed turn is logged; one that has failed for an hour is told to a team lead, and what
     /// the pass tried of its own to that thing's address.
     pub fn turn<D: Duty>(&self, duty: &mut D) -> Passed {
+        let before = Used::so_far();
         let passed = panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty))).unwrap_or(Err(TurnError::Panicked));
+        let used = Used::so_far() - before;
+        tracing::debug!(
+            duty = D::NAME,
+            programs = used.programs,
+            files = used.files,
+            bytes = used.bytes,
+            looks = used.looks,
+            "duties: what a turn asked of the system"
+        );
         let whole = |failed| Tried {
             what: format!("the daemon's duty `{}`", D::NAME),
             to: TEAM_LEAD.to_owned(),

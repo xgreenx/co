@@ -17,6 +17,7 @@ use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process
 
 use super::Env;
 use crate::refusal::Refuses;
+use crate::used::Used;
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -333,7 +334,9 @@ impl System {
             };
             child.fd_mappings(vec![mapping]).map_err(io::Error::other)?;
         }
-        child.spawn()
+        let child = child.spawn()?;
+        Used::program();
+        Ok(child)
     }
 
     /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed; then reaps it.
