@@ -23,12 +23,11 @@ use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
-use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Began, Change, Directory, Except, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -616,11 +615,10 @@ impl<'w> Words<'w> {
                         .map(|task| task.id)
                         .map_err(|error| Refusal::new(format!("{flag}{name}: {error}")));
                 };
-                let text = reading
-                    .text(task, TaskFile::Plan)
+                let plan = reading
+                    .plan(task)
                     .map_err(|error| Refusal::new(format!("{flag}{name}: {error}")))?;
-                let rows = Plan::from(text.as_str()).rows();
-                match rows.iter().any(|planned| planned.id() == row) {
+                match plan.every().iter().any(|planned| planned.id() == row) {
                     true => Ok(name.clone()),
                     false => Err(Refusal::new(format!(
                         "{flag}{name}: the plan of {task} has no row {row}"

@@ -21,11 +21,10 @@ use co_run::{
     RunsError, Search, Seen, Sends, Starts, State, Stays, Stop, Turn, What,
 };
 use co_shown::PageFile;
-use co_store::Plan;
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
 use jiff::{SignedDuration, Timestamp};
@@ -268,13 +267,8 @@ impl<'c, 'e> Queue<'c, 'e> {
             }
         };
         if let (Some(task), Some(row)) = (&what.task, &what.row) {
-            match store.text(task.as_str(), TaskFile::Plan) {
-                Ok(plan)
-                    if Plan::from(plan.as_str())
-                        .rows()
-                        .iter()
-                        .all(|planned| planned.id() != row) =>
-                {
+            match store.plan(task.as_str()) {
+                Ok(plan) if plan.every().iter().all(|planned| planned.id() != row) => {
                     return Err(Refusal::new(format!("not queued: {task} has no row {row}")));
                 }
                 Ok(_) => {}

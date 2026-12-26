@@ -233,6 +233,11 @@ impl Program {
 }
 
 impl Release {
+    /// The file of the workflow that builds each, as GitHub's events name it.
+    pub(crate) fn workflow() -> &'static str {
+        WORKFLOW.rsplit_once('/').map_or(WORKFLOW, |(_, file)| file)
+    }
+
     /// Its version.
     pub(crate) fn version(&self) -> &Version {
         &self.version

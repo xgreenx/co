@@ -14,7 +14,7 @@ use clap::{CommandFactory as _, Parser};
 use co_cli::about::About;
 use co_cli::cmd::self_merge::Hands;
 use co_cli::piped::{Output, Piped};
-use co_cli::{Area, Checked, Command, Company, Context};
+use co_cli::{Area, Checked, Cli, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
 use co_fixtures::member_name;
@@ -1035,7 +1035,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "slack key",
                 "update",
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
-                "update duties 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
+                "update duties co",
                 "update try co",
                 "commands",
                 "settings",
@@ -1149,6 +1149,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
                 "pr unhold https://github.com/ada/company/pull/9",
+                "pr unhold https://github.com/ada/company/pull/9 --yes M-0012",
                 "self-merge on",
             ][..],
         ),
@@ -1168,6 +1169,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff let T-0001/Row --decision P-0001",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
+                "pr hold https://github.com/ada/company/pull/9 --reason r --for M-0012",
                 "self-merge off",
                 "task keep-back T-0001",
             ][..],
@@ -1187,6 +1189,43 @@ fn each_command_meets_the_queue_as_it_says() {
         .filter(|path| !met.contains(path))
         .collect();
     assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// Break: time a command that waits, serves or starts another, and a longer build reads as a slower co.
+#[test]
+fn a_command_that_waits_is_not_timed() {
+    let waits = |line: &str| {
+        let words = ["co"].into_iter().chain(line.split(' '));
+        Cli::try_parse_from(words).expect("a command").waits()
+    };
+    for line in [
+        "timeout 30 gh pr merge 1",
+        "claude -p hi",
+        "daemon",
+        "page",
+        "update",
+        "version 0.3.0",
+        "cargo +nightly fmt --check",
+        "run add -- cargo test",
+        "agent",
+        "webhook",
+        "msg wait",
+        "msg ring",
+        "wait list --follow",
+        "slack --door slack.sock",
+    ] {
+        assert!(waits(line), "{line}");
+    }
+    for line in [
+        "next",
+        "costs",
+        "msg inbox",
+        "msg send dev-2 --body-file -",
+        "hook stop",
+        "wait list",
+    ] {
+        assert!(!waits(line), "{line}");
+    }
 }
 
 /// Each command `co self-merge hand` prints for the lines a person merges is one the program reads, and names those

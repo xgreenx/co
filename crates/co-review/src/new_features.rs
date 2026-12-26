@@ -400,7 +400,7 @@ impl Company<'_> {
             return Ok(Vec::new());
         }
         let tasks = write.tasks()?.tasks;
-        let building = Building::of(&of, &tasks, |id| write.text(id, TaskFile::Plan))?;
+        let building = Building::of(&of, &tasks, |id| write.plan(id))?;
         let idle = |feature: &&FeatureName| {
             let task = feature.task.as_ref().map_or("", TaskId::as_str);
             building.open(task, &feature.name).next().is_none()

@@ -11,7 +11,7 @@ use co_store::called::called;
 use co_store::goal::Goal;
 use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row, unmarked};
+use co_store::{Row, unmarked};
 
 use crate::back::Approver;
 use crate::company::{Company, CompanyError};
@@ -172,7 +172,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let goal = Goal::of(&store.text(&task.id, TaskFile::Intake)?);
         let aim = goal.map(|goal| format!(": {}", unmarked(goal.whole.trim())));
         let mut lines = format!("it is for {} \"{}\"{}\n", task.id, task.title, aim.unwrap_or_default());
-        let plan = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str());
+        let plan = store.plan(&task.id)?;
         let named = task.rows_of(pr);
         let mut owned = Vec::new();
         for id in named {

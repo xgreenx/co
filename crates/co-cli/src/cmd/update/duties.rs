@@ -1,6 +1,5 @@
 //! The rehearsal of the watcher's duties by a version, over a copy of the company's store and messages: a flood, one
-//! thing told twice, a duty that never begins or a daemon that finds no rest show there, before or while the version
-//! goes live. It runs beside `co version`, and a team lead is told of what it found.
+//! thing told twice, a duty that never begins or a daemon that finds no rest show there.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,9 +13,9 @@ use std::process::{self, Command as Process};
 use std::time::{Duration, SystemTime};
 
 use co_core::company::Settings;
-use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
+use co_core::daemon::StoreId;
 use co_core::{
-    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, Sha, System,
+    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, System,
     TEAM_LEAD, WATCHER,
 };
 use co_messages::messages::record::{MessageId, Record, Sent};
@@ -27,11 +26,9 @@ use co_watch::diskspace::ABOUT_THE_DISK;
 use co_watch::duty::{Duty, Records, Tell};
 use co_watch::lastmerge::ASKS_OF_A_ROW;
 use jiff::{Timestamp, Zoned};
-use serde::{Deserialize, Serialize};
 
-use super::fetch::Version;
+use super::BUILT;
 use super::trial::{CALL, Running, TOOLS, Told as _};
-use super::{ANSWER, BUILT, CompanyDaemon};
 use crate::cmd::daemon::untaken::NOBODY_TOOK;
 use crate::cmd::offer::FREE;
 use crate::cmd::settings::Setting;
@@ -104,15 +101,11 @@ const NOT_OF_THE_VERSION: [&str; 2] = [ABOUT_THE_DISK, NOBODY_TOOK];
 /// The most a daemon at rest may take of one core, in percent.
 const AT_REST: u32 = 5;
 
-/// What was wrong in a rehearsal. It holds no words, so no caller writes the team lead's message. The version before
-/// sends it to the one that has just gone live, so a kind may be added, and none is renamed or taken out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+/// What was wrong in a rehearsal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// The daemon ended before its time; its log says why.
     Stopped,
-    /// The rehearsal itself did not run through, which tells nothing of the version.
-    Unrehearsed,
     /// The watcher sent this many messages, over [`MOST`].
     Flood(usize),
     /// Nobody was told of the ask that nobody began.
@@ -135,7 +128,6 @@ impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Fault::Stopped => write!(f, "its daemon ended before its time"),
-            Fault::Unrehearsed => write!(f, "the rehearsal itself did not run through"),
             Fault::Flood(sent) => write!(f, "the watcher sent {sent} messages, and {MOST} is the most"),
             Fault::Untold => write!(
                 f,
@@ -160,68 +152,34 @@ impl fmt::Display for Fault {
     }
 }
 
-/// What a rehearsal found, the `version.rehearsed` ask.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// What a rehearsal found.
+#[derive(Debug)]
 pub struct Rehearsed {
-    /// The version.
-    pub version: Version,
-    /// The commit it was built of.
-    pub commit: Sha,
     /// What was wrong.
     pub faults: Vec<Fault>,
     /// Whether a day began meanwhile: what the watcher says by the day is then among its messages.
-    pub midnight: bool,
+    midnight: bool,
+    /// What the watcher said, or why its daemon ended.
+    said: String,
+    /// The rehearsal's folder, which stays where something was wrong.
+    folder: PathBuf,
 }
 
 impl fmt::Display for Rehearsed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Rehearsed { version, commit, .. } = self;
-        if self.faults == [Fault::Unrehearsed] {
-            return write!(
-                f,
-                "**co {version} was not rehearsed.** The rehearsal of its duties over a copy of the store did not run \
-                 through, by a fault that is not the version's as far as it shows. So nobody knows whether they flood or \
-                 rest; nothing says that the version is bad.\n\nIt was built of {commit}."
-            );
-        }
-        write!(
-            f,
-            "**co {version} failed the rehearsal of its duties over a copy of the store.** Hold it, or go back with \
-             `co version back` where it serves, until somebody has looked:"
-        )?;
+        f.write_str("the rehearsal of its duties found:")?;
         for fault in &self.faults {
             write!(f, "\n- {fault}")?;
         }
         if self.midnight {
-            write!(
-                f,
-                "\n\nA day began meanwhile, so what comes by the day is among the messages."
-            )?;
+            f.write_str("\nA day began meanwhile, so what comes by the day is among the messages.")?;
         }
-        write!(f, "\n\nIt was built of {commit}.")
-    }
-}
-
-/// `version.rehearsed`: what a rehearsal found, from which the daemon words its message to a team lead.
-pub struct RehearsedRoute;
-
-impl Route for RehearsedRoute {
-    const NAME: &'static str = "version.rehearsed";
-    type Ask = Rehearsed;
-    type Answer = ();
-}
-
-/// Where a team lead is told of what a rehearsal found.
-pub trait TellLead {
-    /// Tells one of `rehearsed`.
-    fn tell(&self, rehearsed: &Rehearsed) -> Result<(), Refusal>;
-}
-
-impl TellLead for CompanyDaemon {
-    fn tell(&self, rehearsed: &Rehearsed) -> Result<(), Refusal> {
-        let socket = Socket::of(&StoreId::of(&self.tasks)?, StoreKind::Company)?;
-        Ok(ask::<RehearsedRoute>(&socket, rehearsed, ANSWER)?)
+        write!(
+            f,
+            "\n{}\nits folder stays for a week: {}",
+            self.said,
+            self.folder.display()
+        )
     }
 }
 
@@ -236,44 +194,25 @@ pub struct Company<'a> {
 }
 
 impl Company<'_> {
-    /// Has `program` run the duties over a copy, and tells a team lead by `lead` of what was wrong: what it found, in
-    /// words. The folder of one that found something stays.
-    pub fn rehearse(
-        &self,
-        version: Version,
-        commit: Sha,
-        program: &Path,
-        lead: &dyn TellLead,
-    ) -> Result<String, Refusal> {
+    /// Has `program` run the duties over a copy. The folder of one that found something, or that did not run through, stays.
+    pub fn rehearse(&self, program: &Path) -> Result<Rehearsed, Refusal> {
         let folder = self.home.path().join(FOLDER).join(process::id().to_string());
         let today = || Zoned::now().date();
         let began = today();
-        let laid = Copy::lay(self, program, &folder).map_err(Broken::Rehearsal);
-        let found = laid.and_then(|copy| copy.faults(self.pace));
-        let (faults, why) = match found {
-            Ok((faults, _)) if faults.is_empty() => {
-                fs::remove_dir_all(&folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
-                return Ok(format!("co {version} passed the rehearsal of its duties\n"));
-            }
+        let (faults, said) = match Copy::lay(self, program, &folder)?.faults(self.pace) {
             Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
-            Err(Broken::Daemon(why)) => (vec![Fault::Stopped], format!("{why}\n")),
-            Err(Broken::Rehearsal(why)) => (vec![Fault::Unrehearsed], format!("{why}\n")),
+            Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string()),
+            Err(Broken::Rehearsal(why)) => return Err(why),
         };
-        let rehearsed = Rehearsed {
-            version,
-            commit,
+        if faults.is_empty() {
+            fs::remove_dir_all(&folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        }
+        Ok(Rehearsed {
             faults,
             midnight: today() != began,
-        };
-        // Once: the ask waits out a daemon that starts anew, and one without an answer may have been told all the same.
-        let told = match lead.tell(&rehearsed) {
-            Ok(()) => String::new(),
-            Err(e) => format!("no team lead was told: {e}\n"),
-        };
-        Err(Refusal::new(format!(
-            "{rehearsed}\n{why}{told}its folder stays for a week: {}",
-            folder.display()
-        )))
+            said,
+            folder,
+        })
     }
 }
 
@@ -299,6 +238,8 @@ struct Copy {
     git: PathBuf,
     /// The folder of the programs that git starts.
     core: PathBuf,
+    /// The home of whoever rehearses, none of which the sandbox reads but the copy.
+    owner: PathBuf,
     /// The copy's store, by which its daemon names its own folder.
     id: StoreId,
     /// The signals that end the rehearsal, so that none of its processes outlives it.
@@ -329,6 +270,7 @@ impl Copy {
         let copy = Copy {
             git: core.join("git").canonicalize().map_err(at)?,
             core,
+            owner: company.home.path().canonicalize().map_err(at)?,
             id: StoreId::of(&store)?,
             folder,
             unwound,
@@ -447,6 +389,8 @@ impl Copy {
     fn sandboxed(&self, program: &Path) -> Vec<String> {
         let set = [
             ("HOME", self.home().path().to_owned()),
+            ("OWNER", self.owner.clone()),
+            ("CHECKOUT", self.checkout()),
             ("PROGRAM", self.program()),
             ("MEMBER", self.member()),
             ("GIT", self.git.clone()),

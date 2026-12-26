@@ -109,6 +109,7 @@ fn route(company: &Company) -> Outcome<RequestMerges> {
             by: by.into(),
             at: at.parse()?,
             reason: reason.into(),
+            finder: None,
         }))
     };
     Ok(RequestMerges {

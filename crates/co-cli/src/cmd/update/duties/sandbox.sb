@@ -1,10 +1,15 @@
-; What a rehearsal of the duties may do. HOME is its folder, PROGRAM and MEMBER are the version under trial by its two
-; names, GIT is git's own program, and CORE the folder of the ones that it starts.
+; What a rehearsal of the duties may do. HOME is its home, CHECKOUT the folder of its program, PROGRAM and MEMBER are the
+; version under trial by its two names, GIT is git's own program, and CORE the folder of the ones that it starts. OWNER is
+; the home of whoever runs it, which holds all that is not for it to read.
 (version 1)
 (allow default)
 
 (deny network*)
 (allow network* (local unix-socket (subpath (param "HOME"))) (remote unix-socket (subpath (param "HOME"))))
+
+(deny file-read* (subpath (param "OWNER")))
+(allow file-read-metadata (subpath (param "OWNER")))
+(allow file-read* (subpath (param "HOME")) (subpath (param "CHECKOUT")) (subpath (param "CORE")) (literal (param "GIT")))
 
 (deny file-write*)
 (allow file-write* (subpath (param "HOME")) (literal "/dev/null"))

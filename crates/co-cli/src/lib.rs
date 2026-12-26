@@ -77,47 +77,19 @@ use std::time::{Duration, Instant};
 
 use about::About;
 use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
+use cmd::awaited::WaitList;
 use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
-use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
+use cmd::msg::{Desk, Msg, MsgCommand};
 use cmd::{
-    agent::AgentArgs,
-    awaited::WaitCommand,
-    claude::ClaudeArgs,
-    company::CompanyArgs,
-    daemon::DaemonArgs,
-    disk::DiskArgs,
-    docker::DockerArgs,
-    hook::HookArgs,
-    knowledge::KnowledgeArgs,
-    ledger::LedgerArgs,
-    limits::LimitsArgs,
-    lock::LockArgs,
-    memory::MemoryArgs,
-    msg::{Msg, MsgArgs, MsgCommand},
-    names::NamesArgs,
-    page::PageArgs,
-    prs::PrsArgs,
-    question::AnswerArgs,
-    question::AskArgs,
-    roles::RolesArgs,
-    run::RunCommand,
-    run::start::StartCommand,
-    self_merge::SelfMergeCommand,
-    settings::SettingsArgs,
-    shims::ShimsArgs,
-    slack::SlackArgs,
-    staff::StaffArgs,
-    task::TaskArgs,
-    tell::TellArgs,
-    timeout::TimeoutArgs,
-    update::CommandsArgs,
-    update::UpdateArgs,
-    update::version::VersionArgs,
-    usage::UsageArgs,
-    watch::WatchArgs,
-    word::WordCommand,
+    agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
+    disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
+    limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs,
+    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, run::start::StartCommand,
+    self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs,
+    task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
+    update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -915,21 +887,22 @@ impl Cli {
 
     /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
     pub fn waits(&self) -> bool {
-        match &self.command {
+        matches!(
+            self.command,
             Area::Timeout(_)
-            | Area::Claude(_)
-            | Area::Slack(_)
-            | Area::Daemon(_)
-            | Area::Page(_)
-            | Area::Update(_)
-            | Area::Version(_)
-            | Area::Run(_)
-            | Area::Start(_)
-            | Area::Agent(_)
-            | Area::Watch(WatchArgs::Webhook)
-            | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_)))) => true,
-            _ => false,
-        }
+                | Area::Claude(_)
+                | Area::Slack(_)
+                | Area::Daemon(_)
+                | Area::Page(_)
+                | Area::Update(_)
+                | Area::Version(_)
+                | Area::Run(_)
+                | Area::Start(_)
+                | Area::Agent(_)
+                | Area::Watch(WatchArgs::Webhook)
+                | Area::Wait(WaitCommand::List(WaitList { follow: true, .. }))
+                | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))))
+        )
     }
 
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on

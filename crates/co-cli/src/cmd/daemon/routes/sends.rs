@@ -19,11 +19,11 @@ use co_watch::calls::{CalledSends, HearRoute, SeatTakes, TakeRoute};
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::managers::{Leads, Managers};
+use crate::cmd::daemon::managers::Managers;
 
 impl Common<'_> {
-    /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notices
-    /// of a failed update and of a rehearsal.
+    /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
+    /// of a failed update.
     pub fn sends(&self) -> Handlers {
         let Daemon { home, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
@@ -64,10 +64,8 @@ impl Common<'_> {
                 limits: self.limits.clone(),
             },
         };
-        let managers = Arc::new(Managers::of(&sending, home, &state));
         vec![
-            Arc::new(Leads(Arc::clone(&managers))),
-            managers,
+            Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
             Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),

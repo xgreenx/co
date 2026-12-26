@@ -6,9 +6,9 @@ use co_core::{Refuses, TaskId};
 use thiserror::Error;
 
 use super::{Base, Change, OrderError, Orders, Placed, Stamp, Subtask};
-use crate::plan::{Plan, Row};
+use crate::plan::Row;
 use crate::store::StoreError;
-use crate::task::{LoadError, Task, TaskFile, Tasks};
+use crate::task::{LoadError, Task, Tasks};
 
 /// What is put where. A place is counted from 0, and past the end it is the last.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +75,7 @@ impl Work {
     pub fn of(tasks: &impl Tasks) -> Result<Work, StoreError> {
         let open = tasks.tasks()?.tasks.into_iter().filter(|task| task.open());
         let planned = open.map(|task| {
-            let rows = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            let rows = tasks.plan(&task.id)?.rows();
             Ok((task, rows))
         });
         Ok(Work(planned.collect::<Result<_, StoreError>>()?))
@@ -122,7 +122,7 @@ impl Put {
                 }
             }
             Put::Row { row, at } => {
-                let plan = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str());
+                let plan = tasks.plan(&task.id)?;
                 let placed = Put::holding(&row, orders.placed_rows(&task, &row.task, plan.rows()))?;
                 Change::Subtasks {
                     written,

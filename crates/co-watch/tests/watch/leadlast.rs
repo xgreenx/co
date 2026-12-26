@@ -399,6 +399,7 @@ fn a_request_that_is_held_asks_nobody() {
         by: "local_architect".into(),
         at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
+        finder: None,
     };
     asks.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     assert_eq!(asks.told(), []);
