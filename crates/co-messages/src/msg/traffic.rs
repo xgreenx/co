@@ -246,8 +246,8 @@ impl Serves for Carried {
         let window = At::from(self.clock.now()) - TrafficRoute::WINDOW;
         let (open, all, mut ids) = self.room.read(|mailroom| {
             let since = match start {
-                Start::Since(at) => at.max(window),
-                Start::After(_) => window,
+                Start::Since(at) | Start::MessagesSince(at) => at.max(window),
+                Start::After(_) | Start::MessagesAfter(_) => window,
             };
             (
                 Open::all(mailroom),
@@ -255,7 +255,7 @@ impl Serves for Carried {
                 mailroom.lately(since),
             )
         });
-        if let Start::After(last) = start
+        if let Some(last) = start.last()
             && let Some(at) = ids.iter().position(|id| *id == last)
         {
             ids.drain(..=at);
@@ -299,7 +299,7 @@ impl Serves for Carried {
             Refusal::new(format!("a message does not read: {error}"))
         };
         let (mut asks, mut old) = (Vec::new(), 0);
-        for ask in open {
+        for ask in open.into_iter().filter(|_| start.asks()) {
             let Some(to) = judge.member(&ask.to) else {
                 continue;
             };

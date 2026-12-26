@@ -98,6 +98,12 @@ pub enum EventError {
         /// The text given.
         found: String,
     },
+    /// A text that names no part of a row's time.
+    #[error("`{found}` is no part of a row's time: work, reviews or queues")]
+    TimePart {
+        /// The text given.
+        found: String,
+    },
     /// A line of a known kind whose `at` names no moment in co's form.
     #[error("a {kind} event at no moment: {source}")]
     At {
@@ -689,6 +695,44 @@ pub struct Told {
     /// The files it carries, as the machine of the page holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,
+    /// The row whose time ran out that it answers for, and the part of that time it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<Late>,
+}
+
+/// A note's answer to why a row of the plan took longer than its time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Late {
+    /// The row's short name.
+    pub row: String,
+    /// The part of its time that the note is about.
+    pub part: TimePart,
+}
+
+/// A part of a row's time.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum TimePart {
+    /// Its member's own work.
+    Work,
+    /// The wait for the reviews.
+    Reviews,
+    /// The wait for a run's turn and for the merge.
+    Queues,
+}
+
+crate::named!(TimePart);
+
+impl FromStr for TimePart {
+    type Err = EventError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        named(text).ok_or_else(|| EventError::TimePart {
+            found: text.to_owned(),
+        })
+    }
 }
 
 /// The members a task's close left owing their answer on what they learned, by session: each one's queue holds the

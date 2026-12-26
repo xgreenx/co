@@ -46,9 +46,10 @@ impl Leaves {
     fn of(name: &str) -> Leaves {
         match name {
             "alerts.toml" | "asks.toml" | "budget.toml" | "deploys.toml"
-            | "fresh.toml" | "issues.toml" | "outside.toml" | "questions.toml"
-            | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml"
-            | "shape.toml" | "tests.toml" | "times.toml" | "triggers.toml" => Leaves::Any,
+            | "fresh.toml" | "issues.toml" | "lints.toml" | "outside.toml"
+            | "questions.toml" | "reader.toml" | "recall.toml" | "reviews.toml"
+            | "scopes.toml" | "shape.toml" | "tests.toml" | "times.toml"
+            | "triggers.toml" => Leaves::Any,
             super::ROUTING | "shell.toml" => Leaves::Switches,
             _ => Leaves::Nothing,
         }

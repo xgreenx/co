@@ -37,6 +37,7 @@ use co_page::{
         ToldChecks,
     },
     stream::{
+        OpenMail,
         OpenWork,
         Source,
         Streams,
@@ -238,16 +239,20 @@ impl Common<'_> {
             table: table.clone(),
             open: Arc::new(self.open_tasks()),
         };
-        let unread = Unread {
-            talk: Arc::new(self.talk()),
-            seen: Arc::clone(&self.seen),
+        let mail = OpenMail {
+            unread: Arc::new(Unread {
+                talk: Arc::new(self.talk()),
+                seen: Arc::clone(&self.seen),
+            }),
+            messages: Arc::clone(&self.carried),
+            clock: self.clock.clone(),
         };
         let mut sources: Vec<Arc<dyn Source>> = vec![
             Arc::new(work),
             crews.clone(),
             runs,
             Arc::new(self.request_merges()),
-            Arc::new(unread),
+            Arc::new(mail),
         ];
         sources.extend(beside);
         let streams = Streams::of(sources, self.room.clone(), self.clock.clone());

@@ -1,4 +1,4 @@
-//! The lint for free functions at the head of a request, in any repository: it reads the Rust files that the request
+//! The lints at the head of a request, in any repository: they read the files that the request
 //! changes from the daemon's copy, wherever they lie, and starts none of their code.
 
 use std::{
@@ -10,7 +10,9 @@ use std::{
 
 use co_callers::Files;
 use co_core::{
+    Build,
     PullRequestRef,
+    Refusal,
     Repo,
     RunError,
     Sha,
@@ -28,8 +30,10 @@ use co_github::{
     github::pull_request::PullRequest,
 };
 use co_lints::{
-    Added,
     Edited,
+    LintRules,
+    Linted,
+    LintsError,
     ReadError,
     Reader,
 };
@@ -59,8 +63,6 @@ use crate::{
 
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.
 const EVERY: Duration = Duration::from_secs(60);
-/// How a Rust file's name ends.
-const RUST: &str = ".rs";
 
 /// Reads what a request adds.
 #[derive(Clone)]
@@ -69,6 +71,8 @@ pub struct Linter {
     pub copies: Arc<Copies>,
     /// Parses them: a text can end the process that does.
     pub reader: Reader,
+    /// The settings, which say what each lint does.
+    pub build: Build,
 }
 
 /// Why nothing is said of a request.
@@ -83,32 +87,43 @@ pub enum LintError {
     /// The files were not parsed.
     #[error(transparent)]
     Read(#[from] ReadError),
+    /// The settings do not read.
+    #[error(transparent)]
+    Rules(#[from] LintsError),
 }
 
 impl Linter {
-    /// The free functions that `head` adds to `repo` since it left `base`.
-    pub fn added(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Added, LintError> {
+    /// What the lints say of the change of `repo` from where `head` left `base`.
+    pub fn linted(
+        &self,
+        repo: &Repo,
+        base: &Sha,
+        head: &Sha,
+    ) -> Result<Linted, LintError> {
+        let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
                 let sides = compare.files.iter().map(|file| {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                Linter::read(&self.reader, clone, (start, head), sides)
+                Linter::read(&self.reader, &rules, clone, (start, head), sides)
             })?
     }
 
-    /// The free functions that `head` adds in `clone` since `start`, by `sides`: the path of each changed file before
-    /// and after. Files that are not Rust are passed over.
+    /// What the lints say of the change in `clone` from `start` to `head`, by `sides`: the path of each changed file
+    /// before and after. Files that no lint reads are passed
+    /// over, and `rules` tell which run.
     pub fn read<'p>(
         reader: &Reader,
+        rules: &LintRules,
         clone: &Path,
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
-    ) -> Result<Added, LintError> {
+    ) -> Result<Linted, LintError> {
         let sides: Vec<(&str, &str)> = sides
             .into_iter()
-            .filter(|(_, new)| new.ends_with(RUST))
+            .filter(|(_, new)| rules.read(new))
             .collect();
         let runner = System::default();
         let files = |commit| Files {
@@ -126,7 +141,7 @@ impl Linter {
                 after: after.get(*new).map(String::as_str),
             })
             .collect();
-        Ok(reader.added(&edited)?)
+        Ok(reader.added(&edited, rules.by_text())?.linted())
     }
 }
 
@@ -153,22 +168,13 @@ impl LintAsk {
     }
 }
 
-/// What the lint says of a request.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Linted {
-    /// Whether it adds a function that belongs on a type.
-    pub refused: bool,
-    /// Each such function with its place, and each file that did not read, a line each.
-    pub says: String,
-}
-
-/// `pr.lint`: what the lint says of the change between two commits; none where it says nothing.
+/// `pr.lints`: what the lints say of the change between two commits.
 pub struct LintRoute;
 
 impl Route for LintRoute {
-    const NAME: &'static str = "pr.lint";
+    const NAME: &'static str = "pr.lints";
     type Ask = LintAsk;
-    type Answer = Option<Linted>;
+    type Answer = Linted;
     const WRITES: bool = false;
 }
 
@@ -176,17 +182,12 @@ impl Serves for Linter {
     type Route = LintRoute;
     type Error = LintError;
 
-    fn serve(&self, ask: LintAsk) -> Result<Option<Linted>, LintError> {
-        let added = self.added(&ask.repo, &ask.base, &ask.head)?;
-        let says = added.to_string();
-        Ok((!says.is_empty()).then_some(Linted {
-            refused: !added.new.is_empty(),
-            says,
-        }))
+    fn serve(&self, ask: LintAsk) -> Result<Linted, LintError> {
+        self.linted(&ask.repo, &ask.base, &ask.head)
     }
 }
 
-/// The duty: the author of a request that is ready hears what a later push adds.
+/// The duty: the author of a request that is ready hears what a later push adds that the lints refuse.
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
@@ -205,15 +206,12 @@ pub struct Lints<G> {
 pub struct LintsTold(pub BTreeMap<String, Sha>);
 
 impl<G: GitHub + Send + Sync + 'static> Lints<G> {
-    /// What the author of `request` hears of it; none where it adds nothing, or no open task links it.
+    /// What the author of `request` hears of its places that the lints refuse; none where no open task links it.
     fn tell(
         &self,
         request: &UnderReview,
-        added: &Added,
+        refused: &str,
     ) -> Result<Option<Tell>, PassError> {
-        if added.new.is_empty() {
-            return Ok(None);
-        }
         let author = self.staff.read(|index, _| {
             let task = index
                 .open()
@@ -221,7 +219,7 @@ impl<G: GitHub + Send + Sync + 'static> Lints<G> {
             Some(task.member_id(task.prs.get(&request.pr)?).to_owned())
         })?;
         let text = format!(
-            "**{} adds free functions that belong on a type**, at {}:\n{added}",
+            "**{} has places that the lints refuse**, at {}:\n{refused}",
             request.pr, request.head
         );
         Ok(author.map(|author| Tell::ask(author, text, Wake::Now)))
@@ -270,6 +268,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         let prs: Vec<PullRequestRef> =
             due.iter().map(|request| request.pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
+        let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
         let mut tells = Vec::new();
         for request in due {
             let Some(tips) = tips.get(&request.pr) else {
@@ -278,10 +277,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             };
             match self
                 .linter
-                .added(&request.pr.repo, &tips.base.tip, &request.head)
+                .linted(&request.pr.repo, &tips.base.tip, &request.head)
             {
-                Ok(added) => {
-                    tells.extend(self.tell(&request, &added)?);
+                Ok(linted) => {
+                    if let Some(refused) = linted.refused(&rules) {
+                        tells.extend(self.tell(&request, &refused)?);
+                    }
                     told.0.insert(request.pr.to_string(), request.head);
                 }
                 Err(error) => {

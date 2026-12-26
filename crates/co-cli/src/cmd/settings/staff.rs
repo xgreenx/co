@@ -40,7 +40,7 @@ impl From<&Roster> for StaffRoll {
             .collect();
         let left = roster
             .former()
-            .map(|(_, name)| name.to_owned())
+            .map(|left| left.name.to_owned())
             .filter(|name| !now.contains(name))
             .collect();
         StaffRoll::Known { now, left }

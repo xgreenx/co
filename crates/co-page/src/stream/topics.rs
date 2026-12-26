@@ -8,6 +8,7 @@ use std::{
 
 use co_core::{
     At,
+    Clock,
     Refusal,
     ScopedAnswer as _,
     daemon::{
@@ -16,11 +17,17 @@ use co_core::{
     },
 };
 use co_github::Beside as _;
-use co_messages::messages::{
-    mailroom::Mailroom,
-    room::{
-        Part,
-        Room,
+use co_messages::{
+    messages::{
+        mailroom::Mailroom,
+        room::{
+            Part,
+            Room,
+        },
+    },
+    traffic::{
+        Start,
+        TrafficRoute,
     },
 };
 use serde::{
@@ -37,10 +44,7 @@ use crate::{
         DiskRoute,
         DiskStands,
     },
-    mail::{
-        Mail,
-        MailRoute,
-    },
+    mail::MailRoute,
     members::{
         Crew,
         MembersRoute,
@@ -82,7 +86,7 @@ pub enum Topic {
     Runs,
     /// The requests on hold, and those that merged by themselves.
     Merges,
-    /// What the owner has not read.
+    /// What the owner has not read, and who waits for whose answer.
     Mail,
     /// What waits for the owner.
     Waits,
@@ -195,16 +199,6 @@ impl Topical for MergesRoute {
             .chain(holds)
             .chain(merged)
             .collect()
-    }
-}
-
-impl Topical for MailRoute {
-    const TOPIC: Topic = Topic::Mail;
-    const PARTS: &'static [Part] = &[Part::Store, Part::Answers];
-    const MAIL: FromMail = FromMail::All;
-
-    fn entries(Mail { tasks }: Mail) -> Vec<Entry> {
-        tasks.into_iter().map(Entry::Mail).collect()
     }
 }
 
@@ -396,6 +390,49 @@ where
         });
         Ok(Told {
             entries: Entry::of_table(table?, open?),
+            next: None,
+        })
+    }
+}
+
+/// Tells [`Topic::Mail`]: what the owner has not read, and the open asks between members.
+pub struct OpenMail<U, M> {
+    /// The handler of what is not read.
+    pub unread: Arc<U>,
+    /// The handler of the messages between members.
+    pub messages: Arc<M>,
+    /// The time.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+impl<U, M> OpenMail<U, M> {
+    /// The members' names stand in the store.
+    const PARTS: &'static [Part] = &[Part::Store, Part::Answers];
+}
+
+impl<U, M> Source for OpenMail<U, M>
+where
+    U: Serves<Route = MailRoute, Error = Refusal>,
+    M: Serves<Route = TrafficRoute, Error = Refusal>,
+{
+    fn topic(&self) -> Topic {
+        Topic::Mail
+    }
+
+    fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
+        Moved::of(room, mailroom, Self::PARTS, FromMail::All)
+    }
+
+    fn tell(&self) -> Result<Told, Refusal> {
+        let unread = self.unread.serve(())?.tasks;
+        // Every ask, however old, and no message from before now.
+        let asks = self
+            .messages
+            .serve(Start::Since(self.clock.now().into()))?
+            .asks;
+        let unread = unread.into_iter().map(Entry::Mail);
+        Ok(Told {
+            entries: unread.chain(asks.into_iter().map(Entry::Ask)).collect(),
             next: None,
         })
     }

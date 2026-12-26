@@ -940,6 +940,42 @@
             "task": "T-0001",
             "unread": 4
           }
+        },
+        {
+          "ask": {
+            "id": "M-200003",
+            "since": "2026-05-02T10:00:00+00:00",
+            "from": "rev-1",
+            "to": "dev-2",
+            "read": null,
+            "review": false,
+            "state": "old",
+            "task": null
+          }
+        },
+        {
+          "ask": {
+            "id": "M-200012",
+            "since": "2026-05-04T10:12:00+00:00",
+            "from": "dev-1",
+            "to": "rev-1",
+            "read": null,
+            "review": true,
+            "state": "waiting",
+            "task": "T-0001"
+          }
+        },
+        {
+          "ask": {
+            "id": "M-200014",
+            "since": "2026-05-04T10:15:00+00:00",
+            "from": "dev-2",
+            "to": "dev-1",
+            "read": "2026-05-04T10:16:00+00:00",
+            "review": false,
+            "state": "waiting",
+            "task": "T-0004"
+          }
         }
       ],
       "gone": []

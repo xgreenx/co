@@ -143,6 +143,7 @@ impl Pages<'_> {
         let questions = questions.of(std::slice::from_ref(id));
         let questions = questions
             .inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
+        let now = Timestamp::now();
         let stages = (self.stages)(Ask {
             task: Some(id.clone()),
         });
@@ -151,11 +152,11 @@ impl Pages<'_> {
         );
         let stages = stages.ok().map(|stages| RowStages {
             sum: stages.counted(id).to_string(),
-            old: stages.old(Timestamp::now()),
+            old: stages.old(now),
             untold: stages.failed.clone(),
             rows: stages
                 .all_shown()
-                .map(|(key, row)| (key.row.clone(), row.to_string()))
+                .map(|(key, row)| (key.row.clone(), row.at(now).to_string()))
                 .collect(),
         });
         let page = Page::of(
@@ -234,6 +235,7 @@ impl Pages<'_> {
             Which::AllRows => (self.company.whole_order()?, None),
         };
         let short = task.is_none();
+        let now = Timestamp::now();
         let stages = (self.stages)(Ask { task });
         // Each line of the answer is a row, so a program reads it: what is not known stands beside it.
         let untold = match &stages {
@@ -245,7 +247,7 @@ impl Pages<'_> {
                 .into_iter()
                 .chain(
                     stages
-                        .old(Timestamp::now())
+                        .old(now)
                         .map(|old| format!("how far the rows are, {old}")),
                 )
                 .reduce(|one, other| format!("{one}; {other}")),
@@ -255,7 +257,7 @@ impl Pages<'_> {
             let stands = row.and_then(|row| stages.as_ref().ok()?.shown(&row));
             let about = match stands {
                 Some(stands) if short => format!("{about} [{}]", stands.stage()),
-                Some(stands) => format!("{about} [{stands}]"),
+                Some(stands) => format!("{about} [{}]", stands.at(now)),
                 None => about,
             };
             (key, by, about)

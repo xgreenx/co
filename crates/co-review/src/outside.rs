@@ -15,6 +15,7 @@ use co_core::{
     Refuses,
     checked_text,
 };
+use co_lints::LintName;
 use indexmap::IndexMap;
 use serde::{
     Deserialize,
@@ -48,6 +49,12 @@ impl CallKind {
     }
 }
 
+impl From<&LintName> for CallKind {
+    fn from(lint: &LintName) -> CallKind {
+        CallKind(lint.to_string())
+    }
+}
+
 /// A question about a call, as the settings name it: `silent`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]
@@ -56,6 +63,19 @@ pub struct QuestionName(String);
 checked_text!(QuestionName, is_name, String, |text| format!(
     "a question's name is lower-case words joined by `-`: {text:?}"
 ));
+
+impl From<&LintName> for QuestionName {
+    fn from(lint: &LintName) -> QuestionName {
+        QuestionName(lint.to_string())
+    }
+}
+
+impl QuestionName {
+    /// Its text.
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Whether `text` is lower-case words joined by `-`.
 fn is_name(text: &str) -> bool {
