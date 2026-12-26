@@ -275,6 +275,8 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
         Some(Hand::Ready(red("Tests on macOS", 7).to_vec()))
     );
     red_trunk.mains[0].stops_merges = true;
+    assert_eq!(by_hand(&red_trunk)?, None, "a run clears it, no person");
+    red_trunk.line()?.by_itself = None;
     let [red_why] = red("Tests on macOS", 7);
     let missing = Some(Hand::Missing(format!("{red_why} (a run that passes there clears it)")));
     assert_eq!(by_hand(&red_trunk)?, missing);
