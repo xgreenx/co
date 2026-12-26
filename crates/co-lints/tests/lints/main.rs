@@ -1,7 +1,9 @@
-//! co-lints' suite: small files, and the functions it names in them.
+//! co-lints' suite: small files, and the functions it names in them; and the rules between this workspace's crates.
 
 mod apart;
 mod change;
+// `.github/workflows/ci.yml` runs it by this name on every pull request.
+mod layers;
 mod standing;
 
 use co_lints::{
