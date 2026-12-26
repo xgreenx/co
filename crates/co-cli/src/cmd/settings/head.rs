@@ -5,13 +5,16 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Env, Home, LIMITS, ORIGIN_MAIN, PullRequestRef, Refusal, Sha, System};
+use co_core::{
+    Build, Command, CommandRunner as _, Env, Home, LIMITS, ORIGIN_MAIN, PullRequestRef, Refusal, Sha, System,
+};
 use co_github::{FetchesMain as _, Merging};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
 use super::expected::FILE;
 use super::staff::{RollCall, StaffRoll};
+use crate::cmd::hook::repaired::FILE as SHELL;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::pin::{PIN, Pin};
 use crate::cmd::update::proofs::{Proofs, Tried};
@@ -68,6 +71,8 @@ impl HeadCheck<'_> {
                     "--",
                     &format!("build/{LIMITS}"),
                     &format!("build/{FILE}"),
+                    &format!("build/{SHELL}"),
+                    &format!("build/{}", Build::ROLES),
                 ],
                 None,
             )
@@ -147,7 +152,7 @@ impl HeadCheck<'_> {
     /// What `co settings check` finds in the tree of `to` that it does not find in that of `from`, a line each; none where
     /// it finds nothing new.
     pub(crate) fn new_between(&self, from: &str, to: &str) -> Result<Option<String>, String> {
-        // Names the staff lacks are never wrong, so the staff is not asked.
+        // The merge asked the staff for each name that a request brought.
         let after = self.found(&format!("{to}^{{tree}}"), &StaffRoll::Unread)?;
         if after.wrong().is_empty() {
             return Ok(None);
