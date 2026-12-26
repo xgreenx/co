@@ -420,7 +420,7 @@ impl Case {
         let looks = &self.duty.offers.looks;
         let set = looks.settings();
         let piece = looks.company(&set).next_piece(&looking);
-        Some(piece.expect("a look")?.row.id().to_owned())
+        Some(piece.expect("a look")?.free.row.id().to_owned())
     }
 
     /// Checks what the last act changed: the rows that stand otherwise now, who was told what, and what whoever ended a row

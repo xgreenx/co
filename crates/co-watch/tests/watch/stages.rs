@@ -922,7 +922,7 @@ fn a_merge_of_another_repository_is_not_called_live() {
 }
 
 /// Breaks: call a row its builder's while somebody looks at it, or because a step is open; leave out who has the look, or
-/// what it waits for; or keep what a failed one saw from whoever reads the order.
+/// what it waits for; keep what a failed one saw from whoever reads the order; or call the row live while it is mended.
 #[test]
 fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
     let epic = Epic::open();
@@ -967,13 +967,10 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
         row: row(),
         found: Found::Fails("it stays cold".to_owned()),
     }));
-    let stages = reads.serve(Ask::default()).expect("the store reads");
-    let mut rows = stages.rows.keys().filter_map(|key| stages.shown(key));
-    let cold = "that it does not work: it stays cold; ";
-    assert!(
-        rows.any(|row| row.at(Timestamp::now()).to_string().contains(cold)),
-        "{stages:#?}"
-    );
+    let cold = "that it does not work: it stays cold; is being written";
+    oven(Stage::Working, "working", cold);
+    epic.takes("Oven");
+    oven(Stage::Working, "working", cold);
 }
 
 /// What merged so far serves, and a step before the last one is open: its member builds on. Breaks: pass over the steps;

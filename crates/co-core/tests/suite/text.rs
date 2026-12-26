@@ -41,3 +41,12 @@ fn a_beginning_counts_characters_and_marks_what_it_leaves_out() {
     assert_eq!("žluť".beginning(4), "žluť");
     assert_eq!("žluťák".beginning(4), "žluť…");
 }
+
+/// Breaks: cut inside a word; or drop the last word where the cut falls just behind it.
+#[test]
+fn the_first_words_end_with_a_whole_one() {
+    assert_eq!("bread and salt".first_words(14), "bread and salt");
+    assert_eq!("bread and salt".first_words(11), "bread and…");
+    assert_eq!("bread and salt".first_words(9), "bread and…");
+    assert_eq!("žluťoučký".first_words(4), "žluť…");
+}
