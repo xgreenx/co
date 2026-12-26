@@ -1,0 +1,337 @@
+//! `co callers`: who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
+
+use std::env;
+use std::fmt::{self, Write as _};
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::{Args, Subcommand};
+use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Step, Trace, Way};
+use co_core::{Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, ShortSha as _, System};
+use co_messages::queue::QueueCheck;
+
+use crate::{Checked, Command, Context};
+
+/// How long git may take to name a commit.
+const GIT: Duration = Duration::from_secs(10);
+
+/// `co callers`.
+#[derive(Debug, Subcommand)]
+pub enum CallersArgs {
+    /// Print where a person or a program comes in to what a change changes, each with its shortest way there.
+    Of(OfArgs),
+    /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it.
+    Keep(KeepArgs),
+}
+
+/// `co callers of [<head>] [--since <base>] [--most <n>]`
+#[derive(Debug, Args)]
+pub struct OfArgs {
+    /// The change's last commit.
+    #[arg(default_value = "HEAD")]
+    head: String,
+    /// The commit it starts from, in place of where it left origin's main.
+    #[arg(long)]
+    since: Option<String>,
+    /// Tell each changed name with all its callers, in place of each entry point with its traces.
+    #[arg(long)]
+    names: bool,
+    /// Tell this changed name alone so, once for each of several.
+    #[arg(long, value_name = "NAME")]
+    name: Vec<String>,
+    /// Trace this changed name alone, whose rule got stricter or whose answer changed; once for each of several.
+    #[arg(long, value_name = "NAME")]
+    stricter: Vec<String>,
+    /// How many entry points are told, or with `--names` or `--name` how many ways of each name.
+    #[arg(long, default_value_t = 10)]
+    most: usize,
+}
+
+/// `co callers keep <scip> <commit>`
+#[derive(Debug, Args)]
+pub struct KeepArgs {
+    /// The indexer's file, in the form SCIP.
+    scip: PathBuf,
+    /// The commit it was made of.
+    commit: Sha,
+}
+
+/// The clone that the caller stands in.
+struct Here {
+    clone: PathBuf,
+    repo: Repo,
+}
+
+impl Here {
+    fn now() -> Result<Here, Refusal> {
+        let folder = env::current_dir().map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+        let git = GitDir::of(&folder).ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
+        let repo = git
+            .origin()
+            .ok_or_else(|| Refusal::new("co callers: this clone's origin is no repository of GitHub"))?;
+        Ok(Here {
+            clone: git.checkout().to_owned(),
+            repo,
+        })
+    }
+
+    fn shelf(&self, ctx: &Context<'_>) -> Result<Shelf, Refusal> {
+        Ok(Shelf::of(&ctx.company.state_dir()?, &self.repo))
+    }
+
+    /// The commit that git answers `args` with.
+    fn commit(&self, args: &[&str]) -> Result<Sha, Refusal> {
+        let done = System::default()
+            .run(&Run::git(args, GIT).cwd(&self.clone))?
+            .checked()?;
+        String::from_utf8_lossy(&done.stdout)
+            .trim()
+            .parse()
+            .map_err(|error| Refusal::new(format!("co callers: git {}: {error}", args.join(" "))))
+    }
+}
+
+impl OfArgs {
+    fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
+        let here = Here::now()?;
+        let named = |name: &str| {
+            here.commit(&[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{name}^{{commit}}"),
+            ])
+        };
+        let head = named(&self.head)?;
+        let base = match &self.since {
+            Some(since) => named(since)?,
+            None => here.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])?,
+        };
+        let asked = Asked {
+            clone: &here.clone,
+            base,
+            head,
+        };
+        match here.shelf(ctx)?.reaches(&asked, &System::default())? {
+            Answer::Reaches(reaches) => Ok(Told {
+                reaches: &reaches,
+                names: self.names || !self.name.is_empty(),
+                only: &self.name,
+                stricter: &self.stricter,
+                most: self.most,
+            }
+            .to_string()),
+            Answer::NoIndex { base } => Err(Refusal::new(format!(
+                "co callers: there is no index of {} nor of a commit shortly before it, so nobody can say who calls what \
+                 changed",
+                base.short_sha()
+            ))),
+        }
+    }
+}
+
+impl KeepArgs {
+    fn keep(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
+        let here = Here::now()?;
+        let scip = fs::read(&self.scip)
+            .map_err(|error| Refusal::new(format!("co callers: {}: {error}", self.scip.display())))?;
+        let index = Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
+        here.shelf(ctx)?.keep(&index)?;
+        Ok(format!("The index of {} is kept.\n", self.commit.short_sha()))
+    }
+}
+
+impl Command for CallersArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let text = match self {
+            CallersArgs::Of(of) => of.text(ctx)?,
+            CallersArgs::Keep(keep) => keep.keep(ctx)?,
+        };
+        ctx.out
+            .write_all(text.as_bytes())
+            .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// What a change reaches, as a reader sees it.
+struct Told<'r> {
+    reaches: &'r Reaches,
+    names: bool,
+    only: &'r [String],
+    stricter: &'r [String],
+    most: usize,
+}
+
+impl fmt::Display for Told<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.reaches.changed.is_empty() && self.reaches.left_out.is_empty() {
+            return f.write_str("It changes no function, no constant and no type outside tests.\n");
+        }
+        if self.names {
+            let told = |changed: &&Changed| self.only.is_empty() || self.only.contains(&changed.name);
+            for changed in self.reaches.changed.iter().filter(told) {
+                writeln!(f, "{}, {}", changed.name, changed.at)?;
+                self.callers(changed, f)?;
+                self.ways(changed, f)?;
+            }
+        } else {
+            self.entries(f)?;
+        }
+        if !self.reaches.left_out.is_empty() {
+            let left_out = &self.reaches.left_out;
+            writeln!(f, "No time was left for {}: {}.", left_out.len(), left_out.join(", "))?;
+        }
+        let index = self.reaches.index.short_sha();
+        match self.reaches.behind {
+            0 => writeln!(f, "By the index of {index}."),
+            1 => writeln!(
+                f,
+                "By the index of {index}, one commit before its base: a call added since is missing."
+            ),
+            behind => writeln!(
+                f,
+                "By the index of {index}, {behind} commits before its base: calls added since are missing."
+            ),
+        }
+    }
+}
+
+impl Told<'_> {
+    /// Each entry point with its traces down to what changed, their shared beginnings once.
+    fn entries(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let entries = self.reaches.entries(self.stricter);
+        for one in entries.of.iter().take(self.most) {
+            writeln!(f, "{} `{}`", name(one.entry.kind), one.entry.name)?;
+            let mut before: Vec<&Step> = Vec::new();
+            for Trace { to, way } in &one.traces {
+                let steps: Vec<&Step> = way.through.iter().rev().collect();
+                let shared = before
+                    .iter()
+                    .zip(&steps)
+                    .take_while(|(one, other)| one == other)
+                    .count();
+                for (depth, step) in steps.iter().enumerate().skip(shared) {
+                    let unsure = if step.unsure { ", unsure" } else { "" };
+                    writeln!(f, "{}{}, {}{unsure}", "  ".repeat(depth + 1), step.name, step.at)?;
+                }
+                let what = if to.new { "new" } else { "changed" };
+                let indent = "  ".repeat(steps.len() + 1);
+                writeln!(f, "{indent}= {what}: {}, {}", to.name, to.at)?;
+                before = steps;
+            }
+            if one.traces.iter().any(|trace| !trace.way.tested) {
+                writeln!(f, "  no test starts there")?;
+            }
+            if one.others > 0 {
+                writeln!(f, "  it reaches {} more changed names", one.others)?;
+            }
+        }
+        for (changed, count) in &entries.wide {
+            writeln!(
+                f,
+                "{} is reached from {count} entry points: `--name {}` tells them.",
+                changed.name, changed.name
+            )?;
+        }
+        let left = entries.of.len().saturating_sub(self.most) + entries.elsewhere;
+        if left > 0 {
+            writeln!(f, "{left} more entry points.")?;
+        }
+        let unreached = self.reaches.changed.iter().filter(|changed| changed.ways.is_empty());
+        let unreached: Vec<&str> = unreached.map(|changed| changed.name.as_str()).collect();
+        if !unreached.is_empty() {
+            writeln!(
+                f,
+                "No entry point known for {}: {}.",
+                unreached.len(),
+                unreached.join(", ")
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Everything that names `changed`, with where that leads.
+    fn callers(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (changed.callers.len(), changed.above) {
+            (0, _) => return Ok(()),
+            (1, above) => writeln!(f, "  one caller, {above} above in all:")?,
+            (callers, above) => writeln!(f, "  {callers} callers, {above} above in all:")?,
+        }
+        for Caller { step, way } in &changed.callers {
+            let unsure = if step.unsure { ", unsure" } else { "" };
+            let leads = way.as_ref().map_or("no entry point known".to_owned(), |way| {
+                format!("{} `{}`", name(way.entry.kind), way.entry.name)
+            });
+            writeln!(f, "  - {}, {}{unsure}: {leads}", step.name, step.at)?;
+        }
+        if !changed.ways.is_empty() {
+            writeln!(f, "  the shortest way from each entry point:")?;
+        }
+        Ok(())
+    }
+
+    /// The ways of `changed` as a tree: what two of them share stands once.
+    fn ways(&self, changed: &Changed, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if changed.ways.is_empty() {
+            let what = if changed.callers.is_empty() {
+                "caller"
+            } else {
+                "entry point"
+            };
+            return writeln!(f, "  no {what} known");
+        }
+        let mut shown: Vec<&Way> = changed.ways.iter().take(self.most).collect();
+        // Ways that share their beginning stand together, in the order of the shortest of them.
+        let place = |way: &Way| -> Vec<usize> {
+            (1..=way.through.len())
+                .filter_map(|length| {
+                    let begins = way.through.get(..length)?;
+                    changed.ways.iter().position(|other| other.through.starts_with(begins))
+                })
+                .collect()
+        };
+        shown.sort_by_key(|way| place(way));
+        let mut before: &[Step] = &[];
+        for way in shown {
+            let shared = before
+                .iter()
+                .zip(&way.through)
+                .take_while(|(one, other)| one == other)
+                .count();
+            for (depth, step) in way.through.iter().enumerate().skip(shared) {
+                let unsure = if step.unsure { ", unsure" } else { "" };
+                writeln!(f, "{}{}, {}{unsure}", "  ".repeat(depth + 1), step.name, step.at)?;
+            }
+            let mut entry = "  ".repeat(way.through.len() + 1);
+            write!(entry, "= {} `{}`", name(way.entry.kind), way.entry.name)?;
+            if !way.tested {
+                entry += ", no test starts there";
+            }
+            writeln!(f, "{entry}")?;
+            before = &way.through;
+        }
+        match changed.ways.len().saturating_sub(self.most) {
+            0 => Ok(()),
+            more => writeln!(f, "  and {more} longer ways"),
+        }
+    }
+}
+
+/// What a reader calls `kind`.
+fn name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Command => "command",
+        Kind::Hook => "hook",
+        Kind::Duty => "duty",
+        Kind::Route => "route",
+        Kind::Button => "button",
+        Kind::FileForm => "file read by",
+    }
+}

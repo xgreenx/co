@@ -34,10 +34,11 @@ pub(crate) enum Kept {
 }
 
 /// The files only co writes, and how; everything else in the store is also edited by hand.
-const OWNED: [(&str, Kept); 9] = [
+const OWNED: [(&str, Kept); 10] = [
     ("*/events.jsonl", Kept::Appended),
     ("*/events-*.jsonl", Kept::Appended),
     ("*/answers.jsonl", Kept::Appended),
+    ("*/answers/*", Kept::Appended),
     ("*/steps.jsonl", Kept::Appended),
     ("messages/*.jsonl", Kept::Appended),
     ("*/status.md", Kept::Rewritten),

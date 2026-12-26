@@ -241,6 +241,8 @@ pub(super) const ASKS: &[Asks] = &[
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "answer",
+    "callers keep",
+    "callers of",
     "cargo",
     "claude",
     "commands",

@@ -1,0 +1,101 @@
+//! The index: each piece of code that runs, and who names it.
+
+use crate::{Kind, Place};
+use co_core::Sha;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+/// The number of the form below, raised with each change of a field: a file of another form is passed over.
+pub(crate) const FORM: u32 = 1;
+
+/// Who calls whom at one commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Index {
+    /// The commit.
+    pub(crate) commit: Sha,
+    /// Each function, constant and type, by its file and line.
+    pub(crate) items: Vec<Item>,
+    /// The traits whose types are entry points, with what they are: a change may add one.
+    pub(crate) traits: Vec<(String, Kind)>,
+    /// The files of the modules that are compiled for tests alone, without their ending.
+    pub(crate) test_modules: BTreeSet<String>,
+}
+
+/// A function, a constant or a type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Item {
+    /// Its name below its package.
+    pub(crate) name: String,
+    /// Where its name stands.
+    pub(crate) at: Place,
+    /// Its first line, its comment's.
+    pub(crate) first: u32,
+    /// Its last line.
+    pub(crate) last: u32,
+    /// Whether it is a type or a trait, so that whoever names it may meet the change.
+    pub(crate) is_type: bool,
+    /// Whether it is a test, or serves tests alone.
+    pub(crate) test: bool,
+    /// What a person or a program knows it as.
+    pub(crate) entry: Option<(Kind, String)>,
+    /// Whether a test starts at this entry point.
+    pub(crate) tested: bool,
+    /// Who names it.
+    pub(crate) callers: Vec<Call>,
+}
+
+/// A place that names an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Call {
+    /// The number of the item that does.
+    pub(crate) by: u32,
+    /// The line.
+    pub(crate) line: u32,
+    /// How sure it is that this item is meant.
+    pub(crate) how: How,
+}
+
+/// How a caller names an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum How {
+    /// By itself.
+    Named,
+    /// By the trait it belongs to, so that another type may be meant.
+    Trait,
+    /// By a word on a new line, which the index has not read.
+    Word,
+    /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
+    Type,
+}
+
+impl How {
+    /// How far the caller stands from the item.
+    pub(crate) fn steps(self) -> u32 {
+        match self {
+            How::Named | How::Trait | How::Word => 1,
+            How::Type => 3,
+        }
+    }
+
+    /// Whether another code may be meant.
+    pub(crate) fn unsure(self) -> bool {
+        self != How::Named
+    }
+}
+
+impl Index {
+    /// The commit it tells of.
+    pub fn commit(&self) -> &Sha {
+        &self.commit
+    }
+
+    /// The index as a file holds it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+
+    /// The index that `bytes` hold.
+    pub fn read(bytes: &[u8]) -> serde_json::Result<Index> {
+        serde_json::from_slice(bytes)
+    }
+}
