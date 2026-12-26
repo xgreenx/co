@@ -308,9 +308,10 @@ impl Fields {
     }
 
     /// What a page asks of the stream: `topics`, and the state it holds, which is `of` some. A page that knows no topics
-    /// names none, and means the table in both.
+    /// names none, and means the table in both. One that asks `anew` hears at once.
     fn stream(mut self) -> Result<Stream, NoAnswer> {
         let topics = self.topics("topics")?;
+        let anew = self.0.contains_key("anew") && self.take("anew")?;
         let known = match self.0.is_empty() {
             true => None,
             false => Some(Held {
@@ -322,7 +323,8 @@ impl Fields {
         self.none().map(|()| Stream {
             known,
             topics,
-            poll: StreamRoute::POLL,
+            poll: if anew { Duration::ZERO } else { StreamRoute::POLL },
+            anew,
         })
     }
 
