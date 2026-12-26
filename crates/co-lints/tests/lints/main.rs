@@ -117,7 +117,10 @@ fn what_a_framework_or_another_signature_asks_for_stays_free() {
 #[test]
 fn a_function_is_shown_with_its_line() {
     let free = Free::of("/// Says it.\n#[inline]\npub(crate) fn told(way: &Way) {}\n").expect("the text is Rust");
-    assert_eq!(free[0].to_string(), "3: fn told belongs on Way");
+    assert_eq!(
+        (free[0].line, free[0].to_string()),
+        (3, "fn told belongs on Way".to_owned())
+    );
 }
 
 /// Break: read a file with a fault as one without functions.

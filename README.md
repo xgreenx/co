@@ -169,7 +169,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
-| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early; how much of the owner's GitHub login the members' reads may take |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |
@@ -321,7 +321,7 @@ cargo test --locked
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
 
-`cargo run -p co-lints -- tell` names each free function whose first parameter is an object and that `free-functions.toml` does not name: it belongs on that type, as a method, or as a trait's where the type is another crate's. Without `tell` it fails where there is one. It reads any repository that git knows, from its root. That file, beside it, names the types that hold plain data, such as an id, and the functions that stood before; `co-lints list` writes these anew. A comment `// stays free: <why>` right above a function lets it stand, and each run shows it.
+`cargo run -p co-lints` fails for each free function whose first parameter is an object, an id included: make it a method of that type, or a trait's where the type is another crate's. It reads any repository that git knows, from its root. `free-functions.toml` names the functions that stood before the rule; `co-lints list` takes out those that are gone.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
 

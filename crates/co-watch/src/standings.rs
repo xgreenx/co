@@ -38,7 +38,7 @@ use crate::prs::Hears;
 pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// How soon GitHub is asked again for a merge state it was working out, whose end it does not announce, and after a read
 /// that failed.
-const SOON: Duration = Duration::from_secs(15);
+pub(crate) const SOON: Duration = Duration::from_secs(15);
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(2);
 
@@ -226,6 +226,11 @@ impl Standing {
         Some((&self.state.as_ref()?.told, &self.activity.as_ref()?.told))
     }
 
+    /// Whether it is open, or that is not told yet.
+    pub fn open(&self) -> bool {
+        self.told().is_none_or(|(state, _)| state.state == PrState::Open)
+    }
+
     /// When the older of what [`Standing::told`] and [`Standing::ci`] give was read.
     pub fn read(&self) -> Option<Timestamp> {
         let reads = [
@@ -371,8 +376,7 @@ impl Told {
     /// not read yet.
     pub(crate) fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
         self.at?;
-        let open = |one: &Standing| one.told().is_none_or(|(state, _)| state.state == PrState::Open);
-        let requests = self.requests.iter().filter(|(pr, one)| pr.repo == *repo && open(one));
+        let requests = self.requests.iter().filter(|(pr, one)| pr.repo == *repo && one.open());
         let read: Option<Vec<_>> = requests.map(|(pr, one)| Some((pr, one.ci.as_ref()?))).collect();
         let own = read?.into_iter().filter(|(_, ci)| !ci.draft && !ci.cross);
         let told = own.map(|(pr, ci)| UnderReview {

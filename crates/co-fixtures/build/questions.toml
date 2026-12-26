@@ -4,8 +4,6 @@
 # `asked_at_once` says how many questions, those of `outside.toml` first, stand before an author at one time, of a small
 # change and of a large one.
 # `co pr link --all` prints the rest.
-# With `by_lot`, half of the pull requests, drawn by their branches' names, are asked its one question in place of the
-# sets but those with `both_halves`, and `co pr halves` compares how many of each half a review asked for changes.
 # A set with a `role`, such as `security-auditor`, is asked of the reviewers in that role instead: `co verdict <task>
 # <link>` without a decision prints at most `asked_at_once.review` of those that fit the change, and the findings file
 # answers them under `own`. With `review = "half"` it prints half of the role's list: those that fit first, then others.
@@ -22,9 +20,6 @@
 author = "Answer each question about this change."
 # `small` of a change of fewer than `lines` lines; the rest is named by number.
 asked_at_once = { small = 3, large = 5, lines = 100 }
-# Half of the pull requests, drawn by their branches' names, are asked this in place of the sets; `co pr halves` compares
-# the first `each` of both.
-# by_lot = { text = "Look once more for faults.", each = 700 }
 
 # The author is asked about each way up from its change to a command, a route or a duty that no test goes through, the
 # shortest first, at most `most` of them. It needs the index that `co callers` reads.

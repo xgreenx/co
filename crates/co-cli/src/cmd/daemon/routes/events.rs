@@ -23,12 +23,14 @@ use co_watch::hook::Arrivals;
 use co_watch::prs::{Hears, Prs};
 use co_watch::stages::StageReads;
 use co_watch::standings::RequestSources;
+use co_watch::waiting::WaitingSources;
 
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
 use crate::cmd::daemon::pressing::PressNews;
+use crate::cmd::ledger::{KeptNeeds, TellsNeeds};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
 use crate::main_head::MainSettings;
@@ -70,9 +72,13 @@ impl Common<'_> {
         let staff = self.staff.clone();
         let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
         self.follow_requests(checks.clone(), presses.clone())?;
-        let route = self
-            .daemon
-            .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
+        self.follow_waiting()?;
+        let route = self.daemon.notices(
+            &self.room,
+            staff.clone(),
+            checks.clone(),
+            Arc::new(self.merge_looks.clone()),
+        )?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
             checks.clone(),
@@ -110,7 +116,6 @@ impl Common<'_> {
             seen: Arc::clone(&self.seen),
             stages: stages.clone(),
         });
-        let streams = Streams::of(Arc::clone(&table), self.room.clone(), self.clock.now().into());
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -134,6 +139,7 @@ impl Common<'_> {
             self.carry.clone(),
             prs.clone(),
             self.standings.clone(),
+            self.waiting.clone(),
             presses,
             self.runs.clone(),
             self.conflicts.clone(),
@@ -142,6 +148,7 @@ impl Common<'_> {
             self.main.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
+            Arc::new(self.merge_looks.clone()),
             Arc::new(self.calls.clone()),
             self.crowd.pulls.clone(),
             // After the open requests, so that the look it asks for reads them anew.
@@ -155,6 +162,12 @@ impl Common<'_> {
             titles: Arc::new(OwnTitles(prs.clone())),
         };
         let runs = Arc::new(runs);
+        let crews = Arc::new(self.crews(Arc::clone(&runs)));
+        let streams = Streams::of(
+            vec![table.clone(), crews.clone()],
+            self.room.clone(),
+            self.clock.now().into(),
+        );
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
@@ -163,12 +176,21 @@ impl Common<'_> {
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),
             Arc::new(TellsOrders(pages)),
+            Arc::new(TellsNeeds {
+                kept: KeptNeeds {
+                    waiting: self.waiting.clone(),
+                    store: Arc::clone(store.reading()),
+                    build: self.daemon.build.clone(),
+                },
+                room: self.room.clone(),
+                identify: self.identify.clone(),
+            }),
             table,
             Arc::new(streams),
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),
-            Arc::new(self.crews(Arc::clone(&runs))),
+            crews,
             runs,
         ])
     }
@@ -188,6 +210,21 @@ impl Common<'_> {
         started.map_err(|error| {
             Refusal::new(format!(
                 "co daemon: the thread of the open requests did not start: {error}"
+            ))
+        })
+    }
+
+    /// Has the thread of what waits on the owner read it from now on.
+    fn follow_waiting(&self) -> Result<(), Refusal> {
+        let sources = WaitingSources {
+            store: Arc::clone(self.daemon.store.reading()),
+            settings: self.daemon.settings.clone(),
+            github: self.github.clone(),
+        };
+        let started = Arc::clone(&self.waiting).follow(sources);
+        started.map_err(|error| {
+            Refusal::new(format!(
+                "co daemon: the thread of what waits on the owner did not start: {error}"
             ))
         })
     }

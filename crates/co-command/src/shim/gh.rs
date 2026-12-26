@@ -292,6 +292,21 @@ impl<'a> GhCall<'a> {
             .any(|(command, verbs)| self.command() == Some(*command) && self.verb().is_some_and(|v| verbs.contains(&v)))
     }
 
+    /// The account whose repositories a `gh search` names by `--owner`, the first where it names several.
+    pub(crate) fn searches(self) -> Option<&'a str> {
+        let mut args = self.after_command().iter().filter(|_| self.command() == Some("search"));
+        while let Some(arg) = args.next() {
+            if let Some(owners) = arg.strip_prefix("--owner") {
+                let owners = match owners.strip_prefix('=') {
+                    Some(owners) => owners,
+                    None => args.next()?,
+                };
+                return owners.split(',').next();
+            }
+        }
+        None
+    }
+
     /// The `gh auth` form the call is when it prints, writes or drops the owner's credential: every form but `gh auth
     /// status` without a token flag.
     pub fn credential_form(self) -> Option<CredentialCall> {
@@ -453,6 +468,10 @@ impl<'a> GhCall<'a> {
             let route = ApiArgs(self.after_command()).route()?;
             let found = REPO_ROUTE.captures(&route)?;
             return Some(found[1].to_lowercase());
+        }
+        if self.command() == Some("repo") {
+            let named = self.after_command().iter().skip(1).find(|arg| !arg.starts_with('-'));
+            return named.and_then(|named| GhCall::named(named)).map(String::from);
         }
         GhCall::linked_repo(&GhArgs::of(self.args).rest)
     }
