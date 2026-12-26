@@ -218,7 +218,7 @@ impl Case {
         let changed = r#"[{"filename":"licences.toml","status":"modified","changes":1}]"#;
         let licences = |list: &str| {
             format!(
-                r#"{{"data":{{"repository":{{"commit":{{"oid":"{head}"}},"f0":{{"text":"accepted = [{list}]"}}}}}}}}"#
+                r#"{{"data":{{"repository":{{"commit":{{"oid":"{head}"}},"file":{{"text":"accepted = [{list}]"}}}}}}}}"#
             )
         };
         let (added, agreed) = (licences("'MIT', 'Zlib'"), licences("'MIT'"));
@@ -232,11 +232,11 @@ impl Case {
             format!("\"pr view {SHOP} \"*) echo '{}' ;;", viewed(SHOP)),
             format!("*\" repos/ada/shop/pulls/4/files\"*) echo '{changed}' ;;"),
             format!(
-                "*\" f0=refs/pull/4/head:licences.toml \"*) echo \"{}\" ;;",
+                "*\" file=refs/pull/4/head:licences.toml \"*) echo \"{}\" ;;",
                 added.replace('"', "\\\"")
             ),
             format!(
-                "*\" f0=HEAD:licences.toml \"*) echo \"{}\" ;;",
+                "*\" file=HEAD:licences.toml \"*) echo \"{}\" ;;",
                 agreed.replace('"', "\\\"")
             ),
             format!("\"api repos/ada/shop/compare/\"*) echo '{compared}' ;;"),

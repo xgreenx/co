@@ -1,0 +1,35 @@
+//! Who calls a function: the ways from a changed name up to the command, hook, duty, route or button that a person or a
+//! program uses.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
+
+mod added;
+mod build;
+mod change;
+mod commands;
+mod graph;
+mod index;
+mod reaches;
+mod rules;
+mod scip;
+mod shelf;
+mod symbol;
+mod testcode;
+mod texts;
+mod walk;
+
+pub use build::BuildError;
+pub use index::Index;
+pub use reaches::{
+    Answer, Asked, Caller, Changed, Entries, Entry, EntryTraces, Kind, Place, Reaches, Step, Trace, WIDE, Way,
+};
+pub use scip::NotScip;
+pub use shelf::{Shelf, ShelfError};

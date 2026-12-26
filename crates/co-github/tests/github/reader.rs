@@ -219,7 +219,7 @@ fn what_github_does_not_show_the_app_the_other_login_is_asked_for() {
         batch(&[settled("a", "MEMBER")]),
         Answer::ok(r#"{"data": {"repository": null}}"#),
         Answer::ok(
-            r#"{"data": {"repository": {"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}, "f0": {"text": "t"}}}}"#,
+            r#"{"data": {"repository": {"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}, "file": {"text": "t"}}}}"#,
         ),
     ]);
     let gh = script.gh().reading_with(Installed);

@@ -124,7 +124,7 @@ impl Server {
                     let Replied { reply, by } = self.reply(caller, &line);
                     connection.send(&reply)?;
                     if let (Reply::Answer(answer), Some((handler, route))) = (&reply, by) {
-                        handler.reached(&route, answer);
+                        Part::route(&route).goes_on(|| handler.reached(&route, answer));
                     }
                 }
                 Next::TooLong => {

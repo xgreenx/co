@@ -29,6 +29,7 @@ pub(crate) mod rest;
 mod stamp;
 pub mod state;
 pub mod touched;
+pub mod work;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;

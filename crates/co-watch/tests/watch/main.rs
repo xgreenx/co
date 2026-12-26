@@ -7,6 +7,7 @@
 mod alerts;
 mod approved;
 mod authorless;
+mod callersindex;
 mod calls;
 mod checks;
 mod conflicts;
@@ -77,6 +78,7 @@ mod trunk;
 mod unbegun;
 mod unjudged;
 mod unnamed;
+mod versioncosts;
 mod versions;
 mod watcher;
 mod weekly;

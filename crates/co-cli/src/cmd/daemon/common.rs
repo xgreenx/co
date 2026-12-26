@@ -18,6 +18,7 @@ use co_messages::word::Words;
 use co_page::seen::Seen;
 use co_store::roster::Callers;
 use co_usage::{Places, Tally};
+use co_watch::callersindex::{IndexHeard, IndexNews};
 use co_watch::calls::{CallBoard, CallNews};
 use co_watch::conflicts::{ConflictNews, ConflictsHeard};
 use co_watch::crowded::{Crowd, OpenPulls};
@@ -90,6 +91,10 @@ pub struct Common<'d> {
     pub conflicts: Arc<ConflictNews>,
     /// What it heard, for the duty.
     pub conflicts_heard: ConflictsHeard,
+    /// What hears of a run that made an index of callers.
+    pub indexes: Arc<IndexNews>,
+    /// What it heard, for the duty.
+    pub indexes_heard: IndexHeard,
     /// What hears of a release's workflow and of a push that may name another version.
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
@@ -129,6 +134,7 @@ impl<'d> Common<'d> {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let (indexes, indexes_heard) = IndexNews::of();
         let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, Release::workflow(), REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
@@ -197,6 +203,8 @@ impl<'d> Common<'d> {
             underway,
             conflicts: Arc::new(conflicts),
             conflicts_heard,
+            indexes: Arc::new(indexes),
+            indexes_heard,
             train: Arc::new(train),
             train_heard,
             offers: OfferNews::of(Arc::clone(&room)),

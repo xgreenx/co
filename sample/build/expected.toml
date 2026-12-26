@@ -7,7 +7,8 @@ texts = ["agents", "build/templates", "docs"]
 
 # Phrases that stand in a text one behind the other (`has`), and ones that don't (`lacks`). `of` is `{ brief = [roles] }`,
 # `"every-brief"`, `{ review = [roles] }` or `{ file = [paths] }`; `between = [from, to]` takes the part between two
-# phrases. Blanks: `{pin}`, `{personality}`, `{pr}`, `{role}`, `{checkout}`, `{work}`, `{owner}`, `{part:shared/tags}`.
+# phrases. `lacks-like` holds patterns that no line of the text has, and `of = { tables-but = [files] }` is every table of
+# `build/` but those. Blanks: `{pin}`, `{personality}`, `{pr}`, `{role}`, `{checkout}`, `{work}`, `{owner}`, `{part:shared/tags}`.
 [[text]]
 why = "each member knows whom it reports to"
 of = "every-brief"
@@ -18,6 +19,11 @@ lacks = ["$name"]
 why = "a reviewer changes nothing in what it reads"
 of = { file = ["agents/reviewer.md"] }
 has = ["Approve the exact commit you read", "You change nothing in the pull request yourself."]
+
+[[text]]
+why = "a duty in the settings is a role's, not a member's"
+of = { tables-but = ["expected.toml", "limits.toml"] }
+lacks-like = ['"dev-\d+"']
 
 # A call and the rules of `triggers.toml` it fires, in their order and no others. `tool` is `Bash` without a word; `given`
 # holds its commands, or another tool's files; `printed` what came out; `failed`, in place of these three,

@@ -231,6 +231,15 @@ impl<'a> Step<'a> {
     }
 }
 
+/// A request that brought a base on, and the files it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brought {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// The files, from the repository's root.
+    pub files: Vec<String>,
+}
+
 /// The copy of one repository.
 pub struct Mirror<'m> {
     source: &'m Source,
@@ -557,6 +566,20 @@ impl Mirror<'_> {
             })
         };
         printed.lines().map(landing).collect()
+    }
+
+    /// The requests that brought the base from `since` to `tip`, the oldest first, with the files each changed.
+    pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Brought>> {
+        let range = format!("{since}..{tip}");
+        let shape = ["--first-parent", "-m", "--reverse", "--name-only", "--format=%x00%s"];
+        let printed = self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
+        let requests = printed.split('\0').filter_map(|landed| {
+            let mut lines = landed.lines();
+            let pr = self.named(lines.next()?)?;
+            let files = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
+            Some(Brought { pr, files })
+        });
+        Ok(requests.collect())
     }
 
     /// The pull request the first line of a merge names, as GitHub writes it: `… (#12)` or `Merge pull request #12 …`.
