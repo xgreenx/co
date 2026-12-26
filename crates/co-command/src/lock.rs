@@ -188,9 +188,14 @@ impl LockedPath {
 
     /// Whether it is `path`, or a folder that `path` lies below.
     fn holds(&self, path: &Path, home: &Path) -> bool {
+        self.reach(home)
+            .is_some_and(|reach| reach.is_match(&path.to_string_lossy()))
+    }
+
+    /// What it and each path below it matches.
+    fn reach(&self, home: &Path) -> Option<Regex> {
         let (fixed, names) = self.split(home);
-        let whole = format!("{}(/|$)", LockedPath::expression(&fixed, &names));
-        Regex::new(&whole).is_ok_and(|whole| whole.is_match(&path.to_string_lossy()))
+        Regex::new(&format!("{}(/|$)", LockedPath::expression(&fixed, &names))).ok()
     }
 
     /// What stands there: the path itself, or each that its names with a `*` stand for.

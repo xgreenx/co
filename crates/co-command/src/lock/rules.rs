@@ -6,6 +6,7 @@ use std::fs::FileType;
 use std::path::Path;
 
 use co_core::{Home, IfThere as _};
+use regex::Regex;
 use serde::Deserialize;
 
 use super::{Lock, LockedPath};
@@ -54,6 +55,8 @@ impl fmt::Display for Tool {
 struct Denied {
     tool: Tool,
     path: LockedPath,
+    /// What it and each path below it matches.
+    reach: Regex,
     /// Whether it is for what is in a folder, and so for no file of that name.
     inside: bool,
 }
@@ -61,7 +64,7 @@ struct Denied {
 impl Denied {
     /// The rule that `text` spells; none for one of another tool, or with a path that the table has no word for: one from
     /// the settings' own folder, or with a `**` in its middle.
-    fn of(text: &str) -> Option<Denied> {
+    fn of(text: &str, home: &Path) -> Option<Denied> {
         let (tool, path) = Tool::ALL.into_iter().find_map(|tool| {
             let path = text.strip_prefix(&format!("{tool}("))?.strip_suffix(')')?;
             Some((tool, path))
@@ -75,14 +78,19 @@ impl Denied {
             Some(folder) => (folder, true),
             None => (path, false),
         };
-        let path = path.parse().ok()?;
-        Some(Denied { tool, path, inside })
+        let path: LockedPath = path.parse().ok()?;
+        Some(Denied {
+            tool,
+            reach: path.reach(home)?,
+            path,
+            inside,
+        })
     }
 
     /// Whether it closes `place` in `home`, which stands on the disk as `stands` says.
     fn closes(&self, place: &LockedPath, stands: Option<FileType>, home: &Path) -> bool {
         let file = stands.is_some_and(|stands| !stands.is_dir());
-        self.path.holds(&place.spelled(home), home) && !(self.inside && file && self.path == *place)
+        self.reach.is_match(&place.spelled(home).to_string_lossy()) && !(self.inside && file && self.path == *place)
     }
 }
 
@@ -137,31 +145,34 @@ impl ToolRules {
             .permissions
             .deny
             .iter()
-            .filter_map(|text| Denied::of(text))
+            .filter_map(|text| Denied::of(text, home))
             .collect();
-        let stands = |place: &LockedPath| match place.0.contains('*') {
-            true => None,
-            // Under the lock a closed place tells nothing of itself.
-            false => place.spelled(home).metadata().if_there().ok().flatten(),
+        let stands = |place: &LockedPath| {
+            let found = match place.0.contains('*') {
+                true => None,
+                // Under the lock a closed place tells nothing of itself.
+                false => place.spelled(home).metadata().if_there().ok().flatten(),
+            };
+            found.map(|found| found.file_type())
         };
-        let closed = |place: &LockedPath, tools: &[Tool]| {
-            let stands = stands(place).map(|stands| stands.file_type());
-            let by = |rule: &&Denied| tools.contains(&rule.tool) && rule.closes(place, stands, home);
-            denied.iter().find(by).is_some()
+        let closed = |place: &LockedPath, stands: Option<FileType>, tools: &[Tool]| {
+            let mut rules = denied.iter().filter(|rule| tools.contains(&rule.tool));
+            rules.any(|rule| rule.closes(place, stands, home))
         };
         let open = |places: &[LockedPath], tool: Tool, tools: &[Tool]| -> Vec<Unruled> {
-            let open = places.iter().filter(|place| !closed(place, tools));
-            open.map(|place| Unruled::Place {
+            let places = places.iter().map(|place| (place, stands(place)));
+            let open = places.filter(|(place, stands)| !closed(place, *stands, tools));
+            open.map(|(place, stands)| Unruled::Place {
                 place: place.clone(),
                 tool,
-                folder: stands(place).map(|stands| stands.is_dir()),
+                folder: stands.map(|stands| stands.is_dir()),
             })
             .collect()
         };
         let writers = [Tool::Read, Tool::Edit];
         let idle = denied
             .iter()
-            .filter(|rule| rule.tool == Tool::Write && !closed(&rule.path, &writers));
+            .filter(|rule| rule.tool == Tool::Write && !closed(&rule.path, stands(&rule.path), &writers));
         let mut left = open(&lock.places, Tool::Read, &[Tool::Read]);
         left.extend(open(&lock.kept, Tool::Edit, &writers));
         left.extend(idle.map(|rule| Unruled::Idle(rule.path.clone())));
