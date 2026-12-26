@@ -21,7 +21,8 @@ impl<G: GitHub> Teller<G> {
         let Some(ci) = ci else {
             return self.complete(pr, linked);
         };
-        let ready = (ci.outcome() == Some(Outcome::Passed) && !ci.draft).then(|| ci.head.clone());
+        let draft = ci.draft;
+        let ready = (ci.outcome() == Some(Outcome::Passed) && !draft).then(|| ci.head.clone());
         let told = match (ci.ours(), ci.outcome()) {
             (true, Some(Outcome::Failed)) => Some(Told::Red {
                 head: ci.head,
@@ -32,6 +33,9 @@ impl<G: GitHub> Teller<G> {
             _ => None,
         };
         let said = told.map_or(Ok(()), |told| self.say(linked, &pr.to_string(), &told));
+        if draft {
+            return said;
+        }
         let passed = match ready {
             Some(head) => self.passed(pr, &head),
             None => Ok(()),

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, GitDir, Repo, RunError};
+use co_core::{CommandRunner, GitDir, OthersClone, Repo, RunError};
 
 /// How long git has for each question.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -50,15 +50,11 @@ impl Clone<'_> {
             let lockfiles = lockfiles.iter().map(String::as_str);
             self.git(&asked.iter().copied().chain(["--"]).chain(lockfiles).collect::<Vec<_>>())
         };
-        Ok(!of_them(&["ls-files"])?.is_empty()
-            && of_them(&["--no-optional-locks", "status", "--porcelain"])?.is_empty())
+        Ok(!of_them(&["ls-files"])?.is_empty() && of_them(&["status", "--porcelain"])?.is_empty())
     }
 
     fn git(&self, args: &[&str]) -> Result<Vec<u8>, RunError> {
-        let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
-        let command = Command::new(argv, DEADLINE)
-            .cwd(self.top)
-            .env(Env::current().real().for_repo());
-        Ok(self.runner.run(&command)?.checked()?.stdout)
+        let clone = OthersClone::at(self.top, self.runner, DEADLINE);
+        Ok(clone.git(args)?.checked()?.stdout)
     }
 }
