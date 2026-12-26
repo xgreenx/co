@@ -57,26 +57,7 @@ use crate::{
         },
     },
 };
-use co_usage::shell::Ran;
 
-/// The shells whose `-c` runs a line of commands.
-pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
-/// The programs whose `-c` or `-e` is code of their own.
-const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
-/// The options that take the text of a message.
-pub(crate) const SAYS: [&str; 11] = [
-    "-m",
-    "-b",
-    "-t",
-    "-n",
-    "--message",
-    "--body",
-    "--title",
-    "--notes",
-    "--reason",
-    "--subject",
-    "--description",
-];
 /// The words of a call that speaks of other calls: a question, a message, a note, a decision.
 const SPEAKS: [&str; 8] = [
     "co recall",
@@ -406,34 +387,6 @@ impl From<Telling> for Step {
     }
 }
 
-/// A command that ran, with the words of the shell or `ssh` that ran it.
-pub(crate) struct Inner {
-    /// Those words; empty for a command of the line itself.
-    pub within: String,
-    /// The command.
-    pub ran: Ran,
-}
-
-/// Each command `line` runs, those a shell's `-c` or `ssh` runs among them.
-pub(crate) fn commands(line: &str) -> Vec<Inner> {
-    let mut all = Vec::new();
-    for ran in Ran::all(line) {
-        let Some(script) = ran.script() else {
-            all.push(Inner {
-                within: String::new(),
-                ran,
-            });
-            continue;
-        };
-        let outer = format!("{} {} ", ran.program, ran.args[..script].join(" "));
-        all.extend(commands(&ran.args[script]).into_iter().map(|inner| Inner {
-            within: format!("{outer}{}", inner.within),
-            ran: inner.ran,
-        }));
-    }
-    all
-}
-
 impl ToolCall {
     /// What it printed or failed with; none for a tool that ran no command and did not fail, which a hook sees no text of.
     fn answered(&self) -> Option<String> {
@@ -450,59 +403,6 @@ impl ToolCall {
             .map(String::as_str)
             .collect();
         Some(printed.join("\n"))
-    }
-}
-
-/// What a hook asks of a command that ran.
-pub(crate) trait Asked {
-    /// Whether it runs programs in a language of their own.
-    fn interprets(&self) -> bool;
-
-    /// Which of its arguments is a line of commands: what a shell's `-c` or `ssh` runs.
-    fn script(&self) -> Option<usize>;
-
-    /// The file `sed` or `perl` edits in place.
-    fn edited(&self) -> Option<&str>;
-}
-
-/// Whether `program`, by its name alone, runs programs in a language of their own.
-pub(crate) fn is_interpreter(program: &str) -> bool {
-    program.starts_with("python") || INTERPRETERS.contains(&program)
-}
-
-impl Asked for Ran {
-    fn interprets(&self) -> bool {
-        is_interpreter(&self.program)
-    }
-
-    fn script(&self) -> Option<usize> {
-        let args = &self.args;
-        match self.program.as_str() {
-            "ssh" => args
-                .len()
-                .checked_sub(1)
-                .filter(|&last| args[last].contains(char::is_whitespace)),
-            shell if SHELLS.contains(&shell) => args
-                .iter()
-                .position(|arg| {
-                    arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c')
-                })
-                .map(|flag| flag + 1)
-                .filter(|&script| script < args.len()),
-            _ => None,
-        }
-    }
-
-    fn edited(&self) -> Option<&str> {
-        let edits = matches!(self.program.as_str(), "sed" | "perl")
-            && self
-                .args
-                .iter()
-                .any(|arg| arg.starts_with("-i") || arg.starts_with("-pi"));
-        let mut named = self.args.iter().map(String::as_str);
-        named
-            .rfind(|arg| !arg.starts_with(['-', '>']))
-            .filter(|_| edits)
     }
 }
 

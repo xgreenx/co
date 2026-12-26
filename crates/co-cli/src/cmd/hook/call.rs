@@ -5,7 +5,6 @@ use std::{
     collections::BTreeSet,
     ffi::OsStr,
     fs,
-    iter,
     path::{
         Path,
         PathBuf,
@@ -22,11 +21,6 @@ use regex::Regex;
 use serde::{
     Deserialize,
     Serialize,
-};
-
-use co_usage::shell::{
-    Ran,
-    Then,
 };
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
@@ -91,11 +85,23 @@ impl ToolInput {
         self.command.as_deref().is_some_and(marks)
     }
 
-    /// The words of Bash's command line, split at blanks, quotes and shell operators.
+    /// The words of `line`, split at blanks, quotes and shell operators.
+    fn split(line: &str) -> impl Iterator<Item = &str> {
+        line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
+    }
+
+    /// The words of Bash's command line.
     fn words(&self) -> impl Iterator<Item = &str> {
-        self.command.as_deref().into_iter().flat_map(|line| {
-            line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
-        })
+        self.command.iter().flat_map(|line| ToolInput::split(line))
+    }
+
+    /// Those before the first text that the line hands a command with `<<`.
+    pub(crate) fn typed(&self) -> impl Iterator<Item = &str> {
+        let typed = self
+            .command
+            .iter()
+            .filter_map(|line| line.split("<<").next());
+        typed.flat_map(ToolInput::split)
     }
 }
 
@@ -138,30 +144,20 @@ const CREATED: &str = "File created successfully at";
 
 impl ToolCall {
     /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
-    /// each number a command that says `pr` or `verdict` takes, or a loop before it. A message that names one is no
-    /// work on it, and neither is a heredoc's text.
+    /// each number of a line that says `pr` or `verdict`. A message that names one is no work on it, and neither is a
+    /// heredoc's text.
     pub fn requests(&self) -> BTreeSet<u64> {
-        let Some(line) = self.tool_input.command.as_deref() else {
+        let words: Vec<&str> = self.tool_input.typed().collect();
+        if words.windows(2).any(|two| two == ["co", "msg"]) {
             return BTreeSet::new();
-        };
-        let commands: Vec<Ran> = Ran::all(&Ran::with_variables(line, ""))
-            .into_iter()
-            .filter(|ran| !(ran.program == "co" && ran.verb() == Some("msg")))
+        }
+        let mut requests: BTreeSet<u64> = words
+            .iter()
+            .flat_map(|word| REQUEST.captures_iter(word))
+            .filter_map(|found| found[1].parse().ok())
             .collect();
-        let words = || {
-            commands
-                .iter()
-                .flat_map(|ran| iter::once(&ran.program).chain(&ran.args))
-        };
-        let named = |word: &String| {
-            let numbers = REQUEST
-                .captures_iter(word)
-                .filter_map(|found| found[1].parse().ok());
-            numbers.collect::<Vec<u64>>()
-        };
-        let mut requests: BTreeSet<u64> = words().flat_map(named).collect();
-        if words().any(|word| word == "pr" || word == "verdict") {
-            requests.extend(words().filter_map(|word| word.parse::<u64>().ok()));
+        if words.iter().any(|word| ["pr", "verdict"].contains(word)) {
+            requests.extend(words.iter().filter_map(|word| word.parse::<u64>().ok()));
         }
         requests
     }
@@ -260,8 +256,8 @@ impl ToolCall {
             || self.diffs_rust()
     }
 
-    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose output stays in the
-    /// result, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
+    /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` in a line that
+    /// sends no output elsewhere, or the Skill tool loading its folder. Paths compare by their last two parts, the folder and the file,
     /// as `~`, `$HOME` and an absolute path all name it.
     pub fn reads_skill(&self, file: &Path) -> bool {
         let tail = |path: &Path| {
@@ -286,13 +282,12 @@ impl ToolCall {
                     .is_some_and(|skill| Some(skill) == folder)
             }
             _ if self.went_to_a_file() => false,
-            _ => given.command.as_deref().map(Ran::all).is_some_and(|ran| {
-                let shown = |ran: &Ran| {
-                    ran.program == "cat" && ran.into.is_empty() && ran.then != Then::Pipe
-                };
-                ran.iter()
-                    .any(|ran| shown(ran) && ran.args.iter().any(|arg| named(arg)))
-            }),
+            _ => {
+                let kept = given.command.as_deref();
+                let kept = kept.is_some_and(|line| !line.contains(['|', '>']));
+                kept && given.words().any(|word| word == "cat")
+                    && given.words().any(named)
+            }
         }
     }
 

@@ -26,7 +26,6 @@ pub mod log;
 mod mail;
 pub mod refs;
 pub mod reviews;
-pub mod shell;
 mod spend;
 pub mod tally;
 pub mod tokens;
