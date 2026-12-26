@@ -288,7 +288,9 @@ impl Duty for Overtime {
                 let gone = if used >= whole {
                     Gone::All
                 } else if used + used >= whole
-                    && !own.iter().any(|row| Look::open_request(task, row))
+                    && !own
+                        .iter()
+                        .any(|row| task.open_requests_of(row.id()).next().is_some())
                 {
                     Gone::Half
                 } else {

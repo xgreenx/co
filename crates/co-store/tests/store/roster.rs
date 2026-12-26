@@ -15,7 +15,6 @@ use std::{
 use co_core::{
     Assigned,
     At,
-    Body,
     Build,
     CompanyRoles,
     Created,
@@ -1389,7 +1388,7 @@ fn a_request_of_two_tasks_waits_for_a_held_row_of_either() {
             title: id.to_owned(),
             repos: Vec::new(),
         };
-        let bodies = [created.into(), Body::from(linked(URL)), named.into()];
+        let bodies = [created.into(), linked(URL), named.into()];
         let events = bodies.into_iter().map(|body| Event {
             at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
             session: "local_developer".to_owned(),

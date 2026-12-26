@@ -1052,7 +1052,11 @@ fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
     assert_eq!(rows, [of_task(&["B"])]);
     let why = desk.co("team-lead").rows_to_join(&into, &["A".to_owned()]);
     assert!(why.is_err_and(|why| why.to_string().contains("A is no open row of yours")));
-    assert_eq!(desk.co("team-lead").rows_go_along(&rows, &into)?, ["B"]);
+    assert_eq!(
+        desk.co("team-lead")
+            .rows_go_along(&rows, (&into, PrState::Open))?,
+        ["B"]
+    );
 
     let task: TaskId = desk.task.parse()?;
     let mut co = desk.co("developer");
