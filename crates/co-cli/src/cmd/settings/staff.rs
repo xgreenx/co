@@ -64,9 +64,9 @@ impl StaffRoll {
 impl StaffRoll {
     /// Each line of `build/limits.toml`, and of the `[[limits]]` of `expected`, that names somebody who neither is on
     /// the staff nor left it, each logged; none where the staff is unread. It is told, and refuses nothing.
-    pub(crate) fn strangers(&self, build: &Build, expected: Option<&Expected>) -> Vec<String> {
+    pub(crate) fn strangers(&self, build: &Build, expected: Option<&Expected>) -> Option<Vec<String>> {
         let StaffRoll::Known { now, left } = self else {
-            return Vec::new();
+            return None;
         };
         let known = |name: &str| now.contains(name) || left.contains(name);
         // A `limits.toml` that does not read is told where the tables are.
@@ -86,12 +86,21 @@ impl StaffRoll {
         for stranger in &strangers {
             tracing::warn!(%stranger, "co settings: the settings name somebody the staff lacks");
         }
-        strangers
+        Some(strangers)
+    }
+}
+
+/// The staff of the company a place works for, read once asked.
+pub struct OfPlace<'p, 'c>(pub &'p Company<'c>);
+
+impl RollCall for OfPlace<'_, '_> {
+    fn roll(&self) -> StaffRoll {
+        StaffRoll::of_place(self.0)
     }
 }
 
 /// What gives the staff as it stands at each check.
-pub trait RollCall: Send + Sync {
+pub trait RollCall {
     /// The staff now.
     fn roll(&self) -> StaffRoll;
 }

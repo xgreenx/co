@@ -26,7 +26,7 @@ use crate::about::About;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::{ANSWER, Print};
 use crate::cmd::settings::head::HeadCheck;
-use crate::cmd::settings::staff::StaffRoll;
+use crate::cmd::settings::staff::OfPlace;
 use crate::{Checked, Command, Context};
 
 /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
@@ -253,7 +253,7 @@ impl MergeArgs {
             checkout: &checkout,
             home: place.home()?,
             env: place.env(),
-            staff: &StaffRoll::of_place(place),
+            staff: &OfPlace(place),
         };
         let by = Merging {
             github: &**github,

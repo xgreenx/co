@@ -1,5 +1,7 @@
 //! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
 
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use co_cli::cmd::settings::check::Found;
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
-use co_cli::cmd::settings::staff::StaffRoll;
+use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
 use co_cli::provenance::Provenance;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::daemon::{Stamp, StoreId};
@@ -1487,6 +1489,11 @@ impl Origin {
 
     /// A commit on top of `from` whose `file` begins with `text`, `main` moving to it where `from` is main: its sha.
     fn commit(&self, from: &str, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+        self.written(from, file, |was| format!("{text}{was}"))
+    }
+
+    /// The same, with `write` giving the whole new file from what it was.
+    fn written(&self, from: &str, file: &str, write: impl FnOnce(&str) -> String) -> Result<String, Box<dyn Error>> {
         let origin = self.sample.0.path();
         if from != "main" {
             Origin::git(origin, &["checkout", "--quiet", "--detach", from])?;
@@ -1494,7 +1501,7 @@ impl Origin {
         let path = origin.join(file);
         let was = fs::read_to_string(&path).unwrap_or_default();
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
-        fs::write(&path, format!("{text}{was}"))?;
+        fs::write(&path, write(&was))?;
         Origin::git(origin, &["add", "--", file])?;
         Origin::git(origin, &["commit", "--quiet", "--message", file])?;
         let sha = Origin::git(origin, &["rev-parse", "HEAD"])?;
@@ -1530,13 +1537,18 @@ impl Origin {
     /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
     /// tells where the merge passes, else its faults or why it refused.
     fn lets(&self, pr: &str, sha: &str) -> Result<Result<Files, String>, Box<dyn Error>> {
+        self.lets_by(pr, sha, &StaffRoll::Unread)
+    }
+
+    /// The same, with the members of `staff`.
+    fn lets_by(&self, pr: &str, sha: &str, staff: &dyn RollCall) -> Result<Result<Files, String>, Box<dyn Error>> {
         let checkout = self.folder.path().join("main");
         let check = HeadCheck {
             repository: "your-login/your-company",
             checkout: &checkout,
             home: &Home::at(self.sample.1.path()),
             env: &Env::current(),
-            staff: &StaffRoll::Unread,
+            staff,
         };
         let request = MergeRequest {
             pr: pr.parse()?,
@@ -1864,5 +1876,46 @@ fn a_store_without_a_staff_asks_no_member() -> Outcome {
         return Err("a staff of one".into());
     };
     assert_eq!(now.into_iter().collect::<Vec<_>>(), ["dev-1"]);
+    Ok(())
+}
+
+/// The staff as a test gives it, counting how often it was asked.
+struct Counted(StaffRoll, Cell<usize>);
+
+impl RollCall for Counted {
+    fn roll(&self) -> StaffRoll {
+        self.1.set(self.1.get() + 1);
+        self.0.clone()
+    }
+}
+
+/// A merge that names a member the staff lacks in `limits.toml` passes and tells it; one that changes no file naming
+/// members asks no staff. Breaks: refuse the stranger, tell nothing of it, or read the staff at every merge.
+#[test]
+fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
+    let origin = Origin::open()?;
+    let staff = Counted(
+        StaffRoll::Known {
+            now: ["dev-1".to_owned()].into(),
+            left: BTreeSet::new(),
+        },
+        Cell::new(0),
+    );
+    let limit = "\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n";
+    let stranger = origin.written("main", "build/limits.toml", |was| format!("{was}{limit}"))?;
+    let told = origin.lets_by(COMPANY, &stranger, &staff)?;
+    let Ok(Files::Pass(told)) = told else {
+        return Err(format!("told and let through: {told:?}").into());
+    };
+    assert!(
+        told.contains("build/limits.toml: dev-9 is no member of the staff") && told.contains("stop no merge"),
+        "{told}"
+    );
+    assert_eq!(staff.1.get(), 1);
+
+    let other = origin.commit("main", "docs/org.md", "A line.\n")?;
+    let clean = origin.lets_by(COMPANY, &other, &staff)?;
+    assert!(matches!(clean, Ok(Files::Clean(_))), "{clean:?}");
+    assert_eq!(staff.1.get(), 1, "no file that names members changed");
     Ok(())
 }

@@ -16,12 +16,12 @@ use crate::deploys::event;
 
 /// A checkout that stands as the test says.
 #[derive(Clone)]
-struct Stands(Arc<Mutex<Followed>>, Arc<Mutex<Vec<String>>>);
+struct Stands(Arc<Mutex<Followed>>, Arc<Mutex<Option<Vec<String>>>>);
 
 impl Stands {
     /// A checkout that stands as `followed` says, whose settings name nobody the staff lacks.
     fn at(followed: Followed) -> Stands {
-        Stands(Arc::new(Mutex::new(followed)), Arc::default())
+        Stands(Arc::new(Mutex::new(followed)), Arc::new(Mutex::new(Some(Vec::new()))))
     }
 }
 
@@ -30,7 +30,7 @@ impl Follows for Stands {
         Ok(self.0.lock().whole().clone())
     }
 
-    fn strangers(&self) -> Vec<String> {
+    fn strangers(&self) -> Option<Vec<String>> {
         self.1.lock().whole().clone()
     }
 }
@@ -135,7 +135,8 @@ fn the_end_of_a_look_for_a_version_rings() {
     assert!(began.elapsed() >= runs, "it rang while the look ran");
 }
 
-/// Breaks: tell a name at each look, or not at all; tell one while the checkout is held; forget a name told once it is out.
+/// Breaks: tell a name at each look, or not at all; tell one while the checkout is held; forget a name told once it is out,
+/// or where the staff does not read.
 #[test]
 fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
     let stands = Stands::at(Followed::AtMain);
@@ -143,10 +144,10 @@ fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
     let mut duty = FollowMain::of(stands.clone(), bell);
     let mut told = FollowTold::default();
     let mut now = Timestamp::UNIX_EPOCH;
-    let mut pass = |followed: Followed, strangers: &[&str]| -> Vec<Tell> {
+    let mut pass = |followed: Followed, strangers: Option<&[&str]>| -> Vec<Tell> {
         now += Duration::from_secs(300);
         *stands.0.lock().whole() = followed;
-        *stands.1.lock().whole() = strangers.iter().map(|one| (*one).to_owned()).collect();
+        *stands.1.lock().whole() = strangers.map(|all| all.iter().map(|one| (*one).to_owned()).collect());
         duty.pass(&mut told, now).expect("a pass")
     };
     let (ann, bob) = (
@@ -154,7 +155,7 @@ fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
         "build/expected.toml: [[limits]] names bob, no member of the staff",
     );
 
-    let first = pass(Followed::AtMain, &[ann]);
+    let first = pass(Followed::AtMain, Some(&[ann]));
     let [tell] = first.as_slice() else { panic!("{first:?}") };
     assert!(
         tell.text.contains(ann) && tell.text.contains("refuses nothing"),
@@ -162,20 +163,30 @@ fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
         tell.text
     );
     assert_eq!(
-        pass(Followed::AtMain, &[ann]),
+        pass(Followed::AtMain, Some(&[ann])),
         Vec::new(),
         "told once, not at each look"
     );
     let held = Followed::Waits("a version is on its way.".to_owned());
     assert_eq!(
-        pass(held, &[ann, bob]),
+        pass(held, Some(&[ann, bob])),
         Vec::new(),
         "what is not on the checkout yet is not told"
     );
-    let next = pass(Followed::AtMain, &[ann, bob]);
+    let next = pass(Followed::AtMain, Some(&[ann, bob]));
     let [tell] = next.as_slice() else { panic!("{next:?}") };
     assert!(tell.text.contains(bob) && !tell.text.contains(ann), "{}", tell.text);
-    assert_eq!(pass(Followed::AtMain, &[bob]), Vec::new());
-    let again = pass(Followed::AtMain, &[ann, bob]);
+    assert_eq!(pass(Followed::AtMain, Some(&[bob])), Vec::new());
+    assert_eq!(
+        pass(Followed::AtMain, None),
+        Vec::new(),
+        "a staff that does not read tells nothing"
+    );
+    assert_eq!(
+        pass(Followed::AtMain, Some(&[bob])),
+        Vec::new(),
+        "nor forgets what was told"
+    );
+    let again = pass(Followed::AtMain, Some(&[ann, bob]));
     assert_eq!(again.len(), 1, "a name taken out and put back is told again: {again:?}");
 }

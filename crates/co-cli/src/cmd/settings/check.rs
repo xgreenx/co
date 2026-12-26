@@ -58,6 +58,8 @@ pub struct Found {
     root: PathBuf,
     wrong: Vec<String>,
     told: Vec<String>,
+    /// The members its settings name that the staff lacks, each told too.
+    strangers: Vec<String>,
     /// What is wrong in the skills of the home: none of the checkout's, so no fault of it.
     skills: Vec<String>,
 }
@@ -102,6 +104,17 @@ impl Found {
     /// Each thing that is wrong.
     pub fn wrong(&self) -> &[String] {
         &self.wrong
+    }
+
+    /// The members its settings name that the staff lacks, as lines that stop no merge; empty where there are none.
+    pub fn strangers(&self) -> String {
+        match self.strangers.is_empty() {
+            true => String::new(),
+            false => format!(
+                "\nIt names members the staff lacks, which stop no merge: a limit on one of them holds for nobody.{}",
+                self.listed(&self.strangers)
+            ),
+        }
     }
 
     /// What is wrong here that `before` doesn't have, whatever line of a file and whatever checkout each names.
@@ -177,7 +190,8 @@ impl Found {
             .filter(|name| !now.contains(*name) && left.contains(*name));
         self.told
             .extend(gone.map(|name| format!("build/limits.toml: {name} has left the staff")));
-        self.told.extend(staff.strangers(build, expected));
+        self.strangers = staff.strangers(build, expected).unwrap_or_default();
+        self.told.extend(self.strangers.iter().cloned());
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.

@@ -43,8 +43,8 @@ pub trait Follows: Send + 'static {
     /// Moves it to main where nothing holds it back.
     fn follow(&self) -> Result<Followed, Refusal>;
 
-    /// What its settings name that the company's staff lacks, a line each.
-    fn strangers(&self) -> Vec<String>;
+    /// What its settings name that the company's staff lacks, a line each; none where the staff does not read.
+    fn strangers(&self) -> Option<Vec<String>>;
 }
 
 /// Who knows how a commit came to main.
@@ -137,7 +137,11 @@ impl<F: Follows> FollowMain<F> {
     /// What a lead hears of the names that the settings at main hold and the staff lacks: each once.
     fn strangers(&self, told: &mut FollowTold) -> Vec<Tell> {
         told.held = None;
-        let strangers: BTreeSet<String> = self.follows.strangers().into_iter().collect();
+        // A staff that does not read leaves what was told as it is.
+        let Some(strangers) = self.follows.strangers() else {
+            return Vec::new();
+        };
+        let strangers: BTreeSet<String> = strangers.into_iter().collect();
         let new: Vec<&str> = strangers.difference(&told.strangers).map(String::as_str).collect();
         let tells = (!new.is_empty()).then(|| {
             let text = format!(
@@ -172,7 +176,10 @@ impl<F: Follows> Duty for FollowMain<F> {
         let followed = self.follows.follow()?;
         self.behind = followed != Followed::AtMain;
         let held = match followed {
-            Followed::AtMain => return Ok(self.strangers(told)),
+            Followed::AtMain => {
+                self.seen = None;
+                return Ok(self.strangers(told));
+            }
             Followed::Waits(why) => {
                 tracing::info!(%why, "the main checkout waits behind main");
                 return Ok(Vec::new());

@@ -35,7 +35,7 @@ pub struct MainCheckout<C> {
     /// Where `co version` keeps its lock.
     pub versions: PathBuf,
     /// The staff whose members the settings may name.
-    pub staff: Arc<dyn RollCall>,
+    pub staff: Arc<dyn RollCall + Send + Sync>,
 }
 
 impl<C: Comes> Follows for MainCheckout<C> {
@@ -46,7 +46,7 @@ impl<C: Comes> Follows for MainCheckout<C> {
             checkout: &self.folder,
             home: &self.home,
             env: &env,
-            staff: &self.staff.roll(),
+            staff: &*self.staff,
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
@@ -105,7 +105,7 @@ impl<C: Comes> Follows for MainCheckout<C> {
         followed
     }
 
-    fn strangers(&self) -> Vec<String> {
+    fn strangers(&self) -> Option<Vec<String>> {
         let build = Build::at(self.folder.join("build"));
         // One that does not read is told by `co settings check` as a fault, and holds the checkout back.
         let expected = build.read::<Expected>(FILE).ok();
