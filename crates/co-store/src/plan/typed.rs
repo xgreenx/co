@@ -14,7 +14,7 @@ use co_core::pattern;
 use regex::Regex;
 
 use super::points::scale;
-use super::{DROPPED, NEEDS, Need, OffScale, OwnerCell, POINTS, Plan, Points, Row, RowState, Table, What};
+use super::{DROPPED, NEEDS, Need, OffScale, OwnerCell, POINTS, Plan, Points, Row, RowState, Table, WHAT, What};
 
 /// The state of a row a person holds, with why.
 static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
@@ -75,6 +75,8 @@ pub enum Untyped {
     Unpointed,
     /// How much work it is in another number, or in words.
     Points(OffScale),
+    /// A new open row whose table has columns for plain words, and that says there not what it does.
+    Unplain,
     /// A table that had this column of its rows and has it no more.
     Lost(&'static str),
     /// A table of open rows, new or changed, without a column for their state.
@@ -149,6 +151,11 @@ impl fmt::Display for Untyped {
             ),
             Untyped::Unpointed => write!(f, "its cell `{POINTS}` says not how much work it is: {}.", scale()),
             Untyped::Points(number) => write!(f, "its cell `{POINTS}`: {number}."),
+            Untyped::Unplain => write!(
+                f,
+                "its cell `{WHAT}` is empty: say there in a plain sentence what it does, in `why` what is wrong without it and \
+                 in `gives` what it brings, for a reader who does not work on it."
+            ),
             Untyped::Lost(heading) => write!(f, "the table loses its column `{heading}`."),
             Untyped::Stateless => write!(
                 f,
@@ -212,7 +219,7 @@ impl Plan {
             // A finished row may go to a table of finished rows, which needs no order.
             let open = RowState::ended(row).is_none();
             let had = |heading: &str| old.is_some_and(|old| has(before.table_of(old), heading));
-            let lost = [NEEDS, POINTS]
+            let lost = [NEEDS, POINTS, WHAT]
                 .into_iter()
                 .filter(|heading| had(heading) && !has(table, heading));
             let stateless = (!has(table, STATE)).then_some(Untyped::Stateless);
@@ -299,6 +306,10 @@ impl Plan {
                 };
                 if let Some(points) = points {
                     why.push(points);
+                    line = None;
+                }
+                if old.is_none() && has(table, WHAT) && row.plain.is_none() {
+                    why.push(Untyped::Unplain);
                     line = None;
                 }
                 let mut left = Vec::new();
