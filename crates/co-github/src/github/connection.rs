@@ -32,7 +32,7 @@ const KEPT: usize = 16;
 const HEAD: u64 = 64 * 1024;
 /// The most headers of an answer.
 const HEADERS: usize = 100;
-/// The most bytes of an answer's body, as of a run's file. A longer one is refused, never cut.
+/// The most bytes of a read, with all its pages, as of a run's file. A longer one is refused, never cut.
 const BODY: usize = 64 * 1024 * 1024;
 /// How many redirects one read follows.
 const REDIRECTS: usize = 3;
@@ -448,6 +448,9 @@ impl Connections {
                     let said = serde_json::from_str(&body).map(|Refusal { message }| message);
                     return Err(head.rate.refuses(asks.to_string(), status, said.unwrap_or_default()));
                 }
+            }
+            if body.len() > BODY.saturating_sub(text.len()) {
+                return Err(failed(ConnectionError::TooLong));
             }
             text.push_str(&body);
             match head.next() {
