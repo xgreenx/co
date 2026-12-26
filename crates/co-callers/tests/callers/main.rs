@@ -3,7 +3,7 @@
 
 mod code;
 
-use co_callers::{Answer, BuildError, Changed, Entries, Index, Kind, Shelf, WIDE, Way};
+use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, TraceShelf, WIDE, Way};
 use co_core::{Sha, System};
 use code::{LIB, Post, scip};
 
@@ -256,10 +256,9 @@ fn a_repository_without_settings_has_its_commands_as_entry_points() {
     let bare = post.without_rules();
     let index = post.indexed(&bare, &scip()).expect("an index");
     let head = post.change(&[("    1;", "    4;")]);
-    let answer = index.reaches(&post.asked(&bare, &head), &System::default());
-    let Answer::Reaches(reaches) = answer.expect("git answers") else {
-        panic!("it has an index");
-    };
+    let reaches = index
+        .reaches(&post.asked(&bare, &head), &System::default())
+        .expect("git answers");
     assert_eq!(
         only(reaches.changed).1,
         ["Command send: checked < deliver < SendArgs::run"]
@@ -433,4 +432,75 @@ fn a_shelf_keeps_the_last_few() {
     let mut last: Vec<String> = commits[2..].iter().map(|commit| format!("{commit}.gz")).collect();
     last.sort_unstable();
     assert_eq!(kept, last);
+}
+
+#[test]
+fn every_way_is_kept_and_read_again() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let pr = "https://github.com/a/post/pull/7".parse().expect("a pull request");
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let kept = TraceShelf::of(state.path(), &pr);
+    // Two ways from one command: by `deliver` and past it.
+    let by_itself = (
+        "        deliver();\n    }\n}\n\npub struct Watch",
+        "        deliver();\n        checked();\n    }\n}\n\npub struct Watch",
+    );
+    let base = post.change(&[by_itself]);
+    let head = post.change(&[
+        ("    1;", "    4;"),
+        ("    checked();\n    LIMIT", "    checked();\n    checked();\n    LIMIT"),
+    ]);
+    assert_eq!(
+        shelf
+            .traces(&post.asked(&base, &head), &System::default())
+            .expect("a look"),
+        None
+    );
+    shelf.keep(&post.index).expect("kept");
+    let traces = shelf.traces(&post.asked(&post.base, &head), &System::default());
+    let traces = traces.expect("an answer").expect("it has an index");
+
+    assert!(!kept.holds(&head).expect("a look"));
+    kept.keep(&traces).expect("kept");
+    let traces = kept.read(&head).expect("read").expect("it is kept");
+    let mut told: Vec<String> = traces.each("size").map(|way| told(&way)).collect();
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            "Command send: checked < SendArgs::run",
+            "Command send: checked < deliver < SendArgs::run",
+            "Duty the drill, untested: checked < deliver < Drill::pass",
+        ]
+    );
+    assert_eq!(traces.count("size"), Count::All(3));
+    assert!(traces.passes(LIB) && !traces.passes("crates/post/src/other.rs"));
+    let path = state.path().join(format!("traces/a/post/7/{head}.json.gz"));
+    assert!(path.exists(), "{}", path.display());
+}
+
+#[test]
+fn a_loop_is_named_and_gone_through_once() {
+    let post = Post::new();
+    let head = post.change(&[
+        ("    1;", "    deliver();"),
+        ("u32 = 3", "u32 = 4"),
+        ("fn deliver() {\n", "fn deliver() {\n    7;\n"),
+    ]);
+    let traces = post
+        .index
+        .traces(&post.asked(&post.base, &head), &System::default())
+        .expect("git answers");
+    let mut circle = traces.loops();
+    circle.iter_mut().for_each(|names| names.sort_unstable());
+    assert_eq!(circle, [["checked", "deliver", "size"]]);
+    let mut told: Vec<String> = traces.each("size").map(|way| told(&way)).collect();
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            "Command send: checked < deliver < SendArgs::run",
+            "Duty the drill, untested: checked < deliver < Drill::pass",
+        ]
+    );
 }

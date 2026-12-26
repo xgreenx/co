@@ -6,7 +6,7 @@ use crate::index::{How, Index, Item};
 use crate::texts::Texts;
 use crate::{Kind, Place};
 use co_core::Sha;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 /// The code at the head of a change: the items of the index by their numbers, then those that the change adds.
@@ -19,7 +19,7 @@ pub(crate) struct Graph<'i> {
     added: Vec<Added>,
     /// The changed items of the index, each with where it stands at the head.
     changed: BTreeMap<u32, Place>,
-    /// Who names a changed or added item on a new line.
+    /// Who names an item on a new line.
     calls: HashMap<u32, Vec<Names>>,
 }
 
@@ -166,7 +166,7 @@ impl<'i> Graph<'i> {
 
     /// Who names the item at the head, tests left out.
     pub(crate) fn callers(&self, number: u32) -> Vec<Names> {
-        let mut callers = self.calls.get(&number).cloned().unwrap_or_default();
+        let mut callers = Vec::new();
         if let Some(item) = self.item(number) {
             for call in &item.callers {
                 let Some(by) = self.item(call.by).filter(|by| !by.test) else {
@@ -181,6 +181,8 @@ impl<'i> Graph<'i> {
                 }
             }
         }
+        // After those that the index is sure of: a caller named twice counts by the first.
+        callers.extend(self.calls.get(&number).into_iter().flatten());
         callers
     }
 
@@ -230,28 +232,41 @@ impl<'i> Graph<'i> {
         }
     }
 
-    /// Finds who names a changed or added item on a new line.
+    /// Finds who names an item on a new line: one that stays as it is too, since what changed may lie below it.
     fn join_new_lines(&mut self, touched: &Touched<'i>) {
+        let new = self.change.0.values().flat_map(|hunks| &hunks.0);
+        let said: HashSet<&str> = new
+            .flat_map(|hunk| &hunk.added)
+            .flat_map(|text| text.words())
+            .map(|(_, word)| word)
+            .collect();
         let mut wanted: HashMap<&str, Vec<Meant<'_>>> = HashMap::new();
-        for number in self.starts() {
-            let file = match (self.added(number), self.changed.get(&number)) {
-                (Some(Added { at, .. }), _) | (None, Some(at)) => at.file.as_str(),
-                (None, None) => continue,
+        let mut shared: HashSet<&str> = HashSet::new();
+        let added = u32::try_from(self.added.len()).unwrap_or(u32::MAX);
+        for number in 0..self.known().saturating_add(added) {
+            let name = own(self.name(number));
+            if !said.contains(name) {
+                continue;
+            }
+            if self.item(number).is_some_and(|item| item.test) {
+                shared.insert(name);
+                continue;
+            }
+            let file = match (self.changed.get(&number), self.item(number), self.added(number)) {
+                (Some(at), ..) | (None, Some(Item { at, .. }), _) | (None, None, Some(Added { at, .. })) => &at.file,
+                (None, None, None) => continue,
             };
-            wanted.entry(own(self.name(number))).or_default().push(Meant {
+            wanted.entry(name).or_default().push(Meant {
                 number,
                 of: self.type_of(number),
                 file,
                 alone: true,
             });
         }
-        for item in &self.index.items {
-            for meant in wanted.get_mut(own(&item.name)).into_iter().flatten() {
-                meant.alone &= self.name(meant.number) == item.name;
+        for (name, meant) in &mut wanted {
+            if meant.len() > 1 || shared.contains(name) {
+                meant.iter_mut().for_each(|meant| meant.alone = false);
             }
-        }
-        for meant in wanted.values_mut().filter(|meant| meant.len() > 1) {
-            meant.iter_mut().for_each(|meant| meant.alone = false);
         }
         let mut found = Vec::new();
         for (file, hunks) in self.change.0.iter().filter(|(file, _)| !file.contains("tests/")) {
