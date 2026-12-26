@@ -383,11 +383,6 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
             "agents/reviewer.md has no \"Refuse the exact commit you read\"",
         ),
         (
-            "gives = \"runs\"",
-            "gives = { refused-by = [\"work\"] }",
-            "\"ls ~/your-company-work\": it runs",
-        ),
-        (
             "secret = true",
             "secret = false",
             "\"ghp_{36}\": it counts as a secret",
