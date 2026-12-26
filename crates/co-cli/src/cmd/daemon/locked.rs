@@ -1,4 +1,5 @@
-//! The sessions whose commands start under the lock of macOS, written down for the script that starts them.
+//! The sessions whose commands start under the lock of macOS, and those under the lock that closes reading alone,
+//! written down for the script that starts them.
 
 use std::{
     collections::BTreeSet,
@@ -47,21 +48,23 @@ pub struct LockedSessions {
 }
 
 impl LockedSessions {
-    /// The ids of each session of a member `who` holds: the app's, and each Claude conversation it runs, ran last or
-    /// joined with. The table alone says who is free, a manager too.
-    fn ids(&self, who: &LockedMembers) -> Result<BTreeSet<String>, Refusal> {
+    /// The ids of each session of a member whom `who` holds, and of each one it leaves out: the app's, and each Claude
+    /// conversation the member runs, ran last or joined with. The table alone says who is free, a manager too.
+    fn ids(&self, who: &LockedMembers) -> Result<[BTreeSet<String>; 2], Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions())
             .all()
             .map_err(Refusal::of)?;
         let ringer =
             RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
-        let mut ids = BTreeSet::new();
+        let [mut held, mut left] = [BTreeSet::new(), BTreeSet::new()];
         for (member, role) in &directory.staff {
             let name = directory.names.get(member).unwrap_or(member);
-            if !who.holds(name, role) {
-                continue;
-            }
+            let ids = if who.holds(name, role) {
+                &mut held
+            } else {
+                &mut left
+            };
             ids.insert(member.clone());
             ids.extend(
                 ringer
@@ -79,7 +82,7 @@ impl LockedSessions {
                     .map(str::to_owned),
             );
         }
-        Ok(ids)
+        Ok([held, left])
     }
 }
 
@@ -104,9 +107,19 @@ impl Duty for LockedSessions {
     fn pass(&mut self, (): &mut (), _now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let shell = ShellToml::of(&Build::at(self.build.clone())).map_err(Refusal::of)?;
         if let Some(lock) = shell.lock {
-            let ids = self.ids(&lock.who)?;
-            LockFolder::of(&self.home)
-                .and_then(|folder| folder.sessions(ids.iter().map(String::as_str)))
+            let [held, left] = self.ids(&lock.who)?;
+            // Without `[lock.readers]` those the lock leaves out stand outside it. The held stand on the readers' list
+            // too, where a session on both is held whole: whichever way a member moves, between the two writes each of
+            // its sessions stands on one list at least.
+            let readers = match lock.readers {
+                Some(_) => left.union(&held).cloned().collect(),
+                None => BTreeSet::new(),
+            };
+            let folder = LockFolder::of(&self.home).map_err(Refusal::of)?;
+            let readers = readers.iter().map(String::as_str);
+            folder.readers(readers).map_err(Refusal::of)?;
+            folder
+                .sessions(held.iter().map(String::as_str))
                 .map_err(Refusal::of)?;
         }
         Ok(Vec::new())

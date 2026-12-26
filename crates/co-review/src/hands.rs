@@ -262,6 +262,7 @@ impl Hands {
             | Body::LookTaken(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)
+            | Body::PrHelped(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
@@ -386,6 +387,7 @@ impl Giver<'_> {
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
             Body::LookTaken(look) => self.is(path, &look.name)?,
+            Body::PrHelped(help) => self.is(path, &help.name)?,
             Body::KeptBack(kept) => {
                 kept.auditor.iter().try_for_each(|by| self.is(path, by))?;
             }

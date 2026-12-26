@@ -106,6 +106,7 @@ pub(crate) fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing 
         time: None,
         next: next.to_owned(),
         looker: None,
+        helps: Vec::new(),
         for_owner: None,
         late: None,
         merged: 0,
