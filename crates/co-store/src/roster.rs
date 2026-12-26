@@ -67,6 +67,7 @@ pub use callers::Callers;
 pub use directory::{
     Directory,
     DirectoryError,
+    Former,
 };
 pub use hire::Hire;
 pub use proof::Proof;

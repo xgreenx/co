@@ -541,6 +541,26 @@ fn a_session_that_left_the_staff_is_no_member_and_the_one_with_its_name_is() {
     assert_eq!(directory.heir(DEV), "local_new");
 }
 
+/// A session may stand under two names, and a directory names it by the last. Break: look for the heir among the names of
+/// the directory, and who left the first of them has none there, while the roster names one.
+#[test]
+fn a_session_that_left_has_the_same_heir_in_the_roster_and_the_directory() {
+    let roster = roster(&[
+        Hand::of("dev-3", DEV, "developer").hired(CLAUDE),
+        Hand::of("dev-3", "local_new", "developer").hired(CLAUDE),
+        Hand::of("lead-3", "local_new", "team-lead").hired(CLAUDE),
+        Hand::of("dev-4", "local_gone", "developer").hired(CLAUDE),
+        fired("dev-4"),
+    ]);
+    let directory = Directory::of([], &roster);
+    for (left, heir) in [(DEV, Some("local_new")), ("local_gone", None)] {
+        assert_eq!(roster.left(left).expect("it left").heir, heir);
+        assert_eq!(directory.left(left), roster.left(left));
+        assert_eq!(directory.heir(left), heir.unwrap_or(left));
+    }
+    assert_eq!(directory.left("local_new"), None);
+}
+
 /// Break: trust the recorded text, and a name with a separator in it leaves its folder.
 #[test]
 fn a_member_recorded_under_no_name_goes_by_its_session() {
