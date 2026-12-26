@@ -466,6 +466,7 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
     public.put("a.txt", "three\n")?;
     let next = commit_id(&public.commit_all("the next head"));
     public.run(&["config", "uploadpack.allowAnySHA1InWant", "true"]);
+    public.copy_to(&github.join("acme/other.git"));
 
     let hook = c.path().join(".git/hooks/reference-transaction");
     fs::create_dir_all(c.path().join(".git/hooks"))?;

@@ -982,6 +982,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update",
                 "update name .",
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
+                "update duties 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "update try co",
                 "commands",
                 "settings",
