@@ -12,7 +12,7 @@ use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::spec::COLUMNS;
 use co_store::steps::{RowList, RowStep};
-use co_store::store::StoreError;
+use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
 use similar::{ChangeTag, TextDiff};
