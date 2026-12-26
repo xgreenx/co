@@ -1,0 +1,10 @@
+# What each lint does with a place that it finds in a change. A lint that stands here with no `mode`, or not at all, does
+# what it starts with: a new one is `told`.
+# off: nothing. told: `co pr link` asks the author, and nothing waits for the answer. ask: an approve waits for the
+# answer and for a reviewer's judgement of it. refuse: the author is asked, and the request stays a draft until it is mended.
+# `question` words the question otherwise.
+# With `asked = false`, as without this file, nobody is asked, and those lints alone run that refuse from the start.
+asked = false
+
+[lint.free-function]
+mode = "refuse"
