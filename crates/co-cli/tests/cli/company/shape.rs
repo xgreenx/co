@@ -11,7 +11,6 @@ use co_roles::roles::{
     EXPORT,
     PROMPTS,
 };
-
 use co_usage::Jobs;
 
 use super::*;
@@ -25,6 +24,13 @@ here=$(dirname "$0")
 printf '%s\n' "$@" > "$here/argv"
 cat > "$here/asked"
 cat "$here/answer"
+"#;
+/// `gh`, which knows one request.
+const GH: &str = r#"#!/bin/sh
+case "$*" in
+"pr view "*) echo '{"url":"$URL","headRefOid":"$HEAD","baseRefName":"main","baseRefOid":"$HEAD","author":{"login":"ada"},"changedFiles":1,"state":"OPEN","headRefName":"oven","isDraft":false}' ;;
+*) echo "no stand-in for gh $*" >&2; exit 1 ;;
+esac
 "#;
 
 /// What claude prints when it answers `text`.
@@ -75,6 +81,7 @@ impl Desk {
         git(main, &["commit", "-q", "--allow-empty", "-m", "main"]);
         git(main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
         let bin = desk.bin();
+        fs::create_dir_all(&bin).expect("a folder");
         bin.join("claude").script(CLAUDE).expect("claude");
         fs::write(bin.join("answer"), printed(answer)).expect("an answer");
         desk.case.hire("arch-5", "architect");
@@ -82,8 +89,8 @@ impl Desk {
     }
 
     /// Where the programs stand, and what claude's stand-in keeps.
-    fn bin(&self) -> &Path {
-        self.case.tools.path()
+    fn bin(&self) -> PathBuf {
+        self.case.home.path().join("bin")
     }
 
     /// The architect's card of main's newest commit is there.
@@ -111,7 +118,7 @@ impl Desk {
             "--to",
             member,
         ];
-        self.shaped(self.bin(), &ask)
+        self.shaped(&self.bin(), &ask)
     }
 }
 
@@ -146,7 +153,7 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
 
     let not = ["shape", "not", desk.task(), "Oven", "the fire is rented"];
     assert_eq!(
-        desk.shaped(desk.bin(), &not).expect("noted"),
+        desk.shaped(&desk.bin(), &not).expect("noted"),
         "Noted: not taken.\n"
     );
 }
@@ -156,9 +163,10 @@ fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
 #[test]
 fn code_is_asked_about_only_from_a_folder_at_its_head() {
     let desk = Desk::with_oven("Another main object: none").with_card();
-    desk.case.gh(&"a".repeat(40), &"b".repeat(40));
+    let gh = GH.replace("$URL", NEW).replace("$HEAD", &"a".repeat(40));
+    desk.bin().join("gh").script(&gh).expect("gh");
     let ask = ["shape", "ask", desk.task(), "Oven", "--code", NEW];
-    let refused = desk.shaped(desk.bin(), &ask);
+    let refused = desk.shaped(&desk.bin(), &ask);
     let refused = refused.expect_err("another commit").to_string();
     assert!(
         refused.contains(&format!("check {NEW} out here at aaaaaaa first")),

@@ -348,7 +348,7 @@ impl Case {
 
     /// A stand-in `gh` that answers `pr view` with `head` on `base`, the compare and the default branch for PRs 31 and
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
-    pub(crate) fn gh(&self, head: &str, base: &str) {
+    fn gh(&self, head: &str, base: &str) {
         let author = Author {
             login: &APP_LOGIN,
             is_bot: false,
