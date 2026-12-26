@@ -2,6 +2,7 @@
 
 use crate::{
     added::indent,
+    contracts,
     texts::Texts,
 };
 use co_core::{
@@ -95,6 +96,7 @@ impl<'t> TestCode<'t> {
         let beside = |part: &str| matches!(part, "tests" | "benches" | "examples");
         file.split('/').any(beside)
             || file.contains(".spec.")
+            || contracts::is_test(file)
             || self.modules.iter().any(|module| {
                 let rest = file.strip_prefix(module.as_str());
                 rest.is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))

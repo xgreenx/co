@@ -14,6 +14,7 @@ use crate::{
         crate_folder,
     },
     change::runs_nothing,
+    contracts,
     index::{
         How,
         Index,
@@ -137,6 +138,7 @@ impl Graph<'_> {
             || self.entry(number).is_some()
             || ["main", "_"].contains(&own(self.name(number)))
             || script::is_script(&at.file)
+            || contracts::is_contract(&at.file)
             || self.tests.holds(&at.file, at.line)
         {
             return false;

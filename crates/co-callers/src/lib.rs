@@ -18,6 +18,7 @@ mod cases;
 mod change;
 mod commands;
 mod compiled;
+mod contracts;
 mod doors;
 mod graph;
 mod index;
@@ -26,6 +27,7 @@ pub mod lists;
 mod names;
 mod page;
 mod reaches;
+mod reader;
 mod rules;
 mod scip;
 mod script;
@@ -43,6 +45,10 @@ pub use compiled::{
     Build,
     CompileError,
     Compiled,
+};
+pub use contracts::{
+    Contracts,
+    NoContracts,
 };
 pub use index::Index;
 pub use names::NameKind;
@@ -64,6 +70,7 @@ pub use reaches::{
     WIDE,
     Way,
 };
+pub use reader::Reader;
 pub use scip::NotScip;
 pub use shelf::{
     Shelf,

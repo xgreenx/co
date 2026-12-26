@@ -437,6 +437,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
+ "co-solc",
  "co-sys",
  "flate2",
  "heck",
@@ -666,12 +667,11 @@ version = "0.1.0"
 dependencies = [
  "cargo_metadata",
  "co-core",
+ "co-solc",
  "cpd-core",
- "hex",
  "proc-macro2",
  "serde",
  "serde_json",
- "sha2",
  "similar",
  "syn 3.0.10",
  "tempfile",
@@ -927,6 +927,18 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tungstenite",
+]
+
+[[package]]
+name = "co-solc"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

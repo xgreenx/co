@@ -13,6 +13,10 @@ use crate::{
         Hunk,
         runs_nothing,
     },
+    contracts::{
+        self,
+        Outside,
+    },
     doors::is_called_there,
     index::{
         How,
@@ -56,6 +60,8 @@ pub(crate) struct Graph<'i> {
     /// All that is another way at the head than the index has it, by whomever.
     moves: &'i Change<'i>,
     texts: &'i Texts,
+    /// Whether the index is of the head itself.
+    is_head: bool,
     /// The same by their lines.
     lines: BTreeMap<&'i str, Vec<&'i str>>,
     /// What the index does not hold: what the change adds, and what others added since the index was made.
@@ -127,6 +133,7 @@ impl<'i> Graph<'i> {
             change,
             moves,
             texts,
+            is_head: index.commit == *head,
             lines: texts
                 .iter()
                 .map(|(file, text)| (file.as_str(), text.lines().collect()))
@@ -151,7 +158,7 @@ impl<'i> Graph<'i> {
         graph.stand(&touched, own);
         graph.start(&touched, own);
         // An index of the head knows them.
-        if index.commit != *head {
+        if !graph.is_head {
             graph.join_new_lines(&touched);
             graph.join_implementations();
         }
@@ -195,7 +202,32 @@ impl<'i> Graph<'i> {
             .iter()
             .filter_map(|file| self.unread(file))
             .collect();
-        self.index.gaps.iter().cloned().chain(files).collect()
+        let own = self.index.gaps.iter().cloned().chain(files);
+        own.chain(self.outside_functions()).collect()
+    }
+
+    /// What the change does to contracts that nothing is traced from.
+    fn outside_functions(&self) -> Vec<String> {
+        let items = &self.index.items;
+        let is_contract = |item: &Item| contracts::is_contract(&item.at.file);
+        if !items.iter().any(is_contract) {
+            return Vec::new();
+        }
+        if !self.is_head {
+            let mut files = self.change.files.keys();
+            let read = files.any(|file| contracts::is_contract(file));
+            return read
+                .then(|| {
+                    "The contracts were read before the change: what it adds to them is missing."
+                        .to_owned()
+                })
+                .into_iter()
+                .collect();
+        }
+        let holds = |file: &str, line| self.innermost(file, line).is_some();
+        Outside::of(self.change, &self.lines, holds)
+            .sentences()
+            .collect()
     }
 
     /// Why the index holds nothing of the changed `file`, where the change is in code: one that is newer than the index
@@ -465,6 +497,18 @@ impl<'i> Graph<'i> {
         for file in self.texts.keys() {
             let mut definitions = self.definitions(file);
             let items = touched.get(file.as_str()).map_or(&[][..], Vec::as_slice);
+            // Their compiler said where they stand at the head.
+            if self.is_head && contracts::is_contract(file) {
+                for (number, item) in items {
+                    self.places.insert(*number, item.at.clone());
+                    let lines = item.first..item.last + 1;
+                    self.standing
+                        .entry(file)
+                        .or_default()
+                        .push((lines, *number));
+                }
+                continue;
+            }
             let items = items.iter().filter(|(_, item)| !item.test);
             let mut open: Vec<(u32, &Item, u32)> = items
                 .map(|(number, item)| (*number, *item, self.line(file, item.at.line)))
@@ -545,7 +589,7 @@ impl<'i> Graph<'i> {
     fn start(&mut self, touched: &Touched<'i>, own: &Change<'_>) {
         let mut starts = BTreeSet::new();
         for (file, hunks) in &own.files {
-            let (is_script, imports) = (script::is_script(file), self.imports(file));
+            let (is_script, imports) = (has_blocks(file), self.imports(file));
             let code = |line: &u32| {
                 let text = self
                     .lines
@@ -589,7 +633,7 @@ impl<'i> Graph<'i> {
             }
         }
         for (file, hunks) in &self.change.files {
-            let is_script = script::is_script(file);
+            let is_script = has_blocks(file);
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
             for hunk in hunks
                 .parts
@@ -645,7 +689,7 @@ impl<'i> Graph<'i> {
 
     /// Those of them that may name an item for the program: no comment, no import and no line of a test.
     fn new_code(&self, file: &str) -> Vec<(u32, &'i str)> {
-        let (is_script, imports) = (script::is_script(file), self.imports(file));
+        let (is_script, imports) = (has_blocks(file), self.imports(file));
         let code = self.new_lines(file).filter(|(line, text)| {
             !runs_nothing(text, is_script)
                 && !self.tests.holds(file, *line)
@@ -978,9 +1022,15 @@ impl Within<'_> {
     }
 }
 
-/// The last part of `name`.
+/// The last part of `name`, without what a function of a contract takes.
 fn own(name: &str) -> &str {
-    name.rsplit("::").next().unwrap_or(name)
+    let own = name.rsplit("::").next().unwrap_or(name);
+    own.split_once('(').map_or(own, |(own, _)| own)
+}
+
+/// Whether `file` is in a language whose comments go over several lines, with an `import` of its own.
+fn has_blocks(file: &str) -> bool {
+    script::is_script(file) || contracts::is_contract(file)
 }
 
 /// A text by its words.

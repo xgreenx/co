@@ -3,6 +3,7 @@
 
 mod code;
 mod compiled;
+mod contracts;
 mod doors;
 mod lists;
 mod newcode;

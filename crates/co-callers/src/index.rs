@@ -84,7 +84,7 @@ pub(crate) struct Call {
 }
 
 /// How a caller names an item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum How {
     /// By itself.
     Named,
@@ -92,6 +92,8 @@ pub(crate) enum How {
     Trait,
     /// By a bare word: one on a new line, which the index has not read, or one that several items bear.
     Word,
+    /// By a call of a contract whose code is chosen as that is deployed or called.
+    Picked,
     /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
     Type,
 }
@@ -100,7 +102,7 @@ impl How {
     /// How far the caller stands from the item.
     pub(crate) fn steps(self) -> u32 {
         match self {
-            How::Named | How::Trait | How::Word => 1,
+            How::Named | How::Trait | How::Word | How::Picked => 1,
             How::Type => 3,
         }
     }

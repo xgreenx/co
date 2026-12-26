@@ -276,7 +276,7 @@ struct Settings {
     /// By the lint's name. One that is not named does what it starts with.
     #[serde(default)]
     lint: BTreeMap<LintName, OfLint>,
-    /// By the version of solc, the sha256 of each file that may be it, in hex: one for each kind of machine.
+    /// By the version of solc, the sha256 of each file that may be it beside the official builds, in hex.
     #[serde(default)]
     solc: BTreeMap<String, Vec<String>>,
 }
@@ -349,7 +349,7 @@ impl LintRules {
         }
     }
 
-    /// The sha256 of each file that may be solc `version`; empty where the settings name none.
+    /// The sha256 of each file that may be solc `version` beside the official builds; empty where the settings name none.
     pub(crate) fn solc(&self, version: &str) -> &[String] {
         let sums = self
             .0

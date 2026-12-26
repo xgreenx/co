@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for solc: keeps what it is asked in the folder that it is started in, and prints `trees.json`.
+cat > asked.json
+cat "$(dirname "$(readlink "$0")")/trees.json"

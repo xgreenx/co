@@ -1,0 +1,25 @@
+[package]
+name = "co-solc"
+description = "The Solidity compiler, asked for the syntax tree of contracts: which file of it may start, and what it answers."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

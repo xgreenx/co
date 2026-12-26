@@ -3,10 +3,16 @@
 //!
 //! `co-callers compile <folder> <commit> <index>`: makes it out of the calls that the compiler lists. The folder keeps the
 //! build for the next commit. As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
+//!
+//! `co-callers solidity <folder> <commit> <index>`: makes it out of the contracts in the folder, which has the files of the
+//! commit with its submodules.
 
 use co_callers::{
     Build,
+    Contracts,
+    Files,
     Index,
+    Reader as _,
     lists::{
         Compile,
         FOLDER,
@@ -37,8 +43,11 @@ fn main() -> ExitCode {
         [word, folder, commit, index] if word == "compile" => {
             compiled(folder, commit, index)
         }
+        [word, folder, commit, index] if word == "solidity" => {
+            contracts(folder, commit, index)
+        }
         _ => Err(Refusal::new(
-            "co-callers <scip> <commit> <index>, or co-callers compile <folder> <commit> <index>",
+            "co-callers <scip> <commit> <index>, or co-callers compile or solidity <folder> <commit> <index>",
         )),
     };
     match made {
@@ -94,6 +103,25 @@ fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
     let runner = System::default();
     let compiled = build.run(&commit, &runner)?;
     Index::of_compiled(build.clone, commit, &compiled, &runner)?.write_to(index)
+}
+
+/// Writes the index of `commit`, whose contracts stand in `folder`, to `index`.
+fn contracts(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
+    let commit: Sha = commit
+        .parse()
+        .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
+    let home = env::home_dir()
+        .ok_or_else(|| Refusal::new("no home folder, which has the compilers"))?;
+    let reader = Contracts {
+        home: &home,
+        sums: &[],
+    };
+    let files = Files {
+        clone: Path::new(folder),
+        commit: &commit,
+        runner: &System::default(),
+    };
+    reader.index(&files)?.write_to(index)
 }
 
 /// An index that goes into a file.

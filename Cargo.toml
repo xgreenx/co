@@ -35,6 +35,7 @@ co-session = { path = "crates/co-session" }
 co-shlex = { path = "crates/co-shlex" }
 co-shown = { path = "crates/co-shown" }
 co-slack = { path = "crates/co-slack" }
+co-solc = { path = "crates/co-solc" }
 co-staff = { path = "crates/co-staff" }
 co-store = { path = "crates/co-store" }
 co-sys = { path = "crates/co-sys" }

@@ -2,6 +2,7 @@
 
 use crate::{
     Place,
+    contracts,
     script,
     symbol::bare,
 };
@@ -43,6 +44,9 @@ pub(crate) fn defines<'l>(file: &str, line: &'l str) -> Option<&'l str> {
     if script::is_script(file) {
         return script::defines(line).map(|(name, _)| name);
     }
+    if contracts::is_contract(file) {
+        return contracts::defines(line);
+    }
     Some(ITEM.captures(line)?.get(2)?.as_str())
 }
 
@@ -51,6 +55,10 @@ impl Added {
     pub(crate) fn read(file: &str, lines: &[&str], line: u32) -> Option<Added> {
         let at = line.checked_sub(1)? as usize;
         let text = lines.get(at)?;
+        // Contracts are read by their compiler alone.
+        if contracts::is_contract(file) {
+            return None;
+        }
         if script::is_script(file) {
             return Added::of_script(file, lines, line);
         }
