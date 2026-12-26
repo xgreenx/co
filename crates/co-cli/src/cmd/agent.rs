@@ -35,11 +35,11 @@ use crate::{
     Context,
 };
 
-/// `co agent [--model sonnet|haiku] [--web] [--dir <folder>]...`, the job on standard input.
+/// `co agent [--model read|search] [--web] [--dir <folder>]...`, the job on standard input.
 #[derive(Debug, Args)]
 pub struct AgentArgs {
-    /// The model: sonnet, or haiku for a plain search.
-    #[arg(long, default_value_t = Model::Sonnet)]
+    /// Which of the models under `[claude]` runs it: read, or search for a plain search.
+    #[arg(long, default_value_t = Model::Read)]
     model: Model,
     /// Gives the agent WebSearch instead of the tools that read its folders.
     #[arg(long)]

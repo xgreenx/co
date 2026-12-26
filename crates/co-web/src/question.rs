@@ -37,14 +37,10 @@ use co_page::{
     look::LookRoute,
     mail::MailRoute,
     members::MembersRoute,
-    merges::{
-        MergeTitlesRoute,
-        MergesRoute,
-    },
+    merges::MergeTitlesRoute,
     notes::NotesRoute,
     roles::RolesRoute,
     rows::RowsRoute,
-    runs::RunsRoute,
     steps::StepsRoute,
     stream::{
         Held,
@@ -148,7 +144,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 26] = [
+pub(crate) const QUESTIONS: [Question; 24] = [
     Question::whole::<TasksRoute>(
         Holds::Nothing,
         include_str!("../answers/page.tasks.json"),
@@ -166,17 +162,9 @@ pub(crate) const QUESTIONS: [Question; 26] = [
         Holds::Nothing,
         include_str!("../answers/page.members.json"),
     ),
-    Question::whole::<MergesRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.merges.json"),
-    ),
     Question::whole::<MergeTitlesRoute>(
         Holds::Nothing,
         include_str!("../answers/page.merge_titles.json"),
-    ),
-    Question::whole::<RunsRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.runs.json"),
     ),
     Question::of::<DayRoute>(Holds::Nothing, include_str!("../answers/page.day.json")),
     // Ids, names, kinds and moments: a field with a mark, a pass or a message's words would make this `Holds::Secret`.

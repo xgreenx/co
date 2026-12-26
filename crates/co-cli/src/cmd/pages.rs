@@ -178,10 +178,17 @@ impl Pages<'_> {
                 let split = split.inspect_err(|error| tracing::warn!(%error, "co task show: the counts of its split"));
                 let split = split.map_or(UNREAD.to_owned(), |split| split.to_string());
                 let answer = match &last.answer {
-                    Some(why) => format!(
-                        "- First: {}\n- Side by side: {}\n- Tests: {}\n",
-                        why.first, why.beside, why.tests
-                    ),
+                    Some(why) => {
+                        let near = why.near.iter();
+                        let near = near.map(|near| format!("- Near rows: {near}\n"));
+                        format!(
+                            "- First: {}\n- Side by side: {}\n- Tests: {}\n{}",
+                            why.first,
+                            why.beside,
+                            why.tests,
+                            near.collect::<String>()
+                        )
+                    }
                     None => {
                         "- Nobody said yet why no other split is faster.\n".to_owned()
                     }

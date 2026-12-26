@@ -18,7 +18,10 @@ use std::{
         PathBuf,
     },
     slice,
-    sync::Mutex,
+    sync::{
+        Arc,
+        Mutex,
+    },
     thread,
 };
 
@@ -43,6 +46,7 @@ use serde::{
 use tempfile::TempDir;
 
 use crate::{
+    carry::TellsCompares,
     github::{
         GitHub,
         Result,
@@ -89,7 +93,6 @@ use crate::{
             NewestRaw,
             OPEN,
             OpenRaw,
-            PathsRaw,
             RELEASE,
             ReleaseAt,
             SQUASH,
@@ -97,6 +100,11 @@ use crate::{
             SquashAt,
             StateRaw,
             TipsRaw,
+        },
+        held::{
+            Ends,
+            Uncopied,
+            in_parts,
         },
         listed::ViewedPr,
         pause::Pauses,
@@ -139,9 +147,6 @@ use crate::{
             Branch,
             BranchRule,
             Comment,
-            CommitName,
-            Compared,
-            GitCommit,
             Listed,
             ListedIssue,
             MergeBase,
@@ -178,6 +183,8 @@ const RUNS: usize = 30;
 pub struct Gh {
     pub(crate) api: Api,
     files: Mutex<HashMap<String, KeptFiles>>,
+    /// The copies of the repositories; none where GitHub alone is asked.
+    pub(crate) copies: Option<Arc<dyn TellsCompares>>,
     /// What tests each main branch, asked at each look.
     mains: Box<dyn Fn() -> Vec<MainRow> + Send + Sync>,
 }
@@ -209,6 +216,7 @@ impl Gh {
                 heads: false,
             },
             files: Mutex::new(HashMap::new()),
+            copies: None,
             mains: Box::new(Vec::new),
         }
     }
@@ -266,6 +274,14 @@ impl Gh {
                 heads: true,
                 ..self.api
             },
+            ..self
+        }
+    }
+
+    /// The same, asking `copies` for what git itself holds of the repositories of the App's accounts.
+    pub fn copied_in(self, copies: Arc<dyn TellsCompares>) -> Self {
+        Self {
+            copies: Some(copies),
             ..self
         }
     }
@@ -375,63 +391,17 @@ impl Gh {
         Ok(self.api.of(&pr.repo).rest::<Pull>(&route)?.head.sha)
     }
 
-    /// The text of each of `paths` at `git_ref`, in one query.
-    fn texts_of(
-        &self,
-        repo: &Repo,
-        paths: &[&str],
-        git_ref: &str,
-    ) -> Result<HashMap<String, Option<String>>> {
-        let mut texts = HashMap::new();
-        let fields = FilesAt::fields(git_ref, paths);
-        let fields: Vec<(&str, &str)> = fields
-            .iter()
-            .map(|(name, at)| (name.as_str(), at.as_str()))
-            .collect();
-        let query = FilesAt::query(paths.len());
-        let mut found: FilesAt = self.api.repository(
-            repo,
-            &query,
-            &[&[("ref", git_ref)], &fields[..]].concat(),
-        )?;
-        if found.commit.is_none() {
-            return Err(GitHubError::NoRef {
-                repo: repo.to_owned(),
-                refs: git_ref.to_owned(),
-            });
-        }
-        for ((name, _), path) in fields.iter().zip(paths) {
-            // GitHub names each file it was asked for, null for one that is not there.
-            let file = found
-                .files
-                .remove(*name)
-                .ok_or_else(|| GitHubError::Shape {
-                    what: format!("{path} of {repo} at {git_ref}"),
-                    answer: "no answer for this file".to_owned(),
-                })?;
-            let text = match file {
-                Some(blob) => Some(blob.text.ok_or_else(|| GitHubError::NoText {
-                    repo: repo.to_owned(),
-                    path: (*path).to_owned(),
-                })?),
-                None => None,
-            };
-            texts.insert((*path).to_owned(), text);
-        }
-        Ok(texts)
-    }
-
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
     /// reaches GitHub's cap, the PR's own list, read while GitHub holds the same head on both sides of it.
-    fn open_files(&self, pr: &PullRequest) -> Result<Vec<FileDiff>> {
-        match self.compare(
-            &pr.reference.repo,
-            &format!("refs/heads/{}", pr.base),
-            pr.head_sha.as_str(),
-        ) {
+    fn open_files(
+        &self,
+        github: &Uncopied<'_>,
+        pr: &PullRequest,
+    ) -> Result<Vec<FileDiff>> {
+        match github.compare(&format!("refs/heads/{}", pr.base), pr.head_sha.as_str()) {
             Ok(compare) => Ok(compare.files),
             Err(GitHubError::Capped { .. }) => {
-                let files = self.pr_files(&pr.reference)?;
+                let files = github.files(pr.reference.number)?;
                 let now = self.pr_head(&pr.reference)?;
                 if now != pr.head_sha {
                     return Err(GitHubError::Moved {
@@ -580,7 +550,7 @@ impl GitHub for Gh {
         &self,
         prs: &[PullRequestRef],
     ) -> Result<Answers<Option<Vec<String>>>> {
-        self.api.each::<PathsRaw, _>(prs)
+        self.paths(prs)
     }
 
     fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
@@ -594,7 +564,8 @@ impl GitHub for Gh {
         self.api.each::<SettledRaw, _>(prs)
     }
 
-    /// Every path the PR changes at `pr.head_sha`, with the old path of each rename. An open PR's come from one
+    /// Every path the PR changes at `pr.head_sha`, with the old path of each rename: from a copy, between the two commits
+    /// that `pr` names. Else an open PR's come from one
     /// compare of its base branch with that commit, since a push may move the PR's own list; GitHub resolves a short
     /// name to a tag first, so the base is named as its branch. Where that compare reaches GitHub's cap of 300 files,
     /// the PR's own list is read instead, and holds only while GitHub's head is `pr.head_sha` after it. A merged PR's
@@ -613,11 +584,22 @@ impl GitHub for Gh {
                 return Ok(paths.clone());
             }
         }
-        let files = if open {
-            self.open_files(pr)?
-        } else {
-            self.pr_files(&pr.reference)?
-        };
+        let files = self.held(
+            &pr.reference.repo,
+            |copy| match &pr.base_sha {
+                Some(base) => Ends {
+                    base: base.clone(),
+                    head: pr.head_sha.clone(),
+                    files: pr.changed_count,
+                }
+                .listed(copy, &pr.reference),
+                None => self.ends(&pr.reference)?.listed(copy, &pr.reference),
+            },
+            |github| match open {
+                true => self.open_files(github, pr),
+                false => github.files(pr.reference.number),
+            },
+        )?;
         // A path whose type changes, as from a link to a file, stands there twice: removed and added.
         let named: HashSet<&str> =
             files.iter().map(|file| file.filename.as_str()).collect();
@@ -647,68 +629,72 @@ impl GitHub for Gh {
     }
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
-        let route = format!("repos/{}/pulls/{}/files?per_page=100", pr.repo, pr.number);
-        let files: Vec<FileDiff> = self.api.of(&pr.repo).list(&route)?;
-        if files.len() >= PR_FILES {
-            return Err(GitHubError::Capped {
-                what: pr.to_string(),
-                listed: files.len(),
-                cap: PR_FILES,
-            });
-        }
-        Ok(files)
+        self.held(
+            &pr.repo,
+            |copy| self.ends(pr)?.files(copy, pr),
+            |github| github.files(pr.number),
+        )
     }
 
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
-        let commit: GitCommit = self
-            .api
-            .of(repo)
-            .rest(&format!("repos/{repo}/git/commits/{sha}"))?;
-        Ok(commit
-            .parents
-            .into_iter()
-            .map(|parent| parent.sha)
-            .collect())
+        self.held(
+            repo,
+            |copy| copy.parents(repo, sha),
+            |github| github.parents(sha),
+        )
     }
 
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {
-        let compare: Compare = self
-            .api
-            .of(repo)
-            .compared::<Compared>(repo, base, head)?
-            .into();
-        if compare.files.len() >= COMPARE_FILES {
-            return Err(GitHubError::Capped {
-                what: format!("{repo}'s compare of {base} with {head}"),
-                listed: compare.files.len(),
-                cap: COMPARE_FILES,
-            });
-        }
-        Ok(compare)
+        self.held_between(
+            repo,
+            (base, head),
+            |copy, ends| copy.compare(repo, ends),
+            |github| github.compare(base, head),
+        )
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
-        let standing: Standing =
-            self.api.of(repo).compared(repo, ancestor.as_str(), head)?;
-        Ok(standing.status != Side::Lacking)
+        self.held_between(
+            repo,
+            (ancestor.as_str(), head),
+            |copy, (older, newer)| copy.holds(repo, newer, older),
+            |github| {
+                let standing: Standing = github.compared(ancestor.as_str(), head)?;
+                Ok(standing.status != Side::Lacking)
+            },
+        )
     }
 
     fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64> {
-        let ahead: Ahead = self.api.of(repo).compared(repo, base.as_str(), head)?;
-        Ok(ahead.ahead_by)
+        self.held_between(
+            repo,
+            (base.as_str(), head),
+            |copy, ends| Ok(copy.commits(repo, ends)?.len() as u64),
+            |github| Ok(github.compared::<Ahead>(base.as_str(), head)?.ahead_by),
+        )
     }
 
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha> {
-        let shared: MergeBase = self.api.of(repo).compared(repo, base, head)?;
-        Ok(shared.merge_base_commit.sha)
+        self.held_between(
+            repo,
+            (base, head),
+            |copy, ends| copy.fork(repo, ends),
+            |github| {
+                let shared: MergeBase = github.compared(base, head)?;
+                Ok(shared.merge_base_commit.sha)
+            },
+        )
     }
 
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>> {
-        let commits: Vec<CommitName> = self.api.of(&pr.repo).list(&format!(
-            "repos/{}/pulls/{}/commits?per_page=100",
-            pr.repo, pr.number
-        ))?;
-        Ok(commits.into_iter().map(|commit| commit.sha).collect())
+        self.held(
+            &pr.repo,
+            |copy| {
+                let ends = self.ends(pr)?;
+                copy.commits(&pr.repo, (&ends.base, &ends.head))
+            },
+            |github| github.commits(pr.number),
+        )
     }
 
     fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
@@ -1010,21 +996,29 @@ impl GitHub for Gh {
         paths: &[&str],
         git_ref: &str,
     ) -> Result<HashMap<String, Option<String>>> {
-        let batches: Vec<&[&str]> = paths.chunks(FilesAt::BATCH).collect();
-        let mut texts = HashMap::new();
-        for together in batches.chunks(AT_ONCE) {
-            thread::scope(|scope| {
-                let asked = together
-                    .iter()
-                    .map(|batch| scope.beside(|| self.texts_of(repo, batch, git_ref)));
-                let asked: Vec<_> = asked.collect();
-                for answer in asked.into_iter().map(ScopedAnswer::joined) {
-                    texts.extend(answer?);
+        // What a commit holds never changes; where a branch stands is GitHub's to say.
+        self.held_between(
+            repo,
+            (git_ref, git_ref),
+            |copy, (at, _)| in_parts(paths, |some| copy.texts(repo, at, some)),
+            |github| {
+                let batches: Vec<&[&str]> = paths.chunks(FilesAt::BATCH).collect();
+                let mut texts = HashMap::new();
+                for together in batches.chunks(AT_ONCE) {
+                    thread::scope(|scope| {
+                        let asked = together
+                            .iter()
+                            .map(|batch| scope.beside(|| github.texts(batch, git_ref)));
+                        let asked: Vec<_> = asked.collect();
+                        for answer in asked.into_iter().map(ScopedAnswer::joined) {
+                            texts.extend(answer?);
+                        }
+                        Ok::<_, GitHubError>(())
+                    })?;
                 }
-                Ok::<_, GitHubError>(())
-            })?;
-        }
-        Ok(texts)
+                Ok(texts)
+            },
+        )
     }
 
     fn published(&self, release: &ReleaseRef) -> Result<bool> {

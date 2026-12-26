@@ -1,5 +1,7 @@
 //! `co take`: what it gives, prints and tells.
 
+use co_watch::alsochanged::Changing;
+
 use super::*;
 
 /// Break: take the task without a row, and it lists nothing it was asked for.
@@ -27,6 +29,35 @@ fn a_take_prints_the_steps_of_its_row() {
         case.task
     );
     assert!(ran.out.contains(&told), "{}", ran.out);
+}
+
+/// Breaks: ask for no request; name the repository among the files; ask about the requests of the row itself too; or print
+/// nothing of the answer.
+#[test]
+fn a_take_names_the_requests_that_change_functions_of_its_files() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let request: PullRequestRef = "https://github.com/ada/company/pull/77"
+        .parse()
+        .expect("a request");
+    let changing = Changing {
+        request: request.clone(),
+        author: Some("dev-3".to_owned()),
+        functions: [("docs/flow.md".to_owned(), ["steps".to_owned()].into())].into(),
+    };
+    post.1.lock().expect("the queue").also = AlsoChanged(vec![changing]);
+
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let told = format!("- {request} by dev-3: `steps` in docs/flow.md\n");
+    assert!(ran.out.contains(&told), "{}", ran.out);
+    let begun = post.1.lock().expect("the queue").begun.take();
+    let begun = begun.expect("it asked");
+    assert_eq!(begun.repos, [REPO.parse().expect("a repository")].into());
+    assert_eq!(begun.files, ["docs/flow.md".to_owned()].into());
 }
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the

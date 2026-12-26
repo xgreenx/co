@@ -1,8 +1,11 @@
 //! The words of a text, and the records that share most of them.
 
-use std::collections::{
-    BTreeMap,
-    BTreeSet,
+use std::{
+    borrow::Borrow,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
 };
 
 use co_core::{
@@ -50,34 +53,56 @@ impl Terms {
         &self,
         records: impl IntoIterator<Item = (I, R, Terms)>,
     ) -> Vec<(usize, R)> {
-        let records: Vec<(I, R, Terms)> = records.into_iter().collect();
-        let texts = Okapi::of(records.iter().map(|(_, _, words)| words.count()));
+        let weighed = self.weighed(records).into_iter();
+        weighed.map(|near| (near.held, near.record)).collect()
+    }
+
+    /// The same, each with what the words it shares weigh.
+    pub(crate) fn weighed<I: Ord, R, W: Borrow<Terms>>(
+        &self,
+        records: impl IntoIterator<Item = (I, R, W)>,
+    ) -> Vec<Weighed<R>> {
+        let records: Vec<(I, R, W)> = records.into_iter().collect();
+        let texts = Okapi::of(records.iter().map(|(_, _, words)| words.borrow().count()));
         let holding: BTreeMap<&str, usize> = self
             .0
             .iter()
             .map(|word| {
                 let holding = records
                     .iter()
-                    .filter(|(_, _, Terms(words))| words.contains(word));
+                    .filter(|(_, _, words)| words.borrow().0.contains(word));
                 (word.as_str(), holding.count())
             })
             .collect();
-        let mut near: Vec<(f64, I, usize, R)> = records
+        let mut near: Vec<(I, Weighed<R>)> = records
             .into_iter()
             .filter_map(|(id, record, words)| {
+                let words = words.borrow();
                 let held: Vec<&String> = self.0.intersection(&words.0).collect();
                 let weigh = |word: &&String| {
                     texts.weight(holding[word.as_str()], 1, words.count())
                 };
-                let weight = held.iter().map(weigh).sum();
-                (!held.is_empty()).then_some((weight, id, held.len(), record))
+                let near = Weighed {
+                    weight: held.iter().map(weigh).sum(),
+                    held: held.len(),
+                    record,
+                };
+                (near.held > 0).then_some((id, near))
             })
             .collect();
-        near.sort_by(|(a, one, ..), (b, other, ..)| {
-            b.total_cmp(a).then_with(|| other.cmp(one))
+        near.sort_by(|(one, a), (other, b)| {
+            b.weight.total_cmp(&a.weight).then_with(|| other.cmp(one))
         });
-        near.into_iter()
-            .map(|(_, _, held, record)| (held, record))
-            .collect()
+        near.into_iter().map(|(_, near)| near).collect()
     }
+}
+
+/// A record that shares words with a text.
+pub(crate) struct Weighed<R> {
+    /// What those words weigh together.
+    pub weight: f64,
+    /// How many they are.
+    pub held: usize,
+    /// The record.
+    pub record: R,
 }

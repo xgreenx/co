@@ -24,11 +24,13 @@ use co_core::{
 };
 use co_github::{
     Connections,
+    Copies,
     Counts,
     FetchLogin,
     Gh,
     Reach,
     Source,
+    TellsCompares,
 };
 use co_watch::{
     ownlogin::Refused,
@@ -42,6 +44,18 @@ use crate::cmd::reading::AppReads;
 const NO_GH: &str = "/dev/null/gh";
 /// Where a rehearsal fetches from: no repository can stand there.
 const NO_REPOSITORY: &str = "file:///dev/null/";
+
+/// What a daemon's reads of GitHub tell and ask on their way.
+pub struct GitHubParts<'a> {
+    /// The jobs a head is tested by.
+    pub watched: &'a LiveRows,
+    /// Hears of each account the App gives no token for.
+    pub refused: &'a Refused,
+    /// Hears of each call.
+    pub asked: &'a Counts,
+    /// Tell what git itself holds.
+    pub copies: &'a Arc<Copies>,
+}
 
 /// What a daemon serves.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,14 +79,16 @@ impl Serves {
     }
 
     /// GitHub through the real `gh` of the main checkout `main`, past the shims, read as the App where it is installed;
-    /// over connections of the daemon's own where they can be had; for a rehearsal a `gh` that never starts. `refused` hears of each account the App gives no token for,
-    /// `asked` of each call. For the company a head counts as tested by the jobs that `watched` names then.
+    /// over connections of the daemon's own where they can be had; for a rehearsal a `gh` that never starts. For the company a head counts as tested by the jobs that are watched then.
     pub fn github(
         &self,
         main: &Path,
-        watched: &LiveRows,
-        refused: &Refused,
-        asked: &Counts,
+        GitHubParts {
+            watched,
+            refused,
+            asked,
+            copies,
+        }: GitHubParts<'_>,
     ) -> Gh {
         match self {
             Serves::Company | Serves::Copy(_) => {
@@ -89,7 +105,10 @@ impl Serves {
                     // Nothing takes new settings there.
                     Serves::Copy(_) | Serves::Rehearsal(_) => reads.github(gh),
                 };
-                let github = github.counted_in(asked.clone()).hearing_limits();
+                let github = github
+                    .counted_in(asked.clone())
+                    .hearing_limits()
+                    .copied_in(Arc::clone(copies) as Arc<dyn TellsCompares>);
                 match Reach::github(&env).and_then(Connections::to) {
                     Ok(connections) => github.over(connections),
                     Err(error) => {
