@@ -596,6 +596,6 @@ fn a_fetch_has_the_user_s_home_only_where_that_signs_in() {
     };
     let (home, copy) = home_of(FetchLogin::Nobody);
     assert_eq!(home, copy);
-    let (home, _) = home_of(FetchLogin::Home);
+    let (home, _) = home_of(FetchLogin::Helper(String::new()));
     assert_eq!(home, env::var("HOME").expect("the user's home"));
 }
