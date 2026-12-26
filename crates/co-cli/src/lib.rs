@@ -14,6 +14,7 @@
 pub mod cmd {
     pub mod agent;
     pub mod awaited;
+    pub mod callers;
     pub mod claude;
     pub mod company;
     pub mod daemon;
@@ -73,21 +74,22 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use about::About;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
+use cmd::awaited::WaitList;
 use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
-use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
+use cmd::msg::{Desk, Msg, MsgCommand};
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
-    disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
-    limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs,
-    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, run::start::StartCommand,
-    self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs,
-    task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
+    agent::AgentArgs, awaited::WaitCommand, callers::CallersArgs, claude::ClaudeArgs, company::CompanyArgs,
+    daemon::DaemonArgs, disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs,
+    ledger::LedgerArgs, limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs,
+    page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
+    run::start::StartCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs,
+    staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
     update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
@@ -103,6 +105,7 @@ use co_staff::profile::Profile;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
+use co_watch::costs::Ran;
 use jiff::Timestamp;
 use landing::Landing;
 use piped::{Output, Piped};
@@ -846,7 +849,63 @@ pub struct Cli {
     command: Area,
 }
 
+/// A command that runs, for the record of how long each takes.
+pub struct Timed {
+    /// Its name, without what it was given: `pr state`; none for one that waits.
+    name: Option<String>,
+    began: Instant,
+}
+
+impl Timed {
+    /// Adds how long it ran to the record. That it can't stops no command.
+    pub fn note(self) {
+        let Some(name) = self.name else { return };
+        let noted = Home::of_env().and_then(|home| {
+            let version = Provenance::here().to_string();
+            Ran::of(&home).note(&version, &name, self.began.elapsed())
+        });
+        if let Err(error) = noted {
+            tracing::debug!(%error, "how long the command ran was not written down");
+        }
+    }
+}
+
 impl Cli {
+    /// The command line of this process, or its exit as clap says what is wrong with it.
+    pub fn timed() -> (Cli, Timed) {
+        let began = Instant::now();
+        let matches = Cli::command().get_matches();
+        let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.format(&mut Cli::command()).exit());
+        let mut name = Vec::new();
+        let mut at = &matches;
+        while let Some((word, below)) = at.subcommand() {
+            name.push(word);
+            at = below;
+        }
+        let name = (!cli.waits()).then(|| name.join(" "));
+        (cli, Timed { name, began })
+    }
+
+    /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
+    pub fn waits(&self) -> bool {
+        matches!(
+            self.command,
+            Area::Timeout(_)
+                | Area::Claude(_)
+                | Area::Slack(_)
+                | Area::Daemon(_)
+                | Area::Page(_)
+                | Area::Update(_)
+                | Area::Version(_)
+                | Area::Run(_)
+                | Area::Start(_)
+                | Area::Agent(_)
+                | Area::Watch(WatchArgs::Webhook)
+                | Area::Wait(WaitCommand::List(WaitList { follow: true, .. }))
+                | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))))
+        )
+    }
+
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
@@ -932,7 +991,8 @@ pub enum Area {
     Word(WordCommand),
     /// The company's application in Slack, and what the team does in its threads.
     Slack(SlackArgs),
-    /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
+    /// `next`, `github` and `webhook`: what waits on the caller, what the daemon asked of GitHub, and GitHub's webhook
+    /// deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
     /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`,
@@ -974,6 +1034,9 @@ pub enum Area {
     /// Which merge lines merge by themselves.
     #[command(subcommand)]
     SelfMerge(SelfMergeCommand),
+    /// Who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
+    #[command(subcommand)]
+    Callers(CallersArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
@@ -1026,6 +1089,7 @@ impl Command for Area {
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
             Area::SelfMerge(args) => args.queue(),
+            Area::Callers(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
@@ -1082,6 +1146,7 @@ impl Command for Area {
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
             Area::SelfMerge(args) => checked.hand(ctx, args),
+            Area::Callers(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),

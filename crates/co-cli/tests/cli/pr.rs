@@ -232,11 +232,11 @@ impl Case {
             format!("\"pr view {SHOP} \"*) echo '{}' ;;", viewed(SHOP)),
             format!("*\" repos/ada/shop/pulls/4/files\"*) echo '{changed}' ;;"),
             format!(
-                "*\" at=refs/pull/4/head:licences.toml \"*) echo \"{}\" ;;",
+                "*\" file=refs/pull/4/head:licences.toml \"*) echo \"{}\" ;;",
                 added.replace('"', "\\\"")
             ),
             format!(
-                "*\" at=HEAD:licences.toml \"*) echo \"{}\" ;;",
+                "*\" file=HEAD:licences.toml \"*) echo \"{}\" ;;",
                 agreed.replace('"', "\\\"")
             ),
             format!("\"api repos/ada/shop/compare/\"*) echo '{compared}' ;;"),
@@ -690,6 +690,25 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     let reverts = FIRST.parse().ok();
     assert_eq!(args.requests(&[]).0, [MergeRequest { reverts, ..said }]);
     assert!(Merging::of(&[&[URL][..], &undone].concat()).is_err(), "nobody's word");
+}
+
+/// Breaks: merge a joint request named by its link as the repository's method has it; take the mark of a line at another
+/// head, or of another request.
+#[test]
+fn a_link_merges_as_the_line_at_its_head_says() {
+    let (head, other) = ("a".repeat(40), "b".repeat(40));
+    let args = Merging::of(&[URL, "--at", &head]).expect("a link");
+    for (line, joint) in [
+        (line("M-0001", URL, &head, true), true),
+        (line("M-0001", URL, &head, false), false),
+        (line("M-0001", URL, &other, true), false),
+        (line("M-0001", FIRST, &head, true), false),
+    ] {
+        let (requests, refused) = args.requests(slice::from_ref(&line));
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].joint, joint, "{line:?}");
+    }
 }
 
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.

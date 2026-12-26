@@ -54,12 +54,12 @@ impl Stops {
             }
             Record::PrHeld(hold) => {
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
-                holds.retain(|held| held.by != hold.by);
+                holds.retain(|held| (&held.by, &held.finder) != (&hold.by, &hold.finder));
                 holds.push(hold.clone());
             }
-            Record::PrUnheld(PrUnhold { pr, holder, .. }) => {
+            Record::PrUnheld(PrUnhold { pr, holder, finder, .. }) => {
                 if let Some(holds) = self.holds.get_mut(pr) {
-                    holds.retain(|held| held.by != *holder);
+                    holds.retain(|held| (&held.by, &held.finder) != (holder, finder));
                 }
             }
             _ => {}
@@ -73,7 +73,8 @@ impl Stops {
 }
 
 impl Mailroom {
-    /// The holds that stand on `pr`, one a member, in the order set.
+    /// The holds that stand on `pr`, in the order set: of each member its own, and one for each other whose finding it
+    /// holds it for.
     pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
         self.stops().holds.get(pr).map(Vec::as_slice).unwrap_or_default()
     }

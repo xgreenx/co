@@ -33,6 +33,9 @@ pub struct Judging<'a, L, F> {
     pub mains: &'a [MainRow],
     /// The check of the files its merge makes.
     pub files: &'a F,
+    /// Whether the daemon opened it: then what the settings leave to a person, by its repository or its paths, does not
+    /// keep it. Everything else does.
+    pub own: bool,
 }
 
 /// One thing that keeps a request from merging by itself.
@@ -211,7 +214,7 @@ impl Leaves {
                 StopKind::ForGood | StopKind::Conflict | StopKind::Rule | StopKind::Draft | StopKind::Run => {
                     "its author clears it"
                 }
-                StopKind::Held => "who holds it lets it go",
+                StopKind::Held => "whose word ends the hold lets it go",
                 StopKind::Review => "a reviewer clears it",
                 StopKind::Company | StopKind::Owners(_) | StopKind::ToRead => {
                     "read it, then merge by hand or have it cleared"
@@ -417,7 +420,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         by: &Judging<'_, impl MergeLines, impl HeadFiles>,
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
-        let Judging { lines, mains, files } = *by;
+        let Judging {
+            lines,
+            mains,
+            files,
+            own,
+        } = *by;
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Found::short(None, vec![Leaves::Unlinked]));
@@ -444,6 +452,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let request = Self::request(&line, sha);
         let (judged, act) = self.judged(github, mains, &request, &state)?;
         leaves.extend(judged);
+        if own {
+            leaves.retain(|why| !matches!(why, Leaves::ByHand(_)));
+        }
         if leaves.is_empty() {
             leaves.extend(Leaves::files(files, &request, self.only_settings(&state))?);
         }

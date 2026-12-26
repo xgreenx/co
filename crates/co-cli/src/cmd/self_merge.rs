@@ -166,6 +166,7 @@ impl Judged {
             lines: &Told(place),
             mains: &mains,
             files: &files,
+            own: false,
         };
         let found = prs.iter().map(|pr| co.tried(&github, &by, pr)).collect();
         Ok(Judged { mains, found })

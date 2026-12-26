@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use co_core::{Clock, IfThere as _};
 use co_sys::{FreeSpace as _, Size};
 
+use crate::clone::Clones;
 use crate::log::{Record, RunLog, Take};
 use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};
 use crate::users::{Users, UsersError};
@@ -99,7 +100,7 @@ impl Run<'_> {
     fn take(&self, kind: KindName, name: &str) -> io::Result<Option<String>> {
         let folder = self.disk.home.join(name);
         let used = |folder: &Path| Disk::used(folder, &(self.users)());
-        let Goods { paths, held, .. } = match self.disk.examine(kind, &folder, &used)? {
+        let Goods { paths, held, .. } = match self.disk.examine(kind, &folder, &used, &Clones::of(self.disk.runner))? {
             Examined::Nothing => return Ok(None),
             Examined::Stays(why) => return Ok(Some(why)),
             Examined::Goes(goods) => goods,

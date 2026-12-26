@@ -14,7 +14,7 @@ use co_messages::messages::record::MessageId;
 use co_store::raised::TellsQuestions;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -289,7 +289,7 @@ impl FreshStart<'_> {
     fn since(&self) -> BTreeMap<&str, At> {
         let FreshStart { served, roster, .. } = *self;
         let members = roster.members().iter().filter(|member| {
-            let named = served.serves(&member.name);
+            let named = served.serves(&member.name, &member.role);
             named && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
         });
         let since =
@@ -347,7 +347,7 @@ impl FreshStart<'_> {
             let named = self
                 .roster
                 .by_session(session)
-                .is_some_and(|member| rule.members.serves(&member.name));
+                .is_some_and(|member| rule.members.serves(&member.name, &member.role));
             if named
                 && !over.contains_key(session)
                 && let Some(reviews) = judged.over(rule)
@@ -375,7 +375,7 @@ impl FreshStart<'_> {
             return Ok(BTreeMap::new());
         }
         let roster = self.roster;
-        let plan = |id: &str| store.text(id, TaskFile::Plan);
+        let plan = |id: &str| store.plan(id);
         let open = Open::of(store)?;
         let told = questions.named_in(store, open.tasks())?;
         let wrote = |session: &str, ended: At| {

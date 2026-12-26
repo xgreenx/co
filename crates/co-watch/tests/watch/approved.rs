@@ -4,8 +4,9 @@
 use std::sync::Arc;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
+use co_core::{Body, Decision, Group, MergesWithoutOwner, PrLinked, PrState, StaffLimits, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, pull, resolved, session, subject, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
@@ -125,7 +126,7 @@ impl Merges {
         let passed = self.desk.duties.turn(&mut Approved {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
             room: Arc::clone(&self.desk.room),
-            config: Config::load(&Build::compiled()).unwrap(),
+            settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
         });
@@ -266,6 +267,7 @@ fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
         by: LEAD.into(),
         at: "2026-12-17T12:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
+        finder: None,
     };
     merges.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     let held = "the end of dry-team-lead's hold, set 2026-12-17T12:00:00+00:00: The index is missing.";

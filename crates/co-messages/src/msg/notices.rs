@@ -9,24 +9,24 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{
-    At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, TEAM_LEAD, WATCHER, Whole as _,
-};
+use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, TEAM_LEAD, WATCHER, Whole as _};
 use co_store::called::called;
 use co_store::publish::{LATE, Stall};
+use co_store::settings::Settings;
 use co_store::store::{ReadStore, StoreError, Unpublished};
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 use thiserror::Error;
 
 use crate::envelope::{
-    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, Recipient, SentTo, SizedAsk,
-    SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, UnwokenAsk, UnwokenRoute, WOKEN_LIMIT,
+    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MergeAsk, Recipient, SentTo,
+    SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, UnwokenAsk, UnwokenRoute,
+    WOKEN_LIMIT,
 };
 use crate::members::{Reach, Staff};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{MessageId, Record, Sent, Wake};
+use crate::messages::record::{MergeLine, MessageId, Record, Sent, Wake, What};
 use crate::messages::room::Room;
 use crate::send::Dispatched;
 use co_store::roster::Directory;
@@ -325,34 +325,74 @@ pub struct WatcherSends {
     /// The time each message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// What the members never take: a message to a role passes over one it keeps.
-    pub limits: Arc<StaffLimits>,
+    pub settings: Settings,
 }
 
 impl WatcherSends {
     /// Logs `text` to `address` from the watcher, a notice when `notice` and otherwise a message that waits on an
     /// answer, reaching its recipients as `wake` says, and answers its id.
     pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
-        self.log(address, text, wake, |sent| Sent { notice, ..sent })
+        self.log(address, text, wake, |sent| (Sent { notice, ..sent }, None))
     }
 
     /// As [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
     /// back.
     pub fn ask(&self, address: &str, text: &str, wake: Wake) -> Result<MessageId, NoticeError> {
-        self.log(address, text, wake, |sent| Sent {
-            notice: false,
-            asks_back: true,
-            ..sent
+        self.log(address, text, wake, |sent| {
+            let ask = Sent {
+                notice: false,
+                asks_back: true,
+                ..sent
+            };
+            (ask, None)
         })
     }
 
-    /// Logs what `shaped` makes of the watcher's notice. The staff is read before the mailroom's lock; under it, only
-    /// the choice of recipient and the append run.
+    /// Logs the watcher's own merge line `merge`, which `text` tells a team lead of as a notice. One that stands on the
+    /// same head already is written no second time.
+    pub fn merge_line(&self, merge: &MergeAsk, text: &str) -> Result<(), NoticeError> {
+        let stands = |mailroom: &Mailroom| {
+            let mut lines = mailroom.last_merge_lines(&merge.pr);
+            lines.any(|line| line.by == WATCHER && line.sha == merge.sha)
+        };
+        if self.room.read(stands) {
+            return Ok(());
+        }
+        let line = |sent: Sent| {
+            let MergeAsk {
+                pr,
+                sha,
+                tested_on,
+                joint,
+                unnamed,
+                by_itself,
+            } = merge.clone();
+            let line = Record::MergeLine(MergeLine {
+                id: sent.id,
+                by: sent.sender.clone(),
+                pr,
+                sha,
+                tested_on: Some(tested_on),
+                joint,
+                unnamed,
+                by_itself,
+                what: What::said(&sent.text),
+            });
+            (sent, Some(line))
+        };
+        // A manager who has not read a text yet is not sent the same again, and the line would go with it.
+        let text = format!("{text}\nIts head: {}", merge.sha);
+        self.log(TEAM_LEAD, &text, Wake::Ride, line).map(drop)
+    }
+
+    /// Logs what `shaped` makes of the watcher's notice, with the record that goes with it. The staff is read before the
+    /// mailroom's lock; under it, only the choice of recipient and the append run.
     fn log(
         &self,
         address: &str,
         text: &str,
         wake: Wake,
-        shaped: impl Fn(Sent) -> Sent,
+        shaped: impl Fn(Sent) -> (Sent, Option<Record>),
     ) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -377,7 +417,8 @@ impl WatcherSends {
             }
             to => (address, to?),
         };
-        let (address, to) = match reach.but_off(to, &self.limits) {
+        let set = self.settings.now();
+        let (address, to) = match reach.but_off(to, &set.limits) {
             Ok(to) => (address, to),
             Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
         };
@@ -389,10 +430,11 @@ impl WatcherSends {
                 at,
                 wake,
             };
-            let draft = shaped(notice.sent(mailroom.next_id()));
-            let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &self.limits)?;
+            let (draft, more) = shaped(notice.sent(mailroom.next_id()));
+            let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &set.limits)?;
             let sent = Sent { to, ..draft };
-            Ok::<_, NoticeError>((vec![Record::Sent(sent.clone())], sent.id))
+            let records = [Record::Sent(sent.clone())].into_iter().chain(more).collect();
+            Ok::<_, NoticeError>((records, sent.id))
         };
         self.room
             .append(staged, |_, id| id)

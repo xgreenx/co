@@ -87,6 +87,7 @@ impl Told {
             by: "dev-1".to_owned(),
             at: "2026-12-23T10:00:00+00:00".parse()?,
             reason: "it drops the old column".to_owned(),
+            finder: None,
         })
     }
 }
@@ -394,6 +395,22 @@ impl Desk {
         Ok(self)
     }
 
+    /// [`Desk::asking_no_run`], where the settings check of a merge stands for a check on GitHub.
+    pub(crate) fn asking_the_settings_check(mut self) -> Outcome<Desk> {
+        let by_itself = SelfMerges {
+            repos: Vec::new(),
+            settings_check: true,
+            by_hand: Vec::new(),
+            by_hand_paths: Vec::new(),
+        };
+        self.config.approvals.merge = Table {
+            by_itself: Some(by_itself),
+            ..Table::of(BTreeMap::new(), Vec::new())
+        }
+        .read()?;
+        Ok(self)
+    }
+
     /// The same desk where the company names next pieces to `served`.
     pub(crate) fn naming(mut self, served: ForWhom) -> Desk {
         self.config.routing.next_piece = served;
@@ -609,28 +626,49 @@ struct Table<'t> {
     asked: Vec<Asked>,
     tested: Vec<Tested>,
     own_checks: BTreeMap<&'t str, Vec<&'t str>>,
+    #[serde(rename = "self", skip_serializing_if = "Option::is_none")]
+    by_itself: Option<SelfMerges>,
+}
+
+/// `[gate.merge.self]`.
+#[derive(Serialize)]
+struct SelfMerges {
+    repos: Vec<&'static str>,
+    settings_check: bool,
+    by_hand: Vec<&'static str>,
+    by_hand_paths: Vec<&'static str>,
 }
 
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
 /// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
 /// `own_checks` names in a repo stand for the reviews every PR needs. `tested` are the runs that changes ask for.
 fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome<MergeTable> {
-    let table = Table {
-        opener: BTreeMap::from([("*", "app")]),
-        merger: BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)]),
-        method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
-        retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
-        routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
-        asked: vec![Asked {
-            repos: vec![SECOND_REPO],
-            globs: vec!["live/**"],
-            role: "team-lead",
-            check: "on-testnet",
-        }],
-        tested,
-        own_checks,
-    };
-    Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)
+    Table::of(own_checks, tested).read()
+}
+
+impl<'t> Table<'t> {
+    fn of(own_checks: BTreeMap<&'t str, Vec<&'t str>>, tested: Vec<Tested>) -> Table<'t> {
+        Table {
+            opener: BTreeMap::from([("*", "app")]),
+            merger: BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)]),
+            method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
+            retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
+            routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
+            asked: vec![Asked {
+                repos: vec![SECOND_REPO],
+                globs: vec!["live/**"],
+                role: "team-lead",
+                check: "on-testnet",
+            }],
+            tested,
+            own_checks,
+            by_itself: None,
+        }
+    }
+
+    fn read(&self) -> Outcome<MergeTable> {
+        Ok(serde_json::from_str(&serde_json::to_string(self)?)?)
+    }
 }
 
 /// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.

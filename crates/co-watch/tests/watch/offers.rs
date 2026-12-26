@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
-use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal};
+use co_core::{Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, StaffLimits};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{FakeGitHub, nothing_before};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, commit_id, session, verdict_of};
 use co_github::{Act, Head, Login, MergeMethod, Seen};
 use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
@@ -123,8 +124,7 @@ impl Desk {
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),
             clock: Arc::new(StoppedAt(now)),
-            limits: Arc::default(),
-            roles: Arc::new(Build::compiled().roles().expect("the roles")),
+            settings: settings(StaffLimits::default()),
         };
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
         let news = OfferNews::of(Arc::clone(&room));
@@ -423,6 +423,7 @@ fn a_held_or_listed_request_is_not_offered() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     };
     desk.add(Record::PrHeld(hold));
     assert_eq!(desk.passes(0).1, []);
@@ -431,6 +432,8 @@ fn a_held_or_listed_request_is_not_offered() {
         holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: desk.now.into(),
+        finder: None,
+        yes: None,
     }));
     let own = Awaited {
         n: 7,
@@ -550,6 +553,7 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     }));
     assert_eq!(desk.passes(1).0, 1);
     desk.add(Record::PrUnheld(PrUnhold {
@@ -557,6 +561,8 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
         holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: desk.now.into(),
+        finder: None,
+        yes: None,
     }));
     assert_eq!(desk.passes(1).0, 1);
 }
@@ -624,6 +630,7 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     }));
     rang("a hold");
     desk.room.moved(Part::Store);

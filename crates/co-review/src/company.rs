@@ -261,7 +261,7 @@ pub trait Named: TellsQuestions {
         let mut named = false;
         for task in &open {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
-            let rows = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            let rows = store.plan(&task.id)?.rows();
             named = !task.row_lefts.is_empty() || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
                 break;
@@ -449,10 +449,7 @@ impl Company<'_> {
         let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_deref()?);
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
-        let others = |id: &str| {
-            let text = self.store.as_ref().text(id, TaskFile::Plan)?;
-            Ok::<_, CompanyError>(Plan::from(text.as_str()))
-        };
+        let others = |id: &str| Ok::<_, CompanyError>(self.store.as_ref().plan(id)?);
         let over = |held: &str| -> Result<String, CompanyError> {
             if let Some(refusal) = given(held) {
                 return Err(refusal.into());

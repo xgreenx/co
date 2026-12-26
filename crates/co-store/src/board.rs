@@ -6,12 +6,14 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::settings::Settings;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Body, Group, Orbit, PullRequestRef, Refusal, Refuses, RouteName, StaffLimits, StoreJson, TaskId};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::order::{Base, OrderError, Orders};
+use crate::publish::UNPUBLISHED;
 use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use crate::roster::{RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
@@ -56,7 +58,7 @@ pub struct Boards {
     /// The log `co publish` writes, which the table names while commits wait.
     pub publish_log: PathBuf,
     /// What the standing members never take.
-    pub limits: StaffLimits,
+    pub settings: Settings,
     /// The decisions' counts, read at each ask.
     pub decisions: Box<DecisionCounts>,
     /// The questions asked in the tasks.
@@ -68,9 +70,11 @@ impl Boards {
     pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
         let decisions = (self.decisions)(&self.store);
         Ok(Printed(match form {
-            Form::Json => Board::asked(&self.store, &self.limits, |tasks| self.questions.of(tasks))?
-                .with_decisions(&decisions)
-                .to_json()?,
+            Form::Json => Board::asked(&self.store, &self.settings.now().limits, |tasks| {
+                self.questions.of(tasks)
+            })?
+            .with_decisions(&decisions)
+            .to_json()?,
             Form::Table => Table::of(&self.store, &self.publish_log, &decisions)?.to_string(),
         }))
     }
@@ -356,7 +360,7 @@ struct Document<'b> {
 /// `co task list`'s table: each task's place in the order of the tasks, or its orbit before the first order, then its id,
 /// step and title, the open ones in that order, then the closed ones;
 /// under an open task how many of the owner's decisions hold, with their page, and each PR merged or closed, else whose
-/// move it waits on; each task whose log does not load; and the store's commits origin does not have yet, with the
+/// move it waits on; each task whose log does not load; and the store's commits that origin should have by now, with the
 /// log of the `co publish` that pushes them.
 pub struct Table(String);
 
@@ -387,7 +391,8 @@ impl Table {
         for (task, error) in &lineup.broken {
             table += &format!("{task}  unreadable     {error}\n");
         }
-        if let Some(waiting) = store.unpublished()? {
+        let waiting = store.unpublished()?;
+        if let Some(waiting) = waiting.filter(|waiting| waiting.age(store.now()) > UNPUBLISHED) {
             table += &format!(
                 "{waiting} in {}; `co publish` logs why in {}\n",
                 store.root().display(),

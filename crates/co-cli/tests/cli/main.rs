@@ -4,6 +4,7 @@
 
 mod agent;
 mod awaited;
+mod callers;
 mod calls;
 mod chat_answers;
 mod chat_members;
@@ -15,6 +16,7 @@ mod cli;
 mod closed;
 mod command;
 mod company;
+mod compares;
 mod context;
 mod cut;
 #[cfg(target_os = "macos")]
@@ -71,6 +73,7 @@ mod slack;
 mod small;
 mod staff;
 mod stand_in;
+mod taking;
 mod task;
 mod ten_rows;
 mod tokens;

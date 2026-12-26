@@ -22,6 +22,7 @@ use crate::act::{
 };
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
+use crate::github::reader::AppLogin;
 use crate::{AskAgain, Gh, GitHub as _};
 
 /// How long after its start an act may still show on GitHub, where its doer was slow or failed.
@@ -46,7 +47,7 @@ pub struct Doers<'a, S, C> {
     /// The App's sign-in.
     pub app: S,
     /// The company's own programs.
-    pub programs: Programs<'a>,
+    pub programs: Programs,
     /// The folder of the locks: whoever starts an act holds the one of its page, in whatever process.
     pub locks: PathBuf,
     /// How GitHub is asked again whether a pull request merges, or for a run it has just made.
@@ -109,16 +110,19 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
     fn run(&self, start: Start<'_>, on: &dyn OnGitHub, lock: BorrowedFd<'_>) -> Ended {
         let Start { act, doer, before } = start;
-        let token = match doer {
+        let app = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
             Doer::Account(Account::App) => match self.token(act.repo()) {
-                Ok(token) => Some(token),
+                Ok(token) => Some(AppLogin {
+                    account: act.repo().owner().to_owned(),
+                    token,
+                }),
                 Err(why) => return Ended::Refused(why.to_string()),
             },
         };
         let sign = Sign {
-            token: token.as_deref(),
+            app: app.as_ref(),
             lock,
         };
         // With 405 and 409 GitHub answers how the pull request stands; any other no is to the call itself.
@@ -264,7 +268,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             Err(e) => return Err(ActError::Stands(format!("its lock can't be had: {e}"))),
         };
         let sign = Sign {
-            token: None,
+            app: None,
             lock: lock.file().as_fd(),
         };
         on.withdraw(self.github, sign)
@@ -287,7 +291,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         }
         for (id, _) in &left {
             let sign = Sign {
-                token: None,
+                app: None,
                 lock: lock.file().as_fd(),
             };
             pr.dismiss(self.github, *id, sign)?;

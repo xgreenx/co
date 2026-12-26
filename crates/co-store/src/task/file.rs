@@ -29,13 +29,21 @@ pub enum TaskFile {
     Meetings,
     /// What members in a vendor's CLI spent on it before their launchers recorded it, counted from the CLI's own store.
     ApiHistory,
-    /// What its pull requests' authors were asked and answered, and how a reviewer judged each answer.
+    /// What its pull requests' authors were asked and answered, and how a reviewer judged each answer, for all of them in
+    /// one file; a pull request with a file of its own under `answers/` is read from that one.
     Answers,
     /// In which steps each row of the plan is built, and which are done.
     Steps,
 }
 
 impl TaskFile {
+    /// Which closed part of a task's log `name` is, `events-0001.jsonl`: 1; none for any other file.
+    pub fn log_part(name: &str) -> Option<u64> {
+        let number = name.strip_prefix("events-")?.strip_suffix(".jsonl")?;
+        let digits = number.bytes().all(|byte| byte.is_ascii_digit());
+        digits.then(|| number.parse().ok()).flatten()
+    }
+
     /// Its name in the task's folder.
     pub const fn name(self) -> &'static str {
         match self {

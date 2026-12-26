@@ -5,7 +5,7 @@ use std::path::Path;
 
 use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
 use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
 use co_review::findings::Findings;
@@ -318,9 +318,25 @@ impl Case {
         self.weighed(key, &path, &[])
     }
 
+    /// Where the record of the pull request at `URL` lies in its task's folder.
+    pub(crate) fn record_path(&self) -> String {
+        let pr = pull(URL);
+        format!(
+            "{}/answers/{}-{}.jsonl",
+            self.desk.task,
+            pr.repo.as_str().replace('/', "-"),
+            pr.number
+        )
+    }
+
+    /// The record of the pull request at `URL`.
+    pub(crate) fn record(&self) -> Outcome<String> {
+        Ok(self.desk.store().text_at(&self.record_path())?)
+    }
+
     /// The lines of the record of `kind`.
     pub(crate) fn recorded(&self, kind: &str) -> Outcome<Vec<String>> {
-        let record = self.desk.store().text(&self.desk.task, TaskFile::Answers)?;
+        let record = self.record()?;
         let of_kind = record.lines().filter(|line| line.contains(kind));
         Ok(of_kind.map(str::to_owned).collect())
     }
@@ -356,7 +372,7 @@ impl Case {
     }
 
     /// The same, with the questions past the limit where `all`.
-    fn linked(&self, key: &str, answers: Option<&[Entry]>, all: bool) -> Outcome<String> {
+    pub(crate) fn linked(&self, key: &str, answers: Option<&[Entry]>, all: bool) -> Outcome<String> {
         let answers = answers
             .map(|answers| serde_json::to_string(&List { answers }))
             .transpose()?;
@@ -624,13 +640,7 @@ fn a_mode_that_tells_goes_on_where_nobody_answers() -> Outcome {
 
         let mut case = Case::open(mode)?;
         case.link("developer", None)?;
-        let record = case
-            .desk
-            .store()
-            .root()
-            .join(&case.desk.task)
-            .join(TaskFile::Answers.name());
-        std::fs::write(record, "{\n")?;
+        std::fs::write(case.desk.store().root().join(case.record_path()), "{\n")?;
         case.push(HEAD, ONE);
         let weighed = case.weigh("peer", &[], &[]).map_err(|e| e.to_string());
         if mode == "held" {
@@ -643,6 +653,33 @@ fn a_mode_that_tells_goes_on_where_nobody_answers() -> Outcome {
             assert!(said.starts_with("no question about this change is asked"), "{said}");
         }
     }
+    Ok(())
+}
+
+/// The lines an older co wrote into the task's one file count for their pull request, and the first line written for it
+/// brings them into its own file; the one file stays as it was.
+///
+/// Break: read a pull request's own file alone, or write its first new line without the older ones.
+#[test]
+fn lines_of_the_tasks_one_file_count_and_move_with_the_first_new_line() -> Outcome {
+    let case = Case::open("held")?;
+    case.link("developer", None)?;
+    let root = case.desk.store().root().to_owned();
+    let own = root.join(case.record_path());
+    let older = std::fs::read_to_string(&own)?;
+    let shared = root.join(&case.desk.task).join(TaskFile::Answers.name());
+    std::fs::write(&shared, &older)?;
+    std::fs::remove_file(&own)?;
+
+    case.link("developer", Some(&ANSWERS))?;
+    let record = case.record()?;
+    assert!(record.starts_with(&older) && record.len() > older.len(), "{record}");
+    assert_eq!(
+        record.matches(r#""kind": "asked""#).count(),
+        1,
+        "asked once at this head: {record}"
+    );
+    assert_eq!(std::fs::read_to_string(&shared)?, older);
     Ok(())
 }
 
@@ -748,7 +785,7 @@ fn one_entry_speaks_for_several_calls_and_names_its_commit() -> Outcome {
         ..both(ANSWERS[0])
     };
     case.link("developer", Some(&[silent, both(ANSWERS[1])]))?;
-    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    let record = case.record()?;
     assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
     assert_eq!(case.refused(&HELD.map(both))?, "");
     Ok(())
@@ -783,7 +820,7 @@ fn an_answer_names_its_commit_by_the_first_digits() -> Outcome {
 
     case.github.older.clear();
     case.link("developer", Some(&[named(&HEAD[..7])]))?;
-    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    let record = case.record()?;
     assert_eq!(record.matches(&format!(r#""mended": "{HEAD}""#)).count(), 2, "{record}");
     Ok(())
 }
@@ -963,7 +1000,7 @@ fn an_answer_about_the_whole_change_holds_until_a_new_line_is_in_its_scope() -> 
             "2. the change: simpler"
         ]
     );
-    let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+    let record = case.record()?;
     assert_eq!(
         record.matches("#[derive(Serialize)]").count(),
         1,
@@ -1189,7 +1226,7 @@ fn a_lot_asks_half_of_the_requests_one_question_in_place_of_the_sets() -> Outcom
             case.branch(URL, other);
             assert_eq!(places(&case.link("developer", None)?), [place], "it stays in its half");
         }
-        let record = case.desk.store().text(&case.desk.task, TaskFile::Answers)?;
+        let record = case.record()?;
         let said = format!("\"half\": \"{half}\"");
         assert_eq!(record.matches(&said).count(), 2, "one line for each head: {record}");
 
@@ -1293,5 +1330,25 @@ fn the_halves_of_a_lot_count_the_requests_a_review_asked_for_changes_in_a_day() 
          it, 0 that no question fits\n  a review asked for changes within 24 hours of the first one: 0 of the first \
          1\n"
     );
+    Ok(())
+}
+
+/// Break: read the changed files one after another.
+#[test]
+fn the_changed_files_are_read_in_one_call() -> Outcome {
+    let mut case = Case::open("told")?;
+    let files = ["src/net.rs", "src/one.rs", "src/two.rs"];
+    case.github.add(URL, HEAD, &files);
+    for file in files {
+        let patch = format!("@@ -0,0 +1,1 @@\n+{}\n", ONE[0]);
+        case.github.patches.insert(file.to_owned(), patch);
+        let key = (REPO.to_owned(), file.to_owned(), HEAD.to_owned());
+        case.github.texts.insert(key, ONE[0].to_owned());
+    }
+    case.link("developer", None)?;
+    let asked = case.github.asked.lock().map_err(|_| "a test panicked")?;
+    let texts: Vec<&Asked> = asked.iter().filter(|one| matches!(one, Asked::FileTexts(..))).collect();
+    let paths = files.map(str::to_owned).to_vec();
+    assert_eq!(texts, [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]);
     Ok(())
 }

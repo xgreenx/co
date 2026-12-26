@@ -157,23 +157,38 @@ impl Tasks for Snapshot<'_> {
             return Ok(None);
         }
         if !commit.read.borrow().contains_key(path) {
-            let logs: Vec<String> = self
-                .folders()?
-                .iter()
-                .map(|folder| format!("{folder}/{CURRENT}"))
-                .collect();
-            let wanted: Vec<&str> = if logs.iter().any(|log| log == path) {
+            let log = |path: &str| {
+                let name = path.split_once('/').map(|(_, name)| name);
+                name.is_some_and(|name| name == CURRENT || TaskFile::log_part(name).is_some())
+            };
+            let wanted: Vec<&str> = if log(path) {
                 let read = commit.read.borrow();
-                logs.iter()
-                    .map(String::as_str)
-                    .filter(|log| !read.contains_key(*log))
-                    .collect()
+                let logs = commit.blobs.keys().map(String::as_str).filter(|path| log(path));
+                logs.filter(|log| !read.contains_key(*log)).collect()
             } else {
                 vec![path]
             };
             commit.fetch(self.store, &self.place(), &wanted)?;
         }
         Ok(commit.read.borrow().get(path).cloned())
+    }
+
+    /// Files of the commit, those not read yet in one git.
+    fn read_many(&self, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>, StoreError> {
+        if let Record::Commit(commit) = &self.record {
+            let wanted: Vec<&str> = {
+                let read = commit.read.borrow();
+                paths
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|path| commit.blobs.contains_key(*path) && !read.contains_key(*path))
+                    .collect()
+            };
+            if !wanted.is_empty() {
+                commit.fetch(self.store, &self.place(), &wanted)?;
+            }
+        }
+        paths.iter().map(|path| self.read(path)).collect()
     }
 
     fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
@@ -188,6 +203,21 @@ impl Tasks for Snapshot<'_> {
                 .map(|(folder, _)| folder.to_owned())
                 .collect()),
         }
+    }
+
+    fn parts(&self, task_id: &str) -> Result<Vec<String>, StoreError> {
+        let commit = match &self.record {
+            Record::Folder => return self.store.parts(task_id),
+            Record::Empty => return Ok(Vec::new()),
+            Record::Commit(commit) => commit,
+        };
+        let names = commit.blobs.keys().filter_map(|path| path.split_once('/'));
+        let names = names.filter(|(folder, _)| *folder == task_id).map(|(_, name)| name);
+        let mut parts: Vec<(u64, &str)> = names
+            .filter_map(|name| Some((TaskFile::log_part(name)?, name)))
+            .collect();
+        parts.sort_unstable();
+        Ok(parts.into_iter().map(|(_, name)| name.to_owned()).collect())
     }
 
     fn listed(&self, path: &str) -> Result<bool, StoreError> {

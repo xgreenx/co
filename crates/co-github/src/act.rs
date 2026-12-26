@@ -1,5 +1,5 @@
-//! An act on GitHub that somebody asks for: a merge, an approval, a workflow's start, another attempt of a run, a
-//! release's publication. It is started once, by the account or the program the company names, and what became of it is
+//! An act on GitHub that somebody asks for: a merge, an approval, a workflow's start, another attempt of a run, a run's
+//! end, a release's publication. It is started once, by the account or the program the company names, and what became of it is
 //! read from GitHub, whatever the doer said.
 
 use std::collections::BTreeMap;
@@ -64,6 +64,15 @@ pub enum Act {
         /// The run.
         run: RunRef,
         /// The attempt that ended: a run keeps its number at each.
+        attempt: u32,
+        /// The commit it runs on.
+        head: Sha,
+    },
+    /// Ends a workflow run that has not ended.
+    Cancel {
+        /// The run.
+        run: RunRef,
+        /// The attempt that runs.
         attempt: u32,
         /// The commit it runs on.
         head: Sha,
@@ -134,7 +143,7 @@ impl Act {
         match self {
             Act::Merge { .. } => Kind::Merge,
             Act::Approve { .. } | Act::ApproveRun { .. } => Kind::Approve,
-            Act::StartWorkflow { .. } | Act::Rerun { .. } => Kind::Apply,
+            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::Cancel { .. } => Kind::Apply,
             Act::PublishRelease { .. } => Kind::Release,
         }
     }
@@ -144,7 +153,7 @@ impl Act {
         match self {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => &pr.repo,
             Act::StartWorkflow { repo, .. } | Act::PublishRelease { repo, .. } => repo,
-            Act::Rerun { run, .. } | Act::ApproveRun { run, .. } => &run.repo,
+            Act::Rerun { run, .. } | Act::Cancel { run, .. } | Act::ApproveRun { run, .. } => &run.repo,
         }
     }
 
@@ -152,7 +161,11 @@ impl Act {
     pub fn pr(&self) -> Option<&PullRequestRef> {
         match self {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(pr),
-            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::ApproveRun { .. } | Act::PublishRelease { .. } => None,
+            Act::StartWorkflow { .. }
+            | Act::Rerun { .. }
+            | Act::Cancel { .. }
+            | Act::ApproveRun { .. }
+            | Act::PublishRelease { .. } => None,
         }
     }
 
@@ -163,6 +176,7 @@ impl Act {
             | Act::Approve { head, .. }
             | Act::StartWorkflow { head, .. }
             | Act::Rerun { head, .. }
+            | Act::Cancel { head, .. }
             | Act::ApproveRun { head, .. }
             | Act::PublishRelease { head, .. } => head,
         }
@@ -176,6 +190,7 @@ impl Act {
             | Act::Approve { head: at, .. }
             | Act::StartWorkflow { head: at, .. }
             | Act::Rerun { head: at, .. }
+            | Act::Cancel { head: at, .. }
             | Act::ApproveRun { head: at, .. }
             | Act::PublishRelease { head: at, .. } => head.clone_into(at),
         }
@@ -187,7 +202,7 @@ impl Act {
     pub fn page(&self) -> String {
         match self {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
-            Act::Rerun { run, .. } | Act::ApproveRun { run, .. } => run.to_string(),
+            Act::Rerun { run, .. } | Act::Cancel { run, .. } | Act::ApproveRun { run, .. } => run.to_string(),
             Act::StartWorkflow { repo, workflow, .. } => {
                 let (repo, file) = (repo.clone(), workflow.clone());
                 WorkflowRef { repo, file }.to_string()

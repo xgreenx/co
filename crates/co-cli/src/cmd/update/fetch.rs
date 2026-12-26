@@ -69,6 +69,18 @@ impl Version {
                 .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == *number))
     }
 
+    /// The number after this one: with the middle one grown where it `asks` something of a company, else the last one. None
+    /// for a state of `main`.
+    pub(crate) fn next(&self, asks: bool) -> Option<Version> {
+        let mut numbers = self.0.split('.').map(|number| number.parse::<u32>().ok());
+        let (first, middle, last) = (numbers.next()??, numbers.next()??, numbers.next()??);
+        let (middle, last) = match asks {
+            true => (middle.checked_add(1)?, 0),
+            false => (middle, last.checked_add(1)?),
+        };
+        Some(Version(format!("{first}.{middle}.{last}")))
+    }
+
     /// Refuses `commit` where this is a state of `main` whose name has another one. A number says nothing of a commit.
     fn names(&self, commit: &Sha) -> Result<(), FetchError> {
         let named = self.0.strip_prefix(Version::STATE);
@@ -233,6 +245,11 @@ impl Program {
 }
 
 impl Release {
+    /// The file of the workflow that builds each, as GitHub's events name it.
+    pub(crate) fn workflow() -> &'static str {
+        WORKFLOW.rsplit_once('/').map_or(WORKFLOW, |(_, file)| file)
+    }
+
     /// Its version.
     pub(crate) fn version(&self) -> &Version {
         &self.version

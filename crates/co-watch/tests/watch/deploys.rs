@@ -5,9 +5,10 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{At, Body, Build, Conclusion, Deployed, PrLinked, RunRef};
+use co_core::{At, Body, Build, Conclusion, Deployed, PrLinked, RunRef, StaffLimits};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::logs::Warnings;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{TaskFolder, URL, pull, session};
 use co_github::{JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -116,7 +117,7 @@ impl Desk {
             staffed: Rows(BTreeMap::from([(ADA.to_owned(), rows.to_vec())])),
             staff: Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading()))),
             store: Arc::clone(tasks.shared()),
-            routing: tasks.routing().clone(),
+            settings: settings(StaffLimits::default()),
             heard,
             underway,
             tried: Vec::new(),
@@ -178,7 +179,7 @@ impl Desk {
 }
 
 /// GitHub's event of a run or a check of the commit `head` repeats.
-fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
+pub(crate) fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
     GitHubEvent {
         delivery: None,
         kind,

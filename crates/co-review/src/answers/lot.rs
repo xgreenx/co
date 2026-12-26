@@ -137,7 +137,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let listing = store.tasks()?;
         let mut drawn: HashMap<PullRequestRef, Drawn> = HashMap::new();
         for task in listing.iter() {
-            for row in AnswerLog::rows(&store, &task.id)? {
+            for row in AnswerLog::rows(&store, &task.id, task.prs.keys())? {
                 let RowBody::Asked(asked) = row.body else { continue };
                 let Some(half) = asked.half else { continue };
                 let one = drawn.entry(row.url).or_insert(Drawn {

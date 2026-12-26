@@ -8,9 +8,9 @@ use std::fs::{self, File, OpenOptions};
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use co_core::{Approvals, Clock, CommandRunner, Fold as _, IfThere as _, RunError};
 use co_sys::FileLock;
@@ -21,7 +21,7 @@ use super::{
     BRANCH, CURRENT, HEADS, HELD, LiveStore, MESSAGES, ROTATE_AT, ReadStore, Remake, SEEN, StoreError, TRIES, Write,
     Writers, write,
 };
-use crate::publish::Spawn;
+use crate::publish::{Held, Spawn, UNPUBLISHED};
 use crate::task::TaskFile;
 
 /// How co changes a file only it writes.
@@ -34,9 +34,11 @@ pub(crate) enum Kept {
 }
 
 /// The files only co writes, and how; everything else in the store is also edited by hand.
-const OWNED: [(&str, Kept); 8] = [
+const OWNED: [(&str, Kept); 10] = [
     ("*/events.jsonl", Kept::Appended),
+    ("*/events-*.jsonl", Kept::Appended),
     ("*/answers.jsonl", Kept::Appended),
+    ("*/answers/*", Kept::Appended),
     ("*/steps.jsonl", Kept::Appended),
     ("messages/*.jsonl", Kept::Appended),
     ("*/status.md", Kept::Rewritten),
@@ -44,8 +46,6 @@ const OWNED: [(&str, Kept); 8] = [
     ("*/threads/*", Kept::Appended),
     ("*/meetings.md", Kept::Rewritten),
 ];
-/// A write says what is unpublished once the oldest of it has waited this long.
-const UNPUBLISHED: Duration = Duration::from_secs(60);
 
 /// The store open to write; every write goes through [`Store::write`], and every read through the [`ReadStore`] it is.
 pub struct Store {
@@ -190,16 +190,10 @@ impl Store {
     pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> Store {
         Store {
             read: Arc::new(ReadStore {
-                root: self.read.root.clone(),
                 git: self.read.git,
                 process: Arc::clone(&self.read.process),
                 clock: Arc::new(clock),
-                writing: Mutex::default(),
-                index: Mutex::default(),
-                guarded: OnceLock::new(),
-                identity: OnceLock::new(),
-                plans: Mutex::default(),
-                roster: Mutex::default(),
+                ..ReadStore::folder(&self.read.root)
             }),
             ..self
         }
@@ -417,8 +411,8 @@ impl Store {
         tracing::warn!(log = %current, %error, "co-store: a later write renames the log");
     }
 
-    /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and says what waits once
-    /// the oldest of it waited a minute.
+    /// Starts the publisher when origin's branch lacks commits, or where that can't be told, and none is at work: one at
+    /// work looks for this write once it let the lock go. Says what waits once the oldest of it waited a minute.
     fn publish_after(&self) {
         match self.unpublished() {
             Ok(None) => return,
@@ -428,7 +422,16 @@ impl Store {
             Ok(Some(_)) => {}
             Err(error) => tracing::warn!(%error, "co-store: what waits for co publish is unknown"),
         }
-        if let Some(publish) = &self.publish {
+        let Some(publish) = &self.publish else {
+            return;
+        };
+        // The look lets the lock go before the start, or the publisher would find it held and leave.
+        let at_work = Held::of(self).map(|held| held.is_none());
+        let at_work = at_work.unwrap_or_else(|error| {
+            tracing::warn!(%error, "co-store: whether a publisher is at work is unknown");
+            false
+        });
+        if !at_work {
             publish.start();
         }
     }

@@ -14,12 +14,12 @@ use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
 use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
+use co_store::Row;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, RosterError};
 use co_store::spec::{Building, Spec};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Carries, Listing, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who};
-use co_store::{Plan, Row};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -659,7 +659,7 @@ impl Around<'_> {
         if task.step() != Step::Execution {
             return Ok(Vec::new());
         }
-        Ok(Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str()).open_rows())
+        Ok(self.store.plan(&task.id)?.open_rows())
     }
 
     /// The features of `task`, one of `listing`, that no row builds; none before its execution, whose plan gives them
@@ -672,8 +672,8 @@ impl Around<'_> {
         if spec.features().is_empty() {
             return Ok(None);
         }
-        let text = |id: &str| self.store.text(id, TaskFile::Plan);
-        let building = Building::of(&BTreeSet::from([task.id.as_str()]), &listing.tasks, text)?;
+        let plan = |id: &str| self.store.plan(id);
+        let building = Building::of(&BTreeSet::from([task.id.as_str()]), &listing.tasks, plan)?;
         let features: Vec<String> = building
             .missing(&task.id, &spec)
             .map(|feature| feature.name.clone())

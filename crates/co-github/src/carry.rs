@@ -19,14 +19,21 @@ use lru::LruCache;
 use thiserror::Error;
 
 mod announced;
+mod carried;
+mod copies;
 mod edits;
+mod lent;
 mod second_look;
 
 use announced::Announced;
 pub use announced::{News, STANDS};
+pub use carried::{Carried, Recorder, Untold};
+pub use copies::{AsksDaemon, Between, CompareRoute, Copies, TellsCompares, ToldCompare};
 pub use edits::Step;
+pub use lent::{CarryAnswer, CarryAsk, CarryQuestion, CarryRoute, Lent};
 pub use second_look::SecondLook;
 
+use crate::github::beside::Beside as _;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{Base, Compare, Tips};
 use crate::github::{GitHub, Result};
@@ -36,6 +43,8 @@ use crate::github::{GitHub, Result};
 pub const FRESH: Duration = Duration::from_secs(60);
 /// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
+/// How many bytes of patches those hold at most: past it the ones asked for longest ago go.
+pub const KEPT_PATCHES: usize = 32 << 20;
 
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
 /// carries, or None. It holds for good, and stays in this process: the merge gate reads it, so no file any session can
@@ -63,13 +72,17 @@ pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
 pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 
 /// Each commit's parents, one file each under a folder every `co` process shares. A cache: a fact it cannot read or
-/// write is asked of GitHub instead, and a wrong entry carries nothing by itself, since every comparison is still read
-/// from GitHub. Its clones share the compares this process read, which no file holds: the merge gate reads them.
+/// write is asked of GitHub instead, and a wrong entry carries nothing by itself, since every comparison is still made.
+/// Its clones share the compares this process read.
 #[derive(Debug, Clone)]
 pub struct Known {
     root: PathBuf,
     /// Each compare of two commits, or why GitHub's list of its files is no whole one.
     compares: Arc<Mutex<Compares>>,
+    /// Who makes them; none where the GitHub at hand does.
+    by: Option<Arc<dyn TellsCompares>>,
+    /// Whether the GitHub at hand is asked which commit holds which, whoever makes the compares.
+    merges: bool,
 }
 
 impl Known {
@@ -77,8 +90,28 @@ impl Known {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
-            compares: Arc::new(Mutex::new(LruCache::new(KEPT_COMPARES))),
+            compares: Arc::new(Mutex::new(Compares::default())),
+            by: None,
+            merges: false,
         }
+    }
+
+    /// The same for who merges: whether a branch holds a commit is asked of GitHub, which merges into it.
+    pub fn for_merges(self) -> Self {
+        Self { merges: true, ..self }
+    }
+
+    /// Whether the history of `newer` holds `older`.
+    fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
+        match &self.by {
+            Some(by) if !self.merges => by.holds(github, repo, newer, older),
+            _ => github.contains(repo, older, newer.as_str()),
+        }
+    }
+
+    /// The same, whose commits `by` compares.
+    pub fn compared_by(self, by: Arc<dyn TellsCompares>) -> Self {
+        Self { by: Some(by), ..self }
     }
 
     /// The cache every `co` process keeps, `<home>/.cache/co-carry`.
@@ -107,10 +140,14 @@ impl Known {
     /// answer that its list of files is cut short.
     fn compare(&self, github: &dyn GitHub, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compared> {
         let key = (repo.clone(), base.clone(), head.clone());
-        if let Some(kept) = self.compares.enter().get(&key) {
+        if let Some(kept) = self.compares.enter().kept.get(&key) {
             return Ok(kept.clone());
         }
-        let compared = match github.compare(repo, base.as_str(), head.as_str()) {
+        let compared = match &self.by {
+            Some(by) => by.compare(github, repo, (base, head)),
+            None => github.compare(repo, base.as_str(), head.as_str()),
+        };
+        let compared = match compared {
             Ok(compare) => Ok(Arc::new(compare)),
             Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
             Err(error) => return Err(error),
@@ -125,7 +162,7 @@ impl Known {
         let [one, other] = pairs;
         let (one, other) = thread::scope(|scope| {
             // The same pair twice is one question.
-            let ahead = (one != other).then(|| scope.spawn(|| self.compare(github, repo, other)));
+            let ahead = (one != other).then(|| scope.beside(|| self.compare(github, repo, other)));
             let one = self.compare(github, repo, one);
             let other = ahead.map_or_else(|| self.compare(github, repo, other), ScopedAnswer::joined);
             (one, other)
@@ -304,11 +341,46 @@ struct Told {
     commits: Vec<Sha>,
 }
 
-/// GitHub's answer about two commits, which stays as it is.
+/// The answer about two commits, which stays as it is.
 type Compared = Result<Arc<Compare>, Arc<GitHubError>>;
 
 /// Each such answer by its repository, base and head, the least recently used one leaving first.
-type Compares = LruCache<(Repo, Sha, Sha), Compared>;
+#[derive(Debug)]
+struct Compares {
+    kept: LruCache<(Repo, Sha, Sha), Compared>,
+    /// How many bytes their patches hold.
+    patches: usize,
+}
+
+impl Default for Compares {
+    fn default() -> Compares {
+        Compares {
+            kept: LruCache::new(KEPT_COMPARES),
+            patches: 0,
+        }
+    }
+}
+
+impl Compares {
+    /// How many bytes the patches of `compared` hold.
+    fn weight(compared: &Compared) -> usize {
+        let files = compared.iter().flat_map(|compare| &compare.files);
+        files.filter_map(|file| file.patch.as_ref()).map(String::len).sum()
+    }
+
+    /// Keeps `compared` for `pair`, and lets go of what goes past [`KEPT_COMPARES`] or [`KEPT_PATCHES`].
+    fn put(&mut self, pair: (Repo, Sha, Sha), compared: Compared) {
+        self.patches += Compares::weight(&compared);
+        if let Some((_, left)) = self.kept.push(pair, compared) {
+            self.patches -= Compares::weight(&left);
+        }
+        while self.patches > KEPT_PATCHES
+            && let Some((_, left)) = self.kept.pop_lru()
+        {
+            self.patches -= Compares::weight(&left);
+        }
+    }
+}
 
 /// A merged PR another one stood on.
 #[derive(Debug, Clone)]
@@ -601,7 +673,7 @@ impl<'a> Carry<'a> {
                             %pr,
                             %sha,
                             %error,
-                            "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
+                            "co_github::Carry::chain: the answer shows no merge, so no earlier head's verdict counts at \
                              this commit"
                         );
                     }
@@ -635,7 +707,7 @@ impl<'a> Carry<'a> {
         })
     }
 
-    /// `held` of the base `verdict` was given on, which looks at `bases`; no where GitHub's answer does not show it.
+    /// `held` of the base `verdict` was given on, which looks at `bases`; no where the answer does not show it.
     fn shown(
         &mut self,
         pr: &PullRequestRef,
@@ -677,7 +749,7 @@ impl<'a> Carry<'a> {
         if self.read.lacked.enter().get(&lacked).is_some() {
             return Ok(false);
         }
-        let held = self.github.contains(repo, sha, tip.as_str())?;
+        let held = self.known.holds(self.github, repo, tip, sha)?;
         if held {
             self.read.held.enter().put(key, ());
         } else {
@@ -724,7 +796,7 @@ impl<'a> Carry<'a> {
         // Nearly every merge took the base in, so its lines are asked for beside that.
         let (github, known) = (self.github, &self.known);
         let (held, alike) = thread::scope(|scope| {
-            let alike = scope.spawn(|| known.alike(github, repo, [(merged, merge), (merged, head)], false));
+            let alike = scope.beside(|| known.alike(github, repo, [(merged, merge), (merged, head)], false));
             (self.in_branch(repo, &base, merged), alike.joined())
         });
         if !held? {
@@ -761,7 +833,7 @@ impl<'a> Carry<'a> {
                             %sha,
                             %given,
                             %error,
-                            "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
+                            "co_github::Carry::kept: the answer does not show the PR's lines, so the verdict given at \
                              another commit does not count at this one"
                         );
                     }
@@ -820,7 +892,7 @@ impl<'a> Carry<'a> {
     }
 
     /// What `pr` changes otherwise at `sha` than where `verdict` was given; none for a verdict with no recorded base
-    /// tip, or where GitHub's answer does not show it.
+    /// tip, or where the answer does not show it.
     pub fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, CarryError> {
         let (Some(given), Some(base)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(None);
@@ -846,7 +918,7 @@ impl<'a> Carry<'a> {
                             %sha,
                             %given,
                             %error,
-                            "co_github::Carry::step: GitHub's answer does not show what changed since a verdict, so its \
+                            "co_github::Carry::step: the answer does not show what changed since a verdict, so its \
                              reviewer reads the request again"
                         );
                     }

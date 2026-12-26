@@ -3,10 +3,12 @@
 mod alerts;
 mod approved;
 mod authorless;
+mod callers_index;
 mod calls;
 mod checks;
 mod closed_places;
 mod conflicts;
+mod costs;
 mod crowded;
 mod days;
 mod deploys;
@@ -42,6 +44,7 @@ mod still_needed;
 mod store_link;
 mod stuck;
 mod toolless;
+mod train;
 mod unbegun;
 mod unjudged;
 mod weekly;
@@ -95,10 +98,12 @@ impl<'c> Starting<'c> {
         starting.approved()?;
         starting.authorless()?;
         starting.crowded()?;
+        starting.callers_index()?;
         starting.calls()?;
         starting.checks()?;
         starting.closed_places()?;
         starting.conflicts()?;
+        starting.costs()?;
         starting.days()?;
         starting.deploys()?;
         starting.disk_space()?;
@@ -133,6 +138,7 @@ impl<'c> Starting<'c> {
         starting.store_link()?;
         starting.stuck()?;
         starting.toolless()?;
+        starting.train()?;
         starting.unbegun()?;
         starting.unjudged()?;
         starting.weekly()?;
@@ -144,7 +150,7 @@ impl<'c> Starting<'c> {
     /// Who of the standing members is present.
     fn present(&self) -> Result<Present, Refusal> {
         let Common { daemon, room, .. } = self.common;
-        Ok(Present(daemon.standings(room, daemon.limits()?)))
+        Ok(Present(daemon.standings(room)))
     }
 
     /// This machine's queue of builds and tests.

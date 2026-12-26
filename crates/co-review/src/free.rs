@@ -2,12 +2,13 @@
 //! ends hears them.
 
 use std::fmt;
+use std::sync::Arc;
 
 use co_core::StaffLimits;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::ReadStore;
 use co_store::task::Task;
-use co_store::{Label, OwnerCell, Row};
+use co_store::{Label, OwnerCell, Plan, Row};
 use jiff::Timestamp;
 
 use crate::company::{Company, CompanyError};
@@ -116,7 +117,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let told = self.questions_of(open.tasks())?;
         let roster = store.roster()?;
         let listed = self.listed(store, &open);
-        let plan = |id: &str| snapshot.planned(id);
+        let plan = |id: &str| Ok(Arc::new(Plan::from(snapshot.planned(id)?.as_str())));
         let board = Board::of(self.crew(&roster), open, plan, &told)?
             .offering(listed)
             .told(self.stages.stages());

@@ -179,7 +179,7 @@ mod reads {
     #[test]
     fn a_compare_keeps_each_files_patch_and_old_path() {
         let answer = format!(
-            r#"{{"status": "ahead", "merge_base_commit": {{"sha": "{}"}}, "files": [{{"filename": "b.py", "status": "renamed", "previous_filename": "a.py", "sha": "{}", "patch": "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", "changes": 2}}, {{"filename": "logo.png", "status": "added", "changes": 0}}]}}"#,
+            r#"{{"status": "ahead", "merge_base_commit": {{"sha": "{}"}}, "files": [{{"filename": "b.py", "status": "renamed", "previous_filename": "a.py", "sha": "{}", "patch": "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", "changes": 2}}, {{"filename": "logo.png", "status": "added", "sha": null, "changes": 0}}, {{"filename": "run.sh", "status": "modified", "sha": "", "changes": 0}}]}}"#,
             "f".repeat(40),
             "b".repeat(40)
         )
@@ -198,6 +198,15 @@ mod reads {
             FileDiff {
                 filename: "logo.png".into(),
                 status: "added".into(),
+                previous_filename: None,
+                blob: None,
+                patch: None,
+                changes: 0,
+            },
+            // As GitHub tells of a file whose mode alone changes.
+            FileDiff {
+                filename: "run.sh".into(),
+                status: "modified".into(),
                 previous_filename: None,
                 blob: None,
                 patch: None,
@@ -581,7 +590,7 @@ mod file_text {
         ));
         assert_eq!(found.expect("the text"), Some("one\ntwo\n".to_owned()));
         let call = &script.calls()[0];
-        for field in ["owner=o", "name=r", "ref=HEAD", "at=HEAD:docs/a b.md"] {
+        for field in ["owner=o", "name=r", "ref=HEAD", "file=HEAD:docs/a b.md"] {
             assert!(call.contains(&field.to_owned()), "{call:?}");
         }
     }
@@ -612,6 +621,22 @@ mod file_text {
             ));
             assert!(matches!(found, Err(GitHubError::NoText { .. })), "{found:?}");
         }
+    }
+
+    /// The answer is GitHub's own to this query about `octocat/Hello-World`, whose head has no `no/such.file`. Breaks: ask
+    /// for each file on its own; hand a file's text on under another's path; or take a file that the answer leaves out
+    /// for one that is not there.
+    #[test]
+    fn many_files_are_asked_in_one_call() {
+        let told = r#"{"data":{"repository":{"commit":{"oid":"7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"},"file":{"text":"Hello World!\n"},"file1":null}}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(told), Answer::ok(told)]);
+        let texts = |paths: &[&str]| script.gh().file_texts(&repo("octocat/Hello-World"), paths, "HEAD");
+        let two = texts(&["README", "no/such.file"]).expect("the texts");
+        assert_eq!(script.calls().len(), 1);
+        assert_eq!(two["README"].as_deref(), Some("Hello World!\n"));
+        assert_eq!(two["no/such.file"], None);
+        let short = texts(&["README", "no/such.file", "a third"]);
+        assert!(matches!(short, Err(GitHubError::Shape { .. })), "{short:?}");
     }
 }
 

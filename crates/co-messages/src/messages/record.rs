@@ -527,6 +527,9 @@ pub struct PrHold {
     pub at: At,
     /// Why it must not merge.
     pub reason: String,
+    /// The session of the member whose finding it stands for, by whose word alone it ends; none for the holder's own.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
 }
 
 /// The end of one member's hold of a pull request.
@@ -536,7 +539,13 @@ pub struct PrUnhold {
     pub pr: PullRequestRef,
     /// The session of the member whose hold ends.
     pub holder: String,
-    /// The session that ended it: the holder's own, or a manager's.
+    /// The session of the member whose finding that hold stood for.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
+    /// The message of that member's which let the holder end it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<MessageId>,
+    /// The session that ended it: the holder's own, the finder's, or a manager's.
     pub by: String,
     /// When.
     pub at: At,
@@ -827,6 +836,37 @@ impl PressSeen {
     }
 }
 
+/// An act on GitHub that a manager ordered by a command, written down before it starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderStarted {
+    /// Its number among the orders of the log, from 1.
+    pub n: u32,
+    /// The manager who ordered it.
+    pub by: String,
+    /// The act; none for one this co does not know, which a later one wrote.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub act: Option<Act>,
+    /// What stood on GitHub then.
+    pub before: Before,
+    /// When.
+    pub at: At,
+    /// The message that asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub re: Option<MessageId>,
+}
+
+/// What became of an order: GitHub took it, or refused it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderEnded {
+    /// The order's number.
+    pub n: u32,
+    /// When it was read.
+    pub at: At,
+    /// What GitHub showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
 /// The merge of a complete merge line's pull request, written down before the daemon starts it by itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfMergeStarted {
@@ -901,6 +941,12 @@ pub enum Record {
     /// How it ended.
     #[serde(rename = "self_merge_ended")]
     SelfMergeEnded(SelfMergeEnded),
+    /// A manager's order of an act on GitHub, before it starts. A `co` older than this kind passes over it.
+    #[serde(rename = "order_started")]
+    OrderStarted(OrderStarted),
+    /// What became of it.
+    #[serde(rename = "order_ended")]
+    OrderEnded(OrderEnded),
     /// A pull request held back from its merge.
     #[serde(rename = "pr_held")]
     PrHeld(PrHold),

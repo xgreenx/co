@@ -10,15 +10,14 @@ use std::{fmt, fs, io};
 
 use co_core::company::OWNER;
 use co_core::details::Draft;
-use co_core::{
-    Body, IfThere as _, LastChange as _, MANAGER, Needed, Orbit, QuestionId, Refusal, Routing, TaskId, WATCHER,
-};
+use co_core::{Body, IfThere as _, LastChange as _, MANAGER, Needed, Orbit, QuestionId, Refusal, TaskId, WATCHER};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_messages::question::{About, Asking as Question};
 use co_store::goal::Goal;
 use co_store::raised::{Answer, TellsQuestions as _};
 use co_store::roster::{EndedHold, Hold, Roster, RosterError, Session};
+use co_store::settings::Settings;
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Task, TaskFile, Tasks as _, Telling};
 use co_store::{Label, Plan};
@@ -43,7 +42,7 @@ pub const MOST: usize = 3;
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The most open rows a question names.
 const NAMED: usize = 5;
-/// The files of a task's folder that the program writes by itself.
+/// The files of a task's folder that the program writes by itself, beside the closed parts of its log.
 const OWN: [&str; 3] = ["events.jsonl", "status.md", "decisions.md"];
 
 /// The stops of all work: the one that stands and those that ended.
@@ -150,7 +149,9 @@ impl Kept<'_> {
         for folder in [folder.to_owned(), folder.join("threads")] {
             for entry in fs::read_dir(&folder).if_there()?.into_iter().flatten() {
                 let entry = entry?;
-                if !OWN.iter().any(|own| entry.file_name() == *own) {
+                let name = entry.file_name();
+                let part = name.to_str().and_then(TaskFile::log_part);
+                if part.is_none() && !OWN.iter().any(|own| name == *own) {
                     last = last.max(entry.metadata()?.changed());
                 }
             }
@@ -290,7 +291,7 @@ pub struct StillNeeded<O> {
     /// The log with the questions, and what takes an ask back.
     pub sends: WatcherSends,
     /// Whom each role escalates to, for the log's writer.
-    pub routing: Routing,
+    pub settings: Settings,
     /// Who asks the owner.
     pub owner: O,
 }
@@ -366,9 +367,10 @@ impl<O: Owner> StillNeeded<O> {
             let words = questions.answer(&question).and_then(Answer::words);
             if words.is_some_and(|words| words.starts_with("yes")) {
                 let session = Session::watcher();
+                let set = self.settings.now();
                 let writer = Writer {
                     session: &session,
-                    routing: &self.routing,
+                    routing: &set.config.routing,
                     carry: &mut NoCarry,
                 };
                 let because = Some(format!("{OWNER} answered {question}"));
@@ -461,7 +463,7 @@ impl<O: Owner> Duty for StillNeeded<O> {
         let tasks = self.store.tasks()?.tasks;
         let mut plans = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
-            plans.push((task, Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str())));
+            plans.push((task, self.store.plan(&task.id)?));
         }
         let with_owner =
             |task: &String| listed.contains(task) || told.put.contains_key(task) || told.ended.contains_key(task);

@@ -39,7 +39,7 @@ use clap::Subcommand;
 use co_command::ghapp::handed::ByDaemon;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{Carry, Gh, Git, GitHub, Known, MainRow, SecondLook};
+use co_github::{AsksDaemon, Carry, Gh, Git, GitHub, Known, Lent, MainRow, SecondLook};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
@@ -292,10 +292,19 @@ impl crate::Company<'_> {
         Ok(match self.copy_folder() {
             Some(_) => None,
             None => {
-                let carry = Carry::new(github, Known::home(self.home()?), Carry::monotonic());
+                let daemon = AsksDaemon::at(self.socket()?.clone());
+                let known = Known::home(self.home()?).compared_by(Arc::new(daemon));
+                let carry = Carry::new(github, known, Carry::monotonic());
                 Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
             }
         })
+    }
+
+    /// The same, as the daemon knows it: `github` is asked only for what the daemon doesn't answer. For a record whose
+    /// weight a merge judges again by itself.
+    pub(crate) fn lent_carry<'g>(&'g self, github: &'g impl GitHub) -> Result<Option<Lent<'g>>, Refusal> {
+        let daemon = self.daemon().ok();
+        Ok(self.carry(github)?.map(|own| Lent::new(daemon, own)))
     }
 }
 

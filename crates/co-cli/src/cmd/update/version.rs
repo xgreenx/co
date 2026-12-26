@@ -16,16 +16,16 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, PullRequestRef, Refusal,
-    Replace as _, Sha, ShortSha as _, System, SystemClock,
+    Build, Clock, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, Refusal, Replace as _, Sha,
+    ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
 use co_store::order::Subtask;
 use co_store::store::Store;
 use co_sys::FileLock;
+use co_watch::train::{End, Opened};
 use jiff::{SignedDuration, Timestamp};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::beside::ACTS;
@@ -33,26 +33,23 @@ use super::faults::Faults;
 use super::fetch::{Release, Version};
 use super::live::{CompanyRequests, Offer, Offered, Requests};
 use super::main_git::MainGit;
-use super::pin::{FOLDER, PIN, Pin};
-use super::trial::{Candidate, Trial, Tries};
+use super::pin::{FOLDER, LOCKED, PIN, Pin};
+use super::proofs::{CHECKOUT, Proofs, Tried};
+use super::trial::{Trial, Tries};
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The settings of a version's trial and of the look at it, in the build folder.
 const FILE: &str = "version.toml";
-/// The lock file of the pin's workspace.
-const LOCKED: &str = "build/co/Cargo.lock";
-/// What a trial passed on, in the folder of its version.
-const TRIAL: &str = "tried.json";
-/// The link of its request, beside it.
+/// The link of its request, in the folder of its trial.
 pub(crate) const REQUEST: &str = "request.json";
-/// What the rehearsal of its duties said, beside it.
-const REHEARSED: &str = "duties.log";
 /// The new faults that its looks named, beside it.
 const FAULTS: &str = "faults.json";
+/// Where a way that is under way is to.
+const UNDER_WAY: &str = "under-way";
 /// When it passed its look, beside it.
-const LIVE: &str = "live.json";
+pub(crate) const LIVE: &str = "live.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
 /// How long the services of a new program may take to answer a look, and the wait between two tries.
@@ -81,6 +78,10 @@ pub struct VersionArgs {
     /// back. It is kept, and `next` goes on past it.
     #[arg(long, value_name = "WHAT", conflicts_with = "seen")]
     pub done: Option<String>,
+    /// With `next`, as the daemon calls it: an open request is left to the daemon, which merges it, and how far this call
+    /// came is written down for it.
+    #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "row"])]
+    pub by_itself: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
     #[arg(long)]
@@ -136,6 +137,8 @@ impl fmt::Display for To {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Stage {
     Checks,
+    /// It waits for a word of whoever brings the versions.
+    Answer,
     Fetch,
     Pin,
     Trial,
@@ -143,12 +146,15 @@ pub(crate) enum Stage {
     Merge,
     Install,
     Look,
+    /// The day's number is cut, beside the way itself.
+    Number,
 }
 
 impl fmt::Display for Stage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Stage::Checks => "checks",
+            Stage::Answer => "answer",
             Stage::Fetch => "fetch",
             Stage::Pin => "pin",
             Stage::Trial => "trial",
@@ -156,7 +162,18 @@ impl fmt::Display for Stage {
             Stage::Merge => "merge",
             Stage::Install => "install",
             Stage::Look => "look",
+            Stage::Number => "number",
         })
+    }
+}
+
+impl Stage {
+    /// Whether a later call may pass what stopped here, as a question to GitHub that had no answer.
+    pub(crate) fn may_pass(self) -> bool {
+        match self {
+            Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
+            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look | Stage::Number => false,
+        }
     }
 }
 
@@ -210,6 +227,19 @@ pub struct Trials {
     passed: Vec<Vec<String>>,
     /// The log whose new faults are named; without it none is read.
     log: Option<Log>,
+    /// Has the daemon bring each version by itself; without it a member calls `co version`.
+    pub next: Option<ByDaemon>,
+}
+
+/// How the daemon brings the versions.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ByDaemon {
+    /// The row of a task that each request is for.
+    pub row: Subtask,
+    /// Whether it also gives `co`'s own releases a number, once a day: for the company that `co` is made in.
+    #[serde(default)]
+    pub numbers: bool,
 }
 
 /// The log that a look reads.
@@ -228,26 +258,25 @@ struct Log {
 }
 
 impl Trials {
+    /// The file, from the root of the main checkout.
+    pub(crate) const FILE: &str = "build/version.toml";
+
+    /// Those that `text`, the file's, holds.
+    pub(crate) fn read(text: &str) -> Result<Trials, Refusal> {
+        toml::from_str(text).map_err(|e| Refusal::new(format!("{}: {e}", Trials::FILE)))
+    }
+
     /// Those in `build`; without the file nothing is tried and nothing looked at.
     pub fn of(build: &Build) -> Result<Trials, Refusal> {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 }
 
-/// What a trial passed on.
-#[derive(Serialize, Deserialize)]
-struct Tried {
-    /// The commit of the request that names the version.
-    head: Sha,
-    /// Whether the request takes the version after it back.
-    back: bool,
-}
-
 /// That a version passed its look.
 #[derive(Serialize, Deserialize)]
-struct Passed {
+pub(crate) struct Passed {
     /// When.
-    at: Timestamp,
+    pub(crate) at: Timestamp,
 }
 
 /// Where the main checkout stands.
@@ -276,11 +305,15 @@ pub struct Way<'a> {
     pub work: &'a Path,
     /// How long the restarted services may take to pass a look.
     pub up_within: Duration,
+    /// What tells the day of a number.
+    pub clock: &'a dyn Clock,
 }
 
 impl CliCommand for VersionArgs {
     fn queue(&self) -> QueueCheck {
         match self.to {
+            // The daemon's call has no messages of its own.
+            To::Next if self.by_itself => QueueCheck::Read,
             To::Version(_) | To::Next => QueueCheck::Forward,
             // It is called where the version that serves misbehaves, and waits on nobody's messages.
             To::Back => QueueCheck::Read,
@@ -311,8 +344,13 @@ impl CliCommand for VersionArgs {
             trial: &trial,
             work: &work,
             up_within: UP_WITHIN,
+            clock: &SystemClock,
         };
-        way.go(&self, ctx.out)?;
+        if self.by_itself {
+            way.reports(&self, ctx.out)?;
+        } else {
+            way.go(&self, ctx.out)?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -320,13 +358,21 @@ impl CliCommand for VersionArgs {
 impl Way<'_> {
     /// Goes as far as it can, saying each step on `out`. Refused while another one is under way.
     pub fn go(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+        if self.goes(args, out)?.is_some() {
+            return Ok(());
+        }
+        let other = fs::read_to_string(self.folder().join(UNDER_WAY)).unwrap_or_default();
+        Err(Refusal::new(format!("`co version {}` is under way", other.trim())))
+    }
+
+    /// How far it came; none where another call is under way.
+    pub(crate) fn goes(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<Option<End>, Halt> {
         let folder = self.folder();
         let unwritten = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(&folder).map_err(unwritten)?;
-        let (lock, under_way) = (folder.join("lock"), folder.join("under-way"));
+        let (lock, under_way) = (folder.join("lock"), folder.join(UNDER_WAY));
         let Some(_held) = FileLock::try_open(&lock).map_err(unwritten)? else {
-            let other = fs::read_to_string(&under_way).unwrap_or_default();
-            return Err(Refusal::new(format!("`co version {}` is under way", other.trim())));
+            return Ok(None);
         };
         under_way
             .replace_with(args.to.to_string().as_bytes())
@@ -335,10 +381,12 @@ impl Way<'_> {
             self.next(args, out)
         } else if args.done.is_some() {
             Err(Refusal::new("--done is for what stopped `co version next`").into())
+        } else if args.by_itself {
+            Err(Refusal::new("--by-itself is for `co version next`").into())
         } else {
             self.stands().and_then(|stands| self.on(&stands, args, out))
         };
-        Ok(way?)
+        Ok(Some(way?))
     }
 
     /// What main names now, and whether it serves.
@@ -352,7 +400,7 @@ impl Way<'_> {
     }
 
     /// Goes on to the version that `args` name.
-    pub(crate) fn on(&self, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    pub(crate) fn on(&self, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let to = &args.to;
         let main = self.main();
         let Stands { head, named, serves } = stands;
@@ -371,24 +419,25 @@ impl Way<'_> {
             self.seen(named, why).at(Stage::Look)?;
         }
         if *serves {
-            self.look(named, to, out)
+            self.look(named, to, out)?;
         } else {
-            self.install(head, named, to, out)
+            self.install(head, named, to, out)?;
         }
+        Ok(End::Live)
     }
 
     /// Whether main came to `version` by a way back.
     pub(crate) fn went_back(&self, version: &Commit) -> Result<bool, Refusal> {
-        Ok(self.tried(version)?.is_some_and(|tried| tried.back))
+        Ok(self.proofs().tried(version)?.is_some_and(|tried| tried.back))
     }
 
     /// Whether `version` passed its look.
     pub(crate) fn passed(&self, version: &Commit) -> Result<bool, Refusal> {
-        Ok(self.kept::<Passed>(version, LIVE)?.is_some())
+        Ok(self.proofs().kept::<Passed>(version, LIVE)?.is_some())
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
-    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
@@ -396,7 +445,7 @@ impl Way<'_> {
             let request = request.to_string();
             let open = self.update.github.pull_request(Some(&request), None, main.main);
             let open = open.at(Stage::Request)?;
-            let tried = self.tried(&next.commit).at(Stage::Merge)?;
+            let tried = self.proofs().tried(&next.commit).at(Stage::Merge)?;
             if tried.is_none_or(|tried| tried.head != open.head_sha) {
                 let why = format!(
                     "{request} stands at {}, which no trial of this machine passed: close it and call again",
@@ -404,94 +453,62 @@ impl Way<'_> {
                 );
                 return Err(why).at(Stage::Merge);
             }
-            self.sound(next, &open.head_sha).at(Stage::Merge)?;
+            if args.by_itself {
+                out.print(format_args!("{request} waits to merge\n"))?;
+                return Ok(End::Waits);
+            }
+            match next.made {
+                Made::Release(_) => self.proofs().sound(&next.commit, &open.head_sha),
+                // It brings what has served.
+                Made::Merge(_) => next.commit.prove(self.update.github).map(drop).map_err(Refusal::from),
+            }
+            .at(Stage::Merge)?;
             self.requests.merge(&open.reference, &open.head_sha).at(Stage::Merge)?;
             out.print(format_args!("merged {request}\n"))?;
             let head = main.fetched().at(Stage::Install)?;
-            return self.install(&head, &next.commit, to, out);
+            self.install(&head, &next.commit, to, out)?;
+            return Ok(End::Live);
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let (link, head) = self.offered(next, out)?;
+        let opened = self.offered(next, out)?;
+        let link = &opened.pr;
         out.print(format_args!("{link} names {}\n", next.commit))?;
+        if args.by_itself {
+            return Ok(End::Opened(opened));
+        }
         let offered = Offered {
-            pr: &link,
+            pr: link,
             branch: &next.branch,
-            head: &head,
+            head: &opened.head,
         };
         offered.asks(self.requests, args.row.as_ref(), out).at(Stage::Request)?;
         out.print(format_args!(
             "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
              it merges the request and installs the version\n"
         ))?;
-        Ok(())
-    }
-
-    /// Refused unless what `head` pins is still right just before it merges: the commit of `next`, on main with its checks
-    /// passed, and a program of the pinned checksum with its signed record. A way back brings what has served.
-    fn sound(&self, next: &Next, head: &Sha) -> Result<(), Refusal> {
-        next.commit.prove(self.update.github)?;
-        if let Made::Merge(_) = next.made {
-            return Ok(());
-        }
-        let manifest = self.main().git(&["show", &format!("{head}:{PIN}")])?;
-        let pin = Pin::of(&manifest).map_err(Refusal::of)?;
-        let again = self.own(&next.commit).join("again");
-        let laid = pin
-            .filter(|pin| pin.rev() == next.commit.rev.as_str())
-            .and_then(|pin| pin.lay(self.update.github, self.update.env, &again))
-            .ok_or_else(|| Refusal::new(format!("{head} pins no program of {}", next.commit)))?;
-        laid.map_err(Refusal::of)?;
-        fs::remove_file(&again).map_err(|e| Refusal::new(format!("{}: {e}", again.display())))
+        Ok(End::Opened(opened))
     }
 
     /// The folder of the trials, one for each commit.
     pub(crate) fn folder(&self) -> PathBuf {
-        Way::folder_in(&self.update.builds)
+        Proofs::folder_in(&self.update.builds)
     }
 
-    /// The same, in the update's folder `builds`.
-    pub(crate) fn folder_in(builds: &Path) -> PathBuf {
-        builds.join("versions")
-    }
-
-    /// The report of the last rehearsal that `co version` began of the version of `commit`, in the update's folder `builds`.
-    pub(crate) fn report(builds: &Path, commit: &Sha) -> PathBuf {
-        Way::folder_in(builds).join(commit.as_str()).join(REHEARSED)
-    }
-
-    /// The folder of the trial of `version`.
-    fn own(&self, version: &Commit) -> PathBuf {
-        self.folder().join(version.rev.as_str())
-    }
-
-    /// What the last trial of `version` on this machine passed on; none without one that passed.
-    fn tried(&self, version: &Commit) -> Result<Option<Tried>, Refusal> {
-        self.kept(version, TRIAL)
-    }
-
-    /// What `file` keeps of `version`; none where it is not there.
-    pub(crate) fn kept<T: DeserializeOwned>(&self, version: &Commit, file: &str) -> Result<Option<T>, Refusal> {
-        let file = self.own(version).join(file);
-        let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let text = fs::read(&file).if_there().map_err(|e| unread(e.to_string()))?;
-        text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
-            .transpose()
-    }
-
-    /// Keeps `what` of `version` in `file`.
-    fn keep(&self, version: &Commit, file: &str, what: &impl Serialize) -> Result<(), Refusal> {
-        let own = self.own(version);
-        let file = own.join(file);
-        let unwritten = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let text = serde_json::to_vec(what).map_err(|e| unwritten(e.to_string()))?;
-        fs::create_dir_all(&own)
-            .and_then(|()| file.replace_with(&text))
-            .map_err(|e| unwritten(e.to_string()))
+    /// What this machine kept of the versions.
+    pub(crate) fn proofs(&self) -> Proofs<'_> {
+        let Update {
+            checkout,
+            env,
+            github,
+            builds,
+            ..
+        } = &self.update;
+        Proofs::of(checkout, env, *github, builds)
     }
 
     /// Keeps `why` with each fault of `version` that a look named and nobody answered yet.
     fn seen(&self, version: &Commit, why: &str) -> Result<(), Refusal> {
-        let mut named: Named = self.kept(version, FAULTS)?.unwrap_or_default();
+        let mut named: Named = self.proofs().kept(version, FAULTS)?.unwrap_or_default();
         let mut open = named.0.values_mut().filter(|seen| seen.is_none()).peekable();
         if open.peek().is_none() {
             return Err(Refusal::new(format!(
@@ -499,7 +516,7 @@ impl Way<'_> {
             )));
         }
         open.for_each(|seen| *seen = Some(why.to_owned()));
-        self.keep(version, FAULTS, &named)
+        self.proofs().keep(version, FAULTS, &named)
     }
 
     pub(crate) fn main(&self) -> MainGit<'_> {
@@ -533,10 +550,10 @@ impl Way<'_> {
     }
 
     /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request.
-    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<(PullRequestRef, Sha), Halt> {
-        let own = self.own(&next.commit);
+    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<Opened, Halt> {
+        let own = self.proofs().own(&next.commit);
         let main = self.main();
-        let checkout = own.join("checkout");
+        let checkout = own.join(CHECKOUT);
         let bin = checkout.join("bin");
         fs::create_dir_all(&own).at(Stage::Pin)?;
         self.leave(&checkout).at(Stage::Pin)?;
@@ -648,20 +665,7 @@ impl Way<'_> {
             head: tried.clone(),
             back: matches!(next.made, Made::Merge(_)),
         };
-        self.keep(&next.commit, TRIAL, &record).at(Stage::Trial)?;
-        if let Made::Release(version) = &next.made {
-            let candidate = Candidate {
-                version,
-                commit: &next.commit.rev,
-                program: &program,
-            };
-            let log = own.join(REHEARSED);
-            self.trial.rehearse(&candidate, &log).at(Stage::Trial)?;
-            let log = log.display();
-            out.print(format_args!(
-                "its duties are rehearsed beside it, for about 13 minutes: {log}\n"
-            ))?;
-        }
+        self.proofs().passed(&next.commit, &record).at(Stage::Trial)?;
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
             .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);
@@ -675,8 +679,12 @@ impl Way<'_> {
             body: &body,
         };
         let request = self.requests.open(&offer).at(Stage::Request)?;
-        self.keep(&next.commit, REQUEST, &request).at(Stage::Request)?;
-        Ok((request, tried))
+        self.proofs().keep(&next.commit, REQUEST, &request).at(Stage::Request)?;
+        Ok(Opened {
+            pr: request,
+            head: tried,
+            passed: trials.trial.iter().map(|command| command.join(" ")).collect(),
+        })
     }
 
     /// Runs `commands` in `checkout`, each told of the `program` under trial.
@@ -695,8 +703,8 @@ impl Way<'_> {
         Ok(())
     }
 
-    /// Takes away the checkout of a trial.
-    fn leave(&self, checkout: &Path) -> Result<(), Refusal> {
+    /// Takes away the `checkout` of a trial or of a number.
+    pub(crate) fn leave(&self, checkout: &Path) -> Result<(), Refusal> {
         let gone = fs::remove_dir_all(checkout).if_there();
         gone.map(drop)
             .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))
@@ -718,7 +726,7 @@ impl Way<'_> {
             .map_err(|_| String::from_utf8_lossy(&said).trim().to_owned())
             .at(Stage::Install)?;
         out.print(format_args!("installed {version}\n"))?;
-        self.leave(&self.own(version).join("checkout"))?;
+        self.leave(&self.proofs().own(version).join(CHECKOUT))?;
         self.look(version, to, out)
     }
 
@@ -743,7 +751,7 @@ impl Way<'_> {
                 out.print(format_args!("serves; its log is read in {shown:#}\n"))?;
                 SystemClock.sleep(left.unsigned_abs());
             }
-            let mut named: Named = self.kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
+            let mut named: Named = self.proofs().kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
             let mut stops = Vec::new();
             let (before, since) = log.around(self.work, began).at(Stage::Look)?;
             for grown in since.grown_since(&before, log.after) {
@@ -759,7 +767,7 @@ impl Way<'_> {
                 }
             }
             if !stops.is_empty() {
-                self.keep(version, FAULTS, &named).at(Stage::Look)?;
+                self.proofs().keep(version, FAULTS, &named).at(Stage::Look)?;
                 let why = format!(
                     "the log has faults that it had not before:\n{}\n`co version back` takes a version back; \
                      `co version {to} --seen \"<why>\"` goes on once you looked at them",
@@ -775,14 +783,19 @@ impl Way<'_> {
                 }
             }
         }
+        match self.waited(version) {
+            Ok(Some(waited)) => out.print(format_args!("{waited}\n"))?,
+            Ok(None) => {}
+            Err(why) => out.print(format_args!("nobody knows how long its changes waited: {why}\n"))?,
+        }
         let passed = Passed { at: Timestamp::now() };
-        self.keep(version, LIVE, &passed).at(Stage::Look)?;
+        self.proofs().keep(version, LIVE, &passed).at(Stage::Look)?;
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
     }
 
     /// When the program that serves took its place: the time of its link.
-    fn serves_since(&self) -> Result<Timestamp, Refusal> {
+    pub(crate) fn serves_since(&self) -> Result<Timestamp, Refusal> {
         let link = self.update.checkout.join("bin").join(CURRENT);
         let unread = |why: String| Refusal::new(format!("{}: {why}", link.display()));
         let laid = fs::symlink_metadata(&link).and_then(|link| link.modified());
@@ -803,7 +816,7 @@ impl Way<'_> {
     }
 
     /// Runs `command` in `folder` with `vars`; its words where it fails.
-    fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
+    pub(crate) fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
         let mut env = self.update.env.clone().real();
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());

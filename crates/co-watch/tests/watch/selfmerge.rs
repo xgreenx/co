@@ -5,10 +5,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{Acts, Build, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal};
+use co_core::{Acts, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, StaffLimits, TEAM_LEAD, WATCHER};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Batch, FakeGitHub, nothing_before};
 use co_fixtures::pr;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
 use co_github::{Act, ActError, Acting, AskAgain, Before, HeldBack, MergeMethod, Seen};
 use co_messages::doubles::{OpenPrs, Password, Unasked};
@@ -226,8 +227,7 @@ impl Desk {
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(StoppedAt(now)),
-                limits: Arc::default(),
-                roles: Arc::new(Build::compiled().roles().expect("the roles")),
+                settings: settings(StaffLimits::default()),
             },
             staff,
             github: Arc::new(github),
@@ -566,6 +566,7 @@ fn a_word_against_it_while_it_is_judged_keeps_it_from_starting() {
                 by: "local_architect".to_owned(),
                 at: NOW.parse().expect("a moment"),
                 reason: "I look into it".to_owned(),
+                finder: None,
             });
             room.add(vec![hold]).expect("a record");
         }),
@@ -825,6 +826,24 @@ fn a_line_that_is_not_its_authors_is_told_where_the_author_has_none() {
     assert_eq!(desk.tells(0, "local_peer"), told);
     assert_eq!(desk.judge.rules().asked, [URL, SECOND, UNLINKED]);
     assert_eq!(desk.started(), Vec::<String>::new());
+}
+
+/// Break: tell the sender whoever it is, and what keeps the daemon's own line reaches nobody.
+#[test]
+fn what_keeps_the_daemons_own_line_is_told_to_a_team_lead() {
+    let mut desk = Desk::open();
+    desk.says(URL, Ok(Standing::Waits));
+    let own = MergeLine {
+        by: WATCHER.to_owned(),
+        ..line("M-900002", UNLINKED, HEAD, true)
+    };
+    desk.add(Record::MergeLine(own));
+    desk.says(UNLINKED, left("its checks failed"));
+
+    assert_eq!(
+        desk.tells(0, TEAM_LEAD),
+        [format!("- {UNLINKED} at {HEAD}: its checks failed")]
+    );
 }
 
 /// Breaks: judge each line at each pass; or let no event, no time and no change of the branch bring the next judgement.

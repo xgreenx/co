@@ -13,10 +13,10 @@ use co_core::{
 };
 use co_fixtures::Suite;
 use co_fixtures::clock::Hands;
-use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
+use co_fixtures::github::{Answer, Asked, FakeGitHub, Read, ScriptedGh, TRUNK, Together};
 use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::carry::FRESH;
-use co_github::{Carry, Compare, KeptCarry, Known, Tips};
+use co_github::{Carry, Compare, Counts, KeptCarry, Known, Part, Tips};
 use co_store::queue::{Line, Queue, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{ReadStore, Store, Writer};
@@ -361,6 +361,26 @@ fn a_read_ahead_reads_several_prs_at_once() {
     assert_eq!(queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>(), 2);
     let compare = Asked::Compare(REPO.to_owned(), base, merges[0].clone());
     assert_eq!(github.count(&compare), 1, "the first PR's head is compared");
+}
+
+/// The calls of a read ahead count for the part of the program that asks for it. Break: start its threads without their
+/// part.
+#[test]
+fn a_read_ahead_counts_for_the_part_that_asks_for_it() {
+    let case = Case::new();
+    case.reviewed(URL, OLD, AUDITOR);
+    let script = ScriptedGh::new(&[Answer::failed("gh: Not Found (HTTP 404)")]);
+    let counts = Counts::default();
+    let carry = KeptCarry::new(
+        Arc::new(script.gh().counted_in(counts.clone())),
+        Known::new(case.suite.root().join("known")),
+        Carry::monotonic(),
+    );
+    let part = Part::route("next");
+    part.clone().does(|| carry.read_ahead(&case.store)).expect("the tasks");
+    let parts: Vec<Part> = counts.take().into_keys().map(|asked| asked.part).collect();
+    assert!(!parts.is_empty(), "GitHub is asked");
+    assert!(parts.iter().all(|one| *one == part), "{parts:?}");
 }
 
 /// A read ahead that is not due yet leaves the store alone: here a file stands where the store was, which no read of it

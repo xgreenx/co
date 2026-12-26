@@ -36,6 +36,7 @@ use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::index::Index;
+use crate::plan::Plan;
 use crate::roster::Roster;
 use crate::task::Task;
 
@@ -100,6 +101,12 @@ pub enum StoreError {
         folder: &'static str,
         /// Why.
         source: serde_json::Error,
+    },
+    /// A closed part of a task's log went while the log was read.
+    #[error("{path} is gone, a part of its task's log: run the command again")]
+    NoPart {
+        /// The part.
+        path: String,
     },
     /// A hand file changed between the read a write decided from and its write.
     #[error("{} was edited while this write decided from it; nothing was written: run the command again", path.display())]
@@ -343,6 +350,9 @@ impl fmt::Display for Unpublished {
     }
 }
 
+/// What was read of a file, with how the file stood just before; no stamp where there was none.
+type Kept<T> = (Option<FileStamp>, Arc<T>);
+
 /// Task folders under one root, open to read. It writes no task and becomes no [`Store`], so whoever holds one
 /// needs none of the settings a write is checked with:
 ///
@@ -367,10 +377,12 @@ pub struct ReadStore {
     guarded: OnceLock<()>,
     /// Who its commits are by, from the user's own git settings.
     identity: OnceLock<Vec<(&'static str, String)>>,
-    /// Every plan, as the last ask for one found it.
+    /// Every plan as last committed, as the last ask for one found it.
     plans: Mutex<Arc<Plans>>,
     /// The roster, as the last ask for it found it, with how its file stood just before.
-    roster: Mutex<Option<(Option<FileStamp>, Arc<Roster>)>>,
+    roster: Mutex<Option<Kept<Roster>>>,
+    /// Each task's plan as its file held it at the last ask, by the task's id, with how the file stood just before.
+    read_plans: Mutex<HashMap<String, Kept<Plan>>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -402,6 +414,7 @@ impl ReadStore {
             identity: OnceLock::new(),
             plans: Mutex::default(),
             roster: Mutex::default(),
+            read_plans: Mutex::default(),
         }
     }
 

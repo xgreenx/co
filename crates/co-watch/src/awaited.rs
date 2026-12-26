@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 
 use co_core::{Body, Routing};
 use co_github::NoCarry;
+use co_store::What;
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, TaskFile, Tasks as _};
-use co_store::{Plan, What};
+use co_store::task::{LoadError, Tasks as _};
 
 /// A store whose plans name what their rows wait for.
 pub(crate) trait Awaited {
@@ -23,7 +23,7 @@ impl Awaited for Store {
     fn awaited<T: Ord>(&self, pick: impl Fn(What) -> Option<T>) -> Result<BTreeMap<T, String>, LoadError> {
         let mut awaited = BTreeMap::new();
         for task in self.tasks()?.tasks.iter().filter(|task| task.open()) {
-            let rows = Plan::from(self.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            let rows = self.plan(&task.id)?.rows();
             let open = rows.into_iter().filter(|row| !row.closed());
             let needs = open.flat_map(|row| row.held_for().into_iter().chain(row.needs));
             for one in needs.filter_map(|need| pick(need.what)) {

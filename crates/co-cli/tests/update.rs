@@ -21,27 +21,29 @@ use std::time::Duration;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::daemon::managers::{Leads, Managers};
-use co_cli::cmd::settings::Setting;
-use co_cli::cmd::update::duties::{Fault, Rehearsed};
+use co_cli::cmd::daemon::managers::Managers;
+use co_cli::cmd::settings::{Read, Setting};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
-use co_cli::cmd::update::trial::{Candidate, Tries};
+use co_cli::cmd::update::proofs::Proofs;
+use co_cli::cmd::update::trial::Tries;
 use co_cli::cmd::update::version::{VersionArgs, Way};
+use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
-    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
-    Update, UpdateArgs,
+    CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Took,
+    Tree, Update, UpdateArgs,
 };
 use co_cli::unwound::Unwound;
 use co_cli::{Cli, Company, Context};
 use co_command::shim::{Opening, OpeningKind, Shim};
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
-use co_core::daemon::{Route, Serves as _, Socket, Unanswered, ask};
+use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
-    SystemClock, WATCHER, Whole as _,
+    Acts, At, Build, Clock, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
+    StaffLimits, SystemClock, WATCHER, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
+use co_fixtures::settings::settings;
 use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
@@ -56,6 +58,7 @@ use co_messages::send::{Secrets, Sending};
 use co_store::order::Subtask;
 use co_store::origin::NAMED;
 use co_store::store::Store;
+use co_watch::train::{End, LastCall};
 use co_web::Served;
 use jiff::{SignedDuration, Timestamp};
 use rustix::process::getuid;
@@ -175,9 +178,15 @@ struct Heard {
     launches: PathBuf,
     deaf: bool,
     failures: Mutex<Vec<(Failed, Vec<String>)>>,
+    /// What the daemon answers that is to take new settings; without one it knows no such ask.
+    took: Option<Took>,
 }
 
 impl Tell for Heard {
+    fn take(&self) -> Result<Took, Refusal> {
+        self.took.clone().ok_or_else(|| Refusal::new("no route settings.take"))
+    }
+
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal> {
         let launched = fs::read_to_string(&self.launches)
             .unwrap_or_default()
@@ -462,6 +471,7 @@ impl Checkout {
             launches: self.launches.clone(),
             deaf: false,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         let mut github = self.github(rev, vec![checked(rev)]);
         let records = records.into_iter();
@@ -490,6 +500,7 @@ impl Checkout {
             launches: self.launches.clone(),
             deaf: false,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -536,6 +547,19 @@ impl Checkout {
         self.update_told(vars, false, 0)
     }
 
+    /// An update beside a daemon that answers `took` when it is to take new settings.
+    fn update_taking(&self, took: Option<Took>) -> Ran {
+        let mut env = self.env.clone();
+        env.0.insert(OsString::from("LOADED"), OsString::from("1"));
+        let heard = Heard {
+            launches: self.launches.clone(),
+            deaf: false,
+            failures: Mutex::default(),
+            took,
+        };
+        self.update_by(&env, &heard, 0, &FakeGitHub::new())
+    }
+
     /// An update with `vars` set, told by managers that refuse every telling when `deaf`, refused under `min_free`
     /// bytes free on the disk.
     fn update_told(&self, vars: &[(&str, &str)], deaf: bool, min_free: u64) -> Ran {
@@ -547,6 +571,7 @@ impl Checkout {
             launches: self.launches.clone(),
             deaf,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
     }
@@ -1566,6 +1591,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 launches: checkout.launches.clone(),
                 deaf: false,
                 failures: Mutex::new(Vec::new()),
+                took: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -1962,7 +1988,9 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
 fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
     let checkout = Checkout::open();
     checkout.update(&[]);
-    let live = Setting::ALL.into_iter().filter(|setting| !setting.at_start());
+    let live = Setting::ALL
+        .into_iter()
+        .filter(|setting| setting.when_read() == Read::AtEachUse);
     let files: Vec<String> = live.map(|setting| format!("build/{}", setting.file())).collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
     read.push("build/limits.toml");
@@ -1988,6 +2016,57 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
     checkout.update(&[("LOADED", "1")]);
     let after = [Job::Page, Job::Daemon].map(Kickstart::kickstart);
     assert_eq!(checkout.kicks(), after, "a limit is kept from the start");
+}
+
+/// A new limit reaches the daemon that runs. Breaks, each in turn: start it anew all the same; start it where it refused
+/// the new settings, which a start would end at; or leave it with the old ones where it can't take them.
+#[test]
+fn the_daemon_takes_a_new_limit_as_it_runs() {
+    let daemon = [Job::Daemon].map(Kickstart::kickstart);
+    for (took, kicks, said) in [
+        (
+            Some(Took::These(vec!["limits.toml".to_owned()])),
+            &[][..],
+            "the daemon goes by the new limits.toml as it runs",
+        ),
+        (Some(Took::Nothing), &[], ""),
+        (Some(Took::NeedsStart), &daemon, "read changed"),
+        (None, &daemon, "read changed"),
+    ] {
+        let checkout = Checkout::open();
+        checkout.update(&[]);
+        for job in EVERY_JOB {
+            checkout.reading(
+                job,
+                if job == Job::Daemon {
+                    &["build/limits.toml"]
+                } else {
+                    &[]
+                },
+            );
+        }
+        checkout.started(EVERY_JOB);
+        checkout.limit("one");
+
+        let ran = checkout.update_taking(took.clone());
+
+        assert_eq!(ran.stopped(), None, "{took:?}: {}", ran.err);
+        assert_eq!(checkout.kicks(), kicks, "{took:?}");
+        assert!(ran.out.contains(said), "{took:?}: {}", ran.out);
+    }
+
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    checkout.limit("one");
+    let ran = checkout.update_taking(Some(Took::Refused("routing.toml does not parse".to_owned())));
+    assert_eq!(ran.stopped(), Some(Step::Settings));
+    assert!(
+        ran.err
+            .contains("the daemon goes on by the settings it has: routing.toml does not parse"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
 }
 
 /// Break: take a missing file for one that stands, and the page reads no new `page.toml` until it starts for another reason.
@@ -2271,7 +2350,7 @@ fn only_the_files_the_services_start_with_must_be_there() {
 fn only_the_files_the_services_read_once_restart_them() {
     let others: Vec<&str> = Setting::ALL
         .into_iter()
-        .filter(|setting| !setting.at_start())
+        .filter(|setting| setting.when_read() == Read::AtEachUse)
         .map(Setting::file)
         .collect();
 
@@ -2295,8 +2374,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "shell.toml",
             "slack.toml",
             "times.toml",
-            "triggers.toml",
-            "version.toml"
+            "triggers.toml"
         ]
     );
 }
@@ -2711,6 +2789,7 @@ impl Paged {
             launches: checkout.launches.clone(),
             deaf: false,
             failures: Mutex::new(Vec::new()),
+            took: None,
         };
         checkout.update_by(&env, &heard, 0, &github)
     }
@@ -3115,12 +3194,11 @@ struct Office {
     store: Arc<Store>,
 }
 
-/// Two managers, a team lead and a developer.
+/// Two managers and a developer.
 static STAFF: LazyLock<String> = LazyLock::new(|| {
     [
         hired("2026-12-17T10:00:00+00:00", "local_m1", "manager-1", "manager"),
         hired("2026-12-17T10:00:00+00:00", "local_m2", "manager-2", "manager"),
-        hired("2026-12-17T10:00:00+00:00", "local_lead", "lead-1", "team-lead"),
         hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"),
     ]
     .map(|line| line + "\n")
@@ -3163,8 +3241,7 @@ impl Office {
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),
             clock: Arc::new(Stopped),
-            limits: Arc::default(),
-            roles: Arc::new(Build::compiled().roles().expect("the roles")),
+            settings: settings(StaffLimits::default()),
         };
         Managers::of(&sending, &self.home, &self.state)
     }
@@ -3227,57 +3304,6 @@ fn a_failure_tells_each_manager_once_until_its_tree_or_step_changes() {
         );
     }
     assert_eq!(office.inbox("local_dev"), []);
-}
-
-/// Breaks: send it to the managers; name no report; take a rehearsal that did not run through for a bad version.
-#[test]
-fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
-    let office = Office::open();
-    let leads = Leads(Arc::new(office.managers()));
-    let commit = "a".repeat(40);
-    let rehearsed = Rehearsed {
-        version: "0.3.0".parse().expect("a version"),
-        commit: commit.parse().expect("a commit"),
-        faults: vec![Fault::Flood(11), Fault::Restless(6)],
-        midnight: true,
-    };
-    let unrehearsed = Rehearsed {
-        faults: vec![Fault::Unrehearsed],
-        ..rehearsed.clone()
-    };
-
-    leads.serve(rehearsed).expect("it is told");
-    leads.serve(unrehearsed).expect("it is told");
-
-    let inbox = office.inbox("local_lead");
-    let [sent, unknown] = inbox.as_slice() else {
-        panic!("two messages: {inbox:?}");
-    };
-    let report = office
-        .home
-        .work()
-        .join("co-update/versions")
-        .join(&commit)
-        .join("duties.log");
-    for told in [sent, unknown] {
-        assert!(told.text.contains(&report.display().to_string()), "{}", told.text);
-    }
-    assert!(
-        unknown.text.contains("co 0.3.0 was not rehearsed") && !unknown.text.contains("go back"),
-        "{}",
-        unknown.text
-    );
-    assert!(sent.sender == WATCHER && !sent.notice, "{sent:?}");
-    for words in [
-        "co 0.3.0 failed",
-        "sent 11 messages",
-        "took 6 % of a core",
-        "A day began meanwhile",
-        &commit,
-    ] {
-        assert!(sent.text.contains(words), "{words}: {}", sent.text);
-    }
-    assert_eq!(office.inbox("local_m1"), []);
 }
 
 /// The failure told last is answered before the log is read, as each merge on main repeats it. Break: `Managers::tell`
@@ -3644,6 +3670,17 @@ fn a_page_that_the_server_put_back_is_not_live() {
     );
 }
 
+/// A stand-in for what brings the notes into the changelog; a note that says `faulty` stops it.
+const CUTS: &str = r###"import pathlib, sys
+notes = [note for note in pathlib.Path("changes").iterdir() if note.suffix == ".md"]
+if any("faulty" in note.name for note in notes):
+    sys.exit("a note does not read")
+log = pathlib.Path("CHANGELOG.md")
+log.write_text(f"## {sys.argv[2]}\n" + "".join(note.read_text() for note in notes) + log.read_text())
+for note in notes:
+    note.unlink()
+"###;
+
 /// A company whose main names a first version, the origin where its requests stand, and co's repository, which tags a
 /// second one.
 struct Versions {
@@ -3663,8 +3700,6 @@ struct Versions {
     gone: bool,
     /// The programs that were tried.
     tried: Mutex<Vec<PathBuf>>,
-    /// Each commit whose duties were rehearsed, with its program.
-    rehearsed: Mutex<Vec<(String, PathBuf)>>,
     /// Whether a trial fails.
     faulty: bool,
     /// Whether no link succeeds.
@@ -3675,12 +3710,32 @@ struct Versions {
     draft: &'static str,
     /// Whether somebody closed the requests that are open.
     closed: bool,
+    /// Whether the daemon calls.
+    by_itself: bool,
     /// Whether GitHub tells what became of them.
     told: bool,
+    /// How many days after now the calls are made.
+    later: i64,
+    /// The branch and the text of each request that a number was cut for, in co's repository.
+    numbers: Mutex<Vec<(String, String)>>,
+}
+
+/// A clock some days ahead.
+struct Ahead(i64);
+
+impl Clock for Ahead {
+    fn now(&self) -> Timestamp {
+        Timestamp::now() + SignedDuration::from_hours(24 * self.0)
+    }
 }
 
 impl Requests for Versions {
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
+        if offer.repo.as_str() == PROGRAM_REPOSITORY {
+            let mut numbers = self.numbers.lock().whole();
+            numbers.push((offer.branch.to_owned(), offer.body.to_owned()));
+            return Ok(Versions::numbered(numbers.len()));
+        }
         let mut requests = self.requests.lock().whole();
         requests.push(drafted(offer)?);
         Ok(Origin::link(requests.len()))
@@ -3722,6 +3777,19 @@ impl Versions {
         let program = folder.join("program");
         fs::create_dir(&program).expect("a folder");
         program.init("main");
+        for (file, text) in [
+            (
+                "crates/co-cli/Cargo.toml",
+                "[package]\nname = \"co-cli\"\ndescription = \"co\"\nversion = \"0.3.0\"\n",
+            ),
+            ("Cargo.lock", "[[package]]\nname = \"co-cli\"\nversion = \"0.3.0\"\n"),
+            ("CHANGELOG.md", "## 0.3.0\n"),
+            ("changes/changes.py", CUTS),
+        ] {
+            let path = program.join(file);
+            fs::create_dir_all(path.parent().expect("its folder")).expect("a folder");
+            fs::write(path, text).expect("a file");
+        }
         let commits = [("one", None), ("two", Some("0.3.0")), ("three", Some("0.4.0"))].map(|(text, tag)| {
             fs::write(program.join("co"), text).expect("a file");
             let commit = program.commit_all(text);
@@ -3759,13 +3827,15 @@ impl Versions {
             squashes: false,
             gone: false,
             tried: Mutex::default(),
-            rehearsed: Mutex::default(),
             faulty: false,
             unlinked: false,
             row: None,
             draft: "0.4.0",
             closed: false,
+            by_itself: false,
             told: true,
+            later: 0,
+            numbers: Mutex::default(),
         }
     }
 
@@ -3797,8 +3867,15 @@ impl Versions {
         self.called("next", None, Some(done))
     }
 
-    /// `co version <to>` with what `--seen` and `--done` say.
-    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
+    /// Whether `head` may merge by itself.
+    fn merges(&self, head: &str) -> Result<(), Refusal> {
+        let (github, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        Proofs::of(&self.checkout.root, &env, &github, &builds).merges(&sha(head))
+    }
+
+    /// GitHub as it stands, and the environment that a call runs with.
+    fn world(&self) -> (FakeGitHub, Env) {
         let there = if self.gone {
             &self.commits[..1]
         } else {
@@ -3842,6 +3919,12 @@ impl Versions {
                 github.prs.insert(link.to_string(), request);
             }
         }
+        for (at, (branch, _)) in self.numbers.lock().whole().iter().enumerate() {
+            let link = Versions::numbered(at + 1);
+            let mut request = opened(link.clone(), self.program().run(&["rev-parse", branch]));
+            request.head_branch = branch.clone();
+            github.prs.insert(link.to_string(), request);
+        }
         let origin = self.origin.display().to_string();
         let mut env = self.checkout.env.clone();
         for (name, value) in [
@@ -3854,10 +3937,17 @@ impl Versions {
         ] {
             env.0.insert(OsString::from(name), OsString::from(value));
         }
+        (github, env)
+    }
+
+    /// `co version <to>` with what `--seen` and `--done` say.
+    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
+        let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
             deaf: false,
             failures: Mutex::default(),
+            took: None,
         };
         let work = self.checkout._folder.path();
         let way = Way {
@@ -3874,6 +3964,7 @@ impl Versions {
             trial: self,
             work,
             up_within: Duration::from_secs(3),
+            clock: &Ahead(self.later),
         };
         let mut out = Vec::new();
         let args = VersionArgs {
@@ -3881,8 +3972,13 @@ impl Versions {
             seen: seen.map(str::to_owned),
             done: done.map(str::to_owned),
             row: self.row.clone(),
+            by_itself: self.by_itself,
         };
-        way.go(&args, &mut out)?;
+        if self.by_itself {
+            way.reports(&args, &mut out)?;
+        } else {
+            way.go(&args, &mut out)?;
+        }
         Ok(String::from_utf8(out).expect("its output"))
     }
 
@@ -3901,6 +3997,58 @@ impl Versions {
         self.origin.run(&["checkout", "-q", "--detach"]);
     }
 
+    /// The request of the number that was cut as the `at`th.
+    fn numbered(at: usize) -> PullRequestRef {
+        let link = format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{at}");
+        link.parse().expect("a link")
+    }
+
+    /// One that brought 0.3.0 live by the daemon's calls, where main had got the note `note` before, and whose settings
+    /// say `numbers`.
+    fn live_with(note: &str, numbers: bool) -> Versions {
+        let mut versions = Versions::open(&format!("[next]\nrow = \"T-0001/Menu\"\nnumbers = {numbers}\n"));
+        versions.by_itself = true;
+        versions.approved = true;
+        let program = versions.program();
+        // The version that comes next holds the note.
+        fs::write(program.join("changes").join(note), "- A change.\n").expect("a note");
+        program.commit_all(note);
+        program.run(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "tag",
+            "-f",
+            "-a",
+            "-m",
+            "again",
+            "0.3.0",
+        ]);
+        versions.commits[1] = program.head();
+        let opened = match note.ends_with(".do.md") {
+            true => versions.done("did what it asks"),
+            false => versions.go("next"),
+        };
+        opened.expect("a request");
+        versions.merged(1);
+        assert_eq!(versions.end(), End::Live);
+        versions
+    }
+
+    /// The clone of co's repository.
+    fn program(&self) -> PathBuf {
+        self.checkout._folder.path().join("program")
+    }
+
+    /// How far a call of the daemon came.
+    fn end(&self) -> End {
+        self.go("next").expect("an answer");
+        let file = self.checkout._folder.path().join("co-update/versions/next.json");
+        let last = fs::read(file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+    }
+
     /// The branches of origin that a version's request may have.
     fn branches(&self) -> String {
         self.origin
@@ -3916,16 +4064,6 @@ impl Tries for Versions {
             true => Err(Refusal::new("gate: a take is not refused")),
             false => Ok(()),
         }
-    }
-
-    /// Notes the version whose duties are rehearsed.
-    fn rehearse(&self, candidate: &Candidate<'_>, _log: &Path) -> Result<(), Refusal> {
-        let commit = candidate.commit.to_string();
-        self.rehearsed
-            .lock()
-            .whole()
-            .push((commit, candidate.program.to_owned()));
-        Ok(())
     }
 }
 
@@ -3989,8 +4127,6 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     // The version before is not tried again: it has served.
     let tried = versions.tried.lock().whole().clone();
     assert_eq!(tried.len(), 1);
-    let rehearsed = versions.rehearsed.lock().whole().clone();
-    assert_eq!(rehearsed, [(versions.commits[1].clone(), tried[0].clone())]);
 }
 
 /// Breaks: take the newest version before the open request; take a draft for a release.
@@ -4072,7 +4208,22 @@ fn next_goes_on_once_a_version_that_failed_its_trial_went_live_by_its_number() {
     versions.go("0.3.0").expect("live");
 
     let next = versions.go("next").expect("an answer");
+    assert!(next.starts_with("nothing newer than "), "{next}");
+}
 
+/// Break: wait for an answer about a version that is older than the one that serves.
+#[test]
+fn next_goes_on_once_a_newer_version_than_the_one_that_failed_went_live() {
+    let mut versions = Versions::open("");
+    versions.faulty = true;
+    versions.go("next").expect_err("the trial fails");
+    versions.faulty = false;
+    versions.approved = true;
+    versions.draft = "";
+    versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+    versions.go("0.4.0").expect("a request");
+    versions.go("0.4.0").expect("live");
+    let next = versions.go("next").expect("an answer");
     assert!(next.starts_with("nothing newer than "), "{next}");
 }
 
@@ -4092,6 +4243,62 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
         "{waits}"
     );
     assert!(done.starts_with("nothing newer than "), "{done}");
+}
+
+/// Breaks: write nothing where a trial fails; take a question that had no answer for a stop, or a wait for
+/// somebody's word for such a question.
+#[test]
+fn a_call_of_the_daemon_writes_what_stopped_it() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.approved = true;
+    versions.faulty = true;
+    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let ends = || {
+        versions.go("next").expect("an answer");
+        let last = fs::read(&file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+    };
+    let away = versions.origin.with_extension("away");
+    fs::rename(&versions.origin, &away).expect("no origin");
+    let missed = ends();
+    fs::rename(&away, &versions.origin).expect("the origin again");
+    let stopped = ends();
+
+    assert!(matches!(&missed, End::Missed(_)), "{missed:?}");
+    for stopped in [stopped, ends()] {
+        assert!(
+            matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
+            "{stopped:?}"
+        );
+    }
+}
+
+/// Break: merge the open request.
+#[test]
+fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
+    let mut versions = Versions::open("");
+    versions.by_itself = true;
+    versions.approved = true;
+    let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+    let ends = |versions: &Versions| {
+        versions.go("next").expect("an answer");
+        let last = fs::read(&file).expect("the last call");
+        serde_json::from_slice::<LastCall>(&last).expect("its end").end
+    };
+    let opened = ends(&versions);
+    let waits = ends(&versions);
+    let stood = versions.branches();
+    versions.merged(1);
+    let live = ends(&versions);
+    let newest = ends(&versions);
+
+    assert!(
+        matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1)),
+        "{opened:?}"
+    );
+    assert_eq!((waits, stood.as_str()), (End::Waits, "co-0.3.0"));
+    assert_eq!((live, newest), (End::Live, End::Newest));
 }
 
 /// Breaks: open the request of a version anew once somebody closed it; take a read that failed for one that nobody closed.
@@ -4118,7 +4325,6 @@ fn next_takes_a_closed_request_for_a_no() {
 fn next_waits_until_the_company_did_what_a_note_says() {
     let mut versions = Versions::open("");
     let program = versions.checkout._folder.path().join("program");
-    fs::create_dir(program.join("changes")).expect("a folder");
     let note = program.join("changes").join("a-key.do.md");
     fs::write(&note, "- **Name a key** in `x.toml`.\n").expect("a note");
     program.commit_all("a change");
@@ -4152,6 +4358,89 @@ fn a_version_merges_only_while_its_program_is_the_pinned_one() {
 
     assert!(refused.contains("the step `merge`"), "{refused}");
     assert_eq!(versions.branches(), "co-0.3.0");
+}
+
+/// Breaks: take the first change for the middle one; count from the version that main named, whatever passed a look.
+#[test]
+fn a_version_says_how_long_its_changes_waited() {
+    let at = |minute: i64| Timestamp::from_second(1_800_000_000 + 60 * minute).expect("a moment");
+    let waited = Waited::of(at(100), [at(90), at(10), at(80)])
+        .expect("three changes")
+        .to_string();
+    assert_eq!(
+        waited,
+        "changes: 3; from a merge to serving: 20 min in the middle, 90 min at worst"
+    );
+    assert_eq!(Waited::of(at(100), []), None);
+
+    let mut versions = Versions::open("");
+    versions.draft = "";
+    versions.approved = true;
+    let answers = [&[RELEASED; 3][..], &[WRONG; 4]].concat();
+    versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
+    versions.go("0.3.0").expect("a request");
+    let first = versions.go("0.3.0").expect("live");
+    versions.go("0.4.0").expect("a request");
+    let second = versions.go("0.4.0").expect("live");
+    assert!(!first.contains("changes: "), "nothing passed before: {first}");
+    assert!(second.contains("changes: 1; from a merge to serving: "), "{second}");
+}
+
+/// What the daemon reads again right before it merges a version. Breaks: leave out the trial's record, the files, or the
+/// program of the pinned checksum; look at the files of the last commit alone.
+#[test]
+fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone() {
+    let mut versions = Versions::open("");
+    versions.go("0.3.0").expect("a request");
+    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
+    versions.merges(&head).expect("it passed");
+
+    let made = |tree: &str, parent: &str| {
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            tree,
+            "-m",
+            "more",
+        ];
+        let made = versions.checkout.git(&[&commit[..], &["-p", parent]].concat());
+        made.trim().to_owned()
+    };
+    let before = format!("{head}^");
+    let same = made(&format!("{head}^{{tree}}"), &before);
+    let untried = versions.merges(&same).expect_err("another commit").to_string();
+    assert_eq!(untried, format!("no trial of this machine passed {same}"));
+
+    let blob = versions.checkout.git(&["hash-object", "-w", "build/version.toml"]);
+    let more = format!("100644,{},more.txt", blob.trim());
+    let with_more = |of: &str| {
+        versions.checkout.git(&["read-tree", of]);
+        versions.checkout.git(&["update-index", "--add", "--cacheinfo", &more]);
+        versions.checkout.git(&["write-tree"]).trim().to_owned()
+    };
+    // The file came with the commit before the last, which changes the pin alone.
+    let wider = made(&with_more(&head), &made(&with_more(&before), &before));
+    versions.checkout.git(&["read-tree", "HEAD"]);
+    let own = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions")
+        .join(&versions.commits[1]);
+    let tried = fs::read_to_string(own.join("tried.json")).expect("the trial's record");
+    fs::write(own.join("tried.json"), tried.replace(&head, &wider)).expect("a record");
+    let refused = versions.merges(&wider).expect_err("another file").to_string();
+    assert_eq!(
+        refused,
+        format!("{wider} changes more.txt, which is no part of the pin")
+    );
+
+    fs::write(own.join("tried.json"), tried).expect("a record");
+    versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+    versions.merges(&head).expect_err("another program");
 }
 
 /// A state of `main` goes live by its name as a numbered version does. Break: fetch a state that no
@@ -4687,4 +4976,77 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
         Err(Unanswered::Refused(reason)) => assert!(reason.contains("unknown field `text`"), "{reason}"),
         other => panic!("refused: {other:?}"),
     }
+}
+
+/// Breaks: cut a number on the day of the last one; let one that asks something of a company grow the last number; let
+/// its request merge by itself; cut a second one while the first is open.
+#[test]
+fn a_day_s_first_state_that_served_gets_the_next_number() {
+    for (note, number) in [("a.changed.md", "0.3.1"), ("a.do.md", "0.4.0")] {
+        let mut versions = Versions::live_with(note, true);
+        assert_eq!(versions.end(), End::Newest, "0.3.0 is of this day");
+
+        versions.later = 1;
+        let cut = versions.end();
+
+        let End::Numbered(opened) = &cut else {
+            panic!("a number: {cut:?}");
+        };
+        assert_eq!(opened.pr, Versions::numbered(1));
+        let branch = format!("version-{number}");
+        let program = versions.program();
+        assert_eq!(program.run(&["rev-parse", &branch]), opened.head.as_str());
+        let shown = |file: &str| program.run(&["show", &format!("{branch}:{file}")]);
+        let line = format!("version = \"{number}\"");
+        for file in ["crates/co-cli/Cargo.toml", "Cargo.lock"] {
+            assert!(shown(file).contains(&line), "{}", shown(file));
+        }
+        assert_eq!(shown("CHANGELOG.md"), format!("## {number}\n- A change.\n## 0.3.0"));
+        let subject = program.run(&["log", "-1", "--format=%s", &branch]);
+        assert_eq!(subject, format!("chore: version {number}"));
+        let changed = program.run(&["diff", "--name-only", &format!("{}...{branch}", versions.commits[1])]);
+        assert_eq!(
+            changed,
+            format!("CHANGELOG.md\nCargo.lock\nchanges/{note}\ncrates/co-cli/Cargo.toml")
+        );
+        let by_itself = versions.merges(opened.head.as_str());
+        by_itself.expect_err("a manager merges what publishes a release");
+        for later in [1, 2] {
+            versions.later = later;
+            assert_eq!(versions.end(), End::Newest, "one is open");
+        }
+        assert_eq!(versions.numbers.lock().whole().len(), 1);
+    }
+}
+
+/// Breaks: cut numbers for each company that lets the daemon bring its versions; cut one where nothing is told of.
+#[test]
+fn no_number_comes_without_the_setting_or_without_a_note() {
+    for (note, numbers) in [("a.changed.md", false), ("a.txt", true)] {
+        let mut versions = Versions::live_with(note, numbers);
+        versions.later = 1;
+
+        assert_eq!(versions.end(), End::Newest);
+        assert_eq!(*versions.numbers.lock().whole(), []);
+    }
+}
+
+/// Breaks: try a number again at each call of its day; say nothing of it.
+#[test]
+fn a_number_that_fails_is_told_and_waits_for_the_next_day() {
+    let mut versions = Versions::live_with("faulty.changed.md", true);
+    versions.later = 1;
+
+    let stopped = versions.end();
+    let after = versions.end();
+    versions.later = 2;
+    let again = versions.end();
+
+    for stopped in [stopped, again] {
+        assert!(
+            matches!(&stopped, End::Stopped(why) if why.contains("`number`") && why.contains("a note does not read")),
+            "{stopped:?}"
+        );
+    }
+    assert_eq!(after, End::Newest);
 }

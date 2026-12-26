@@ -11,12 +11,15 @@
 )]
 
 pub mod alertwatch;
+pub mod alone;
 pub mod approved;
 pub mod authorless;
 mod awaited;
+pub mod callersindex;
 pub mod calls;
 pub mod checks;
 pub mod conflicts;
+pub mod costs;
 pub mod crowded;
 mod day;
 pub mod dayreader;
@@ -76,6 +79,7 @@ pub mod storelink;
 pub mod stuck;
 pub mod taken;
 pub mod toolless;
+pub mod train;
 pub mod tried;
 pub mod unbegun;
 pub mod unjudged;

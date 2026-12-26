@@ -15,26 +15,28 @@ use clap::{Args, Subcommand};
 use co_command::names::{Going, Names};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
+use co_messages::msg::order::OnRun;
 use co_messages::queue::QueueCheck;
 use co_run::{
     Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Machine, Out, Parts, Place, Places, Quiet, Runs,
     RunsError, Search, Seen, Sends, Starts, State, Stays, Stop, Turn, What,
 };
 use co_shown::PageFile;
-use co_store::Plan;
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
+pub mod order;
 pub mod start;
 pub(crate) mod stopped;
 
+use order::OrderArgs;
 use stopped::Stopped;
 
 /// The hidden command a run's own process is started with.
@@ -56,6 +58,12 @@ pub enum RunCommand {
     Out(OutArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
+    /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
+    /// deployment, a run started by hand, or one whose workflows read who started it or call another repository's.
+    Again(OrderArgs),
+    /// End a GitHub workflow run that has not ended (manager), by the login that merges: never for a fork, a run that
+    /// waits for an approval, or a deployment.
+    Stop(OrderArgs),
     /// What a run's own process does.
     #[command(name = TURN, hide = true)]
     Turn(TurnArgs),
@@ -268,13 +276,8 @@ impl<'c, 'e> Queue<'c, 'e> {
             }
         };
         if let (Some(task), Some(row)) = (&what.task, &what.row) {
-            match store.text(task.as_str(), TaskFile::Plan) {
-                Ok(plan)
-                    if Plan::from(plan.as_str())
-                        .rows()
-                        .iter()
-                        .all(|planned| planned.id() != row) =>
-                {
+            match store.plan(task.as_str()) {
+                Ok(plan) if plan.every().iter().all(|planned| planned.id() != row) => {
                     return Err(Refusal::new(format!("not queued: {task} has no row {row}")));
                 }
                 Ok(_) => {}
@@ -391,7 +394,8 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
     }
 
-    /// Makes the call to the other machine for the process at the other end of standard input.
+    /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
+    /// what it came to.
     fn call(&self) -> Result<ExitCode, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
         let folder = lanes
@@ -400,10 +404,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let machine = Machine::of(&self.company.home()?.path().join(folder))
             .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin().as_fd().try_clone_to_owned().map(UnixStream::from);
-        caller
+        let relayed = caller
             .and_then(|caller| machine.relays(&caller))
             .map_err(|error| Refusal::new(format!("co run call: {error}")))?;
-        Ok(ExitCode::SUCCESS)
+        Ok(ExitCode::from(relayed.code()))
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
@@ -805,14 +809,16 @@ impl CliCommand for RunCommand {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let queue = Queue::of(&ctx.company)?;
+        let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue)?,
-            RunCommand::List(args) => args.run(&queue)?,
-            RunCommand::Out(args) => args.run(&queue)?,
-            RunCommand::Hold(args) => args.run(&queue)?,
-            RunCommand::Turn(args) => return args.run(&queue),
-            RunCommand::Call => return queue.call(),
+            RunCommand::Add(args) => args.run(&queue()?)?,
+            RunCommand::List(args) => args.run(&queue()?)?,
+            RunCommand::Out(args) => args.run(&queue()?)?,
+            RunCommand::Hold(args) => args.run(&queue()?)?,
+            RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
+            RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
+            RunCommand::Turn(args) => return args.run(&queue()?),
+            RunCommand::Call => return queue()?.call(),
         };
         ctx.out
             .write_all(said.as_bytes())

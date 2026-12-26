@@ -13,10 +13,11 @@ use std::{fs, thread};
 use crate::traffic::Screened;
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::details::{Belongs, Details, Draft};
-use co_core::{At, Build, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
+use co_core::{At, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::nothing_before;
 use co_fixtures::member_name;
+use co_fixtures::settings::settings;
 use co_github::{MergeMethod, Seen, WaitsOn};
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::awaited::{
@@ -39,8 +40,9 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::resolve::Resolving;
 use co_messages::queue::{
-    Gate, GateRoute, Gating, HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, Listed, OpenRoute, Owing, Resolve,
-    ResolveRoute, Resolved, ReviewAsk, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, UnholdRoute,
+    Finding, Gate, GateRoute, Gating, HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, Listed, OpenRoute, Owing, Resolve,
+    ResolveRoute, Resolved, ReviewAsk, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, UnholdPr,
+    UnholdRoute,
 };
 use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::called::called;
@@ -927,8 +929,7 @@ impl Desk {
                 }),
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
-                limits: Arc::new(limits),
-                roles: Arc::new(Build::compiled().roles().expect("the roles")),
+                settings: settings(limits),
             },
             reading: Reading {
                 room: Arc::clone(&room),
@@ -1044,17 +1045,28 @@ impl Desk {
     }
 
     fn hold(&self, who: &'static str, reason: &str) -> Result<(), String> {
+        self.hold_for(who, reason, None)
+    }
+
+    /// `who`'s hold, for the `finding` of another member.
+    fn hold_for(&self, who: &'static str, reason: &str, finding: Option<Finding>) -> Result<(), String> {
         let hold = HoldPr {
             pr: PR.parse().expect("a pull request"),
             reason: reason.to_owned(),
+            finding,
         };
         Desk::ask::<HoldRoute, _>(self.sending.clone(), who, &hold)
     }
 
     /// Who `who`'s word lets the pull request go for, or why it does not.
     fn unhold(&self, who: &'static str) -> Result<Vec<String>, String> {
+        self.unhold_by(who, None)
+    }
+
+    /// The same, with the message `yes` of the member whose finding it is.
+    fn unhold_by(&self, who: &'static str, yes: Option<MessageId>) -> Result<Vec<String>, String> {
         let pr = PR.parse().expect("a pull request");
-        let ended = Desk::ask::<UnholdRoute, _>(self.sending.clone(), who, &pr)?;
+        let ended = Desk::ask::<UnholdRoute, _>(self.sending.clone(), who, &UnholdPr { pr, yes })?;
         Ok(ended.into_iter().map(|hold| hold.by).collect())
     }
 
@@ -1236,6 +1248,7 @@ fn an_answer_to_a_member_that_is_off_closes_its_ask() {
             never: Never::Anything,
             reason: "a test".to_owned(),
         }],
+        ..StaffLimits::default()
     });
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
     let ask = desk.send(LEAD, "me", "which base?");
@@ -2004,6 +2017,95 @@ fn a_pull_request_is_held_until_each_who_holds_it_or_the_manager_lets_it_go() {
     assert_eq!(desk.holds(), []);
     let refused = desk.unhold(BOSS).expect_err("nothing is held");
     assert!(refused.contains("nobody holds"), "{refused}");
+}
+
+/// The holder ends it by the finder's message alone, and the finder without one. Breaks: end it by the holder's own word;
+/// by a third member's message; by one that the finder wrote before, to somebody else or about something else; by an answer
+/// to a question about something else; let a new hold of the holder's own take its place; drop the finder as the log is
+/// opened.
+#[test]
+fn a_hold_for_a_finding_ends_by_the_word_of_who_found_it() {
+    let desk = Desk::new();
+    let own = "it loses a verdict";
+    let theirs = |desk: &Desk| {
+        desk.hold_for(ME, "it reads the wrong file", Some(Finding::Of("other".to_owned())))
+            .expect("a hold")
+    };
+    let lets = format!("let {PR} go");
+    let answers = |question: &str| {
+        let asked = desk.send(ME, "other", question);
+        desk.resolved(OTHER, re(asked, "me")).id
+    };
+    let before = desk.send(OTHER, "me", &lets);
+    desk.wind(SignedDuration::from_mins(1));
+    theirs(&desk);
+    desk.wind(SignedDuration::from_mins(1));
+    let third = desk.send(LEAD, "me", &lets);
+    let elsewhere = desk.send(OTHER, "lead-1", &lets);
+    let another = desk.send(OTHER, "me", &format!("let {PR}3 go"));
+    let aside = desk.send(OTHER, "me", "the build passed");
+    let answered_aside = answers("which base?");
+    desk.hold(ME, own).expect("one of its own beside it");
+    assert_eq!(desk.unhold(ME), Ok(vec!["me".to_owned()]), "its own alone");
+
+    for yes in [None]
+        .into_iter()
+        .chain([before, third, elsewhere, another, aside, answered_aside].map(Some))
+    {
+        let refused = desk.unhold_by(ME, yes).expect_err("no word of who found it");
+        assert!(
+            refused.contains("whose word ends it") && refused.contains("--yes"),
+            "{refused}"
+        );
+    }
+    desk.unhold(LEAD).expect_err("a third member");
+    let folder = desk.folder.path().join("messages");
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
+    let again = Mailroom::open(&folder).expect("a reopen");
+    let finders: Vec<_> = again.pr_holds(&pr).iter().map(|hold| hold.finder.as_deref()).collect();
+    assert_eq!(finders, [Some(OTHER)]);
+
+    assert_eq!(
+        desk.unhold_by(ME, Some(answers(&format!("may {PR} go?")))),
+        Ok(vec!["me".to_owned()])
+    );
+    theirs(&desk);
+    assert_eq!(
+        desk.unhold_by(ME, Some(desk.send(OTHER, "me", &format!("{PR} may go")))),
+        Ok(vec!["me".to_owned()])
+    );
+    theirs(&desk);
+    assert_eq!(desk.unhold(OTHER), Ok(vec!["me".to_owned()]));
+    theirs(&desk);
+    assert_eq!(desk.unhold(BOSS), Ok(vec!["me".to_owned()]));
+    assert_eq!(desk.holds(), []);
+}
+
+/// Breaks: take a role for a member, and any of several lets it go; take the address alone, and a finding that a message
+/// tells has nobody; keep the caller as the finder, and its own hold asks it for a message of its own.
+#[test]
+fn a_hold_names_one_member_whose_finding_it_is() {
+    let desk = Desk::new();
+    let told = desk.send(OTHER, "me", "it reads the wrong file");
+    let finder = |finding: Finding| {
+        desk.hold_for(ME, "see the finding", Some(finding))?;
+        let prs = vec![PR.parse().expect("a pull request")];
+        let holds = Desk::ask::<HoldsRoute, _>(desk.sending.clone(), ME, &prs)?;
+        desk.unhold(BOSS)?;
+        Ok::<_, String>(holds.into_iter().next().and_then(|hold| hold.finder))
+    };
+    assert_eq!(finder(Finding::In(told)), Ok(Some("other".to_owned())));
+    assert_eq!(finder(Finding::Of("me".to_owned())), Ok(None));
+    for nobody in [
+        Finding::Of("developer".to_owned()),
+        Finding::Of("nobody".to_owned()),
+        Finding::In(told.next()),
+    ] {
+        finder(nobody).expect_err("no one member's finding");
+    }
+    let (message, member) = ("M-0012".parse(), "other".parse());
+    assert_eq!(message, Ok(Finding::In("M-0012".parse().expect("an id"))));
+    assert_eq!(member, Ok(Finding::Of("other".to_owned())));
 }
 
 /// Break: fold no hold as the log is opened, and a daemon's restart lets every pull request go.

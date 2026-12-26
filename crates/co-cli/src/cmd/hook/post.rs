@@ -21,14 +21,14 @@ use co_sys::{OwnFolder as _, PlainFile as _};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::Context;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::longrun::LongRuns;
+use crate::cmd::hook::longrun::{Ended, LongRuns};
 use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::refused::Gained;
 use crate::cmd::msg::Desk;
+use crate::{Company, Context};
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -36,6 +36,62 @@ const DEADLINE: Duration = Duration::from_secs(2);
 const CURSORS: &str = "co/post";
 /// What separates the parts of one hook's text.
 pub(crate) const GAP: &str = "\n\n";
+
+/// What a tool-result hook adds beside its output: trigger lines, long-run questions, and a live note.
+pub(crate) struct HookAdditions<'a> {
+    /// Whose company it is.
+    pub(crate) company: &'a Company<'a>,
+    /// The home that holds what each conversation was told.
+    pub(crate) home: &'a Home,
+    /// The conversation whose tool returned.
+    pub(crate) conversation: &'a Conversation,
+    /// The tool call's id, where the hook ran for one.
+    pub(crate) call: Option<&'a ToolUseId>,
+}
+
+impl HookAdditions<'_> {
+    /// Adds the trigger lines fired by `refused` and `call`, within the room left after `added`.
+    pub(crate) fn add_lines(&self, refused: &[ToolCall], call: Option<&ToolCall>, added: &mut Vec<String>) {
+        let calls: Vec<&ToolCall> = refused.iter().chain(call).collect();
+        let mut room = HookRoom::hook();
+        for part in added.iter() {
+            room.take(&format!("{part}{GAP}"));
+        }
+        added.extend(Lines::of(self.home).within(room).added(
+            self.company.build(),
+            self.conversation,
+            &calls,
+            &Mac::of(self.company, self.home),
+        ));
+    }
+
+    /// Adds the questions of `runs` for `ended`, returning the room still free after them.
+    pub(crate) fn add_questions(&self, runs: &LongRuns, ended: &[Ended], added: &mut Vec<String>) -> HookRoom {
+        let mut room = HookRoom::hook();
+        for part in added.iter() {
+            room.take(&format!("{part}{GAP}"));
+        }
+        for question in runs.questions(self.company.build(), ended, room) {
+            room.take(&format!("{question}{GAP}"));
+            added.push(question);
+        }
+        room
+    }
+
+    /// Adds a live note for `steps`, within the room left after `added`.
+    pub(crate) fn add_note(&self, steps: &[Brought<'_>], added: &mut Vec<String>) {
+        let mut room = HookRoom::hook();
+        room.take(&added.join(GAP));
+        let showable = Showable {
+            company: self.company,
+            home: self.home,
+            conversation: self.conversation,
+            call: self.call,
+            room,
+        };
+        added.extend(showable.note(steps));
+    }
+}
 
 /// `co hook prompt` and `co hook post`.
 #[derive(Debug, Args)]
@@ -341,25 +397,14 @@ impl PostHook {
                         Duration::from_millis(input.duration_ms.unwrap_or_default()),
                     );
                 }
-                let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-                let mut room = HookRoom::hook();
-                for part in &added {
-                    room.take(&format!("{part}{GAP}"));
-                }
-                added.extend(Lines::of(&home).within(room).added(
-                    ctx.company.build(),
-                    &conversation,
-                    &calls,
-                    &Mac::of(&ctx.company, &home),
-                ));
-                let mut room = HookRoom::hook();
-                for part in &added {
-                    room.take(&format!("{part}{GAP}"));
-                }
-                for question in runs.questions(ctx.company.build(), &ended, room) {
-                    room.take(&format!("{question}{GAP}"));
-                    added.push(question);
-                }
+                let additions = HookAdditions {
+                    company: &ctx.company,
+                    home: &home,
+                    conversation: &conversation,
+                    call: input.call(),
+                };
+                additions.add_lines(&refused, call.as_ref(), &mut added);
+                let mut room = additions.add_questions(&runs, &ended, &mut added);
                 let mut steps: Vec<Brought<'_>> = input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
                 let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
@@ -389,16 +434,7 @@ impl PostHook {
                         writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
                     }
                 }
-                let mut room = HookRoom::hook();
-                room.take(&added.join(GAP));
-                let showable = Showable {
-                    company: &ctx.company,
-                    home: &home,
-                    conversation: &conversation,
-                    call: input.call(),
-                    room,
-                };
-                added.extend(showable.note(&steps));
+                additions.add_note(&steps, &mut added);
             }
             Err(skipped) => {
                 writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();

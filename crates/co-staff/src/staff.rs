@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves;
 use co_core::{
-    Attendance, Limit, Presence, Refuses, SessionRecords, SessionsError, StaffLimits, StaffList, StaffRoute, StaffRow,
-    Wakes,
+    Attendance, Limit, Presence, Refuses, SessionRecords, SessionsError, StaffList, StaffRoute, StaffRow, Wakes,
 };
 use co_messages::messages::room::Room;
 use co_store::roster::{CLAUDE, Member, RosterError};
+use co_store::settings::Settings;
 use co_store::store::ReadStore;
 use thiserror::Error;
 
@@ -42,7 +42,7 @@ pub struct Standings {
     /// The launchers of the members in another harness.
     pub launchers: Launchers,
     /// What the members never take.
-    pub limits: StaffLimits,
+    pub settings: Settings,
 }
 
 impl Standings {
@@ -58,12 +58,13 @@ impl Standings {
                 .map(|member| mailroom.inbox(&member.session).unread().count())
                 .collect()
         });
+        let limits = &self.settings.now().limits;
         let staff = members
             .into_iter()
             .zip(unread)
             .map(|(member, unread)| {
                 let woke = self.wakes.woken_at(&member.session);
-                let off = self.limits.off(&member.name).is_some();
+                let off = limits.off(&member.name).is_some();
                 let untimed = |state| Attendance { state, since: None };
                 let Attendance { state, since } = if off {
                     untimed(Presence::Off)
@@ -81,7 +82,7 @@ impl Standings {
                     since,
                     unread: if off { 0 } else { unread },
                     woke: woke.map(|at| at.to_string()),
-                    limits: self.limits.of(&member.name).map(Limit::to_string).collect(),
+                    limits: limits.of(&member.name).map(Limit::to_string).collect(),
                 }
             })
             .collect();

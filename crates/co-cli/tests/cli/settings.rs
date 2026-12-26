@@ -278,6 +278,56 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
     Ok(())
 }
 
+/// A pattern that no text may have is looked for in each table of `build/`, a new one too, and told with its line. Breaks,
+/// each in turn: pass over a table that the line does not leave out; ask one that it does; count the line from the start of
+/// `between`; take a pattern that is none; leave out a table that is not there; or read one that is a link out of the
+/// checkout.
+#[test]
+fn a_line_forbids_a_pattern_in_every_table_but_some() -> Outcome {
+    let (expected, but) = ("build/expected.toml", "[\"expected.toml\", \"limits.toml\"]");
+    let faults = Checkout::open()?.turned("build/lanes.toml", "", "# ask\n# \"dev-7\" or \"dev-8\"\n")?;
+    let faults = faults.faults()?;
+    for name in ["dev-7", "dev-8"] {
+        let told = format!("build/lanes.toml:2: has \"\\\"{name}\\\"\"");
+        assert!(faults.iter().any(|fault| fault.contains(&told)), "{told}: {faults:#?}");
+    }
+
+    let agent = "agents/reviewer.md";
+    let text = fs::read_to_string(Checkout::open()?.0.path().join(agent))?;
+    let line = 1 + text
+        .lines()
+        .position(|line| line.contains("You change nothing"))
+        .ok_or("the line")?;
+    let lacks = "of = { file = [\"agents/reviewer.md\"] }";
+    let part = format!("{lacks}\nbetween = [\"You change\", \"pull request\"]\nlacks-like = ['no\\w+']");
+    let has = "has = [\"Approve the exact commit you read\", \"You change nothing in the pull request yourself.\"]\n";
+    let checkout = Checkout::open()?
+        .turned(expected, has, "")?
+        .turned(expected, lacks, &part)?;
+    let (faults, told) = (checkout.faults()?, format!("{agent}:{line}: has \"nothing\""));
+    assert!(faults.iter().any(|fault| fault.contains(&told)), "{told}: {faults:#?}");
+
+    for (from, to, told) in [
+        (but, "[\"expected.toml\", \"gone.toml\"]", "build/ has no gone.toml"),
+        (but, "[]", "build/expected.toml:"),
+        ("['\"dev-\\d+\"']", "['(']", "regex parse error"),
+        ("['\"dev-\\d+\"']", "['']", "an empty phrase asks nothing"),
+    ] {
+        let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
+        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    }
+
+    let checkout = Checkout::open()?;
+    let outside = tempfile::NamedTempFile::new()?;
+    fs::write(outside.path(), "to = \"dev-7\"\n")?;
+    symlink(outside.path(), checkout.0.path().join("build/fruit.toml"))?;
+    let faults = checkout.faults()?;
+    let told = "build/fruit.toml: it lies outside the checkout";
+    assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+    assert!(!faults.iter().any(|fault| fault.contains("dev-7")), "{faults:#?}");
+    Ok(())
+}
+
 /// Breaks: take only the lines that `co hook settings` prints; or take a startup's program from the folder the session
 /// starts in, where a branch can bring one.
 #[test]
@@ -573,12 +623,13 @@ fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
     Ok(())
 }
 
-/// The page is fetched from its repository, read and asked its samples. Breaks: read no page; or take one that has no
-/// samples.
+/// The page is fetched from its repository, read and asked its samples, and one git gives the content of all its files.
+/// Breaks: read no page; take one that has no samples; start a git for each file; or take a file whose content git
+/// lacks for an empty one.
 #[test]
 fn the_page_that_the_company_names_answers_this_program() -> Outcome {
     let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-web/answers");
-    let with = |list: &str, samples: bool| -> Result<Vec<String>, Box<dyn Error>> {
+    let with = |list: &str, samples: bool, lost: bool| -> Result<Vec<String>, Box<dyn Error>> {
         let checkout = Checkout::open()?;
         let page = checkout.0.path().join("example/page");
         fs::create_dir_all(page.join("page/answers"))?;
@@ -601,25 +652,38 @@ fn the_page_that_the_company_names_answers_this_program() -> Outcome {
         )?;
         fs::create_dir(checkout.0.path().join("tools"))?;
         let here = checkout.0.path().display();
+        let lose = match lost {
+            true => "case \"$*\" in *cat-file*) sed 's/$/ missing/'; exit ;; esac\n",
+            false => "",
+        };
         checkout.0.path().join("tools/git").script(&format!(
-            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nfor arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\necho \"$*\" >> \"{here}/tools/asked\"\n{lose}for arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
              arg=\"{here}/${{arg#https://github.com/}}\" ;; esac\n  set -- \"$@\" \"$arg\"\ndone\nexec git \"$@\"\n"
         ))?;
-        checkout.faults()
+        let faults = checkout.faults()?;
+        let asked = fs::read_to_string(checkout.0.path().join("tools/asked"))?;
+        assert_eq!(
+            asked.lines().filter(|line| line.contains("cat-file")).count(),
+            1,
+            "{asked}"
+        );
+        Ok(faults)
     };
     let list = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
-    let faults = with(list, true)?;
+    let faults = with(list, true, false)?;
     assert!(faults.is_empty(), "{faults:#?}");
-    let faults = with(list, false)?;
+    let faults = with(list, false, false)?;
     assert!(
         faults[0].contains("the page keeps no copy of the samples"),
         "{faults:#?}"
     );
-    let faults = with("{}", true)?;
+    let faults = with("{}", true, false)?;
     assert!(
         faults[0].starts_with("- build/web.toml: ") && faults.len() == 1,
         "{faults:#?}"
     );
+    let faults = with(list, true, true)?;
+    assert!(faults[0].contains("git holds no content of answers/"), "{faults:#?}");
     Ok(())
 }
 

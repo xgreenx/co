@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::{ptr, slice};
 
 use co_core::company::OWNER;
-use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Ruling, Sha};
+use co_core::{Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Ruling, Sha};
 use co_github::github::GitHub;
 use co_github::{ByPr, Carry, Head, Known, Login, MergeStatus};
 use co_messages::members::{KeptStaff, Staff as _};
@@ -21,6 +21,7 @@ use co_store::called::called;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
+use co_store::settings::Settings;
 use co_store::task::{ChangedPaths, Judge, MissingError, NoReviews, OwnChecks, Said, Task, Turn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -41,7 +42,7 @@ pub struct Approved<G> {
     /// The log, which holds the members' holds.
     pub room: Arc<Room>,
     /// Who merges each repo's PRs, and which reviews each needs.
-    pub config: Config,
+    pub settings: Settings,
     /// GitHub, which tells each PR's head, state and conflicts.
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
@@ -219,8 +220,14 @@ impl fmt::Display for Waits<'_> {
             Waits::Verdicts(groups) => write!(f, "a verdict of {}", Turn::positions(groups)),
             Waits::Conflict(base) => write!(f, "a merge of {base}, which it conflicts with"),
             Waits::Owner => write!(f, "{OWNER}'s merge"),
-            Waits::Lift(HeldPr { by, at, reason, .. }) => {
-                write!(f, "the end of {}'s hold, set {at}: {reason}", called(by))
+            Waits::Lift(HeldPr {
+                by, at, reason, finder, ..
+            }) => {
+                write!(f, "the end of {}'s hold", called(by))?;
+                if let Some(finder) = finder {
+                    write!(f, " by the word of {}", called(finder))?;
+                }
+                write!(f, ", set {at}: {reason}")
             }
             Waits::Author(author) => write!(f, "{author}, its author, to merge it"),
             Waits::Line => f.write_str("its merge line"),
@@ -235,7 +242,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     type Error = PassError;
 
     fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
-        let table = &self.config.approvals.merge;
+        let set = self.settings.now();
+        let table = &set.config.approvals.merge;
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
@@ -250,7 +258,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         let heads = self.github.heads(&prs)?;
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         let judge = Judge {
-            table: &self.config.approvals.merge,
+            table,
             github: &*self.github,
         };
         let mut seen = BTreeMap::new();
@@ -263,7 +271,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                     kept.draft = Some(now);
                 } else {
                     let own = OwnChecks {
-                        config: &self.config,
+                        config: &set.config,
                         files: &*self.github,
                         allowed: one.own,
                     };

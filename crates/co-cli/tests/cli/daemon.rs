@@ -26,6 +26,7 @@ use co_cli::cmd::env_file::EnvFile;
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
+use co_cli::cmd::update::{TakeSettingsRoute, Took};
 use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
@@ -35,7 +36,8 @@ use co_core::{
 };
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::{GitStore, git};
-use co_fixtures::tasks::{REPO, session};
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, session};
+use co_github::{CarryAsk, CarryQuestion, CarryRoute};
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
 use co_messages::envelope::{
@@ -208,7 +210,7 @@ impl MainCheckout for Path {
             fs::create_dir_all(made)?;
         }
         fs::write(self.join(".git").join("HEAD"), "ref: refs/heads/main\n")?;
-        for table in ["approvals.toml", "roles.toml", "routing.toml"] {
+        for table in ["approvals.toml", "limits.toml", "roles.toml", "routing.toml"] {
             fs::copy(Build::compiled().path().join(table), build.join(table))?;
         }
         Ok(Build::at(build))
@@ -220,13 +222,12 @@ impl MainCheckout for Path {
 fn a_daemon_reads_every_table_from_the_build_folder_it_was_given() -> Result<(), Box<dyn Error>> {
     let folder = TempDir::new()?;
     let build = folder.path().join("main").company()?;
+    fs::remove_file(build.path().join("limits.toml"))?;
     let lab = Lab::open();
     let tasks = Some(lab.store.root().to_owned());
-    let daemon = Daemon::over(&build, Home::at(lab.home.path()), tasks)?;
-    let refused = daemon
-        .start()
+    let refused = Daemon::over(&build, Home::at(lab.home.path()), tasks)
         .err()
-        .ok_or("a daemon without its company's limits started")?;
+        .ok_or("a daemon without its company's limits was made")?;
     let reason = refused.reason();
     assert!(
         reason.starts_with("co daemon: limits.toml is unreadable: No such file"),
@@ -1229,6 +1230,22 @@ fn a_turn_s_end_names_once_a_question_to_a_manager_that_holds_nobody() {
     drop(serving);
 }
 
+/// The daemon lends a command its carry; where GitHub answers it nothing, it says so and refuses nothing. Break: leave the
+/// carry out of the daemon's handlers, and each verdict asks GitHub itself without a word.
+#[test]
+fn the_daemon_answers_what_a_carry_is_asked() {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let socket = Socket::at(lab.socket).unwrap_or_else(|e| panic!("{e}"));
+    let asked = CarryAsk {
+        pr: pull(URL),
+        asked: CarryQuestion::Heads(commit_id(HEAD)),
+    };
+    let answer = ask::<CarryRoute>(&socket, &asked, DEADLINE).unwrap_or_else(|e| panic!("carry: {e}"));
+    assert_eq!(answer, None);
+    drop(serving);
+}
+
 /// `co hook stop` counts each normal end of the model's work in `msg.due`'s answer, the ringer's sign that a plan
 /// answers again: a turn's end, and the end after the hook's own block, which the model answered too.
 /// Break: ask no `msg.ended`; the count stays 0 and a session the usage limit stopped is never rung again.
@@ -1844,6 +1861,46 @@ fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
         "{}",
         refused.err
     );
+}
+
+/// Through a real daemon: new settings count in the process that runs, and broken ones leave it as it was. Break: leave
+/// `settings.take` out of the daemon's routes, and each change of the settings starts it anew.
+#[test]
+fn a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read() -> Result<(), Box<dyn Error>> {
+    if let (Some(build), Some(home), Some(tasks)) = (
+        env::var_os(SERVE_BUILD),
+        env::var_os(SERVE_HOME),
+        env::var_os(SERVE_TASKS),
+    ) {
+        serve(Daemon::at(&Build::at(build), Home::at(home), Some(tasks.into()))?);
+        return Ok(());
+    }
+    let lab = Lab::open();
+    let build = lab.main_with(|_| Ok(()))?;
+    let mut serving = lab.serving_build(
+        "daemon::a_daemon_takes_new_settings_and_goes_on_by_them_where_the_next_do_not_read",
+        &build,
+    );
+    let socket = Socket::at(lab.socket)?;
+    let take = || ask::<TakeSettingsRoute>(&socket, &(), DEADLINE);
+    let limits = fs::read_to_string(build.join("limits.toml"))?;
+
+    assert_eq!(take()?, Took::Nothing);
+    fs::write(build.join("limits.toml"), "")?;
+    assert_eq!(take()?, Took::These(vec!["limits.toml".to_owned()]));
+    fs::write(build.join("limits.toml"), "[half")?;
+    let broken = take()?;
+    assert!(
+        matches!(&broken, Took::Refused(why) if why.starts_with("limits.toml does not parse")),
+        "{broken:?}"
+    );
+    fs::write(build.join("limits.toml"), "")?;
+    assert_eq!(take()?, Took::Nothing, "it goes by the ones it took");
+    fs::write(build.join("limits.toml"), limits)?;
+    assert_eq!(take()?, Took::These(vec!["limits.toml".to_owned()]), "back again");
+    assert_eq!(serving.child.try_wait()?, None, "the same process");
+    serving.crash();
+    Ok(())
 }
 
 /// The page of a company whose settings on its main name no sign-in, through a real daemon: nobody signs in, and nobody

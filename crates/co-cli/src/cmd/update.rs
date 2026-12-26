@@ -28,14 +28,15 @@ use co_sys::{Bytes, FileLock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::cmd::settings::Read;
 use crate::{Checked, Cli, Command as CliCommand, Context};
-use beside::{ACTS, APP, Folder, Listed, NoFile};
+use beside::{ACTS, APP, CONTENT, Listed, NoFile};
 use checked::Unfit;
 use fetch::{Release, Version};
 pub use noted::{Found, Noted, Source};
 use pin::{FOLDER, PIN, Pin, PinError};
 use stopped::{CompanyDaemon, Stop};
-pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
+pub use stopped::{Failed, FailedRoute, Step, TakeSettingsRoute, Tell, Told, Took};
 pub use swapped::Job;
 use trial::{Trial, Tries as _};
 pub use web::Page;
@@ -44,17 +45,20 @@ pub(crate) mod beside;
 mod checked;
 pub mod duties;
 pub mod faults;
-mod fetch;
+pub(crate) mod fetch;
 pub mod live;
 mod made;
 mod main_git;
 mod next;
 mod noted;
-mod pin;
+pub(crate) mod number;
+pub(crate) mod pin;
+pub mod proofs;
 mod stopped;
 mod swapped;
 pub mod trial;
 pub mod version;
+pub mod waited;
 pub(crate) mod web;
 
 /// The symlink that names the binary serving now.
@@ -105,13 +109,9 @@ pub enum Only {
         file: PathBuf,
     },
     /// Have a program run the watcher's duties for about 13 minutes over a copy of the store and the messages, in a
-    /// sandbox with no network, and tell a team lead of a flood, a thing told twice, a duty that never began or a daemon
-    /// that finds no rest. `co version` calls it beside each version.
+    /// sandbox with no network, and print a flood, a thing told twice, a duty that never began or a daemon that finds no
+    /// rest. No version waits for it.
     Duties {
-        /// The program's version, such as 0.3.0.
-        version: Version,
-        /// The commit it was built of.
-        commit: Sha,
         /// The program, which reads the settings beside it and the tables in `build` beside its folder.
         program: PathBuf,
     },
@@ -204,19 +204,18 @@ impl Only {
                 let release = Release::unpinned(version, &commit, &github, ctx.company.env(), &file);
                 release.map(|release| release.to_string()).map_err(Refusal::of)
             }
-            Only::Duties {
-                version,
-                commit,
-                program,
-            } => {
+            Only::Duties { program } => {
                 let store = Store::company_folder(&ctx.company.main_checkout()?);
                 let company = duties::Company {
                     home: ctx.company.home()?,
                     store: &store,
                     pace: duties::PACE,
                 };
-                let lead = CompanyDaemon { tasks: store.clone() };
-                company.rehearse(version, commit, &program, &lead)
+                let rehearsed = company.rehearse(&program)?;
+                match rehearsed.faults.as_slice() {
+                    [] => Ok(format!("{} passed the rehearsal of its duties\n", program.display())),
+                    _ => Err(Refusal::of(rehearsed)),
+                }
             }
             Only::Try { program } => {
                 let program =
@@ -439,7 +438,14 @@ impl Update<'_> {
             writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
         } else {
             let now = |source, path: &Path, found: &Found| self.now(&sources.commit, source, path, found);
-            let unsettled: Vec<Job> = Job::ALL.into_iter().filter(|job| job.unsettled(&bin, now)).collect();
+            let mut unsettled = Vec::new();
+            for job in Job::ALL {
+                match job.unsettled(&bin, now) {
+                    Some(Read::AsItRuns) if self.taken(&tree, out, err)? => {}
+                    Some(_) => unsettled.push(job),
+                    None => {}
+                }
+            }
             if !unsettled.is_empty() {
                 Update::mark(&bin, &tree, &unsettled)?;
                 let jobs: Vec<String> = unsettled.iter().map(Job::to_string).collect();
@@ -460,6 +466,12 @@ impl Update<'_> {
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
         drop(lock);
         answered
+    }
+
+    /// git with `args` in the main checkout.
+    fn command(&self, args: &[&str]) -> Command<'_> {
+        let command = Command::git(args, GIT).cwd(&self.checkout);
+        command.env(self.env.clone().real().for_repo())
     }
 
     /// Runs git with `args` in the main checkout.
@@ -619,11 +631,21 @@ impl Update<'_> {
         let folder = Acts::beside(binary);
         let staged = Acts::beside(&binary.with_file_name(tree.staged()));
         let unwritten = Stop::file(Some(tree), &folder);
-        let files = sources.acts.0.iter().map(|(name, held)| {
-            let content = self.printed(&["cat-file", "blob", &held.id])?;
-            Ok((name.clone(), (held.clone(), content)))
-        });
-        let files = Folder(files.collect::<Result<_, Stop>>()?);
+        let unread = |why: String| {
+            Stop::new(
+                Some(tree),
+                Step::Other,
+                format!("{ACTS}: {why}; {CURRENT} still serves"),
+            )
+        };
+        let command = self.command(&CONTENT).input(sources.acts.ids());
+        let content = System::default().run(&command).and_then(Done::checked);
+        let content = content.map_err(|e| unread(e.to_string()))?.stdout;
+        let files = sources
+            .acts
+            .clone()
+            .holding(&content)
+            .map_err(|e| unread(e.to_string()))?;
         if files.stands(&folder).map_err(unwritten)? {
             return Ok(());
         }
@@ -641,9 +663,6 @@ impl Update<'_> {
 
 impl Ancestry for Update<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        let command = Command::git(args, GIT)
-            .cwd(&self.checkout)
-            .env(self.env.clone().real().for_repo());
-        System::default().run(&command)
+        System::default().run(&self.command(args))
     }
 }

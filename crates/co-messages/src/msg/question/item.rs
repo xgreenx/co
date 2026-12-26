@@ -2,9 +2,9 @@
 
 use co_core::details::{Belongs, Draft, Hold};
 use co_core::{Refusal, TaskId};
+use co_store::What;
 use co_store::roster::Session;
-use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Plan, What};
+use co_store::task::Tasks as _;
 
 use super::{QuestionError, Questioning};
 use crate::answer::{self, Answer};
@@ -141,7 +141,7 @@ impl Questioning {
             return Ok(Some(question.about.task.to_string()));
         }
         for task in self.store.index()?.tasks().filter(|task| task.open()) {
-            let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
+            let plan = self.store.plan(&task.id)?;
             let names = |what: &What| matches!(what, What::Question { id, .. } if *id == question.id);
             let row = plan
                 .open_rows()

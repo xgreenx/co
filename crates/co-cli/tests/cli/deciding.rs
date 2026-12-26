@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use co_cli::cmd::daemon::deciding::LedgerDecides;
-use co_core::{Build, Config, DecisionId, Way};
+use co_core::{Build, DecisionId, StaffLimits, Way};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_ledger::decisions::{Ledger, Level, Line, Wanted};
 use co_messages::button::Mark;
@@ -44,7 +45,7 @@ fn an_answer_is_one_decision_however_often_it_is_recorded() {
     let build = Build::compiled();
     let decides = LedgerDecides {
         store: Arc::clone(folder.shared()),
-        config: Config::load(&build).expect("the settings"),
+        settings: settings(StaffLimits::default()),
         build,
     };
     let decide = |said: &Said, row: &str, replaces: Option<DecisionId>| {

@@ -50,10 +50,28 @@ struct AtOnce {
     lines: u64,
     /// Of a reviewer, beside the closing one; none for no limit.
     #[serde(default)]
-    review: Option<usize>,
+    review: Option<OfReview>,
     /// How many of them are the first of the role, in its first review of a row of the plan.
     #[serde(default)]
     first: usize,
+}
+
+/// How many questions of its role a review is asked.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged, expecting = "`review` is a number of questions or \"half\"")]
+enum OfReview {
+    /// So many of those that fit the change.
+    Questions(usize),
+    /// A part of the role's list, filled up with questions that do not fit.
+    Part(Part),
+}
+
+/// A part of a role's list.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Part {
+    /// Half of it, the odd one with it.
+    Half,
 }
 
 /// Half of the pull requests, drawn by the names of their branches, are asked one question where the others are asked the
@@ -73,7 +91,7 @@ pub(crate) struct ByLot {
 struct QuestionSet {
     /// Its name.
     name: SetName,
-    /// The role whose reviewers it is put to; none for the author.
+    /// The role whose reviewers it is put to; none for the author, or with `each_review` for every reviewer.
     #[serde(default)]
     role: Option<RoleKey>,
     /// It is asked of a change in one of these.
@@ -85,6 +103,9 @@ struct QuestionSet {
     /// The author is asked it in both halves of the lot.
     #[serde(default)]
     both_halves: bool,
+    /// Each review that it fits is asked it, before all others: of its role, or of any where it names none.
+    #[serde(default)]
+    each_review: bool,
     /// Its questions.
     question: Vec<SetQuestion>,
 }
@@ -112,6 +133,8 @@ pub(crate) struct OfRole<'a> {
     pub(crate) first: usize,
     /// How many one review is asked beside the closing one.
     pub(crate) places: usize,
+    /// Whether questions that do not fit the change take the places that are left.
+    pub(crate) filled: bool,
 }
 
 /// A question for the reviewers of a change.
@@ -125,6 +148,8 @@ pub(crate) struct RoleQuestion<'a> {
     pub(crate) scopes: Vec<&'a InScope>,
     /// Whether the change is in one, or it is asked of any.
     pub(crate) fits: bool,
+    /// Whether each review that it fits is asked it.
+    pub(crate) each_review: bool,
 }
 
 /// A line of a file that holds a rule.
@@ -267,7 +292,7 @@ impl Questions {
     pub(crate) fn asks_reviewers(&self) -> bool {
         self.sets
             .as_ref()
-            .is_some_and(|sets| sets.closing.is_some() || sets.set.iter().any(|set| set.role.is_some()))
+            .is_some_and(|sets| sets.closing.is_some() || sets.set.iter().any(QuestionSet::asks_reviewers))
     }
 
     /// What a reviewer reads above the questions of its role.
@@ -278,7 +303,7 @@ impl Questions {
     /// What a reviewer in `role` may be asked about a change in `scopes`; none where no set is there.
     pub(crate) fn of_role<'a>(&'a self, role: &RoleKey, scopes: &'a [InScope]) -> Option<OfRole<'a>> {
         let sets = self.sets.as_ref()?;
-        let of_role = sets.set.iter().filter(|set| set.role.as_ref() == Some(role));
+        let of_role = sets.set.iter().filter(|set| set.asks(role));
         let all = of_role.flat_map(|set| {
             let of_set = |one: &&InScope| set.scopes.contains(&one.scope);
             let scopes: Vec<&InScope> = scopes.iter().filter(of_set).collect();
@@ -286,19 +311,28 @@ impl Questions {
                 name: &question.name,
                 text: &question.text,
                 fits: set.any || !scopes.is_empty(),
+                each_review: set.each_review,
                 scopes: scopes.clone(),
             })
         });
+        let all: Vec<RoleQuestion<'_>> = all.collect();
+        let (places, filled) = match sets.asked_at_once.review {
+            None => (usize::MAX, false),
+            Some(OfReview::Questions(places)) => (places, false),
+            Some(OfReview::Part(Part::Half)) => (all.len().div_ceil(2), true),
+        };
         Some(OfRole {
-            all: all.collect(),
+            all,
             closing: sets.closing.as_ref().map(|question| RoleQuestion {
                 name: &question.name,
                 text: &question.text,
                 scopes: Vec::new(),
                 fits: true,
+                each_review: true,
             }),
             first: sets.asked_at_once.first,
-            places: sets.asked_at_once.review.unwrap_or(usize::MAX),
+            places,
+            filled,
         })
     }
 
@@ -324,7 +358,7 @@ impl Questions {
         });
         let mut points: Vec<AskedPoint> = calls.collect();
         let sets = self.sets.iter().flat_map(|sets| &sets.set);
-        let sets = sets.filter(|set| set.role.is_none());
+        let sets = sets.filter(|set| !set.asks_reviewers());
         let once_more = half == Some(Half::OnceMore);
         let mut fits = false;
         for set in sets {
@@ -411,6 +445,16 @@ impl QuestionSets {
 }
 
 impl QuestionSet {
+    /// Whether it is put to reviewers, and not to the author.
+    fn asks_reviewers(&self) -> bool {
+        self.role.is_some() || self.each_review
+    }
+
+    /// Whether it is put to the reviewers in `role`.
+    fn asks(&self, role: &RoleKey) -> bool {
+        self.role.as_ref().map_or(self.each_review, |own| own == role)
+    }
+
     /// The change as this set asks about it, by the lines of `touched` in its scopes; none where it doesn't fit.
     fn fits(&self, touched: &[Touched]) -> Option<AskedPlace> {
         let mine: Vec<&Touched> = touched

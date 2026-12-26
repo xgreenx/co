@@ -11,7 +11,7 @@ use co_core::{
     At, Build, Clock, CompanySession, DecisionId, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit,
     Refusal, SessionRecords, StaffRoute, TEAM_LEAD, TaskId, WordId,
 };
-use co_ledger::decisions::Ledger;
+use co_ledger::decisions::{Ledger, Moment};
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{Item, QueueCheck, Stop};
@@ -23,13 +23,13 @@ use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
-use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Began, Change, Directory, Except, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::{ReadStore, Store};
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -559,21 +559,37 @@ impl<'g> Given<'g> {
 enum Spoken {
     /// Words the manager gives, and the prompts typed into the manager's current conversation, oldest first.
     Prompt { words: String, typed: Vec<Prompted> },
-    /// A decision's words, and the prompts typed into the manager's current conversation, oldest first.
-    Quoted { words: String, typed: Vec<Prompted> },
-    /// A word from the page: its number, when it was said, and what the owner typed.
-    Word { id: WordId, at: At, typed: String },
+    /// A decision's words, the moment they were said before, and the prompts typed into the manager's current
+    /// conversation, oldest first.
+    Quoted {
+        words: String,
+        before: Timestamp,
+        typed: Vec<Prompted>,
+    },
+    /// A word from the page: its number, when it was said, what the owner typed, and the prompts typed into the manager's
+    /// current conversation, oldest first.
+    Word {
+        id: WordId,
+        at: At,
+        typed: String,
+        prompts: Vec<Prompted>,
+    },
 }
 
 impl Spoken {
     fn proof(&self) -> Proof<'_> {
         match self {
             Spoken::Prompt { words, typed } => Proof::Prompt { words, typed },
-            Spoken::Quoted { words, typed } => Proof::Quoted { words, typed },
-            Spoken::Word { id, at, typed } => Proof::Word {
+            Spoken::Quoted { words, before, typed } => Proof::Quoted {
+                words,
+                before: *before,
+                typed,
+            },
+            Spoken::Word { id, at, typed, prompts } => Proof::Word {
                 id: *id,
                 at: *at,
                 typed,
+                prompts,
             },
         }
     }
@@ -616,11 +632,10 @@ impl<'w> Words<'w> {
                         .map(|task| task.id)
                         .map_err(|error| Refusal::new(format!("{flag}{name}: {error}")));
                 };
-                let text = reading
-                    .text(task, TaskFile::Plan)
+                let plan = reading
+                    .plan(task)
                     .map_err(|error| Refusal::new(format!("{flag}{name}: {error}")))?;
-                let rows = Plan::from(text.as_str()).rows();
-                match rows.iter().any(|planned| planned.id() == row) {
+                match plan.every().iter().any(|planned| planned.id() == row) {
                     true => Ok(name.clone()),
                     false => Err(Refusal::new(format!(
                         "{flag}{name}: the plan of {task} has no row {row}"
@@ -649,20 +664,21 @@ impl<'w> Words<'w> {
                 id: said.id,
                 at: said.at,
                 typed: quote(&said)?.to_owned(),
+                // A word needs no conversation: without one, a stop typed there counts from its line, which is later.
+                prompts: hearing.typed(&me).unwrap_or_default(),
             })
         };
         let spoken = match given {
             Given::Word(id) => word(&id)?,
             Given::Decision(id) => {
                 let ledger = Ledger::of(&**store.reading())?;
-                let decision = ledger.recorded(id).filter(|_| ledger.stands(id));
-                let decision = decision.ok_or_else(|| {
-                    Refusal::new(format!("{id} is no decision of the ledger, or another replaced it"))
-                })?;
+                let today = company.clock().now().to_zoned(TimeZone::UTC).date();
+                let decision = ledger.in_force(id, &Moment::at(&**store.reading(), today))?;
                 match &decision.word {
                     Some(said) => word(&said.id)?,
                     None => Spoken::Quoted {
                         words: decision.words.clone(),
+                        before: decision.said_before(),
                         typed: hearing.typed(&me)?,
                     },
                 }
@@ -966,7 +982,7 @@ impl StartInput {
         let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
         let member = fresh.roster.by_session(session)?;
         let running = fresh.roster.running.get(session)?;
-        let another = running.conversation != *conversation && fresh.served.serves(&member.name);
+        let another = running.conversation != *conversation && fresh.served.serves(&member.name, &member.role);
         another.then(|| Began {
             at,
             session: session.to_owned(),

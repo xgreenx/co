@@ -172,14 +172,13 @@ fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
 /// macOS alone has the sandbox, and names a daemon's callers.
 #[cfg(target_os = "macos")]
 mod sandboxed {
-    use std::cell::RefCell;
     use std::fs;
     use std::net::TcpListener;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    use co_cli::cmd::update::duties::{Company, Fault, PROFILE, Pace, Rehearsed, TellLead};
+    use co_cli::cmd::update::duties::{Company, Fault, PROFILE, Pace, Rehearsed};
     use co_core::{Home, Refusal};
     use co_fixtures::Program as _;
     use co_fixtures::github::Repo as _;
@@ -190,8 +189,11 @@ mod sandboxed {
 
     /// Whether `program` with `args` passes in the sandbox of a rehearsal whose home is `home`.
     fn passes(home: &Path, program: &str, args: &[&str]) -> bool {
+        let owner = home.parent().expect("whose home it lies in");
         let set = [
             format!("HOME={}", home.display()),
+            format!("OWNER={}", owner.display()),
+            format!("CHECKOUT={}", home.display()),
             format!("PROGRAM={program}"),
             format!("MEMBER={program}"),
             "GIT=/usr/bin/git".to_owned(),
@@ -206,10 +208,12 @@ mod sandboxed {
         call.status().expect("a sandbox").success()
     }
 
-    /// Breaks: leave out one of the profile's four `deny` lines.
+    /// Breaks: leave out one of the profile's five `deny` lines.
     #[test]
     fn a_program_in_the_sandbox_reaches_nothing_outside_its_home() {
-        let (home, outside) = (TempDir::new().expect("a home"), TempDir::new().expect("a folder"));
+        let owner = TempDir::new().expect("a home");
+        let below = || TempDir::new_in(owner.path()).expect("a folder");
+        let (home, outside) = (below(), below());
         let real = |folder: &TempDir| folder.path().canonicalize().expect("its path");
         let (home, outside) = (real(&home), real(&outside));
         let file = |folder: &Path| folder.join("file").display().to_string();
@@ -219,25 +223,19 @@ mod sandboxed {
         let pid = other.id().to_string();
 
         let wrote = [home.as_path(), &outside].map(|folder| passes(&home, "/usr/bin/touch", &[&file(folder)]));
+        for folder in [home.as_path(), &outside] {
+            fs::write(file(folder), "x").expect("a file");
+        }
+        let read = [home.as_path(), &outside].map(|folder| passes(&home, "/bin/cat", &[&file(folder)]));
+        let listed = passes(&home, "/bin/ls", &[&outside.display().to_string()]);
         let connected = passes(&home, "/usr/bin/nc", &["-z", "127.0.0.1", &port]);
         let signalled = passes(&home, "/bin/kill", &["-0", &pid]);
         let started = passes(&home, "/usr/bin/env", &["/bin/echo"]);
         other.kill().expect("its end");
         other.wait().expect("its end");
 
-        assert_eq!(wrote, [true, false]);
+        assert_eq!((wrote, read, listed), ([true, false], [true, false], false));
         assert_eq!((connected, signalled, started), (false, false, false));
-    }
-
-    /// The team lead of the test, whose answer to a call that reached it is lost.
-    #[derive(Default)]
-    struct Lead(RefCell<Vec<Rehearsed>>);
-
-    impl TellLead for Lead {
-        fn tell(&self, rehearsed: &Rehearsed) -> Result<(), Refusal> {
-            self.0.borrow_mut().push(rehearsed.clone());
-            Err(Refusal::new("no answer: it may have acted on the ask"))
-        }
     }
 
     /// A store with a team lead and a developer, and what no copy may hold.
@@ -253,10 +251,10 @@ mod sandboxed {
         store
     }
 
-    /// What the lead hears, once, of a rehearsal under `home` by `program` over a copy of `store`.
-    fn found(home: &Path, store: &Path, program: &Path) -> Vec<Fault> {
-        let (lead, second) = (Lead::default(), Duration::from_secs(1));
-        let rehearsed = Company {
+    /// A rehearsal under `home` by `program` over a copy of `store`.
+    fn rehearsed(home: &Path, store: &Path, program: &Path) -> Result<Rehearsed, Refusal> {
+        let second = Duration::from_secs(1);
+        let company = Company {
             home: &Home::at(home),
             store,
             pace: Pace {
@@ -266,15 +264,7 @@ mod sandboxed {
                 again: second,
             },
         };
-        let (version, commit) = (
-            "0.3.0".parse().expect("a version"),
-            "a".repeat(40).parse().expect("a commit"),
-        );
-        let why = rehearsed.rehearse(version, commit, program, &lead);
-        let why = why.expect_err("something was wrong").to_string();
-        let told = lead.0.take();
-        assert_eq!(told.len(), 1, "{why}");
-        told[0].faults.clone()
+        company.rehearse(program)
     }
 
     /// Breaks: take what the rehearsal lacks for the daemon's end; take the daemon's end for that.
@@ -289,26 +279,29 @@ mod sandboxed {
         let alone: Vec<&str> = whole.lines().filter(|line| !line.contains("\"developer\"")).collect();
 
         fs::write(&staff, alone.join("\n") + "\n").expect("the staff");
-        let nobody = found(home.path(), store.path(), &program);
+        let nobody = rehearsed(home.path(), store.path(), &program);
         fs::write(&staff, whole).expect("the staff");
         fs::write(&program, "no program").expect("a file");
-        let ended = found(home.path(), store.path(), &program);
+        let ended = rehearsed(home.path(), store.path(), &program).expect("it ran");
 
-        assert_eq!((nobody, ended), (vec![Fault::Unrehearsed], vec![Fault::Stopped]));
+        nobody.expect_err("no developer to ask");
+        assert_eq!(ended.faults, [Fault::Stopped]);
     }
 
     /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
-    /// told of it, which the lead hears; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-    /// whole folder; copy links; leave the hold; tell nobody; call the lead again;
+    /// told of it, which it says; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
+    /// whole folder; copy links; leave the hold;
     /// name the store's author for the copy's first commit alone.
     #[test]
-    fn a_rehearsal_serves_a_copy_and_tells_a_lead_what_it_found() {
+    fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
         let company = Renamed::open().expect("a company");
         let program = company.at("bin/co");
         program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
         let (home, store) = (short_home(), store());
 
-        assert_eq!(found(home.path(), store.path(), &program), [Fault::Untold]);
+        let found = rehearsed(home.path(), store.path(), &program).expect("it ran");
+        assert_eq!(found.faults, [Fault::Untold]);
+        assert!(found.to_string().contains("nobody was told"), "{found}");
         let left: Vec<PathBuf> = fs::read_dir(home.path().join(".cache/duties"))
             .expect("the rehearsals")
             .map(|entry| entry.expect("one").path().join("h/store"))

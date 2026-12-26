@@ -24,7 +24,7 @@ use super::web::{Page, WEB, Web};
 use super::{CompanyDaemon, FOLDER};
 use crate::Context;
 use crate::cmd::msg::Print as _;
-use crate::cmd::settings::Setting;
+use crate::cmd::settings::{Read, Setting};
 
 /// How long one call of git or gh may take.
 const CALL: Duration = Duration::from_secs(60);
@@ -197,6 +197,13 @@ impl Requests for CompanyRequests<'_> {
 }
 
 impl CompanyRequests<'_> {
+    /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
+    pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);
+        self.ran(Command::new([CompanyRequests::own()?].into_iter().chain(gh), CALL))
+            .map(drop)
+    }
+
     /// This program.
     fn own() -> Result<String, Refusal> {
         let own = env::current_exe().map_err(|e| Refusal::new(format!("co's own program: {e}")))?;
@@ -443,7 +450,9 @@ impl Live<'_> {
 fn more_than_page(file: &str) -> bool {
     let settings = file.strip_prefix("build/").is_some_and(|name| {
         let known = Setting::ALL.into_iter().find(|setting| setting.file() == name);
-        known.map_or(!name.contains('/') && name.ends_with(".toml"), Setting::at_start)
+        known.map_or(!name.contains('/') && name.ends_with(".toml"), |setting| {
+            setting.when_read() != Read::AtEachUse
+        })
     });
     let holds = |folder: &str| file.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
     file != WEB && (settings || holds(FOLDER) || holds(ACTS))

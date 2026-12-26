@@ -115,7 +115,7 @@ impl Page {
         stages: Option<&RowStages>,
     ) -> Result<Page, PageError> {
         let directory = Directory::load(store)?;
-        let plan = Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str());
+        let plan = store.plan(&task.id)?;
         let orders = Orders::of(store)?;
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
         if let Some(telling) = task.telling {
@@ -207,8 +207,8 @@ impl Page {
         let spec = spec.unwrap_or_default();
         let features = spec.features().len();
         if features > 0 {
-            let text = |id: &str| store.text(id, TaskFile::Plan);
-            let building = Building::of(&BTreeSet::from([own]), &store.tasks()?.tasks, text)?;
+            let plan = |id: &str| store.plan(id);
+            let building = Building::of(&BTreeSet::from([own]), &store.tasks()?.tasks, plan)?;
             let missing: Vec<&str> = building
                 .missing(own, &spec)
                 .map(|feature| feature.name.as_str())

@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER_WORD;
 use co_core::details::His;
-use co_core::{DecisionId, Refusal};
+use co_core::{DecisionId, Refusal, Routing};
 use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use jiff::tz::TimeZone;
@@ -21,13 +21,13 @@ pub(crate) enum Answerer {
 
 impl Questioning {
     /// Whose `ask` is to answer by what it names; refused where it names a decision that keeps nothing there.
-    pub(crate) fn answerer(&self, scene: &Scene, ask: &Asking) -> Result<Answerer, Refusal> {
+    pub(crate) fn answerer(&self, scene: &Scene, ask: &Asking, routing: &Routing) -> Result<Answerer, Refusal> {
         if let Some(id) = ask.kept_by {
             self.kept(scene, ask, id)?;
             return Ok(Answerer::Owner(Some(His::Decision(id))));
         }
         let topic = ask.topic.as_ref();
-        if let Some(topic) = topic.filter(|topic| self.routing.topic.get(*topic).is_some_and(|to| to == OWNER_WORD)) {
+        if let Some(topic) = topic.filter(|topic| routing.topic.get(*topic).is_some_and(|to| to == OWNER_WORD)) {
             return Ok(Answerer::Owner(Some(His::Topic(topic.clone()))));
         }
         match ask.choices.iter().any(|choice| choice.replaces.is_some()) {
