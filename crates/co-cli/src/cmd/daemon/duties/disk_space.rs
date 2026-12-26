@@ -2,7 +2,6 @@ use co_core::Refusal;
 use co_watch::diskspace::{
     DiskOf,
     DiskSpace,
-    Room,
 };
 
 use super::Starting;
@@ -14,7 +13,7 @@ impl Starting<'_> {
         let Common { daemon, .. } = self.common;
         let work = daemon.home.work();
         let disk = DiskOf(work.clone());
-        let room = Room::in_build(&daemon.build)?;
+        let room = daemon.parts.room;
         self.start(DiskSpace { disk, work, room })
     }
 }
