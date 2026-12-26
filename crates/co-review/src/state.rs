@@ -806,7 +806,7 @@ impl fmt::Display for Reviews<'_> {
 }
 
 /// The lines of what people wrote on a pull request since its last push.
-pub(crate) struct People<'s>(pub(crate) &'s Standing);
+struct People<'s>(&'s Standing);
 
 impl fmt::Display for People<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

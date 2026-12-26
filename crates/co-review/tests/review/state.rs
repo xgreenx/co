@@ -309,17 +309,18 @@ fn settled(desk: &Desk, state: PrState, minutes: u64) -> Outcome<Settlement> {
     })
 }
 
-/// A merged request prints as GitHub's own answer, and as the store has its verdicts now. Breaks: ask GitHub at the second
-/// look; keep one that merged just now, whose checks go on; keep a closed one, which may be opened again; or keep the
-/// verdicts with the rest.
+/// A merged request prints as GitHub's own answer but for what people wrote, and as the store has its verdicts now. Breaks:
+/// ask GitHub at the second look; keep one that merged just now, or one with a check that goes on; keep a closed one, which
+/// may be opened again; keep the verdicts with the rest; or keep what people wrote, which a later comment makes false.
 #[test]
 fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcome {
     let desk = Desk::open()?;
     let folder = tempfile::tempdir()?;
     let kept = SettledStates(folder.path().join("merged"));
     let pr: PullRequestRef = URL.parse()?;
-    let github = |state: PrState, minutes: u64| -> Outcome<FakeGitHub> {
+    let github = |state: PrState, minutes: u64, running: &[&str]| -> Outcome<FakeGitHub> {
         let mut answers = Answers::passing();
+        answers.ci.running = running.iter().map(|&name| name.to_owned()).collect();
         answers.merge.state = state;
         answers.notes = vec![note("2026-12-17T13:00:00+00:00", "Which shop?")?];
         let mut github = answers.github(URL)?;
@@ -332,13 +333,24 @@ fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcom
     };
     let silent = FakeGitHub::default();
 
-    for (state, minutes) in [(PrState::Closed, 90), (PrState::Merged, 30)] {
-        let answer = told(&github(state, minutes)?)?;
+    for (state, minutes, running) in [
+        (PrState::Closed, 90, &[][..]),
+        (PrState::Merged, 30, &[]),
+        (PrState::Merged, 90, &["slow"]),
+    ] {
+        let answer = told(&github(state, minutes, running)?)?;
         assert_eq!(answer.is_some(), state == PrState::Merged);
         assert_eq!(told(&silent)?, None, "{state}, {minutes} minutes ago");
     }
-    let merged = github(PrState::Merged, 90)?;
-    let own = |desk: &Desk| -> Outcome<_> { Ok(Some(desk.co("developer").state(&merged, &pr)?.to_string())) };
+    let merged = github(PrState::Merged, 90, &[])?;
+    let own = |desk: &Desk| -> Outcome<_> {
+        let whole = desk.co("developer").state(&merged, &pr)?.to_string();
+        let (before, people) = whole.split_once("people since").ok_or("it tells of people")?;
+        assert!(people.contains("Which shop?"), "{people}");
+        Ok(Some(format!(
+            "{before}people: not looked up for a merged request, see {URL}\n"
+        )))
+    };
     assert_eq!(told(&merged)?, own(&desk)?);
     assert_eq!(told(&silent)?, own(&desk)?);
     desk.write_as("peer", verdict_of("developer", Decision::Approve))?;

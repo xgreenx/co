@@ -15,9 +15,9 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::company::{Company, CompanyError};
-use crate::state::{Opening, People, Remembered, Reviews, Standing};
+use crate::state::{Opening, Remembered, Reviews, Standing};
 
-/// How long after its merge a request may still change: a check of it ends, or somebody answers.
+/// How long after its merge a check of a request may still begin.
 const CALM: Duration = Duration::from_secs(60 * 60);
 
 /// GitHub's part of where a merged pull request stands.
@@ -29,8 +29,6 @@ struct Settled {
     head: Sha,
     /// The lines before the verdicts.
     before: String,
-    /// Those after them.
-    after: String,
 }
 
 impl Settled {
@@ -39,7 +37,6 @@ impl Settled {
             at,
             head: standing.ci.head.clone(),
             before: format!("{}checks: {}\n", Opening(standing), standing.checks()),
-            after: People(standing).to_string(),
         }
     }
 }
@@ -81,7 +78,7 @@ impl SettledStates {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Where `pr` stands once it merged: as `kept` has it, else as `github` tells, which is kept from an hour after the
-    /// merge on. None for one that did not merge: it may be opened again. None too for one that no task links, of which
+    /// merge on, once each check ended. What people write goes on after a merge, so it is left to GitHub's page. None for one that did not merge: it may be opened again. None too for one that no task links, of which
     /// `github` is asked nothing.
     pub fn once_merged(
         &self,
@@ -102,24 +99,20 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 };
                 let (standing, _) = Standing::read(github, pr)?;
                 let settled = Settled::of(&standing, now.into());
-                if settlement.at.is_some_and(|at| Timestamp::from(at) + CALM <= now) {
+                let calm = settlement.at.is_some_and(|at| Timestamp::from(at) + CALM <= now);
+                if calm && standing.ci.running.is_empty() {
                     kept.keep(pr, &settled);
                 }
                 settled
             }
         };
-        let Settled {
-            at,
-            head,
-            before,
-            after,
-        } = settled;
+        let Settled { at, head, before } = settled;
         let reviews = Reviews {
             given: Some(&given),
             head: &head,
         };
         Ok(Some(Remembered {
-            text: format!("{before}{reviews}{after}"),
+            text: format!("{before}{reviews}people: not looked up for a merged request, see {pr}\n"),
             at,
             // A later push to its branch is none of its own.
             head: None,
