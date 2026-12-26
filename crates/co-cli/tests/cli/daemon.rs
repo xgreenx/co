@@ -1240,6 +1240,7 @@ fn the_daemon_answers_what_a_carry_is_asked() {
     let asked = CarryAsk {
         pr: pull(URL),
         asked: CarryQuestion::Heads(commit_id(HEAD)),
+        since: None,
     };
     let answer = ask::<CarryRoute>(&socket, &asked, DEADLINE).unwrap_or_else(|e| panic!("carry: {e}"));
     assert_eq!(answer, None);
