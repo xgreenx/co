@@ -280,8 +280,8 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(missing)
     }
 
-    /// The runs of the workflow from the repository itself that `event` started and that passed, the newest first; none where the repository has no
-    /// such workflow.
+    /// The runs of the workflow that `event` started from the repository itself and that passed, the newest first; none
+    /// where the repository has no such workflow.
     fn passed(&self, event: &str, branch: Option<&str>) -> Result<Option<Vec<WorkflowRun>>, GitHubError> {
         let mut runs = match self.duty.github.runs(self.repo, WORKFLOW, event, branch) {
             Err(error @ GitHubError::Failed { .. }) if error.answered() => {
