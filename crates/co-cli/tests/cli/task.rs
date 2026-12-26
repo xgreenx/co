@@ -319,10 +319,10 @@ fn a_task_with_no_repo_opens_none() {
     assert_eq!(case.count(), before);
 }
 
-/// A task with no goal is refused before co reads anything, and the refusal prints the command again with a place for
-/// it. Break: take the goal after the pin, and the run reaches the pin check.
+/// A task whose goal is empty is refused before co reads anything, and the refusal prints the command again with a place
+/// for it. Break: take the goal after the pin, and the run reaches the pin check.
 #[test]
-fn a_task_with_no_goal_is_given_its_command_back() {
+fn a_task_with_an_empty_goal_is_given_its_command_back() {
     let case = Case::new();
     let before = case.count();
     let pin = "0".repeat(40);
@@ -337,6 +337,8 @@ fn a_task_with_no_goal_is_given_its_command_back() {
             "acme/cards",
             "--pin",
             &pin,
+            "--goal",
+            " ",
         ],
         &[] as &[&str],
     );
