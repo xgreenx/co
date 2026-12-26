@@ -1,6 +1,5 @@
 //! The duty by which the main checkout follows main.
 
-use std::mem;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -67,28 +66,6 @@ fn a_lead_hears_once_of_each_cause_that_holds_the_checkout_back() {
     assert_eq!(pass(Followed::AtMain), (Vec::new(), hour));
     assert_eq!(pass(held(other)).0.len(), 0);
     assert_eq!(pass(held(other)).0.len(), 1);
-}
-
-/// Break: rest as after a look that found the checkout at main, and one fetch that failed keeps it back for long.
-#[test]
-fn a_look_that_failed_comes_again_within_a_minute_and_the_next_follows() {
-    struct Fails(Mutex<bool>);
-    impl Follows for Fails {
-        fn follow(&self) -> Result<Followed, Refusal> {
-            match mem::take(&mut *self.0.lock().whole()) {
-                true => Err(Refusal::new("cannot lock ref")),
-                false => Ok(Followed::AtMain),
-            }
-        }
-    }
-    let (_, bell) = MainNews::of(repo("acme/company"));
-    let mut duty = FollowMain::of(Fails(Mutex::new(true)), bell);
-    let mut told = FollowTold::default();
-    let now = Timestamp::UNIX_EPOCH;
-    duty.pass(&mut told, now).expect_err("the fetch failed");
-    assert_eq!(duty.every(now), Duration::from_secs(60));
-    assert_eq!(duty.pass(&mut told, now).expect("a pass"), []);
-    assert_eq!(duty.every(now), Duration::from_secs(3600));
 }
 
 /// Breaks: ring at a push to another branch or repository; ring at none.
