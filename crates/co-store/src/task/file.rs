@@ -36,6 +36,13 @@ pub enum TaskFile {
 }
 
 impl TaskFile {
+    /// Which closed part of a task's log `name` is, `events-0001.jsonl`: 1; none for any other file.
+    pub fn log_part(name: &str) -> Option<u64> {
+        let number = name.strip_prefix("events-")?.strip_suffix(".jsonl")?;
+        let digits = number.bytes().all(|byte| byte.is_ascii_digit());
+        digits.then(|| number.parse().ok()).flatten()
+    }
+
     /// Its name in the task's folder.
     pub const fn name(self) -> &'static str {
         match self {

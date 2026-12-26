@@ -1,5 +1,5 @@
 # The open pull requests of a repository, the one that changed last first: its title, text and branch, whether it is a
-# draft or a fork's, the paths it changes, and since when its last commit is there and how the checks of it stand. `co`
+# draft or a fork's, the paths and how many lines it changes, and since when its last commit is there and how the checks of it stand. `co`
 # asks it before one more is opened or goes to its reviewers, to tell how many are and which of them lies nearest.
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -12,6 +12,8 @@ query($owner: String!, $name: String!) {
         createdAt
         headRefName
         isCrossRepository
+        additions
+        deletions
         files(first: 100) { nodes { path } }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
       }

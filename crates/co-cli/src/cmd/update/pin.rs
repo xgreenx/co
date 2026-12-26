@@ -18,6 +18,8 @@ use super::fetch::{FetchError, Release, Sum, Version};
 pub(crate) const FOLDER: &str = "build/co";
 /// The manifest that names it.
 pub(crate) const PIN: &str = "build/co/Cargo.toml";
+/// The lock file of its workspace.
+pub(crate) const LOCKED: &str = "build/co/Cargo.lock";
 
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]

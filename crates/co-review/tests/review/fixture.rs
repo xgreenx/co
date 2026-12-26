@@ -87,6 +87,7 @@ impl Told {
             by: "dev-1".to_owned(),
             at: "2026-12-23T10:00:00+00:00".parse()?,
             reason: "it drops the old column".to_owned(),
+            finder: None,
         })
     }
 }

@@ -82,6 +82,15 @@ impl Listing {
     }
 }
 
+/// A file of a task's log with its lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogFile {
+    /// Its path.
+    pub path: String,
+    /// Its bytes.
+    pub data: Vec<u8>,
+}
+
 /// Task folders to read.
 pub trait Tasks {
     /// Where the tasks are, as an error names it.
@@ -92,6 +101,35 @@ pub trait Tasks {
 
     /// The folders that hold an event log.
     fn folders(&self) -> Result<BTreeSet<String>, StoreError>;
+
+    /// The names of the closed parts of a task's log, `events-0001.jsonl`, oldest first.
+    fn parts(&self, task_id: &str) -> Result<Vec<String>, StoreError>;
+
+    /// The files of a task's log, whose lines one after another are the whole log: its closed parts, then
+    /// `events.jsonl`; none where the task has no log. `events.jsonl` is read first. A cut writes a part before it takes
+    /// those lines out of `events.jsonl`: until then the one that begins with the other holds the lines of both, and it
+    /// alone counts.
+    fn log(&self, task_id: &str) -> Result<Vec<LogFile>, StoreError> {
+        let path = format!("{task_id}/{CURRENT}");
+        let Some(data) = self.read(&path)? else {
+            return Ok(Vec::new());
+        };
+        let mut files = Vec::new();
+        for name in self.parts(task_id)? {
+            let path = format!("{task_id}/{name}");
+            let data = self
+                .read(&path)?
+                .ok_or_else(|| StoreError::NoPart { path: path.clone() })?;
+            files.push(LogFile { path, data });
+        }
+        if files.last().is_some_and(|part| data.starts_with(&part.data)) {
+            files.pop();
+        }
+        if !files.last().is_some_and(|part| part.data.starts_with(&data)) {
+            files.push(LogFile { path, data });
+        }
+        Ok(files)
+    }
 
     /// Whether the tasks hold a file spelt `path`.
     fn listed(&self, path: &str) -> Result<bool, StoreError> {
@@ -116,9 +154,16 @@ pub trait Tasks {
 
     /// A task log's events, a line cut short at its end, as a write cut off leaves it, among them.
     fn events(&self, task_id: &str) -> Result<Vec<Event>, LoadError> {
-        let path = format!("{}/{CURRENT}", self.spelt(task_id)?);
-        let data = self.read(&path)?.unwrap_or_default();
-        self.events_in(path, &data)
+        self.events_of(self.log(self.spelt(task_id)?)?)
+    }
+
+    /// The events of `files`, one file's after another's.
+    fn events_of(&self, files: Vec<LogFile>) -> Result<Vec<Event>, LoadError> {
+        let mut events = Vec::new();
+        for LogFile { path, data } in files {
+            events.extend(self.events_in(path, &data)?);
+        }
+        Ok(events)
     }
 
     /// The events `data`, the log at `path`, holds.
@@ -144,18 +189,18 @@ pub trait Tasks {
 
     /// The task its log folds to.
     fn load(&self, task_id: &str) -> Result<Task, LoadError> {
-        let path = format!("{}/{CURRENT}", self.spelt(task_id)?);
-        let data = self.read(&path)?.ok_or_else(|| self.no_task(task_id))?;
-        self.fold(task_id, &data)
+        let files = self.log(self.spelt(task_id)?)?;
+        if files.is_empty() {
+            return Err(self.no_task(task_id));
+        }
+        self.fold(task_id, self.events_of(files)?)
     }
 
-    /// The task `data`, the log of `task_id`, folds to.
-    fn fold(&self, task_id: &str, data: &[u8]) -> Result<Task, LoadError> {
-        let path = format!("{task_id}/{CURRENT}");
-        let events = self.events_in(path.clone(), data)?;
+    /// The task that `events`, the log of `task_id`, fold to.
+    fn fold(&self, task_id: &str, events: Vec<Event>) -> Result<Task, LoadError> {
         Task::fold(task_id, events).map_err(|source| LoadError::Fold {
             place: self.place(),
-            path,
+            path: format!("{task_id}/{CURRENT}"),
             source,
         })
     }

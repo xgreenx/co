@@ -7,7 +7,7 @@ use std::fs;
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
     Assigned, Build, Config, Decision, GateName, Paused, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded,
-    Scope, TaskId, Verdict,
+    Scope, TaskId, Verdict, WATCHER,
 };
 use co_fixtures::github::opened;
 use co_fixtures::pr;
@@ -15,8 +15,9 @@ use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, step, subject, verdic
 use co_github::Login;
 use co_review::company::CompanyError;
 use co_review::link::{Link, LinkedFrom, Linking};
-use co_review::pr_row::{RowLine, RowOfPr};
-use co_store::roster::Change;
+use co_review::pr_row::{JoinedRows, RowLine, RowOfPr};
+use co_store::order::Subtask;
+use co_store::roster::{Change, Session};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
@@ -602,6 +603,44 @@ impl Desk {
     }
 }
 
+/// Breaks: record no author of its own, and a member's review counts as the author's; write a link twice; take a request
+/// that a member linked.
+#[test]
+fn the_daemons_own_request_has_no_member_as_its_author() -> Outcome {
+    let desk = Desk::open()?;
+    let head = "| row | owner | files | state |\n|---|---|---|---|\n";
+    fs::write(
+        desk.path("plan.md"),
+        format!("{head}| A. work | free | a.rs | open |\n"),
+    )?;
+    let mut daemon = desk.co("developer");
+    daemon.session = Session {
+        id: WATCHER.to_owned(),
+        claude: None,
+    };
+    let row = |row: &str| -> Outcome<Subtask> { Ok(format!("{}/{row}", desk.task).parse()?) };
+    let unknown = daemon.link_own(&row("B")?, &pull(OTHER)).refused();
+    assert_eq!(unknown, format!("{} has no open row B.", desk.task));
+
+    daemon.link_own(&row("A")?, &pull(OTHER))?;
+    let events = desk.store().load(&desk.task)?.events.len();
+    daemon.link_own(&row("A")?, &pull(OTHER))?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.events.len(), events, "linked once");
+    assert_eq!(task.prs[&pull(OTHER)], WATCHER);
+    assert_eq!(task.self_reviewer(&pull(OTHER)), None);
+    assert_eq!(task.rows_of(&pull(OTHER)), ["A"]);
+    let lead = task.lead(&BTreeSet::new());
+    assert!(lead.is_some());
+    assert_eq!(task.developer(&pull(OTHER), &BTreeSet::new()), lead, "who fixes it");
+
+    let link = Pr::on(STRAY, "feature", &[])?;
+    desk.co("developer").link(&desk.task, &link)?;
+    let taken = daemon.link_own(&row("A")?, &pull(STRAY)).refused();
+    assert!(taken.contains("is already linked to"), "{taken}");
+    Ok(())
+}
+
 /// Breaks: leave the row untaken or give one another member took, let a refused take end the link, take the first of
 /// several rows, leave the row a link named before, write a row twice, take a row the plan has not, take it before the
 /// link stands, or keep the row of a link that moved to another member.
@@ -804,5 +843,44 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
         RowOfPr::Named(vec!["A".into(), "B".into()]),
         "row A stays, though only B is written yet"
     );
+    Ok(())
+}
+
+/// Breaks: bring no row for a branch without a request; take one of several; take another member's; or let the author's next
+/// link drop what was joined.
+#[test]
+fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
+    let desk = Desk::open()?;
+    let took = |name: &str| format!("{name} (took; was free (developer))");
+    let (author, joiner) = (took("dry-developer"), took("dry-team-lead"));
+    let (a, b, c) = (
+        ("A", author.as_str(), "", "open"),
+        ("B", joiner.as_str(), "", "open"),
+        ("C", joiner.as_str(), "", "open"),
+    );
+    desk.plan(&[a, b])?;
+    let into = pull(URL);
+    let rows = desk.co("team-lead").rows_to_join(&into, &[])?;
+    assert_eq!(rows, ["B"]);
+    let why = desk.co("team-lead").rows_to_join(&into, &["A".to_owned()]);
+    assert!(why.is_err_and(|why| why.to_string().contains("A is no open row of yours")));
+    assert_eq!(
+        desk.co("team-lead").rows_go_along(JoinedRows::Named(&rows), &into)?,
+        ["B"]
+    );
+
+    let task: TaskId = desk.task.parse()?;
+    let mut co = desk.co("developer");
+    let named = co.open_row(&task, "A")?;
+    co.row_of(&task, &into, Some(named))?;
+    let mut kept = desk.store().load(&desk.task)?.rows_of(&into).to_vec();
+    kept.sort();
+    assert_eq!(kept, ["A", "B"]);
+
+    desk.plan(&[a, b, c])?;
+    let why = desk.co("team-lead").rows_to_join(&into, &[]);
+    assert!(why.is_err_and(|why| why.to_string().ends_with("of B, C")));
+    let both = ["B".to_owned(), "C".to_owned()];
+    assert_eq!(desk.co("team-lead").rows_to_join(&into, &both)?, both);
     Ok(())
 }

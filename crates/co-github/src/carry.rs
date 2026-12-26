@@ -19,14 +19,18 @@ use lru::LruCache;
 use thiserror::Error;
 
 mod announced;
+mod carried;
 mod copies;
 mod edits;
+mod lent;
 mod second_look;
 
 use announced::Announced;
 pub use announced::{News, STANDS};
+pub use carried::{Carried, Recorder, Untold};
 pub use copies::{AsksDaemon, Between, CompareRoute, Copies, TellsCompares, ToldCompare};
 pub use edits::Step;
+pub use lent::{CarryAnswer, CarryAsk, CarryQuestion, CarryRoute, Lent};
 pub use second_look::SecondLook;
 
 use crate::github::error::GitHubError;
