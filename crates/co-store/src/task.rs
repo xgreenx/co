@@ -352,6 +352,10 @@ pub struct Task {
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
     pub threads: HashMap<Subject, Vec<usize>>,
+    /// The linked PRs that are for each plan row, by its id: `pr_rows` from the other side.
+    row_prs: HashMap<String, Vec<PullRequestRef>>,
+    /// Where in `events` the takes, the returns and the ends of each plan row stand, by its id, in order.
+    row_events: HashMap<String, Vec<usize>>,
 }
 
 /// A note to the owner in a task's log.
@@ -513,7 +517,7 @@ impl Task {
             Body::PrLinked(linked) => {
                 let author = self.member_id(&session).to_owned();
                 if self.prs.insert(linked.url.clone(), author.clone()) != Some(author) {
-                    self.pr_rows.shift_remove(&linked.url);
+                    self.names_rows(&linked.url, None);
                 }
                 if !linked.author.is_empty() {
                     self.outside.insert(linked.url.clone(), linked.author.clone());
@@ -525,13 +529,15 @@ impl Task {
             Body::PrRow(named) => {
                 let rows: Vec<String> = named.beside.iter().chain([&named.row]).cloned().collect();
                 self.last_rows.insert(named.url.clone(), rows.clone());
-                self.pr_rows.insert(named.url.clone(), rows);
+                self.names_rows(&named.url, Some(rows));
             }
             Body::PrRowLeft(left) => {
-                for rows in [&mut self.pr_rows, &mut self.last_rows] {
-                    if let Some(rows) = rows.get_mut(&left.url) {
-                        rows.retain(|row| *row != left.row);
-                    }
+                if let Some(mut rows) = self.pr_rows.get(&left.url).cloned() {
+                    rows.retain(|row| *row != left.row);
+                    self.names_rows(&left.url, Some(rows));
+                }
+                if let Some(rows) = self.last_rows.get_mut(&left.url) {
+                    rows.retain(|row| *row != left.row);
                 }
             }
             Body::PrMends(mend) => {
@@ -662,8 +668,52 @@ impl Task {
                 }
             }
         }
+        let row = match &event.body {
+            Body::Taken(taken) => Some(&taken.row),
+            Body::Left(left) => Some(&left.row),
+            Body::Finished(finished) => Some(&finished.row),
+            _ => None,
+        };
+        if let Some(row) = row {
+            let row = Row::id_of(row).to_owned();
+            self.row_events.entry(row).or_default().push(self.events.len());
+        }
         self.events.push(event);
         Ok(())
+    }
+
+    /// `pr` is for `rows` from now on; for none that its link names without them.
+    fn names_rows(&mut self, pr: &PullRequestRef, rows: Option<Vec<String>>) {
+        for row in self.rows_of(pr).to_vec() {
+            if let Some(prs) = self.row_prs.get_mut(&row) {
+                prs.retain(|one| one != pr);
+            }
+        }
+        let Some(rows) = rows else {
+            self.pr_rows.shift_remove(pr);
+            return;
+        };
+        self.pr_rows.insert(pr.clone(), rows.clone());
+        let place = |one: &PullRequestRef| self.pr_rows.get_index_of(one);
+        for row in rows {
+            let prs = self.row_prs.entry(row).or_default();
+            if !prs.contains(pr) {
+                let at = prs.partition_point(|one| place(one) < place(pr));
+                prs.insert(at, pr.clone());
+            }
+        }
+    }
+
+    /// The linked PRs that are for the plan row with the id `row`, in the order of `pr_rows`.
+    pub fn prs_of(&self, row: &str) -> &[PullRequestRef] {
+        self.row_prs.get(row).map_or(&[], Vec::as_slice)
+    }
+
+    /// The takes, the returns and the ends of the plan row with the id `row`, in order, each with its place among all
+    /// events.
+    pub(crate) fn events_of(&self, row: &str) -> impl DoubleEndedIterator<Item = (usize, &Event)> {
+        let places = self.row_events.get(row).into_iter().flatten();
+        places.filter_map(|&at| Some((at, self.events.get(at)?)))
     }
 
     /// The step it is at; a task with no step yet is at its intake.
@@ -778,8 +828,10 @@ impl Task {
 
     /// When `pr` was last linked to it.
     pub fn linked_at(&self, pr: &PullRequestRef) -> Option<At> {
-        let linked = |event: &&Event| matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr);
-        self.events.iter().rev().find(linked).map(|event| event.at)
+        let thread = self.threads.get(&Subject::from(pr))?;
+        let mut thread = thread.iter().rev().filter_map(|&at| self.events.get(at));
+        let linked = thread.find(|event| matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr))?;
+        Some(linked.at)
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with

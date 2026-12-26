@@ -104,11 +104,7 @@ impl Told {
 
 /// The requests of `task` that are for its `row` and neither closed nor linked elsewhere since.
 pub(crate) fn requests<'t>(task: &'t Task, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
-    let of_row = task
-        .pr_rows
-        .iter()
-        .filter(move |(_, rows)| rows.iter().any(|one| one == row));
-    of_row.map(|(pr, _)| pr).filter(|pr| {
+    task.prs_of(row).iter().filter(|pr| {
         let settled = task.settled.get(*pr).map(|settled| settled.body.state);
         settled != Some(PrState::Closed)
     })

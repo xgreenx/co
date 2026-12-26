@@ -70,18 +70,17 @@ impl Sight {
 
     /// Each time it was seen of `row` in `task`.
     fn seen_as<'t>(self, task: &'t Task, row: &str) -> Vec<Sighted<'t>> {
-        let own = |pr: &&PullRequestRef| task.rows_of(pr).iter().any(|of| of == row);
         match self {
             Sight::Request => {
                 let stands = |pr: &&PullRequestRef| {
                     let settled = task.settled.get(*pr);
                     settled.is_none_or(|settled| settled.body.state != PrState::Closed)
                 };
-                let links = task.prs.iter().filter(|(pr, _)| own(pr) && stands(pr));
-                let mark = |(pr, by): (&'t PullRequestRef, &String)| {
+                let links = task.prs_of(row).iter().filter(stands);
+                let mark = |pr: &'t PullRequestRef| {
                     let mark = Mark {
                         at: task.linked_at(pr)?,
-                        session: by.clone(),
+                        session: task.prs.get(pr)?.clone(),
                     };
                     Some(Sighted {
                         pr: Some(pr),
@@ -92,26 +91,27 @@ impl Sight {
                 links.filter_map(mark).collect()
             }
             Sight::Merged => {
-                let merges = task.settled.iter().filter(|(pr, _)| own(pr) && task.merged(pr));
-                let mark = |(pr, settled): (&'t PullRequestRef, &Recorded<PrSettled>)| {
+                let merges = task.prs_of(row).iter().filter(|pr| task.merged(pr));
+                let mark = |pr: &'t PullRequestRef| {
+                    let settled = task.settled.get(pr)?;
                     let mark = Mark {
                         at: settled.at,
                         session: settled.session.clone(),
                     };
-                    Sighted {
+                    Some(Sighted {
                         pr: Some(pr),
                         mark,
                         over: Some(settled.at),
-                    }
+                    })
                 };
-                merges.map(mark).collect()
+                merges.filter_map(mark).collect()
             }
             Sight::Live => {
-                let ends = task.events.iter().filter(|event| match &event.body {
-                    Body::Finished(finished) => Row::id_of(&finished.row) == row && finished.seen.is_some(),
+                let ends = task.events_of(row).filter(|(_, event)| match &event.body {
+                    Body::Finished(finished) => finished.seen.is_some(),
                     _ => false,
                 });
-                let mark = |event: &Event| {
+                let mark = |(_, event): (usize, &Event)| {
                     let mark = Mark {
                         at: event.at,
                         session: event.session.clone(),

@@ -185,3 +185,37 @@ fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
     assert_eq!(minutes(&clock("10:00", "10:45")?), [15, 0, 0, 30], "still nobody's");
     Ok(())
 }
+
+/// Links, rows that a link gains and loses, and a link by somebody else, whose rows go. Breaks: add a request behind the
+/// others of a row in place of where it stands; leave it at a row that it is no longer for.
+#[test]
+fn a_row_tells_its_requests_as_they_tell_their_rows() -> Outcome {
+    let url = |n: u64| format!("https://github.com/acme/shop/pull/{n}");
+    let link = |who: &str, n| line("10:00", "pr", who, &format!(r#""url":"{}","author":"""#, url(n)));
+    let rows = |n, first: &str, beside: &str| {
+        let rest = format!(r#""url":"{}","row":"{first}","beside":[{beside}]"#, url(n));
+        line("10:01", "pr-row", "ada", &rest)
+    };
+    let mut lines = vec![
+        link("ada", 1),
+        rows(1, "Door", ""),
+        link("ada", 2),
+        rows(2, "Oven", r#""Door""#),
+        rows(1, "Oven", r#""Door""#),
+        link("ada", 3),
+        rows(3, "Oven", ""),
+    ];
+    for more in [link("eve", 2), rows(3, "Sign", ""), rows(2, "Sign", r#""Oven""#)] {
+        lines.push(more);
+        let task = task(lines.clone())?;
+        for row in ["Oven", "Door", "Sign", "Till"] {
+            let named = task
+                .pr_rows
+                .iter()
+                .filter(|(_, rows)| rows.iter().any(|one| one == row));
+            let named: Vec<_> = named.map(|(pr, _)| pr).collect();
+            assert_eq!(task.prs_of(row).iter().collect::<Vec<_>>(), named, "{row} of {task:#?}");
+        }
+    }
+    Ok(())
+}

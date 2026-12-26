@@ -157,23 +157,19 @@ impl Task {
         let turns = beside.turns.iter().map(|turn| (turn.clone(), Goes::InQueue));
         let held = beside.held.iter().map(|held| (held.clone(), Goes::Waiting));
         let mut stretches: Vec<Stretch> = turns.chain(held).collect();
-        for event in &self.events {
+        for (_, event) in self.events_of(row) {
             match &event.body {
-                Body::Taken(taken) if taken.row == row => {
+                Body::Taken(_) => {
                     if let Some(since) = let_go.take() {
                         stretches.push((since..Timestamp::from(event.at), Goes::Waiting));
                     }
                 }
-                Body::Left(left) if left.row == row => let_go = Some(Timestamp::from(event.at)),
+                Body::Left(_) => let_go = Some(Timestamp::from(event.at)),
                 _ => {}
             }
         }
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
-        for (pr, _) in self
-            .prs
-            .iter()
-            .filter(|(pr, _)| self.rows_of(pr).iter().any(|one| one == row))
-        {
+        for pr in self.prs_of(row).iter().filter(|pr| self.prs.contains_key(*pr)) {
             stretches.extend(self.waited(pr, until));
         }
 
@@ -182,17 +178,19 @@ impl Task {
 
     /// The rows of the take that gave `row` last: one member's takes that stand side by side in the log, itself among them.
     pub fn taken_with(&self, row: &str) -> Vec<&str> {
-        let takes = self.events.chunk_by(|one, next| {
-            matches!((&one.body, &next.body), (Body::Taken(_), Body::Taken(_))) && one.session == next.session
-        });
-        let mut rows = takes.map(|events| {
-            let rows = events.iter().filter_map(|event| match &event.body {
-                Body::Taken(taken) => Some(taken.row.as_str()),
-                _ => None,
-            });
-            rows.collect::<Vec<_>>()
-        });
-        rows.rfind(|rows| rows.contains(&row)).unwrap_or_default()
+        let mut takes = self.events_of(row).rev();
+        let Some((last, take)) = takes.find(|(_, event)| matches!(event.body, Body::Taken(_))) else {
+            return Vec::new();
+        };
+        let beside = |event: &Event| match &event.body {
+            Body::Taken(taken) if event.session == take.session => Some(taken.row.as_str()),
+            _ => None,
+        };
+        let (before, after) = self.events.split_at(last);
+        let mut rows: Vec<&str> = before.iter().rev().map_while(beside).collect();
+        rows.reverse();
+        rows.extend(after.iter().map_while(beside));
+        rows
     }
 
     /// What `pr` waited for, stretch by stretch, until its end or `until`.
