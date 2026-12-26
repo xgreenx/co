@@ -152,6 +152,23 @@ pub enum Over {
 }
 
 impl Price {
+    /// That of the judges alone, for each of `left` answers that the rounds of `past` left without a score.
+    pub fn of_judges(left: usize, past: &Past, settings: &ResearchToml) -> Price {
+        let none = Price {
+            round: 0.0,
+            before: past.dollars,
+        };
+        none.with_judges(left, settings)
+    }
+
+    /// The same with a judge for each of `left` answers that the rounds before left without a score.
+    pub fn with_judges(self, left: usize, settings: &ResearchToml) -> Price {
+        Price {
+            round: self.round + left as f64 * settings.step_dollars * JUDGE,
+            ..self
+        }
+    }
+
     /// The most the round needs, where its answers cost more than the mean.
     pub fn most(&self) -> f64 {
         self.round * SPREAD

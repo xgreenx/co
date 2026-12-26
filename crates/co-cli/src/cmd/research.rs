@@ -180,33 +180,39 @@ impl Command for ResearchCommand {
                     round => Some(round?),
                 };
                 let cards = Cards::of(&ctx.company, &plan)?;
+                let answers = left.iter().map(|left| left.answers).sum();
+                let price = match &round {
+                    Some(round) => round
+                        .price(&past, &settings)
+                        .with_judges(answers, &settings),
+                    None => Price::of_judges(answers, &past, &settings),
+                };
+                let ahead = Budget::of(build)?.ahead(home, ctx.company.now());
+                let roster = ctx.company.reader()?.roster()?;
+                let agreed = roster
+                    .agreed
+                    .get(&(name.to_string(), research.next_number()?))
+                    .map(|agreed| Dollars(Cents(agreed.cents)));
+                let yes = Yes::to(&price, &settings, &ahead);
+                let cap = match (&yes, agreed) {
+                    (Some(_), None) => None,
+                    _ => price.cap(&settings, agreed),
+                };
+                let Some(cap) = cap else {
+                    let yes = yes.map_or_else(
+                        || "The manager agreed to less than it may need.".to_owned(),
+                        |yes| yes.to_string(),
+                    );
+                    return Err(Refusal::new(format!(
+                        "co research: {yes} It is said with `co research agree {name} --dollars {}`.",
+                        price.most().ceil()
+                    )));
+                };
+                // Without a round the judges of the answers before it are all there is to pay.
                 let mut shares = Shares::of_step(settings.step_dollars);
                 let mut ready = None;
                 if let Some(round) = round {
-                    let price = round.price(&past, &settings);
-                    let ahead = Budget::of(build)?.ahead(home, ctx.company.now());
-                    let roster = ctx.company.reader()?.roster()?;
-                    let agreed = roster
-                        .agreed
-                        .get(&(name.to_string(), research.next_number()?))
-                        .map(|agreed| Dollars(Cents(agreed.cents)));
-                    let yes = Yes::to(&price, &settings, &ahead);
-                    let cap = match (&yes, agreed) {
-                        (Some(_), None) => None,
-                        _ => price.cap(&settings, agreed),
-                    };
-                    let Some(cap) = cap else {
-                        let yes = yes.map_or_else(
-                            || "The manager agreed to less than it may need.".to_owned(),
-                            |yes| yes.to_string(),
-                        );
-                        return Err(Refusal::new(format!(
-                            "co research: {yes} It is said with `co research agree {name} --dollars {}`.",
-                            price.most().ceil()
-                        )));
-                    };
-                    shares =
-                        round.shares(cap, left.iter().map(|left| left.answers).sum());
+                    shares = round.shares(cap, answers);
                     ready = Some(round.ready(Questions::of(build)?.as_ref())?);
                     research.begin(&plan, &part, &past)?;
                 }
@@ -305,19 +311,24 @@ impl Next<'_> {
             ahead,
             ordinary,
         } = self;
-        let left = match left {
+        let first = match left {
             0 => String::new(),
             left => format!(
                 "`co research run` first gives {left} earlier answers their judges.\n"
             ),
         };
         let round = match plan.round(&Part::default(), past) {
-            Err(NoRound::AllAsked) if !left.is_empty() => return Ok(left),
+            Err(NoRound::AllAsked) if *left > 0 => {
+                let price = Price::of_judges(*left, past, settings);
+                let yes = Yes::to(&price, settings, ahead);
+                let yes = yes.map(|yes| format!("{yes}\n"));
+                return Ok(first + &yes.unwrap_or_default());
+            }
             round => round.map_err(ResearchError::from)?,
         };
-        let price = round.price(past, settings);
+        let price = round.price(past, settings).with_judges(*left, settings);
         let mut told = format!(
-            "{}\n{left}The next round asks for {} answers at once, for about ${:.2}, at most ${:.2}:\n",
+            "{}\n{first}The next round asks for {} answers at once, for about ${:.2}, at most ${:.2}:\n",
             plan.question.trim(),
             round.asks().count(),
             price.round,

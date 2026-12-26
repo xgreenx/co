@@ -8,6 +8,7 @@ use co_research::{
     Ended,
     NoDollars,
     NoRound,
+    Over,
     Part,
     Past,
     Plan,
@@ -266,4 +267,20 @@ fn an_agent_has_more_than_a_mean_step_and_all_shares_fit_the_round() {
     // The judges of answers that an earlier round left are paid by it too.
     let shares = round.shares(price.most(), 12);
     assert_eq!((shares.step, shares.judge), (Cents(100), Cents(25)));
+}
+
+/// Break: let the judges of earlier answers start above the limit of the research, since no agent starts with them.
+#[test]
+fn the_judges_of_earlier_answers_count_to_the_limits() {
+    let settings = ResearchToml::of(&Build::compiled()).unwrap().unwrap();
+    let price = |dollars| {
+        let past = Past {
+            dollars,
+            ..Past::default()
+        };
+        Price::of_judges(12, &past, &settings)
+    };
+    assert_eq!(price(0.0).over(&settings), None);
+    assert_eq!(price(74.0).over(&settings), Some(Over::Research(75.0)));
+    assert_eq!(price(74.0).cap(&settings, None), None);
 }
