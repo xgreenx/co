@@ -71,34 +71,42 @@ impl FindAsk {
 }
 
 impl Answer<FindRoute> for Reading {
-    /// The log's files are read once the lock is let go, a message at a time, and at most `limit` of them are held.
+    /// The log's files are read once the lock is let go, a message at a time, and at most `limit` of them are held. Each
+    /// one it answers is read again as `co msg show` reads it, so a line rewritten in place refuses the answer.
     fn answer(&self, asking: &Asking, mut ask: FindAsk) -> Result<FoundMail, Refusal> {
         for word in &mut ask.words {
             *word = word.fold();
         }
         let reach = self.reach()?;
         let mut found = Ok(FoundMail {
-            all: 0,
+            more: false,
             newest: VecDeque::new(),
         });
         let written = self.room.read(|mailroom| mailroom.written());
         written
-            .each_of(asking.member.as_str(), |sent| {
-                let Ok(mail) = &mut found else { return };
+            .newest_of(asking.member.as_str(), |sent| {
+                let Ok(mail) = &mut found else { return false };
                 match Self::shown(&reach, &sent) {
                     Ok(message) if ask.describes(&message) => {
-                        mail.all += 1;
-                        mail.newest.push_back(message);
-                        if mail.newest.len() > ask.limit {
-                            mail.newest.pop_front();
+                        mail.more = mail.newest.len() == ask.limit;
+                        if !mail.more {
+                            mail.newest.push_front(message);
                         }
+                        !mail.more
                     }
-                    Ok(_) => {}
-                    Err(refusal) => found = Err(refusal),
+                    Ok(_) => true,
+                    Err(refusal) => {
+                        found = Err(refusal);
+                        false
+                    }
                 }
             })
             .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))?;
-        found
+        let found = found?;
+        for message in &found.newest {
+            self.room.message(message.message.envelope.id)?;
+        }
+        Ok(found)
     }
 }
 
