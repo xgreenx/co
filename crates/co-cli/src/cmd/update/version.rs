@@ -460,7 +460,7 @@ impl Way<'_> {
     }
 
     /// What `file` keeps of `version`; none where it is not there.
-    fn kept<T: DeserializeOwned>(&self, version: &Commit, file: &str) -> Result<Option<T>, Refusal> {
+    pub(crate) fn kept<T: DeserializeOwned>(&self, version: &Commit, file: &str) -> Result<Option<T>, Refusal> {
         let file = self.own(version).join(file);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
         let text = fs::read(&file).if_there().map_err(|e| unread(e.to_string()))?;
