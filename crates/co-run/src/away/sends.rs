@@ -50,9 +50,11 @@ impl Sends<'_> {
             clone: &what.clone,
             runner: &*self.runner,
         };
-        // Its difference where the clone holds the commit that the machine has, else all files.
-        let files = |held: Option<&Sha>| match held {
-            Some(held) if git.holds(held)? => git.difference(held, &job.commit).map(Parcel::Difference),
+        // Its difference where one from the commit that the machine has may go, else all files.
+        let files = |held: Option<&Sha>| match held.zip(job.shown.as_ref()) {
+            Some((held, main)) if git.compares(held, &job.commit, main)? => {
+                git.difference(held, &job.commit).map(Parcel::Difference)
+            }
             _ => git.archive(&job.commit).map(Parcel::Tar),
         };
         thread::scope(|both| {

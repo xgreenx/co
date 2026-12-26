@@ -95,11 +95,16 @@ impl Git<'_> {
         Git::id(&self.read(&["rev-parse", "--verify", name])?)
     }
 
-    /// What it writes to `words` for another machine. No program that the clone names starts for it.
-    fn written(&self, words: &[&str]) -> Result<Vec<u8>, Stays> {
+    /// Runs git with `words` where no program that the clone names starts for it.
+    fn apart(&self, words: &[&str]) -> Result<Done, Stays> {
         let words = [&["--no-replace-objects"], words].concat();
         let done = OthersClone::at(self.clone, self.runner, DEADLINE).git(&words);
-        let done = done.and_then(Done::checked);
+        done.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
+    }
+
+    /// What it writes to `words` for another machine.
+    fn written(&self, words: &[&str]) -> Result<Vec<u8>, Stays> {
+        let done = self.apart(words)?.checked();
         let done = done.map_err(|error| Stays::Here(format!("git does not write the commit: {error}")))?;
         Ok(done.stdout)
     }
@@ -135,6 +140,20 @@ impl Git<'_> {
     pub(crate) fn holds(&self, commit: &Sha) -> Result<bool, Stays> {
         let name = format!("{commit}^{{commit}}");
         Ok(!self.or_none(&["rev-parse", "--quiet", "--verify", &name])?.is_empty())
+    }
+
+    /// Whether `commit` is `head` or one before it.
+    fn before(&self, commit: &Sha, head: &Sha) -> Result<bool, Stays> {
+        let asked = ["merge-base", "--is-ancestor", commit.as_str(), head.as_str()];
+        Ok(self.apart(&asked)?.succeeded())
+    }
+
+    /// Whether `commit` goes as its difference from `base`: a difference starts from an earlier commit of the same line,
+    /// its own or that of the shown `main`, and is not empty.
+    pub(crate) fn compares(&self, base: &Sha, commit: &Sha, main: &Sha) -> Result<bool, Stays> {
+        Ok(self.holds(base)?
+            && self.tree_of(base)? != self.tree_of(commit)?
+            && (self.before(base, commit)? || self.before(base, main)?))
     }
 
     /// `commit` and those before it that none of `heads` holds. A head that the clone lacks is left out: what it alone

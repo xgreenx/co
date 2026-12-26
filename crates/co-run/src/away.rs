@@ -128,9 +128,10 @@ pub struct Job {
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
-    /// Whether GitHub shows that commit to strangers. Its difference may then go in place of all files: one of changes
-    /// could hold a file's bytes as git packs them, which the search before a push does not read.
-    pub public: bool,
+    /// The `main` that GitHub shows to strangers, where it shows them that commit too. Its difference may then go in place
+    /// of all files: one of changes could hold a file's bytes as git packs them, which the search before a push does not
+    /// read.
+    pub shown: Option<Sha>,
     /// The words of the command.
     pub command: Vec<String>,
 }
@@ -236,7 +237,7 @@ impl Away<'_> {
         Ok(Job {
             repo: repo.clone(),
             commit: goes,
-            public: shows,
+            shown: shows.then_some(files.shown.main),
             command,
         })
     }
@@ -364,7 +365,8 @@ impl Away<'_> {
     }
 
     /// A commit of the files on `base` that no branch holds, once each file it changes is known as text and the search passed
-    /// over it. Where the clone stands on another commit than the run's by now, the run's says too what git knows.
+    /// over it. What browser tests left behind stays out, but for the files of it that git knows: by its index, or by the
+    /// run's commit where the clone stands on another one by now.
     fn changes(&self, files: &Files<'_>, base: &Sha) -> Result<Sha, Stays> {
         let Files { git, commit, tree, .. } = files;
         let mut known = git.names(&["ls-files", "-z"])?;
@@ -379,9 +381,6 @@ impl Away<'_> {
         let tree = git.without(tree, &left)?;
         let mut changed = git.changed(base, &tree)?;
         changed.retain(|change| change.mode != NO_FILE);
-        if let Some(Change { path, .. }) = changed.iter().find(|change| !known.contains(&change.path)) {
-            return Err(Stays::Amiss(format!("git does not know {path}: git add")));
-        }
         let unread = |change: &Change| {
             let path = &change.path;
             Stays::Here(format!(

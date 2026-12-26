@@ -134,8 +134,8 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
     Ok(())
 }
 
-/// Breaks: send the tar where the clone holds the machine's commit; leave out `--binary`; or send changes before a push as a
-/// difference.
+/// Breaks: send the tar where the clone holds the machine's commit; leave out `--binary`; send changes before a push as a
+/// difference; start one from a commit beside the line; ask the run's commit alone, and not `main`; or send the empty one.
 #[test]
 fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outcome {
     let bench = Bench::open()?;
@@ -173,13 +173,62 @@ fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outco
         Bench::git_in(&there, &["write-tree"])?,
         bench.git(&["rev-parse", "HEAD^{tree}"])?
     );
-    for unknown in ["none", "ffffffffffffffffffffffffffffffffffffffff"] {
-        let sent = ran(bench.run(&TEST)?, unknown)?;
-        assert!(sent.starts_with(b"tar\n"), "{unknown}");
+    let tree = format!("{base}^{{tree}}");
+    let beside = bench.git(&["commit-tree", &tree, "-m", "beside it"])?;
+    let same = bench.head()?;
+    for other in [
+        "none",
+        "ffffffffffffffffffffffffffffffffffffffff",
+        beside.as_str(),
+        same.as_str(),
+    ] {
+        let sent = ran(bench.run(&TEST)?, other)?;
+        assert!(sent.starts_with(b"tar\n"), "{other}");
     }
+    let main = bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
+    let shown = bench.shown().display().to_string();
+    bench.git(&["push", "-q", "--no-verify", &shown, &format!("{main}:refs/heads/main")])?;
+    assert!(ran(bench.run(&TEST)?, &main)?.starts_with(b"diff\n"), "main holds it");
     let changes = ran(bench.of(bench.edited("kept.txt", "not pushed\n")?)?, base.as_str())?;
     // Their order asks for no commit of the machine's, so the tar stands right behind it: git begins one with this name.
     assert!(changes.starts_with(b"pax_global_header"));
+    Ok(())
+}
+
+/// Breaks: give the run up, or call the machine lost; or hear those words from a job that came to its end.
+#[test]
+fn a_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outcome {
+    const UNAPPLIED: &str = "the difference does not apply to the main of the build server's image";
+    let bench = Bench::open()?;
+    let base = bench.head()?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let files = bench.folder().join("sent");
+    let refuses = format!(
+        "{}\n{STARTED}\ncase $order in *'\"send\":\"diff\"'*) echo \"{UNAPPLIED}\"; exit 1; esac\n{PASSED}\n{}",
+        hears(&bench, base.as_str()),
+        ends(0)
+    );
+    let queue = Queue::new();
+    let id = sent(&queue, &bench, bench.run(&TEST)?, &refuses)?;
+    assert_eq!(queue.ended(id), State::Ended(End::Passed), "{}", queue.output(id));
+    assert!(queue.output(id).contains("the files go again, whole"));
+    let went = fs::read(&files)?;
+    let order = went.iter().position(|byte| *byte == b'\n').ok_or("no order")?;
+    assert!(went[order + 1..].starts_with(b"pax_global_header"));
+    let prints = format!(
+        "{}\n{STARTED}\necho \"{UNAPPLIED}\"\n{PASSED}\n{}",
+        hears(&bench, base.as_str()),
+        ends(101)
+    );
+    let id = sent(&queue, &bench, bench.run(&TEST)?, &prints)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Failed(Some(101))),
+        "{}",
+        queue.output(id)
+    );
+    assert!(!queue.output(id).contains("go again"));
     Ok(())
 }
 

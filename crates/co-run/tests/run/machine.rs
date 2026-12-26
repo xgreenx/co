@@ -30,7 +30,7 @@ impl Bench {
             job: Job {
                 repo: "acme/tool".parse()?,
                 commit: COMMIT.parse()?,
-                public: false,
+                shown: None,
                 command: command.iter().map(|word| (*word).to_owned()).collect(),
             },
             kept: 2_000_000,
