@@ -35,7 +35,10 @@ use co_store::{
         Orders,
         Subtask,
     },
-    roster::Change,
+    roster::{
+        Change,
+        Roster,
+    },
     task::Tasks as _,
 };
 
@@ -259,6 +262,35 @@ fn a_row_that_does_not_work_is_free_before_all_others_until_it_is_taken() -> Out
 
     desk.co("dev-3").take(desk.id(), alone("A"))?;
     assert_eq!(first(&desk)?, named("B")?, "it is in somebody's hand");
+    Ok(())
+}
+
+/// Breaks: list a row that a look opened again like one that nobody built; or go on saying so once somebody has it.
+#[test]
+fn a_row_that_does_not_work_is_listed_with_what_was_found() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let listed = |row: &str| -> Outcome<Option<String>> {
+        let roster = Roster::of(desk.store())?;
+        let co = desk.co("dev-3");
+        let free = co.free_rows(co.standing(&roster)?)?.to_string();
+        let command = format!("co take {} {row}`", desk.task);
+        let line = free.lines().find(|line| line.contains(&command));
+        Ok(line.map(str::to_owned))
+    };
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let found = Found::Fails("the second row is missing".into());
+    desk.co("rel-1").settle_look(desk.id(), "A", found)?;
+    let built = listed("A")?.ok_or("it is free")?;
+    assert!(
+        built.ends_with(" (built; the last look found: the second row is missing)"),
+        "{built}"
+    );
+    let never = listed("C")?.ok_or("it is free")?;
+    assert!(!never.contains("built"), "{never}");
+
+    desk.co("dev-9").take(desk.id(), alone("A"))?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.reopened("A"), None);
     Ok(())
 }
 

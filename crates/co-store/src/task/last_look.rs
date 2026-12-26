@@ -111,6 +111,16 @@ impl Task {
         }
     }
 
+    /// What whoever may take `row` reads of it where a look found that it does not work and nobody took it since: that it is
+    /// built, and the first line of what was found.
+    pub fn reopened(&self, row: &str) -> Option<String> {
+        let RowLook::Failed(look) = self.row_looks.get(row)? else {
+            return None;
+        };
+        let found = look.saw.lines().next().unwrap_or_default();
+        Some(format!("built; the last look found: {found}"))
+    }
+
     /// The open look at `row`: its builder has nothing left to do there, so it counts among nobody's rows in work.
     pub fn open_look(&self, row: &str) -> Option<&LastLook> {
         match self.row_looks.get(row)? {
