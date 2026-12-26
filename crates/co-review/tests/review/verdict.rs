@@ -35,11 +35,12 @@ use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
 use co_store::task::{Carries, Entry, NoCarry, NoReviews, Task, Tasks};
 
-use co_ledger::decisions::{Ends, Level, Reach};
+use co_ledger::Signature;
+use co_ledger::decisions::{Ends, Ledger, Level, Reach};
 
 use crate::decided::Decided as _;
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
-use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
+use crate::fixture::{HOLDS_TOKEN, LATER, Outcome, Refused, Tree, member, token};
 
 mod back;
 mod handed;
@@ -1249,20 +1250,104 @@ fn a_push_goes_once_its_author_the_gate_and_an_auditor_s_mark_let_it() -> Outcom
             ("P-0011", &format!("{} once", *AT_HEAD), Some(once()?)),
         ],
     )?;
-    let other = missing("manager", &owners, Some("P-0007")).refused();
+    let other = missing("manager", &owners, Some("P-0007"))?;
     assert!(
-        other.contains(&format!("it names neither {} nor {text}", *AT_HEAD)),
+        other.starts_with("P-0007 does not name the push, so each of"),
         "{other}"
     );
     let decided = bench
         .co("manager")
         .push_standing(push, &AT_HEAD, &owners, Some("P-0008".parse()?))?;
     assert_eq!((decided.settles, decided.missing.len()), (Some(settles), 0));
-    let longer = missing("manager", &owners, Some("P-0009")).refused();
-    assert!(longer.contains("it names neither"), "{longer}");
+    let longer = missing("manager", &owners, Some("P-0009"))?;
+    assert!(longer.starts_with("P-0009 does not name the push"), "{longer}");
     let used = missing("manager", &owners, Some("P-0010")).refused();
     assert!(used.contains("it was used"), "{used}");
     assert_eq!(missing("manager", &owners, Some("P-0011"))?, "");
+    Ok(())
+}
+
+/// A decision that does not name the push lets it go once an architect and a security auditor both name it in their
+/// approve of the commit, and only while it holds.
+///
+/// Break: ask one of the two alone; take an approve of another commit, one that names another decision, one by whoever
+/// asked for the push or pushes it; or let a decision through that ended, also after both named it,
+/// or that was for one act.
+#[test]
+fn a_push_goes_by_a_standing_decision_that_both_name_at_the_commit() -> Outcome {
+    let bench = Bench::seated(&["architect"])?;
+    let text = format!("push:{REPO}@t9");
+    let on = subject(&text);
+    let Subject::Push(push) = &on else { panic!("{on:?}") };
+    let covers = |id: &str| vec![format!("covers:{id}")];
+    let judged = |key: &str, sha: &Sha, checks: &[String]| {
+        bench.co(key).verdict(&Judgment {
+            subject: &on,
+            decision: Some(Decision::Approve),
+            sha: Some(sha),
+            checks,
+            note: "read",
+            ..bench.ask()
+        })
+    };
+    let owners = [".github/CODEOWNERS".to_owned()];
+    let missing = |key: &str, id: &str| -> Outcome<String> {
+        let decision = Some(id.parse()?);
+        let standing = bench.co(key).push_standing(push, &AT_HEAD, &owners, decision)?;
+        Ok(standing.missing.join("\n"))
+    };
+    let ended = Reach::of(Level::Company, Ends::On("2000-01-01".parse()?))?;
+    bench.folder.store().root().decide(
+        &bench.task,
+        &[
+            (
+                "P-0007",
+                "code owners change",
+                Some(Reach::of(Level::Company, Ends::Replaced)?),
+            ),
+            (
+                "P-0008",
+                "code owners changed once",
+                Some(Reach::of(Level::Company, Ends::Used)?),
+            ),
+            ("P-0009", "code owners changed then", Some(ended)),
+        ],
+    )?;
+    for key in ["developer", "team-lead", "manager", "peer"] {
+        judged(key, &AT_HEAD, &[])?;
+    }
+    judged("architect", &AT_HEAD, &covers("P-0007"))?;
+    let alone = missing("manager", "P-0007")?;
+    assert!(
+        alone.contains("`--checks covers:P-0007`: security-auditor: "),
+        "{alone}"
+    );
+    for (sha, checks, why) in [
+        (&commit_id(BASE_TIP), covers("P-0007"), "approves another commit"),
+        (&*AT_HEAD, covers("P-0008"), "names P-0008"),
+        (&*AT_HEAD, Vec::new(), "names no decision"),
+    ] {
+        judged("security-auditor", sha, &checks)?;
+        let lacks = missing("manager", "P-0007")?;
+        assert!(lacks.ends_with(why), "{lacks}");
+    }
+    judged("security-auditor", &AT_HEAD, &covers("P-0007"))?;
+    assert_eq!(missing("manager", "P-0007")?, "");
+    let by_auditor = missing("security-auditor", "P-0007")?;
+    assert!(by_auditor.contains("P-0007 does not name the push"), "{by_auditor}");
+    for id in ["P-0008", "P-0009"] {
+        let over = missing("manager", id).expect_err(id).to_string();
+        assert!(over.contains(&format!("is not pushed by {id}: it ")), "{over}");
+    }
+    let store = bench.folder.store();
+    let by = Signature {
+        by: "manager",
+        at: LATER.parse()?,
+    };
+    let line = Ledger::of(store)?.end("P-0007".parse()?, "taken back", by, &bench.config.approvals)?;
+    store.write(|write| write.add_rows(&[line], "ended"))?;
+    let ended = missing("manager", "P-0007").expect_err("it ended").to_string();
+    assert!(ended.contains("is not pushed by P-0007: it is over"), "{ended}");
     Ok(())
 }
 
