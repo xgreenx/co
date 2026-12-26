@@ -4,6 +4,7 @@
 
 mod agent;
 mod awaited;
+mod callers;
 mod chat_answers;
 mod chat_members;
 mod chat_news;

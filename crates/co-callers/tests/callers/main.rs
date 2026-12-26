@@ -1,0 +1,259 @@
+//! co-callers' suite: a change of a small program, and the ways from it up to the commands, hooks, duties and files that
+//! reach it.
+
+mod code;
+
+use co_callers::{Answer, BuildError, Changed, Index, Kind, Shelf, Way};
+use co_core::{Sha, System};
+use code::{LIB, Post, scip};
+
+/// A way in one line: its entry point, then its callers from the changed name on, an unsure one with a `?`.
+fn told(way: &Way) -> String {
+    let through: Vec<String> = way
+        .through
+        .iter()
+        .map(|step| format!("{}{}", step.name, if step.unsure { "?" } else { "" }))
+        .collect();
+    let tested = if way.tested { "" } else { ", untested" };
+    format!(
+        "{:?} {}{tested}: {}",
+        way.entry.kind,
+        way.entry.name,
+        through.join(" < ")
+    )
+}
+
+/// The one changed name of `changed`, with its ways.
+fn only(changed: Vec<Changed>) -> (String, Vec<String>) {
+    let [changed] = <[Changed; 1]>::try_from(changed).expect("one changed name");
+    (changed.name, changed.ways.iter().map(told).collect())
+}
+
+#[test]
+fn a_change_leads_up_to_the_command_and_the_duty() {
+    let (name, ways) = only(Post::new().changed(&[("    1;", "    4;")]));
+    assert_eq!(name, "size");
+    assert_eq!(
+        ways,
+        [
+            "Command send: checked < deliver < SendArgs::run",
+            "Duty the drill, untested: checked < deliver < Drill::pass",
+        ]
+    );
+}
+
+#[test]
+fn a_command_goes_by_its_own_name_and_a_hook_by_its_rule() {
+    let (_, ways) = only(Post::new().changed(&[("    Box::<", "    let _ = Box::<")]));
+    assert_eq!(
+        ways,
+        [
+            "Command look, untested: WatchArgs::run",
+            "Hook hook before-stop, untested: StopArgs::run",
+        ]
+    );
+}
+
+#[test]
+fn a_call_through_a_trait_is_unsure() {
+    let (name, ways) = only(Post::new().changed(&[("        2;", "        5;")]));
+    assert_eq!(name, "Post::carry");
+    assert_eq!(
+        ways,
+        [
+            "Command look, untested: Carries::carry? < listed < WatchArgs::run",
+            "Hook hook before-stop, untested: Carries::carry? < listed < StopArgs::run",
+        ]
+    );
+}
+
+#[test]
+fn what_another_repository_calls_is_reached_from_who_names_the_type() {
+    let (name, ways) = only(Post::new().changed(&[("        3;", "        6;")]));
+    assert_eq!(name, "Settings::from_str");
+    assert_eq!(ways, ["FileForm read_settings, untested: read_settings?"]);
+}
+
+#[test]
+fn a_changed_constant_reaches_who_reads_it() {
+    let (name, ways) = only(Post::new().changed(&[("u32 = 3", "u32 = 4")]));
+    assert_eq!(name, "LIMIT");
+    assert_eq!(ways[0], "Command send: deliver < SendArgs::run");
+}
+
+#[test]
+fn a_changed_entry_point_is_its_own_way() {
+    let changed = Post::new().changed(&[(
+        "fn run() {\n        deliver();",
+        "fn run() {\n        deliver();\n        7;",
+    )]);
+    let (name, ways) = only(changed);
+    assert_eq!(name, "SendArgs::run");
+    assert_eq!(ways, ["Command send: "]);
+}
+
+#[test]
+fn a_comment_changes_nothing() {
+    assert_eq!(Post::new().changed(&[("Says it once", "Says it twice")]), []);
+}
+
+#[test]
+fn a_new_function_is_reached_from_its_new_callers() {
+    let post = Post::new();
+    let new = "    fresh();\n}\n\nfn fresh() {\n    fresher();\n}\n\nfn fresher() {\n    8;\n}\n";
+    let changed = post.changed(&[("    1;\n}\n", new)]);
+    let fresh = changed
+        .iter()
+        .find(|changed| changed.name == "fresh")
+        .expect("it is told");
+    assert_eq!(
+        told(&fresh.ways[0]),
+        "Command send: size < checked < deliver < SendArgs::run"
+    );
+    assert_eq!(fresh.at.line, fresh.ways[0].through[0].at.line + 3);
+    let fresher = changed
+        .iter()
+        .find(|changed| changed.name == "fresher")
+        .expect("it is told");
+    assert_eq!(
+        told(&fresher.ways[0]),
+        "Command send: fresh < size < checked < deliver < SendArgs::run"
+    );
+}
+
+#[test]
+fn a_new_duty_is_an_entry_point() {
+    let duty = "impl<T: Copy> Duty for Sweep<T> {\n    fn pass() {\n        1;\n    }\n}\n\nfn listed";
+    let (name, ways) = only(Post::new().changed(&[("fn listed", duty)]));
+    assert_eq!(
+        (name.as_str(), ways),
+        ("Sweep::pass", vec!["Duty Sweep, untested: ".to_owned()])
+    );
+}
+
+#[test]
+fn a_call_that_is_taken_out_leads_nowhere() {
+    let changed = Post::new().changed(&[("    checked();\n", "    9;\n"), ("    1;", "    4;")]);
+    let size = changed
+        .iter()
+        .find(|changed| changed.name == "size")
+        .expect("it is told");
+    assert_eq!(size.ways, []);
+}
+
+#[test]
+fn a_function_that_moves_keeps_its_callers() {
+    let body = "fn size() {\n    1;\n}\n\n";
+    let moved = format!("{body}fn read_settings");
+    let changed = Post::new().changed(&[(body, ""), ("fn read_settings", &moved)]);
+    let (name, ways) = only(changed);
+    assert_eq!(name, "size");
+    assert_eq!(ways[0], "Command send: checked < deliver < SendArgs::run");
+}
+
+#[test]
+fn the_places_are_those_of_the_head() {
+    let post = Post::new();
+    let changed = post.changed(&[
+        ("#[derive(Parser)]\n", "// One.\n// Two.\n#[derive(Parser)]\n"),
+        ("    1;", "    4;"),
+    ]);
+    let before = post.index.clone();
+    let plain = {
+        let post = Post::new();
+        post.changed(&[("    1;", "    4;")])
+    };
+    assert_eq!(before.commit(), &post.base);
+    assert_eq!(changed[0].at.line, plain[0].at.line + 2);
+    assert_eq!(changed[0].ways[0].entry.at.line, plain[0].ways[0].entry.at.line + 2);
+    assert_eq!(
+        changed[0].ways[0].through[0].at.line,
+        plain[0].ways[0].through[0].at.line + 2
+    );
+    assert_eq!(changed[0].at.file, LIB);
+}
+
+#[test]
+fn the_index_of_an_earlier_commit_serves_and_tells_the_own_changes_alone() {
+    let post = Post::new();
+    let base = post.change(&[
+        ("u32 = 3", "u32 = 4"),
+        ("#[derive(Parser)]\n", "// One.\n#[derive(Parser)]\n"),
+    ]);
+    let head = post.change(&[("    1;", "    4;")]);
+    let reaches = post.reaches(&base, head);
+    assert_eq!(reaches.index, post.base);
+    let (name, ways) = only(reaches.changed);
+    assert_eq!(name, "size");
+    assert_eq!(ways.len(), 2);
+}
+
+#[test]
+fn an_index_is_the_same_once_it_was_written_and_read() {
+    let index = Post::new().index;
+    let written = serde_json::to_vec(&index).expect("written");
+    assert_eq!(serde_json::from_slice::<Index>(&written).expect("read"), index);
+}
+
+#[test]
+fn a_file_that_breaks_off_is_no_index() {
+    let (whole, post) = (scip(), Post::new());
+    let cut = post.indexed(&post.base, &whole[..whole.len() - 3]);
+    assert!(matches!(cut, Err(BuildError::Scip(_))), "{cut:?}");
+}
+
+#[test]
+fn a_commit_without_its_entry_points_gets_no_index() {
+    let post = Post::new();
+    let bare = post.without_rules();
+    let index = post.indexed(&bare, &scip());
+    assert!(matches!(index, Err(BuildError::NoRules)), "{index:?}");
+}
+
+#[test]
+fn the_kinds_have_the_names_the_settings_use() {
+    for (kind, name) in [(Kind::FileForm, "\"file-form\""), (Kind::Button, "\"button\"")] {
+        assert_eq!(serde_json::to_string(&kind).expect("written"), name);
+    }
+}
+
+#[test]
+fn a_shelf_answers_by_the_nearest_index_before_the_base() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let base = post.change(&[("u32 = 3", "u32 = 4")]);
+    let head = post.change(&[("    1;", "    4;")]);
+    let asked = post.asked(&base, &head);
+    let answer = shelf.reaches(&asked, &System::default()).expect("an answer");
+    assert_eq!(answer, Answer::NoIndex { base: base.clone() });
+
+    shelf.keep(&post.index).expect("kept");
+    let Answer::Reaches(reaches) = shelf.reaches(&asked, &System::default()).expect("an answer") else {
+        panic!("it has an index");
+    };
+    assert_eq!(reaches.index, post.base);
+    assert_eq!(only(reaches.changed).0, "size");
+}
+
+#[test]
+fn a_shelf_keeps_the_last_few() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let commits: Vec<Sha> = (1..=7)
+        .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]))
+        .collect();
+    for commit in &commits {
+        shelf
+            .keep(&post.indexed(commit, &scip()).expect("an index"))
+            .expect("kept");
+    }
+    let folder = state.path().join("callers/a/post");
+    let mut kept: Vec<String> = std::fs::read_dir(folder)
+        .expect("the folder")
+        .map(|file| file.expect("a file").file_name().to_string_lossy().into_owned())
+        .collect();
+    kept.sort_unstable();
+    let mut last: Vec<String> = commits[2..].iter().map(|commit| format!("{commit}.json")).collect();
+    last.sort_unstable();
+    assert_eq!(kept, last);
+}

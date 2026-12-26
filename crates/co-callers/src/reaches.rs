@@ -1,6 +1,7 @@
 //! What a change reaches.
 
 use co_core::Sha;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::Path;
 
@@ -54,7 +55,8 @@ pub struct Changed {
 pub struct Way {
     /// Where it ends.
     pub entry: Entry,
-    /// The callers between the changed name and the entry point, the nearest to the changed name first.
+    /// Each caller from the changed name up to the entry point, that one last; none where the changed name is the entry
+    /// point.
     pub through: Vec<Step>,
     /// Whether a test goes through it.
     pub tested: bool,
@@ -79,7 +81,8 @@ pub struct Entry {
 }
 
 /// The kinds of entry points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Kind {
     /// A command that is typed.
     Command,
@@ -107,7 +110,7 @@ pub struct Step {
 }
 
 /// A line of a file.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Place {
     /// The file's path in the repository.
     pub file: String,

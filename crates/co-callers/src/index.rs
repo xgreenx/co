@@ -1,0 +1,83 @@
+//! The index: each piece of code that runs, and who names it.
+
+use crate::{Kind, Place};
+use co_core::Sha;
+use serde::{Deserialize, Serialize};
+
+/// Who calls whom at one commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Index {
+    /// The commit.
+    pub(crate) commit: Sha,
+    /// Each function and constant, by its file and line.
+    pub(crate) items: Vec<Item>,
+    /// The traits whose types are entry points, with what they are: a change may add one.
+    pub(crate) traits: Vec<(String, Kind)>,
+}
+
+/// A function or a constant.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Item {
+    /// Its name below its package.
+    pub(crate) name: String,
+    /// Where its name stands.
+    pub(crate) at: Place,
+    /// Its first line, its comment's.
+    pub(crate) first: u32,
+    /// Its last line.
+    pub(crate) last: u32,
+    /// Whether it is a test, or serves tests alone.
+    pub(crate) test: bool,
+    /// What a person or a program knows it as.
+    pub(crate) entry: Option<(Kind, String)>,
+    /// Whether a test starts at this entry point.
+    pub(crate) tested: bool,
+    /// Who names it.
+    pub(crate) callers: Vec<Call>,
+}
+
+/// A place that names an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Call {
+    /// The number of the item that does.
+    pub(crate) by: u32,
+    /// The line.
+    pub(crate) line: u32,
+    /// How sure it is that this item is meant.
+    pub(crate) how: How,
+}
+
+/// How a caller names an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum How {
+    /// By itself.
+    Named,
+    /// By the trait it belongs to, so that another type may be meant.
+    Trait,
+    /// By a word on a new line, which the index has not read.
+    Word,
+    /// By its type alone: the trait is another repository's, whose code calls it.
+    Type,
+}
+
+impl How {
+    /// How far the caller stands from the item.
+    pub(crate) fn steps(self) -> u32 {
+        match self {
+            How::Named | How::Trait | How::Word => 1,
+            How::Type => 3,
+        }
+    }
+
+    /// Whether another code may be meant.
+    pub(crate) fn unsure(self) -> bool {
+        self != How::Named
+    }
+}
+
+impl Index {
+    /// The commit it tells of.
+    pub fn commit(&self) -> &Sha {
+        &self.commit
+    }
+}
