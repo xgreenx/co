@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeSet,
+    ops::Range,
     path::PathBuf,
     sync::{
         Arc,
@@ -27,7 +28,10 @@ use co_messages::messages::{
         Room,
     },
 };
-use co_store::order::Subtask;
+use co_store::{
+    order::Subtask,
+    task::Task,
+};
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -146,6 +150,12 @@ pub struct Finished {
 pub struct Waited {
     /// The repository it goes into.
     pub repo: Repo,
+    /// Its row of a plan, as [`Finished::row`] has it.
+    #[serde(default)]
+    pub row: Option<Subtask>,
+    /// Its draft, where it had one.
+    #[serde(default)]
+    pub own: Option<PullRequestRef>,
     /// Since when it waited.
     pub since: At,
     /// Until when.
@@ -170,11 +180,31 @@ impl Waited {
     }
 }
 
+/// When finished changes waited for a place.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PlaceWaits(Vec<Waited>);
+
+impl PlaceWaits {
+    /// Those of `row` of `task`, by its name or by a request of it.
+    pub(crate) fn of(&self, task: &Task, row: &str) -> Vec<Range<Timestamp>> {
+        let own = self.0.iter().filter(|one| {
+            let named =
+                |named: &Subtask| named.task.as_str() == task.id && named.row == row;
+            let linked =
+                |pr: &PullRequestRef| task.rows_of(pr).iter().any(|one| one == row);
+            one.row.as_ref().is_some_and(named) || one.own.as_ref().is_some_and(linked)
+        });
+        own.map(|one| one.since.into()..one.until.into()).collect()
+    }
+}
+
 impl Finished {
     /// Its wait, over at `until`.
     fn waited(&self, until: At) -> Waited {
         Waited {
             repo: self.repo.clone(),
+            row: self.row.clone(),
+            own: self.own.clone(),
             since: self.since,
             until,
         }
@@ -446,6 +476,14 @@ impl PlaceLine {
             self.room.moved(Part::Line);
         }
         done
+    }
+
+    /// The waits of the last days and those that go on at `now`.
+    pub(crate) fn all_waits(&self, now: Timestamp) -> PlaceWaits {
+        let mut waits = self.waits.lock().whole().state().clone();
+        let going = self.waiting();
+        waits.extend(going.iter().map(|one| one.waited(now.into())));
+        PlaceWaits(waits)
     }
 
     /// Writes down that the wait of each of `changes` ended now.

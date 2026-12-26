@@ -31,6 +31,10 @@ use super::{
     Store,
     StoreError,
     Write,
+    turn::{
+        LOCK,
+        Turn,
+    },
     writing::{
         Kept,
         Writing,
@@ -41,7 +45,8 @@ use crate::task::{
     TaskFile,
 };
 
-/// How long a command decides anew because a file moved, before it gives up.
+/// How long a command decides anew, because a file moved or a write was beside its refusal. After that it gives up on the
+/// write, and the refusal stands.
 const ANEW: Duration = Duration::from_secs(20);
 
 /// The longest a step's name in a commit's subject is.
@@ -340,7 +345,9 @@ impl Handed {
 
 impl Store {
     /// Decides a write without the lock and hands it over, anew for as long as a file it was decided from moves; none
-    /// where nobody takes writes there.
+    /// where nobody takes writes there. What hands nothing over, a refusal above all, stands once no write was at work
+    /// while it was decided: between two files of one write it reads the one new and the other old. After
+    /// [`ANEW`] the last refusal stands all the same.
     pub(crate) fn hand_over<T, E: From<StoreError>>(
         &self,
         way: &dyn Way,
@@ -349,13 +356,30 @@ impl Store {
         let _writing = Writing::enter(self)?;
         self.start()?;
         let since = Instant::now();
+        let path = self.root.join(LOCK);
+        let unread = |source| StoreError::Io {
+            path: path.clone(),
+            source,
+        };
+        let mut before = Turn::at(&path)
+            .map_err(unread)?
+            .filter(|turn| turn.is_whole());
         loop {
             let deciding = Deciding::begin(self);
             let mut write = Write::new(self);
-            let decided = decide(&mut write)?;
-            let Some(handed) = Handed::of(&write, deciding.seen())? else {
-                return Ok(Some(decided));
+            let decided = decide(&mut write);
+            let handed = match &decided {
+                Ok(_) => Handed::of(&write, deciding.seen())?,
+                Err(_) => None,
             };
+            let Some(handed) = handed else {
+                if Turn::at(&path).map_err(unread)? == before || since.elapsed() >= ANEW {
+                    return decided.map(Some);
+                }
+                before = Turn::after_the_write(&path).map_err(unread)?;
+                continue;
+            };
+            let decided = decided?;
             match way.hand(&handed)? {
                 None => return Ok(None),
                 Some(Hand::Kept) => return Ok(Some(decided)),

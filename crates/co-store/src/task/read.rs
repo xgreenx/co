@@ -5,6 +5,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -64,6 +65,12 @@ pub enum LoadError {
         /// Why.
         #[source]
         source: TaskError,
+    },
+    /// The intake's template has no place for a new task's goal, which the task would lose.
+    #[error("{} holds no $goal, so a new task would lose its goal: add `- **Goal**: $goal` to it", .template.display())]
+    Goalless {
+        /// The intake's template.
+        template: PathBuf,
     },
     /// An event that writes as no line.
     #[error("the event writes as no line: {0}")]

@@ -1,0 +1,8 @@
+# `co research`: which text makes an agent do better. `folder` holds the researches, under the home. A round that costs
+# more than `round_dollars`, or that brings its research above `research_dollars`, waits for the manager's yes.
+# `step_dollars` is what one step of an answer costs with its share of the judges, until a round has told. All at list
+# price.
+folder = "ada/research"
+round_dollars = 25.0
+research_dollars = 75.0
+step_dollars = 1.3
