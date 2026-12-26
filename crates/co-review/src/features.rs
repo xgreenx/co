@@ -55,13 +55,8 @@ impl Company<'_> {
             tracing::warn!(task = id, %error, "co-review: a task's features are not read");
             Spec::default()
         });
-        if spec.features().is_empty() {
-            return Ok(Vec::new());
-        }
-        let plan = |id: &str| tasks.plan(id);
-        let building = Building::of(&BTreeSet::from([id]), &tasks.tasks()?.tasks, plan)?;
-        let missing = building.missing(id, &spec);
-        Ok(missing.map(|feature| format!("{id}/{}", feature.name)).collect())
+        let missing = Building::unbuilt(id, &spec, || Ok(tasks.tasks()?.tasks), |id| tasks.plan(id))?;
+        Ok(missing.into_iter().map(|name| format!("{id}/{name}")).collect())
     }
 
     /// Checks the features `after` against `before`, texts of the `spec.md` that `write` replaced, and records each

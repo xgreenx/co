@@ -699,15 +699,7 @@ impl Around<'_> {
             return Ok(None);
         }
         let spec: Spec = self.store.text(&task.id, TaskFile::Spec)?.parse().unwrap_or_default();
-        if spec.features().is_empty() {
-            return Ok(None);
-        }
-        let plan = |id: &str| self.store.plan(id);
-        let building = Building::of(&BTreeSet::from([task.id.as_str()]), tasks, plan)?;
-        let features: Vec<String> = building
-            .missing(&task.id, &spec)
-            .map(|feature| feature.name.clone())
-            .collect();
+        let features = Building::unbuilt(&task.id, &spec, || Ok(tasks), |id| self.store.plan(id))?;
         Ok((!features.is_empty()).then(|| Unbuilt {
             task: task.id.clone(),
             features,
