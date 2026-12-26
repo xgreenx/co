@@ -38,6 +38,10 @@ impl StartedMerge {
         }
     }
 
+    fn goes_again(&self) -> bool {
+        self.ended.as_ref().is_some_and(|ended| ended.again)
+    }
+
     /// Whose login GitHub showed for it.
     pub fn by(&self) -> Option<&str> {
         match &self.ended.as_ref()?.seen {
@@ -114,11 +118,19 @@ impl SelfMerges {
         self.0.iter().filter(|merge| merge.ended.is_none())
     }
 
-    /// Whether one was ever started on `pr` at `head`.
+    fn at<'m>(&'m self, pr: &'m PullRequestRef, head: &'m Sha) -> impl Iterator<Item = &'m StartedMerge> {
+        let at = move |merge: &&StartedMerge| merge.start.pr() == Some(pr) && merge.start.act.head() == head;
+        self.0.iter().filter(at)
+    }
+
+    /// Whether one was started on `pr` at `head` that may not start once more.
     pub(crate) fn was_started(&self, pr: &PullRequestRef, head: &Sha) -> bool {
-        self.0
-            .iter()
-            .any(|merge| merge.start.pr() == Some(pr) && merge.start.act.head() == head)
+        self.at(pr, head).any(|merge| !merge.goes_again())
+    }
+
+    /// Whether one on `pr` at `head` was refused and may start once more.
+    pub(crate) fn goes_again(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.at(pr, head).any(StartedMerge::goes_again)
     }
 
     /// Whether one in `repo` has not ended.

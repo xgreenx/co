@@ -80,9 +80,10 @@ pub struct ConflictNews {
 }
 
 /// What [`ConflictNews`] heard and the duty has not looked at yet.
+#[derive(Clone)]
 pub struct ConflictsHeard {
     shared: Arc<Mutex<Shared>>,
-    bell: Mutex<Option<Receiver<()>>>,
+    bell: Arc<Mutex<Option<Receiver<()>>>>,
 }
 
 impl ConflictNews {
@@ -97,7 +98,7 @@ impl ConflictNews {
         };
         let heard = ConflictsHeard {
             shared,
-            bell: Mutex::new(Some(rung)),
+            bell: Arc::new(Mutex::new(Some(rung))),
         };
         (news, heard)
     }

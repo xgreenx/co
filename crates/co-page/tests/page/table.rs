@@ -5,12 +5,18 @@ use std::sync::Arc;
 use co_core::daemon::Serves;
 use co_core::{PrState, Refusal};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
+use co_messages::msg::press::routes::KeepsSeen as _;
+use co_messages::word::Word;
 use co_page::table::{Plain, RequestState, Sum, Table, WorkTable};
 use co_shown::Line;
 use co_store::{Points, Stage};
 
-use crate::day::{HIDDEN, Page, at, created, settled};
+use crate::day::{HIDDEN, at, created, settled};
+use crate::mail::Desk;
+use crate::talk::task;
 
+/// Before anything was said.
+const BEGAN: &str = "2026-01-01T00:00:00Z";
 const PR: &str = "https://github.com/acme/shop/pull/";
 
 /// What the daemon tells of the stages.
@@ -25,13 +31,11 @@ impl Serves for Told {
     }
 }
 
-impl Page {
+impl Desk {
     fn table(&self, stages: Result<Stages, &'static str>) -> Table {
         let route = WorkTable {
-            store: Arc::clone(self.store().reading()),
-            staff: Arc::clone(&self.days.staff),
-            questions: self.questions.clone(),
-            screens: Arc::clone(&self.days.screens),
+            talk: Arc::new(self.said.route()),
+            seen: Arc::clone(&self.seen),
             stages: Arc::new(Told(stages)),
         };
         route.serve(()).expect("a table")
@@ -67,7 +71,8 @@ fn text(line: &str) -> Line {
 /// ready; leave out the plain words; or show a row or a request that names what is listed.
 #[test]
 fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
-    let page = Page::open();
+    let desk = Desk::open(BEGAN);
+    let page = &desk.said.page;
     page.hire("local_dev", "dev-1");
     page.log("T-0002", 0, "local_manager", created());
     let rows = [
@@ -96,7 +101,7 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
         at: at(90),
     };
 
-    let table = page.table(Ok(stages));
+    let table = desk.table(Ok(stages));
 
     let epics: Vec<_> = table
         .epics
@@ -159,12 +164,46 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
 /// Break: refuse the table where the stages are refused.
 #[test]
 fn the_table_stands_while_nobody_tells_the_stages() {
-    let page = Page::open();
+    let desk = Desk::open(BEGAN);
+    let page = &desk.said.page;
     page.write("T-0001", "plan.md", &plan(&["Till | dev-1 | any | 5 | | | | open"]));
 
-    let table = page.table(Err("GitHub is still being read"));
+    let table = desk.table(Err("GitHub is still being read"));
 
     assert_eq!((table.sum.rows, table.epics[0].rows[0].stage), (1, None));
     assert_eq!(table.stages_at, None);
     assert_eq!(table.stages_missing, Some(text("GitHub is still being read")));
+}
+
+/// Breaks: count what was said at another row or at none; count the answers as comments; count an answer that was read at
+/// its row; or count a comment that names what is listed.
+#[test]
+fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
+    let desk = Desk::open(BEGAN);
+    let rows = [
+        "Oven | dev-1 | any | 5 | | | | open",
+        "Door | dev-1 | any | 3 | | | | open",
+    ];
+    desk.said.page.write("T-0001", "plan.md", &plan(&rows));
+    let said = || {
+        let table = desk.table(Err("GitHub is still being read"));
+        let rows = table.epics[0].rows.iter();
+        rows.map(|row| (row.said.comments, row.said.unseen)).collect::<Vec<_>>()
+    };
+    assert_eq!(said(), [(0, 0), (0, 0)]);
+    desk.answered_at(None, 1, "It is.");
+    desk.answered_at(Some("Oven"), 2, "It is off.");
+    let read = desk.newest().place.to_string();
+    desk.answered_at(Some("Oven"), 3, "Still.");
+    let hidden = Word::About {
+        task: task("T-0001"),
+        row: Some("Door".parse().expect("a row")),
+        text: format!("Is it as in {HIDDEN}?"),
+    };
+    desk.said.say(4, hidden);
+    assert_eq!(said(), [(2, 2), (0, 0)]);
+
+    let oven = "Oven".parse().expect("a row");
+    desk.seen.seen(&task("T-0001"), Some(&oven), &read).expect("a mark");
+    assert_eq!(said(), [(2, 1), (0, 0)]);
 }
