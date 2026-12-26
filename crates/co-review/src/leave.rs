@@ -88,8 +88,7 @@ impl Leaving {
     /// and for a folder in no clone or on no branch of `origin`: the one who goes on reads only what is pushed.
     pub fn from_clone(mut self, folder: &Path, runner: &dyn CommandRunner) -> Result<Leaving, Refusal> {
         let git = |args: &[&str]| {
-            let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
-            let command = Command::new(argv, GIT_DEADLINE)
+            let command = Command::git(args, GIT_DEADLINE)
                 .cwd(folder)
                 .env(Env::current().real().for_repo());
             runner.run(&command)

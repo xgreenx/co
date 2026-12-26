@@ -339,8 +339,7 @@ impl World<'_> {
     }
 
     fn git(&self, place: &Place<'_>, args: &[&str], fine: &[i32]) -> Result<String, LookError> {
-        let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
-        self.run(Command::new(argv, DEADLINE).cwd(place.clone), fine)
+        self.run(Command::git(args, DEADLINE).cwd(place.clone), fine)
     }
 
     fn run(&self, command: Command<'_>, fine: &[i32]) -> Result<String, LookError> {
