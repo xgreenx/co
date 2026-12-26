@@ -6,7 +6,7 @@ mod clock;
 mod file;
 mod judge;
 mod judged;
-mod live_look;
+mod last_look;
 mod missing;
 mod owners;
 mod pins;
@@ -106,8 +106,8 @@ pub use judge::{
     Said,
 };
 pub(crate) use judged::Judged;
-pub use live_look::{
-    LiveLook,
+pub use last_look::{
+    LastLook,
     Looker,
 };
 pub use missing::{
@@ -378,7 +378,7 @@ pub struct Task {
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
     /// The open look at each plan row whose work is merged, by row id.
-    pub looks: BTreeMap<String, LiveLook>,
+    pub looks: BTreeMap<String, LastLook>,
     /// The merged requests that the last look at each plan row was about, by row id.
     pub looked_at: BTreeMap<String, BTreeSet<PullRequestRef>>,
     /// How far its member came with each plan row it last let go, by row id.

@@ -15,7 +15,7 @@ use crate::plan::Row;
 
 /// The open look at a plan row. The row's last take names who built it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LiveLook {
+pub struct LastLook {
     /// The merged requests it is about.
     pub requests: BTreeSet<PullRequestRef>,
     /// Since when it is open.
@@ -39,7 +39,7 @@ pub struct Looker {
 
 impl Task {
     /// The open look at `row`: its builder has nothing left to do there, so it counts among nobody's rows in work.
-    pub fn look_at(&self, row: &str) -> Option<&LiveLook> {
+    pub fn look_at(&self, row: &str) -> Option<&LastLook> {
         self.looks.get(row)
     }
 
@@ -62,7 +62,7 @@ impl Task {
             Body::LookOpened(opened) => {
                 let row = Row::id_of(&opened.row).to_owned();
                 self.looked_at.insert(row.clone(), opened.requests.clone());
-                let look = LiveLook {
+                let look = LastLook {
                     requests: opened.requests.clone(),
                     opened: event.at,
                     holder: None,
