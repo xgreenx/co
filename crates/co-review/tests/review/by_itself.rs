@@ -407,7 +407,17 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             Ok(())
         }),
         ("checks still running", |request| {
-            request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+            let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+            ci.state = Some(RollupState::Pending);
+            ci.passed.clear();
+            ci.running = ci.required.clone();
+            Ok(())
+        }),
+        ("these checks failed: tests", |request| {
+            let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+            ci.state = Some(RollupState::Failure);
+            ci.passed.clear();
+            ci.failing = ci.required.clone();
             Ok(())
         }),
         ("no check is required", |request| {
@@ -790,7 +800,9 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     assert!(matches!(&standing, Standing::Left { base: true, .. }), "{standing:?}");
 
     let mut conflict = Complete::open()?;
-    conflict.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    let ci = conflict.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+    ci.state = Some(RollupState::Pending);
+    ci.passed.clear();
     let merge = conflict.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
     merge.status = MergeStatus::Dirty;
     let left = Standing::Left {
@@ -977,6 +989,25 @@ fn the_settings_check_stands_where_github_requires_none() -> Outcome {
         edit(&mut request)?;
         let leaves = request.leaves()?;
         assert!(leaves.iter().any(|leaf| leaf.contains(why)), "{why}: {leaves:?}");
+    }
+    Ok(())
+}
+
+/// Break: wait for every check of the head, or let one that no rule requires stop the merge once it failed.
+#[test]
+fn a_check_that_no_rule_requires_holds_no_merge() -> Outcome {
+    for (state, runs) in [(RollupState::Pending, true), (RollupState::Failure, false)] {
+        let mut request = Complete::open()?;
+        let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+        assert_eq!(
+            (&ci.required, &ci.passed),
+            (&vec!["tests".to_owned()], &vec!["tests".to_owned()])
+        );
+        ci.state = Some(state);
+        let beside = if runs { &mut ci.running } else { &mut ci.failing };
+        beside.push("Index".to_owned());
+        assert_eq!(request.leaves()?, Vec::<String>::new(), "{state:?}");
+        assert!(matches!(request.found()?.standing(), Standing::Merges(_)), "{state:?}");
     }
     Ok(())
 }

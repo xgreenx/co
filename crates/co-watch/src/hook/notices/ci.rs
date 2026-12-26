@@ -22,7 +22,8 @@ impl<G: GitHub> Teller<G> {
             return self.complete(pr, linked);
         };
         let draft = ci.draft;
-        let ready = (ci.outcome() == Some(Outcome::Passed) && !draft).then(|| ci.head.clone());
+        let passes = ci.outcome() == Some(Outcome::Passed) || ci.passes_the_rules();
+        let ready = (passes && !draft).then(|| ci.head.clone());
         let told = match (ci.ours(), ci.outcome()) {
             (true, Some(Outcome::Failed)) => Some(Told::Red {
                 head: ci.head,
@@ -43,8 +44,8 @@ impl<G: GitHub> Teller<G> {
         said.and(passed).and(self.complete(pr, linked))
     }
 
-    /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, where its checks
-    /// passed or its head runs none: once for a head.
+    /// Tells the member `linked` names that every review of `pr` is in and its merge line is left, where the checks that
+    /// its base's rules require passed, or all of them, or its head runs none: once for a head.
     pub(crate) fn complete(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
         let read = self.reads.checks.read(slice::from_ref(pr), self.reads.clock.now());
         let read = read.map_err(|e| {
@@ -55,7 +56,7 @@ impl<G: GitHub> Teller<G> {
             return Ok(());
         };
         let none = matches!(ci.required_checks(), RequiredChecks::Absent(required) if required.is_empty());
-        if ci.outcome() != Some(Outcome::Passed) && !none {
+        if ci.outcome() != Some(Outcome::Passed) && !ci.passes_the_rules() && !none {
             return Ok(());
         }
         if ci.draft {
