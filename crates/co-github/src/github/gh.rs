@@ -36,7 +36,6 @@ use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull, Opened,
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, Tips, WrittenBy,
 };
-use crate::github::rate::Rates;
 use crate::github::reader::{AppLogin, ReadTokens};
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
