@@ -26,17 +26,12 @@ use co_review::{
         GivenAnswers,
         NoCallers,
     },
-    merge::{
-        MergeRequest,
-        Stop,
-        StopKind,
-    },
+    merge::StopKind,
 };
 
 use crate::{
     answers::Case,
     fixture::{
-        LATER,
         Outcome,
         SECOND_REPO,
     },
@@ -140,22 +135,6 @@ impl Case {
         };
         let co = self.desk.co("developer");
         Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
-    }
-
-    /// What keeps the request from merging, once its reviews are read.
-    fn stops(&self) -> Outcome<Vec<Stop>> {
-        let request = MergeRequest {
-            pr: pull(URL),
-            sha: self.head.clone(),
-            joint: false,
-            unnamed: None,
-            read: Some(LATER.parse()?),
-            decision: None,
-            reverts: None,
-        };
-        let mut co = self.desk.co("manager");
-        let state = co.state(&self.github, &request.pr)?;
-        Ok(co.stops(&self.github, &request, &state)?)
     }
 
     /// The one reason that a bond gives; empty where none does.
