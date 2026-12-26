@@ -16,7 +16,7 @@ use std::fmt;
 use std::iter;
 use std::sync::{LazyLock, OnceLock};
 
-use co_core::{Beginning as _, Cell as _, pattern};
+use co_core::{Beginning as _, Cell as _, PullRequestRef, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -55,6 +55,8 @@ static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-
 /// What a files cell names in turn: a repository before its colon, `owner/name: ` or `name: `, else a path of [`PATHS`].
 static IN_TURN: LazyLock<Regex> =
     pattern!(r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
+/// The end of the files cell of a row whose work is to read a request and to change nothing.
+static READS_ALONE: LazyLock<Regex> = pattern!(r"(?i)\bnone, a review\s*$");
 /// Parenthesised text in an owner cell, a note beside its owners.
 static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 /// The column that lists what a row waits for, each by its name alone.
@@ -211,6 +213,13 @@ impl Row {
     pub fn on_hold(&self) -> Option<&str> {
         let state = self.state.as_deref().filter(|state| !AT_WORK.is_match(state));
         state.filter(|_| !self.is_waiting())
+    }
+
+    /// The request whose review is the row's whole work: the first that its label links, where its files cell ends with
+    /// `none, a review`.
+    pub fn review_of(&self) -> Option<PullRequestRef> {
+        let reads = READS_ALONE.is_match(&self.files);
+        reads.then(|| PullRequestRef::linked(&self.label).next()).flatten()
     }
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as

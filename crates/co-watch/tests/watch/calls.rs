@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Body, Build, Config, Decision, Fix, Group, Left, PrMends, PrRow, PrSettled, PrState, Presence, Refusal,
+    Body, Build, Config, Decision, Fix, Group, Left, PrMends, PrOutside, PrRow, PrSettled, PrState, Presence, Refusal,
     StaffLimits, StaffRow, Tags, Trigger, Verdict, WATCHER,
 };
 use co_fixtures::github::{FakeGitHub, app, ci_at};
@@ -1041,6 +1041,31 @@ fn a_stop_of_the_work_calls_nobody_until_it_ends() {
     };
     seats.desk.roster(lifted, "staff lift");
     assert_eq!(seats.called(), [FIRST, LEAD]);
+}
+
+/// Breaks: hold the review of a request from outside with the products' work, or give no seat of it; or call for one of
+/// our own under the same stop.
+#[test]
+fn a_stop_that_excepts_some_work_leaves_the_review_of_a_request_from_outside() {
+    let held = Change::Held {
+        at: NOW.parse::<jiff::Timestamp>().unwrap().into(),
+        entry: "u-1".into(),
+        words: "all but T-0999".into(),
+        except: ["T-0999".to_owned()].into(),
+    };
+    let mut ours = Seats::of(READY);
+    ours.desk.roster(held.clone(), "staff hold");
+    assert_eq!(ours.called(), Vec::<String>::new());
+
+    let mut theirs = Seats::of(READY);
+    theirs.desk.roster(held, "staff hold");
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    theirs.write(WATCHER, outside);
+    assert!(theirs.called().contains(&FIRST.to_owned()));
+    theirs.take(FIRST, Some(URL)).unwrap();
 }
 
 /// Breaks: let one request whose files do not read end the whole pass; or wait an hour to read it again.

@@ -632,8 +632,8 @@ pub struct PrMends {
     pub mends: PullRequestRef,
 }
 
-/// The GitHub login of someone outside the company who opened a linked PR, read from GitHub for a link that recorded
-/// no author: the member who linked it stays its linker.
+/// The GitHub login of someone outside the company who opened a PR, read from GitHub for a link that recorded no author,
+/// whose linker the member who linked it stays, or for a row of the plan whose work is the PR's review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrOutside {
     /// The PR's link.

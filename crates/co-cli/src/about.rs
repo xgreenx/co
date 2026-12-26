@@ -6,7 +6,7 @@ use co_messages::envelope::{Message, MessageId, Sender};
 use co_messages::messages::tells_hold;
 use co_messages::queue::MergeLinesRoute;
 use co_store::roster::{Directory, Standing};
-use co_store::task::Tasks as _;
+use co_store::task::{Task, Tasks as _};
 
 use crate::Company;
 use crate::cmd::msg::ANSWER;
@@ -93,18 +93,28 @@ impl About {
         let Standing::Held(hold) = Standing::of(&**store) else {
             return Ok(false);
         };
+        let tasks = store.tasks()?.tasks;
         let named = match &self.task {
-            Some(task) => !hold.holds_request(task.as_str(), &self.rows),
+            Some(id) if hold.holds_request(id.as_str(), &self.rows) => {
+                let plan = store.plan(id.as_str())?;
+                let goes = |task: &Task, name: &String| {
+                    let rows = plan.named(&[name]);
+                    !rows.is_empty() && rows.iter().all(|row| !hold.stops(task, row))
+                };
+                let task = tasks.iter().find(|task| task.id == id.as_str());
+                task.is_some_and(|task| !self.rows.is_empty() && self.rows.iter().all(|name| goes(task, name)))
+            }
+            Some(_) => true,
             None => false,
         };
         if !self.rows.is_empty() && !named {
             return Ok(false);
         }
-        let tasks = store.tasks()?.tasks;
         let goes = |pr: &PullRequestRef| {
             let mut linked = tasks.iter().filter(|task| task.prs.contains_key(pr)).peekable();
             // One that is linked only now is for the rows that the step names.
-            (linked.peek().is_some() || named) && linked.all(|task| !hold.holds_request(&task.id, task.rows_of(pr)))
+            let stops = |task: &Task| hold.stops_reviews(&task.id, task.rows_of(pr), task.outside.contains_key(pr));
+            (linked.peek().is_some() || named) && linked.all(|task| !stops(task))
         };
         Ok((named || !self.requests.is_empty()) && self.requests.iter().all(goes))
     }

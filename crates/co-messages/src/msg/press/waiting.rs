@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::{fs, io, iter, thread};
 
 use co_core::{At, IfThere as _, Refusal, Replace as _, Sha, Whole as _};
-use co_github::{Act, HeldBack, Seen};
+use co_github::{Act, HeldBack, Part, Seen};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -224,7 +224,7 @@ impl Pressing {
         match self.again(WaitingPress { tried, ..waiting }, nth, act, held) {
             Ok(begun) => {
                 let run = thread::Builder::new().name("press".to_owned());
-                if let Err(error) = run.spawn(move || begun.finish()) {
+                if let Err(error) = run.spawn(move || Part::here().does(|| begun.finish())) {
                     tracing::error!(item = n, %error, "a press that waited was written down and not started");
                 }
             }
