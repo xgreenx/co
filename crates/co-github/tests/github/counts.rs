@@ -2,7 +2,7 @@
 
 use co_core::PullRequestRef;
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Counted, Counts, GitHub, Limit, Part, Payer, ReadTokens};
+use co_github::{Counted, Counts, GitHub, Limit, Part, Payer, Quota, ReadTokens};
 
 use crate::{repo, sha};
 
@@ -80,6 +80,30 @@ fn a_refusal_is_counted_and_what_its_pause_holds_back_is_not() {
         taken(&counts),
         ["the App on acme: repository 1 1", "the login gh holds: repository 1 0"]
     );
+}
+
+/// Breaks: read the head as a part of the answer; pass over what it says; or need one.
+#[test]
+fn the_head_of_an_answer_that_gh_carries_tells_the_limit() {
+    const MAIN: &str = r#"{"default_branch": "main"}"#;
+    let head = "HTTP/2.0 200 OK\nContent-Type: application/json\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: \
+                4991\r\nX-Ratelimit-Reset: 1798250400\r\nX-Ratelimit-Resource: core\r\nX-Ratelimit-Used: 9\r\n\r\n";
+    let script = ScriptedGh::new(&[Answer::ok(format!("{head}{MAIN}")), Answer::ok(MAIN)]);
+    let counts = Counts::default();
+    let gh = script.gh().counted_in(counts.clone()).hearing_limits();
+
+    assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
+    let limit = Limit {
+        limit: 5000,
+        used: 9,
+        reset: 1_798_250_400,
+    };
+    assert_eq!(gh.told(&Payer::Holder), [(Quota::Rest, limit)].into());
+    assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");
+    assert_eq!(gh.told(&Payer::Holder), [].into());
+
+    assert_eq!(script.calls()[0], ["api", "repos/acme/r", "--include"]);
+    assert_eq!(taken(&counts), ["the login gh holds: repository 2 0"]);
 }
 
 /// Break: let the pause hold the question of the limits, or count it.

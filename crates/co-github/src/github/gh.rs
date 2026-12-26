@@ -87,6 +87,7 @@ impl Gh {
                 reserve: false,
                 connections: None,
                 rates: Rates::default(),
+                heads: false,
             },
             files: Mutex::new(HashMap::new()),
             mains: Vec::new(),
@@ -133,6 +134,17 @@ impl Gh {
         Self {
             api: Api {
                 connections: Some(connections),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, hearing the limits from the head of each answer that `gh` carries too, for [`Gh::told`].
+    pub fn hearing_limits(self) -> Self {
+        Self {
+            api: Api {
+                heads: true,
                 ..self.api
             },
             ..self

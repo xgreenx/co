@@ -52,7 +52,8 @@ impl Serves {
                     refused: refused.clone(),
                 };
                 let env = Env::current();
-                let github = reads.github(env.real_tool("gh", main)).counted_in(asked.clone());
+                let github = reads.github(env.real_tool("gh", main));
+                let github = github.counted_in(asked.clone()).hearing_limits();
                 match Reach::github(&env).and_then(Connections::to) {
                     Ok(connections) => github.over(connections),
                     Err(error) => {
