@@ -341,3 +341,22 @@ fn a_question_for_each_review_waits_for_a_change_that_it_fits() -> Outcome {
     assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
     Ok(())
 }
+
+/// Breaks: put it to one role alone; ask it after the role's own; ask the author too.
+#[test]
+fn a_question_for_each_review_of_no_role_is_asked_of_every_role() -> Outcome {
+    let every = "[[set]]\nname = \"every\"\nany = true\neach_review = true\n\
+                 question = [{ name = \"ways\", text = \"Which other ways?\", card = \"cards/developer.md:8\" }]\n";
+    let case = Case::picks()?;
+    case.set("questions.toml", &format!("{PICKS}{every}"))?;
+    assert_eq!(case.names("peer", URL)?, ["ways", "caller", "same", "claim"]);
+    assert_eq!(case.names("second", URL)?, ["ways", "shape", "simpler", "claim"]);
+
+    let case = Case::picks()?;
+    let of_others = PICKS.replace("role = \"developer\"", "role = \"architect\"");
+    case.set("questions.toml", &format!("{of_others}{every}"))?;
+    assert_eq!(case.names("peer", URL)?, ["ways", "claim"]);
+    let author = case.linked("developer", None, true)?;
+    assert!(!author.contains("Which other ways?"), "{author}");
+    Ok(())
+}
