@@ -295,8 +295,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The staff as its log stands, refused when this session left it: whatever task still lists it, it writes to none.
-    pub(crate) fn staff(&self) -> Result<Roster, CompanyError> {
-        let roster = Roster::of(self.store.as_ref())?;
+    pub(crate) fn staff(&self) -> Result<Arc<Roster>, CompanyError> {
+        let roster = self.store.as_ref().roster()?;
         match roster.left(&self.session.id) {
             Some(left) => Err(left.refusal().into()),
             None => Ok(roster),
@@ -327,7 +327,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The role this session holds in `task`, refused when it left the staff or holds none, or none of `roles` when any
     /// are named.
     pub(crate) fn member<'t>(&self, task: &'t Task, roles: &[&str]) -> Result<&'t str, CompanyError> {
-        Ok(self.member_in(task, &self.staff()?, roles)?)
+        Ok(self.member_in(task, &*self.staff()?, roles)?)
     }
 
     /// [`Company::member`] with the staff read already.
@@ -445,8 +445,8 @@ impl Company<'_> {
             return Err(refusal.into());
         }
         let file = rewrite.file.file();
-        let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
-        let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
+        let roster = task.paused.map(|_| self.store.as_ref().roster()).transpose()?;
+        let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_deref()?);
         let names = self.build.role_names()?;
         // A missing plan reads as an empty text, so each fault here is one of the store.
         let others = |id: &str| {
@@ -1250,7 +1250,7 @@ impl Company<'_> {
             if !task.open() {
                 return Err(Refusal::new(format!("{task_id} is closed")).into());
             }
-            let role = self.role(&task, &self.staff()?).map(str::to_owned);
+            let role = self.role(&task, &*self.staff()?).map(str::to_owned);
             if !matches!(role.as_deref(), Some(MANAGER | TEAM_LEAD)) {
                 let (manager, lead) = (called(MANAGER), called(TEAM_LEAD));
                 return Err(Refusal::new(format!(

@@ -10,8 +10,8 @@ use std::time::Instant;
 use co_core::daemon::Caller;
 use co_core::{Build, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
 use co_store::index::Index;
-use co_store::roster::{Callers, Directory, FOLDER as ROSTER, Roster, Session};
-use co_store::store::{CURRENT, ReadStore};
+use co_store::roster::{Callers, Directory, Roster, Session};
+use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
@@ -37,7 +37,7 @@ pub trait Staff: Send + Sync {
 impl Staff for ReadStore {
     /// The store's readable tasks and its roster, read again for each ask, so a member hired a moment ago counts.
     fn reach(&self) -> Result<Reach, Refusal> {
-        let roster = Roster::of(self).map_err(Reach::unread)?;
+        let roster = self.roster().map_err(Reach::unread)?;
         let listing = self.tasks().map_err(Reach::unread)?;
         Ok(Reach {
             directory: Arc::new(Directory::of(listing.iter(), &roster)),
@@ -75,7 +75,8 @@ struct Kept {
     index: Arc<Index>,
     /// How the store's journal stood at the last look; none before the first.
     written: Option<Option<FileStamp>>,
-    roster: Option<(Option<FileStamp>, Arc<Roster>)>,
+    /// The store's own roster, as the last look took it.
+    roster: Arc<Roster>,
     /// The members the index and the roster name; none once either changed.
     directory: Option<Arc<Directory>>,
 }
@@ -200,19 +201,14 @@ impl Kept {
         Ok(())
     }
 
-    /// The roster of `store`, read again when its file changed since the last look.
+    /// The roster of `store`, as its file stands now.
     fn roster(&mut self, store: &ReadStore) -> Result<Arc<Roster>, Refusal> {
-        let file = store.root().join(ROSTER).join(CURRENT);
-        let now = FileStamp::of(&file).map_err(|e| Reach::unread(format!("{}: {e}", file.display())))?;
-        match self.roster.as_ref() {
-            Some((at, read)) if *at == now => Ok(Arc::clone(read)),
-            _ => {
-                let read = Arc::new(Roster::of(store).map_err(Reach::unread)?);
-                self.roster = Some((now, Arc::clone(&read)));
-                self.directory = None;
-                Ok(read)
-            }
+        let roster = store.roster().map_err(Reach::unread)?;
+        if !Arc::ptr_eq(&roster, &self.roster) {
+            self.roster = Arc::clone(&roster);
+            self.directory = None;
         }
+        Ok(roster)
     }
 }
 

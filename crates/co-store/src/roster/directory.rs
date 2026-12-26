@@ -114,7 +114,7 @@ impl Directory {
     /// The store's members: its readable tasks' and its roster's.
     pub fn load(store: &ReadStore) -> Result<Directory, DirectoryError> {
         let listing = store.tasks()?;
-        let roster = Roster::of(store)?;
+        let roster = store.roster()?;
         Ok(Directory::of(listing.iter(), &roster))
     }
 

@@ -25,6 +25,7 @@ pub mod serves;
 pub mod spent;
 pub mod staffed;
 pub mod states;
+pub mod tokens;
 pub mod untaken;
 
 use std::env;
@@ -49,6 +50,7 @@ use co_core::{
     StaffLimits, System, SystemClock, Wakes,
 };
 use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -102,6 +104,7 @@ use open_files::OpenFiles;
 use parts::Parts;
 use pressing::{LiveStages, Tended};
 use serves::{Rehearsal, Serves};
+use tokens::Tokens;
 
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
@@ -843,6 +846,15 @@ impl Daemon {
             Arc::clone(self.store.reading()),
             room,
         ))
+    }
+
+    /// What hands out the App's tokens, to the callers that `identify` names in the log.
+    pub fn tokens(&self, identify: Arc<dyn Identify>) -> Tokens {
+        Tokens {
+            mint: self.serves.app(&self.build),
+            build: self.build.clone(),
+            identify,
+        }
     }
 
     /// GitHub, as what it serves may reach it.

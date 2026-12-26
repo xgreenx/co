@@ -12,7 +12,6 @@ use co_core::{
 };
 use co_store::Plan;
 use co_store::called::{Called, called};
-use co_store::roster::Roster;
 use co_store::store::{ReadStore, Write};
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
@@ -504,7 +503,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let found = task.verdict_times(on_pr.url, &member, &role).last().copied();
             let lead = self.config.roles.holder(TEAM_LEAD);
             let plan = Plan::from(write.text(task_id, TaskFile::Plan)?.as_str());
-            let staff = Roster::of(self.store.as_ref())?;
+            let staff = self.store.as_ref().roster()?;
             let own_name = staff.by_session(&member).map(|own| own.name.as_str());
             let own_name = own_name.or_else(|| task.names.get(&member).map(String::as_str));
             let lifter = Lifter {
@@ -648,7 +647,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
     /// itself, as the author of a PR it took from a member that left.
     pub(crate) fn seated(&self, task: &Task, pr: &PullRequestRef, role: &str) -> Result<bool, CompanyError> {
-        let staff = Roster::of(self.store.as_ref())?;
+        let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(false);
@@ -662,7 +661,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
     /// author, whose self-review takes no seat.
     fn beside(&self, task: &Task, pr: &PullRequestRef) -> Result<Option<String>, CompanyError> {
-        let staff = Roster::of(self.store.as_ref())?;
+        let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(None);
@@ -678,7 +677,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// developer or, whatever its role, as an owner the gate may take as the author: of an open row working in the
     /// repo, or, with none, the first owner of a row naming only paths (`Task::author_rows`).
     fn authors(&self, tasks: &impl Tasks, task: &Task, push: &PushRef, role: &str) -> Result<bool, CompanyError> {
-        let Some(member) = self.member_of(task, &Roster::of(self.store.as_ref())?) else {
+        let Some(member) = self.member_of(task, &*self.store.as_ref().roster()?) else {
             return Ok(false);
         };
         if task.binds.contains_key(member) {

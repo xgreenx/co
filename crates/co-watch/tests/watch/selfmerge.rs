@@ -15,7 +15,7 @@ use co_messages::doubles::{OpenPrs, Password, Unasked};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{
-    ByItself, MergeLine, PrHold, Record, SelfMergeOff, SelfMergeStarted, Sent, Switch, Wake,
+    ByItself, MergeLine, Merged, PrHold, Record, SelfMergeOff, SelfMergeStarted, Sent, Switch, Wake,
 };
 use co_messages::messages::room::Room;
 use co_messages::msg::self_merge::{Complete, Standing};
@@ -599,6 +599,23 @@ fn a_word_against_it_while_it_is_judged_keeps_it_from_starting() {
     });
     assert_eq!(desk.passes(0), [format!("- {URL} at {HEAD}: its checks failed")]);
     assert_eq!(desk.started(), Vec::<String>::new());
+}
+
+/// Break: tell what a judgement found though the request merged meanwhile, and its author reads that it does not merge.
+#[test]
+fn a_request_that_merged_while_its_line_was_judged_is_told_to_nobody() {
+    let mut desk = Desk::open();
+    desk.says(URL, left("its author has no merge line open on it"));
+    desk.meanwhile(1, |room| {
+        let merged = Record::Merged(Merged {
+            pr: URL.parse().expect("a pull request"),
+            at: NOW.parse().expect("a moment"),
+            head: HEAD.to_owned(),
+            commit: LATER.to_owned(),
+        });
+        room.add(vec![merged]).expect("a record");
+    });
+    assert_eq!(desk.passes(0), Vec::<String>::new());
 }
 
 /// Breaks: leave the last look out; or take what it finds for a judgement that failed for good.
