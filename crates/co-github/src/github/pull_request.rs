@@ -23,7 +23,7 @@ use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState
 )]
 pub static APP_SINCE: LazyLock<At> = LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
 /// An author's tie to the repository.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Association {
     /// It owns the repository.
@@ -114,7 +114,7 @@ impl PostId {
 }
 
 /// The texts of a PR, by who wrote them.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrText {
     /// By the repository's owner, members and collaborators, and by our App.
     pub ours: String,
@@ -135,7 +135,7 @@ impl PrText {
 }
 
 /// A pull request as the gate reads it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullRequest {
     /// The PR's repo and number.
     pub reference: PullRequestRef,
@@ -173,7 +173,7 @@ impl PullRequest {
 }
 
 /// Whether a PR's merge button works now.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeState {
     /// Whether GitHub merges it.
     pub status: MergeStatus,
@@ -194,7 +194,7 @@ pub struct MergeState {
 }
 
 /// The merge methods a repo's settings allow.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MergeMethods {
     /// `rebaseMergeAllowed`.
     pub rebase: bool,
@@ -354,7 +354,7 @@ const BY_COMPANY: &str = "Approved at ";
 const COMPANY_SIGNS: &str = " by the company agent.";
 
 /// One GitHub review of a PR.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubReview {
     /// The commit it was given at; none once GitHub dropped it after a force-push.
     pub commit: Option<Sha>,
@@ -441,7 +441,7 @@ impl GitHubReview {
 }
 
 /// A comment, review or a person's commit on a PR.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     /// Who wrote it.
     pub author: Login,
@@ -484,7 +484,7 @@ impl Note {
 }
 
 /// When we last pushed a commit of our own to a PR, merges of main aside, its notes oldest first, and who opened it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Activity {
     /// Our last push; None where the newest commits hold none.
     pub pushed: Option<At>,
@@ -528,7 +528,7 @@ impl Activity {
 }
 
 /// How CI ended on a commit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     /// Every check passed or was skipped.
     Passed,
@@ -537,7 +537,7 @@ pub enum Outcome {
 }
 
 /// A PR's head commit, whether it is a draft, and how the head's checks stand.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ci {
     /// The head commit.
     pub head: Sha,
@@ -609,7 +609,7 @@ impl From<&Ci> for Checks {
 }
 
 /// A check of a head.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeadCheck {
     /// Its name.
     pub name: String,
@@ -618,7 +618,7 @@ pub struct HeadCheck {
 }
 
 /// How a check stands, with each time that GitHub gives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckStands {
     /// It waits to start, such as for a machine, since then.
     Waits(Option<At>),
@@ -767,7 +767,7 @@ impl Ci {
 }
 
 /// A PR's head commit and its size against the base, and whether its opener is one of the repo's own people.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Head {
     /// The head commit.
     pub sha: Sha,
@@ -796,7 +796,7 @@ pub struct Head {
 }
 
 /// A review asked of a user.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Asked {
     /// The user.
     pub of: Login,
@@ -835,7 +835,7 @@ pub struct Base {
 }
 
 /// Where a PR's two ends stood in one answer of GitHub.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tips {
     /// The branch it merges into, with the commit GitHub compares the PR with.
     pub base: Base,
@@ -846,7 +846,7 @@ pub struct Tips {
 }
 
 /// A PR as one answer of GitHub shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
     /// Whether it merges now.
     pub merge: MergeState,
@@ -857,7 +857,7 @@ pub struct Look {
 }
 
 /// A PR that was merged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
     /// Its number.
     pub number: u64,
@@ -870,7 +870,7 @@ pub struct Merged {
 }
 
 /// A PR's title, its opener's words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Title {
     /// The words.
     pub text: String,
@@ -879,7 +879,7 @@ pub struct Title {
 }
 
 /// How a PR settled on GitHub.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settlement {
     /// Merged or closed.
     pub state: PrState,
@@ -975,7 +975,7 @@ impl Opened {
 }
 
 /// An open pull request beside the others of its repository.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenPull {
     /// The pull request.
     pub pr: PullRequestRef,

@@ -86,6 +86,7 @@ impl Gh {
                 counts: Counts::default(),
                 tokens: None,
                 reserve: false,
+                app_alone: false,
                 connections: None,
                 rates: Rates::default(),
                 heads: false,
@@ -171,6 +172,17 @@ impl Gh {
         Self {
             api: Api {
                 reserve: true,
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, reading as the App alone: [`GitHubError::OwnersLogin`] for what takes the login `gh` holds.
+    pub fn app_alone(self) -> Self {
+        Self {
+            api: Api {
+                app_alone: true,
                 ..self.api
             },
             ..self
