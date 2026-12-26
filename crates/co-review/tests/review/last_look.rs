@@ -321,6 +321,7 @@ fn a_look_that_waits_leaves_its_holder() -> Outcome {
     desk.co("rel-1").take_look(desk.id(), "A")?;
     let once = || SeenOnce::Event("somebody pushes".to_owned());
     let past = SeenOnce::At("2020-01-01T00:00:00+00:00".parse()?);
+    let far = SeenOnce::At("2099-01-01T00:00:00+00:00".parse()?);
     for (on, seen, why) in [
         (" ", once(), "say what the look waits for"),
         (
@@ -329,6 +330,7 @@ fn a_look_that_waits_leaves_its_holder() -> Outcome {
             "say what has to happen",
         ),
         ("a push", past, "has passed"),
+        ("a push", far, "more than 7 days away"),
     ] {
         let refused = desk.co("rel-1").look_waits(desk.id(), "A", on, seen);
         let refused = refused.refused();

@@ -10,6 +10,8 @@ use co_core::{
     At,
     Every,
     ForWhom,
+    LookOpened,
+    LookWaits,
     Moved,
     Orbit,
     Paused,
@@ -106,6 +108,31 @@ impl Desk {
         let piece = self.piece_beside(name, ask, &Beside::default())?;
         Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     }
+}
+
+/// Break: name a piece to a member that has a last look.
+#[test]
+fn who_has_a_last_look_hears_of_no_next_piece() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    let opened = LookOpened {
+        row: "A".to_owned(),
+        requests: BTreeSet::from([pull(pr!(21))]),
+    };
+    desk.write_as("dev-two", opened)?;
+    desk.co("dev-row").take_look(desk.id(), "A")?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    let waits = LookWaits {
+        row: "A".to_owned(),
+        on: "a guest".to_owned(),
+        seen: None,
+    };
+    desk.write_as("dev-row", waits)?;
+    assert!(desk.piece("dev-row", Ended)?.is_some());
+    Ok(())
 }
 
 /// Break: name a second free row on the turn that the first one kept going, and one turn runs through all twenty.

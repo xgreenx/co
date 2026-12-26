@@ -1338,6 +1338,17 @@ impl Task {
         self.took(row, member, self.names.get(member).map(String::as_str))
     }
 
+    /// The member whose work on `row` the event `end` is the end of: whoever took it last until then, whoever writes that
+    /// it is done. The writer, where the log holds no take of it.
+    pub fn ended_for<'t>(&'t self, end: &'t Event, row: &str) -> &'t str {
+        let before = self.events.iter().rev().skip_while(|one| one.at > end.at);
+        let mut takes = before.filter_map(|one| match &one.body {
+            Body::Taken(taken) if taken.row == row => Some(taken.member.as_str()),
+            _ => None,
+        });
+        takes.next().unwrap_or_else(|| self.member_id(&end.session))
+    }
+
     /// The assigned session id `session` runs as.
     pub fn member_of(&self, session: &Session) -> Option<&str> {
         if let Some((member, _)) = self.members.get_key_value(&session.id) {

@@ -25,12 +25,16 @@ use co_core::{
     Every,
     Finished,
     ForWhom,
+    Found,
     Left,
+    LookEnded,
     LookOpened,
     MANAGER,
     PrRow,
     PushRef,
     TEAM_LEAD,
+    TakeSaid,
+    Taken,
     TaskId,
     Verdict,
 };
@@ -203,6 +207,37 @@ fn a_member_that_ended_a_row_waits_for_its_empty_conversation() -> Outcome {
     assert_eq!(desk.awaiting()?, [("local_dev-row".to_owned(), ended)]);
     desk.begins("dev-row", "c-3", CLEARED, true)?;
     assert_eq!(desk.awaiting()?, []);
+    Ok(())
+}
+
+/// Dev-row took row A, and dev-two writes its end after a look. Breaks: end the conversation of whoever writes the line; or
+/// count a word on a look.
+#[test]
+fn a_rows_end_counts_for_whoever_took_it() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    for (key, conversation) in [("dev-row", "c-1"), ("dev-two", "c-2")] {
+        desk.begins(key, conversation, HEARD, false)?;
+    }
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_dev-row".to_owned(),
+        name: "dev-row".to_owned(),
+        row: "A".to_owned(),
+        repos: Vec::new(),
+        said: TakeSaid::default(),
+    };
+    desk.write_as("dev-row", taken)?;
+    let desk = desk.later();
+    let seen = LookEnded {
+        row: "A".to_owned(),
+        found: Found::Works("the page shows both rows".to_owned()),
+    };
+    desk.write_as("dev-two", seen)?;
+    assert_eq!(desk.awaiting()?, []);
+    desk.logs_end("dev-two", "A", None)?;
+    let awaiting = desk.awaiting()?;
+    let sessions: Vec<_> = awaiting.iter().map(|(session, _)| session).collect();
+    assert_eq!(sessions, ["local_dev-row"]);
     Ok(())
 }
 

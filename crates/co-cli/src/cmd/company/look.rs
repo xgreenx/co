@@ -77,7 +77,7 @@ struct Saying {
 struct Waiting {
     #[command(flatten)]
     saying: Saying,
-    /// When it can be seen: `2026-12-26T20:00Z`.
+    /// When it can be seen, within a week: `2026-12-26T20:00Z`.
     #[arg(long, value_name = "TIME", conflicts_with = "event")]
     at: Option<Timestamp>,
     /// What has to happen first, where nobody knows the hour.

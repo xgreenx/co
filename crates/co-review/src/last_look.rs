@@ -51,6 +51,7 @@ use co_store::{
     },
 };
 use jiff::{
+    SignedDuration,
     Timestamp,
     civil::Date,
 };
@@ -67,6 +68,9 @@ use crate::{
         open_first,
     },
 };
+
+/// The longest that a look waits before somebody looks whether it waits still.
+const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// What a look came to.
 #[derive(Debug)]
@@ -419,7 +423,7 @@ impl Company<'_> {
     }
 
     /// Notes that the look at the row that `named` gives waits `on` something that can be `seen` later, and frees its holder:
-    /// the watcher gives it to a member at rest then. Refused for a moment that passed.
+    /// the watcher gives it to a member at rest then. Refused for a moment that passed, or later than [`LONGEST`] from now.
     pub fn look_waits(
         &mut self,
         task_id: &TaskId,
@@ -433,6 +437,13 @@ impl Company<'_> {
             SeenOnce::At(at) if Timestamp::from(*at) <= self.store.now() => {
                 return Err(Refusal::new(format!(
                     "{at} has passed: look now, or say when it can be seen."
+                ))
+                .into());
+            }
+            SeenOnce::At(at) if Timestamp::from(*at) > self.store.now() + LONGEST => {
+                return Err(Refusal::new(format!(
+                    "{at} is more than {} days away: name a moment before that, and say then whether it waits on.",
+                    LONGEST.as_hours() / 24
                 ))
                 .into());
             }
