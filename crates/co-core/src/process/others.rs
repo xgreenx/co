@@ -5,15 +5,15 @@ use std::time::Duration;
 
 use super::{Command, CommandRunner, Done, Env, RunError};
 
-/// The program that starts another in a sandbox.
-const SANDBOX: &str = "/usr/bin/sandbox-exec";
+/// The program that starts another in a sandbox; macOS alone has it.
+pub const SANDBOX: &str = "/usr/bin/sandbox-exec";
 /// Git alone starts, itself included; it writes nothing and reaches no network.
 const PROFILE: &str = r#"(version 1)(allow default)
 (deny process-exec*)(allow process-exec* (literal (param "GIT")))
 (deny file-write*)(allow file-write* (literal "/dev/null"))
 (deny network*)"#;
 /// What [`SANDBOX`] ends with where it starts no program, as inside a sandbox of its caller's own. Git never does.
-const UNSTARTED: i32 = 71;
+pub const UNSTARTED: i32 = 71;
 
 /// The settings of a clone that name a program, switched off, and its attributes, by which a file names one.
 const UNLED: [&str; 7] = [

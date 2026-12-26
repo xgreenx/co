@@ -33,7 +33,8 @@ fn read(counts: Counts) -> Result<Touched, GitHubError> {
     } = counts;
     let answer = format!(
         r#"{{"data": {{"p0": {{"pullRequest": {{
-        "commits": {{"totalCount": {commits}, "nodes": [
+        "id": "PR_1", "headRefOid": "{MERGE}",
+        "commits": {{"totalCount": {commits}, "pageInfo": {{"hasNextPage": false, "endCursor": "c"}}, "nodes": [
             {{"commit": {{"oid": "{FIRST}", "committedDate": "2026-10-06T10:00:00Z", "author": {{"user": {{"login": "bo"}}}}}}}},
             {{"commit": {{"oid": "{MERGE}", "committedDate": "2026-10-06T11:00:00Z", "author": {{"user": null}}}}}}]}},
         "comments": {{"totalCount": {comments}, "nodes": [
@@ -88,5 +89,70 @@ fn a_list_that_github_cuts_is_an_error_and_never_a_shorter_list() {
     for (list, counts) in cuts {
         let told = read(counts).expect_err(list).to_string();
         assert!(told.contains(list), "{list}: {told}");
+    }
+}
+
+/// The commits `from` to `to` of a request that has `all` of them, on a page of its own.
+fn page(from: usize, to: usize, all: usize, head: &str) -> String {
+    let commit = |n| {
+        format!(
+            r#"{{"commit": {{"oid": "{n:040x}", "committedDate": "2026-10-06T10:00:00Z", "author": {{"user": null}}}}}}"#
+        )
+    };
+    let nodes: Vec<String> = (from..to).map(commit).collect();
+    format!(
+        r#""headRefOid": "{head}", "commits": {{"totalCount": {all}, "pageInfo": {{"hasNextPage": {}, "endCursor": "c-{to}"}}, "nodes": [{}]}}"#,
+        to < all,
+        nodes.join(", ")
+    )
+}
+
+/// The first page of a request that has `all` commits.
+fn first(all: usize) -> Answer {
+    let empty = r#"{"totalCount": 0, "nodes": []}"#;
+    let page = page(0, all.min(100), all, MERGE);
+    Answer::ok(format!(
+        r#"{{"data": {{"p0": {{"pullRequest": {{"id": "PR_1", {page}, "comments": {empty}, "reviews": {empty}}}}}}}}}"#
+    ))
+}
+
+/// Another page of it.
+fn further(from: usize, to: usize, all: usize, head: &str) -> Answer {
+    let page = page(from, to, all, head);
+    Answer::ok(format!(r#"{{"data": {{"node": {{{page}}}}}}}"#))
+}
+
+fn touched(script: &ScriptedGh) -> Result<Touched, GitHubError> {
+    script.gh().touched(&URL.parse().expect("a PR link"))
+}
+
+/// Breaks: read the first page alone; begin each page behind the first one.
+#[test]
+fn a_request_of_many_commits_is_read_page_by_page() {
+    for all in [100, 101, 200, 250] {
+        let further = (100..all)
+            .step_by(100)
+            .map(|from| further(from, all.min(from + 100), all, MERGE));
+        let script = ScriptedGh::new(&[first(all)].into_iter().chain(further).collect::<Vec<_>>());
+        let commits = touched(&script).expect("who touched it").commits;
+        let read: Vec<String> = commits.iter().map(|commit| commit.sha.to_string()).collect();
+        assert_eq!(read, (0..all).map(|n| format!("{n:040x}")).collect::<Vec<_>>(), "{all}");
+        let after = script.calls().concat();
+        let after: Vec<&str> = after.iter().filter_map(|word| word.strip_prefix("after=")).collect();
+        let expected: Vec<String> = (100..all).step_by(100).map(|from| format!("c-{from}")).collect();
+        assert_eq!(after, expected, "{all}");
+    }
+}
+
+/// Break: answer the commits of the pages that came.
+#[test]
+fn a_page_that_is_missing_is_an_error_and_never_a_shorter_list() {
+    for (what, page) in [
+        ("a call that fails", Answer::failed("HTTP 502")),
+        ("a page without commits", further(100, 100, 101, MERGE)),
+        ("a page of another head", further(100, 101, 101, FIRST)),
+    ] {
+        let script = ScriptedGh::new(&[first(101), page]);
+        assert!(touched(&script).is_err(), "{what}");
     }
 }

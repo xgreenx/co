@@ -9,6 +9,7 @@ use super::Starting;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::serves::Serves;
 use crate::cmd::settings::follow::MainCheckout;
+use crate::cmd::settings::staff::RollCall;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::Trials;
@@ -37,6 +38,7 @@ impl Starting<'_> {
                 reviewed: daemon.looks(room, github, staff.clone()),
             },
             versions: Proofs::folder_in(&daemon.home.work().join(BUILDS)),
+            staff: Arc::clone(&daemon.store) as Arc<dyn RollCall>,
         };
         self.start(FollowMain::of(checkout, main_heard.clone()))
     }

@@ -19,6 +19,7 @@ use jiff::Timestamp;
 
 use crate::allowance::InWork;
 use crate::at_work::{AtRest, Known};
+use crate::beside::SmallRows;
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 use crate::plan::Ended;
@@ -523,25 +524,33 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// How each member of `roster` stands, all by one read of the plans.
-    pub fn members_now(&self, roster: &Roster) -> Result<MembersNow, CompanyError> {
+    pub fn members_now<'c>(&'c self, roster: &'c Roster) -> Result<MembersNow<'c>, CompanyError> {
         let board = self.board(roster)?;
         let members = roster.members().iter();
         Ok(MembersNow {
             busy: board.busy(roster),
             turns: board.turns(roster),
             rest: members.map(|one| (one.session.clone(), board.at_rest(one))).collect(),
+            small: SmallRows {
+                store: self.store.as_ref(),
+                routing: &self.config.routing,
+                limits: self.build.limits()?,
+                board,
+            },
         })
     }
 }
 
 /// How the members stand, each by its session.
-pub struct MembersNow {
+pub struct MembersNow<'c> {
     /// What those have in work who have some.
     pub busy: BTreeMap<String, InWork>,
     /// Whose turn it is to hear of a free row first: the least of them.
     pub turns: BTreeMap<String, Turn>,
     /// Why each is free, as far as it is.
     pub rest: BTreeMap<String, AtRest>,
+    /// What goes beside a free row for each.
+    pub small: SmallRows<'c>,
 }
 
 impl Board<'_> {

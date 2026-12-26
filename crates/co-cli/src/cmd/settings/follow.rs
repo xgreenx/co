@@ -6,6 +6,7 @@ use std::io;
 use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
+use std::sync::Arc;
 
 use co_core::{Env, Home, ORIGIN_MAIN, Refusal, Sha};
 use co_github::FetchesMain as _;
@@ -13,6 +14,7 @@ use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows};
 
 use super::head::HeadCheck;
+use super::staff::RollCall;
 use crate::cmd::update::version::UNDER_WAY;
 use crate::provenance::Provenance;
 
@@ -31,6 +33,8 @@ pub struct MainCheckout<C> {
     pub comes: C,
     /// Where `co version` keeps its lock.
     pub versions: PathBuf,
+    /// The staff whose members the settings may name.
+    pub staff: Arc<dyn RollCall>,
 }
 
 impl<C: Comes> Follows for MainCheckout<C> {
@@ -41,6 +45,7 @@ impl<C: Comes> Follows for MainCheckout<C> {
             checkout: &self.folder,
             home: &self.home,
             env: &env,
+            staff: &self.staff.roll(),
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));

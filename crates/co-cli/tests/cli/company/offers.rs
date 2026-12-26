@@ -1,5 +1,7 @@
 //! The rows that the daemon offers to idle members.
 
+use co_fixtures::cost::Cost;
+
 use super::*;
 
 /// Breaks: offer it to one of them, and dev-two waits; offer it to an architect or a member of another harness; or offer it
@@ -53,6 +55,52 @@ fn one_pass_offers_a_member_five_rows() {
     let rows: String = ["C", "D", "E", "F", "G", "H"].map(row).concat();
     case.plan(&format!("{POINTED}{rows}"));
     assert_eq!(offers.next().len(), 5);
+}
+
+/// Break: write each offer down by itself, or read the plans anew for each.
+#[test]
+fn more_offers_of_one_pass_read_and_write_the_store_as_often() {
+    let asked = |ids: &[&str]| {
+        let case = Case::new();
+        case.daemon();
+        for key in ["dev-a", "dev-b"] {
+            case.hire(key, "developer");
+        }
+        let mut offers = case.offers();
+        let row = |id: &&str| format!("| {id}. ring | free (developer) | `build/co/{id}.py` | 5 | open |\n");
+        let rows: String = ids.iter().map(row).collect();
+        case.plan(&format!("{POINTED}{rows}"));
+        case.commit_plan();
+        let (told, cost) = Cost::of(&FakeGitHub::new(), || offers.next());
+        assert_eq!(told.len(), 2 * ids.len());
+        let named = case.file("events.jsonl").matches("\"piece-named\"").count();
+        assert_eq!(named, 2 * ids.len(), "each is recorded");
+        (cost.used.programs, cost.used.files)
+    };
+    assert_eq!(asked(&["C", "D", "E", "F"]), asked(&["C"]));
+}
+
+/// Break: record the offers of a pass together or not at all, and one task whose log takes no line has each offer made
+/// again at the next pass.
+#[test]
+fn an_offer_that_is_not_recorded_keeps_no_other_from_it() {
+    let case = Case::new();
+    case.daemon();
+    case.hire("dev-a", "developer");
+    let mut offers = case.offers();
+    let row = |id: &str| format!("{POINTED}| {id}. ring | free (developer) | `build/co/{id}.py` | 5 | open |\n");
+    case.plan(&row("C"));
+    let closed = case.folder.create("Bells", &session("local_manager")).id;
+    let closed = case.folder.root().join(closed);
+    fs::write(closed.join("plan.md"), row("D")).expect("its plan");
+    case.commit_plan();
+    let log = closed.join("events.jsonl");
+    fs::set_permissions(&log, Permissions::from_mode(0o444)).expect("a log that takes no line");
+
+    assert_eq!(offers.next().len(), 2);
+    let named = "\"piece-named\"";
+    assert!(case.file("events.jsonl").contains(named));
+    assert!(!fs::read_to_string(&log).expect("the log").contains(named));
 }
 
 /// Breaks: tell the lead before the row's time, again at each pass, or without what a member said; offer the row again to

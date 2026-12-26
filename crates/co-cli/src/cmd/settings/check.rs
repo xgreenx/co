@@ -21,6 +21,7 @@ use regex::Regex;
 use super::checkout::{Checkout, Tables as _, Within as _};
 use super::commands::Texts;
 use super::expected::{Expected, FILE};
+use super::staff::StaffRoll;
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
@@ -62,8 +63,9 @@ pub struct Found {
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`,
+    /// and the members it names are those of `staff`.
+    pub fn at(root: &Path, home: &Home, env: &Env, staff: &StaffRoll) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -80,6 +82,7 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
+        found.members(&build, expected.as_ref(), staff);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
@@ -158,6 +161,33 @@ impl Found {
         Ok(())
     }
 
+    /// Each member that `limits.toml` or a `[[limits]]` line names is one of `staff`. One who left is no fault: in
+    /// `limits.toml` it is told, and a line may name it for a case of the past.
+    fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
+        let StaffRoll::Known { now, left } = staff else {
+            self.told.push(format!(
+                "the members of build/limits.toml and build/{FILE} are not asked: no company's staff is here"
+            ));
+            return;
+        };
+        let known = |name: &str| now.contains(name) || left.contains(name);
+        // A `limits.toml` that does not read is told where the tables are.
+        let limits = build.limits().map(|limits| limits.limits).unwrap_or_default();
+        for name in limits.iter().map(|limit| limit.member.as_str()) {
+            match (now.contains(name), left.contains(name)) {
+                (true, _) => {}
+                (false, true) => self.told.push(format!("build/limits.toml: {name} has left the staff")),
+                (false, false) => self
+                    .wrong
+                    .push(format!("build/limits.toml: {name} is no member of the staff")),
+            }
+        }
+        let named = expected.map(Expected::members).unwrap_or_default();
+        let unknown = named.into_iter().filter(|name| !known(name));
+        self.wrong
+            .extend(unknown.map(|name| format!("build/{FILE}: [[limits]] names {name}, no member of the staff")));
+    }
+
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.
     fn company(&mut self, root: &Path, build: &Build, env: &Env) {
         let (what, file) = (format!("build/{COMPANY}"), build.path().join(COMPANY));
@@ -188,6 +218,11 @@ impl Found {
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
+    /// The fault of `laid`, a file that co lays, where another text stands there.
+    pub(crate) fn differs(laid: &str) -> String {
+        format!("{laid}: {}; `co settings lay` lays it", Unlike::Differs)
+    }
+
     /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
     /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
     /// that serves laid it, and `co update` lays the new one.
@@ -200,6 +235,7 @@ impl Found {
             }
             match laid.unlike(root, places) {
                 Ok(None) => {}
+                Ok(Some(Unlike::Differs)) => self.wrong.push(Found::differs(laid.path())),
                 Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),
                 Err(e) => self.wrong.push(format!("{laid}: {e}")),
             }
