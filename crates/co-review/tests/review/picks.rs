@@ -287,3 +287,73 @@ fn a_role_with_fewer_questions_than_places_is_asked_each_once() -> Outcome {
     assert_eq!(case.names("second", URL)?, again, "in the file's order");
     Ok(())
 }
+
+/// The questions with `review` as half of the list and "names" and "hack" asked of each review.
+fn halved() -> String {
+    let each = "name = \"own-last\"\nrole = \"developer\"\n";
+    PICKS
+        .replace("review = 3", "review = \"half\"")
+        .replace(each, &format!("{each}each_review = true\n"))
+}
+
+/// Breaks: round half of seven down; ask one that does not fit before one that does, or say nothing of it; ask it anew
+/// before one that nobody was asked.
+#[test]
+fn half_of_the_list_is_asked_and_filled_with_what_does_not_fit() -> Outcome {
+    let mut case = Case::picks()?;
+    let seventh = "\n    { name = \"cost\", text = \"What does it cost?\", card = \"cards/developer.md:8\" },\n]\n[[set]]\nname = \"own-last\"";
+    let half = PICKS.replace("review = 3", "review = \"half\"");
+    let seven = half.replace(
+        "[{ name = \"plan\", text = \"Which index?\", card = \"cards/developer.md:5\" }]\n[[set]]\nname = \"own-last\"",
+        &format!("[{{ name = \"plan\", text = \"Which index?\", card = \"cards/developer.md:5\" }},{seventh}"),
+    );
+    assert_ne!(seven, half);
+    case.set("questions.toml", &seven)?;
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["caller", "same", "shape", "simpler", "claim"]
+    );
+
+    let narrow = seven.replace("any = true", "scopes = [\"sql\"]");
+    case.set("questions.toml", &narrow)?;
+    case.push(&head(1), SHAPE);
+    let said = case.before("peer")?.ok_or("nothing")?;
+    assert_eq!(names(&said), ["shape", "caller", "same", "simpler", "claim"]);
+    assert!(
+        said.contains("- caller (it does not fit the change: one word answers it)"),
+        "{said}"
+    );
+    assert!(!said.contains("- shape (it does not fit"), "{said}");
+    assert_eq!(case.names("second", URL)?, ["shape", "plan", "cost", "names", "claim"]);
+    Ok(())
+}
+
+/// Breaks: ask it at the first review alone; ask it after the others; let it take the place of the role's first two.
+#[test]
+fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> Outcome {
+    let mut case = Case::picks()?;
+    case.set("questions.toml", &halved().replace("\"half\"", "4"))?;
+    let first = ["names", "hack", "caller", "same", "claim"];
+    assert_eq!(case.names("peer", URL)?, first);
+    assert_eq!(
+        case.names("second", URL)?,
+        ["names", "hack", "shape", "simpler", "claim"]
+    );
+    case.approved("peer", &case.head)?;
+    case.push(&head(1), STATEMENT);
+    assert_eq!(case.names("peer", URL)?[..2], ["names", "hack"]);
+    Ok(())
+}
+
+/// Break: put it to a change that its set does not fit.
+#[test]
+fn a_question_for_each_review_waits_for_a_change_that_it_fits() -> Outcome {
+    let case = Case::picks()?;
+    let sql = "scopes = [\"sql\"]";
+    case.set(
+        "questions.toml",
+        &PICKS.replace(sql, &format!("{sql}\neach_review = true")),
+    )?;
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
+    Ok(())
+}
