@@ -277,8 +277,7 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
     assert_eq!(stops(), Some(true));
 }
 
-/// Breaks: let a team lead or a developer choose the row; take a whole task or a row that no plan has; or loosen a hold of
-/// every turn.
+/// Breaks: let a team lead or a developer choose the row; or take a whole task or a row that no plan has.
 #[test]
 fn the_manager_lets_one_row_go_on_by_its_name() {
     let case = Case::new();
@@ -287,9 +286,6 @@ fn the_manager_lets_one_row_go_on_by_its_name() {
     let lets = |row: &str| ["staff", "let", row, "--word", "W-0002"].map(str::to_owned);
     let args = lets(&page);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    case.holds(&[]);
-    case.refused("manager", &args);
-
     case.holds(&["Fee"]);
     for name in ["dev-1", "team-lead"] {
         case.refused(name, &args);

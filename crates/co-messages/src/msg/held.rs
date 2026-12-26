@@ -95,7 +95,7 @@ impl HoldNotices {
             .last(|said| tells_hold(said) || said == *LIFTED)
             .map_err(|e| unread(&e))?;
         // What the members heard last, where that hold still stands.
-        let before = last.as_deref().and_then(|last| heard_of(&roster, last));
+        let before = last.as_deref().and_then(|last| roster.heard_of(last));
         let stands = roster.hold.as_ref().map(|hold| &hold.except);
         if last.as_deref() == Some(text.as_str()) || before.is_some() && before == stands {
             return Ok(None);
@@ -187,17 +187,24 @@ impl HoldNotices {
     }
 }
 
-/// What went on by the watcher's word `last`, as `roster` has the holds since: the rows and tasks of the newest list it
-/// tells, or, of one that let rows go on beside others, those of the first list that held them all.
-fn heard_of<'r>(roster: &'r Roster, last: &str) -> Option<&'r Except> {
-    let stands = roster.hold.iter().map(|hold| &hold.except);
-    let mut lists = stands.chain(roster.ended_holds.iter().rev().map(|ended| &ended.except));
-    match lets_go(last) {
-        Some(rows) => {
-            let holds = |list: &&Except| rows.within(list);
-            lists.skip_while(|list| !holds(list)).take_while(holds).last()
+/// What a word of the watcher's told of the holds.
+trait Heard {
+    /// What went on by the watcher's word `last`: the rows and tasks of the newest list it tells, or, of one that let rows go
+    /// on beside others, those of the first list that held them all.
+    fn heard_of(&self, last: &str) -> Option<&Except>;
+}
+
+impl Heard for Roster {
+    fn heard_of(&self, last: &str) -> Option<&Except> {
+        let stands = self.hold.iter().map(|hold| &hold.except);
+        let mut lists = stands.chain(self.ended_holds.iter().rev().map(|ended| &ended.except));
+        match lets_go(last) {
+            Some(rows) => {
+                let holds = |list: &&Except| rows.within(list);
+                lists.skip_while(|list| !holds(list)).take_while(holds).last()
+            }
+            None => lists.find(|list| word(list) == last),
         }
-        None => lists.find(|list| word(list) == last),
     }
 }
 
