@@ -25,7 +25,7 @@ use co_store::task::{
 use jiff::Timestamp;
 use thiserror::Error;
 
-use crate::event::GitHubEvent;
+use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
 
@@ -70,10 +70,18 @@ struct AtMerge {
     said: Said,
 }
 
-/// The repositories GitHub's events named since a look.
+/// What GitHub's events named since a look.
 #[derive(Clone, Debug, Default)]
 pub struct MovedRepos {
+    /// Those where the merge state of a request may have moved that the event does not name: another one opened, closed or
+    /// merged, or the event names none.
     any: BTreeSet<Repo>,
+    /// The requests an event named.
+    named: BTreeSet<PullRequestRef>,
+    /// The commits an event named.
+    heads: BTreeSet<(Repo, Sha)>,
+    /// The branches that were pushed to.
+    pushed: BTreeSet<(Repo, String)>,
     /// Those where a branch or a pull request moved, on which hangs which earlier verdicts count.
     commits: BTreeSet<Repo>,
     /// The requests somebody may have written on or pushed to.
@@ -83,22 +91,48 @@ pub struct MovedRepos {
 impl MovedRepos {
     /// Takes in `event`.
     pub fn hear(&mut self, event: &GitHubEvent) {
-        self.any.insert(event.repo.clone());
+        let request = event.number.map(|number| PullRequestRef {
+            repo: event.repo.clone(),
+            number,
+        });
+        let head = event.head.clone().map(|head| (event.repo.clone(), head));
+        let stacks = event.kind == Kind::PullRequest && matches!(event.change, None | Some(PrChange::State));
+        if stacks || event.kind != Kind::Push && request.is_none() && head.is_none() {
+            self.any.insert(event.repo.clone());
+        }
+        self.pushed
+            .extend(event.branch.clone().map(|branch| (event.repo.clone(), branch)));
+        self.named.extend(request.clone());
+        self.heads.extend(head);
         if matches!(event.kind, Kind::PullRequest | Kind::Push) {
             self.commits.insert(event.repo.clone());
         }
-        if let Some(number) = event.number
-            && !matches!(event.kind, Kind::CheckRun | Kind::CheckSuite | Kind::WorkflowRun)
-        {
-            self.spoken.insert(PullRequestRef {
-                repo: event.repo.clone(),
-                number,
-            });
+        if !matches!(event.kind, Kind::CheckRun | Kind::CheckSuite | Kind::WorkflowRun) {
+            self.spoken.extend(request);
         }
+    }
+
+    /// Has `pr` read once more, whatever GitHub told of it.
+    fn ask(&mut self, pr: &PullRequestRef) {
+        self.named.insert(pr.clone());
+        self.spoken.insert(pr.clone());
+    }
+
+    /// Whether an event may have moved the merge state of `pr`, whose checks are `ci`.
+    fn moves(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
+        let by_commit = |ci: &Ci| {
+            let at = |named: &(Repo, Sha)| named.0 == pr.repo && named.1 == ci.head;
+            let into = |pushed: &(Repo, String)| pushed.0 == pr.repo && pushed.1 == ci.base;
+            self.heads.iter().any(at) || self.pushed.iter().any(into)
+        };
+        self.any.contains(&pr.repo) || self.named.contains(pr) || ci.is_some_and(by_commit)
     }
 
     fn add(&mut self, others: &MovedRepos) {
         self.any.extend(others.any.iter().cloned());
+        self.named.extend(others.named.iter().cloned());
+        self.heads.extend(others.heads.iter().cloned());
+        self.pushed.extend(others.pushed.iter().cloned());
         self.commits.extend(others.commits.iter().cloned());
         self.spoken.extend(others.spoken.iter().cloned());
     }
@@ -529,8 +563,7 @@ impl Look<'_> {
             |standing| standing.state.as_ref(),
             |pr, state| {
                 let worked_out = state.working() && !state.within(SOON, outside.now);
-                let named = moved.any.contains(&pr.repo) || moved.spoken.contains(pr);
-                worked_out || named || reviewed.contains(pr) || pushed(pr)
+                worked_out || moved.moves(pr, checks.get(pr)) || reviewed.contains(pr) || pushed(pr)
             },
             |due| outside.github.merge_states(due),
         )
@@ -856,7 +889,7 @@ impl OpenRequests {
 
     /// Has GitHub asked for `pr` once more soon.
     pub fn ask(&self, pr: &PullRequestRef) {
-        self.moved.lock().whole().spoken.insert(pr.clone());
+        self.moved.lock().whole().ask(pr);
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
     }

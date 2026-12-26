@@ -34,7 +34,7 @@ use co_store::roster::FOLDER;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said, Tasks as _};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
-use co_watch::event::GitHubEvent;
+use co_watch::event::{GitHubEvent, PrChange};
 use co_watch::hook::Kind;
 use co_watch::next::{
     Behind, Halted, Move, Next, NextError, NextRoute, Nexts, Reads, Unbuilt, Unconfirmed, Unknown, Unread, Unsaid,
@@ -1115,8 +1115,9 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
     assert_eq!(back.batched(Batch::MergeStates), [URL]);
 }
 
-/// A merge state is asked again once its repository had an event, its head moved or GitHub was working it out. Breaks,
-/// each in turn: ask at each look; never ask again; keep the state of another head, of `Unknown`, or of a request that
+/// A merge state is asked again once an event may have moved it, its head moved or GitHub was working it out. Breaks,
+/// each in turn: ask at each look; ask at each event of the repository; pass over a push to its base, a check of its
+/// commit, or another request that merged; never ask again; keep the state of another head, of `Unknown`, or of a request that
 /// GitHub's answer leaves out.
 #[test]
 fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
@@ -1132,6 +1133,35 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     assert_eq!(times, 1);
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 0, "nothing moved");
     assert_eq!(asked(&desk, &clean(), &told, &here).0, 1, "an event came");
+    let suite = |head: &str| GitHubEvent {
+        number: None,
+        head: Some(commit_id(head)),
+        ..event(Kind::CheckSuite)
+    };
+    let other = |change: PrChange| GitHubEvent {
+        number: Some(12),
+        change: Some(change),
+        ..event(Kind::PullRequest)
+    };
+    let push = |branch: Option<&str>| GitHubEvent {
+        number: None,
+        branch: branch.map(str::to_owned),
+        ..event(Kind::Push)
+    };
+    for (event, times) in [
+        (suite(HEAD), 1),
+        (suite(MERGED), 0),
+        (other(PrChange::State), 1),
+        (other(PrChange::Pushed), 0),
+        (other(PrChange::Aside), 0),
+        (push(Some("main")), 1),
+        (push(Some("t12")), 0),
+        (push(None), 0),
+    ] {
+        let mut moved = MovedRepos::default();
+        moved.hear(&event);
+        assert_eq!(asked(&desk, &clean(), &told, &moved).0, times, "{event:?}");
+    }
     let hidden = FakeGitHub {
         merge_state: [].into(),
         ..clean()
@@ -1344,7 +1374,11 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     let before = standings.changes();
     standings.ask(&pull(ASIDE));
     assert!(standings.changes() != before && !standings.hears());
-    standings.hear(&event(Kind::Push));
+    let merged = GitHubEvent {
+        change: Some(PrChange::State),
+        ..event(Kind::PullRequest)
+    };
+    standings.hear(&merged);
     assert!(look());
     assert_eq!(github.batched(Batch::MergeStates).len(), 2, "the repository moved");
     standings.ask(&pull(ASIDE));
