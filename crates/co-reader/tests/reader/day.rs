@@ -163,7 +163,8 @@ fn a_turn_beside_a_word_for_a_secret_stays_out() {
     }
 }
 
-/// Breaks: look at each line alone; leave a line's marks in it; or look for a message's credentials alone.
+/// Breaks: look at each line alone; leave a line's marks in it; go from the first lines on; or look for a message's
+/// credentials alone.
 #[test]
 fn a_key_is_found_by_its_shape_and_line_however_it_is_broken() {
     let (approvals, shape) = (approvals(), SHAPE.to_owned());

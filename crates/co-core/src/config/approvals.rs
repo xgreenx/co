@@ -132,7 +132,7 @@ impl CredentialShapes {
 
     /// Each credential of the kind `shape` in `text`. What a shape's `mixed` group names, when it has one, holds a digit
     /// and a letter: a word alone is none, and another credential may begin inside it.
-    pub fn each<'t>(shape: &'t Regex, text: &'t str) -> impl Iterator<Item = Match<'t>> {
+    pub fn each<'t>(shape: &Regex, text: &'t str) -> impl Iterator<Item = Match<'t>> {
         let mut from = 0;
         iter::from_fn(move || {
             loop {

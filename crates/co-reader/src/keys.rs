@@ -26,7 +26,8 @@ pub struct Key {
 }
 
 impl Key {
-    /// The first of `approvals`' credentials in `text`: one within a line, else one broken over up to [`LINES`] of them.
+    /// The first of `approvals`' credentials in `text` that stands within a line, else the last one broken over up to
+    /// [`LINES`] of them: from the end, the first lines to hold all of it are those it begins in.
     pub fn find(text: &str, approvals: &Approvals) -> Option<Key> {
         let at = |(line, text): (usize, &str)| {
             let shape = approvals.note_shape(text)?.to_owned();
@@ -43,6 +44,7 @@ impl Key {
         let joined = padded.windows(LINES).map(<[&str]>::concat);
         joined
             .enumerate()
+            .rev()
             .find_map(|(line, joined)| at((line, joined.as_str())))
     }
 

@@ -28,7 +28,7 @@ impl Credentials {
     pub(crate) fn places(&self, text: &str) -> impl Iterator<Item = usize> {
         let kinds = self.0.iter().flat_map(|kinds| kinds.iter());
         kinds
-            .flat_map(|kind| CredentialShapes::each(kind, text))
+            .flat_map(move |kind| CredentialShapes::each(kind, text))
             .map(|found| found.start())
     }
 }
