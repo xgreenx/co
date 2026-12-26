@@ -168,8 +168,8 @@ impl Sending {
     }
 
     /// Writes down that the merge of `pr` that was started last ended as `seen`, which is `end`, and tells the managers in
-    /// the same write, and the line's sender where it is left to a person. An end that nobody meant turns the switch off
-    /// with it.
+    /// the same write, and the sender of the line it was started on where it is left to a person. An end that nobody
+    /// meant turns the switch off with it.
     pub fn self_merge_ended(&self, pr: &PullRequestRef, seen: Seen, end: MergeEnd) -> Result<(), Refusal> {
         // The end and the off are logged where nobody can be told, too.
         let managers = self.staff.reach().and_then(|reach| reach.directory.resolve(MANAGER));
@@ -215,7 +215,8 @@ impl Sending {
                 wake: Wake::Now,
             });
             let heard = told.as_ref().map_or(&[][..], |told| &told.to[..]);
-            let sender = mailroom.last_merge_lines(pr).find(|line| line.by_itself.is_some());
+            let started = mailroom.open_self_merges().find(|merge| merge.start.pr() == Some(pr));
+            let sender = started.and_then(|merge| mailroom.merge_lines(pr).find(|line| line.id == merge.start.line));
             let sender = sender
                 .map(|line| &line.by)
                 .filter(|by| !heard.contains(by))

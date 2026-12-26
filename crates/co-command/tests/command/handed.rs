@@ -134,7 +134,7 @@ fn the_daemon_s_no_stands_and_keeps_its_kind() {
     assert!(reads.expect("no error").is_none(), "gh's own login reads");
     assert!(matches!(error, AppError::NotInstalled { .. }), "{error}");
     let (reads, error) = no(AppError::NoKey(PathBuf::from("app.pem")));
-    assert!(reads.expect("no error").is_none(), "gh's own login reads");
+    assert!(matches!(reads, Err(AppError::NoKey(_))), "a missing key is told");
     assert!(matches!(error, AppError::NoKey(_)), "{error}");
     let (_, error) = no(AppError::Unreached {
         method: "POST".to_owned(),

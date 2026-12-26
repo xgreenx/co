@@ -763,12 +763,12 @@ pub trait Mint {
     /// Keeps `token` of `repo` no longer; a newer one stays.
     fn forget(&self, repo: &str, token: &str) -> Result<(), AppError>;
 
-    /// The reading token of `account`; none in a company without the App's key and on an account it is not installed on.
+    /// The reading token of `account`; none on an account the App is not installed on.
     /// Where GitHub or the key refuses, the read runs on the login `gh` holds, as it does without a token.
     fn reads(&self, account: &str, age: Age) -> Result<Option<String>, AppError> {
         match self.reading(account, age) {
             Ok(token) => Ok(Some(token)),
-            Err(AppError::NotInstalled { .. } | AppError::NoKey(_)) => Ok(None),
+            Err(AppError::NotInstalled { .. }) => Ok(None),
             Err(error) => {
                 tracing::warn!(account, %error, "gh-app: no reading token, so gh's own login reads");
                 Err(error)
