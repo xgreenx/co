@@ -7,13 +7,14 @@ use co_core::details::Details;
 use co_core::{PrLinked, PrSettled, PrState};
 use co_fixtures::tasks::pull;
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
-use co_page::history::{Ask, Past, TaskHistory};
+use co_page::history::{Ask, Done, TaskHistory};
+use co_page::place::PartOf;
 
 use crate::{Company, MEMBERS, Outcome, TASKS};
 
 /// A pull request that merged, an item the owner approved and two decisions, one of which names a task the page never
 /// shows.
-pub(crate) fn sample() -> Outcome<Past> {
+pub(crate) fn sample() -> Outcome<PartOf<Done>> {
     let company = Company::of(&MEMBERS)?;
     company.set("page.toml", "unnamed = [\"T-0008\"]\n")?;
     company.open(&TASKS[0], 0)?;

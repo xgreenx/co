@@ -404,7 +404,7 @@ impl Held {
     /// The lock of the publishers of `store`, taken without waiting; none while a publisher holds it, which then owns
     /// the backlog.
     pub(crate) fn of(store: &ReadStore) -> Result<Option<Held>, PublishError> {
-        let path = store.own_git_folder()?.join(LOCK);
+        let path = store.git_folder()?.join(LOCK);
         let lock = FileLock::try_open(&path).map_err(|source| PublishError::Lock { path, source })?;
         Ok(lock.map(|lock| Held { _lock: lock }))
     }
@@ -561,7 +561,7 @@ impl<'s> Publisher<'s> {
     }
 
     fn pushes_file(&self) -> Result<PathBuf, PublishError> {
-        Ok(self.store.own_git_folder()?.join(PUSHES))
+        Ok(self.store.git_folder()?.join(PUSHES))
     }
 
     /// The pushes so far; none where no file tells of them.

@@ -15,6 +15,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitStatus};
 
+use co_core::Replace as _;
+
 /// The number of the form above, raised with each change of it.
 pub const FORM: u32 = 2;
 /// The commit of the compiler whose way of writing functions the tests here have read.
@@ -108,10 +110,7 @@ impl Compile {
         let status = command.status().map_err(at(&self.compiler))?;
         if status.success() {
             let text = Dump(&dump).list(name, &compiler.to_string_lossy())?;
-            // Whoever finds a list finds it whole.
-            let part = list.with_extension(format!("{}.part", process::id()));
-            fs::write(&part, text).map_err(at(&part))?;
-            fs::rename(&part, &list).map_err(at(&list))?;
+            list.replace_with(text.as_bytes()).map_err(at(&list))?;
         }
         fs::remove_dir_all(&dump).map_err(at(&dump))?;
         Ok(status)

@@ -17,7 +17,7 @@ use co_fixtures::clock::Hands;
 use co_fixtures::github::nothing_before;
 use co_fixtures::member_name;
 use co_fixtures::settings::settings;
-use co_github::{MergeMethod, Seen, WaitsOn};
+use co_github::{MergeMethod, RunStand, Seen, WaitsOn};
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Link, ListRoute};
 use co_messages::button::Act;
@@ -26,9 +26,7 @@ use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, Send
 use co_messages::files::Files;
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{
-    Awaited, Ending, Merge, PressSeen, Pressed, Record, RunNow, Settling, Until, Wake,
-};
+use co_messages::messages::record::{Awaited, Ending, Merge, PressSeen, Pressed, Record, Settling, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::answer_files::AnswerFiles;
 use co_messages::msg::delivered::Deliveries;
@@ -147,7 +145,7 @@ impl Secrets for Password {
 struct Prs {
     reads_of_15: AtomicUsize,
     /// How each run stands, by its id; one not here does not read.
-    runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
+    runs: Arc<Mutex<BTreeMap<u64, RunStand>>>,
 }
 
 impl Settlements for Prs {
@@ -168,7 +166,7 @@ impl Settlements for Prs {
         Ok(self.settled(pr)?.map(|_| Settling::Merged(Some(merge))))
     }
 
-    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
+    fn run(&self, run: &RunRef) -> Result<RunStand, Refusal> {
         let runs = self.runs.lock().expect("the runs");
         runs.get(&run.id).cloned().ok_or_else(|| Refusal::new("gh: HTTP 404"))
     }
@@ -186,7 +184,7 @@ pub(crate) struct Desk {
     pub(crate) sending: Sending,
     pub(crate) reading: Reading,
     /// GitHub's runs, as the settlements read them.
-    runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
+    runs: Arc<Mutex<BTreeMap<u64, RunStand>>>,
 }
 
 /// Details that leave nothing out.
@@ -584,7 +582,7 @@ fn an_item_whose_button_is_of_an_unknown_kind_reads_without_one() {
 fn an_item_nothing_would_end_or_of_no_one_short_line_is_not_added() {
     let desk = Desk::new();
     let pr = |number: u32| format!("https://github.com/ada/company/pull/{number}");
-    let over = ended(RunNow::default(), "success");
+    let over = ended(RunStand::default(), "success");
     desk.runs.lock().expect("the runs").insert(5, over);
     let long = "a".repeat(LONGEST_TEXT + 1);
     for (what, on, said) in [
@@ -628,14 +626,14 @@ const RUN: &str = "https://github.com/ada/company/actions/runs/5";
 /// A desk whose manager's one item waits on [`RUN`], and what GitHub says of the run.
 trait Runs {
     /// The desk, the run standing as `now` when the item was added.
-    fn on_run(now: RunNow) -> Self;
+    fn on_run(now: RunStand) -> Self;
 
     /// Reads the run again, as it stands `now`; what is on the list then, and what the manager reads of it.
-    fn moved(&self, now: RunNow) -> (Vec<u32>, Vec<(String, Wake)>);
+    fn moved(&self, now: RunStand) -> (Vec<u32>, Vec<(String, Wake)>);
 }
 
 impl Runs for Desk {
-    fn on_run(now: RunNow) -> Desk {
+    fn on_run(now: RunStand) -> Desk {
         let desk = Desk::new();
         desk.runs.lock().expect("the runs").insert(5, now);
         assert_eq!(desk.add(BOSS, "Start it.", Some(RUN)), Ok(1));
@@ -643,7 +641,7 @@ impl Runs for Desk {
         desk
     }
 
-    fn moved(&self, now: RunNow) -> (Vec<u32>, Vec<(String, Wake)>) {
+    fn moved(&self, now: RunStand) -> (Vec<u32>, Vec<(String, Wake)>) {
         let run = RUN.parse().expect("a run");
         self.room.run_moved(&run, &now, self.at()).expect("an append");
         let unread = self.room.read(|mailroom| {
@@ -664,17 +662,17 @@ impl Runs for Desk {
 }
 
 /// A run that waits for an approval, after the approvals of `approved` and the rejections of `rejected`.
-fn waiting(approved: &[&str], rejected: &[&str]) -> RunNow {
-    RunNow {
+fn waiting(approved: &[&str], rejected: &[&str]) -> RunStand {
+    RunStand {
         waits: true,
         ..going(approved, rejected)
     }
 }
 
 /// [`waiting`]'s run, waiting for nobody.
-fn going(approved: &[&str], rejected: &[&str]) -> RunNow {
+fn going(approved: &[&str], rejected: &[&str]) -> RunStand {
     let logins = |by: &[&str]| by.iter().map(|&login| login.to_owned()).collect();
-    RunNow {
+    RunStand {
         waits: false,
         approved: logins(approved),
         rejected: logins(rejected),
@@ -683,9 +681,9 @@ fn going(approved: &[&str], rejected: &[&str]) -> RunNow {
 }
 
 /// `run`, ended so.
-fn ended(run: RunNow, how: &str) -> RunNow {
-    RunNow {
-        ended: Some(how.to_owned()),
+fn ended(run: RunStand, how: &str) -> RunStand {
+    RunStand {
+        ended: how.parse().ok(),
         ..run
     }
 }
@@ -807,7 +805,7 @@ impl Desk {
         }));
         let clock = Arc::new(Hands::at(start()));
         let deliveries = Deliveries::open(folder.path().join(Deliveries::FILE), folder.path().join("projects"));
-        let runs: Arc<Mutex<BTreeMap<u64, RunNow>>> = Arc::default();
+        let runs: Arc<Mutex<BTreeMap<u64, RunStand>>> = Arc::default();
         Desk {
             folder,
             sending: Sending {

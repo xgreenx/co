@@ -8,11 +8,12 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
 use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId, Whole as _};
+use co_github::RunStand;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::{Needed, Stands};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, MessageId, Met, Record, RunNow, Sent, Settling, Until};
+use super::record::{Ending, MessageId, Met, Record, Sent, Settling, Until};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -351,7 +352,7 @@ impl Room {
 
     /// Logs what `run`, which stands as `now` at `at`, changes: the items it ends, off the owner's list, and its end after
     /// an approval, each told to the managers who added them. A run that changes none logs nothing.
-    pub fn run_moved(&self, run: &RunRef, now: &RunNow, at: At) -> Result<(), MailroomError> {
+    pub fn run_moved(&self, run: &RunRef, now: &RunStand, at: At) -> Result<(), MailroomError> {
         self.append(|mailroom| Ok((mailroom.run_moved(run, now, at), ())), |_, ()| ())
             .map_err(Unappended::flat)
     }

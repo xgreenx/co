@@ -13,19 +13,21 @@ use co_core::{
 };
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::pull;
+use co_github::RunStand;
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
-use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent, Settling};
+use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, Sent, Settling};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::question::About;
 use co_messages::send::{Sending, Settlements};
 use co_messages::word::{Came, Company as WordCompany, Form, Word, WordMail, Worded, Words, WorkNotices};
 use co_page::mail::{Mail as Signs, Unread};
+use co_page::place::PartOf;
 use co_page::seen::Seen;
-use co_page::talk::{Ask, Talk, TaskTalk};
+use co_page::talk::{Ask, Entry, TaskTalk};
 
 use crate::{Company, Hand, LEAD, Mail, Member, Outcome, Present, TASKS};
 
@@ -78,8 +80,8 @@ impl Settlements for Unasked {
         Ok(None)
     }
 
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
+    fn run(&self, _: &RunRef) -> Result<RunStand, Refusal> {
+        Ok(RunStand::default())
     }
 }
 
@@ -257,7 +259,7 @@ pub(crate) fn mail() -> Outcome<Signs> {
 }
 
 /// `page.talk`: the talk of the first task.
-pub(crate) fn sample() -> Outcome<Talk> {
+pub(crate) fn sample() -> Outcome<PartOf<Entry>> {
     let ask = Ask {
         task: Some("T-0001".parse()?),
         row: None,

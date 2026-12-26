@@ -24,7 +24,8 @@ use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::About;
 use co_messages::send::Sending;
 use co_messages::word::{Came, Company, Form, Word, WordMail, Worded, Words, WorkNotices};
-use co_page::talk::{Ask, Entry, Settled, Stands, Talk, TalkRoute, TaskTalk, What, WordReader};
+use co_page::place::PartOf;
+use co_page::talk::{Ask, Entry, Settled, Stands, TalkRoute, TaskTalk, What, WordReader};
 use co_page::waits::{OwnerWaits, WaitingItem};
 use co_shown::Line;
 use co_store::store::{ReadStore, Store};
@@ -307,12 +308,12 @@ impl Said {
         }
     }
 
-    fn talk(&self, ask: Ask) -> Result<Talk, Refusal> {
+    fn talk(&self, ask: Ask) -> Result<PartOf<Entry>, Refusal> {
         self.route().serve(ask)
     }
 
     /// The newest part of the talk of `task`.
-    pub(crate) fn of(&self, task: &str) -> Talk {
+    pub(crate) fn of(&self, task: &str) -> PartOf<Entry> {
         let task = Some(task.parse().expect("a task"));
         self.talk(Ask {
             task,
@@ -323,7 +324,7 @@ impl Said {
     }
 
     /// The newest part of the general talk.
-    fn general(&self) -> Talk {
+    fn general(&self) -> PartOf<Entry> {
         self.talk(Ask::default()).expect("a talk")
     }
 }
@@ -339,7 +340,7 @@ fn heard(entry: &Entry) -> (&str, Vec<String>) {
     )
 }
 
-fn texts(talk: &Talk) -> Vec<&str> {
+fn texts(talk: &PartOf<Entry>) -> Vec<&str> {
     talk.entries.iter().map(|entry| heard(entry).0).collect()
 }
 
@@ -519,7 +520,7 @@ fn a_replaced_decision_names_the_one_that_replaced_it() {
     said.page.says([cart()]);
     said.page.says([again("P-0001", "No, blue.")]);
 
-    let settled = |talk: Talk| {
+    let settled = |talk: PartOf<Entry>| {
         let Some(What::Said { settled, .. }) = talk.entries.last().map(|entry| entry.what.clone()) else {
             panic!("a saying")
         };
@@ -877,7 +878,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         ..cart()
     }]);
 
-    let ids = |talk: &Talk| -> Vec<u32> {
+    let ids = |talk: &PartOf<Entry>| -> Vec<u32> {
         let word = |entry: &Entry| match &entry.what {
             What::Word { id, .. } => Some(id.number()),
             What::Said { .. }

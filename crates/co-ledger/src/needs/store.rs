@@ -13,6 +13,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use super::{ANSWERED, NeedsError};
+use crate::gripes::Minutes;
 
 /// A question's heading, which starts its section.
 static SECTION: LazyLock<Regex> = pattern!(r"(?m)^## ");
@@ -188,7 +189,7 @@ impl Approved {
                 let Ok(leads) = turns.leads(pr);
                 let leads = leads
                     .into_iter()
-                    .map(|member| Approved::name(task, roster, member))
+                    .map(|member| task.name_of(member, roster).to_owned())
                     .collect();
                 listed.push(Approved {
                     pr: pr.clone(),
@@ -203,26 +204,9 @@ impl Approved {
         listed
     }
 
-    /// `member`'s name on `task`, else on the staff, else its session.
-    fn name(task: &Task, roster: &Roster, member: &str) -> String {
-        match task.names.get(member).filter(|name| !name.is_empty()) {
-            Some(name) => name.clone(),
-            None => roster
-                .by_session(member)
-                .map_or(member.to_owned(), |staff| staff.name.clone()),
-        }
-    }
-
-    /// How long it has waited at `now`: "2 h 10 min", "40 min".
-    pub fn waited(&self, now: At) -> String {
-        let minutes = Timestamp::from(now)
-            .duration_since(Timestamp::from(self.since))
-            .as_mins();
-        let (hours, minutes) = (minutes.div_euclid(60), minutes.rem_euclid(60));
-        match hours {
-            0 => format!("{minutes} min"),
-            _ => format!("{hours} h {minutes} min"),
-        }
+    /// How long it has waited at `now`.
+    pub fn waited(&self, now: At) -> Minutes {
+        Timestamp::from(now).duration_since(Timestamp::from(self.since)).into()
     }
 }
 

@@ -31,7 +31,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, MergeLine, Parked, Record, RunNow, Sent, Settling, Until, Wake,
+    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, MergeLine, Parked, Record, Sent, Settling, Until, Wake,
 };
 use co_messages::messages::room::Room;
 use co_reader::{FieldList, ReportReader};
@@ -236,7 +236,7 @@ impl Settles for NoParks {
         BTreeSet::new()
     }
 
-    fn run_moved(&self, run: &RunRef, _: &RunNow) -> Result<(), Refusal> {
+    fn run_moved(&self, run: &RunRef, _: &RunStand) -> Result<(), Refusal> {
         Err(Refusal::new(format!("nobody waits on {run}")))
     }
 

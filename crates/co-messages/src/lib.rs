@@ -20,6 +20,7 @@ pub mod door;
 pub mod doubles;
 pub mod envelope;
 pub mod files;
+pub mod lines;
 pub mod members;
 pub mod messages;
 pub mod msg;

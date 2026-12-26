@@ -2,8 +2,9 @@
 //! and the look at who hears.
 
 use co_core::{PullRequestRef, Refusal, RunRef};
+use co_github::RunStand;
 
-use crate::messages::record::{Ending, RunNow, Settling};
+use crate::messages::record::{Ending, Settling};
 use crate::msg::wait::{Heard, Hearing};
 use crate::send::{Secrets, Settlements};
 
@@ -20,8 +21,8 @@ impl Settlements for OpenPrs {
         Ok(None)
     }
 
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
+    fn run(&self, _: &RunRef) -> Result<RunStand, Refusal> {
+        Ok(RunStand::default())
     }
 }
 

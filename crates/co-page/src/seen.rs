@@ -1,38 +1,22 @@
 //! How far the owner read the talk of each task and that at each row, the same on every device.
 
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use co_core::{At, Clock, Refusal, TaskId, Whole as _};
 use co_ledger::decisions::RowName;
+use co_messages::lines::{OwnLines, OwnLinesError};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::KeepsSeen;
-use co_sys::OwnFolder as _;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::place::{Number, Place};
 use crate::talk::pieces::Piece;
 
 /// The file's name in the folder of the owner's words.
 const FILE: &str = "seen.jsonl";
-
-/// A file of marks that does not read, or takes none.
-#[derive(Debug, Error)]
-pub enum SeenError {
-    /// It could not be read or written.
-    #[error("{path}: {source}")]
-    Io {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: io::Error,
-    },
-}
 
 /// A line of the file.
 #[derive(Serialize, Deserialize)]
@@ -79,51 +63,34 @@ impl Upto {
 /// The file, open to append, and what it says.
 #[derive(Debug)]
 struct Log {
-    path: PathBuf,
-    file: File,
-    /// How long the file is.
-    end: u64,
+    lines: OwnLines,
     upto: Upto,
 }
 
 impl Log {
-    /// The log in `folder`; a new one begins at `now`. A last line without its end, cut short as the daemon stopped, is
-    /// cut off: the page sends its mark again. A line of a kind that a later `co` wrote is passed over.
-    fn open(folder: &Path, now: At) -> Result<Log, SeenError> {
-        let path = folder.join(FILE);
-        let io = |source| SeenError::Io {
-            path: path.clone(),
-            source,
-        };
-        folder.make_own().map_err(io)?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(io)?;
-        let mut text = String::new();
-        file.read_to_string(&mut text).map_err(io)?;
-        let whole = text.rfind('\n').map_or(0, |last| last + 1);
-        file.set_len(whole as u64).map_err(io)?;
+    /// The log in `folder`; a new one begins at `now`. The page sends a mark that was cut off again. A line of a kind
+    /// that a later `co` wrote is passed over.
+    fn open(folder: &Path, now: At) -> Result<Log, OwnLinesError> {
+        let (lines, text) = OwnLines::open(folder, FILE)?;
+        let text =
+            String::from_utf8(text).map_err(|error| lines.error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
         let mut log = Log {
-            path: path.clone(),
-            file,
-            end: whole as u64,
+            lines,
             upto: Upto {
                 began: Place::logged(now, Number::Line(0)),
                 marks: BTreeMap::new(),
                 rows: BTreeMap::new(),
             },
         };
-        for (number, line) in (1..).zip(text[..whole].lines()) {
+        for (number, line) in (1..).zip(text.lines()) {
             match serde_json::from_str(line) {
                 Ok(line) => log.fold(line),
-                Err(error) => tracing::warn!(path = %path.display(), number, %error, "a mark does not read"),
+                Err(error) => {
+                    tracing::warn!(path = %log.lines.path().display(), number, %error, "a mark does not read");
+                }
             }
         }
-        if whole == 0 {
+        if text.is_empty() {
             log.add(Line::Began(now))?;
         }
         Ok(log)
@@ -141,21 +108,9 @@ impl Log {
         }
     }
 
-    /// Writes `line` as the last one, on disk before it returns. A write that fails is cut off again.
-    fn add(&mut self, line: Line) -> Result<(), SeenError> {
-        let io = |source| SeenError::Io {
-            path: self.path.clone(),
-            source,
-        };
-        let mut text = serde_json::to_vec(&line).map_err(|source| io(source.into()))?;
-        text.push(b'\n');
-        if let Err(source) = self.file.write_all(&text).and_then(|()| self.file.sync_all()) {
-            if let Err(error) = self.file.set_len(self.end) {
-                tracing::warn!(path = %self.path.display(), %error, "a failed write could not be cut off");
-            }
-            return Err(io(source));
-        }
-        self.end += text.len() as u64;
+    /// Writes `line` as the last one, on disk before it returns.
+    fn add(&mut self, line: Line) -> Result<(), OwnLinesError> {
+        self.lines.add(&line)?;
         self.fold(line);
         Ok(())
     }

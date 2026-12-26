@@ -9,10 +9,12 @@ use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD};
 use co_core::{
-    At, Build, CompanyRoles, Env, HOST_SESSION, Home, PANEL, Pid, Proc, Refusal, SessionRecord, SessionRecords, WATCHER,
+    Assigned, At, Build, CompanyRoles, Env, HOST_SESSION, Home, PANEL, Pid, Proc, Refusal, SessionRecord,
+    SessionRecords, WATCHER,
 };
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
+use co_fixtures::tasks::{TaskFolder, session};
 use co_session::prompt::Prompted;
 use co_store::log::LogRow as _;
 use co_store::roster::{
@@ -124,6 +126,29 @@ impl Log for [Change] {
     fn roster(&self) -> Roster {
         self.text().parse().expect("a roster")
     }
+}
+
+/// Break: take an empty name for one, and the member shows as nothing.
+#[test]
+fn a_member_its_task_names_empty_goes_by_the_staffs_name_or_its_session() {
+    let folder = TaskFolder::open();
+    let manager = session("local_m");
+    let mut task = folder.create("One", &manager);
+    for (member, name) in [("local_dev-9", ""), ("local_gone", ""), ("local_dev-8", "given")] {
+        let assigned = Assigned {
+            role: "developer".into(),
+            member: member.into(),
+            name: name.into(),
+            repo: None,
+            reviews: String::new(),
+        };
+        task = folder
+            .append(&task.id, &manager, assigned.into(), None)
+            .expect("an assignment");
+    }
+    let staff = [hired("dev-9", "developer", CLAUDE), hired("dev-8", "developer", CLAUDE)].roster();
+    let names = ["local_dev-9", "local_gone", "local_dev-8"].map(|member| task.name_of(member, &staff));
+    assert_eq!(names, ["dev-9", "local_gone", "given"]);
 }
 
 #[test]

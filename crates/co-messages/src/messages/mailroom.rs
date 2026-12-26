@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use crate::messages::{Came, TakenOff, WatcherNotice};
 use co_core::details::Details;
 use co_core::{At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
-use co_github::Act;
+use co_github::{Act, RunStand};
 use co_store::Need;
 use co_store::by_id::ById;
 use co_store::store::CURRENT;
@@ -36,8 +36,8 @@ use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedJoined, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, MergeLine,
-    Merged, MessageId, Met, OrderStarted, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling,
-    Switch, Until, Wake,
+    Merged, MessageId, Met, OrderStarted, Parked, Read, Record, RunEnded, RunEnding, Sent, Settled, Settling, Switch,
+    Until, Wake,
 };
 use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
@@ -907,7 +907,7 @@ impl Mailroom {
     /// to each manager who added one and each member who joined it; then, once the run ended, one to each manager who
     /// added an item that an approval took off. An approval's message rides, since the run goes on by itself; its end,
     /// or a rejection, wakes.
-    pub(crate) fn run_moved(&self, run: &RunRef, now: &RunNow, at: At) -> Vec<Record> {
+    pub(crate) fn run_moved(&self, run: &RunRef, now: &RunStand, at: At) -> Vec<Record> {
         let mut records = Vec::new();
         let mut told: BTreeMap<(&str, RunEnding), Vec<&Awaited>> = BTreeMap::new();
         let mut approved: BTreeSet<&str> = self
@@ -955,13 +955,13 @@ impl Mailroom {
             records.push(Record::RunEnded(RunEnded {
                 run: run.clone(),
                 at,
-                how: how.clone(),
+                how: how.to_string(),
             }));
             let by = match now.approved.last() {
                 Some(login) => format!(" It {}.", RunEnding::Approved(login.clone())),
                 None => String::new(),
             };
-            let text = format!("{run} {}, seen at {at}.{by}", RunEnding::Ended(how.clone()));
+            let text = format!("{run} {}, seen at {at}.{by}", RunEnding::Ended(how.to_string()));
             notices.extend(
                 approved
                     .iter()

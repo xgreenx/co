@@ -149,7 +149,7 @@ impl Sending {
                 match now.ended {
                     Some(how) => Err(Refusal::new(format!(
                         "{run} {} already: nothing to add",
-                        RunEnding::Ended(how)
+                        RunEnding::Ended(how.to_string())
                     ))),
                     None => Ok((None, Some(AwaitedRun::of(run, &now)))),
                 }

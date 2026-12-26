@@ -25,7 +25,7 @@ use co_store::task::{TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
-use crate::place::{Number, Place};
+use crate::place::{Number, PartOf, Place};
 use crate::reader::Reader;
 use pieces::{Logged, Piece, Pieces, Recorded};
 
@@ -40,7 +40,7 @@ impl TalkRoute {
 impl Route for TalkRoute {
     const NAME: &'static str = "page.talk";
     type Ask = Ask;
-    type Answer = Talk;
+    type Answer = PartOf<Entry>;
     const WRITES: bool = false;
 }
 
@@ -55,17 +55,6 @@ pub struct Ask {
     pub row: Option<RowName>,
     /// The entry below which the answer starts; the newest without one.
     pub before: Option<Place>,
-}
-
-/// A part of a talk.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Talk {
-    /// Its entries, the newest first.
-    pub entries: Vec<Entry>,
-    /// The `before` of the ask that goes on where this part ends; none at the first entry.
-    pub next: Option<Place>,
-    /// How many more entries this part has that the page may not show.
-    pub hidden: usize,
 }
 
 /// One entry of a talk.
@@ -250,7 +239,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 
     /// A part of the talk. An entry with any text that names what the page never shows is in `hidden` alone, and a task
     /// the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task, row, before }: Ask) -> Result<Talk, Refusal> {
+    fn serve(&self, Ask { task, row, before }: Ask) -> Result<PartOf<Entry>, Refusal> {
         if task.is_none() && row.is_some() {
             return Err(Refusal::new("a row is asked for with its task"));
         }
@@ -301,13 +290,8 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
             repos,
             task: task.as_ref(),
         };
-        let part = Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
+        Place::part(all, before.as_ref(), TalkRoute::MOST, |place, piece| {
             self.entry(place.clone(), &piece, &judge)
-        })?;
-        Ok(Talk {
-            entries: part.entries,
-            next: part.next,
-            hidden: part.hidden,
         })
     }
 }
