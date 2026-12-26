@@ -375,14 +375,17 @@ impl Command for ForwardArgs {
     /// The rows it takes, writes or ends; a step on a whole task waits on each unread message.
     fn about(&self) -> Option<About> {
         match self {
-            ForwardArgs::Take { row, with, .. } if !row.is_empty() => {
-                Some(About::default().rows(row.first().into_iter().chain(with)))
-            }
-            ForwardArgs::Finish { row, .. } => Some(About::default().rows(row.first())),
+            ForwardArgs::Take {
+                id: Some(id),
+                row,
+                with,
+                ..
+            } if !row.is_empty() => Some(About::default().rows(row.first().into_iter().chain(with)).within(id)),
+            ForwardArgs::Finish { id, row, .. } => Some(About::default().rows(row.first()).within(id)),
             ForwardArgs::Plan {
                 part: Some(PlanPart::Row(PlanRowArgs { row, .. }) | PlanPart::Steps(PlanStepsArgs { row, .. })),
                 ..
-            } => Some(About::default().rows([&row.row])),
+            } => Some(About::default().rows([&row.row]).within(&row.task)),
             _ => None,
         }
     }
@@ -1517,7 +1520,7 @@ impl Command for PrArgs {
                     .lines(re)
                     .heeding(MergeArgs::HEEDED),
             ),
-            PrArgs::Link { url, row, .. } => Some(About::requests([url]).rows(row)),
+            PrArgs::Link { id, url, row, .. } => Some(About::requests([url]).rows(row).within(id)),
             PrArgs::Tag { url, .. } | PrArgs::Unhold { url } => Some(About::requests([url])),
             PrArgs::Diff(_) | PrArgs::State { .. } | PrArgs::Halves | PrArgs::Hold { .. } => None,
         }

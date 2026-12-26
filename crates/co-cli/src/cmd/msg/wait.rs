@@ -87,13 +87,17 @@ impl Wait {
             mail.out.print(WAKE_ENDS)?;
             return Ok(ExitCode::SUCCESS);
         }
-        let held = own.hold().map_err(|e| match e {
-            HoldError::Held(pid) => Refusal::new(format!(
-                "your message wait already runs (pid {}): keep it, or end it with co msg wait --stop",
-                pid.0
-            )),
-            HoldError::Io(e) => Refusal::new(format!("cannot record your message wait: {e}")),
-        })?;
+        let held = match own.hold() {
+            Ok(held) => held,
+            Err(HoldError::Held(pid)) => {
+                mail.out.print(format!(
+                    "your message wait already runs (pid {}): keep it, or end it with co msg wait --stop\n",
+                    pid.0
+                ))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Err(HoldError::Io(e)) => return Err(Refusal::new(format!("cannot record your message wait: {e}"))),
+        };
         let arrived = self.arrived(mail.daemon);
         if let Err(Unanswered::Refused(reason)) = &arrived
             && let Some(current) = Wait::rebuilt()

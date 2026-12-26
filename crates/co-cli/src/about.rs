@@ -5,7 +5,7 @@ use co_core::{PullRequestRef, Refusal, TaskId};
 use co_messages::envelope::{Message, MessageId, Sender};
 use co_messages::messages::tells_hold;
 use co_messages::queue::MergeLinesRoute;
-use co_store::roster::Directory;
+use co_store::roster::{Directory, Standing};
 use co_store::task::Tasks as _;
 
 use crate::Company;
@@ -17,6 +17,10 @@ pub struct About {
     requests: Vec<PullRequestRef>,
     /// The rows' short names.
     rows: Vec<String>,
+    /// The task whose rows the step names.
+    task: Option<TaskId>,
+    /// Whether the owner's stop that stands lets each row go on that the step is about.
+    goes_on: bool,
     /// The merge lines whose requests it is about too.
     lines: Vec<MessageId>,
     /// The roles whose holders stop it whatever their message names.
@@ -42,6 +46,12 @@ impl About {
         self
     }
 
+    /// The same step, its rows those of `task`.
+    pub fn within(mut self, task: &TaskId) -> About {
+        self.task = Some(task.clone());
+        self
+    }
+
     /// The same step, stopped by each unread message of a holder of `roles`, whatever it names.
     pub fn heeding(mut self, roles: impl IntoIterator<Item = &'static str>) -> About {
         self.heeds.extend(roles);
@@ -61,6 +71,7 @@ impl About {
             let lines = ask::<MergeLinesRoute>(company.daemon()?, &self.lines, ANSWER)?;
             self.requests.extend(lines.into_iter().map(|line| line.pr));
         }
+        self.goes_on = self.lets_go(company)?;
         if !self.requests.is_empty() {
             for task in company.reader()?.tasks()?.tasks {
                 let rows = self.requests.iter().flat_map(|pr| task.rows_of(pr));
@@ -75,8 +86,32 @@ impl About {
         Ok(self)
     }
 
+    /// Whether the owner's stop that stands, as the staff's log has it, lets each row go on that the step names or that its
+    /// requests are for. False where no stop stands, and where a row of it is not known.
+    fn lets_go(&self, company: &Company<'_>) -> Result<bool, Refusal> {
+        let store = company.reader()?;
+        let Standing::Held(hold) = Standing::of(&**store) else {
+            return Ok(false);
+        };
+        let named = match &self.task {
+            Some(task) => !hold.holds_request(task.as_str(), &self.rows),
+            None => false,
+        };
+        if !self.rows.is_empty() && !named {
+            return Ok(false);
+        }
+        let tasks = store.tasks()?.tasks;
+        let goes = |pr: &PullRequestRef| {
+            let mut linked = tasks.iter().filter(|task| task.prs.contains_key(pr)).peekable();
+            // One that is linked only now is for the rows that the step names.
+            (linked.peek().is_some() || named) && linked.all(|task| !hold.holds_request(&task.id, task.rows_of(pr)))
+        };
+        Ok((named || !self.requests.is_empty()) && self.requests.iter().all(goes))
+    }
+
     /// Whether the unread `message` stops the step: it names a request or a row of the step's; it names none at all, so
-    /// it may be about any; it is the owner's, or of a member the step heeds; or it tells the owner's hold.
+    /// it may be about any; it is the owner's, or of a member the step heeds; or it tells the owner's hold, but for `co`'s own word of a stop that
+    /// lets the step's rows go on.
     pub fn stopped_by(&self, message: &Message) -> bool {
         let text = &message.text;
         let heeded = match &message.envelope.sender {
@@ -84,8 +119,11 @@ impl About {
             Sender::Member(session) => self.heeded.contains(&session.to_string()),
             Sender::Watcher | Sender::Chat(_) => false,
         };
-        if heeded || tells_hold(text) {
+        if heeded {
             return true;
+        }
+        if tells_hold(text) {
+            return !(self.goes_on && message.envelope.sender == Sender::Watcher);
         }
         let words = || text.split(|c: char| !(c.is_alphanumeric() || c == '-'));
         let numbers: Vec<String> = self.requests.iter().map(|pr| pr.number.to_string()).collect();

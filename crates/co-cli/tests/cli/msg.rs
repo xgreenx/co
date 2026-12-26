@@ -25,7 +25,7 @@ use co_cli::cmd::msg::{
 };
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal, Sha};
+use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, Pid, PullRequestRef, Refusal, Sha};
 use co_fixtures::daemon::Played;
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
@@ -41,6 +41,7 @@ use co_messages::files::{Files, LARGEST};
 use co_messages::msg::taken::Marked;
 use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_roles::knowledge::Checkout;
+use co_staff::doorbell::INBOX;
 use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
@@ -1540,6 +1541,36 @@ fn a_wait_with_no_daemon_refuses() {
         .expect("no daemon refuses the wait");
     assert_eq!(refused.to_string(), "co daemon not answering");
     assert_eq!(member.daemon.requests(), 1);
+}
+
+/// Breaks: refuse a second wait, which its caller then reads as a failure; or let it wait beside the first.
+#[test]
+fn a_second_wait_says_so_and_ends_well() {
+    let member = Member::with(Scripted::new().then_unanswered(Unanswered::NotRunning));
+    let mut first = process::Command::new("sleep").arg("60").spawn().expect("a process");
+    let started = Pid(first.id().cast_signed()).read().expect("it runs").start();
+    let record = member
+        .home
+        .cache(INBOX)
+        .join(format!("{}.msg-wait.json", member.session));
+    fs::create_dir_all(record.parent().expect("a folder")).expect("the folder");
+    fs::write(&record, serde_json::to_vec(&started).expect("a record")).expect("the first wait's record");
+    let ran = member
+        .run(Msg::Wait(Wait {
+            timeout: None,
+            stop: false,
+            wake: false,
+        }))
+        .expect("the second wait ends well");
+    first.kill().expect("it ends");
+    first.wait().expect("it ended");
+    assert_eq!(ran.code, ExitCode::SUCCESS);
+    assert!(
+        ran.out.starts_with("your message wait already runs (pid "),
+        "{}",
+        ran.out
+    );
+    assert_eq!(member.daemon.requests(), 0);
 }
 
 #[test]
