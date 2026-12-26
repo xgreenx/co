@@ -8,7 +8,7 @@ use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::{env, fs, io, thread};
 
-use co_core::{Env, Refusal};
+use co_core::{Env, MergeTable, Refusal};
 use co_github::{Gh, GitHub as _};
 use co_messages::envelope::MergeAsk;
 use co_messages::messages::record::ByItself;
@@ -22,6 +22,7 @@ use super::pressing::LiveLooks;
 use super::serves::Serves;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::live::CompanyRequests;
+use crate::cmd::update::pin::{LOCKED, PIN};
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::{Trials, Way};
 
@@ -40,6 +41,8 @@ pub struct LiveDrives {
     pub github: Arc<Gh>,
     /// What sends its merge line.
     pub sends: WatcherSends,
+    /// The test runs that a merge line has to name.
+    pub merges: MergeTable,
     /// The main checkout.
     pub main: PathBuf,
     /// The log of the last call.
@@ -68,21 +71,25 @@ impl Drives for LiveDrives {
             .map(drop)
     }
 
-    fn offer(&self, Opened { pr, head }: &Opened) -> Result<(), Refusal> {
+    fn offer(&self, Opened { pr, head, passed }: &Opened) -> Result<(), Refusal> {
         self.looks.company().link_own(&self.row, pr)?;
         let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+        let trial: String = passed.iter().map(|command| format!("\n- `{command}`")).collect();
+        let text = format!(
+            "**The next version of co waits for its reviews:** {pr}\nWhat: every member works with the newest version of \
+             co.\nIt merges by itself once every review is in; `co pr hold {pr}` keeps it from that.\nIts trial \
+             passed:\n- its program on a store of its own{trial}"
+        );
+        // The pin is all that such a request changes, or it does not merge.
+        let unnamed = self.merges.unnamed_runs(&pr.repo, &[PIN, LOCKED], &text);
         let line = MergeAsk {
             pr: pr.clone(),
             sha: head.to_string(),
             tested_on: tested_on.map_err(Refusal::of)?.to_string(),
             joint: false,
-            unnamed: None,
+            unnamed: Some(unnamed),
             by_itself: Some(ByItself { after: Vec::new() }),
         };
-        let text = format!(
-            "**The next version of co waits for its reviews:** {pr}\nWhat: every member works with the newest version of \
-             co.\nIt merges by itself once every review is in; `co pr hold {pr}` keeps it from that."
-        );
         self.sends.merge_line(&line, &text).map_err(Refusal::of)?;
         let env = Env::current();
         CompanyRequests {
@@ -116,6 +123,7 @@ impl Daemon {
                 looks: self.looks(room, &github),
                 github,
                 sends,
+                merges: self.config.approvals.merge.clone(),
                 main: self.main.clone(),
                 log: Proofs::folder_in(&builds).join(LOG),
             },

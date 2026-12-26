@@ -49,7 +49,7 @@ mod made;
 mod main_git;
 mod next;
 mod noted;
-mod pin;
+pub(crate) mod pin;
 pub mod proofs;
 mod stopped;
 mod swapped;

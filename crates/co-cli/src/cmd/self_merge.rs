@@ -100,6 +100,7 @@ impl SelfMergeCommand {
             lines: &Told(place),
             mains: &mains,
             files: &files,
+            own: false,
         };
         let found = co.tried(&github, &by, &url)?;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;

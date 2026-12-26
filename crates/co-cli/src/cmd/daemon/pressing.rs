@@ -169,9 +169,10 @@ impl LineJudges for LiveLines {
             lines: &RoomLines(&self.looks.room),
             mains: &mains,
             files: &files,
+            own: brings,
         };
         let found = company.by_itself(&*self.looks.github, &by, pr)?;
-        Ok(if brings { found.of_the_daemon() } else { found }.standing())
+        Ok(found.standing())
     }
 
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {

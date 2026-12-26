@@ -124,6 +124,7 @@ fn a_request_that_was_opened_is_offered_once() {
     let opened = Opened {
         pr: link.parse().expect("a request"),
         head: "a".repeat(40).parse().expect("a commit"),
+        passed: Vec::new(),
     };
 
     assert_eq!(line.after(End::Opened(opened)).0, [link]);

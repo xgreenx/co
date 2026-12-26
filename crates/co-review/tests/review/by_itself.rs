@@ -92,6 +92,8 @@ struct Complete {
     lines: Lines,
     mains: Vec<MainRow>,
     files: Checked,
+    /// Whether the daemon opened it.
+    own: bool,
 }
 
 /// A check of a merge's files: what it finds, and how often it was asked.
@@ -131,6 +133,7 @@ impl Complete {
             lines: Lines(BTreeMap::from([(URL.to_owned(), vec![line(URL, &[])?])])),
             mains,
             files: Checked::default(),
+            own: false,
         };
         for workflow in ["ci.yml", "macos.yml"] {
             request.pushes(workflow, vec![pushed(1, workflow, Conclusion::Success)?]);
@@ -204,6 +207,7 @@ impl Complete {
             lines: &self.lines,
             mains: &self.mains,
             files: &self.files,
+            own: self.own,
         }
     }
 
@@ -731,16 +735,20 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     Ok(())
 }
 
-/// Breaks: keep the daemon's request for its repository or a path of it; let it past anything else, such as a `changes`.
+/// Breaks: keep the daemon's request for its repository or a path of it; leave out the check of its files; let it past anything else, such as a `changes`.
 #[test]
 fn the_settings_do_not_keep_a_request_of_the_daemon_and_all_else_does() -> Outcome {
     let mut unlisted = Complete::open()?;
     unlisted.desk = Desk::open()?.approved(URL)?;
     let mut locked = Complete::open()?;
-    locked.changes("build/co/Cargo.lock");
-    for request in [unlisted, locked] {
-        let standing = request.found()?.of_the_daemon().standing();
-        assert!(matches!(&standing, Standing::Merges(_)), "{standing:?}");
+    locked.changes("Cargo.lock");
+    for mut request in [unlisted, locked] {
+        request.own = true;
+        assert!(matches!(request.found()?.standing(), Standing::Merges(_)));
+        assert_eq!(request.files.asked.get(), 1, "its files are checked");
+        request.files.faulty = Some("a.toml: unread".to_owned());
+        let standing = request.found()?.standing();
+        assert!(matches!(&standing, Standing::Left { .. }), "{standing:?}");
     }
 
     let mut refused = Complete::open()?;
@@ -749,8 +757,9 @@ fn the_settings_do_not_keep_a_request_of_the_daemon_and_all_else_does() -> Outco
     held.hold()?;
     let mut stopped = Complete::open()?;
     stopped.stop_all_work()?;
-    for request in [refused, held, stopped] {
-        let standing = request.found()?.of_the_daemon().standing();
+    for mut request in [refused, held, stopped] {
+        request.own = true;
+        let standing = request.found()?.standing();
         assert!(!matches!(&standing, Standing::Merges(_)), "{standing:?}");
     }
     Ok(())

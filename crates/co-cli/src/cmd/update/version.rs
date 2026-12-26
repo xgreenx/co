@@ -450,22 +450,23 @@ impl Way<'_> {
             return Ok(End::Live);
         }
         next.commit.prove(self.update.github).at(Stage::Checks)?;
-        let (link, head) = self.offered(next, out)?;
+        let opened = self.offered(next, out)?;
+        let link = &opened.pr;
         out.print(format_args!("{link} names {}\n", next.commit))?;
         if args.by_itself {
-            return Ok(End::Opened(Opened { pr: link, head }));
+            return Ok(End::Opened(opened));
         }
         let offered = Offered {
-            pr: &link,
+            pr: link,
             branch: &next.branch,
-            head: &head,
+            head: &opened.head,
         };
         offered.asks(self.requests, args.row.as_ref(), out).at(Stage::Request)?;
         out.print(format_args!(
             "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
              it merges the request and installs the version\n"
         ))?;
-        Ok(End::Opened(Opened { pr: link, head }))
+        Ok(End::Opened(opened))
     }
 
     /// The folder of the trials, one for each commit.
@@ -529,7 +530,7 @@ impl Way<'_> {
     }
 
     /// Makes the pin of `next` on `head` in a checkout of its own, tries it there and opens its request.
-    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<(PullRequestRef, Sha), Halt> {
+    fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<Opened, Halt> {
         let own = self.proofs().own(&next.commit);
         let main = self.main();
         let checkout = own.join("checkout");
@@ -672,7 +673,11 @@ impl Way<'_> {
         };
         let request = self.requests.open(&offer).at(Stage::Request)?;
         self.proofs().keep(&next.commit, REQUEST, &request).at(Stage::Request)?;
-        Ok((request, tried))
+        Ok(Opened {
+            pr: request,
+            head: tried,
+            passed: trials.trial.iter().map(|command| command.join(" ")).collect(),
+        })
     }
 
     /// Runs `commands` in `checkout`, each told of the `program` under trial.

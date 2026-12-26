@@ -32,6 +32,8 @@ pub struct Opened {
     pub pr: PullRequestRef,
     /// Its head.
     pub head: Sha,
+    /// The commands of the company that its trial passed.
+    pub passed: Vec<String>,
 }
 
 /// How far a call of the program came.
