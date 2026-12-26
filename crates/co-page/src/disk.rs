@@ -303,9 +303,9 @@ impl DiskLooks {
         let begun = thread::Builder::new()
             .name("co disk".to_owned())
             .spawn(move || Worker::here().does(|| work(&kept)));
-        begun
-            .map(|_| ())
-            .map_err(|error| Refusal::new(format!("the work on the disk didn't start: {error}")))
+        begun.map(|_| ()).map_err(|error| {
+            Refusal::new(format!("the work on the disk didn't start: {error}"))
+        })
     }
 }
 
