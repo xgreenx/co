@@ -101,14 +101,14 @@ impl Duty for LockedSessions {
         let shell = ShellToml::of(&Build::at(self.build.clone())).map_err(Refusal::of)?;
         if let Some(lock) = shell.lock {
             let [held, left] = self.ids(&lock.who)?;
-            // Without `[lock.readers]` those the lock leaves out stand outside it.
-            let readers = if lock.readers.is_some() {
-                left
-            } else {
-                BTreeSet::new()
+            // Without `[lock.readers]` those the lock leaves out stand outside it. The held stand on the readers' list
+            // too, where a session on both is held whole: whichever way a member moves, between the two writes each of
+            // its sessions stands on one list at least.
+            let readers = match lock.readers {
+                Some(_) => left.union(&held).cloned().collect(),
+                None => BTreeSet::new(),
             };
             let folder = LockFolder::of(&self.home).map_err(Refusal::of)?;
-            // A session on both lists is held whole, so one that becomes a reader is never on neither in between.
             let readers = readers.iter().map(String::as_str);
             folder.readers(readers).map_err(Refusal::of)?;
             folder

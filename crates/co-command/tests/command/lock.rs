@@ -151,8 +151,9 @@ fn nothing_under_the_lock_takes_it_off() -> Outcome {
     Ok(())
 }
 
-/// Break: leave the places out of the reading profile, and the lead reads the word; close folders or writes in it, and
-/// the listing or the switch is refused.
+/// Breaks: leave the places out of the reading profile, and the lead reads the word; let a closed file or a folder above
+/// one be renamed or linked, and it reads where it went; close folders or writes in it, and the listing or the switch
+/// is refused.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> Outcome {
@@ -162,6 +163,10 @@ fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> 
         "cat tool-a/word",
         "cd keys && grep -r made .",
         "ln -s keys/shut l; cat l/word",
+        "mv keys/shut/word moved; cat moved",
+        "ln keys/shut/word linked; cat linked",
+        "mv keys/shut gone; cat gone/word",
+        "mv keys gone; cat gone/shut/word",
     ] {
         let (_, said) = home.runs("lead", line)?;
         assert!(!said.contains("made up"), "{line}: {said}");
@@ -193,6 +198,29 @@ fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> 
         home.runs("lead", "cat keys/shut/word")?,
         (true, "made up".to_owned())
     );
+    Ok(())
+}
+
+/// An open folder opens no narrower place in it. Break: write the open paths last, and the lead reads the inner word.
+#[test]
+#[cfg(target_os = "macos")]
+fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
+    let home = Home::open()?;
+    fs::create_dir_all(home.folder.join("keys/shut/inner"))?;
+    fs::write(home.folder.join("keys/shut/inner/word"), "made up")?;
+    let table = TABLE
+        .replace(
+            "\"~/keys/shut\", ",
+            "\"~/keys/shut\", \"~/keys/shut/inner\", ",
+        )
+        .replace("open = [\"~/keys/shut/login\"]", "open = [\"~/keys/shut\"]");
+    home.lock.lay(&toml::from_str::<Lock>(&table)?)?;
+    assert_eq!(
+        home.runs("lead", "cat keys/shut/word")?,
+        (true, "made up".to_owned())
+    );
+    let (_, said) = home.runs("lead", "cat keys/shut/inner/word")?;
+    assert!(!said.contains("made up"), "{said}");
     Ok(())
 }
 
@@ -245,11 +273,12 @@ fn a_reader_starts_the_free_programs_and_none_of_its_outside() -> Outcome {
     Ok(())
 }
 
-/// Break: take an `open` path that lies in no place, or one with a `*`, and the reading lock opens what it should not.
+/// Break: take an `open` path that lies in no place, has a `*` or lies in a place with one, and the reading lock opens
+/// what it should not, or closes it again.
 #[test]
 fn an_open_path_outside_the_places_or_with_a_star_is_refused() -> Outcome {
     let home = Home::open()?;
-    for open in ["~/work/word", "~/keys/shut/l*"] {
+    for open in ["~/work/word", "~/keys/shut/l*", "~/tool-a/word"] {
         let table = TABLE.replace("~/keys/shut/login", open);
         let lock: Lock = toml::from_str(&table)?;
         let why = lock.standing(&home.folder).expect_err(open).to_string();
@@ -316,7 +345,8 @@ fn a_session_that_is_not_locked_runs_as_without_the_lock() -> Outcome {
     Ok(())
 }
 
-/// Breaks: set it for every session, and the owner's programs read the members' file; or set none.
+/// Breaks: set it for every session, and the owner's programs read the members' file; set it for a reader too, and a
+/// lead loses its own; or set none.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_locked_command_alone_starts_with_the_variables_of_the_table() -> Outcome {
@@ -325,6 +355,11 @@ fn a_locked_command_alone_starts_with_the_variables_of_the_table() -> Outcome {
     let path = format!("{}/work/a word\n", home.folder.display());
     assert_eq!(home.runs("member", line)?, (true, path));
     assert_eq!(home.runs("owner", line)?, (true, "\n".to_owned()));
+    assert_eq!(
+        home.runs("lead", line)?,
+        (true, "\n".to_owned()),
+        "a reader keeps its own"
+    );
     Ok(())
 }
 
@@ -787,7 +822,8 @@ fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Ou
     Ok(())
 }
 
-/// Break: look at the laid files alone, and a lock that holds nobody passes for one that does.
+/// Breaks: look at the laid files alone, and a lock that holds nobody passes for one that does; ask for the sessions'
+/// list alone, and readers without theirs pass.
 #[test]
 fn a_lock_that_is_switched_off_or_has_no_list_says_that_it_holds_nobody() -> Outcome {
     let home = Home::open()?;
@@ -802,6 +838,20 @@ fn a_lock_that_is_switched_off_or_has_no_list_says_that_it_holds_nobody() -> Out
     home.lock.switch(true)?;
     fs::remove_file(home.folder.join(".local/state/co/lock/sessions"))?;
     assert_eq!(home.lock.idle(&lock)?, Some(Idle::Unlisted));
+    home.lock.sessions(["member"])?;
+    assert_eq!(home.lock.idle(&lock)?, None);
+    fs::remove_file(home.folder.join(".local/state/co/lock/readers"))?;
+    assert_eq!(
+        home.lock.idle(&lock)?,
+        Some(Idle::Unlisted),
+        "the readers' list is missing"
+    );
+    lock.readers = None;
+    assert_eq!(
+        home.lock.idle(&lock)?,
+        None,
+        "a lock without readers needs no list of them"
+    );
     Ok(())
 }
 

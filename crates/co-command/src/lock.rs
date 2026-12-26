@@ -574,9 +574,13 @@ impl Lock {
                 .places
                 .iter()
                 .any(|place| place.holds(&path.spelled(home), home));
-            if path.0.contains('*') || !held {
+            // A place with a `*` closes again behind the open paths, so it would close this one too.
+            let starred = self.places.iter().any(|place| {
+                place.0.contains('*') && place.holds(&path.spelled(home), home)
+            });
+            if path.0.contains('*') || !held || starred {
                 let why = format!(
-                    "`{path}` of `[lock.readers] open` holds a `*` or lies in no place"
+                    "`{path}` of `[lock.readers] open` holds a `*`, lies in no place or in one with a `*`"
                 );
                 return Err(io::Error::new(io::ErrorKind::InvalidData, why));
             }
@@ -679,7 +683,7 @@ pub enum Idle {
         "the lock is switched off, though its table says it is on: `co lock on` puts it back"
     )]
     Off,
-    /// The daemon has written no list of sessions.
+    /// The daemon has written no list of sessions, or none of the readers where the table has them.
     #[error(
         "no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute"
     )]
@@ -799,6 +803,7 @@ impl LockFolder {
         Ok(match lock.on {
             true if stands("off")? => Some(Idle::Off),
             true if !stands("sessions")? => Some(Idle::Unlisted),
+            true if lock.readers.is_some() && !stands("readers")? => Some(Idle::Unlisted),
             _ => None,
         })
     }
@@ -888,8 +893,9 @@ impl LockFolder {
     }
 
     /// The text of the profile that closes reading alone: no file in a place is read but those `[lock.readers]` opens.
-    /// Folders stay listed, so a look through the places still goes, and nothing is kept from writing, so the lock can
-    /// be switched off from under it; a rename or a second name opens a file, since nothing above a place is held.
+    /// Folders stay listed, so a look through the places still goes. Nothing in a place, nor a folder above one, is
+    /// renamed, removed or given a second name, so no file leaves a place to be read elsewhere; all else is written,
+    /// the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open ones.
     fn reading(&self, lock: &Lock) -> String {
         let none = Readers {
             open: Vec::new(),
@@ -907,16 +913,36 @@ impl LockFolder {
             "" => String::new(),
             _ => format!("({verb}{filters})\n"),
         };
-        let closed = match places.as_str() {
+        let files = |filters: String| match filters.as_str() {
             "" => String::new(),
             _ => {
-                format!(" (require-all (vnode-type REGULAR-FILE) (require-any{places}))")
+                format!(" (require-all (vnode-type REGULAR-FILE) (require-any{filters}))")
             }
         };
+        let home = &self.home;
+        let inside = |place: &LockedPath| {
+            let opens = |open: &LockedPath| {
+                open != place && open.holds(&place.spelled(home), home)
+            };
+            place.0.contains('*') || readers.open.iter().any(opens)
+        };
+        let again = self.filters(lock.places.iter().filter(|place| inside(place)));
+        let above: BTreeSet<String> = lock
+            .places
+            .iter()
+            .flat_map(|path| path.above(home))
+            .collect();
+        let above: String = above.iter().map(|filter| format!(" {filter}")).collect();
+        let open = self.filters(&readers.open);
         [
             "(version 1)\n(allow default)\n".to_owned(),
-            rule("deny file-read-data", &closed),
-            rule("allow file-read-data", &self.filters(&readers.open)),
+            rule("deny file-read-data", &files(places.clone())),
+            rule(
+                "deny file-write-unlink file-link",
+                &format!("{places}{above}"),
+            ),
+            rule("allow file-read-data file-write-unlink file-link", &open),
+            rule("deny file-read-data", &files(again)),
             format!(
                 "(deny file-read-data (literal \"{}/{}\"))\n",
                 self.folder.display(),

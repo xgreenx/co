@@ -15,12 +15,14 @@ listed() {
   return 1
 }
 # A session on both lists is held by the whole lock. Each lock has its sign: the whole one closes both signs, the
-# reading one its own alone, so a member's line started in a reader's is put under the whole lock.
-if listed sessions; then profile=$D/profile.sb sign=$D/sign
+# reading one its own alone, so a member's line started in a reader's is put under the whole lock. The table's
+# variables are the whole lock's: a reader keeps its own.
+if listed sessions; then
+  profile=$D/profile.sb sign=$D/sign
+@VARS@
 elif listed readers; then profile=$D/profile-read.sb sign=$D/sign-read
 else exec "$shell" -c "$1"
 fi
-@VARS@
 for need in /usr/bin/sandbox-exec "$profile" "$sign"; do
   [ -e "$need" ] || { echo "co lock: $need is missing, so nothing runs; tell your team lead, who runs \`co settings lay\`" >&2; exit 126; }
 done
