@@ -2,6 +2,7 @@
 
 use std::{
     error::Error,
+    slice,
     sync::Arc,
 };
 
@@ -112,7 +113,7 @@ impl Desk {
             None,
             now,
         )?;
-        store.write(|write| write.add_rows(&[line], "note"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
         Desk::moved(
             store,
             added.note.id,
@@ -138,7 +139,7 @@ impl Desk {
             },
             &Desk::approvals()?,
         )?;
-        store.write(|write| write.add_rows(&[line], "note"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
         Ok(())
     }
 

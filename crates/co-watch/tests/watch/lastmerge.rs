@@ -423,7 +423,7 @@ impl Case {
         let written = store.write(|write| {
             let (_, line) = Reminders::of(write)
                 .unwrap()
-                .add_look(day, "a guest reads it", look, at)
+                .add_look(day, "a guest reads it", look.clone(), at)
                 .unwrap();
             write.add_rows(&[line], "reminder")
         });

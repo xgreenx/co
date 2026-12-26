@@ -738,7 +738,7 @@ impl Company<'_> {
                 beside,
                 others,
                 named,
-                questions: told,
+                questions: told.clone(),
             })))
         })
     }

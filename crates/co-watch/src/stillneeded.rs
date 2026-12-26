@@ -460,8 +460,14 @@ impl<O: Owner> StillNeeded<O> {
                     carry: &mut NoCarry,
                 };
                 let because = Some(format!("{OWNER} answered {question}"));
-                let needed =
-                    |_: &Task| Ok::<_, StillNeededError>(Needed { because }.into());
+                let needed = |_: &Task| {
+                    Ok::<_, StillNeededError>(
+                        Needed {
+                            because: because.clone(),
+                        }
+                        .into(),
+                    )
+                };
                 self.store.append(&task, needed, writer, None)?;
             } else {
                 told.ended.insert(task.clone(), now);

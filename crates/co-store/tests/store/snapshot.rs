@@ -95,7 +95,7 @@ impl Branch {
 
     /// A new task's id.
     fn create(&self, title: &str) -> Result<String, Box<dyn Error>> {
-        let writer = Writer {
+        let mut writer = Writer {
             session: &self.manager,
             routing: &self.routing,
             carry: &mut NoCarry,
@@ -103,7 +103,7 @@ impl Branch {
         Ok(self
             .store
             .write(|write| {
-                write.create(title, &["ada/company".into()], writer, &self.build)
+                write.create(title, &["ada/company".into()], writer.again(), &self.build)
             })?
             .id)
     }

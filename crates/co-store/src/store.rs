@@ -7,6 +7,7 @@ mod copy;
 mod files;
 mod git;
 mod guard;
+mod handed;
 mod journal;
 mod live;
 mod logs;
@@ -79,6 +80,15 @@ use crate::{
     task::Task,
 };
 
+pub use handed::{
+    By,
+    Handed,
+    Hands,
+    Unhanded,
+    Unlanded,
+    WriteRoute,
+    Wrote,
+};
 pub use journal::{
     JOURNAL,
     JOURNAL_LIMIT,
@@ -136,6 +146,18 @@ pub(crate) const UNSEEN: [&str; 3] = [HEADS, "--not", "--remotes=origin/task[s]"
 /// Why the store refused or failed a read or a write.
 #[derive(Debug, Error)]
 pub enum StoreError {
+    /// The daemon does not let this member write it.
+    #[error("nothing was written: {why}")]
+    Refused {
+        /// Why.
+        why: String,
+    },
+    /// The daemon took a write and did not say what became of it.
+    #[error("the write may stand, so look before you write it again: {why}")]
+    HandedMayStand {
+        /// What is known.
+        why: String,
+    },
     /// A row is no line of its log.
     #[error("a row of {folder} is no line of its log, so nothing was written: {source}")]
     Unwritten {
@@ -519,6 +541,12 @@ impl ReadStore {
             return Err(self.gone());
         }
         Ok(content)
+    }
+
+    /// How the file at `path` stands; none for a missing one.
+    pub(crate) fn stands(&self, path: &str) -> Result<Option<FileStamp>, StoreError> {
+        let file = self.root.join(path);
+        FileStamp::of(&file).map_err(|source| StoreError::Io { path: file, source })
     }
 
     /// `folder`'s log outside every task, after the older files of the message log; empty when there is none yet.

@@ -103,7 +103,7 @@ impl fmt::Display for MetAnswer {
 }
 
 /// What went wrong, each with its answer.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Asked(Vec<(Met, Option<Saying>)>);
 
 impl Asked {

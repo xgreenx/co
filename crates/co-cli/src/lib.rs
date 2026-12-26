@@ -71,6 +71,7 @@ pub use co_web;
 
 pub mod about;
 mod git_in;
+mod hands;
 mod landing;
 pub mod main_head;
 pub mod piped;
@@ -355,10 +356,13 @@ mod gate {
         Refusal,
         Shared,
     };
-    use crate::cmd::msg::{
-        ANSWER,
-        Reads,
-        Show,
+    use crate::{
+        cmd::msg::{
+            ANSWER,
+            Reads,
+            Show,
+        },
+        hands::DaemonHands,
     };
     use co_core::{
         System,
@@ -598,7 +602,11 @@ mod gate {
             store.start()?;
             // The publisher's log is named by the store's folder, which has to stand.
             let store = match own.then(|| self.publish(store.root())).flatten() {
-                Some(publish) => store.publishing(publish),
+                // The daemon publishes what it lands, and leaves each `status.md` then.
+                Some(publish) => {
+                    let hands = DaemonHands(self.socket()?.clone());
+                    store.publishing(publish).handing(Arc::new(hands))
+                }
                 None => store,
             };
             let store = Arc::new(store.with_clock(Shared(Arc::clone(&self.clock))));

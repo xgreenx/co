@@ -6,12 +6,18 @@ use std::{
         OnceCell,
         RefCell,
     },
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     sync::Arc,
 };
 
-use co_core::StoreJson;
+use co_core::{
+    FileStamp,
+    StoreJson,
+};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
@@ -21,6 +27,7 @@ use super::{
     Store,
     StoreError,
     files::OnDisk,
+    handed::Handed,
 };
 use crate::{
     index::Index,
@@ -31,13 +38,23 @@ use crate::{
     task::TaskFile,
 };
 
-/// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
-/// outside a write, and reads through it see what it added.
+/// How a file stood right before this write first looked at it.
+struct Stood {
+    /// None for a missing one.
+    stamp: Option<FileStamp>,
+    /// Whether anything was decided from it; false where the write only adds to it.
+    read: bool,
+}
+
+/// One write in progress, under the store lock, or outside it to be handed to the daemon. Each method that adds to the
+/// store takes it, so nothing writes outside a write, and reads through it see what it added.
 pub struct Write<'s> {
     pub(crate) store: &'s Store,
     /// Each file only co writes, as the write first read it; none when it was missing.
     base: RefCell<Vec<(String, Option<Vec<u8>>)>>,
-    /// The task index at this write's first look: nobody else writes while the lock holds.
+    /// How each file stood that a write outside the lock looked at; none under the lock, where nobody else writes.
+    stood: Option<RefCell<BTreeMap<String, Stood>>>,
+    /// The task index at this write's first look.
     pub(crate) index: OnceCell<Arc<Index>>,
     /// What the write appends to each file, in the order it first added to it.
     added: Vec<(String, Vec<u8>)>,
@@ -65,12 +82,86 @@ impl<'s> Write<'s> {
         Write {
             store,
             base: RefCell::default(),
+            stood: None,
             index: OnceCell::new(),
             added: Vec::new(),
             replaced: Vec::new(),
             status: IndexMap::new(),
             kinds: Vec::new(),
         }
+    }
+
+    /// A write of `store` outside its lock.
+    pub(crate) fn outside(store: &'s Store) -> Write<'s> {
+        Write {
+            stood: Some(RefCell::default()),
+            ..Write::new(store)
+        }
+    }
+
+    /// Keeps how `path` stands before a look at it, the first time; `read` where something is decided from it.
+    pub(crate) fn look(&self, path: &str, read: bool) -> Result<(), StoreError> {
+        let Some(stood) = &self.stood else {
+            return Ok(());
+        };
+        if let Some(kept) = stood.borrow_mut().get_mut(path) {
+            kept.read |= read;
+            return Ok(());
+        }
+        let stamp = self.store.stands(path)?;
+        stood
+            .borrow_mut()
+            .insert(path.to_owned(), Stood { stamp, read });
+        Ok(())
+    }
+
+    /// Whether each file that this write was decided from still stands as it did.
+    pub(crate) fn holds(&self) -> Result<bool, StoreError> {
+        let Some(stood) = &self.stood else {
+            return Ok(true);
+        };
+        for (path, kept) in stood.borrow().iter().filter(|(_, kept)| kept.read) {
+            if self.store.stands(path)? != kept.stamp {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// This write as data; none where a text of it is no UTF-8, or it leaves a `status.md`, which the daemon's own
+    /// publisher does.
+    pub(crate) fn handed(self) -> Option<Handed> {
+        if !self.status.is_empty() {
+            return None;
+        }
+        let text = |data: Vec<u8>| String::from_utf8(data).ok();
+        let read = self.stood.map(RefCell::into_inner).unwrap_or_default();
+        Some(Handed {
+            read: read
+                .into_iter()
+                .filter(|(_, kept)| kept.read)
+                .map(|(path, kept)| (path, kept.stamp))
+                .collect(),
+            added: self
+                .added
+                .into_iter()
+                .map(|(path, data)| Some((path, text(data)?)))
+                .collect::<Option<_>>()?,
+            replaced: self
+                .replaced
+                .into_iter()
+                .map(|(path, _, data)| Some((path, text(data)?)))
+                .collect::<Option<_>>()?,
+            kinds: self.kinds,
+        })
+    }
+
+    /// Writes `path`, a hand file, whole.
+    pub(crate) fn put(&mut self, path: &str, text: &str) -> Result<(), StoreError> {
+        let old = self.store.disk(path)?;
+        self.replaced
+            .push((path.to_owned(), old, text.as_bytes().to_vec()));
+        Ok(())
     }
 
     /// Now, as the store's clock tells it for each event.
@@ -83,6 +174,7 @@ impl<'s> Write<'s> {
         if let Some((_, _, new)) = self.replaced.iter().find(|(p, ..)| p == path) {
             return Ok(Some(new.clone()));
         }
+        self.look(path, true)?;
         let before = self.before(path)?;
         Ok(match (before, self.added(path)) {
             (before, None) => before,
@@ -184,6 +276,7 @@ impl<'s> Write<'s> {
         let (old, held) = match self.replaced.iter().find(|(p, ..)| *p == path) {
             Some((_, old, new)) => (old.clone(), new.clone()),
             None => {
+                self.look(&path, true)?;
                 let old = self.store.disk(&path)?;
                 let held = [
                     old.as_deref().unwrap_or_default(),
@@ -224,10 +317,9 @@ impl<'s> Write<'s> {
 
     /// Refuses `task_id` unless it is spelt as a task's id and its log exists, on disk or in this write.
     fn task_exists(&self, task_id: &str) -> Result<(), StoreError> {
-        if self
-            .read(&format!("{}/{CURRENT}", self.store.spelt(task_id)?))?
-            .is_none()
-        {
+        // A log that stands never goes, so nothing hangs on what it holds.
+        let log = format!("{}/{CURRENT}", self.store.spelt(task_id)?);
+        if self.before(&log)?.is_none() && self.added(&log).is_none() {
             return Err(StoreError::NoTask {
                 task: task_id.to_owned(),
                 root: self.store.root.clone(),
@@ -257,6 +349,7 @@ impl<'s> Write<'s> {
 
     /// A file as the write first read it, for one only co writes; else as it is on disk now.
     fn before(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.look(path, false)?;
         if !Store::owned(path) {
             return self.store.disk(path);
         }

@@ -112,8 +112,8 @@ impl GripeArgs {
             let naming = Naming {
                 at: office.now,
                 by: office.caller()?,
-                row: self.row,
-                text: self.text,
+                row: self.row.clone(),
+                text: self.text.clone(),
                 minutes: self.lost,
             };
             let gripes = Gripes::of(write)?;
@@ -214,7 +214,7 @@ impl GripesEnd {
             };
             let (gripe, line) = Gripes::of(write)?.end(self.id, end.clone(), signature, &office.config.approvals)?;
             write.add_rows(&[line], "gripe ended")?;
-            Ok(Answered { gripe, end, by })
+            Ok(Answered { gripe, end: end.clone(), by })
         })
     }
 }

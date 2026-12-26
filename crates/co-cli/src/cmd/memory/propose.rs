@@ -488,7 +488,8 @@ impl Proposal<'_> {
             if let Some(standing) = notes.same(&form, &desk.by) {
                 return Ok(standing.clone());
             }
-            let (standing, line) = notes.add(form, &desk.by, self.task, desk.now)?;
+            let (standing, line) =
+                notes.add(form.clone(), &desk.by, self.task.clone(), desk.now)?;
             write.add_rows(&[line], "note")?;
             Ok::<_, Refusal>(standing)
         })?;

@@ -33,9 +33,12 @@ use co_sys::FileLock;
 
 use super::{
     BRANCH,
+    By,
     CURRENT,
     HEADS,
     HELD,
+    Handed,
+    Hands,
     LiveStore,
     MESSAGES,
     ROTATE_AT,
@@ -43,8 +46,11 @@ use super::{
     Remake,
     SEEN,
     StoreError,
+    Unhanded,
+    Unlanded,
     Write,
     Writers,
+    Wrote,
     files::{
         Blob,
         OnDisk,
@@ -95,6 +101,18 @@ pub struct Store {
     publish: Option<Box<Spawn>>,
     /// The company's store, when this store is a copy beside it: each write that would land there is refused.
     beside: Option<LiveStore>,
+    /// What takes each write first; none lands them all from here.
+    hands: Option<Arc<dyn Hands>>,
+}
+
+/// What became of a write that was offered to the daemon.
+enum Offered<T> {
+    /// It landed, or there was nothing to write.
+    Done(T),
+    /// What it was decided from moved.
+    Again,
+    /// Nobody took it.
+    Untaken,
 }
 
 impl Deref for Store {
@@ -210,6 +228,7 @@ impl Store {
             writers,
             publish: None,
             beside: None,
+            hands: None,
         }
     }
 
@@ -271,6 +290,14 @@ impl Store {
         }
     }
 
+    /// This store, offering each write to `hands` before it lands one itself.
+    pub fn handing(self, hands: Arc<dyn Hands>) -> Store {
+        Store {
+            hands: Some(hands),
+            ..self
+        }
+    }
+
     /// Whether its writes start a publisher, which leaves each task's `status.md`.
     pub(crate) fn publishes(&self) -> bool {
         self.publish.is_some()
@@ -293,11 +320,98 @@ impl Store {
         })
     }
 
+    /// How often a write is decided for the daemon before it lands from here.
+    const OFFERS: usize = 3;
+
+    /// One write: what `decide` adds through its [`Write`] lands in one commit, or nothing does. It is offered to what
+    /// takes this store's writes, for which `decide` runs outside the store lock, and again each time that something it
+    /// read moved meanwhile; so it changes nothing but its `Write`. Where nobody takes it, it lands from here.
+    pub fn write<T, E: From<StoreError>>(
+        &self,
+        mut decide: impl FnMut(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        if let Some(hands) = &self.hands {
+            for _ in 0..Store::OFFERS {
+                match self.offer(hands.as_ref(), &mut decide)? {
+                    Offered::Done(decided) => return Ok(decided),
+                    Offered::Again => {}
+                    Offered::Untaken => break,
+                }
+            }
+        }
+        self.land(decide)
+    }
+
+    /// Decides one write outside the store lock and hands it to `hands`.
+    fn offer<T, E: From<StoreError>>(
+        &self,
+        hands: &dyn Hands,
+        decide: &mut impl FnMut(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<Offered<T>, E> {
+        let writing = Writing::enter(self)?;
+        self.may_write()?;
+        self.start()?;
+        let mut write = Write::outside(self);
+        let decided = match decide(&mut write) {
+            Ok(decided) => decided,
+            // It may have refused what a write read by half; one that stands is refused for good.
+            Err(refused) => {
+                return match write.holds()? {
+                    true => Err(refused),
+                    false => Ok(Offered::Again),
+                };
+            }
+        };
+        let holds = write.holds()?;
+        let Some(handed) = write.handed() else {
+            return Ok(Offered::Untaken);
+        };
+        if handed.is_empty() && holds {
+            return Ok(Offered::Done(decided));
+        }
+        if !holds {
+            return Ok(Offered::Again);
+        }
+        if handed.size() > Handed::MOST {
+            return Ok(Offered::Untaken);
+        }
+        let answer = hands.hand(&handed);
+        drop(writing);
+        match answer {
+            Ok(Wrote::Landed) => Ok(Offered::Done(decided)),
+            Ok(Wrote::Stale(path)) => {
+                tracing::debug!(%path, "co-store: a write is decided again");
+                Ok(Offered::Again)
+            }
+            Ok(Wrote::Untaken(what)) => {
+                tracing::debug!(%what, "co-store: the daemon does not take this write");
+                Ok(Offered::Untaken)
+            }
+            Err(Unhanded::NotTaken) => Ok(Offered::Untaken),
+            Ok(Wrote::Refused(why)) => Err(StoreError::Refused { why }.into()),
+            Ok(Wrote::MayStand(why)) | Err(Unhanded::MayStand(why)) => {
+                Err(StoreError::HandedMayStand { why }.into())
+            }
+        }
+    }
+
+    /// Lands `handed` for `by`: what it did, where that is no failure of the store.
+    pub fn take_in(&self, handed: &Handed, by: By<'_>) -> Result<Wrote, StoreError> {
+        match self.land(|write| write.take_in(handed, by)) {
+            Ok(()) => Ok(Wrote::Landed),
+            Err(Unlanded::Answered(answer)) => Ok(answer),
+            Err(Unlanded::Store(error @ StoreError::MayStand { .. })) => {
+                Ok(Wrote::MayStand(error.to_string()))
+            }
+            Err(Unlanded::Store(error)) => Err(error),
+        }
+    }
+
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,
     /// lands in one commit, or nothing does, and the folders it changed go to the journal. An error from
     /// `decide` writes nothing. Whether anything is to settle first is asked before the lock, and again under it where
     /// another write came in between; the commit is then the one git that starts under it.
-    pub fn write<T, E: From<StoreError>>(
+    fn land<T, E: From<StoreError>>(
         &self,
         decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
@@ -369,7 +483,7 @@ impl Store {
         &self,
         folder: &str,
         kind: &str,
-        lines: impl FnOnce(&str) -> Result<Vec<String>, E>,
+        mut lines: impl FnMut(&str) -> Result<Vec<String>, E>,
     ) -> Result<(), E> {
         self.write(|write| {
             let lines = lines(&write.read_log(folder)?)?;

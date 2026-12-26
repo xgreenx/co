@@ -1,7 +1,10 @@
 //! The news of the tasks a member runs that the owner has not been told: a step, a row done, a version live; each named
 //! once to the task's lead as its turn ends, at most once in three hours unless something went live.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    slice,
+};
 
 use co_core::{
     Assigned,
@@ -110,7 +113,7 @@ impl Desk {
         let store = self.store();
         let draft = draft.checked(&self.config().approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, store.now().into())?;
-        store.write(|write| write.add_rows(&[line], "decision"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
         Ok(())
     }
 }

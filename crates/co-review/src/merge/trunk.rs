@@ -114,7 +114,9 @@ impl Company<'_, Store> {
             name: String::new(),
         };
         let store = self.store;
-        store.write(|write| self.append(write, &task.id, said.into(), Some(told)))?;
+        store.write(|write| {
+            self.append(write, &task.id, said.clone().into(), Some(told))
+        })?;
         Ok(())
     }
 }

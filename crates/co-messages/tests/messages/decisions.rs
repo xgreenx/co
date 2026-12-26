@@ -125,7 +125,7 @@ impl Company {
         };
         self.folder
             .store()
-            .write(|write| write.add_rows(&[held], "staff hold"))?;
+            .write(|write| write.add_rows(slice::from_ref(&held), "staff hold"))?;
         Ok(())
     }
 
@@ -162,7 +162,7 @@ impl Company {
             checked = checked.by(by.to_owned());
         }
         let (_, line) = Ledger::of(store)?.add(checked, AT.parse()?)?;
-        store.write(|write| write.add_rows(&[line], "decision"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
         Ok(())
     }
 

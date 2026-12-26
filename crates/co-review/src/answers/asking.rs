@@ -8,6 +8,7 @@ use std::{
     },
     fmt,
     rc::Rc,
+    slice,
 };
 
 use co_callers::{
@@ -419,7 +420,7 @@ impl Company<'_, Store> {
                 if log.here(at.sha).is_none_or(more) {
                     write.add_answers(
                         at.task_id,
-                        &[self.row(at, RowBody::Asked(asked))],
+                        &[self.row(at, RowBody::Asked(asked.clone()))],
                         "asked",
                     )?;
                 }
@@ -450,7 +451,7 @@ impl Company<'_, Store> {
     ) -> Result<(), CompanyError> {
         let row = self.row(at, body);
         self.store
-            .write(|write| write.add_answers(at.task_id, &[row], kind))
+            .write(|write| write.add_answers(at.task_id, slice::from_ref(&row), kind))
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty

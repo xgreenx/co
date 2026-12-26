@@ -1,6 +1,9 @@
 //! Lines of the orders' log, as the program writes them.
 
-use co_core::At;
+use co_core::{
+    At,
+    TaskId,
+};
 use co_store::{
     order::{
         Base,
@@ -15,7 +18,7 @@ use co_store::{
 /// The orders by which work is offered, each written by the manager's session at the store's time.
 pub trait Orders {
     /// Appends the order that `change` makes of its stamp.
-    fn order(&self, change: impl FnOnce(Stamp) -> Change);
+    fn order(&self, change: impl Fn(Stamp) -> Change);
 
     /// The tasks among each other: `tasks`, the first one first.
     fn order_tasks(&self, tasks: &[&str]);
@@ -28,7 +31,7 @@ pub trait Orders {
 }
 
 impl Orders for Store {
-    fn order(&self, change: impl FnOnce(Stamp) -> Change) {
+    fn order(&self, change: impl Fn(Stamp) -> Change) {
         let written = self.write(|write| {
             let stamp = Stamp {
                 at: At::from(write.now()),
@@ -42,17 +45,24 @@ impl Orders for Store {
     }
 
     fn order_tasks(&self, tasks: &[&str]) {
-        let keys = tasks
+        let keys: Vec<_> = tasks
             .iter()
             .map(|task| task.parse().expect("a task's id"))
             .collect();
-        self.order(|written| Change::Tasks { written, keys });
+        self.order(|written| Change::Tasks {
+            written,
+            keys: keys.clone(),
+        });
     }
 
     fn order_rows(&self, task: &str, rows: &[&str]) {
-        let of = task.parse().expect("a task's id");
-        let keys = rows.iter().map(|row| subtask(task, row)).collect();
-        self.order(|written| Change::Subtasks { written, of, keys });
+        let of: TaskId = task.parse().expect("a task's id");
+        let keys: Vec<_> = rows.iter().map(|row| subtask(task, row)).collect();
+        self.order(|written| Change::Subtasks {
+            written,
+            of: of.clone(),
+            keys: keys.clone(),
+        });
     }
 
     fn put_first(&self, task: &str, row: &str) {
@@ -62,7 +72,7 @@ impl Orders for Store {
         };
         self.order(|written| Change::Set {
             written,
-            keys: vec![first],
+            keys: vec![first.clone()],
         });
     }
 }

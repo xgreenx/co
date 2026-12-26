@@ -74,6 +74,17 @@ pub struct Writer<'w, C: Carries + ?Sized> {
     pub carry: &'w mut C,
 }
 
+impl<C: Carries + ?Sized> Writer<'_, C> {
+    /// The same writer for one more try.
+    pub fn again(&mut self) -> Writer<'_, C> {
+        Writer {
+            session: self.session,
+            routing: self.routing,
+            carry: &mut *self.carry,
+        }
+    }
+}
+
 impl Tasks for ReadStore {
     fn place(&self) -> String {
         self.root.display().to_string()
@@ -235,17 +246,21 @@ impl Tasks for Write<'_> {
     }
 
     fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
+        self.look_at_all()?;
         let mut folders = self.store.folders()?;
         folders.extend(self.added_folders());
         Ok(folders)
     }
 
+    /// A part is closed out of the log, which is another then.
     fn parts(&self, task_id: &str) -> Result<Vec<String>, StoreError> {
+        self.look(&format!("{task_id}/{CURRENT}"), true)?;
         self.store.parts(task_id)
     }
 
     /// Whether the store lists `path`, as its folder spells it and through no link, or this write adds to it.
     fn listed(&self, path: &str) -> Result<bool, StoreError> {
+        self.look(path, true)?;
         Ok(self.added(path).is_some() || self.store.listed(path)?)
     }
 
@@ -256,7 +271,10 @@ impl Tasks for Write<'_> {
             true => Ok(Arc::new(Plan::from(
                 self.text(task_id, TaskFile::Plan)?.as_str(),
             ))),
-            false => self.store.plan(task_id),
+            false => {
+                self.look(&path, true)?;
+                self.store.plan(task_id)
+            }
         }
     }
 
@@ -267,16 +285,19 @@ impl Tasks for Write<'_> {
             .filter_map(|path| path.split('/').next());
         match changed.any(|task| task == task_id) {
             true => self.load(task_id).map(Arc::new),
-            false => self.store.shared(task_id),
+            false => {
+                self.look(&format!("{task_id}/{CURRENT}"), true)?;
+                self.store.shared(task_id)
+            }
         }
     }
 
-    /// The tasks as the store's index keeps them, looked up once for this write: nobody else writes while the lock
-    /// holds. Those that this write changes are read through it.
+    /// The tasks as the store's index keeps them, looked up once for this write. Those that this write changes are read through it.
     fn tasks(&self) -> Result<Listing, StoreError> {
         let index = match self.index.get() {
             Some(index) => index,
             None => {
+                self.look_at_all()?;
                 let read = self.store.index()?;
                 self.index.get_or_init(|| read)
             }
@@ -449,13 +470,13 @@ impl Store {
     pub fn append<E: From<LoadError> + From<StoreError>>(
         &self,
         task_id: &str,
-        decide: impl FnOnce(&Task) -> Result<Body, E>,
-        writer: Writer<'_, impl Carries + ?Sized>,
+        mut decide: impl FnMut(&Task) -> Result<Body, E>,
+        mut writer: Writer<'_, impl Carries + ?Sized>,
         text: Option<&str>,
     ) -> Result<Task, E> {
         self.write(|write| {
             let body = decide(&write.load(task_id)?)?;
-            Ok(write.append(task_id, body, writer, text)?)
+            Ok(write.append(task_id, body, writer.again(), text)?)
         })
     }
 
@@ -465,10 +486,10 @@ impl Store {
     pub fn advance<E: From<LoadError> + From<StoreError>>(
         &self,
         task_id: &str,
-        decide: impl FnMut(&Write<'_>, &Task) -> Result<Option<Body>, E>,
-        writer: Writer<'_, impl Carries + ?Sized>,
+        mut decide: impl FnMut(&Write<'_>, &Task) -> Result<Option<Body>, E>,
+        mut writer: Writer<'_, impl Carries + ?Sized>,
     ) -> Result<Task, E> {
-        self.write(|write| write.advance(task_id, decide, writer))
+        self.write(|write| write.advance(task_id, &mut decide, writer.again()))
     }
 
     /// Leaves the `status.md` of each task that has an event origin's branch lacks, as the task now reads, in one commit;
@@ -686,6 +707,21 @@ impl Write<'_> {
     fn next_number(&self) -> Result<u64, StoreError> {
         let mut names = self.store.names()?;
         names.extend(self.added_folders());
+        self.after(&names)
+    }
+
+    /// Looks at the log of each task, and at that of the next one to be opened, which stands once somebody opened it.
+    fn look_at_all(&self) -> Result<(), StoreError> {
+        let mut names = self.store.names()?;
+        names.push(format!("T-{:04}", self.after(&names)?));
+        for name in names.iter().filter(|name| Task::is_id(name)) {
+            self.look(&format!("{name}/{CURRENT}"), true)?;
+        }
+        Ok(())
+    }
+
+    /// One more than the highest number of a task among `names`.
+    fn after(&self, names: &[String]) -> Result<u64, StoreError> {
         let highest = names
             .iter()
             .filter(|name| Task::is_id(name))

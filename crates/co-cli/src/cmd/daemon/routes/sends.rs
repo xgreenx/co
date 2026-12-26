@@ -26,6 +26,7 @@ use co_messages::{
         ResolveRoute,
     },
 };
+use co_store::store::WriteRoute;
 use co_watch::{
     calls::{
         CalledSends,
@@ -43,6 +44,7 @@ use crate::cmd::daemon::{
     managers::Managers,
     present::Present,
     taking::Taking,
+    written::Written,
 };
 
 impl Common<'_> {
@@ -53,6 +55,9 @@ impl Common<'_> {
         let state = home.state_dir(&self.daemon.id);
         let identify = &self.identify;
         let sending = self.sending();
+        let written = Written {
+            store: Arc::clone(&self.daemon.store),
+        };
         let files = AnswerFiles {
             files: Files::beside(&self.daemon.home.words_dir(&self.daemon.id)),
             judges: Judges {
@@ -101,6 +106,7 @@ impl Common<'_> {
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
+            Arc::new(Served::<WriteRoute, _>::of(written, identify.clone())),
             Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
             Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),

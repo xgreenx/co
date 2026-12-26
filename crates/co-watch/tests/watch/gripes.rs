@@ -47,7 +47,7 @@ impl Desk {
                 let gripes = Gripes::of(write).unwrap();
                 let named = gripes.name(
                     Which::New,
-                    naming,
+                    naming.clone(),
                     &self.approvals(),
                     |_| unreachable!(),
                 );

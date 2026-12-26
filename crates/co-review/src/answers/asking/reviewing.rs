@@ -484,7 +484,7 @@ impl Company<'_, Store> {
                 at,
                 session: &self.session.id,
             };
-            let pick = past.pick(of_role);
+            let pick = past.pick(of_role.clone());
             if pick.new {
                 let names = pick
                     .questions
