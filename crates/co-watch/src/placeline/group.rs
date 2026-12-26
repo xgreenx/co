@@ -84,9 +84,10 @@ impl Finished {
         1 + self.took
     }
 
-    /// Whether it can take others in: a request, or a branch whose author opens one next.
+    /// Whether it can take others in: a request, or a branch whose author opens one next. One whose place ran out holds no
+    /// others up.
     fn can_open(&self) -> bool {
-        let opens = self.own.is_some() || self.works.is_none();
+        let opens = self.works.is_none() || self.own.is_some() && !self.ran_out;
         opens && self.apart.is_none() && self.mends.is_none()
     }
 

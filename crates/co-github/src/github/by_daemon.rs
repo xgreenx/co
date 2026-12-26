@@ -126,6 +126,13 @@ pub enum Told {
         /// How many one answer gives.
         most: u64,
     },
+    /// More commits than a list holds, as [`GitHubError::TooMany`] says.
+    TooMany {
+        /// The range.
+        what: String,
+        /// How many a list holds.
+        most: usize,
+    },
     /// The read failed.
     Unread(Cause),
     /// As many of the member's reads run as may at once. The answer comes at once, so that who waits holds no connection.
@@ -141,6 +148,7 @@ impl From<GitHubError> for Told {
             GitHubError::TooLong { what, bytes, most } => {
                 Told::TooLong { what, bytes, most }
             }
+            GitHubError::TooMany { what, most } => Told::TooMany { what, most },
             error => Told::Unread(Cause::from(&error)),
         }
     }
@@ -608,13 +616,17 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
     }
 
     /// What the daemon answers to `ask`, which it reads in its copy of the repository; `other` where it does not. Its
-    /// reason stands where that takes the owner's login, which this process does not use.
+    /// reason stands where that takes the owner's login, which this process does not use, and where there are too many
+    /// commits for a list: GitHub would list the first of them and not say so.
     fn copied<T: DeserializeOwned>(
         &self,
         ask: &Read,
         other: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         self.told(ask).and_then(Told::read).or_else(|why| {
+            if matches!(why, GitHubError::TooMany { .. }) {
+                return Err(why);
+            }
             tracing::debug!(%why, "co: read of GitHub");
             match other() {
                 Err(error) if error.closed() => Err(why),
@@ -653,6 +665,7 @@ impl Told {
             Told::TooLong { what, bytes, most } => {
                 Err(GitHubError::TooLong { what, bytes, most })
             }
+            Told::TooMany { what, most } => Err(GitHubError::TooMany { what, most }),
             Told::Unread(cause) => Err(GitHubError::Told(cause)),
         }
     }

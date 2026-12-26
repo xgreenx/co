@@ -171,7 +171,7 @@ pub trait GitHub: Sync {
     fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64>;
     /// The newest commit `base` and `head` share, as GitHub's compare names it.
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
-    /// The PR's commits, oldest first; without a copy at most the 250 that GitHub lists.
+    /// The PR's commits, oldest first, 250 at most: of more, a copy tells an error, and GitHub lists the first of them.
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>>;
     /// The other merged PRs of its repository that the PR's last 100 commits belong to.
     fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>>;
