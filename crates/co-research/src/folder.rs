@@ -67,6 +67,9 @@ pub enum ResearchError {
         /// Why.
         source: io::Error,
     },
+    /// Another run holds it.
+    #[error("a round of {} runs already: wait for its table", .0.display())]
+    Running(PathBuf),
     /// The round may not start.
     #[error(transparent)]
     NoRound(#[from] NoRound),

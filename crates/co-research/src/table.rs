@@ -27,8 +27,8 @@ pub struct MarkedRun<'r> {
     pub judged: Option<&'r AnswerMark>,
     /// How long it ran.
     pub seconds: u64,
-    /// What it cost; none where it was cut off before it told.
-    pub cents: Option<u32>,
+    /// What it cost, its judges included.
+    pub cents: u32,
 }
 
 /// What an arm reached over some cases.
@@ -46,7 +46,7 @@ pub struct ArmScore {
     pub cases: usize,
     /// The time of all its runs.
     pub seconds: u64,
-    /// What its runs cost that told it.
+    /// What its runs and their judges cost.
     pub cents: u64,
 }
 
@@ -91,7 +91,7 @@ impl ArmScore {
             score.runs += 1;
             cases.insert(run.case);
             score.seconds += run.seconds;
-            score.cents += u64::from(run.cents.unwrap_or_default());
+            score.cents += u64::from(run.cents);
             let Some(judged) = run.judged else { continue };
             match judged.mark {
                 KeyMark::Hit => score.hits += 1,
@@ -168,7 +168,7 @@ impl RoundTable {
         }
     }
 
-    /// What the round cost, in cents, of the runs that told it.
+    /// What the round cost, in cents.
     pub fn cents(&self) -> u64 {
         let kept = |line: &ArmLine| line.kept.as_ref().map_or(0, |kept| kept.cents);
         self.lines

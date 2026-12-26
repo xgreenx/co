@@ -205,6 +205,11 @@ pub struct Spent {
 }
 
 impl Spent {
+    /// What it cost, in whole cents and never less than it was.
+    pub fn cents(&self) -> Cents {
+        Cents((self.tokens.usd * 100.0).ceil() as u32)
+    }
+
     /// The line that records it, for a job that ended at `at`.
     pub fn job(&self, at: Timestamp) -> JobSpend {
         JobSpend {
@@ -284,6 +289,15 @@ impl AgentError {
             | AgentError::Private(_)
             | AgentError::Run(_)
             | AgentError::Unanswered { .. } => None,
+        }
+    }
+
+    /// What a job that ended so counts as, which might spend `most`: what it told, or all of that where its time was over
+    /// before it told.
+    pub fn cents(&self, most: Cents) -> Cents {
+        match self {
+            AgentError::Run(RunError::Timeout { .. }) => most,
+            error => error.spent().map_or(Cents(0), Spent::cents),
         }
     }
 }

@@ -43,7 +43,10 @@ pub use folder::{
     ResearchError,
 };
 pub use hints::Hint;
-pub use judges::Judged;
+pub use judges::{
+    Held,
+    Judged,
+};
 pub use lacks::{
     Lack,
     Lacks,
@@ -72,6 +75,7 @@ pub use round::{
 pub use run::{
     ROUND,
     Ran,
+    Ready,
     Start,
     WITHIN,
 };

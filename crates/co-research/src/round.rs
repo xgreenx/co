@@ -53,21 +53,21 @@ pub struct Past {
     pub asked: BTreeSet<(Name, Name)>,
     /// What all their runs cost in dollars, as far as it is known.
     pub dollars: f64,
-    /// The steps of the runs that answered, and what those cost: one that was broken off paid for a part of its steps.
+    /// The steps of the runs that answered, and what those cost with their judges: one that was broken off paid for a part of its steps.
     pub steps: (usize, f64),
 }
 
 impl Past {
-    /// The rounds of `research`, whose arms `plan` tells. One that has not ended yet has told nothing.
+    /// The rounds of `research`, whose arms `plan` tells. One counts as far as its answers came.
     pub fn of(research: &Research, plan: &Plan) -> Result<Past, RoundError> {
         let mut past = Past::default();
         for round in research.rounds()? {
             for run in round.drawn()?.map(|drawn| drawn.runs).unwrap_or_default() {
                 let arm = plan.arms.iter().find(|arm| arm.name == run.arm);
-                let dollars = run.cents.map(|cents| f64::from(cents) / 100.0);
-                past.dollars += dollars.unwrap_or_default();
+                let dollars = f64::from(run.cents) / 100.0;
+                past.dollars += dollars;
                 if run.ended == Ended::Answered {
-                    if let (Some(arm), Some(dollars)) = (arm, dollars) {
+                    if let Some(arm) = arm {
                         past.steps.0 += arm.asks.steps();
                         past.steps.1 += dollars;
                     }

@@ -40,6 +40,7 @@ use crate::{
     Drawn,
     Ended,
     Name,
+    Research,
     ResearchError,
     Round,
     RoundError,
@@ -67,17 +68,28 @@ pub struct Start<'s> {
     pub env: &'s Env,
     /// The card of each role that an arm names, by the role's key.
     pub cards: &'s HashMap<String, String>,
-    /// What the company asks its reviewers today; none where it asks nothing.
-    pub questions: Option<&'s Questions>,
     /// How long each has.
     pub within: Duration,
     /// The most that a judge may spend, and an agent for each of its steps, one that costs less leaving more to the next.
     pub each_step: Cents,
 }
 
+/// A round whose agents have all they are given but the time and the money: a copy of each case's code, and what co asks
+/// today about it.
+pub struct Ready<'p> {
+    round: Round<'p>,
+    codes: HashMap<&'p Name, Code>,
+    /// What co asks today, by the role and the case.
+    today: HashMap<(&'p str, &'p Name), String>,
+    /// Holds the copies.
+    _room: Room,
+}
+
 /// A round that ended.
 #[derive(Debug)]
 pub struct Ran {
+    /// Where its answers lie.
+    pub folder: RoundFolder,
     /// Whose each answer is.
     pub drawn: Drawn,
     /// What each step spent that told it.
@@ -103,14 +115,10 @@ struct End {
     spent: Vec<Spent>,
 }
 
-impl Round<'_> {
-    /// Starts every agent at once and writes each answer into `folder` as it comes. It ends with the last of them, or once
-    /// their time is over.
-    pub fn run(
-        &self,
-        folder: &RoundFolder,
-        start: &Start<'_>,
-    ) -> Result<Ran, RoundError> {
+impl<'p> Round<'p> {
+    /// Gives each case's code its copy, and today's arm what the company asks by `questions`. What refuses the round here
+    /// has started no agent and left nothing in the research.
+    pub fn ready(self, questions: Option<&Questions>) -> Result<Ready<'p>, RoundError> {
         let mut room = Room::open()?;
         let mut codes: HashMap<&Name, Code> = HashMap::new();
         for Ask { case, .. } in self.pairs() {
@@ -118,14 +126,12 @@ impl Round<'_> {
                 codes.insert(&case.name, room.code(&case.code)?);
             }
         }
-        // What co asks today, by the role and the case.
         let mut today: HashMap<(&str, &Name), String> = HashMap::new();
         for Ask { arm, case } in self.pairs() {
             if arm.asks == Asks::Today {
                 let role = RoleKey::from(arm.role.as_str());
                 let mut asked = String::new();
-                if let (Some(all), Some(code)) = (start.questions, codes.get(&case.name))
-                {
+                if let (Some(all), Some(code)) = (questions, codes.get(&case.name)) {
                     let texts = code.texts()?;
                     let change: Vec<_> = texts.iter().map(Added::file).collect();
                     asked = all.first_look(&role, &change);
@@ -136,57 +142,11 @@ impl Round<'_> {
                 today.insert((&arm.role, &case.name), asked);
             }
         }
-        let mut agents = Vec::new();
-        for (Ask { arm, case }, (number, run)) in self.asks().zip(self.numbers()) {
-            let card = start.cards.get(&arm.role);
-            let code = codes.get(&case.name);
-            let (Some(card), Some(code)) = (card, code) else {
-                return Err(RoundError::Cardless(arm.role.clone()));
-            };
-            let steps = match &arm.asks {
-                Asks::Today => today
-                    .get(&(arm.role.as_str(), &case.name))
-                    .map(String::as_str)
-                    .into_iter()
-                    .collect(),
-                Asks::Steps(steps) => steps.iter().map(String::as_str).collect(),
-            };
-            agents.push(Agent {
-                number,
-                run,
-                ask: Ask { arm, case },
-                card,
-                steps,
-                folders: Folders::of(&[code.folder().to_owned()], start.home)?,
-            });
-        }
-        let until = Instant::now() + start.within;
-        let mut ran = Ran {
-            drawn: Drawn::default(),
-            spent: Vec::new(),
-        };
-        thread::scope(|scope| {
-            let (ends, came) = mpsc::channel();
-            for agent in &agents {
-                let ends = ends.clone();
-                scope.spawn(move || {
-                    // Nobody hears it where an answer before it could not be written.
-                    ends.send(agent.answer(start, until)).ok();
-                });
-            }
-            drop(ends);
-            for End { run, text, spent } in came {
-                if let Some(text) = text {
-                    let file = folder.answer(run.number);
-                    fs::write(&file, text).map_err(ResearchError::unread(&file))?;
-                }
-                ran.drawn.runs.push(run);
-                ran.drawn.runs.sort_by_key(|run| run.number);
-                ran.spent.extend(spent);
-                // Told anew after each, so what is there counts whatever ends this process.
-                folder.tell(&ran.drawn)?;
-            }
-            Ok(ran)
+        Ok(Ready {
+            round: self,
+            codes,
+            today,
+            _room: room,
         })
     }
 
@@ -215,6 +175,68 @@ impl Round<'_> {
     }
 }
 
+impl Ready<'_> {
+    /// Makes the folder of the next round of `research`, starts every agent at once and writes each answer as it comes. It
+    /// ends with the last of them, or once their time is over.
+    pub fn run(&self, research: &Research, start: &Start<'_>) -> Result<Ran, RoundError> {
+        let mut agents = Vec::new();
+        for (Ask { arm, case }, (number, run)) in self.round.asks().zip(self.round.numbers()) {
+            let card = start.cards.get(&arm.role);
+            let code = self.codes.get(&case.name);
+            let (Some(card), Some(code)) = (card, code) else {
+                return Err(RoundError::Cardless(arm.role.clone()));
+            };
+            let steps = match &arm.asks {
+                Asks::Today => self
+                    .today
+                    .get(&(arm.role.as_str(), &case.name))
+                    .map(String::as_str)
+                    .into_iter()
+                    .collect(),
+                Asks::Steps(steps) => steps.iter().map(String::as_str).collect(),
+            };
+            agents.push(Agent {
+                number,
+                run,
+                ask: Ask { arm, case },
+                card,
+                steps,
+                folders: Folders::of(&[code.folder().to_owned()], start.home)?,
+            });
+        }
+        let until = Instant::now() + start.within;
+        let folder = research.next_round()?;
+        let mut ran = Ran {
+            folder,
+            drawn: Drawn::default(),
+            spent: Vec::new(),
+        };
+        thread::scope(|scope| {
+            let (ends, came) = mpsc::channel();
+            for agent in &agents {
+                let ends = ends.clone();
+                scope.spawn(move || {
+                    // Nobody hears it where an answer before it could not be written.
+                    ends.send(agent.answer(start, until)).ok();
+                });
+            }
+            drop(ends);
+            for End { run, text, spent } in came {
+                if let Some(text) = text {
+                    let file = ran.folder.answer(run.number);
+                    fs::write(&file, text).map_err(ResearchError::unread(&file))?;
+                }
+                ran.drawn.runs.push(run);
+                ran.drawn.runs.sort_by_key(|run| run.number);
+                ran.spent.extend(spent);
+                // Told anew after each, so what is there counts whatever ends this process.
+                ran.folder.tell(&ran.drawn)?;
+            }
+            Ok(ran)
+        })
+    }
+}
+
 impl Agent<'_> {
     /// Its steps, one after the other, until `until`.
     fn answer(&self, start: &Start<'_>, until: Instant) -> End {
@@ -226,18 +248,16 @@ impl Agent<'_> {
                 case: self.ask.case.name.clone(),
                 run: self.run,
                 seconds: 0,
-                cents: None,
+                cents: 0,
                 ended: Ended::Answered,
             },
             text: None,
             spent: Vec::new(),
         };
         let most = start.each_step.0.saturating_mul(self.steps.len() as u32);
-        // Whether each step that ran told what it cost.
-        let mut told = true;
         for step in &self.steps {
             let time = until.saturating_duration_since(Instant::now());
-            let left = Cents(most.saturating_sub(end.cents()));
+            let left = Cents(most.saturating_sub(end.run.cents));
             let text = self.ask.case.text(step, end.text.take().as_deref());
             if time.is_zero() || left == Cents(0) {
                 end.run.ended = if time.is_zero() {
@@ -257,12 +277,13 @@ impl Agent<'_> {
             match answer {
                 Ok(Answer { text, spent }) => {
                     end.text = Some(text);
+                    end.run.cents += spent.cents().0;
                     end.spent.push(spent);
                 }
                 Err(error) => {
-                    told = error.spent().is_some();
+                    end.run.cents += error.cents(left).0;
                     end.spent.extend(error.spent().cloned());
-                    let over = end.cents() >= most;
+                    let over = end.run.cents >= most;
                     end.run.ended = match error {
                         AgentError::Run(RunError::Timeout { .. }) => Ended::Late,
                         _ if over => Ended::Over,
@@ -272,17 +293,8 @@ impl Agent<'_> {
                 }
             }
         }
-        end.run.cents = told.then(|| end.cents());
         end.run.seconds = began.elapsed().as_secs();
         end
-    }
-}
-
-impl End {
-    /// What its steps told that they cost.
-    fn cents(&self) -> u32 {
-        let dollars: f64 = self.spent.iter().map(|spent| spent.tokens.usd).sum();
-        (dollars * 100.0).ceil() as u32
     }
 }
 

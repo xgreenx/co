@@ -635,6 +635,7 @@ impl Cli {
                 )
                 | Area::Start(_)
                 | Area::Agent(_)
+                | Area::Research(ResearchCommand::Run { .. })
                 | Area::Watch(WatchArgs::Webhook)
                 | Area::Msg(MsgArgs::Msg(
                     MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))

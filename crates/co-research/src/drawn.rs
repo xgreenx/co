@@ -91,8 +91,8 @@ pub struct Run {
     pub run: usize,
     /// How long it took.
     pub seconds: u64,
-    /// What its steps cost at list price; none where one was cut off before it told.
-    pub cents: Option<u32>,
+    /// What its steps and its judges cost at list price; one that was cut off before it told counts as all it might spend.
+    pub cents: u32,
     /// How it ended.
     pub ended: Ended,
 }
@@ -154,7 +154,7 @@ impl RoundFolder {
             .join(format!("{number}.md"))
     }
 
-    /// Whose each answer is; none while the round runs, or where it was broken off.
+    /// Whose each answer is, as far as they came; none before the first one.
     pub fn drawn(&self) -> Result<Option<Drawn>, RoundError> {
         let file = self.0.join(RoundFolder::DRAWN);
         let text = fs::read(&file).if_there();

@@ -2,6 +2,10 @@
 
 use std::{
     collections::HashMap,
+    fs::{
+        File,
+        TryLockError,
+    },
     sync::mpsc,
     thread,
 };
@@ -19,6 +23,8 @@ use crate::{
     Drawn,
     Name,
     Plan,
+    Research,
+    ResearchError,
     RoundError,
     RoundFolder,
     Start,
@@ -41,13 +47,47 @@ pub struct Judged {
     pub spent: Vec<Spent>,
 }
 
+/// Holds a research for one run, until it is dropped or its process ends.
+#[derive(Debug)]
+pub struct Held(File);
+
+impl Research {
+    const HELD: &str = "held";
+
+    /// Holds it, so that no two runs judge one answer or make one round; refused while another run holds it.
+    pub fn hold(&self) -> Result<Held, ResearchError> {
+        let path = self.folder().join(Research::HELD);
+        let file = File::create(&path).map_err(ResearchError::unread(&path))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Held(file)),
+            Err(TryLockError::WouldBlock) => {
+                Err(ResearchError::Running(self.folder().to_owned()))
+            }
+            Err(TryLockError::Error(source)) => Err(ResearchError::unread(&path)(source)),
+        }
+    }
+
+    /// Each round with an answer that no judge has scored yet, with whose its answers are.
+    pub fn left(&self, plan: &Plan) -> Result<Vec<(RoundFolder, Drawn)>, RoundError> {
+        let mut left = Vec::new();
+        for round in self.rounds()? {
+            if let Some(drawn) = round.drawn()?
+                && !round.unscored(plan, &drawn)?.is_empty()
+            {
+                left.push((round, drawn));
+            }
+        }
+        Ok(left)
+    }
+}
+
 impl RoundFolder {
-    /// Starts a judge for each answer of `drawn` that has no score yet, and keeps each score as it comes. It ends with the
-    /// last of them, or once their time is over.
+    /// Starts a judge for each answer of `drawn` that has no score yet, keeps each score as it comes, and adds what its
+    /// judge cost to its run. It ends with the last of them, or once their time is over.
     pub fn judge(
         &self,
         plan: &Plan,
-        drawn: &Drawn,
+        drawn: &mut Drawn,
         start: &Start<'_>,
     ) -> Result<Judged, RoundError> {
         let unscored = self.unscored(plan, drawn)?;
@@ -81,6 +121,15 @@ impl RoundFolder {
             }
             drop(ends);
             for (number, answer) in came {
+                let cost = match &answer {
+                    Ok(Answer { spent, .. }) => spent.cents(),
+                    Err(error) => error.cents(start.each_step),
+                };
+                let mut runs = drawn.runs.iter_mut();
+                if let Some(run) = runs.find(|run| run.number == number) {
+                    run.cents += cost.0;
+                }
+                self.tell(drawn)?;
                 let why = match answer {
                     Ok(Answer { text, spent }) => {
                         judged.spent.push(spent);
