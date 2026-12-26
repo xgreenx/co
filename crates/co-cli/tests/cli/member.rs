@@ -1,34 +1,18 @@
-//! A member of a made-up company: what a call of it runs under, as the program and as the hook on a tool call.
+//! A member of a made-up company: what a call of it runs under.
 
 use std::{
-    collections::BTreeMap,
     error::Error,
-    ffi::{
-        OsStr,
-        OsString,
-    },
+    ffi::OsStr,
     fs::{
         self,
         OpenOptions,
     },
     io::Write as _,
     path::Path,
-    process::{
-        Command,
-        ExitCode,
-    },
+    process::Command,
 };
 
-use co_cli::{
-    Company,
-    Context,
-    cmd::hook::write::WriteHook,
-};
 use co_core::{
-    Build,
-    Clock,
-    Env,
-    SystemClock,
     TakeSaid,
     Taken,
 };
@@ -83,35 +67,6 @@ impl Member<'_> {
                 .env("CLAUDE_CODE_SESSION_ID", claude),
             input,
         )
-    }
-
-    /// What `co hook write` prints on its call `input`, with the settings of the folder `build`.
-    pub(crate) fn hook(&self, build: &Path, input: &str) -> Vec<u8> {
-        self.hook_by(build, input, SystemClock)
-    }
-
-    /// The same, its time told by `clock`.
-    pub(crate) fn hook_by(
-        &self,
-        build: &Path,
-        input: &str,
-        clock: impl Clock + Send + Sync + 'static,
-    ) -> Vec<u8> {
-        let env = Env(BTreeMap::from(
-            [
-                ("HOME", self.home.as_os_str()),
-                ("CO_STORE", self.store.as_os_str()),
-                ("CLAUDE_CODE_HOST_SESSION_ID", self.session.as_ref()),
-            ]
-            .map(|(name, value)| (OsString::from(name), value.to_owned())),
-        ));
-        let mut out = Vec::new();
-        let mut ctx = Context {
-            company: Company::new(&env, Build::at(build), clock),
-            out: &mut out,
-        };
-        assert_eq!(WriteHook {}.answer(&mut ctx, input), Ok(ExitCode::SUCCESS));
-        out
     }
 
     /// Hires it as the developer `name`.
