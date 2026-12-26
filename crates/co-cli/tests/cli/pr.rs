@@ -883,6 +883,7 @@ struct Listed<'a> {
     is_draft: bool,
     created_at: &'a str,
     head_ref_name: &'a str,
+    base_ref_name: &'a str,
     is_cross_repository: bool,
     additions: u64,
     deletions: u64,
@@ -927,6 +928,7 @@ impl<'a> Listed<'a> {
             is_draft: false,
             created_at: "2026-01-02T03:04:05Z",
             head_ref_name: branch,
+            base_ref_name: "main",
             is_cross_repository: false,
             additions: 1,
             deletions: 0,
@@ -1051,6 +1053,27 @@ impl Joining {
             .path()
             .run(&["log", "--no-merges", "--format=%s", Self::THEIRS])
     }
+}
+
+/// The base moved after the other branch began, and the own branch began from there.
+/// Breaks: count the base's commits as the piece's own.
+#[test]
+fn a_join_names_no_commit_that_the_base_brought() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    let folder = joining.checkout.path();
+    folder.run(&["checkout", "--quiet", "main"]);
+    joining.checkout.commit("m.txt", "main\n");
+    folder.run(&["push", "--quiet", "origin", "main"]);
+    folder.run(&["checkout", "--quiet", BRANCH]);
+    folder.run(&["rebase", "--quiet", "main"]);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.starts_with("1 commit put onto the branch of"), "{}", ran.out);
+    let body = fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
+    assert!(body.ends_with("**Joined**\n\n- c.txt\n"), "{body}");
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;

@@ -236,7 +236,8 @@ impl Tools<'_> {
                 "this folder has changes that no commit holds: commit them first",
             ));
         }
-        self.git(&["fetch", "--quiet", "origin", &format!("refs/heads/{}", into.branch)])?;
+        let [theirs, base] = [&into.branch, &into.base].map(|branch| format!("refs/heads/{branch}"));
+        self.git(&["fetch", "--quiet", "origin", &theirs, &base])?;
         let (theirs, own) = (
             self.git(&["rev-parse", "FETCH_HEAD"])?,
             self.git(&["rev-parse", "HEAD"])?,
@@ -254,8 +255,9 @@ impl Tools<'_> {
                 into.pr
             )));
         }
-        // What a merge of the base brought is no work of this branch.
-        let subjects = self.git(&["log", "--first-parent", "--no-merges", "--format=%s", &range])?;
+        // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
+        let base = format!("^refs/remotes/origin/{}", into.base);
+        let subjects = self.git(&["log", "--first-parent", "--no-merges", "--format=%s", &range, &base])?;
         let folder = tempfile::tempdir().map_err(|e| Refusal::new(format!("no folder to join in: {e}")))?;
         let tree = Tree {
             of: self,
