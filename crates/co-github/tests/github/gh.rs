@@ -179,7 +179,7 @@ mod reads {
     #[test]
     fn a_compare_keeps_each_files_patch_and_old_path() {
         let answer = format!(
-            r#"{{"status": "ahead", "merge_base_commit": {{"sha": "{}"}}, "files": [{{"filename": "b.py", "status": "renamed", "previous_filename": "a.py", "sha": "{}", "patch": "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", "changes": 2}}, {{"filename": "logo.png", "status": "added", "changes": 0}}]}}"#,
+            r#"{{"status": "ahead", "merge_base_commit": {{"sha": "{}"}}, "files": [{{"filename": "b.py", "status": "renamed", "previous_filename": "a.py", "sha": "{}", "patch": "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file", "changes": 2}}, {{"filename": "logo.png", "status": "added", "sha": null, "changes": 0}}, {{"filename": "run.sh", "status": "modified", "sha": "", "changes": 0}}]}}"#,
             "f".repeat(40),
             "b".repeat(40)
         )
@@ -198,6 +198,15 @@ mod reads {
             FileDiff {
                 filename: "logo.png".into(),
                 status: "added".into(),
+                previous_filename: None,
+                blob: None,
+                patch: None,
+                changes: 0,
+            },
+            // As GitHub tells of a file whose mode alone changes.
+            FileDiff {
+                filename: "run.sh".into(),
+                status: "modified".into(),
                 previous_filename: None,
                 blob: None,
                 patch: None,
