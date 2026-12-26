@@ -34,7 +34,7 @@ fn chains(before: Option<&str>, after: &str) -> Vec<String> {
         before,
         after: Some(after),
     };
-    let (found, unread) = Lint::in_file(Lint::ALL, &file);
+    let (found, unread) = Lint::in_file(Lint::ALL.iter(), &file);
     assert_eq!(unread, None);
     let of_branches = |found: &&Found| found.lint.as_str() == "branches-on-one-value";
     let told = |Found { find, .. }: &Found| format!("{} {}", find.line, find.says);
