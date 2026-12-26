@@ -390,6 +390,22 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
     );
 }
 
+/// Break: ask for the name that GitHub told at the start for ever.
+#[test]
+fn a_main_branch_of_another_name_is_asked_for_after_a_failure() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    duty.mains.insert(desk.repo.clone(), "as-it-was".to_owned());
+    duty.pass(&mut KeepsNothing, Desk::at(0))
+        .expect_err("no branch has that name");
+    duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
+    assert_eq!(desk.compiler.asked().len(), 1);
+}
+
 /// What an older version kept between passes. Break: read a unit alone, and the duty fails at each start.
 #[test]
 fn the_record_of_an_older_version_reads() {

@@ -318,7 +318,11 @@ impl<G: GitHub> CallersIndex<G> {
                 main
             }
         };
-        let Some(newest) = self.watched(repo).due(&main, now)? else {
+        let due = self.watched(repo).due(&main, now).inspect_err(|_| {
+            // It may have another name by now: the next look asks.
+            self.mains.remove(repo);
+        });
+        let Some(newest) = due? else {
             self.looked.insert(repo.clone(), now);
             self.waits.remove(repo);
             return Ok(());
