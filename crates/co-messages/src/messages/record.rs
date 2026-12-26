@@ -11,7 +11,7 @@ use std::str::FromStr;
 
 use co_core::details::{Details, Say};
 use co_core::{At, Lenient, OneLine as _, PullRequestRef, Refuses, RunRef, Sha, StoreJson, TooLong, WordId};
-use co_github::{Act, Before, Seen};
+use co_github::{Act, Before, RunStand, Seen};
 use co_store::{Need, Stands};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -641,23 +641,9 @@ pub struct Answers {
     pub rejected: usize,
 }
 
-/// How a workflow run stands: whether it waits for a person's approval, who approved and who rejected it, by their
-/// GitHub logins, and how it ended, once it did.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RunNow {
-    /// Whether it waits for a person's approval.
-    pub waits: bool,
-    /// Who approved one of its jobs.
-    pub approved: Vec<String>,
-    /// Who rejected one.
-    pub rejected: Vec<String>,
-    /// How it ended, in GitHub's word; none while it goes on.
-    pub ended: Option<String>,
-}
-
 impl AwaitedRun {
     /// `link` as an item added now waits on it, while it stands as `now`.
-    pub(crate) fn of(link: RunRef, now: &RunNow) -> AwaitedRun {
+    pub(crate) fn of(link: RunRef, now: &RunStand) -> AwaitedRun {
         AwaitedRun {
             link,
             before: Answers {
@@ -669,7 +655,7 @@ impl AwaitedRun {
     }
 
     /// What ends the item that waits on the run, which stands as `now`; none while it waits on.
-    pub(crate) fn ending(&self, now: &RunNow) -> Option<RunEnding> {
+    pub(crate) fn ending(&self, now: &RunStand) -> Option<RunEnding> {
         if now.waits {
             return None;
         }
@@ -682,7 +668,7 @@ impl AwaitedRun {
         };
         rejected
             .or_else(|| approved.map(RunEnding::Approved))
-            .or_else(|| now.ended.clone().map(RunEnding::Ended))
+            .or_else(|| now.ended.as_ref().map(|how| RunEnding::Ended(how.to_string())))
     }
 }
 

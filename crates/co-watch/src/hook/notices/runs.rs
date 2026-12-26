@@ -2,7 +2,6 @@
 
 use crate::hook::logged::Untold;
 use crate::hook::notices::Teller;
-use crate::hook::notices::rooms::Standing as _;
 use crate::hook::notices::waiting::Item;
 use crate::hook::released::{Approved, Ended};
 use co_core::{Refusal, Repo, Sha};
@@ -17,7 +16,7 @@ impl<G: GitHub> Teller<G> {
         let mut untold = Ok(());
         for run in self.settles.runs().iter().filter(|run| run.repo == *repo) {
             let read = self.github.run_stand(run).map_err(Refusal::from);
-            if let Err(e) = read.and_then(|stand| self.settles.run_moved(run, &stand.now())) {
+            if let Err(e) = read.and_then(|stand| self.settles.run_moved(run, &stand)) {
                 tracing::warn!(url = %run, error = %e, "co watch.github: a run somebody waits on was not followed");
                 untold = Err(Untold);
             }

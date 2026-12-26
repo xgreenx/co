@@ -9,7 +9,7 @@ use co_core::{
     At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, OneLine as _, PERFORMANCE_ENGINEER, PassedOver,
     PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, TooLong, WATCHER, WordId, Work,
 };
-use co_github::Seen;
+use co_github::{RunStand, Seen};
 use co_store::called::called;
 use co_store::roster::Directory;
 use co_store::settings::Settings;
@@ -19,7 +19,7 @@ use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::files::Attached;
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Settling, Wake, What};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, Sent, Settling, Wake, What};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
@@ -34,7 +34,7 @@ pub trait Settlements: Send + Sync {
     fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal>;
 
     /// How `run` stands, as GitHub reads it now.
-    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal>;
+    fn run(&self, run: &RunRef) -> Result<RunStand, Refusal>;
 }
 
 /// What finds a credential in a message's text.

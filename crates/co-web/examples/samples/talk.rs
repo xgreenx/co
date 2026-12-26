@@ -13,11 +13,12 @@ use co_core::{
 };
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::pull;
+use co_github::RunStand;
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, PutToOwner, Question};
-use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, RunNow, Sent, Settling};
+use co_messages::messages::record::{Awaited, Ending, MessageId, Read, Record, Sent, Settling};
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::question::About;
@@ -79,8 +80,8 @@ impl Settlements for Unasked {
         Ok(None)
     }
 
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
+    fn run(&self, _: &RunRef) -> Result<RunStand, Refusal> {
+        Ok(RunStand::default())
     }
 }
 

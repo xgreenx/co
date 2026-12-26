@@ -4,7 +4,7 @@ use co_core::{At, Clock, PrState, PullRequestRef, Refusal, RunRef, Sha};
 use co_github::{GitHub, RunStand, Settlement};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Awaited, Ending, Merge, Record, RunNow, Settling, Wake};
+use co_messages::messages::record::{Awaited, Ending, Merge, Record, Settling, Wake};
 use co_messages::messages::room::Room;
 use co_messages::send::Settlements;
 use co_store::task::Task;
@@ -60,7 +60,7 @@ pub trait Settles: Send + Sync {
 
     /// Logs what `run`, which stands as `now`, changes: the items it ends off the owner's list, and its end after an
     /// approval, each told in the same write.
-    fn run_moved(&self, run: &RunRef, now: &RunNow) -> Result<(), Refusal>;
+    fn run_moved(&self, run: &RunRef, now: &RunStand) -> Result<(), Refusal>;
 
     /// The members whose items' end told them that `pr` merged.
     fn merge_told(&self, pr: &PullRequestRef) -> Vec<String>;
@@ -116,25 +116,8 @@ impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
         Ok(read.values().find_map(Merging::settling))
     }
 
-    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
-        let stand = self.0.run_stand(run)?;
-        Ok(stand.now())
-    }
-}
-
-/// A run's stand on GitHub, as the mailroom takes it.
-pub(crate) trait Standing {
-    fn now(self) -> RunNow;
-}
-
-impl Standing for RunStand {
-    fn now(self) -> RunNow {
-        RunNow {
-            waits: self.waits,
-            approved: self.approved,
-            rejected: self.rejected,
-            ended: self.ended.map(|conclusion| conclusion.to_string()),
-        }
+    fn run(&self, run: &RunRef) -> Result<RunStand, Refusal> {
+        Ok(self.0.run_stand(run)?)
     }
 }
 
@@ -201,7 +184,7 @@ impl Settles for RoomNotices {
             .read(|mailroom| mailroom.runs().into_iter().cloned().collect())
     }
 
-    fn run_moved(&self, run: &RunRef, now: &RunNow) -> Result<(), Refusal> {
+    fn run_moved(&self, run: &RunRef, now: &RunStand) -> Result<(), Refusal> {
         self.room
             .run_moved(run, now, self.clock.now().into())
             .map_err(|e| Refusal::new(format!("what the run changed did not log: {e}")))
