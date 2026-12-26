@@ -17,7 +17,7 @@ use co_store::{
 use co_watch::{
     conflicts::ConflictsTold,
     costs::{
-        Hours,
+        Quarters,
         Table,
     },
     duty::Records,
@@ -72,10 +72,10 @@ pub enum WatchArgs {
     /// What waits on you: your moves on open tasks, the asks you owe an answer, and the PRs of your moves whose CI
     /// failed at their head.
     Next,
-    /// What co itself costs: its daemon by part and its commands by name, in the last full hour, the dearest first, and
-    /// what costs clearly more than in the version before. Then what joining pull requests spared in the last seven days, a
-    /// line for each repository: every piece that went into a request after its link counts as one that would have had the
-    /// same reviews and one run of ci in a request of its own.
+    /// What co itself costs: its daemon by part and its commands by name, in the last full quarter of an hour, the dearest
+    /// first, and what costs clearly more than in each of the three versions before. Then what joining pull requests
+    /// spared in the last seven days, a line for each repository: every piece that went into a request after its link
+    /// counts as one that would have had the same reviews and one run of ci in a request of its own.
     Costs,
     /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
     /// beside what GitHub says is used of its limits.
@@ -129,14 +129,16 @@ impl Company<'_> {
         )))
     }
 
-    /// Prints the newest version's last full hour, or its first while that goes on, and what joining spared.
+    /// Prints the newest version's last full quarter of an hour, or its first while that goes on, and what joining spared.
     fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let hours = Hours::of(self.home()?);
-        let Some(hour) = hours.newest()? else {
-            return Err(Refusal::new("co costs: the daemon wrote no hour down yet"));
+        let quarters = Quarters::of(self.home()?);
+        let Some(quarter) = quarters.newest()? else {
+            return Err(Refusal::new(
+                "co costs: the daemon wrote no quarter of an hour down yet",
+            ));
         };
-        let compared = hours.compared(&hour.version)?;
-        let table = Table { hour, compared };
+        let compared = quarters.compared(&quarter.version)?;
+        let table = Table { quarter, compared };
         out.print(table)?;
         let since = Timestamp::now() - JOINED;
         let joined = Joined::of(&self.reader()?.tasks()?.tasks, since.into());

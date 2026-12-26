@@ -23,7 +23,7 @@ use serde::{
     de::IgnoredAny,
 };
 
-use crate::costs::Hours;
+use crate::costs::Quarters;
 
 /// How long a daemon runs before it is judged.
 const SETTLED: Duration = Duration::from_secs(600);
@@ -97,7 +97,7 @@ impl TryFrom<Bars> for DaemonCost {
 pub trait Costs: Send {
     /// When it started.
     fn started(&self) -> io::Result<Timestamp>;
-    /// What it worked in the hours that began since `since`.
+    /// What it worked in the quarters that began since `since`.
     fn worked(&self, since: Timestamp) -> io::Result<Worked>;
     /// The memory it holds now, in bytes.
     fn memory(&self) -> io::Result<u64>;
@@ -107,7 +107,7 @@ pub trait Costs: Send {
     fn wait(&self, time: Duration);
 }
 
-/// What a daemon worked over some hours, and for how many commands.
+/// What a daemon worked over some quarters, and for how many commands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Worked {
     /// Its own processor time.
@@ -126,15 +126,15 @@ impl Worked {
 
 /// What this process costs.
 pub struct OwnCosts {
-    /// The hours it writes down.
-    hours: Hours,
+    /// The quarters it writes down.
+    quarters: Quarters,
 }
 
 impl OwnCosts {
-    /// Those of the daemon that keeps its hours under `home`.
+    /// Those of the daemon that keeps its quarters under `home`.
     pub fn of(home: &Home) -> OwnCosts {
         OwnCosts {
-            hours: Hours::of(home),
+            quarters: Quarters::of(home),
         }
     }
 
@@ -156,7 +156,7 @@ impl Costs for OwnCosts {
     }
 
     fn worked(&self, since: Timestamp) -> io::Result<Worked> {
-        self.hours.since(since).map_err(io::Error::other)
+        self.quarters.since(since).map_err(io::Error::other)
     }
 
     fn memory(&self) -> io::Result<u64> {
@@ -213,7 +213,7 @@ struct Bar {
 }
 
 impl DaemonCost {
-    /// Judges the daemon by `costs` at `now`, after `last`: its memory, and its work in the hours that began since
+    /// Judges the daemon by `costs` at `now`, after `last`: its memory, and its work in the quarters that began since
     /// that was judged, or since its start. Too few commands since then leave the bar of its work as it was, and count at
     /// the next look too.
     pub(crate) fn judged(
