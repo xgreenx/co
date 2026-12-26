@@ -1939,7 +1939,8 @@ fn an_event_of_a_paused_account_is_answered_once_its_limit_is_back() {
     assert_eq!(back.batched(Batch::MergeStates), [URL]);
 }
 
-/// Break: say nothing of the age where the look itself is new, and a move that is missing reads as no move.
+/// Breaks: say nothing of the age where the look itself is new, and a move that is missing reads as no move; or nothing of
+/// a request that no look has read yet.
 #[test]
 fn moves_name_the_age_of_what_a_paused_account_does_not_tell() {
     let mut desk = Desk::open();
@@ -1954,6 +1955,13 @@ fn moves_name_the_age_of_what_a_paused_account_does_not_tell() {
     desk.now += Duration::from_secs(420);
     let part = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &first, &none);
     assert_eq!(Behind::of(&part, desk.now), Some(Behind::Part(7)));
+
+    let start = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &Told::default(), &none);
+    assert_eq!(Behind::of(&start, desk.now), Some(Behind::Untold));
+    let later = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &start, &none);
+    assert_eq!(Behind::of(&later, desk.now), Some(Behind::Untold));
+    let back = desk.look(&two_accounts(RollupState::Success), &mut NoCarry, &later, &none);
+    assert_eq!(Behind::of(&back, desk.now), None);
 }
 
 /// Break: read every open task's plan for a developer who cannot receive the idle-rows move, skip a task's plan for its

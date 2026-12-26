@@ -352,6 +352,11 @@ impl Told {
         self.behind.values().flatten().min().copied()
     }
 
+    /// Whether it tells of a request of which no look has read all yet.
+    pub(crate) fn lacks_some(&self) -> bool {
+        self.behind.values().any(Option::is_none)
+    }
+
     /// When the last look began that read all of `pr`, else the first; none before one.
     fn looked_at(&self, pr: &PullRequestRef) -> Option<Timestamp> {
         self.behind.get(pr).copied().unwrap_or(self.at)

@@ -26,7 +26,7 @@ use co_store::task::{ChangedPaths, Judge, MissingError, NoReviews, OwnChecks, Sa
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, PassError, Tell};
+use crate::duty::{Duty, PassError, RETRY, Tell};
 
 /// How often the open PRs are read.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -47,6 +47,8 @@ pub struct Approved<G> {
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
     pub known: Known,
+    /// Whether the last pass left a request unread, as its account's limit was used up.
+    pub unread: bool,
 }
 
 /// What the duty keeps of each PR it follows, by link.
@@ -241,7 +243,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     type Told = ApprovedTold;
     type Error = PassError;
 
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.unread.then(|| now + RETRY)
+    }
+
     fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+        self.unread = false;
         let set = self.settings.now();
         let table = &set.config.approvals.merge;
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
@@ -258,6 +265,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         let (heads, unread) = Answers::past_limit(self.github.heads(&prs), &prs)?.apart();
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::approved: they stay untold");
+            self.unread = true;
         }
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         carry.expect(&prs.iter().collect::<Vec<_>>());
@@ -310,6 +318,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         } else {
             Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart()
         };
+        self.unread |= !unread.is_empty();
         let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
         for (one, head, Standing { at, missing, .. }, owned) in due {

@@ -1,6 +1,7 @@
 //! The open requests whose author is off or has left: who hears of them, when, and how often.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_core::{Body, Decision, Limit, MemberName, Never, PrState, StaffLimits};
 use co_fixtures::github::{FakeGitHub, ci_at};
@@ -10,7 +11,7 @@ use co_fixtures::tasks::{HEAD, URL, linked, session, verdict_of};
 use co_github::{Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::members::KeptStaff;
 use co_watch::authorless::Authorless;
-use co_watch::duty::Passed;
+use co_watch::duty::{Duty as _, Passed, RETRY};
 
 use crate::duties::Desk;
 
@@ -39,6 +40,7 @@ impl Orphans {
             settings: settings(StaffLimits::default()),
             github: Arc::new(FakeGitHub::default()),
             known: Known::new(desk.tasks.root().join("known")),
+            unread: false,
         };
         let mut orphans = Orphans { desk, duty };
         orphans.github(&[(URL, MergeStatus::Draft)], RollupState::Success);
@@ -174,7 +176,8 @@ fn a_request_that_another_member_took_over_is_told_anew_once_that_one_is_off() {
     assert!(orphans.told()[0].1.starts_with("**dry-peer is off"));
 }
 
-/// Break: tell of no request while one account's limit is used up, or count the one that was not read as told.
+/// Breaks: tell of no request while one account's limit is used up; count the one that was not read as told; or ask about
+/// it an hour later.
 #[test]
 fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     let elsewhere = "https://github.com/elsewhere/shop/pull/3";
@@ -187,6 +190,9 @@ fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     github.paused.insert("elsewhere".to_owned());
     let named = |told: Vec<(String, String)>| [URL, elsewhere].map(|pr| told.iter().any(|(_, text)| text.contains(pr)));
     assert_eq!(named(orphans.told()), [true, false]);
+    let now = NOW.parse().expect("a moment");
+    assert_eq!(orphans.duty.every(now), RETRY);
     orphans.github(&both, RollupState::Success);
     assert_eq!(named(orphans.told()), [false, true]);
+    assert_eq!(orphans.duty.every(now), Duration::from_secs(60 * 60));
 }

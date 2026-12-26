@@ -12,7 +12,7 @@ use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
 use co_watch::approved::Approved;
-use co_watch::duty::Passed;
+use co_watch::duty::{Duty as _, Passed, RETRY};
 
 use crate::duties::Desk;
 
@@ -120,16 +120,27 @@ impl Merges {
         self.github().head_states.get_mut(URL).expect("PR 9")
     }
 
-    /// One turn at `now`, as a daemon started then holds the duty: whom it told, and the lines it told each.
-    fn told(&self, now: &str) -> Vec<(String, String)> {
-        self.desk.at(now);
-        let passed = self.desk.duties.turn(&mut Approved {
+    /// The duty as a daemon has it that starts.
+    fn duty(&self) -> Approved<FakeGitHub> {
+        Approved {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
             room: Arc::clone(&self.desk.room),
             settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
-        });
+            unread: false,
+        }
+    }
+
+    /// One turn at `now` of a daemon started then: whom it told, and the lines it told each.
+    fn told(&self, now: &str) -> Vec<(String, String)> {
+        self.told_by(&mut self.duty(), now)
+    }
+
+    /// The same of `duty`.
+    fn told_by(&self, duty: &mut Approved<FakeGitHub>, now: &str) -> Vec<(String, String)> {
+        self.desk.at(now);
+        let passed = self.desk.duties.turn(duty);
         let Passed::Told(ids) = passed else {
             panic!("the turn did not run")
         };
@@ -394,7 +405,8 @@ fn a_block_that_links_the_pr_keeps_its_line_back_until_it_is_resolved() {
     assert_eq!(merges.told(DUE).len(), 1);
 }
 
-/// Breaks: tell nobody while one account's limit is used up; or count the request that was not read as told.
+/// Breaks: tell nobody while one account's limit is used up; count the request that was not read as told; or ask about it
+/// an hour later.
 #[test]
 fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     let mut merges = Merges::approved();
@@ -418,7 +430,11 @@ fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     github.files.insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
     github.paused.insert("ada".to_owned());
     let whom = |told: Vec<(String, String)>| told.into_iter().map(|(to, _)| to).collect::<Vec<_>>();
-    assert_eq!(whom(merges.told(DUE)), [MANAGER]);
+    let mut duty = merges.duty();
+    assert_eq!(whom(merges.told_by(&mut duty, DUE)), [MANAGER]);
+    let now = DUE.parse().expect("a moment");
+    assert_eq!(duty.every(now), RETRY);
+    drop(duty);
     merges.github().paused.clear();
     assert_eq!(whom(merges.told(DUE)), [LEAD]);
 }
