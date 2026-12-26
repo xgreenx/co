@@ -20,14 +20,17 @@ use crate::shim::{GhCall, ShimEnv as _};
 /// How long one read may take, all its pages included.
 pub const DEADLINE: Duration = Duration::from_secs(60);
 /// How long a call waits for the daemon's answer: longer than the daemon takes at most.
-pub const ANSWER: Duration = DEADLINE.saturating_mul(3).saturating_add(Duration::from_secs(5));
+pub const ANSWER: Duration = DEADLINE
+    .saturating_add(LOOK)
+    .saturating_mul(2)
+    .saturating_add(Duration::from_secs(5));
+/// How long the daemon's own looks may take: at the login's limit, and whether a repository is public.
+const LOOK: Duration = Duration::from_secs(15);
 /// How many reads a member has in [`HOUR`]. GitHub gives the login 5,000, which merges and approvals share.
 pub const READS: usize = 600;
-/// What a read through all pages counts as: gh asks for each page by itself and has no option for the most.
-pub const PAGED: usize = 10;
 /// The entries of a page.
 const PAGE: usize = 100;
-/// The most entries a list gives.
+/// The most entries a list gives, and the most that all pages of a route give, a hundred on each.
 pub const MOST: usize = 1000;
 /// What members leave of the login's limit in an hour, for merges and approvals.
 pub const RESERVE: u32 = 1000;
@@ -50,6 +53,9 @@ static NUMBER_LINK: LazyLock<Regex> =
 
 /// The number of a pull request or an issue, whole.
 static NUMBER: LazyLock<Regex> = pattern!(r"^#?\d+$");
+
+/// GitHub's link to the next page among the heads of an answer, its query alone.
+static NEXT: LazyLock<Regex> = pattern!(r#"(?im)^link:.*?<https://api\.github\.com/[^>?]*\?([^>]*)>; rel="next""#);
 
 /// The name of an account, whole.
 static ACCOUNT: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9-]*$");
@@ -488,14 +494,45 @@ impl Read {
         &self.of
     }
 
-    /// What it counts as among a member's reads: the pages it asks for.
+    /// What it counts as among a member's reads before it runs: the pages of a list. A route's pages count one by one.
     fn counts(&self) -> usize {
-        let pages = self.flags.iter().filter_map(|(flag, value)| match *flag {
-            "paginate" => Some(PAGED),
-            "limit" => Some(value.as_ref()?.parse::<usize>().ok()?.div_ceil(PAGE)),
-            _ => None,
+        let limit = self.flags.iter().find(|(flag, _)| *flag == "limit");
+        let limit = limit.and_then(|(_, value)| value.as_ref()?.parse::<usize>().ok());
+        limit.map_or(1, |limit| limit.div_ceil(PAGE))
+    }
+
+    /// Whether it has the flag `name`.
+    fn has(&self, name: &str) -> bool {
+        self.flags.iter().any(|(flag, _)| *flag == name)
+    }
+
+    /// gh's arguments for one page of a route, with the heads of its answer: the first, or the one that `next` asks for,
+    /// the query of GitHub's link to it.
+    fn page(&self, next: Option<&str>) -> Vec<String> {
+        let route = self.word.as_deref().unwrap_or_default();
+        let (path, query) = route.split_once('?').unwrap_or((route, ""));
+        let sized = |field: &str| field.starts_with("per_page=");
+        let flags = self.flags.iter().filter(|(flag, value)| match *flag {
+            "paginate" | "slurp" => false,
+            "raw-field" => next.is_none() && !value.as_deref().is_some_and(sized),
+            _ => true,
         });
-        pages.max().unwrap_or(1)
+        let query = next.map_or_else(
+            || {
+                let own = query.split('&').filter(|field| !field.is_empty() && !sized(field));
+                own.map(str::to_owned)
+                    .chain([format!("per_page={PAGE}")])
+                    .collect::<Vec<_>>()
+                    .join("&")
+            },
+            str::to_owned,
+        );
+        let one = Read {
+            flags: flags.cloned().chain([("include", None)]).collect(),
+            word: Some(format!("{path}?{query}")),
+            ..self.clone()
+        };
+        one.args()
     }
 
     /// gh's arguments.
@@ -599,6 +636,13 @@ impl Words {
         // gh sends fields as a POST where no method is named.
         if has("raw-field") && !has("method") {
             return Err(read.no_flag("--raw-field and no --method GET"));
+        }
+        // The pages are read one by one: a table over all of them and the heads of each have no form then.
+        if has("paginate") && (has("template") || has("include")) {
+            return Err(read.no_flag("--paginate and --template or --include"));
+        }
+        if has("slurp") && (has("jq") || !has("paginate")) {
+            return Err(read.no_flag("--slurp without --paginate, or with --jq"));
         }
         read.flags.retain(|(name, _)| *name != "method");
         Ok(read)
@@ -716,6 +760,9 @@ pub enum ReadError {
     /// The company's App is not on the account.
     #[error("the company's App is not on the account {0}")]
     Outside(String),
+    /// More pages than a read gives, or than it has time for.
+    #[error("there is more than the {MOST} entries that a read gives, or than it has time for: ask for a part of it")]
+    More,
     /// gh did not run to its end.
     #[error(transparent)]
     Run(#[from] RunError),
@@ -740,6 +787,55 @@ struct Spent {
     began: VecDeque<Timestamp>,
     /// How many run now.
     running: usize,
+}
+
+impl Spent {
+    /// Drops the reads that began an hour before `now`.
+    fn forget(&mut self, now: Timestamp) {
+        while self.began.front().is_some_and(|at| now.duration_since(*at) >= HOUR) {
+            self.began.pop_front();
+        }
+    }
+}
+
+/// One page of a route, as `gh api --include` prints it.
+struct Page<'a> {
+    /// What stands below the heads.
+    body: &'a str,
+    /// The query of GitHub's link to the page after it.
+    next: Option<&'a str>,
+}
+
+impl<'a> Page<'a> {
+    /// The page that `out` holds; one without heads is a body alone.
+    fn of(out: &'a str) -> Page<'a> {
+        let Some((heads, body)) = out
+            .split_once("\r\n\r\n")
+            .filter(|(heads, _)| heads.starts_with("HTTP/"))
+        else {
+            return Page { body: out, next: None };
+        };
+        let next = NEXT.captures(heads).and_then(|link| Some(link.get(1)?.as_str()));
+        Page { body, next }
+    }
+
+    /// The pages `parts` of `read` in one, as gh prints them: lists as one list, anything else one after the other, and
+    /// under `--slurp` a list of the pages.
+    fn together(parts: &[String], read: &Read) -> String {
+        if read.has("slurp") {
+            return format!("[{}]", parts.join(","));
+        }
+        let lists = parts
+            .iter()
+            .map(|part| part.trim().strip_prefix('[')?.strip_suffix(']').map(str::trim));
+        match lists.collect::<Option<Vec<_>>>().filter(|_| !read.has("jq")) {
+            Some(lists) => {
+                let filled: Vec<_> = lists.into_iter().filter(|list| !list.is_empty()).collect();
+                format!("[{}]", filled.join(","))
+            }
+            None => parts.concat(),
+        }
+    }
 }
 
 /// A read that runs, until it is dropped.
@@ -771,7 +867,16 @@ pub struct OwnersGh<R, C> {
     /// When each repository outside the App's accounts was seen to be public.
     public: Mutex<HashMap<Repo, Timestamp>>,
     /// The login's limit, and when GitHub told it.
-    left: Mutex<Option<(Timestamp, Limits)>>,
+    left: Mutex<Left>,
+}
+
+/// What is known of the login's limits.
+#[derive(Clone, Copy, Debug, Default)]
+struct Left {
+    /// When GitHub was last asked, whatever came of it.
+    asked: Option<Timestamp>,
+    /// What it told last.
+    limits: Option<Limits>,
 }
 
 /// GitHub's two limits of the login.
@@ -807,7 +912,8 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
 
     /// What gh prints for `read`, which `member` asks; `installed` tells whether the company's App is on an account.
     pub fn read(&self, member: &str, read: &Read, installed: impl Fn(&str) -> bool) -> Result<Shown, ReadError> {
-        let running = self.spend(member, read.counts())?;
+        let running = self.begin(member)?;
+        self.count(member, read.counts())?;
         if *read.whose() != Of::Nobody {
             self.leaves_enough()?;
         }
@@ -818,31 +924,56 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             Of::Repo(repo) if installed(repo.owner()) || self.is_public(repo)? => {}
             Of::Repo(repo) => return Err(ReadError::Private(repo.clone())),
         }
-        let shown = self.run(read.args());
+        let shown = match read.has("paginate") {
+            true => self.pages(member, read),
+            false => self.run(read.args(), DEADLINE),
+        };
         drop(running);
         shown
     }
 
-    /// Counts `reads` more of `member`, where the hour has room for them and fewer than [`AT_ONCE`] run.
-    fn spend<'a>(&'a self, member: &'a str, reads: usize) -> Result<Running<'a>, ReadError> {
+    /// All pages of `read`, a route, as gh puts them together, each counted before it is asked for.
+    fn pages(&self, member: &str, read: &Read) -> Result<Shown, ReadError> {
+        let ends = self.clock.now() + SignedDuration::from_secs(DEADLINE.as_secs().cast_signed());
+        let mut parts = Vec::new();
+        let mut next: Option<String> = None;
+        loop {
+            let shown = self.run(read.page(next.as_deref()), DEADLINE)?;
+            let page = Page::of(&shown.out);
+            if shown.code != 0 {
+                return Ok(Shown {
+                    out: page.body.to_owned(),
+                    ..shown
+                });
+            }
+            parts.push(page.body.to_owned());
+            next = page.next.map(str::to_owned);
+            if next.is_none() {
+                return Ok(Shown {
+                    out: Page::together(&parts, read),
+                    ..shown
+                });
+            }
+            if parts.len() >= MOST / PAGE || self.clock.now() >= ends {
+                return Err(ReadError::More);
+            }
+            self.count(member, 1)?;
+            self.leaves_enough()?;
+        }
+    }
+
+    /// Lets one more read of `member` run, where fewer than [`AT_ONCE`] do.
+    fn begin<'a>(&'a self, member: &'a str) -> Result<Running<'a>, ReadError> {
         let now = self.clock.now();
         let mut members = self.members.lock().whole();
         members.retain(|_, spent| {
-            while spent.began.front().is_some_and(|at| now.duration_since(*at) >= HOUR) {
-                spent.began.pop_front();
-            }
+            spent.forget(now);
             spent.running > 0 || !spent.began.is_empty()
         });
         let spent = members.entry(member.to_owned()).or_default();
         if spent.running >= AT_ONCE {
             return Err(ReadError::AtOnce);
         }
-        let over = (spent.began.len() + reads).saturating_sub(READS);
-        if let Some(last) = over.checked_sub(1) {
-            let frees = spent.began.get(last).copied().unwrap_or(now);
-            return Err(ReadError::Spent(frees + HOUR));
-        }
-        spent.began.extend(iter::repeat_n(now, reads));
         spent.running += 1;
         Ok(Running {
             members: &self.members,
@@ -850,28 +981,46 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         })
     }
 
-    /// Refuses where less than [`RESERVE`] is left of a limit of the login, as GitHub told it within [`TOLD`]. The look
-    /// itself counts against none; where it fails, GitHub's own limit holds.
+    /// Counts `reads` more of `member`, where the hour has room for them.
+    fn count(&self, member: &str, reads: usize) -> Result<(), ReadError> {
+        let now = self.clock.now();
+        let mut members = self.members.lock().whole();
+        let spent = members.entry(member.to_owned()).or_default();
+        spent.forget(now);
+        let over = (spent.began.len() + reads).saturating_sub(READS);
+        if let Some(last) = over.checked_sub(1) {
+            let frees = spent.began.get(last).copied().unwrap_or(now);
+            return Err(ReadError::Spent(frees + HOUR));
+        }
+        spent.began.extend(iter::repeat_n(now, reads));
+        Ok(())
+    }
+
+    /// Refuses where less than [`RESERVE`] is left of a limit of the login, as GitHub told it last. It is asked once in
+    /// [`TOLD`], which counts against none; where it does not tell, its own limit holds.
     fn leaves_enough(&self) -> Result<(), ReadError> {
         let now = self.clock.now();
-        // Held through the look, so that reads side by side take one.
-        let mut left = self.left.lock().whole();
-        let known = left.filter(|(at, _)| now.duration_since(*at) < TOLD);
-        let limits = match known {
-            Some((_, limits)) => limits,
-            None => {
-                let ask = ["api", "--method=GET", "--jq=.resources", "--", "rate_limit"].map(str::to_owned);
-                let told = self.run(ask.into())?;
-                let Ok(limits) = serde_json::from_str::<Limits>(&told.out) else {
-                    return Ok(());
-                };
-                *left = Some((now, limits));
-                limits
+        let due = {
+            let mut left = self.left.lock().whole();
+            let due = left.asked.is_none_or(|at| now.duration_since(at) >= TOLD);
+            if due {
+                // Kept before the look, so that reads side by side take one, and wait for none that hangs.
+                left.asked = Some(now);
             }
+            due
         };
-        drop(left);
-        let spent = [limits.core, limits.graphql]
+        if due {
+            let ask = ["api", "--method=GET", "--jq=.resources", "--", "rate_limit"].map(str::to_owned);
+            let told = self.run(ask.into(), LOOK).ok();
+            let told = told.and_then(|told| serde_json::from_str::<Limits>(&told.out).ok());
+            if let Some(limits) = told {
+                self.left.lock().whole().limits = Some(limits);
+            }
+        }
+        let limits = self.left.lock().whole().limits;
+        let spent = limits
             .into_iter()
+            .flat_map(|limits| [limits.core, limits.graphql])
             .filter(|limit| limit.remaining < RESERVE)
             .map(|limit| limit.reset)
             .max();
@@ -890,7 +1039,7 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         }
         let route = format!("repos/{repo}");
         let ask = ["api", "--method=GET", "--jq=.visibility", "--", &route].map(str::to_owned);
-        let told = self.run(ask.into())?;
+        let told = self.run(ask.into(), LOOK)?;
         let public = match told.code {
             0 => told.out.trim() == "public",
             _ if told.err.contains("HTTP 404") => false,
@@ -904,10 +1053,10 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         Ok(public)
     }
 
-    /// What gh prints for `args`.
-    fn run(&self, args: Vec<String>) -> Result<Shown, ReadError> {
+    /// What gh prints for `args` within `longest`.
+    fn run(&self, args: Vec<String>, longest: Duration) -> Result<Shown, ReadError> {
         let argv = iter::once(self.gh.display().to_string()).chain(args);
-        let command = Command::new(argv, DEADLINE).cwd(FOLDER).env(self.env()).guest(LONGEST);
+        let command = Command::new(argv, longest).cwd(FOLDER).env(self.env()).guest(LONGEST);
         let done = self.runner.run(&command)?;
         let text = |bytes: Vec<u8>| match u64::try_from(bytes.len()) {
             Ok(length) if length < LONGEST => String::from_utf8(bytes).map_err(|_| ReadError::NoText),
