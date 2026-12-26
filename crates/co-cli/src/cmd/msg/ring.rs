@@ -505,13 +505,9 @@ impl Machine {
 
     /// The tokens that the longest live conversation of `member` holds by `sessions`; none where none is known.
     fn size(&self, member: &str, sessions: &Sessions) -> Option<u64> {
-        let live = sessions
-            .0
-            .iter()
-            .filter(|one| one.runs_for(member) && one.alive());
-        let conversations =
-            live.filter_map(|one| one.session_id.as_deref()?.parse::<SessionId>().ok());
-        let sizes = conversations.map(|conversation| {
+        let conversations = sessions.conversations(member);
+        let ids = conversations.filter_map(|one| one.parse::<SessionId>().ok());
+        let sizes = ids.map(|conversation| {
             let files = self.transcripts(&conversation).into_iter();
             let read = files.filter_map(|path| {
                 Transcript::at(path.clone())

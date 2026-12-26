@@ -141,8 +141,8 @@ fn an_offer_that_is_not_recorded_keeps_no_other_from_it() {
 }
 
 /// Breaks: tell the lead while a member is left to ask, again at each pass, or without what a member said; offer the row
-/// again to one who heard, to two at once, or not at all to one who came to rest since; tell of a row that somebody took; or count what was
-/// heard and said before the last take.
+/// again to one who heard, to two at once, or not at all to one who came to rest since; tell of a row that somebody took;
+/// or count what was heard and said before the last take.
 #[test]
 fn a_free_row_nobody_takes_goes_to_the_next_member_and_then_to_its_lead() {
     let case = Case::new();
@@ -171,6 +171,7 @@ fn a_free_row_nobody_takes_goes_to_the_next_member_and_then_to_its_lead() {
         (ran.code, ran.out),
         (Some(0), format!("{} C: left to others.\n", case.task))
     );
+    case.commit_plan();
     assert_eq!(offers.left(due), [to("dev-b")], "no word to the lead yet");
     assert_eq!(offers.left(before), [], "dev-b has time to take it");
     let due = offers.left_free.next.expect("the row comes up again");
