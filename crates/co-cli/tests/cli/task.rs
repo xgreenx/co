@@ -3,6 +3,7 @@
 
 use std::{
     ffi::OsStr,
+    fs,
     process::Command,
 };
 
@@ -318,6 +319,35 @@ fn a_task_with_no_repo_opens_none() {
     assert_eq!(case.count(), before);
 }
 
+/// A task with no goal is refused before co reads anything, and the refusal prints the command again with a place for
+/// it. Break: take the goal after the pin, and the run reaches the pin check.
+#[test]
+fn a_task_with_no_goal_is_given_its_command_back() {
+    let case = Case::new();
+    let before = case.count();
+    let pin = "0".repeat(40);
+
+    let goalless = case.co(
+        "manager",
+        &[
+            "task",
+            "new",
+            "Postcards",
+            "--repo",
+            "acme/cards",
+            "--pin",
+            &pin,
+        ],
+        &[] as &[&str],
+    );
+
+    let again =
+        format!("`co task new Postcards --repo acme/cards --pin {pin} --goal \"<…>\"`");
+    assert_eq!(goalless.code, Some(1), "{}", goalless.err);
+    assert!(goalless.err.contains(&again), "{}", goalless.err);
+    assert_eq!(case.count(), before);
+}
+
 /// What the daemon says of an order, in the fields of its route.
 #[derive(Serialize)]
 struct Ordered {
@@ -386,6 +416,37 @@ fn both_commands_read_the_store_where_no_daemon_answers() {
     );
     case.answers(|route| Answer::refused(&format!("no route {route}")));
     assert_eq!(read(), alone);
+}
+
+/// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members, and the daemon gives its order
+/// without a word of it. Breaks: give its members the daemon's answer; or give its words to somebody else.
+#[test]
+fn the_order_of_a_task_that_stays_with_its_members_has_its_words_for_them_alone() {
+    let case = Case::alone();
+    case.folder
+        .create_up_to("T-0008", "Sealed", &session("local_manager"));
+    let plan = "| task | owner | state |\n|---|---|---|\n| Vault: its door | free (developer) | open |\n";
+    fs::write(case.folder.root().join("T-0008/plan.md"), plan).expect("a plan");
+    let words = |name: &str, args: &[&str]| {
+        let order = case.co(name, &["order"], args);
+        assert_eq!(order.code, Some(0), "{}", order.err);
+        let mut lines = order.out.lines().filter(|line| line.starts_with("T-0008"));
+        lines.any(|line| line.contains("Vault") || line.contains("Sealed"))
+    };
+    for args in [&["T-0008"] as &[&str], &["--all"], &[]] {
+        assert!(words("manager", args), "{args:?}");
+        assert!(!words("developer", args), "{args:?}");
+    }
+    case.answers(|route| match route {
+        "tasks.order" => Answer::of(&Ordered {
+            text: "the kept order\n",
+            untold: None,
+        }),
+        _ => Answer::of(&Vec::<Item>::new()),
+    });
+    assert!(words("manager", &["T-0008"]));
+    let told = case.co("developer", &["order"], &["T-0008"]);
+    assert_eq!(told.out, "the kept order\n");
 }
 
 /// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members. Break: show it to any caller,

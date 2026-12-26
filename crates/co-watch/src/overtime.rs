@@ -17,6 +17,7 @@ use co_core::{
     Build,
     MANAGER,
     TaskId,
+    TimePart,
 };
 use co_ledger::{
     gripes::Minutes,
@@ -33,7 +34,6 @@ use co_messages::{
     },
     msg::notices::WatcherSends,
 };
-use co_run::Runs;
 use co_store::{
     OwnerCell,
     Points,
@@ -69,7 +69,8 @@ use crate::{
         PassError,
         Tell,
     },
-    rowtimes::RowTurns as _,
+    placeline::PlaceLine,
+    rowruns::RowRuns,
     taken::{
         Rests,
         Taken,
@@ -85,8 +86,10 @@ pub struct Overtime {
     pub store: Arc<ReadStore>,
     /// The open questions, for which a row waits.
     pub room: Arc<Room>,
-    /// The queue, for how long a row's runs waited.
-    pub runs: Runs,
+    /// When the runs of each row waited and went.
+    pub runs: Arc<RowRuns>,
+    /// When its finished change waited for a place.
+    pub line: Arc<PlaceLine>,
     /// The settings, whose table of times each pass reads.
     pub build: Build,
     /// Takes a question at the end of a time back once it is over.
@@ -177,11 +180,16 @@ impl fmt::Display for Used {
                 row.task, row.row
             )?,
         }
+        let parts = TimeParts::of(clock);
+        let most = parts
+            .most_work()
+            .filter(|_| parts.longest() == TimePart::Work);
         write!(
             f,
-            " Most of it went to {}: `co` saw {} in reviews and {} in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m --row \
+            " Most of it went to {}{}: `co` saw {} in reviews and {} in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m --row \
              {row}`, so that it is mended for everybody. Leave out no review and no test for the time.",
-            TimeParts::of(clock).longest(),
+            parts.longest(),
+            most.map_or(String::new(), |most| format!(", {most}")),
             Minutes::from(clock.reviews),
             Minutes::from(clock.queue)
         )
@@ -283,9 +291,12 @@ impl Duty for Overtime {
         let takes = open.iter().flat_map(|task| task.row_takes.values());
         let first = takes.map(|take| Timestamp::from(take.at)).min();
         let helped = Helped::of(all.iter().map(Arc::as_ref), first.unwrap_or(now));
+        let places = self.line.all_waits(now);
         let rests = Rests {
             roster: &look.roster,
             helped: &helped,
+            runs: &self.runs,
+            places: &places,
         };
         let mut asked = BTreeMap::new();
         let mut tells = Vec::new();
@@ -322,12 +333,12 @@ impl Duty for Overtime {
                     continue;
                 };
                 let whole = SignedDuration::from_mins(i64::from(given.0));
-                let clock = |row: &Row, turns| taken.clock(row, rests, turns, now);
                 // The one that waited least tells how long its member could work.
-                let clocks = own.iter().map(|row| (*row, clock(row, Vec::new()).used()));
-                let Some((longest, used)) = clocks.max_by_key(|(_, used)| *used) else {
+                let clocks = own.iter().map(|row| taken.clock(row, rests, now));
+                let Some(clock) = clocks.max_by_key(Clock::used) else {
                     continue;
                 };
+                let used = clock.used();
                 let gone = if used >= whole {
                     Gone::All
                 } else if used + used >= whole
@@ -350,11 +361,10 @@ impl Duty for Overtime {
                     task: id.clone(),
                     row: row.id().to_owned(),
                 };
-                // It reads the files of the runs, so only for a take to ask about.
                 let used = Used {
                     rows: own.iter().map(name).collect(),
                     given,
-                    clock: clock(longest, self.runs.turns(task, longest.id())?),
+                    clock,
                     gone,
                 };
                 let text = used.to_string();

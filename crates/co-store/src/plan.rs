@@ -38,6 +38,7 @@ use co_core::{
 use indexmap::IndexMap;
 use regex::Regex;
 
+pub(crate) use label::sentences_of;
 pub use label::{
     Label,
     unmarked,

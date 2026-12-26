@@ -70,6 +70,7 @@ mod reading;
 mod records;
 mod rehearsal;
 mod renamed;
+mod research;
 mod resumer;
 mod ring;
 mod roles;

@@ -146,6 +146,7 @@ use co_watch::{
     },
     openers::Openers,
     overtime::Overtime,
+    placeline::PlaceLine,
     published::Releases,
     recalls::Pushes,
     reminders::DueReminders,
@@ -160,6 +161,7 @@ use co_watch::{
         Rowfree,
         TakesBack,
     },
+    rowruns::RowRuns,
     runends::RunEnds,
     runsover::RunsOver,
     standings::{
@@ -567,10 +569,16 @@ impl Company {
         let build = self.desk.tasks.root().with_file_name("times");
         fs::create_dir_all(&build).unwrap();
         fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n").unwrap();
+        let line = PlaceLine::open(
+            self.desk.tasks.root().with_file_name(PlaceLine::FILE),
+            Arc::clone(&self.desk.room),
+            Arc::new(self.desk.tasks.clock().clone()),
+        );
         Overtime {
             store: Arc::clone(self.desk.store.reading()),
             room: Arc::clone(&self.desk.room),
-            runs: self.runs(),
+            runs: Arc::new(RowRuns::of(Some(self.runs()))),
+            line: Arc::new(line.unwrap()),
             build: Build::at(build),
             sends: self.desk.duties.sends.clone(),
         }

@@ -14,6 +14,8 @@ use co_ledger::{
     stages::{
         TimeParts,
         TimeUsed,
+        WorkPart,
+        WorkParts,
     },
     times::{
         TimeGiven,
@@ -110,11 +112,18 @@ fn rows_taken_together_add_up_and_one_without_a_time_is_named() -> Outcome {
 }
 
 /// A row's time tells what it went to at the moment it is read, and the wait after its last merge as none of it. Breaks:
-/// count the wait after the merge as used; leave the running part where it stood; or name another part than the longest.
+/// count the wait after the merge as used; leave the running part where it stood, or that of the work; or name another part
+/// than the longest.
 #[test]
 fn a_row_s_time_tells_its_parts() -> Result<(), Box<dyn Error>> {
     let parts = TimeParts {
         work: Minutes(25),
+        of_work: Some(WorkParts {
+            writing: Minutes(5),
+            tests: Minutes(12),
+            place: Minutes(0),
+            mends: Minutes(8),
+        }),
         reviews: Minutes(40),
         queue: Minutes(5),
     };
@@ -124,11 +133,12 @@ fn a_row_s_time_tells_its_parts() -> Result<(), Box<dyn Error>> {
         parts,
         at: at.into(),
         runs: None,
+        works: None,
         merged: Some(at.into()),
     };
     assert_eq!(
         merged.at(at + SignedDuration::from_hours(8)).to_string(),
-        "1 h 10 min of 55 min used: 25 min of work, 40 min for reviews, 5 min in queues; 15 min over; merged 8 h ago"
+        "1 h 10 min of 55 min used: 25 min of work, 12 min of it in its own test runs, 40 min for reviews, 5 min in queues; 15 min over; merged 8 h ago"
     );
     assert_eq!(parts.longest(), TimePart::Reviews);
     let running = TimeUsed {
@@ -138,7 +148,17 @@ fn a_row_s_time_tells_its_parts() -> Result<(), Box<dyn Error>> {
     };
     assert_eq!(
         running.at(at + SignedDuration::from_mins(50)).to_string(),
-        "2 h of 55 min used: 25 min of work, 40 min for reviews, 55 min in queues; 1 h 5 min over"
+        "2 h of 55 min used: 25 min of work, 12 min of it in its own test runs, 40 min for reviews, 55 min in queues; 1 h 5 min over"
+    );
+    let mending = TimeUsed {
+        runs: Some(TimePart::Work),
+        works: Some(WorkPart::Mends),
+        ..running
+    };
+    assert_eq!(
+        mending.at(at + SignedDuration::from_mins(20)).to_string(),
+        "1 h 30 min of 55 min used: 45 min of work, 28 min of it in mends after a review, 40 min for reviews, 5 min in \
+         queues; 35 min over"
     );
     Ok(())
 }
