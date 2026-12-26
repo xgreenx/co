@@ -94,6 +94,13 @@ impl Lint {
             reads: &[".rs"],
             finds: Finds::InFile(|file| file.stored_forms()),
         },
+        Lint {
+            name: "ask-in-loop",
+            question: "Can one ask give all, or can they run side by side?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.asks_in_loops()),
+        },
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.

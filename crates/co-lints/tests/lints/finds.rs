@@ -182,3 +182,98 @@ fn a_type_that_is_not_stored_is_passed_over() {
     };
     assert_eq!(finds("stored-form", &tests), []);
 }
+
+/// What is named in a new file that holds one function with `body`.
+fn asks(body: &str) -> Vec<String> {
+    let code = format!("impl Oven {{\nasync fn bakes(&self) {{\n{body}\n}}\n}}");
+    let finds = finds("ask-in-loop", &edited("", &code));
+    finds.into_iter().map(|find| find.key).collect()
+}
+
+/// Break: drop one of the ways to ask, or a loop that is a call of an iterator.
+#[test]
+fn a_loop_that_asks_for_each_item_is_named_by_what_it_calls() {
+    for (body, called) in [
+        ("for bun in &buns { here.git(&[\"show\", bun])?; }", "git"),
+        (
+            "for bun in buns { Command::new(\"cat\").arg(bun).status()?; }",
+            "new",
+        ),
+        (
+            "for bun in buns { sqlx::query(PUT).bind(bun).execute(&pool).await?; }",
+            "execute",
+        ),
+        (
+            "for bun in &buns { let heat = oven.heat(bun).call().await?; }",
+            "call",
+        ),
+        ("for bun in &buns { self.sells(bun).await?; }", "sells"),
+        (
+            "for bun in buns { self.git(bun); oven.heat(bun).await; }",
+            "git",
+        ),
+        ("buns.iter().map(|bun| clone.git(&[bun])).collect()", "git"),
+        ("while hot { for bun in &buns { gh(bun); } }", "gh"),
+    ] {
+        assert_eq!(asks(body), [format!("bakes::{called}")], "{body}");
+    }
+}
+
+/// Breaks: take every call that is waited for as an ask; count a list in the code, a try or a batch as items; count what
+/// runs side by side; or take a closure of an `Option` for a loop.
+#[test]
+fn a_loop_that_asks_nobody_once_for_each_item_is_passed_over() {
+    for body in [
+        "for bun in &buns { tray.push(bun.clone()); }",
+        "for bun in buns { sender.send(bun); room.lock().await; }",
+        "for bun in baking { bun.await?; }",
+        "for _ in &buns { here.git(&[\"status\"])?; }",
+        "for try_ in 0..3 { oven.heat().await?; }",
+        "for name in [\"a\", \"b\"] { here.git(&[name])?; }",
+        "for kind in Bun::ALL { here.git(&[kind.name()])?; }",
+        "for some in buns.chunks(50) { oven.heat(some).await?; }",
+        "for bun in buns { set.spawn(async move { oven.heat(bun).await }); }",
+        "for bun in buns { tokio::spawn(oven.heat(bun)); }",
+        "let baked = buns.iter().map(|bun| async { oven.heat(bun).await });",
+        "bun.map(|bun| here.git(&[bun]))",
+        "for bun in here.git(&[\"ls-files\"])?.lines() { tray.push(bun); }",
+        "for bun in buns { kitchen::Command::Bake(bun); }",
+    ] {
+        assert_eq!(asks(body), [""; 0], "{body}");
+    }
+}
+
+/// Breaks: look at the loop's own calls alone; take a function of the file that asks nobody for one that does, or an async one that nobody waits for; name an inner
+/// loop's ask at the outer one too; or read the tests.
+#[test]
+fn a_loop_asks_through_the_functions_of_its_file() {
+    let code = "
+fn heats(bun: &Bun) { reads(bun); }
+fn reads(bun: &Bun) { Command::git(&[bun]); }
+async fn counts(bun: &Bun) -> usize { bun.len() }
+mod shop { async fn sells(bun: &Bun) { till.rings(bun).await; } }
+fn sells(bun: &Bun) -> bool { bun.cold }
+async fn bakes(trays: &[Tray]) {
+    for tray in trays {
+        for bun in tray {
+            heats(bun);
+            counts(bun).await;
+        }
+        for bun in tray {
+            sells(bun);
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    fn bakes(buns: &[Bun]) { for bun in buns { heats(bun); } }
+}
+#[test]
+fn it_bakes() { for bun in buns() { heats(bun); } }
+";
+    assert_eq!(
+        told(&finds("ask-in-loop", &edited("", code))),
+        ["10: a loop in `bakes` calls `heats` once for each item"]
+    );
+    assert_eq!(finds("ask-in-loop", &edited(code, code)), []);
+}
