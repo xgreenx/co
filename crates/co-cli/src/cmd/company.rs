@@ -70,7 +70,6 @@ use co_watch::calls::CallsRoute;
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{ApprovedRoute, GitHubEvent, GitHubRoute};
 use co_watch::leftapprovals::LeftApprovals;
-use jiff::tz::TimeZone;
 use thiserror::Error;
 
 use crate::about::About;
@@ -2254,10 +2253,6 @@ impl Post<'_, '_> {
                 unordered.join(", ")
             ))?;
         }
-        let today = self.place.now().to_zoned(TimeZone::UTC).date();
-        let dated = planned.dated(today);
-        self.out
-            .print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
         if file != HandFile::Plan || diff.is_empty() {
             return Ok(());
         }

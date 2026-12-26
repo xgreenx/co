@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 
 use co_store::{Label, Outside, OwnerCell, Plain, Plan, Row, Untyped};
-use jiff::civil::date;
 
 /// The one row of a plan whose label is `label` and state `state`.
 fn row(label: &str, state: &str) -> Row {
@@ -30,44 +29,6 @@ fn a_row_s_text_falls_into_its_sentences() {
         ]
     );
     assert_eq!(sentences("A. one"), ["one"]);
-}
-
-/// Break: read the first day alone; a case-sensitive `due`; no marks between the two.
-#[test]
-fn a_row_is_due_on_each_day_its_text_names_after_due() {
-    let due = row(
-        "A. One, due 2026-12-24 07:00 UTC, then **Due** 2026-12-26 and due **2027-01-05**",
-        "open",
-    );
-    let days = [date(2026, 12, 24), date(2026, 12, 26), date(2027, 1, 5)];
-    assert_eq!(due.due().into_iter().collect::<Vec<_>>(), days);
-    assert!(due.undated().is_empty());
-}
-
-/// Break: match `due` inside a word, or any day of the text.
-#[test]
-fn a_day_with_no_due_before_it_is_no_due_day() {
-    let none = row(
-        "A. Merged 2026-12-24, overdue 2026-12-24, due 07:00 UTC, due by lunch",
-        "open",
-    );
-    assert!(none.due().is_empty() && none.undated().is_empty());
-}
-
-/// Break: drop what does not parse, and a day with no year is lost without a word.
-#[test]
-fn a_day_with_no_year_or_in_no_calendar_is_named_as_undated() {
-    let short = row("A. One, due 12-24 17:17Z, due 2026-02-30, due 2026-12-24", "open");
-    assert_eq!(short.undated().into_iter().collect::<Vec<_>>(), ["12-24", "2026-02-30"]);
-    assert_eq!(short.due().into_iter().collect::<Vec<_>>(), [date(2026, 12, 24)]);
-}
-
-/// Break: read a dropped row; pass over a done one.
-#[test]
-fn a_dropped_row_is_due_on_no_day_and_a_done_one_is() {
-    let dropped = row("A. One, due 2026-12-24, due 12-25", "Dropped");
-    assert!(dropped.due().is_empty() && dropped.undated().is_empty());
-    assert_eq!(row("A. One, due 2026-12-24", "done").due().len(), 1);
 }
 
 /// Break: read a changed row's owner no more, and every member hears of each new row.
@@ -529,7 +490,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         "Cart | dev-1 | any | waiting".to_owned(),
         "Till | dev-1 | any | in review".to_owned(),
         "Sign | dev-1 | any | parked till Monday".to_owned(),
-        "Lamp | dev-1 | any | held (the owner thinks it over)".to_owned(),
+        "Lamp | dev-1 | any | held (until Q-0007)".to_owned(),
         "Door the new | dev-1 | any | in progress".to_owned(),
         format!("Gate | {took} | any | open"),
         "Shelf | dev-1 | any | open".to_owned(),
@@ -537,7 +498,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         "Roof | dev-1 | any | dropped".to_owned(),
         "Kiln again | free (developer) | any | open".to_owned(),
         format!("Rail | {took} | any | open"),
-        "Rail | dev-2 | any | held (the paint dries)".to_owned(),
+        "Rail | dev-2 | any | held (until run 128)".to_owned(),
         format!("Oven | {took} | any | done"),
         format!("Oven anew | {took} | any | open"),
         "Mill anew | dev-2 (took; was free (developer)) | any | open".to_owned(),
@@ -561,7 +522,7 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
             (
                 "Sign".to_owned(),
                 vec![Untyped::State("parked till Monday".to_owned())],
-                line("Sign | dev-1 | any | held (parked till Monday)")
+                None
             ),
             (
                 "Gate".to_owned(),
@@ -595,17 +556,18 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
 }
 
 /// Breaks: let a name no plan has through, or the owner with no question; refuse a row of another plan, a question, a
-/// request or a day; mend one fault of a row alone.
+/// request or a run; mend one fault of a row alone.
 #[test]
 fn an_after_cell_names_only_what_co_can_watch() {
     let before = ["Core | dev-1 | any | open"];
     let after = [
         "Core | dev-1 | any | open",
-        "Cart | dev-1 | Core, T-0002 Ink, Q-0012, 2026-12-31, https://github.com/acme/shop/pull/7 | open",
+        "Cart | dev-1 | Core, T-0002 Ink, Q-0012, run 128, https://github.com/acme/shop/pull/7 | open",
         "Till | dev-1 | Core, the paint dries | open",
         "Sign | dev-1 | owner | open",
         "Lamp | dev-1 | T-0002 Quill | open",
         "Rack | dev-1 | Core, the rain stops | waiting",
+        "Mast | dev-1 | 2026-12-31 | open",
     ];
     let cell = |text: &str| Some(format!("| {text} | 3 |"));
 
@@ -635,8 +597,39 @@ fn an_after_cell_names_only_what_co_can_watch() {
                 ],
                 cell("Rack | dev-1 | Core | open")
             ),
+            (
+                "Mast".to_owned(),
+                vec![Untyped::Unnamed("2026-12-31".to_owned())],
+                cell("Mast | dev-1 | any | open")
+            ),
         ]
     );
+}
+
+/// Breaks: let a hold through that names nothing, a day or the owner without a question; refuse one that names a request, a
+/// question, a release or a run, or one that stands as it stood.
+#[test]
+fn a_hold_names_something_that_co_can_see_end() {
+    let old = "Mark | dev-1 | any | held (the paint dries)";
+    let before = ["Lamp | dev-1 | any | open", old];
+    let hold = |state: &str| typed(&before, &[&format!("Lamp | dev-1 | any | {state}"), old], &[]);
+    let endless = |owner| [("Lamp".to_owned(), vec![Untyped::Endless { owner }], None)];
+    for state in [
+        "held (the trials end first)",
+        "held (until 2126-12-31)",
+        "held (until Door is done)",
+    ] {
+        assert_eq!(hold(state), endless(false), "{state}");
+    }
+    assert_eq!(hold("held (the owner looks at the page)"), endless(true));
+    for names in [
+        "https://github.com/o/r/pull/1 merges first",
+        "Q-0001, which the owner answers",
+        "until release:o/r@v1.2 is out",
+        "until run 128 is over",
+    ] {
+        assert_eq!(hold(&format!("held ({names})")), [], "{names}");
+    }
 }
 
 /// Breaks: look for a circle in the row's own plan alone, or follow a done row's waits; refuse a second open row of one
@@ -652,7 +645,7 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
     let after = [
         "Cart | dev-1 | T-0002 Ink | open",
         "Till | dev-1 | any | open",
-        "Till | dev-2 | any | held (the paint dries)",
+        "Till | dev-2 | any | held (until run 128)",
         "Sign | dev-1 | Till, Roof | open",
         "Roof | dev-1 | Sign | done",
         "Lamp | dev-1 | any | open",
@@ -704,7 +697,7 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
             .as_str(),
         )
     };
-    let Ok(typed) = two("held (the rain)").typed(&two("open"), "T-0001", none);
+    let Ok(typed) = two("held (until run 128)").typed(&two("open"), "T-0001", none);
     assert_eq!(typed, []);
 
     let was = Plan::from(

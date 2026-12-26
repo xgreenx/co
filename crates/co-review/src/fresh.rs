@@ -391,7 +391,7 @@ impl FreshStart<'_> {
             .into_iter()
             .map(|(session, over)| (wrote(&session, over.at()), session, over))
             .collect();
-        let board = Board::of(Crew::of(roster, allowance).past_hold(), open, plan, store.now(), &told)?;
+        let board = Board::of(Crew::of(roster, allowance).past_hold(), open, plan, &told)?;
         let due = awaiting.into_iter().filter_map(|(wrote, session, over)| {
             let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
             let writes = board.to_start(member).iter().any(|row| {

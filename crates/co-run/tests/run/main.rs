@@ -528,6 +528,62 @@ fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
     assert_eq!(look(), Standing::First(1));
 }
 
+/// Breaks: settle no run at an add; settle one that goes on, or one after it; give a number below
+/// it once the last one given is lost.
+#[test]
+fn no_look_opens_a_run_that_was_over_at_the_last_add() {
+    let machine = Machine::new();
+    let numbers = || {
+        let seen = machine.runs.unsettled().expect("the runs");
+        seen.iter().map(|seen| seen.entry.id).collect::<Vec<_>>()
+    };
+    let over = machine.add(machine.what(&["true"]));
+    machine.ended(over);
+    let going = machine.add(machine.talking("going"));
+    machine.started("going");
+    let after = machine.add(machine.what(&["true"]));
+    assert_eq!(numbers(), [going, after]);
+    // It waits for the one that goes on, in the same clone.
+    machine.go("going");
+    machine.ended(going);
+    machine.ended(after);
+    let last = machine.add(machine.what(&["true"]));
+    machine.ended(last);
+    assert_eq!(numbers(), [last]);
+    for id in [over, going, after, last] {
+        fs::remove_file(machine.path(&format!("runs/{id}.json"))).expect("its file");
+    }
+    fs::remove_file(machine.path("runs/order")).expect("the last number");
+    let next = machine.add(machine.what(&["true"]));
+    assert_eq!(next, last);
+    machine.ended(next);
+}
+
+/// Break: settle a run that went alone as soon as it is over.
+#[test]
+fn a_run_that_went_alone_is_read_until_it_makes_no_run_a_further_part() {
+    let machine = Machine::new();
+    let alone = What {
+        alone: true,
+        ..machine.what(&["true"])
+    };
+    let first = machine.add(alone);
+    machine.ended(first);
+    let unsettled = |minutes| {
+        let later = SystemClock.now() + SignedDuration::from_mins(minutes);
+        machine.leaves(
+            machine
+                .runs
+                .add(machine.what(&["true"]), later.into())
+                .expect("a place"),
+        );
+        let seen = machine.runs.unsettled().expect("the runs");
+        seen.iter().any(|seen| seen.entry.id == first)
+    };
+    assert!(unsettled(9));
+    assert!(!unsettled(11));
+}
+
 /// Break: remember no run that is over.
 #[test]
 fn a_run_that_is_over_is_read_once() {
@@ -1617,7 +1673,9 @@ fn a_run_s_files_go_a_week_after_its_end_and_its_number_stays_taken() {
     // The one that waits keeps its files, however long.
     assert_eq!(
         files,
-        ["2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order"]
+        [
+            "2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order", "settled"
+        ]
     );
     assert_eq!((waiting.id(), next.id()), (2, 3));
 }
