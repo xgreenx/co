@@ -275,12 +275,9 @@ impl Costs {
 
 impl Duty for Costs {
     const NAME: &'static str = "costs";
+    const EVERY: Duration = EVERY;
     type Told = CostsTold;
     type Error = CostsError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, told: &mut CostsTold, now: Timestamp) -> Result<Vec<Tell>, CostsError> {
         self.due |= self.write(now)?;

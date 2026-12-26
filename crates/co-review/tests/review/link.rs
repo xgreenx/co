@@ -15,7 +15,7 @@ use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, step, subject, verdic
 use co_github::Login;
 use co_review::company::CompanyError;
 use co_review::link::{Link, LinkedFrom, Linking};
-use co_review::pr_row::{RowLine, RowOfPr};
+use co_review::pr_row::{JoinedRows, RowLine, RowOfPr};
 use co_store::roster::Change;
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
@@ -804,5 +804,44 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
         RowOfPr::Named(vec!["A".into(), "B".into()]),
         "row A stays, though only B is written yet"
     );
+    Ok(())
+}
+
+/// Breaks: bring no row for a branch without a request; take one of several; take another member's; or let the author's next
+/// link drop what was joined.
+#[test]
+fn a_joined_change_brings_its_row_and_the_author_s_link_keeps_it() -> Outcome {
+    let desk = Desk::open()?;
+    let took = |name: &str| format!("{name} (took; was free (developer))");
+    let (author, joiner) = (took("dry-developer"), took("dry-team-lead"));
+    let (a, b, c) = (
+        ("A", author.as_str(), "", "open"),
+        ("B", joiner.as_str(), "", "open"),
+        ("C", joiner.as_str(), "", "open"),
+    );
+    desk.plan(&[a, b])?;
+    let into = pull(URL);
+    let rows = desk.co("team-lead").rows_to_join(&into, &[])?;
+    assert_eq!(rows, ["B"]);
+    let why = desk.co("team-lead").rows_to_join(&into, &["A".to_owned()]);
+    assert!(why.is_err_and(|why| why.to_string().contains("A is no open row of yours")));
+    assert_eq!(
+        desk.co("team-lead").rows_go_along(JoinedRows::Named(&rows), &into)?,
+        ["B"]
+    );
+
+    let task: TaskId = desk.task.parse()?;
+    let mut co = desk.co("developer");
+    let named = co.open_row(&task, "A")?;
+    co.row_of(&task, &into, Some(named))?;
+    let mut kept = desk.store().load(&desk.task)?.rows_of(&into).to_vec();
+    kept.sort();
+    assert_eq!(kept, ["A", "B"]);
+
+    desk.plan(&[a, b, c])?;
+    let why = desk.co("team-lead").rows_to_join(&into, &[]);
+    assert!(why.is_err_and(|why| why.to_string().ends_with("of B, C")));
+    let both = ["B".to_owned(), "C".to_owned()];
+    assert_eq!(desk.co("team-lead").rows_to_join(&into, &both)?, both);
     Ok(())
 }
