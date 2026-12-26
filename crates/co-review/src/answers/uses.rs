@@ -17,7 +17,19 @@ pub(crate) struct ToldUses {
 
 impl fmt::Display for ToldUses {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Found { used, too_many } = &self.found;
+        let Found {
+            used,
+            too_many,
+            unread,
+            ..
+        } = &self.found;
+        if !unread.is_empty() {
+            writeln!(
+                f,
+                "nobody can tell who uses the names of {}: co reads those of Rust alone.",
+                unread.join(", ")
+            )?;
+        }
         if let Some(names) = too_many {
             writeln!(f, "nobody looked who uses {names} of the change: they are too many.")?;
         }
