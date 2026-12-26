@@ -101,7 +101,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
         case,
         judged,
         seconds: 60,
-        cents: Some(10),
+        cents: 10,
     };
     let scored = [
         run(&today, &wallet, Some(&hit)),
@@ -179,7 +179,7 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
         case: name(case),
         run: number,
         seconds: 90,
-        cents: Some(25),
+        cents: 25,
         ended,
     };
     let drawn = Drawn {

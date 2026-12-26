@@ -1347,7 +1347,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run stop --re M-0002",
                 "run call",
                 "agent",
-                "research agree wallet --dollars 1",
                 "research new wallet",
                 "research run wallet --arms today,new-way --cases better-known",
                 "research show wallet",
@@ -1358,6 +1357,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (
             QueueCheck::Forward,
             &[
+                "research agree wallet --dollars 1",
                 "page live",
                 "version 0.3.0",
                 "tell T-0001 --body-file -",

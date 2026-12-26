@@ -174,7 +174,9 @@ impl Ready<'_> {
     /// ends with the last of them, or once their time is over.
     pub fn run(&self, research: &Research, start: &Start<'_>) -> Result<Ran, RoundError> {
         let mut agents = Vec::new();
-        for (Ask { arm, case }, (number, run)) in self.round.asks().zip(self.round.numbers()) {
+        for (Ask { arm, case }, (number, run)) in
+            self.round.asks().zip(self.round.numbers())
+        {
             let card = start.cards.get(&arm.role);
             let code = self.codes.get(&case.name);
             let (Some(card), Some(code)) = (card, code) else {

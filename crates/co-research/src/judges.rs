@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    fmt,
     fs::{
         File,
         TryLockError,
@@ -47,9 +48,20 @@ pub struct Judged {
     pub spent: Vec<Spent>,
 }
 
+impl fmt::Display for Judged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (number, why) in &self.missed {
+            writeln!(f, "- {number} has no score: {why}")?;
+        }
+        Ok(())
+    }
+}
+
 /// Holds a research for one run, until it is dropped or its process ends.
 #[derive(Debug)]
-pub struct Held(File);
+pub struct Held {
+    _file: File,
+}
 
 impl Research {
     const HELD: &str = "held";
@@ -59,7 +71,7 @@ impl Research {
         let path = self.folder().join(Research::HELD);
         let file = File::create(&path).map_err(ResearchError::unread(&path))?;
         match file.try_lock() {
-            Ok(()) => Ok(Held(file)),
+            Ok(()) => Ok(Held { _file: file }),
             Err(TryLockError::WouldBlock) => {
                 Err(ResearchError::Running(self.folder().to_owned()))
             }
@@ -67,18 +79,35 @@ impl Research {
         }
     }
 
-    /// Each round with an answer that no judge has scored yet, with whose its answers are.
-    pub fn left(&self, plan: &Plan) -> Result<Vec<(RoundFolder, Drawn)>, RoundError> {
+    /// Each round with answers that no judge has scored yet.
+    pub fn left(&self, plan: &Plan) -> Result<Vec<Left>, RoundError> {
         let mut left = Vec::new();
-        for round in self.rounds()? {
-            if let Some(drawn) = round.drawn()?
-                && !round.unscored(plan, &drawn)?.is_empty()
-            {
-                left.push((round, drawn));
+        for folder in self.rounds()? {
+            let Some(drawn) = folder.drawn()? else {
+                continue;
+            };
+            let answers = folder.unscored(plan, &drawn)?.len();
+            if answers > 0 {
+                left.push(Left {
+                    folder,
+                    drawn,
+                    answers,
+                });
             }
         }
         Ok(left)
     }
+}
+
+/// A round with answers that no judge has scored yet.
+#[derive(Debug)]
+pub struct Left {
+    /// The round.
+    pub folder: RoundFolder,
+    /// Whose its answers are.
+    pub drawn: Drawn,
+    /// How many lack their score.
+    pub answers: usize,
 }
 
 impl RoundFolder {

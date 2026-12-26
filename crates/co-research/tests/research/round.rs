@@ -209,15 +209,15 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
     };
     let first = desk.research.next_round().unwrap();
     let runs = vec![
-        run("today", Some(120), Ended::Answered),
-        run("new-way", Some(80), Ended::Over),
-        run("new-way", None, Ended::Late),
+        run("today", 120, Ended::Answered),
+        run("new-way", 80, Ended::Over),
+        run("new-way", 100, Ended::Late),
     ];
     first.tell(&Drawn { runs }).unwrap();
     desk.research.next_round().unwrap();
     let past = Past::of(&desk.research, &plan).unwrap();
     assert_eq!(past.asked, self::past(&[("today", SEEN[0])]).asked);
-    assert_eq!((past.steps, past.dollars), ((1, 1.2), 2.0));
+    assert_eq!((past.steps, past.dollars), ((1, 1.2), 3.0));
 }
 
 /// Breaks: let a round cost more than the manager agreed to, or than what is left of the research; or count a yes to less
@@ -257,10 +257,13 @@ fn an_agent_has_more_than_a_mean_step_and_all_shares_fit_the_round() {
         round: 12.0,
         before: 0.0,
     };
-    let shares = round.shares(price.most());
+    let shares = round.shares(price.most(), 0);
     // Twelve answers of one step, a dollar each with its judge.
     assert_eq!(round.asks().count(), 12);
     assert_eq!(shares.step, Cents(120));
     assert_eq!(shares.judge, Cents(30));
     assert!(12 * (shares.step.0 + shares.judge.0) <= 1800);
+    // The judges of answers that an earlier round left are paid by it too.
+    let shares = round.shares(price.most(), 12);
+    assert_eq!((shares.step, shares.judge), (Cents(100), Cents(25)));
 }

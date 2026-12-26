@@ -26,6 +26,7 @@ use co_research::{
     Dollars,
     Ended,
     Judged,
+    Left,
     Name,
     NoRound,
     Part,
@@ -35,8 +36,10 @@ use co_research::{
     ROUND,
     Ran,
     Research,
+    ResearchError,
     ResearchToml,
-    RoundFolder,
+    RoundError,
+    Shares,
     Start,
     WITHIN,
 };
@@ -85,8 +88,8 @@ pub enum ResearchCommand {
         #[arg(long)]
         dollars: Dollars,
     },
-    /// Starts all agents of the next round at once, then a judge for each answer, and prints the table. It ends within ten
-    /// minutes, with what is there.
+    /// Starts all agents of the next round at once, then a judge for each answer, and prints the table. Answers
+    /// that an earlier round left without a score get their judges first. It ends within ten minutes, with what is there.
     Run {
         /// Its name.
         name: Name,
@@ -168,66 +171,100 @@ impl Command for ResearchCommand {
             ResearchCommand::Run { name, arms, cases } => {
                 let research = Research::at(&researches, &name);
                 let plan = research.plan(&build.roles()?)?;
+                let _held = research.hold()?;
                 let past = Past::of(&research, &plan)?;
                 let part = Part { arms, cases };
-                let price = plan.round(&part, &past)?.price(&past, &settings);
-                let ahead = Budget::of(build)?.ahead(home, ctx.company.now());
-                let roster = ctx.company.reader()?.roster()?;
-                let agreed = roster
-                    .agreed
-                    .get(&(name.to_string(), research.next_number()?))
-                    .map(|agreed| Dollars(Cents(agreed.cents)));
-                let yes = Yes::to(&price, &settings, &ahead);
-                let cap = match (&yes, agreed) {
-                    (Some(_), None) => None,
-                    _ => price.cap(&settings, agreed),
-                };
-                let Some(cap) = cap else {
-                    let yes = yes.map_or_else(
-                        || "The manager agreed to less than it may need.".to_owned(),
-                        |yes| yes.to_string(),
-                    );
-                    return Err(Refusal::new(format!(
-                        "co research: {yes} It is said with `co research agree {name} --dollars {}`.",
-                        price.most().ceil()
-                    )));
+                let mut left = research.left(&plan)?;
+                let round = match plan.round(&part, &past) {
+                    Err(NoRound::AllAsked) if !left.is_empty() => None,
+                    round => Some(round?),
                 };
                 let cards = Cards::of(&ctx.company, &plan)?;
-                let questions = Questions::of(build)?;
-                let round = research.begin(&plan, &part, &past)?;
-                let shares = round.shares(cap);
-                let folder = research.next_round()?;
+                let mut shares = Shares::of_step(settings.step_dollars);
+                let mut ready = None;
+                if let Some(round) = round {
+                    let price = round.price(&past, &settings);
+                    let ahead = Budget::of(build)?.ahead(home, ctx.company.now());
+                    let roster = ctx.company.reader()?.roster()?;
+                    let agreed = roster
+                        .agreed
+                        .get(&(name.to_string(), research.next_number()?))
+                        .map(|agreed| Dollars(Cents(agreed.cents)));
+                    let yes = Yes::to(&price, &settings, &ahead);
+                    let cap = match (&yes, agreed) {
+                        (Some(_), None) => None,
+                        _ => price.cap(&settings, agreed),
+                    };
+                    let Some(cap) = cap else {
+                        let yes = yes.map_or_else(
+                            || "The manager agreed to less than it may need.".to_owned(),
+                            |yes| yes.to_string(),
+                        );
+                        return Err(Refusal::new(format!(
+                            "co research: {yes} It is said with `co research agree {name} --dollars {}`.",
+                            price.most().ceil()
+                        )));
+                    };
+                    shares =
+                        round.shares(cap, left.iter().map(|left| left.answers).sum());
+                    ready = Some(round.ready(Questions::of(build)?.as_ref())?);
+                    research.begin(&plan, &part, &past)?;
+                }
                 let began = Instant::now();
-                let start = Start {
-                    runner: &System::default(),
+                let runner = System::default();
+                let start = |within: Duration, each_step| Start {
+                    runner: &runner,
                     home,
                     env: ctx.company.env(),
                     cards: &cards.0,
-                    questions: questions.as_ref(),
-                    within: WITHIN,
-                    each_step: shares.step,
+                    within: within.saturating_sub(began.elapsed()),
+                    each_step,
                 };
-                let ran = round.run(&folder, &start)?;
-                let judges = Start {
-                    within: ROUND.saturating_sub(began.elapsed()),
-                    each_step: shares.judge,
-                    ..start
+                let mut spent = Vec::new();
+                for Left {
+                    folder,
+                    drawn,
+                    answers,
+                } in &mut left
+                {
+                    // The agents of the round after them have the rest of the time.
+                    let judges = start(ROUND.saturating_sub(WITHIN), shares.judge);
+                    let judged = folder.judge(&plan, drawn, &judges)?;
+                    let scored = *answers - judged.missed.len();
+                    let folder = folder.path().display();
+                    ctx.out.print(format_args!(
+                        "{scored} of the {answers} answers without a score have one now: {folder}\n{judged}"
+                    ))?;
+                    spent.extend(judged.spent);
+                }
+                let table = match ready {
+                    Some(ready) => {
+                        let mut ran =
+                            ready.run(&research, &start(WITHIN, shares.step))?;
+                        let judges = start(ROUND, shares.judge);
+                        let judged = ran.folder.judge(&plan, &mut ran.drawn, &judges)?;
+                        let took = began.elapsed();
+                        let (ran, judged) = (&ran, &judged);
+                        ctx.out.print(Told { ran, judged, took })?;
+                        spent.extend(ran.spent.iter().chain(&judged.spent).cloned());
+                        Some(ran.folder.table(&plan, &ran.drawn)?)
+                    }
+                    None => match left.last() {
+                        Some(Left { folder, drawn, .. }) => {
+                            Some(folder.table(&plan, drawn)?)
+                        }
+                        None => None,
+                    },
                 };
-                let judged = folder.judge(&plan, &ran.drawn, &judges)?;
-                for spent in ran.spent.iter().chain(&judged.spent) {
+                for spent in spent {
                     if let Err(error) = ctx.company.add_job(&spent.job(ctx.company.now()))
                     {
                         tracing::warn!(%error, "co research: `co usage` does not count a step");
                     }
                 }
-                let told = Told {
-                    folder: &folder,
-                    ran: &ran,
-                    judged: &judged,
-                    took: began.elapsed(),
-                };
-                let table = folder.table(&plan, &ran.drawn)?;
-                ctx.out.print(format_args!("{told}{table}"))?;
+                if let Some(table) = table {
+                    ctx.out.print(table)?;
+                }
             }
             ResearchCommand::Show { name } => {
                 let research = Research::at(&researches, &name);
@@ -239,6 +276,8 @@ impl Command for ResearchCommand {
                     .unwrap_or_default();
                 let next = Next {
                     past: Past::of(&research, &plan)?,
+                    left: research.left(&plan)?.iter().map(|left| left.answers).sum(),
+                    questions: Questions::of(build)?,
                     plan: &plan,
                     ahead: Budget::of(build)?.ahead(home, ctx.company.now()),
                     ordinary,
@@ -254,6 +293,10 @@ impl Command for ResearchCommand {
 struct Next<'p> {
     plan: &'p Plan,
     past: Past,
+    /// The answers of the rounds before it that have no score yet.
+    left: usize,
+    /// What the company asks its reviewers.
+    questions: Option<Questions>,
     /// How far the accounts are ahead of their weeks.
     ahead: Result<Option<Ahead>, PaceError>,
     /// The questions that the company asks anyway.
@@ -261,17 +304,28 @@ struct Next<'p> {
 }
 
 impl Next<'_> {
-    fn told(&self, settings: &ResearchToml) -> Result<String, NoRound> {
+    fn told(&self, settings: &ResearchToml) -> Result<String, RoundError> {
         let Next {
             plan,
             past,
+            left,
+            questions,
             ahead,
             ordinary,
         } = self;
-        let round = plan.round(&Part::default(), past)?;
+        let left = match left {
+            0 => String::new(),
+            left => format!(
+                "`co research run` first gives {left} earlier answers their judges.\n"
+            ),
+        };
+        let round = match plan.round(&Part::default(), past) {
+            Err(NoRound::AllAsked) if !left.is_empty() => return Ok(left),
+            round => round.map_err(ResearchError::from)?,
+        };
         let price = round.price(past, settings);
         let mut told = format!(
-            "{}\nThe next round asks for {} answers at once, for about ${:.2}, at most ${:.2}:\n",
+            "{}\n{left}The next round asks for {} answers at once, for about ${:.2}, at most ${:.2}:\n",
             plan.question.trim(),
             round.asks().count(),
             price.round,
@@ -298,6 +352,9 @@ impl Next<'_> {
         }
         if let Some(yes) = Yes::to(&price, settings, ahead) {
             told += &format!("{yes}\n");
+        }
+        if let Err(refused) = round.ready(questions.as_ref()) {
+            told += &format!("It can't start yet: {refused}\n");
         }
         Ok(told)
     }
@@ -359,7 +416,6 @@ impl Cards {
 
 /// What `co research run` prints of a round above its table.
 struct Told<'r> {
-    folder: &'r RoundFolder,
     ran: &'r Ran,
     judged: &'r Judged,
     took: Duration,
@@ -367,29 +423,20 @@ struct Told<'r> {
 
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Told {
-            folder,
-            ran,
-            judged,
-            took,
-        } = self;
+        let Told { ran, judged, took } = self;
         let runs = &ran.drawn.runs;
         let answered = runs
             .iter()
             .filter(|run| run.ended == Ended::Answered)
             .count();
-        let dollars: f64 = ran
-            .spent
-            .iter()
-            .chain(&judged.spent)
-            .map(|spent| spent.tokens.usd)
-            .sum();
+        let cents: u32 = runs.iter().map(|run| run.cents).sum();
+        let dollars = f64::from(Dollars(Cents(cents)));
         let seconds = took.as_secs();
         writeln!(
             f,
             "{answered} of {} agents answered. The round took {seconds} s and ${dollars:.2}: {}",
             runs.len(),
-            folder.path().display()
+            ran.folder.path().display()
         )?;
         for run in runs {
             match &run.ended {
@@ -403,9 +450,6 @@ impl fmt::Display for Told<'_> {
                 }
             }
         }
-        for (number, why) in &judged.missed {
-            writeln!(f, "- {number} has no score: {why}")?;
-        }
-        Ok(())
+        write!(f, "{judged}")
     }
 }

@@ -26,13 +26,14 @@ use co_fixtures::Program as _;
 use co_research::{
     Drawn,
     Ended,
+    Left,
     Part,
     Past,
     Plan,
     Ran,
     Research,
+    ResearchError,
     RoundError,
-    RoundFolder,
     Start,
 };
 use co_review::sets::Questions;
@@ -161,16 +162,13 @@ impl Desk {
     }
 
     /// Its next round, each agent with `within` and at most `each_step` for a step.
-    fn round(&self, within: Duration, each_step: Cents) -> Outcome<(RoundFolder, Ran)> {
+    fn round(&self, within: Duration, each_step: Cents) -> Outcome<Ran> {
         let questions = Questions::of(&Build::at(self.path("build")))?;
-        let folder = self.research()?.next_round()?;
-        let ran = self.ran(&folder, questions.as_ref(), within, each_step)?;
-        Ok((folder, ran))
+        Ok(self.ran(questions.as_ref(), within, each_step)?)
     }
 
     fn ran(
         &self,
-        folder: &RoundFolder,
         questions: Option<&Questions>,
         within: Duration,
         each_step: Cents,
@@ -179,15 +177,14 @@ impl Desk {
         let round = plan
             .round(&Part::default(), &Past::default())
             .expect("a round");
-        self.starts(questions, within, each_step, |start| {
-            round.run(folder, start)
-        })
+        let ready = round.ready(questions)?;
+        let research = self.research().expect("the research");
+        self.starts(within, each_step, |start| ready.run(&research, start))
     }
 
     /// Does `work` with what the agents and the judges start with.
     fn starts<T>(
         &self,
-        questions: Option<&Questions>,
         within: Duration,
         each_step: Cents,
         work: impl FnOnce(&Start<'_>) -> T,
@@ -205,7 +202,6 @@ impl Desk {
             home: &Home::at(self.path("home")),
             env: &Env(BTreeMap::from(env)),
             cards: &HashMap::from(cards),
-            questions,
             within,
             each_step,
         };
@@ -257,8 +253,9 @@ fn every_agent_of_a_round_runs_at_the_same_time() -> Outcome {
 "#;
     let desk = Desk::new(&format!("{all}{}", answers("a guard", 0.01)))?;
 
-    let (folder, ran) = desk.round(MINUTE, Cents(100))?;
+    let ran = desk.round(MINUTE, Cents(100))?;
 
+    let folder = &ran.folder;
     let each: Vec<usize> = ran.drawn.runs_each().into_values().collect();
     assert_eq!(each, [2, 2, 2, 2]);
     assert!(
@@ -343,7 +340,7 @@ fn today_s_arm_is_asked_what_co_asks_and_a_step_gets_the_answer_before_it() -> O
     Ok(())
 }
 
-/// Breaks: wait for the last agent; drop the answers of the others.
+/// Breaks: wait for the last agent; drop the answers of the others; or count one that was cut off as free.
 #[test]
 fn a_round_ends_in_time_with_what_is_there() -> Outcome {
     let stuck = format!(
@@ -353,13 +350,13 @@ fn a_round_ends_in_time_with_what_is_there() -> Outcome {
     );
     let desk = Desk::new(&stuck)?;
 
-    let (folder, ran) = desk.round(Duration::from_secs(3), Cents(100))?;
+    let ran = desk.round(Duration::from_secs(3), Cents(100))?;
 
     for run in &ran.drawn.runs {
         let late = run.arm.to_string() == "today";
         assert_eq!(run.ended, if late { Ended::Late } else { Ended::Answered });
-        assert_eq!(run.cents, if late { None } else { Some(2) });
-        assert_eq!(folder.answer(run.number).exists(), !late);
+        assert_eq!(run.cents, if late { 100 } else { 2 });
+        assert_eq!(ran.folder.answer(run.number).exists(), !late);
     }
     assert_eq!(ran.drawn.runs.len(), 8);
     assert_eq!(ran.spent.len(), 8);
@@ -371,12 +368,12 @@ fn a_round_ends_in_time_with_what_is_there() -> Outcome {
 fn an_agent_whose_money_is_spent_starts_no_further_step() -> Outcome {
     let desk = Desk::new(&answers("one contract", 0.3))?;
 
-    let (_, ran) = desk.round(MINUTE, Cents(15))?;
+    let ran = desk.round(MINUTE, Cents(15))?;
 
     for run in &ran.drawn.runs {
         let steps = run.arm.to_string() == "two-steps";
         assert_eq!(run.ended, if steps { Ended::Over } else { Ended::Answered });
-        assert_eq!(run.cents, Some(30));
+        assert_eq!(run.cents, 30);
     }
     assert_eq!(desk.seen()?.len(), 8);
     Ok(())
@@ -386,36 +383,40 @@ fn an_agent_whose_money_is_spent_starts_no_further_step() -> Outcome {
 fn a_claude_that_fails_says_why_and_leaves_no_answer() -> Outcome {
     let desk = Desk::new("echo 'signed out' >&2; exit 1")?;
 
-    let (folder, ran) = desk.round(MINUTE, Cents(100))?;
+    let ran = desk.round(MINUTE, Cents(100))?;
 
     for run in &ran.drawn.runs {
+        assert_eq!(run.cents, 0);
         assert!(
             matches!(&run.ended, Ended::Failed(why) if why.contains("signed out")),
             "{run:?}"
         );
-        assert!(!folder.answer(run.number).exists());
+        assert!(!ran.folder.answer(run.number).exists());
     }
     Ok(())
 }
 
-/// Breaks: start the other arms, whose numbers mean nothing without today's.
+/// Breaks: start the other arms, whose numbers mean nothing without today's; or let the refused round use up a number.
 #[test]
-fn a_round_whose_role_is_asked_nothing_today_starts_no_agent() -> Outcome {
+fn a_round_whose_role_is_asked_nothing_today_starts_no_agent_and_leaves_no_folder()
+-> Outcome {
     let desk = Desk::new(&answers("a guard", 0.01))?;
-    let folder = desk.research()?.next_round()?;
 
-    let refused = desk.ran(&folder, None, MINUTE, Cents(100));
+    let refused = desk.ran(None, MINUTE, Cents(100));
 
     assert!(matches!(refused, Err(RoundError::Unasked(role)) if role == "developer"));
     assert!(desk.seen()?.is_empty());
+    assert_eq!(desk.research()?.next_number()?, 1);
     Ok(())
 }
 
-/// Breaks: judge one after the other; drop the scores of the others with one that does not read; tell a judge the arm.
+/// Breaks: keep a judge's cost out of the rounds before; judge one after the other; drop the scores of the others with one that does not read; tell a judge the arm.
 #[test]
 fn every_answer_has_a_judge_who_hears_the_key_and_no_arm() -> Outcome {
     let desk = Desk::new(&answers("a guard", 0.01))?;
-    let (folder, ran) = desk.round(MINUTE, Cents(100))?;
+    let mut ran = desk.round(MINUTE, Cents(100))?;
+    let folder = ran.folder.clone();
+    let research = desk.research()?;
     fs::remove_dir_all(desk.path("home/seen"))?;
     let all = r#"while [ "$(ls "$HOME"/seen/*/whole | wc -l)" -lt 8 ]; do sleep 0.02; done
 "#;
@@ -431,9 +432,19 @@ fn every_answer_has_a_judge_who_hears_the_key_and_no_arm() -> Outcome {
     fs::write(desk.path("home/does"), does)?;
     let plan = desk.plan()?;
 
-    let judged = desk.starts(None, MINUTE, Cents(100), |start| {
-        folder.judge(&plan, &ran.drawn, start)
+    let before = Past::of(&research, &plan)?;
+    let judged = desk.starts(MINUTE, Cents(100), |start| {
+        folder.judge(&plan, &mut ran.drawn, start)
     })?;
+
+    let past = Past::of(&research, &plan)?;
+    // Four answers of one step and four of two, a cent each, and eight judges of two.
+    let cents = [before, past].map(|past| {
+        let cents = [past.steps.1, past.dollars].map(|dollars| (dollars * 100.0).round());
+        (past.steps.0, cents)
+    });
+    assert_eq!(cents, [(12, [12.0, 12.0]), (12, [28.0, 28.0])]);
+    assert_eq!(folder.drawn()?.as_ref(), Some(&ran.drawn));
 
     assert_eq!(judged.spent.len(), 8);
     assert_eq!(judged.missed.len(), 4);
@@ -451,5 +462,63 @@ fn every_answer_has_a_judge_who_hears_the_key_and_no_arm() -> Outcome {
             assert!(!stdin.contains(name) && !argv.contains(name), "{name}");
         }
     }
+    Ok(())
+}
+
+/// Breaks: judge an answer again that has its score; forget what a judge cost that was cut off; or leave an answer without
+/// a score for good.
+#[test]
+fn what_the_judges_of_a_round_leave_is_judged_later_and_once() -> Outcome {
+    let desk = Desk::new(&answers("a guard", 0.01))?;
+    let mut ran = desk.round(MINUTE, Cents(100))?;
+    let (research, plan) = (desk.research()?, desk.plan()?);
+    let mark = answers(
+        r#"{\"mark\": \"hit\", \"false_alarms\": [], \"quotes\": []}"#,
+        0.02,
+    );
+    let stuck = format!(
+        "if grep -q 'right as it is' \"$seen/stdin\"; then exec sleep 60; else {mark}; fi\n"
+    );
+    fs::write(desk.path("home/does"), stuck)?;
+    let before = ran.drawn.clone();
+
+    desk.starts(Duration::from_secs(3), Cents(50), |start| {
+        ran.folder.judge(&plan, &mut ran.drawn, start)
+    })?;
+
+    for (run, before) in ran.drawn.runs.iter().zip(&before.runs) {
+        let late = run.case.to_string() == "ledger";
+        assert_eq!(run.cents - before.cents, if late { 50 } else { 2 });
+    }
+    let mut left = research.left(&plan)?;
+    let [
+        Left {
+            folder,
+            drawn,
+            answers: 4,
+        },
+    ] = left.as_mut_slice()
+    else {
+        return Err(format!("{left:?}").into());
+    };
+    fs::remove_dir_all(desk.path("home/seen"))?;
+    fs::write(desk.path("home/does"), mark)?;
+    let judged =
+        desk.starts(MINUTE, Cents(50), |start| folder.judge(&plan, drawn, start))?;
+    assert!(judged.missed.is_empty());
+    assert_eq!(desk.seen()?.len(), 4);
+    assert!(research.left(&plan)?.is_empty());
+    Ok(())
+}
+
+/// Break: let two runs of one research judge the same answers.
+#[test]
+fn a_research_is_held_by_one_run_until_it_ends() -> Outcome {
+    let desk = Desk::new("")?;
+    let research = desk.research()?;
+    let held = research.hold()?;
+    assert!(matches!(research.hold(), Err(ResearchError::Running(_))));
+    drop(held);
+    research.hold()?;
     Ok(())
 }

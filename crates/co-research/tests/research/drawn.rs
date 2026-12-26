@@ -47,10 +47,10 @@ fn whose_each_answer_is_reads_back_as_it_was_told() -> Outcome {
     };
     let drawn = Drawn {
         runs: vec![
-            run(1, Some(12), Ended::Answered)?,
-            run(2, None, Ended::Late)?,
-            run(3, Some(80), Ended::Over)?,
-            run(4, Some(3), Ended::Failed("signed out".to_owned()))?,
+            run(1, 12, Ended::Answered)?,
+            run(2, 0, Ended::Late)?,
+            run(3, 80, Ended::Over)?,
+            run(4, 3, Ended::Failed("signed out".to_owned()))?,
         ],
     };
 

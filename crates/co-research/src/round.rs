@@ -122,6 +122,17 @@ pub struct Shares {
     pub judge: Cents,
 }
 
+impl Shares {
+    /// Those where a step may cost `dollars`.
+    pub fn of_step(dollars: f64) -> Shares {
+        let step = dollars * 100.0;
+        Shares {
+            step: Cents(step as u32),
+            judge: Cents((step * JUDGE) as u32),
+        }
+    }
+}
+
 /// What a round costs, in dollars at list price.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Price {
@@ -299,13 +310,11 @@ impl<'p> Round<'p> {
         }
     }
 
-    /// What each step and each judge may cost for the whole round to cost no more than `cap` dollars.
-    pub fn shares(&self, cap: f64) -> Shares {
+    /// What each step and each judge may cost for the whole round, with the judges of the `left` answers that an earlier one
+    /// left without a score, to cost no more than `cap` dollars.
+    pub fn shares(&self, cap: f64, left: usize) -> Shares {
         let steps: usize = self.asks().map(|ask| ask.arm.asks.steps()).sum();
-        let step = cap * 100.0 / (steps as f64 + self.asks().count() as f64 * JUDGE);
-        Shares {
-            step: Cents(step as u32),
-            judge: Cents((step * JUDGE) as u32),
-        }
+        let judges = self.asks().count() + left;
+        Shares::of_step(cap / (steps as f64 + judges as f64 * JUDGE))
     }
 }

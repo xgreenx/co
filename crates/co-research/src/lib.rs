@@ -44,6 +44,7 @@ pub use hints::Hint;
 pub use judges::{
     Held,
     Judged,
+    Left,
 };
 pub use lacks::{
     Lack,

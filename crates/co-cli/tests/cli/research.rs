@@ -50,11 +50,12 @@ any = true
 question = [{ name = "owner", text = "Who owns the fact?", card = "cards/architect.md:1" }]
 "#;
 
-/// A claude that keeps its arguments, judges an answer that it is given as a hit, and answers anything else.
+/// A claude that keeps its arguments, judges an answer that it is given as a hit, and answers anything else. With the file
+/// `odd` in its home its judges say nothing that reads.
 const CLAUDE: &str = r#"#!/bin/sh
 printf '%s\n' "$@" >> "$HOME/argv"
 answer='a guard'
-grep -q '^You judge one answer' && answer='{\"mark\": \"hit\", \"false_alarms\": [], \"quotes\": [\"a guard\"]}'
+grep -q '^You judge one answer' && [ ! -e "$HOME/odd" ] && answer='{\"mark\": \"hit\", \"false_alarms\": [], \"quotes\": [\"a guard\"]}'
 printf '{"type":"result","is_error":false,"result":"%s","modelUsage":{},"total_cost_usd":0.5}' "$answer"
 "#;
 
@@ -105,7 +106,8 @@ impl Desk {
     }
 }
 
-/// Break: take a card from the working tree; start a round above the limit; leave the answers without their judges.
+/// Break: take a card from the working tree; start a round above the limit; leave the answers without their judges; or let a round that
+/// is refused use up the yes to it.
 #[test]
 fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome {
     let desk = Desk(tempfile::tempdir()?);
@@ -143,19 +145,26 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
         ("CO_STORE", home.join("tasks").into()),
     ];
     let env = Env(env.map(|(name, value)| (name.into(), value)).into());
-    let run = || -> Outcome<Result<String, Refusal>> {
+    let does = |command| -> Outcome<Result<String, Refusal>> {
         let mut out = Vec::new();
         let mut ctx = Context {
             company: Company::new(&env, Build::at(checkout.join("build")), SystemClock),
             out: &mut out,
         };
-        let name = "wallet".parse()?;
-        let ran = ctx.run(ResearchCommand::Run {
-            name,
+        let ran = ctx.run(command);
+        Ok(ran.map(|_| String::from_utf8_lossy(&out).into_owned()))
+    };
+    let run = || {
+        does(ResearchCommand::Run {
+            name: "wallet".parse()?,
             arms: Vec::new(),
             cases: Vec::new(),
-        });
-        Ok(ran.map(|_| String::from_utf8_lossy(&out).into_owned()))
+        })
+    };
+    let show = || {
+        does(ResearchCommand::Show {
+            name: "wallet".parse()?,
+        })
     };
 
     fs::write(&file, plan.replace("runs = 3", "runs = 5"))?;
@@ -175,13 +184,25 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     assert!(!home.join("argv").exists());
 
     desk.agrees(1, 39)?;
+    let questions = checkout.join("build/questions.toml");
+    fs::write(&questions, QUESTIONS.replace("architect", "developer"))?;
+    for refused in [show()??, run()?.err().ok_or("it ran")?.to_string()] {
+        assert!(
+            refused.contains("ask the role architect nothing"),
+            "{refused}"
+        );
+    }
+    assert!(!desk.wallet().join("round-1").exists());
+    fs::write(&questions, QUESTIONS)?;
+
+    fs::write(home.join("odd"), "")?;
     let told = run()??;
     assert!(
         told.starts_with("20 of 20 agents answered. The round took "),
         "{told}"
     );
     assert!(told.contains(" s and $20.00: "), "{told}");
-    assert!(told.contains("| new-way | 10 | 2 | 10 | 0 | 0 |"), "{told}");
+    assert_eq!(told.matches(" has no score: ").count(), 20, "{told}");
     for number in 1..=20 {
         let answer = desk.wallet().join(format!("round-1/answers/{number}.md"));
         assert_eq!(fs::read_to_string(answer)?, "a guard");
@@ -192,6 +213,19 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
         20,
         "{argv}"
     );
+
+    let shown = show()??;
+    let first = "`co research run` first gives 20 earlier answers their judges.\n";
+    assert_eq!(shown, first);
+    fs::remove_file(home.join("odd"))?;
+    let told = run()??;
+    assert!(
+        told.starts_with("20 of the 20 answers without a score have one now: "),
+        "{told}"
+    );
+    assert!(told.contains("| new-way | 10 | 2 | 10 | 0 | 0 |"), "{told}");
+    assert!(!desk.wallet().join("round-2").exists());
+    assert!(run()?.is_err(), "nothing is left");
     Ok(())
 }
 
@@ -224,7 +258,8 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
         String::from_utf8(shown.stdout)?,
         "Which question helps?\nThe next round asks for 20 answers at once, for about $26.00, at most $39.00:\n- today, 5 times on each \
          of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThe manager says \
-         yes first: that is above the $25.00 of one round.\n"
+         yes first: that is above the $25.00 of one round.\nIt can't start yet: the settings ask the role architect \
+         nothing about the code of a case, so its arm can't ask what co asks today\n"
     );
 
     let agreed = desk.co(&["agree", "wallet", "--dollars", "30"])?;
