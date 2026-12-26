@@ -311,10 +311,14 @@ impl LockedPath {
             .is_some_and(|reach| reach.is_match(&path.to_string_lossy()))
     }
 
-    /// What it and each path below it matches.
+    /// What it and each path below it matches: in any case, as macOS closes it.
     fn reach(&self, home: &Path) -> Option<Regex> {
         let (fixed, names) = self.split(home);
-        Regex::new(&format!("{}(/|$)", LockedPath::expression(&fixed, &names))).ok()
+        Regex::new(&format!(
+            "(?i){}(/|$)",
+            LockedPath::expression(&fixed, &names)
+        ))
+        .ok()
     }
 
     /// What stands there: the path itself, or each that its names with a `*` stand for. Nothing for a name at any depth,
@@ -327,7 +331,8 @@ impl LockedPath {
         let stands = fs::symlink_metadata(&fixed).if_there().of(&fixed)?;
         let mut found: Vec<PathBuf> = stands.map(|_| fixed.clone()).into_iter().collect();
         for count in 1..=names.len() {
-            let whole = format!("{}$", LockedPath::expression(&fixed, &names[..count]));
+            let whole =
+                format!("(?i){}$", LockedPath::expression(&fixed, &names[..count]));
             let whole = Regex::new(&whole).map_err(io::Error::other)?;
             let mut next = Vec::new();
             for folder in found.iter().filter(|path| path.is_dir()) {

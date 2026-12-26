@@ -530,13 +530,20 @@ fn a_second_name_or_a_link_at_any_depth_is_told() -> Outcome {
     let place: LockedPath = "~/work/**/secret".parse()?;
     lock.places = vec!["~/keys/**/secret".parse()?, place.clone()];
 
-    let gaps = lock.gaps(&home.folder, &[secret.clone(), link.clone()])?;
+    let capitals = home.folder.join("work/b/SECRET");
+    fs::create_dir_all(home.folder.join("work/b"))?;
+    fs::write(&capitals, "made up")?;
+    fs::hard_link(&capitals, home.folder.join("work/shown"))?;
 
-    let second = Gap::SecondName {
+    let walked = [secret.clone(), link.clone(), capitals.clone()];
+    let gaps = lock.gaps(&home.folder, &walked)?;
+
+    let second = [secret, capitals].map(|file| Gap::SecondName {
         place: place.clone(),
-        file: secret,
-    };
-    assert_eq!(gaps, [second, Gap::LeadsOut { place, link }]);
+        file,
+    });
+    let [one, other] = second;
+    assert_eq!(gaps, [one, other, Gap::LeadsOut { place, link }]);
     Ok(())
 }
 
