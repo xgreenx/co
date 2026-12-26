@@ -7,14 +7,17 @@ use std::num::NonZeroU8;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use co_core::{At, Build, Decision, Every, Finished, ForWhom, MANAGER, TEAM_LEAD, Verdict};
-use co_fixtures::tasks::{commit_id, subject, verdict_of};
+use co_core::{At, Build, Decision, Every, Finished, ForWhom, Left, MANAGER, PrRow, PushRef, TEAM_LEAD, Verdict};
+use co_fixtures::tasks::{REPO, commit_id, pull, subject, verdict_of};
+use co_ledger::stages::{Stages, Standing};
 use co_messages::messages::left_open::LeftOpen;
-use co_review::fresh::{Due, EndedRow, FreshStart, HandOver, Over};
+use co_review::fresh::{Due, EndedRow, FreshStart, HandOver, Over, Tells};
 use co_review::fresh_reviews::FreshReviews;
 use co_review::next_piece::PieceAsk::Ended;
+use co_store::order::Subtask;
 use co_store::raised::Stands;
 use co_store::roster::{Began, Change, Roster};
+use co_store::{Next, Stood};
 use jiff::Timestamp;
 
 use crate::fixture::{Desk, LATER, Outcome, Refused as _, question};
@@ -78,7 +81,11 @@ impl Desk {
             roster: &roster,
             reviews,
         };
-        Ok(fresh.due(self.store().as_ref(), &self.questions, 8, Path::new("/work"))?)
+        let tells = Tells {
+            questions: &self.questions,
+            stages: &&self.stages,
+        };
+        Ok(fresh.due(self.store().as_ref(), tells, 8, Path::new("/work"))?)
     }
 
     /// The members whose conversation is over, each with by what.
@@ -90,7 +97,7 @@ impl Desk {
     /// The sessions that begin an empty conversation before anything new, each with the row it ended.
     fn awaiting(&self) -> Outcome<Vec<(String, EndedRow)>> {
         let roster = Roster::of(self.store())?;
-        Ok(self.co("dev-row").awaiting_fresh(&roster)?.into_iter().collect())
+        Ok(self.co("dev-row").awaiting_fresh(&roster, None)?.into_iter().collect())
     }
 }
 
@@ -167,8 +174,8 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
             })
             .collect())
     };
-    assert_eq!(desk.awaiting()?.len(), 1, "it takes nothing new");
     assert_eq!(begins()?, [""; 0], "it writes B");
+    assert_eq!(desk.awaiting()?, [], "nothing begins it anew, so it waits for nothing");
     desk.staff(Change::Held {
         at: LATER.parse()?,
         entry: "W-0001".to_owned(),
@@ -195,6 +202,105 @@ fn a_member_keeps_its_memory_while_it_writes_a_row_it_took_beside() -> Outcome {
     }
     desk.linked_to(&desk.task, "https://github.com/acme/shop/pull/12")?;
     assert_eq!(begins()?, ["A"], "B is in review");
+    Ok(())
+}
+
+/// How far the daemon tells row `B` of `desk` to be: `next` comes next for it.
+fn told(desk: &Desk, next: Next) -> Outcome<Stages> {
+    let stood = Stood {
+        next,
+        merged: 1,
+        requests: 1,
+        moved: None,
+    };
+    let b = Subtask {
+        task: desk.id().clone(),
+        row: "B".to_owned(),
+    };
+    Ok(Stages {
+        rows: BTreeMap::from([(b, Standing::of(&stood, &[], None, None))]),
+        failed: None,
+        at: LATER.parse()?,
+    })
+}
+
+/// Who may take no row before an empty conversation is always one that begins it. Breaks: refuse a take by the ended row
+/// alone; read the board without how far its rows are, and a last look holds the conversation; or take a stopped row for
+/// one with nothing to write.
+#[test]
+fn a_take_waits_for_an_empty_conversation_that_begins() -> Outcome {
+    let desk = desk(ForWhom::Every(Every::All))?;
+    let free = "free (developer)";
+    desk.plan(&[("A", free, "any", "open"), ("B", free, "any", "open")])?;
+    desk.begins("dev-row", "c-1", HEARD, false)?;
+    let desk = desk.later();
+    desk.co("dev-row").take(desk.id(), "A")?;
+    desk.logs_end("dev-row", "A", None)?;
+    let plan = desk.file("plan.md").replacen("| open |", "| done |", 1);
+    fs::write(
+        desk.path("plan.md"),
+        format!("{}\n| F | {free} | any | open |\n", plan.trim_end()),
+    )?;
+    for (next, begins) in [
+        (Next::Look, true),
+        (Next::Serve, true),
+        (Next::Write, false),
+        (Next::Lift(Box::new(Next::Write)), false),
+    ] {
+        desk.stages.0.replace(Some(told(&desk, next.clone())?));
+        assert_eq!(desk.due(None)?.len(), usize::from(begins), "{next:?}");
+        assert_eq!(desk.awaiting()?.len(), usize::from(begins), "{next:?}");
+        let refused = desk.co("dev-row").take(desk.id(), "F").refused();
+        let anew = refused.starts_with("you ended row A of ");
+        assert_eq!(anew, begins, "{next:?}: {refused}");
+    }
+    Ok(())
+}
+
+/// Breaks: ask for an empty conversation after any let-go; look for the branch alone; or take what the member wrote
+/// before it took the row for work on it.
+#[test]
+fn a_row_let_go_before_it_was_begun_ends_no_conversation() -> Outcome {
+    let let_go = |branch: Option<PushRef>, named: Option<&str>| -> Outcome<usize> {
+        let desk = desk(ForWhom::Every(Every::All))?;
+        desk.plan(&[("A", "free (developer)", "any", "open")])?;
+        desk.begins("dev-row", "c-1", HEARD, false)?;
+        let desk = desk.later();
+        let request = |row: &str| PrRow {
+            url: pull("https://github.com/acme/shop/pull/12"),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        desk.write_as("dev-row", request("A"))?;
+        desk.co("dev-row").take(desk.id(), "A")?;
+        if let Some(row) = named {
+            desk.write_as("dev-row", request(row))?;
+        }
+        desk.write_as(
+            "dev-row",
+            Left {
+                name: "dev-row".to_owned(),
+                row: "A".to_owned(),
+                waits: Vec::new(),
+                branch,
+                done: "said".to_owned(),
+                left: "said".to_owned(),
+                tried: "said".to_owned(),
+                known: "said".to_owned(),
+                changes: "said".to_owned(),
+                because: None,
+            },
+        )?;
+        Ok(desk.awaiting()?.len())
+    };
+    let branch = PushRef {
+        repo: REPO.parse()?,
+        branch: "till".to_owned(),
+    };
+    assert_eq!(let_go(None, None)?, 0);
+    assert_eq!(let_go(None, Some("B"))?, 0);
+    assert_eq!(let_go(None, Some("A"))?, 1);
+    assert_eq!(let_go(Some(branch), None)?, 1);
     Ok(())
 }
 

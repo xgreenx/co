@@ -233,7 +233,7 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
-        if self.awaiting_fresh(&roster)?.contains_key(&member.session) {
+        if !self.awaiting_fresh(&roster, Some(&member.session))?.is_empty() {
             return Ok(None);
         }
         let board = self.board(&roster)?;

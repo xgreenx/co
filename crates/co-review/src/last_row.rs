@@ -289,9 +289,12 @@ impl<'r> Board<'r> {
         self.stages.as_ref()?.rows.get(&subtask)
     }
 
-    /// Whether `row` of `task` leaves its member something to write now; none where nobody told it.
+    /// Whether `row` of `task` leaves its member something to write now; none where nobody told it, as of a stopped row on
+    /// a board that no hold counts on.
     fn writes(&self, task: &Task, row: &Row) -> Option<bool> {
-        self.standing(task, row)?.writes
+        let standing = self.standing(task, row)?;
+        let past = self.hold.is_none() && standing.stage == Stage::Stopped;
+        standing.writes.filter(|_| !past)
     }
 
     /// The open pieces of `member` that leave it nothing to write, each with what it waits for.
@@ -547,20 +550,23 @@ pub struct AfterEnded {
 
 /// The board and its staff under one write, for deciding whether an ended member has no row left.
 struct LastBoard<'a> {
+    /// The task whose rows ended.
+    task_id: &'a TaskId,
     board: Board<'a>,
     roster: &'a Roster,
     limits: StaffLimits,
 }
 
 impl LastBoard<'_> {
+    /// What the leads hear of `member` after its rows `ended`, written to the task's log; none where they need not.
     fn record(
         &self,
         company: &mut Company<'_>,
         write: &mut Write<'_>,
-        task_id: &TaskId,
         member: &Member,
         ended: &[String],
     ) -> Result<Option<LastRow>, CompanyError> {
+        let task_id = self.task_id;
         let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
         let owns_here = self.board.tasks.iter().find(here);
         if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &self.board).rows.is_empty()) {
@@ -579,9 +585,7 @@ impl LastBoard<'_> {
                 .roster
                 .members()
                 .iter()
-                .filter(|other| {
-                    other.role == member.role && other.session != member.session && self.board.rests(other)
-                })
+                .filter(|other| other.role == member.role && other.session != member.session && self.board.rests(other))
                 .count(),
             unbuilt: Vec::new(),
         };
@@ -628,6 +632,7 @@ impl Company<'_> {
         };
         store.write(|write| {
             let board = LastBoard {
+                task_id,
                 board: self.board_in(write, &roster, known)?,
                 roster: &roster,
                 limits,
@@ -641,7 +646,7 @@ impl Company<'_> {
                 let Some(member) = roster.by_session(&one.member) else {
                     continue;
                 };
-                if let Some(row) = board.record(self, write, task_id, member, &one.rows)? {
+                if let Some(row) = board.record(self, write, member, &one.rows)? {
                     last.insert(one.member.clone(), row);
                 }
             }
@@ -670,11 +675,12 @@ impl Company<'_> {
         let known = self.known_now()?;
         store.write(|write| {
             let board = LastBoard {
+                task_id,
                 board: self.board_in(write, &roster, known)?,
                 roster: &roster,
                 limits,
             };
-            board.record(self, write, task_id, member, ended)
+            board.record(self, write, member, ended)
         })
     }
 }

@@ -157,7 +157,7 @@ impl Offering for LiveOffers {
         let mut company = self.looks.company(&set);
         let MembersNow { busy, turns, rest } = company.members_now(&roster)?;
         let mut round = Round {
-            idle: Idle::of(busy, company.awaiting_fresh(&roster)?.into_keys(), &self.machine),
+            idle: Idle::of(busy, company.awaiting_fresh(&roster, None)?.into_keys(), &self.machine),
             turns,
             first: BTreeSet::new(),
             heard: BTreeMap::new(),
