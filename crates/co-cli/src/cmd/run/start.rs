@@ -1,6 +1,6 @@
 //! `co cargo`, `co forge` and `co playwright`: the program with its own words, as the stand-ins in `bin/builds` name
 //! them. What `lanes.toml` has the queue start goes into it, as `co run add` puts it there; a light command starts at
-//! once, and the rest is refused, but for a stand-in's call, which starts it at once.
+//! once, and the rest is refused, a stand-in's call too.
 
 use std::{
     env,
@@ -72,8 +72,7 @@ pub struct StartArgs {
     #[arg(long, requires = "task")]
     row: Option<String>,
     /// Called by a stand-in of `bin/builds`: a run it puts into the queue ends with [`QUEUED`], since the script that
-    /// called it has no result yet, one that GitHub's jobs answered ends as they did, and a command neither queued nor
-    /// the owner's starts at once.
+    /// called it has no result yet, and one that GitHub's jobs answered ends as they did.
     #[arg(long)]
     stand_in: bool,
     /// The program's own words.
@@ -139,10 +138,15 @@ impl Program {
         }
     }
 
-    /// Its commands that build nothing and are quick: they start at once.
+    /// Its commands that build nothing and are quick: they start at once, for `co <program>` and its stand-in alike.
     fn light(self) -> &'static [&'static str] {
         match self {
             Program::Cargo => &[
+                "add",
+                "remove",
+                "update",
+                "generate-lockfile",
+                "fetch",
                 "metadata",
                 "tree",
                 "pkgid",
@@ -153,6 +157,19 @@ impl Program {
             ],
             Program::Forge => &["config", "remappings", "tree", "help"],
             Program::Playwright => &["show-report", "show-trace", "help"],
+        }
+    }
+
+    /// Where a member goes instead of `verb`, which is neither light nor started by the queue.
+    fn instead(self, verb: &str) -> Option<&'static str> {
+        match (self, verb) {
+            (Program::Cargo, "clean") => {
+                Some("delete the clone's own target folder by its literal path")
+            }
+            (Program::Cargo, "install") => {
+                Some("the queue builds a program by `co run add`, or ask the lead")
+            }
+            _ => None,
         }
     }
 
@@ -324,15 +341,20 @@ impl CliCommand for StartCommand {
                 .verb
                 .as_deref()
                 .is_none_or(|verb| program.light().contains(&verb));
-            // A stand-in sits where the real program stood, so what the queue does not take runs as it ran before.
-            if stand_in || light || asked.asks() || lanes.free(&judged) {
+            if light || asked.asks() || lanes.free(&judged) {
                 let formatter = asked.formatter(program, &lanes)?;
                 let words: Vec<String> = formatter.into_iter().chain(words).collect();
                 return Ok(Self::now(program, &words));
             }
+            let instead = asked
+                .verb
+                .as_deref()
+                .and_then(|verb| program.instead(verb))
+                .map(|way| format!("; instead: {way}"))
+                .unwrap_or_default();
             return Err(Refusal::new(format!(
                 "`{}` is neither started by the queue nor light: `co {name}` starts at once only {}, and a help, a \
-                 version or a list",
+                 version or a list{instead}",
                 judged.join(" "),
                 program.light().join(", ")
             )));

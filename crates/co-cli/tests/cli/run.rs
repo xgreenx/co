@@ -1862,10 +1862,10 @@ fn a_stand_in_s_call_that_github_answered_red_ends_without_success() {
     assert_eq!(case.journal(), "");
 }
 
-/// A stand-in's call that the queue does not take starts the real program at once, as it started before the stand-in,
-/// while `co cargo` typed by hand refuses it. Breaks: refuse a stand-in's `cargo update`, or start one typed by hand.
+/// A light command starts at once for a stand-in and for `co cargo` typed by hand alike. Breaks: refuse either one's
+/// `cargo update`, or keep a light list for each.
 #[test]
-fn a_stand_in_starts_what_the_queue_does_not_take() {
+fn a_stand_in_and_co_cargo_start_the_same_light_commands() {
     let case = Case::new();
     let updated = case.stand_in("cargo", &["update", "--dry-run"]);
     assert!(
@@ -1873,31 +1873,49 @@ fn a_stand_in_starts_what_the_queue_does_not_take() {
         "{}",
         String::from_utf8_lossy(&updated.stderr)
     );
-    assert_eq!(case.journal(), "cargo update --dry-run\n");
     let by_hand = case
         .co(&case.path("clone"), "ada")
-        .args(["cargo", "update"])
+        .args(["cargo", "update", "--dry-run"])
         .output()
         .expect("co runs");
-    let said = String::from_utf8_lossy(&by_hand.stderr);
     assert!(
-        said.contains("is neither started by the queue nor light"),
-        "{said}"
+        by_hand.status.success(),
+        "{}",
+        String::from_utf8_lossy(&by_hand.stderr)
+    );
+    assert_eq!(
+        case.journal(),
+        "cargo update --dry-run\ncargo update --dry-run\n"
     );
 }
 
-/// A stand-in's `cargo install` builds here as the real cargo did, under the session's own lock. Break: refuse it, or
-/// queue it.
+/// A stand-in's command that is neither light nor the queue's is refused, as `co cargo` refuses it, and the refusal
+/// names the way on. Breaks: start a stand-in's `cargo install` or `cargo clean` at once, or refuse them without a way.
 #[test]
-fn a_stand_in_s_install_starts_at_once() {
+fn a_stand_in_refuses_what_is_neither_light_nor_queued() {
     let case = Case::new();
-    let installed = case.stand_in("cargo", &["install", "cargo-deny", "--locked"]);
-    assert!(
-        installed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&installed.stderr)
-    );
-    assert_eq!(case.journal(), "cargo install cargo-deny --locked\n");
+    let ways: [(&[&str], &str); 3] = [
+        (
+            &["install", "cargo-deny", "--locked"],
+            "`co run add`, or ask the lead",
+        ),
+        (
+            &["clean"],
+            "delete the clone's own target folder by its literal path",
+        ),
+        (&["fix"], "a help, a version or a list"),
+    ];
+    for (words, way) in ways {
+        let refused = case.stand_in("cargo", words);
+        assert!(!refused.status.success(), "{words:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            said.contains("is neither started by the queue nor light")
+                && said.contains(way),
+            "{words:?}: {said}"
+        );
+    }
+    assert_eq!(case.journal(), "");
 }
 
 /// A stand-in's command that acts in the owner's name stays refused. Break: start a stand-in's `cargo publish`.
