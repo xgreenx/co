@@ -1,0 +1,1 @@
+- **A restart of the daemon keeps what its builds left,** so the next index of a repository compiles what changed alone. Before the daemon had read any open request it took every repository for out of work, and removed the builds of all.
