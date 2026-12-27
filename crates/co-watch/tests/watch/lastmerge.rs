@@ -614,6 +614,23 @@ fn of_two_merged_designs_the_lead_hears_the_later_one() {
     assert!(text.contains(earlier_link), "{text}");
 }
 
+/// Break: name the design that ended last, merged or not.
+#[test]
+fn a_closed_design_is_not_told_for_the_merged_one() {
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    for (url, state) in [(URL, PrState::Merged), (OTHER, PrState::Closed)] {
+        case.links(url);
+        case.log(designs(url));
+        case.settles(url, state);
+    }
+    let told = case.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert!(text.contains(URL) && !text.contains(OTHER), "{text}");
+}
+
 /// The daemon was down at the merge. Break: open looks only for merges that the duty saw come.
 #[test]
 fn a_merge_that_the_daemon_did_not_see_has_its_look_after_the_next_start() {
