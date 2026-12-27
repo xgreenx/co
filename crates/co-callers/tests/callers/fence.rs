@@ -1007,3 +1007,22 @@ fn what_contracts_of_others_say_is_cut() -> Outcome {
     assert!(!refused.contains(['\n', '\u{1b}']), "{refused}");
     Ok(())
 }
+
+/// Break: read on once the time of the build is up.
+#[test]
+fn contracts_of_others_are_read_in_time() -> Outcome {
+    let clone = contracts::Clone::new();
+    let whose = Whose::Others(Bounds {
+        time: Duration::ZERO,
+        ..Bounds::default()
+    });
+    let refused = clone.read_as(whose, &System::default(), &clone.commit(&[]));
+    let Err(refused) = refused else {
+        return Err("an index".into());
+    };
+    assert_eq!(
+        refused.to_string(),
+        "the contracts take longer to read than a build may"
+    );
+    Ok(())
+}

@@ -385,8 +385,14 @@ impl<'w> Whole<'w> {
         Some((innermost.0, innermost.1))
     }
 
-    /// Has each library there that `path` leads into.
+    /// Has each library there that `path` leads into. Each look at a path comes by here, so the time of the build ends them
+    /// all.
     fn open(&mut self, path: &str) -> Result<(), NoPart> {
+        if self.store.fence.is_some_and(Fence::is_over) {
+            return Err(NoPart::InCommit(
+                "the contracts take longer to read than a build may".to_owned(),
+            ));
+        }
         loop {
             let Some((at, mount)) = self.around(path) else {
                 return Ok(());
