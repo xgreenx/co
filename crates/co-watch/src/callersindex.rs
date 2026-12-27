@@ -73,6 +73,11 @@ use crate::{
             BellNews,
         },
     },
+    ends::{
+        Begun,
+        Builds,
+        Whose,
+    },
     event::GitHubEvent,
     hook::Kind,
     prs::Hears,
@@ -273,7 +278,7 @@ pub struct Building {
 pub enum Ended {
     /// With an answer, which is kept.
     Answered,
-    /// By one of ours that came. It goes on later.
+    /// By one of ours that came, or by a restart of the daemon that waits. It goes on later.
     Stopped,
     /// With an answer that was not kept: why.
     Unkept(String),
@@ -305,6 +310,8 @@ struct StrangerBuild {
     base: Option<Sha>,
     /// Whether that one has to be built too.
     with_base: bool,
+    /// The builds that a restart waits for.
+    builds: Builds,
     /// Where the indexes of the main branch's commits are kept.
     bases: Shelf,
 }
@@ -315,16 +322,33 @@ impl StrangerBuild {
     fn run(self, now: Timestamp) -> Result<Ended, CallersIndexError> {
         if let Some(base) = self.base.as_ref().filter(|_| self.with_base) {
             let at = (Place::StrangersBase(self.number), Pace::AtLeisure);
+            let Some(begun) = self.begin(base)? else {
+                return Ok(Ended::Stopped);
+            };
             match self.builder.index(at, base) {
                 Ok(index) => self.bases.keep(&index, None)?,
                 Err(Unmade::Stopped) => return Ok(Ended::Stopped),
                 Err(Unmade::ByCommit(_) | Unmade::ForNow(_)) => {}
             }
+            drop(begun);
         }
+        let Some(begun) = self.begin(&self.head)? else {
+            return Ok(Ended::Stopped);
+        };
         let shelf = self.bases.stranger_s(self.number);
         let at = (Place::Stranger(self.number), Pace::AtLeisure);
         let made = self.builder.index(at, &self.head);
-        Built { shelf: &shelf, now }.keep(made, (&self.head, self.base.as_ref()))
+        let kept =
+            Built { shelf: &shelf, now }.keep(made, (&self.head, self.base.as_ref()));
+        drop(begun);
+        kept
+    }
+
+    /// Has a restart of the daemon wait for the build of `commit`; none where one waits already.
+    fn begin(&self, commit: &Sha) -> Result<Option<Begun>, CallersIndexError> {
+        let what = (&self.builder.repo, commit);
+        let begun = self.builds.begin(Whose::Strangers, what);
+        begun.map_err(CallersIndexError::Begin)
     }
 }
 
@@ -405,6 +429,9 @@ pub enum CallersIndexError {
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
+    /// A restart would not know of the build.
+    #[error("the lock of a build: {0}")]
+    Begin(io::Error),
     /// No thread began for a stranger's head.
     #[error("no thread for the build of a stranger's head: {0}")]
     Thread(io::Error),
@@ -675,7 +702,7 @@ impl<G: GitHub> Watched<'_, G> {
     }
 
     /// Makes the index of `commit` at `at` and keeps it on `shelf`, or why there is none; `base` is the commit that it is
-    /// compared with.
+    /// compared with. A restart of the daemon waits for its end; while one waits, nothing is built or kept.
     fn build(
         &self,
         at: (Place, Pace),
@@ -683,9 +710,16 @@ impl<G: GitHub> Watched<'_, G> {
         (commit, base): (&Sha, Option<&Sha>),
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
+        let begun = Builds::of(&self.duty.state).begin(Whose::Ours, (self.repo, commit));
+        let Some(begun) = begun.map_err(CallersIndexError::Begin)? else {
+            tracing::info!(repo = %self.repo, %commit, "no index of callers is built while a restart of the daemon waits");
+            return Ok(());
+        };
         self.duty.stop_stranger_s();
         let made = self.builder().index(at, commit);
-        Built { shelf, now }.keep(made, (commit, base)).map(drop)
+        let kept = Built { shelf, now }.keep(made, (commit, base)).map(drop);
+        drop(begun);
+        kept
     }
 
     fn builder(&self) -> Builder {
@@ -829,6 +863,7 @@ impl<G: GitHub> Watched<'_, G> {
             head: request.head.clone(),
             base,
             with_base,
+            builds: Builds::of(&self.duty.state),
             bases,
         }))
     }

@@ -37,6 +37,11 @@ use super::{
     Noted,
     Source,
 };
+use co_watch::ends::{
+    Halted,
+    Waited,
+};
+use jiff::SignedDuration;
 use rustix::process::getuid;
 use serde::{
     Deserialize,
@@ -383,6 +388,50 @@ impl Update<'_> {
             }
         }
         all
+    }
+
+    /// Lets the builds that the daemon has going end, for they end with it, and no other begin until what this gives is
+    /// dropped. It says on `out` which it waits for. Where that cannot be told, the restart goes on.
+    pub(crate) fn builds_end(
+        &self,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Option<Halted> {
+        self.waited(out)
+            .inspect_err(|e| {
+                writeln!(
+                    err,
+                    "co update: the restart of {} waits for no build: {e}",
+                    Job::Daemon
+                )
+                .ok();
+            })
+            .ok()
+    }
+
+    fn waited(&self, out: &mut dyn Write) -> io::Result<Halted> {
+        let halted = self.indexing.halt()?;
+        let builds = halted.under_way()?.join(" and ");
+        if builds.is_empty() {
+            return Ok(halted);
+        }
+        let (daemon, longest) =
+            (Job::Daemon, SignedDuration::try_from(self.longest_wait));
+        let longest = longest.map_err(io::Error::other)?;
+        writeln!(
+            out,
+            "co update: the restart of {daemon} waits for the build of {builds}, {longest:#} at most"
+        )?;
+        let why = match halted.ended_within(self.longest_wait)? {
+            Waited::Ended => return Ok(halted),
+            Waited::TooLong => "it took too long",
+            Waited::AtOnce => "the version before comes back at once",
+        };
+        writeln!(
+            out,
+            "co update: the restart of {daemon} cuts off the build of {builds}: {why}"
+        )?;
+        Ok(halted)
     }
 
     /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
