@@ -451,6 +451,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge on",
     "settings check",
     "settings lay",
+    "settings stamp",
     "settings web",
     "shape ask",
     "shape not",

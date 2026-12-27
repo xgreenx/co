@@ -372,6 +372,7 @@ impl Seats {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         });
     }
 
