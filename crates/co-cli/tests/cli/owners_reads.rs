@@ -4,11 +4,7 @@ use std::{
     collections::HashMap,
     fs,
     io,
-    process::{
-        self,
-        Command as Program,
-        Stdio,
-    },
+    process,
     sync::Arc,
 };
 
@@ -66,6 +62,8 @@ use co_messages::answer::{
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+use crate::other_program::OtherProgram;
 
 /// No caller has a session.
 struct Nobody;
@@ -299,13 +297,8 @@ fn the_installed_co_alone_gets_a_read() {
         "{merge:?}"
     );
 
-    let mut other = Program::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("another program");
+    let other = OtherProgram::runs();
     let refused = desk.ask(other.id(), &VIEW);
-    drop(other.stdin.take());
-    other.wait().expect("it ends");
     let why = refused.expect_err("a refusal");
     assert!(why.contains("the installed co alone"), "{why}");
 }
@@ -383,13 +376,8 @@ fn a_read_of_cos_own_has_the_same_bounds() {
         "{mixed:?}"
     );
 
-    let mut other = Program::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("another program");
+    let other = OtherProgram::runs();
     let refused = desk.own(other.id(), &trunk("ada/company"));
-    drop(other.stdin.take());
-    other.wait().expect("it ends");
     let why = refused.expect_err("a refusal");
     assert!(why.contains("the installed co alone"), "{why}");
 }
