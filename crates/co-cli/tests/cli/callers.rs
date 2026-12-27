@@ -137,7 +137,8 @@ impl World {
     }
 }
 
-/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder.
+/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder; or promise an index to a branch
+/// that is older than each.
 #[test]
 fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     let world = World::new()?;
@@ -172,6 +173,19 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     assert_eq!(named.stdout, expected, "{named}");
     let other = world.co_as("local_other", &["of"])?;
     assert!(other.stderr.contains("no call paths at"), "{other}");
+
+    // The daemon's oldest index is of a commit after this one.
+    let index = format!(
+        r#"{{"commit":"{}","items":[],"traits":[],"used":[],"test_modules":[]}}"#,
+        "c".repeat(40)
+    );
+    Shelf::of(&world.state()?, &"acme/station".parse()?)
+        .keep(&Index::read(index.as_bytes())?)?;
+    let older = world.co_as("local_other", &["of"])?;
+    assert!(
+        older.stderr.contains("merge the main branch into it"),
+        "{older}"
+    );
     Ok(())
 }
 

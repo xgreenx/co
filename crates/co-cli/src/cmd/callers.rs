@@ -298,10 +298,9 @@ impl Here {
     /// Why nobody can say who calls what changed since `base`: the daemon's reason, where it knows one.
     fn no_index(&self, base: &Sha, ctx: &Context<'_>) -> Result<Refusal, Refusal> {
         let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
-        let why = daemon.missing()?.map_or_else(
-            || "the daemon makes one within minutes of the first open request".to_owned(),
-            |missing| missing.why,
-        );
+        let why = daemon.why()?.unwrap_or_else(|| {
+            "the daemon makes one within minutes of the first open request".to_owned()
+        });
         Ok(Refusal::new(format!(
             "co callers: no call paths at {}: {why}",
             base.short_sha()

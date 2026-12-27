@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
     },
     fs,
+    mem,
     path::{
         Path,
         PathBuf,
@@ -88,6 +89,8 @@ struct Given {
     items: String,
     /// The first letters of each commit it was asked for, with its repository.
     asked: Vec<(String, String)>,
+    /// The repositories whose builds alone it was last told to keep.
+    kept: Option<BTreeSet<Repo>>,
 }
 
 impl Noted {
@@ -115,6 +118,10 @@ impl Compiles for Noted {
             None => Ok(Index::read(Desk::index(commit, &given.items).as_bytes())
                 .expect("an index")),
         }
+    }
+
+    fn keep_only(&self, repos: &BTreeSet<Repo>) {
+        self.set(|given| given.kept = Some(repos.clone()));
     }
 }
 
@@ -229,6 +236,7 @@ impl Desk {
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
+            without: BTreeMap::new(),
         }
     }
 
@@ -272,7 +280,8 @@ impl Desk {
     }
 }
 
-/// Breaks: build a branch; build a commit that has its index; or leave out what merged since.
+/// Breaks: build a branch; build a commit that has its index; leave out what merged since; or build it at once, minutes
+/// after the last build.
 #[test]
 fn the_newest_main_is_compiled_once() {
     let desk = Desk::new();
@@ -286,15 +295,24 @@ fn the_newest_main_is_compiled_once() {
             .expect("a pass")
     };
     pass(0);
-    pass(10);
+    let second = Desk::merged(&origin, 4);
+    pass(9);
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
-    assert_eq!(desk.compiler.asked(), [made(&first)]);
+    assert_eq!(
+        desk.compiler.asked(),
+        [made(&first)],
+        "ten minutes after a build"
+    );
+    pass(10);
+    pass(20);
+    assert_eq!(desk.compiler.asked(), [made(&first), made(&second)]);
     Desk::merged(&origin, 2);
     let last = Desk::merged(&origin, 3);
-    pass(19);
-    assert_eq!(desk.compiler.asked().len(), 1, "ten minutes are not over");
-    pass(20);
-    assert_eq!(desk.compiler.asked(), [made(&first), made(&last)]);
+    pass(29);
+    assert_eq!(desk.compiler.asked().len(), 2, "ten minutes after a look");
+    pass(30);
+    let all = [made(&first), made(&second), made(&last)];
+    assert_eq!(desk.compiler.asked(), all);
     assert!(desk.shelf().holds(&first).expect("a look"));
     assert!(desk.shelf().holds(&last).expect("a look"));
 }
@@ -312,6 +330,99 @@ fn a_build_waits_an_hour_for_the_queue() {
         let _ = duty.pass(&mut KeepsNothing, Desk::at(minutes));
         assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
     }
+}
+
+/// Break: count the wait of a commit that needs no build any more for the next one, which then goes beside the queue.
+#[test]
+fn a_wait_ends_with_the_need_for_its_build() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    desk.compiler.set(|given| given.busy = true);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let mut asked = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        desk.compiler.asked().len()
+    };
+    assert_eq!(asked(0), 0);
+    let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
+    desk.shelf().keep(&index).expect("kept");
+    assert_eq!(asked(10), 0);
+    Desk::merged(&origin, 2);
+    for (minutes, builds) in [(70, 0), (129, 0), (130, 1)] {
+        assert_eq!(asked(minutes), builds, "after {minutes}");
+    }
+}
+
+/// Break: let the commit that mends main wait out the hour of the one that broke it.
+#[test]
+fn a_newer_commit_is_compiled_within_the_hour_of_a_failed_one() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    desk.compiler
+        .set(|given| given.refuses = Some("error: no".to_owned()));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    desk.compiler.set(|given| given.refuses = None);
+    let mended = Desk::merged(&origin, 2);
+    duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
+    assert!(desk.shelf().holds(&mended).expect("a look"));
+}
+
+/// Break: fetch at each pass for a branch that is older than every index.
+#[test]
+fn a_branch_older_than_every_index_is_asked_for_once() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    origin.run(&["checkout", "--quiet", "-b", "wider"]);
+    let head = Desk::merged(&origin, 2);
+    origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
+    origin.run(&["checkout", "--quiet", "trunk"]);
+    Desk::merged(&origin, 3);
+
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert!(!desk.traces().holds(&head).expect("a look"));
+    fs::rename(&origin, origin.with_extension("away")).expect("moved");
+    duty.pass(&mut KeepsNothing, Desk::at(1))
+        .expect("nothing is fetched again");
+}
+
+/// Requests that nobody read yet, as after the start of the daemon.
+struct Unread;
+
+impl Reviewed for Unread {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        ["o/r".parse().expect("a repository")].into()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        None
+    }
+}
+
+/// Breaks: leave what the builds of a repository out of work left; or remove any before the open requests are known.
+#[test]
+fn builds_are_kept_for_the_repositories_in_work_alone() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let kept = || desk.compiler.0.lock().expect("it").kept.clone();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let known = mem::replace(&mut duty.reviewed, Arc::new(Unread));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!(kept(), None);
+    duty.reviewed = known;
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert_eq!(kept(), Some([desk.repo.clone()].into()));
 }
 
 /// Breaks: try the same commit at each look; never again; keep the reason once an index is there; or call the pass failed,
@@ -350,7 +461,7 @@ fn the_code_of_a_repository_of_no_project_is_never_compiled() {
     assert_eq!(desk.compiler.asked(), []);
     assert_eq!(
         desk.missing().as_deref(),
-        Some("its code is compiled for no project here")
+        Some("the repository stands in no project of `projects.toml`")
     );
 }
 

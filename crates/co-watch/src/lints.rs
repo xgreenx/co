@@ -170,8 +170,8 @@ impl Linter {
                 });
                 linted.over_change(&Lint::NO_CALLER, finds);
             }
-            Ok(None) => linted.unread.push(match shelf.missing() {
-                Ok(Some(missing)) => format!("{name}: no call paths: {}", missing.why),
+            Ok(None) => linted.unread.push(match shelf.why() {
+                Ok(Some(why)) => format!("{name}: no call paths: {why}"),
                 Ok(None) => {
                     format!("{name}: no index of who calls whom in {repo} is kept")
                 }

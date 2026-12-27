@@ -70,6 +70,9 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The file that says why no newer index is there.
 const MISSING: &str = "missing.json";
+/// Why a branch is not followed that left main before the oldest index: none of so old a commit is made any more.
+const OLDER: &str =
+    "the branch left the main one before the oldest index; merge the main branch into it";
 /// The folder where a program before this one kept an index of each branch.
 const BRANCHES: &str = "branches";
 
@@ -171,6 +174,15 @@ impl Shelf {
             .transpose()
     }
 
+    /// Why a commit is followed by none of these indexes: it is older than each, or the reason that there is none. None
+    /// where nobody tried yet.
+    pub fn why(&self) -> Result<Option<String>, ShelfError> {
+        if !self.is_empty()? {
+            return Ok(Some(OLDER.to_owned()));
+        }
+        Ok(self.missing()?.map(|missing| missing.why))
+    }
+
     /// Keeps `index`, and lets go of those that are too old or take too much room.
     pub fn keep(&self, index: &Index) -> Result<(), ShelfError> {
         self.folder.make_own().map_err(failed(&self.folder))?;
@@ -211,7 +223,7 @@ impl Shelf {
             Some(index) => Answer::Reaches(index.reaches(asked, runner)?),
             None => Answer::NoIndex {
                 base: asked.base.clone(),
-                why: self.missing()?.map(|missing| missing.why),
+                why: self.why()?,
             },
         })
     }
