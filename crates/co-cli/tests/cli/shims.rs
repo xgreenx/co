@@ -13,6 +13,7 @@ use co_cli::cmd::{
     shims::{
         Checkout,
         OPENS,
+        Tools,
     },
 };
 use co_command::{
@@ -55,6 +56,7 @@ use std::{
     error::Error,
     fs,
     io::{
+        self,
         BufRead as _,
         BufReader,
         Write,
@@ -244,10 +246,17 @@ impl Start {
 
     /// What the daemon of `checkout` answers a start's asks with.
     fn lines(&self, checkout: &Path) -> StartLines {
+        let home = Home::at(self.home.path());
         StartLines {
-            home: Home::at(self.home.path()),
+            tools: self.tools(),
+            home,
             checkout: Checkout(checkout.to_owned()),
         }
+    }
+
+    /// The daemon's folder of links, in a state folder of this home.
+    fn tools(&self) -> Tools {
+        Tools::of(&Home::at(self.home.path()), &self.home.path().join("state"))
     }
 
     /// Listens as the store's daemon, and answers each ask with what `reply` says.
@@ -293,10 +302,17 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
     }
     let shims = copied.checkout.join("bin/shims");
     let quoted = shims.display().to_string().replace('\'', "'\\''");
+    let tools = start.tools();
+    let [cargo, foundry] = &tools.hidden;
     assert_eq!(
         fs::read_to_string(&start.file)?,
         format!(
-            "export EARLIER=1\ncase \":$PATH:\" in :'{quoted}':*) ;; *) export PATH='{quoted}':\"$PATH\" ;; esac\n"
+            "export EARLIER=1\ncase \":$PATH:\" in :'{quoted}':'{tools}':*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v \
+             RS=: -v ORS=: -v a='{cargo}' -v b='{foundry}' '$0 != a && $0 != b'); export PATH='{quoted}':'{tools}':\"${{PATH%:}}\" \
+             ;; esac\n",
+            tools = tools.folder.display(),
+            cargo = cargo.display(),
+            foundry = foundry.display(),
         )
     );
     for shell in ["sh", "zsh"] {
@@ -307,7 +323,10 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
             .arg(&start.file)
             .output()?;
         let path = String::from_utf8(path.stdout)?;
-        assert!(path.starts_with(&format!("{}:", shims.display())), "{shell}: {path}");
+        assert!(
+            path.starts_with(&format!("{}:", shims.display())),
+            "{shell}: {path}"
+        );
         let shims = shims.display().to_string();
         assert_eq!(
             path.split(':').filter(|folder| *folder == shims).count(),
@@ -337,14 +356,89 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     );
     let quoted = |folder: &Path| folder.display().to_string().replace('\'', "'\\''");
     let shims = copied.checkout.join("bin/shims");
+    let tools = start.tools();
     assert_eq!(
         fs::read_to_string(&start.file)?,
         format!(
-            "case \":$PATH:\" in :'{shims}':'{builds}':*) ;; *) export PATH='{shims}':'{builds}':\"$PATH\" ;; esac\n",
+            "case \":$PATH:\" in :'{shims}':'{builds}':'{tools}':*) ;; *) PATH=$(printf %s \"$PATH\" | awk -v RS=: -v \
+             ORS=: -v a='{cargo}' -v b='{foundry}' '$0 != a && $0 != b'); export PATH='{shims}':'{builds}':'{tools}':\
+             \"${{PATH%:}}\" ;; esac\n",
             shims = quoted(&shims),
-            builds = quoted(&builds)
+            builds = quoted(&builds),
+            tools = quoted(&tools.folder),
+            cargo = quoted(&tools.hidden[0]),
+            foundry = quoted(&tools.hidden[1]),
         )
     );
+    Ok(())
+}
+
+/// A start takes the folders of rustup's and Foundry's programs off PATH and puts the daemon's links in their place:
+/// each program of them by its name, but cargo, forge, rustup and foundryup. Breaks: leave `~/.cargo/bin` on PATH; link
+/// cargo or rustup; or keep a link whose program is gone.
+#[test]
+fn a_session_start_puts_links_in_place_of_the_real_programs() -> Result<(), Box<dyn Error>>
+{
+    let copied = Copied::new()?;
+    let start = Start::new()?;
+    let tools = start.tools();
+    let [cargo, foundry] = &tools.hidden;
+    for (folder, name) in [
+        (cargo, "cargo"),
+        (cargo, "rustup"),
+        (cargo, "rustfmt"),
+        (foundry, "forge"),
+        (foundry, "anvil"),
+    ] {
+        fs::create_dir_all(folder)?;
+        fs::write(folder.join(name), "#!/bin/sh\n")?;
+    }
+    fs::create_dir_all(&tools.folder)?;
+    symlink(cargo.join("gone"), tools.folder.join("gone"))?;
+    start.served_for(&copied.checkout);
+    let out = copied.shims(Some(&start))?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut linked: Vec<String> = fs::read_dir(&tools.folder)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<_, io::Error>>()?;
+    linked.sort();
+    assert_eq!(linked, ["anvil", "rustfmt"]);
+    assert_eq!(
+        fs::read_link(tools.folder.join("rustfmt"))?,
+        cargo.join("rustfmt")
+    );
+    let before = format!("/usr/bin:{}:/bin:{}", cargo.display(), foundry.display());
+    for shell in ["sh", "zsh"] {
+        let path = Command::new(shell)
+            .arg("-c")
+            .arg(". \"$1\" && . \"$1\" && printf %s \"$PATH\"")
+            .arg(shell)
+            .arg(&start.file)
+            .env("PATH", &before)
+            .output()?;
+        let path = String::from_utf8(path.stdout)?;
+        let folders: Vec<&str> = path.split(':').collect();
+        assert_eq!(
+            folders,
+            [
+                copied
+                    .checkout
+                    .join("bin/shims")
+                    .display()
+                    .to_string()
+                    .as_str(),
+                tools.folder.display().to_string().as_str(),
+                "/usr/bin",
+                "/bin",
+            ],
+            "{shell}"
+        );
+    }
     Ok(())
 }
 

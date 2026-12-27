@@ -37,7 +37,10 @@ use crate::cmd::{
         common::Common,
     },
     env_file::StartLines,
-    shims::Checkout,
+    shims::{
+        Checkout,
+        Tools,
+    },
 };
 
 impl Common<'_> {
@@ -89,6 +92,10 @@ impl Common<'_> {
         let lines = StartLines {
             home: self.daemon.home.clone(),
             checkout: Checkout(self.daemon.main.clone()),
+            tools: Tools::of(
+                &self.daemon.home,
+                &self.daemon.home.state_dir(&self.daemon.id),
+            ),
         };
         vec![
             Arc::new(ringing),
