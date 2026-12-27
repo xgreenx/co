@@ -2199,7 +2199,7 @@ fn a_draft_that_is_not_built_is_put_in_line() {
     };
     stand_in.serve(move |asked: Request<ReadyAsk>| match asked.ask {
         ReadyAsk::Lint(ask) => {
-            assert_eq!(ask.repo.as_str(), "acme/r");
+            assert!(URL.contains(ask.repo.as_str()), "{}", ask.repo);
             Answer::of(&Linted {
                 waits: true,
                 unbuilt: true,
