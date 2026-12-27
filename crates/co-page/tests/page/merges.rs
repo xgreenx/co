@@ -224,8 +224,9 @@ fn each_listed_request_has_the_size_github_last_told() {
             by: None,
         },
     ));
+    let route = page.lists_alone(records, Alone(None));
     let sizes = || {
-        let Merges { holds, merged, .. } = page.alone_says(records.clone(), Alone(None));
+        let Merges { holds, merged, .. } = route.serve(()).expect("an answer");
         (holds[0].pr.size, merged[0].pr.size)
     };
     assert_eq!(sizes(), (None, None));

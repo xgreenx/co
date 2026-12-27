@@ -560,10 +560,11 @@ fn ci_that_goes_on_has_only_ended_checks_read_again() {
     let board = Board::open();
     board.draw(&[URL, OPEN, MERGED]);
     board.asked(Batch::Checks);
+    let drawn = board.room.moves(Part::Prs);
     for url in [URL, OPEN, MERGED] {
         board.goes_on(url);
     }
-    assert_eq!(board.room.moves(Part::Prs), 1);
+    assert_eq!(board.room.moves(Part::Prs), drawn + 1);
     board.draw(&[URL, OPEN, MERGED]);
     assert_eq!(board.asked(Batch::Checks), set(&[URL]));
 }

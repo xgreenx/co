@@ -358,13 +358,14 @@ fn an_item_lists_each_request_it_asks_about_with_its_size() {
         ..item(1, &format!("Merge {} and {}", link(9), link(10)))
     };
     let page = Page::open();
+    let details = Details {
+        why: format!("{} came first", link(12)),
+        act: vec![format!("Then merge {}", link(11))],
+        ..details("Close it again.")
+    };
+    let route = page.owner_waits(vec![asked(details).into()], None);
     let told = || {
-        let details = Details {
-            why: format!("{} came first", link(12)),
-            act: vec![format!("Then merge {}", link(11))],
-            ..details("Close it again.")
-        };
-        let waits = page.waits(vec![asked(details)]);
+        let waits = route.serve(()).expect("an answer");
         let requests = waits.items[0].requests.iter();
         requests
             .map(|one| (one.pr.number, one.size.map(|size| size.files)))
