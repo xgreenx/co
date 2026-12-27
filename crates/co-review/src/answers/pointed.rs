@@ -62,8 +62,12 @@ pub struct OwnerPoint {
     /// fields as a line's.
     #[serde(flatten)]
     known: AskedLine,
-    /// The part of the owner's words that it answers, as he wrote them; empty where nobody named it.
+    /// The part of the owner's words that it answers, as he wrote them, or all his words of the decision.
     said: String,
+    /// Where `said` is all his words of the decision, since nobody named the part of this point: how many features the
+    /// decision asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    all: Option<usize>,
 }
 
 impl OwnerPoint {
@@ -87,9 +91,18 @@ impl OwnerPoint {
 impl fmt::Display for OwnerPoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let CallId { file, text, .. } = &self.known.id;
-        match self.said.as_str() {
-            "" => write!(f, "{file} {text}: no words of the owner named"),
-            said => write!(f, "{file} {text}: \"{said}\""),
+        let said = &self.said;
+        match self.all {
+            None => write!(f, "{file} {text}: \"{said}\""),
+            Some(1) => write!(
+                f,
+                "{file} {text}, all the owner's words of the decision: \"{said}\""
+            ),
+            Some(among) => write!(
+                f,
+                "{file} {text}, one of {among} features, under all the owner's words of the decision, since nobody \
+                 named its part: \"{said}\""
+            ),
         }
     }
 }
@@ -131,7 +144,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                         line: 0,
                         says: None,
                     },
-                    said: point.words.unwrap_or_default().to_owned(),
+                    said: point.words.unwrap_or(point.whole).to_owned(),
+                    all: point.words.is_none().then_some(point.among),
                 }),
                 questions: vec![question.clone()],
             });

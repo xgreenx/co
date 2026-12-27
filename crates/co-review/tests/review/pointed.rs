@@ -125,7 +125,7 @@ impl Case {
                 vec![marks.clone(), feature("Talk")?],
                 BTreeMap::from([(marks.clone(), "Show the marks".to_owned())]),
             ),
-            ("P-0002", vec![marks], BTreeMap::new()),
+            ("P-0002", vec![marks, feature("Talk")?], BTreeMap::new()),
         ];
         let mut lines = String::new();
         for (id, features, parts) in decisions {
@@ -185,19 +185,22 @@ impl Case {
     }
 }
 
-/// Breaks: ask about a feature that no row of the request names; ask nothing; leave out the owner's words; let the request
-/// go ready with a point open; or hold it back once each is answered.
+/// Breaks: ask about a feature that no row of the request names; ask nothing; leave out the owner's words, or a
+/// decision's whole words where nobody named a point's part; let the request go ready with a point open; or hold it
+/// back once each is answered.
 #[test]
 fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
     let case = Case::of_points()?;
     let task = &case.desk.task;
     let why = case.held_back()?;
     let first = format!("1. P-0001.1 {task}/Marks: \"Show the marks\": as-asked");
-    let second =
-        format!("2. P-0002.1 {task}/Marks: no words of the owner named: as-asked");
+    let second = format!(
+        "2. P-0002.1 {task}/Marks, one of 2 features, under all the owner's words of the decision, since nobody named \
+         its part: \"Show the marks. Talk too.\": as-asked"
+    );
     assert!(why.contains(&first), "{why}");
     assert!(why.contains(&second), "{why}");
-    assert!(!why.contains("Talk"), "{why}");
+    assert!(!why.contains(&format!("{task}/Talk")), "{why}");
     assert!(why.contains("Is it built as the owner asked?"), "{why}");
 
     assert!(
