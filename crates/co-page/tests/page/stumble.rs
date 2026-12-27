@@ -299,30 +299,37 @@ fn a_slow_press_has_the_word_it_is_sent_with() {
     }
 }
 
-/// The name of each form, which no kind of `Word` lacks: a new one does not compile here without its own.
-fn says(word: &Word) -> Says {
-    match word {
-        Word::Answer { .. } => Says::Answer,
-        Word::AskBack { .. } => Says::AskBack,
-        Word::Task { .. } => Says::Task,
-        Word::Line { .. } => Says::Line,
-        Word::About { .. } => Says::About,
-        Word::Staff { .. } => Says::Staff,
-        Word::Assign { .. } => Says::Assign,
-        Word::Free { .. } => Says::Free,
-        Word::Orbit { .. } => Says::Orbit,
-        Word::RowOrbit { .. } => Says::RowOrbit,
-        Word::Cancel { .. } => Says::Cancel,
-        Word::PlaceTask { .. } => Says::PlaceTask,
-        Word::PlaceRow { .. } => Says::PlaceRow,
-        Word::SetRow { .. } => Says::SetRow,
-        Word::UnsetRow { .. } => Says::UnsetRow,
-        Word::Stop => Says::Stop,
-        Word::GoOn => Says::GoOn,
-        Word::Later { .. } => Says::Later,
-        Word::Pause { .. } => Says::Pause,
-        Word::Quiet { .. } => Says::Quiet,
-        Word::Undo { .. } => Says::Undo,
+/// A word by the name of its form.
+trait Formed {
+    /// The name of each form, which no kind of `Word` lacks: a new one does not compile here without its own.
+    fn says(&self) -> Says;
+}
+
+impl Formed for Word {
+    fn says(&self) -> Says {
+        match self {
+            Word::Answer { .. } => Says::Answer,
+            Word::AskBack { .. } => Says::AskBack,
+            Word::Task { .. } => Says::Task,
+            Word::Line { .. } => Says::Line,
+            Word::About { .. } => Says::About,
+            Word::Staff { .. } => Says::Staff,
+            Word::Assign { .. } => Says::Assign,
+            Word::Free { .. } => Says::Free,
+            Word::Orbit { .. } => Says::Orbit,
+            Word::RowOrbit { .. } => Says::RowOrbit,
+            Word::Cancel { .. } => Says::Cancel,
+            Word::PlaceTask { .. } => Says::PlaceTask,
+            Word::PlaceRow { .. } => Says::PlaceRow,
+            Word::SetRow { .. } => Says::SetRow,
+            Word::UnsetRow { .. } => Says::UnsetRow,
+            Word::Stop => Says::Stop,
+            Word::GoOn => Says::GoOn,
+            Word::Later { .. } => Says::Later,
+            Word::Pause { .. } => Says::Pause,
+            Word::Quiet { .. } => Says::Quiet,
+            Word::Undo { .. } => Says::Undo,
+        }
     }
 }
 
@@ -340,6 +347,6 @@ fn a_form_without_an_answer_has_the_word_it_is_sent_with() {
         let word: Word = serde_json::from_str(&format!(r#"{{"says":"{form}"{fields}}}"#))
             .expect("a form");
         let named: Says = serde_json::from_str(&format!("\"{form}\"")).expect("its name");
-        assert_eq!(says(&word), named);
+        assert_eq!(word.says(), named);
     }
 }
