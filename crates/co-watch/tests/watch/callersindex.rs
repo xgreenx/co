@@ -150,6 +150,9 @@ impl Desk {
         let origin = self.state.path().join(format!("origin/{repo}.git"));
         fs::create_dir_all(origin.join("src")).expect("a folder");
         origin.init("trunk");
+        for file in ["Cargo.toml", "Cargo.lock"] {
+            fs::write(origin.join(file), "").expect("written");
+        }
         (origin.clone(), Desk::merged(&origin, 1))
     }
 
@@ -447,6 +450,52 @@ fn a_commit_that_does_not_compile_is_told_and_left_for_an_hour() {
     desk.compiler.set(|given| given.refuses = None);
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
     duty.pass(&mut KeepsNothing, Desk::at(120)).expect("a pass");
+    assert_eq!(desk.missing(), None);
+}
+
+/// Breaks: have the compiler try a commit without a workspace of cargo; take a missing lock file for code in another
+/// language; or leave the repository alone once a workspace came.
+#[test]
+fn a_commit_without_a_workspace_is_not_compiled() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    // A run of the queue keeps a build waiting, and no answer that needs none.
+    desk.compiler.set(|given| given.busy = true);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let mut pass = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass")
+    };
+    fs::remove_file(origin.join("Cargo.lock")).expect("gone");
+    Desk::merged(&origin, 2);
+    pass(0);
+    assert_eq!(
+        desk.missing().as_deref(),
+        Some(
+            "the repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
+        )
+    );
+    desk.compiler.set(|given| given.busy = false);
+    fs::remove_file(origin.join("Cargo.toml")).expect("gone");
+    Desk::merged(&origin, 3);
+    pass(10);
+    assert_eq!(
+        desk.missing().as_deref(),
+        Some("the repository holds no Rust code: no file of it is a `Cargo.toml`")
+    );
+    assert_eq!(desk.compiler.asked(), []);
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::write(origin.join(file), "").expect("written");
+    }
+    let whole = Desk::merged(&origin, 4);
+    pass(20);
+    assert_eq!(
+        desk.compiler.asked(),
+        [("o/r".to_owned(), whole.to_string())]
+    );
     assert_eq!(desk.missing(), None);
 }
 

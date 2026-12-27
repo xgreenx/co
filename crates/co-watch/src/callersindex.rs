@@ -23,9 +23,11 @@ use co_callers::{
     Asked,
     Index,
     Missing,
+    NoWorkspace,
     Shelf,
     ShelfError,
     TraceShelf,
+    Workspaces,
 };
 use co_core::{
     Build,
@@ -402,7 +404,8 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
-    /// The newest commit of the branch `main` where it has no index and is not known to give none.
+    /// The newest commit of the branch `main` where it has no index and is not known to give none. Where cargo has nothing
+    /// to compile there, that is kept, and no build is due.
     fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
         let copy = self.duty.mirrors.of(self.repo);
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
@@ -411,7 +414,17 @@ impl<G: GitHub> Watched<'_, G> {
         let gave_none = shelf.missing()?.is_some_and(|missing| {
             missing.commit.as_ref() == Some(&newest) && missing.at + AGAIN > now
         });
-        Ok((!gave_none && !shelf.holds(&newest)?).then_some(newest))
+        if gave_none || shelf.holds(&newest)? {
+            return Ok(None);
+        }
+        match Workspaces::of(copy.git_dir(), &newest, &System::default()) {
+            Err(nothing @ (NoWorkspace::NoRust | NoWorkspace::NoLock)) => {
+                self.lacks(Some(&newest), &nothing.to_string(), now)?;
+                Ok(None)
+            }
+            // Where git gives no answer, the build says why.
+            Ok(_) | Err(NoWorkspace::Run(_)) => Ok(Some(newest)),
+        }
     }
 
     /// Makes the index of `commit` and keeps it, or why there is none: says whether there is one.

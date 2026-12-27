@@ -1205,6 +1205,61 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     Ok(())
 }
 
+/// Break: tell the first line of cargo's error alone, which names the package and not what is wrong with it.
+#[test]
+fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "aside/Cargo.toml",
+        "[package]\nname = \"aside\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    program.write("aside/src/lib.rs", "")?;
+    program.write(
+        "Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = \"shop/src/other/below.rs\"\n[dependencies]\naside = { path = \"aside\" }\n[workspace]\n",
+    )?;
+    program.lock()?;
+    fs::remove_dir_all(program.clone.path().join("aside"))?;
+    let commit = program.clone.path().commit_all("a gap").parse()?;
+    let build = Build {
+        clone: program.clone.path(),
+        folder: program.kept.path(),
+        program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+        whose: Whose::Ours,
+    };
+    let refused = build.run(&commit, &System::default()).map(drop);
+    assert_eq!(
+        refused.expect_err("a package is gone").sentence(),
+        "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
+    );
+    Ok(())
+}
+
+/// Breaks: take a `Cargo.lock` without a `Cargo.toml` for a workspace; or start cargo where there is none.
+#[test]
+fn code_without_a_workspace_is_told_so() -> Outcome {
+    let program = Program::new()?;
+    let why = |said: &str| -> Outcome {
+        let done = program.compile(&program.clone.path().commit_all("less"))?;
+        let told = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert!(!done.status.success() && told.contains(said), "{told}");
+        assert!(!program.kept.path().join("code").exists());
+        Ok(())
+    };
+    let clone = program.clone.path();
+    fs::rename(clone.join("Cargo.lock"), clone.join("shop/src/Cargo.lock"))?;
+    why("a `Cargo.toml` and no `Cargo.lock` beside one")?;
+    for file in [
+        "Cargo.toml",
+        "lend/Cargo.toml",
+        "shop/Cargo.toml",
+        "axum/Cargo.toml",
+    ] {
+        fs::remove_file(clone.join(file))?;
+    }
+    why("holds no Rust code")
+}
+
 /// Break: write an index of nothing where the outermost workspace does not compile.
 #[test]
 fn the_outermost_workspace_has_to_compile() -> Outcome {
