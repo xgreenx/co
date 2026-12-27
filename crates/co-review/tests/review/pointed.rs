@@ -8,6 +8,7 @@ use std::{
 use co_core::{
     PlanSplit,
     PointAnswered,
+    PrLinked,
     PrRow,
     PrTagged,
     QuestionId,
@@ -328,6 +329,39 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
     Ok(())
 }
 
+/// Breaks: let the author judge the points of its own request where it holds the role that judges them.
+#[test]
+fn the_author_never_judges_the_points_of_its_own_request() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let split = PlanSplit {
+        rows: vec!["Stream".to_owned()],
+        answer: None,
+    };
+    case.desk.write_as("team-lead", split)?;
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    case.desk.write_as("architect", linked)?;
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "Stream".to_owned(),
+        beside: Vec::new(),
+    };
+    case.desk.write_as("architect", row)?;
+    case.link("architect", Some(&AS_ASKED))?;
+    let own = case
+        .approve("architect", &HELD)
+        .expect_err("the architect wrote the request");
+    assert!(
+        own.to_string()
+            .contains("is yours, and its author judges none of its answers"),
+        "{own}"
+    );
+    Ok(())
+}
+
 /// Breaks: let the lead's approve through before the owner said yes; ask him again of the same
 /// proposal, or not of another one; or take his no, or a question taken back, for a yes; or keep
 /// from the lead what he adds to it.
@@ -453,9 +487,32 @@ fn a_changed_point_holds_back_no_approve_of_the_calls() -> Outcome {
     let case = Case::of_points_and("held")?;
     case.seats()?;
     case.link("developer", Some(&answers::ANSWERS))?;
-    case.answers_as_designed()?;
+    // The call has the first place, so the points have those after it.
+    let [first, second] = [2, 3].map(|n| Entry {
+        place: Place::One(n),
+        ..FIRST
+    });
+    let changed = Changed {
+        proposed: "a count",
+        why: "a list is long",
+    };
+    let built = [
+        Entry {
+            changed: Some(changed),
+            ..first
+        },
+        Entry {
+            shown: Some("src/net.rs:1"),
+            ..second
+        },
+    ];
+    case.link("developer", Some(&built))?;
     assert_eq!(case.approve("peer", &answers::HELD)?, "");
-    let lead = case.approve("team-lead", &HELD)?;
+    let held = [first, second].map(|entry| Entry {
+        held: Some(true),
+        ..entry
+    });
+    let lead = case.approve("team-lead", &held)?;
     assert!(
         lead.contains("Q-0101 waits for the owner's answer"),
         "{lead}"

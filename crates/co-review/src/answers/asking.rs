@@ -874,6 +874,10 @@ impl Company<'_, Store> {
                 .collect();
             return match given {
                 [] => Ok(Weighed::default()),
+                _ if is_author => Err(Refusal::new(format!(
+                    "answers: {pr} is yours, and its author judges none of its answers"
+                ))
+                .into()),
                 _ => Err(Refusal::new(format!("answers: {}", judged.join("; "))).into()),
             };
         }

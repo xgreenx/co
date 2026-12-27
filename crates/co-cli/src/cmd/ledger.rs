@@ -338,7 +338,7 @@ impl Command for LedgerArgs {
             }
             LedgerArgs::Decision(DecisionCommand::None(none)) => {
                 let called = none.run(&writes()?)?;
-                format!("{called}{}", told(called.notice().into_iter().collect()))
+                format!("{called}{}", told(called.notices()))
             }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,

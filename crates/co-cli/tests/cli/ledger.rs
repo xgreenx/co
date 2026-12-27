@@ -1306,8 +1306,11 @@ fn a_line_that_holds_no_decision_waits_for_a_second_person() -> Outcome {
         Ok(desk.by("manager", |pen| none.run(pen))?)
     };
     let called = mark(1, company)?;
-    let notice = called.notice().ok_or("the lead hears of it")?;
-    assert_eq!(notice.address, "local_team-lead");
+    let told = |called: &Called| -> Vec<String> {
+        let notices = called.notices().into_iter();
+        notices.map(|notice| notice.address).collect()
+    };
+    assert_eq!(told(&called), ["local_team-lead"]);
     assert_eq!(called.words, "Yes, do it.");
     assert_eq!(called.beside.as_deref(), Some("Be brief"));
     assert_eq!(mark(2, other)?.beside, None);
@@ -1331,6 +1334,29 @@ fn a_line_that_holds_no_decision_waits_for_a_second_person() -> Outcome {
     );
     let twice = confirm("team-lead").expect_err("confirmed already");
     assert!(twice.contains("waits for no confirmation"), "{twice}");
+    Ok(())
+}
+
+/// The word on a line of a task without a lead goes to the managers but the one who said it. Break: tell the lead
+/// alone, and nobody hears of it.
+#[test]
+fn a_line_marked_in_a_task_without_a_lead_goes_to_the_other_managers() -> Outcome {
+    let desk = Desk::open();
+    let task = desk.folder.create("No lead", &session("local_manager")).id;
+    desk.folder.create("Another", &session("local_second"));
+    let intake = format!("- **{OWNER}, 2026-11-26, chat:** \"Can it wait?\"\n");
+    fs::write(desk.folder.root().join(&task).join("intake.md"), intake)?;
+    let none = DecisionNone {
+        source: format!(".tasks/{task}/intake.md:1").parse()?,
+        because: "question".parse()?,
+    };
+    let called = desk.by("manager", |pen| none.run(pen))?;
+    let told: Vec<String> = called
+        .notices()
+        .into_iter()
+        .map(|notice| notice.address)
+        .collect();
+    assert_eq!(told, ["local_second"]);
     Ok(())
 }
 

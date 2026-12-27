@@ -82,6 +82,14 @@ pub struct Elsewhere {
 }
 
 impl PointAnswer {
+    /// What is built in place of the owner's words; none where nothing is.
+    pub fn proposed(&self) -> Option<&str> {
+        match self {
+            PointAnswer::Changed(Instead { proposed, .. }) => Some(proposed),
+            PointAnswer::Asked | PointAnswer::In(_) => None,
+        }
+    }
+
     /// Refused where a text of it is blank.
     pub fn said(self) -> Result<PointAnswer, String> {
         let blank = |text: &str| text.trim().is_empty();

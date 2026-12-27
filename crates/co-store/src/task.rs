@@ -51,7 +51,6 @@ use co_core::{
     NamesChange,
     NoteId,
     Orbit,
-    PointAnswer,
     PointAnswered,
     PointId,
     PrHelped,
@@ -1315,12 +1314,23 @@ impl Task {
         links.map(|(pr, by)| (pr, by.as_str()))
     }
 
+    /// Each point that a row would build otherwise than the owner said, with its row and the question that asks him; none
+    /// where he was not asked yet.
+    pub fn points_changed(
+        &self,
+    ) -> impl Iterator<Item = (&str, PointId, Option<QuestionId>)> {
+        self.points.iter().flat_map(|(row, points)| {
+            let changed = points
+                .iter()
+                .filter(|(_, said)| said.answered.answer.proposed().is_some());
+            changed.map(move |(point, said)| (row.as_str(), *point, said.asked))
+        })
+    }
+
     /// The questions that ask the owner about a point that a row would build otherwise than he said, each with its row.
     pub fn points_asked(&self) -> impl Iterator<Item = (&str, QuestionId)> {
-        self.points.iter().flat_map(|(row, points)| {
-            let asked = points.values().filter_map(|said| said.asked);
-            asked.map(move |asked| (row.as_str(), asked))
-        })
+        self.points_changed()
+            .filter_map(|(row, _, asked)| Some((row, asked?)))
     }
 
     /// The question by which a row of `pr` put `proposed` in place of `point` to the owner before its code.
@@ -1332,12 +1342,8 @@ impl Task {
     ) -> Option<QuestionId> {
         self.rows_of(pr).iter().find_map(|row| {
             let said = self.points.get(row)?.get(&point)?;
-            match &said.answered.answer {
-                PointAnswer::Changed(changed) if changed.proposed == proposed => {
-                    said.asked
-                }
-                _ => None,
-            }
+            said.asked
+                .filter(|_| said.answered.answer.proposed() == Some(proposed))
         })
     }
 

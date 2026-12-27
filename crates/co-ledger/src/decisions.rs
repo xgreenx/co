@@ -959,6 +959,13 @@ impl Ledger {
             .filter(|_| !self.agreed.contains(source))
     }
 
+    /// Whether a line of `task` said to hold no decision waits for a second person to confirm it.
+    pub fn waits(&self, task: &str) -> bool {
+        self.plain
+            .keys()
+            .any(|source| source.task() == Some(task) && !self.agreed.contains(source))
+    }
+
     /// The decision that `mark`, on a line of `task`, says the line confirms, for the members of `task` to read beside
     /// it; none where it names none, or one that holds for another task alone, whose members may be the only ones to
     /// read it.

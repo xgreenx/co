@@ -174,7 +174,15 @@ impl Command for TakeArgs {
         }
         let Took { task, row, .. } = &took;
         for row in [row].into_iter().chain(&took.joined) {
-            out.print(co.put_points(&id, row.id(), place)?)?;
+            match co.put_points(&id, row.id(), place) {
+                Ok(put) => out.print(put)?,
+                // The rows are taken; this one rests until the question is put.
+                Err(why) => out.print(format_args!(
+                    "{id}/{row}: the owner was not asked about what it changes ({why}). It rests until `co point {id} {row} \
+                     \"<point>=<answer>\"` asks him.\n",
+                    row = row.id()
+                ))?,
+            }
         }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();

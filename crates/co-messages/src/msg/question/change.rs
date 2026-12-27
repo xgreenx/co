@@ -30,6 +30,12 @@ use crate::{
 };
 
 impl Change {
+    /// Refused where no question can put it to the owner, `words` being his on its point: where they or the proposal are
+    /// too long for one, or it is not whole.
+    pub fn check(&self, words: &str) -> Result<(), Refusal> {
+        self.clone().asking(words)?.whole()
+    }
+
     /// It as a question that shows `said`, the owner's words on its point.
     fn asking(self, said: &str) -> Result<Asking, Refusal> {
         let Change {
