@@ -1080,6 +1080,43 @@ fn a_review_ask_passes_over_a_member_that_takes_no_reviews() {
     );
 }
 
+/// Breaks: choose who was put to rest for its role's ask; keep an ask by name from it; or take an ask to a role that rests
+/// whole, which nobody reads.
+#[test]
+fn an_ask_to_a_role_passes_over_who_was_put_to_rest() {
+    let desk = Desk::limited(StaffLimits {
+        limits: vec![limit("me", Never::Anything)],
+        ..StaffLimits::default()
+    });
+    let rests = |members: &[&str]| {
+        let mut reach = desk.staff.0.lock().unwrap_or_else(|e| panic!("{e}"));
+        Arc::make_mut(&mut reach.directory).rests = members
+            .iter()
+            .map(|member| (member.to_string(), "at rest since noon (a test)".to_owned()))
+            .collect();
+    };
+    desk.ask("dev-b", "first, this one")
+        .unwrap_or_else(|e| panic!("{e}"));
+    rests(&[DEV_A]);
+    let names = |name: &str| vec![name.to_owned()];
+    assert_eq!(
+        dispatched(desk.ask("developer", "please write the parser")),
+        (
+            names("dev-b"),
+            vec!["dev-a is at rest since noon (a test)".to_owned()]
+        )
+    );
+    assert_eq!(
+        dispatched(desk.ask("dev-a", "are you there?")),
+        (names("dev-a"), Vec::new())
+    );
+    rests(&[DEV_A, DEV_B]);
+    let refused = desk
+        .ask("developer", "please write the lexer")
+        .expect_err("nobody takes it");
+    assert!(refused.contains("dev-b is at rest since noon"), "{refused}");
+}
+
 /// Breaks: choose the author of the change that an ask to its role links, the first with nothing to read; refuse the ask
 /// where nobody else of the role is there; or keep a notice or an ask by name from its author.
 #[test]

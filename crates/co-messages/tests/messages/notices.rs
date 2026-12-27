@@ -984,6 +984,29 @@ fn a_watcher_s_message_to_a_team_lead_nobody_is_goes_to_the_managers_once() {
     assert_eq!(send("team-lead", "the disk is full"), alert);
 }
 
+/// The watcher's word to a role whose members all rest goes to the managers, and one to a resting member's name to it.
+///
+/// Break: refuse it as `co msg send` does, and nobody hears of the alert.
+#[test]
+fn a_watcher_s_message_to_a_role_that_rests_whole_goes_to_the_managers() {
+    let desk = Desk::new();
+    let mut directory = directory();
+    let role = directory.staff[ME].clone();
+    let name = directory.label(ME).to_owned();
+    let rest =
+        |member: &String| (member.clone(), "at rest since noon (a test)".to_owned());
+    directory.rests = directory.staff.keys().map(rest).collect();
+    let sends = desk.watcher(Reach {
+        directory: Arc::new(directory),
+    });
+    for (address, to) in [(role, BOSS), (name, ME)] {
+        let id = sends
+            .send(&address, "an alert fires", true, Wake::Now)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(desk.room.logged(id).to, [to], "{address}");
+    }
+}
+
 /// A watcher's message to a member that is off goes to the managers, so what it tells reaches a reader.
 ///
 /// Break: refuse it as `co msg send` does, and the duty fails at every pass.
