@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Clock,
+    Compaction,
     CompanyRoles,
     CompanySession,
     MANAGER,
@@ -645,11 +646,12 @@ impl fmt::Display for Large<'_> {
             f,
             "{} ({})'s wake read {} tokens of context in its last call, past the {} it is compacted at, so claude did not \
              compact it, and each cold wake writes that history to the cache again. A claude release may have dropped \
-             the variable CLAUDE_CODE_AUTO_COMPACT_WINDOW.",
+             the variable {}.",
             self.name,
             self.member,
             Grouped(self.tokens),
             Grouped(self.limit),
+            Compaction::VARIABLE,
         )
     }
 }
