@@ -44,7 +44,11 @@ impl Workspaces {
             commit,
             runner,
         };
-        let paths = files.paths()?;
+        Workspaces::among(&files.paths()?)
+    }
+
+    /// Those of a commit whose files are at `paths`.
+    pub(crate) fn among(paths: &[String]) -> Result<Workspaces, NoWorkspace> {
         let of_name = |name: &str| -> BTreeSet<&str> {
             let folders = paths.iter().filter_map(|path| path.strip_suffix(name));
             folders

@@ -1,9 +1,9 @@
 //! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
 //! such as rust-analyzer wrote of it.
 //!
-//! `co-callers compile <folder> <commit> <index>`: makes it out of what our clippy, which stands beside this program, says of each crate. The folder keeps the
-//! build for the next commit. `--fenced` before the folder does it in a sandbox of macOS, `--others` too, with code of
-//! other people.
+//! `co-callers compile <folder> <commit> <index>`: makes it out of what the reader of each language finds. Our clippy, which
+//! stands beside this program, reads Rust. The folder keeps the build for the next commit. `--fenced` before the folder does
+//! it in a sandbox of macOS, `--others` too, with code of other people.
 //! As cargo's `RUSTC_WORKSPACE_WRAPPER` it hands over to the clippy.
 
 use co_callers::{
@@ -11,6 +11,7 @@ use co_callers::{
     Build,
     Compiler,
     Index,
+    Readers,
     Whose,
 };
 use co_core::{
@@ -107,9 +108,9 @@ impl WritesCompiled for Whose {
             compiler,
             whose: self,
         };
-        let runner = System::default();
-        let compiled = build.run(&commit, &runner)?;
-        Index::of_compiled(build.clone, commit, &compiled, &runner)?.write_to(index)
+        Readers::of(build)
+            .index(&commit, &System::default())?
+            .write_to(index)
     }
 }
 

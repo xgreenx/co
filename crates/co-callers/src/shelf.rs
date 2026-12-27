@@ -101,7 +101,9 @@ pub enum Why {
 impl Display for Why {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            Why::NoCode => f.write_str("this repository holds no Rust code"),
+            Why::NoCode => {
+                f.write_str("this repository holds no code that can be read here")
+            }
             Why::Hindered(why) => f.write_str(why),
         }
     }

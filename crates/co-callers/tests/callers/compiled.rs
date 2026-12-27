@@ -1496,7 +1496,7 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
     ] {
         fs::remove_file(clone.join(file))?;
     }
-    why("holds no Rust code")
+    why("holds no code that can be read here")
 }
 
 /// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.

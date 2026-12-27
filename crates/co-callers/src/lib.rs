@@ -15,6 +15,7 @@ mod arguments;
 mod build;
 mod cases;
 mod change;
+mod checkout;
 mod commands;
 mod compiled;
 mod doors;
@@ -29,6 +30,7 @@ mod lints;
 mod names;
 mod page;
 mod reaches;
+mod reader;
 mod rules;
 mod scip;
 mod script;
@@ -38,6 +40,7 @@ mod testcode;
 mod texts;
 mod toolchain;
 mod traces;
+mod typescript;
 mod uses;
 mod walk;
 mod workspaces;
@@ -77,6 +80,11 @@ pub use reaches::{
     Trace,
     WIDE,
     Way,
+};
+pub use reader::{
+    NoPart,
+    Reader,
+    Readers,
 };
 pub use scip::NotScip;
 pub use shelf::{

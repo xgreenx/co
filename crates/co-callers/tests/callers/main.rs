@@ -9,6 +9,7 @@ mod fence;
 mod lints;
 mod opens;
 mod page;
+mod readers;
 mod uses;
 
 use co_callers::{

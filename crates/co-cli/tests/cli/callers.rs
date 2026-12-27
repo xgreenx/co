@@ -158,14 +158,15 @@ impl World {
 
 /// Break: call it a fault that code in no language of the index has none.
 #[test]
-fn a_repository_without_rust_is_told_so() -> Outcome {
+fn a_repository_without_code_to_read_is_told_so() -> Outcome {
     let world = World::new()?;
     let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
     shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
     shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(Why::NoCode))?;
     let told = world.co(&["of"])?;
     assert_eq!(
-        told.stderr, "co: co callers: this repository holds no Rust code\n",
+        told.stderr,
+        "co: co callers: this repository holds no code that can be read here\n",
         "{told}"
     );
     Ok(())

@@ -114,6 +114,14 @@ impl Lints {
         }
     }
 
+    /// Takes in what the lints of another language found in the same commit.
+    pub(crate) fn join(&mut self, more: Lints) {
+        self.finds.extend(more.finds);
+        self.stored.extend(more.stored);
+        self.copies.extend(more.copies);
+        self.uncalled.extend(more.uncalled);
+    }
+
     /// What a change to the files `touched` brings, where the lints found `before` without it.
     fn since(&self, before: &Lints, touched: &BTreeSet<&str>) -> Vec<Find> {
         let mut new: Vec<Find> = self.new_places(before);
