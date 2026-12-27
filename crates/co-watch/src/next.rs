@@ -12,6 +12,7 @@ use std::{
 };
 
 use co_core::{
+    Beginning as _,
     DecisionId,
     MANAGER,
     Minute,
@@ -338,6 +339,9 @@ pub struct Undecided {
     pub words: String,
 }
 
+/// How many characters of the owner's words an undecided line shows: the line in the intake holds the rest.
+const UNDECIDED_SHOWN: usize = 100;
+
 impl fmt::Display for Undecided {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Undecided {
@@ -347,8 +351,8 @@ impl fmt::Display for Undecided {
         } = self;
         write!(
             f,
-            "{task}: {source}: \"{words}\": co decision add … --source {source}, or co decision none {source} --because \
-             <question, confirms P-… or rule <where>>"
+            "{task}: {source}: \"{}\"",
+            words.first_words(UNDECIDED_SHOWN)
         )
     }
 }
@@ -854,9 +858,6 @@ impl fmt::Display for Next {
         for unbuilt in &self.unbuilt {
             writeln!(f, "nobody builds: {unbuilt}")?;
         }
-        for undecided in &self.undecided {
-            writeln!(f, "undecided: {undecided}")?;
-        }
         for Halted { task, hold } in &self.held {
             writeln!(f, "held: {task}: {hold}")?;
         }
@@ -881,6 +882,17 @@ impl fmt::Display for Next {
         }
         if !self.taken.is_empty() {
             writeln!(f, "taken: {}", ByMember(&self.taken))?;
+        }
+        // Last, for a long list must not push the rest out of sight.
+        for undecided in &self.undecided {
+            writeln!(f, "undecided: {undecided}")?;
+        }
+        if !self.undecided.is_empty() {
+            writeln!(
+                f,
+                "undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, \
+                 confirms P-… or rule <where>>"
+            )?;
         }
         Ok(())
     }

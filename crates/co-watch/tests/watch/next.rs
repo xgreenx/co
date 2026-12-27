@@ -560,11 +560,20 @@ fn every() -> Next {
             settles: "Be brief".to_owned(),
             by: Some("lead-1".to_owned()),
         }],
-        undecided: vec![Undecided {
-            task: "T-0071".to_owned(),
-            source: ".tasks/T-0071/intake.md:4".to_owned(),
-            words: "Can the menu wait?".to_owned(),
-        }],
+        undecided: vec![
+            Undecided {
+                task: "T-0071".to_owned(),
+                source: ".tasks/T-0071/intake.md:4".to_owned(),
+                words: "Can the menu wait?".to_owned(),
+            },
+            Undecided {
+                task: "T-0071".to_owned(),
+                source: ".tasks/T-0071/intake.md:9".to_owned(),
+                words: "The menu opens at once, the pictures load after it, and nobody waits for the list of files before \
+                        the first page shows"
+                    .to_owned(),
+            },
+        ],
         unread: vec![
             Unread {
                 task: "T-0071".to_owned(),
@@ -613,8 +622,9 @@ fn an_old_queue_tells_its_age() {
     assert_eq!(json, r#"{"lines":[],"unread":[],"behind":{"minutes":7}}"#);
 }
 
-/// Each move prints on one line, its PR once before its reasons. Break: print the reasons as the wire holds them, and
-/// the PR's link stands before each.
+/// Each move prints on one line, its PR once before its reasons, and the owner's undecided lines come last, cut, with
+/// their commands once. Breaks: print the reasons as the wire holds them, and the PR's link stands before each; or print
+/// an undecided line whole, with its commands.
 #[test]
 fn the_report_prints_a_line_each() {
     assert_eq!(
@@ -629,16 +639,18 @@ fn the_report_prints_a_line_each() {
          confirm: T-0071: P-0008: Be brief: said to ask for nothing by lead-1; co decision confirm P-0008, or co \
          decision work P-0008 --features <file>\n\
          nobody builds: T-0071: Talk, Files: give each a row that names it\n\
-         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\": co decision add … --source \
-         .tasks/T-0071/intake.md:4, or co decision none .tasks/T-0071/intake.md:4 --because <question, confirms P-… or \
-         rule <where>>\n\
          held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
          what GitHub told of the open requests is 7 minutes old\n\
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
-         taken: dev-9 M-0009, M-0011; dev-4 M-0010\n"
+         taken: dev-9 M-0009, M-0011; dev-4 M-0010\n\
+         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\"\n\
+         undecided: T-0071: .tasks/T-0071/intake.md:9: \"The menu opens at once, the pictures load after it, and \
+         nobody waits for the list of files before…\"\n\
+         undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, confirms \
+         P-… or rule <where>>\n"
     );
     assert_eq!(
         Next::default().to_string(),

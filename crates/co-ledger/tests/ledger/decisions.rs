@@ -1123,8 +1123,9 @@ fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
 }
 
 /// A line of the owner's words is undecided until a decision cites it or holds its words, or the manager says why it
-/// holds none. Breaks: count only the cited lines, and a decision recorded from elsewhere leaves its line undecided; or
-/// let a line that a decision cites be called plain.
+/// holds none. A decision of another task with the same words, said the same day, holds none of its lines. Breaks: count
+/// only the cited lines, and a decision recorded from elsewhere leaves its line undecided; let the words of any task's
+/// decision hold a line; or let a line that a decision cites be called plain.
 #[test]
 fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
     let mut records = Records::new();
@@ -1156,6 +1157,16 @@ fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
             "Keep the menu short.",
         )
         .task("T-0001"),
+    )?;
+    records.task("T-0002", "Branches", &[]);
+    records.add(
+        row(
+            "2026-12-18T10:15Z",
+            "chat:4",
+            "Each branch is built",
+            "Build each branch.",
+        )
+        .task("T-0002"),
     )?;
     let by = Signature {
         by: "local_manager",
