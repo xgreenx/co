@@ -79,6 +79,8 @@ impl Decided for Path {
                 reach: reach.clone(),
                 keeps: None,
                 wanted: None,
+                parts: BTreeMap::new(),
+                named: Vec::new(),
                 word: None,
                 by: None,
                 asked: None,

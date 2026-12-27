@@ -223,6 +223,8 @@ impl Member {
                 reach: None,
                 keeps: None,
                 wanted: None,
+                parts: Default::default(),
+                named: Vec::new(),
                 word: None,
                 by: None,
                 asked: None,

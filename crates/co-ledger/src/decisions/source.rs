@@ -22,6 +22,7 @@ use thiserror::Error;
 
 use super::{
     CheckError,
+    Saying,
     first,
 };
 use crate::text::Words;
@@ -76,6 +77,14 @@ impl Source {
         let lines: Vec<&str> = text.lines().collect();
         let line = lines.get(self.line.get() - 1).copied().unwrap_or_default();
         line.folded().contains(&first(words).folded())
+    }
+
+    /// The owner's words on the line it cites in `text`, the cited file's whole text, where that line quotes him.
+    pub fn said(&self, text: &str) -> Option<Saying> {
+        let sayings = Saying::all(text);
+        sayings
+            .into_iter()
+            .find(|saying| saying.number == self.line.get())
     }
 
     /// Refused unless the store file it cites, spelt as `tasks` lists it, holds the first line of `words` on its line;

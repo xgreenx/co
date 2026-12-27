@@ -46,6 +46,8 @@ use co_ledger::{
         Level,
         Moment,
         Over,
+        Part,
+        PointId,
         Reach,
         Recall,
         Said,
@@ -297,11 +299,27 @@ impl Records {
 
     /// The line by the lead that says what decision `id` asks to be built, appended to the log.
     fn want(&mut self, id: DecisionId, wanted: Wanted) -> Outcome {
+        self.answer(id, wanted, &[], "")
+    }
+
+    /// The line by the lead that says what decision `id` asks to be built, with the parts `given` of the owner's
+    /// words `said` that its features answer, appended to the log.
+    fn answer(
+        &mut self,
+        id: DecisionId,
+        wanted: Wanted,
+        given: &[&str],
+        said: &str,
+    ) -> Outcome {
         let by = Signature {
             by: "local_lead",
             at: "2026-12-19T00:30:00+00:00".parse()?,
         };
-        let line = self.ledger()?.want(id, wanted, by)?;
+        let given = given
+            .iter()
+            .map(|part| part.parse())
+            .collect::<Result<Vec<Part>, _>>()?;
+        let (_, line) = self.ledger()?.want(id, (wanted, &given), said, by)?;
         self.log.push_str(&format!("{}\n", line.line()?));
         Ok(())
     }
@@ -1217,6 +1235,8 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
         source: ".tasks/t-0014/intake.md:1".parse()?,
         supersedes: None,
         reach: None,
+        parts: BTreeMap::new(),
+        named: Vec::new(),
         word: None,
         by: None,
         asked: None,
@@ -2042,6 +2062,159 @@ fn each_said_form_writes_back_as_read() -> Outcome {
         " 2026-11-26",
     ] {
         assert!(said.parse::<Said>().is_err(), "{said}");
+    }
+    Ok(())
+}
+
+/// The features of `names`, each of task T-0001.
+fn features(names: &[&str]) -> Wanted {
+    let named = names
+        .iter()
+        .map(|name| format!("T-0001/{name}").as_str().into());
+    Wanted::Features(named.collect())
+}
+
+/// The points of decision `id`, as they print.
+fn points(records: &Records, id: DecisionId) -> Result<Vec<String>, Box<dyn Error>> {
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    Ok(decision.points().iter().map(ToString::to_string).collect())
+}
+
+/// A point keeps its number while the features are written again, and a feature named anew gets the next one. Breaks:
+/// number the features by their place in the newest list; or number one that comes back anew.
+#[test]
+fn a_point_keeps_its_number_when_the_features_are_written_again() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let mut first = row("2026-12-17", "chat:1", "Talk and files", "Say it once.");
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    assert_eq!(
+        points(&records, id)?,
+        [
+            format!("{id}.1 T-0001/Talk: no words of the owner named"),
+            format!("{id}.2 T-0001/Files: no words of the owner named"),
+        ]
+    );
+
+    records.want(id, features(&["Files", "Pages"]))?;
+    let numbers = |records: &Records| -> Result<Vec<String>, Box<dyn Error>> {
+        let ledger = records.ledger()?;
+        let decision = ledger.recorded(id).ok_or("no such decision")?;
+        Ok(decision
+            .points()
+            .iter()
+            .map(|point| point.id.to_string())
+            .collect())
+    };
+    assert_eq!(numbers(&records)?, [format!("{id}.2"), format!("{id}.3")]);
+    records.want(id, features(&["Pages", "Talk"]))?;
+    assert_eq!(numbers(&records)?, [format!("{id}.1"), format!("{id}.3")]);
+    Ok(())
+}
+
+/// A point holds the part of the owner's line that it answers, as he wrote it, though the member's blanks differ, and
+/// that part may stand beyond the words the decision quotes. A part that names no feature of the decision, or words the
+/// line does not hold, is refused. Breaks: keep the words as the member typed them; look for them in the decision's
+/// words alone; or let a part name any feature.
+#[test]
+fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast.  Then keep it\n small! And tell me";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", "Make it fast.");
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Make it fast.", "T-0001/Files=keep it small"],
+        said,
+    )?;
+    assert_eq!(
+        points(&records, id)?,
+        [
+            format!("{id}.1 T-0001/Talk: \"Make it fast.\""),
+            format!("{id}.2 T-0001/Files: \"keep it\n small\""),
+        ]
+    );
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(ledger.untaken(decision, said), ["And tell me"]);
+
+    let refused = |records: &mut Records, part: &str| {
+        records
+            .answer(id, features(&["Talk", "Files"]), &[part], said)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(
+        refused(&mut records, "Pages=tell me"),
+        Err("`Pages` is no one feature that it asks for: name it as its features are named, `T-…/Pages`".to_owned())
+    );
+    assert_eq!(
+        refused(&mut records, "Talk=make it slow"),
+        Err(format!(
+            "\"make it slow\" for `Talk` is not in the owner's words: copy them as he said them"
+        ))
+    );
+    assert_eq!(
+        refused(&mut records, "Talk=Make it fast."),
+        Err(format!("{id} says so already"))
+    );
+    Ok(())
+}
+
+/// Two decisions from one line of the owner take up its sentences together. Breaks: count the decision's own points
+/// alone.
+#[test]
+fn the_points_of_two_decisions_from_one_line_take_it_up_together() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast. Keep it small.";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", "Make it fast.");
+    first.wanted = Some(features(&["Talk"]));
+    let fast = records.add(first)?.id;
+    let mut second = row("2026-12-17", "chat:1", "Files are small", "Keep it small.");
+    second.wanted = Some(features(&["Files"]));
+    let small = records.add(second)?.id;
+    records.answer(fast, features(&["Talk"]), &["Talk=Make it fast."], said)?;
+
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(small).ok_or("no such decision")?;
+    assert_eq!(ledger.untaken(decision, said), ["Keep it small."]);
+    records.answer(small, features(&["Files"]), &["Files=Keep it small"], said)?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(small).ok_or("no such decision")?;
+    assert!(ledger.untaken(decision, said).is_empty());
+    Ok(())
+}
+
+/// A row that names its features alone reads as before, and one with the words they answer gives them. Breaks: require
+/// the words in each row.
+#[test]
+fn a_row_with_or_without_the_owners_words_of_its_features_reads() -> Outcome {
+    let added = r#"{"v": 1, "kind": "added", "id": "P-0001", "at": "2026-12-17T10:00:00+00:00", "said": "2026-12-17", "words": "Make it fast.", "settles": "Talk is fast", "source": "chat:1", "wanted": {"features": ["T-0001/Talk"]}}"#;
+    let ledger: Ledger = added.parse()?;
+    let id: DecisionId = "P-0001".parse()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(decision.points()[0].words, None);
+
+    let worded = r#"{"v": 1, "kind": "wanted", "id": "P-0001", "wanted": {"features": ["T-0001/Talk"]}, "parts": {"T-0001/Talk": "Make it fast."}, "by": "ada", "at": "2026-12-17T12:00:00+00:00"}"#;
+    let ledger: Ledger = format!("{added}\n{worded}").parse()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(decision.points()[0].words, Some("Make it fast."));
+    Ok(())
+}
+
+/// A point reads as it prints, and nothing else does. Breaks: take a point without a number, or numbered 0.
+#[test]
+fn a_point_reads_as_it_prints() -> Outcome {
+    let point: PointId = "P-0012.3".parse()?;
+    assert_eq!(point.to_string(), "P-0012.3");
+    for wrong in ["P-0012", "P-0012.0", "P-0012.x", "12.3"] {
+        assert!(wrong.parse::<PointId>().is_err(), "{wrong}");
     }
     Ok(())
 }
