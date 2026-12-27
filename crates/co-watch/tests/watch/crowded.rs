@@ -635,6 +635,123 @@ fn a_draft_waits_in_line_once_its_author_approved_it() {
     assert_eq!(crowding.in_line(), ["change-9"]);
 }
 
+impl Judge {
+    /// Why a change of `files` with `text` is opened as no draft.
+    fn drafted(&self, files: &[&str], text: &str) -> Option<String> {
+        let ask = CrowdAsk {
+            repo: REPO.parse().expect("a repository"),
+            own: None,
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+            lines: None,
+            text: text.to_owned(),
+            tip: tip("oven", "a"),
+            draft: true,
+            unbuilt: false,
+        };
+        self.answers("local_developer", ask)
+    }
+}
+
+/// The request `n` as a draft.
+fn drafts(n: u64, file: &str) -> OpenPull {
+    OpenPull {
+        draft: true,
+        ..open(n, file)
+    }
+}
+
+/// Breaks: open a request beside one that changes the same file, a draft too; send one into another that has nothing of it,
+/// or that says why it needs its own; or say nothing of how the two become one.
+#[test]
+fn a_change_goes_into_the_open_request_that_fits_it() {
+    for fits in [open(12, "a.rs"), drafts(12, "a.rs")] {
+        let crowding = Crowding::new(vec![fits]);
+        let judge = &crowding.judge;
+        let why = judge.refused(None, &["a.rs"], "").expect("one fits");
+        assert!(
+            why.contains("fits yours") && why.contains(&format!("`co pr join {LEADS}`")),
+            "{why}"
+        );
+        assert_eq!(judge.drafted(&["a.rs"], ""), Some(why));
+        assert_eq!(judge.drafted(&["b.rs"], ""), None, "it shares nothing");
+        assert_eq!(judge.drafted(&["a.rs"], LAST), None, "it says why");
+    }
+}
+
+/// Break: go by the files alone, and two changes of one task stand beside each other.
+#[test]
+fn a_change_goes_into_the_open_request_of_its_task() {
+    let crowding = Crowding::new(vec![drafts(12, "a.rs")]);
+    let tasks = &crowding.desk.tasks;
+    let plan = "| task | owner | after | state |\n|---|---|---|---|\n\
+                | Oven: it bakes | dry-developer (took; was free (developer)) | | open |\n\
+                | Door: it opens | b | | open |\n";
+    fs::write(tasks.root().join(TASK).join("plan.md"), plan).expect("a plan");
+    let theirs = PrRow {
+        url: open(12, "").pr.into(),
+        row: "Door".to_owned(),
+        beside: Vec::new(),
+    };
+    tasks
+        .append(TASK, &session(LEAD), theirs.into(), None)
+        .expect("their row");
+    assert_eq!(crowding.judge.drafted(&["b.rs"], ""), None, "it has no row");
+    let taken = Taken {
+        role: "developer".to_owned(),
+        member: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        row: "Oven".to_owned(),
+        repos: Vec::new(),
+        said: TakeSaid::default(),
+    };
+    tasks
+        .append(TASK, &session("local_developer"), taken.into(), None)
+        .expect("a take");
+    let why = crowding.judge.drafted(&["b.rs"], "").expect("one fits");
+    assert!(why.contains(&format!("`co pr join {LEADS}`")), "{why}");
+}
+
+/// Breaks: open a fourth draft; name none to go into; stop a draft for the requests that are ready; or count one that stands
+/// alone, a fork's or a stranger's.
+#[test]
+fn a_fourth_draft_goes_into_one_of_the_three() {
+    let three = [drafts(3, "a.rs"), drafts(4, "b.rs"), drafts(12, "net/c.rs")];
+    let crowding = Crowding::new(three.to_vec());
+    for text in ["", LAST] {
+        let why = crowding.judge.drafted(&["net/d.rs"], text);
+        let why = why.expect("there are three");
+        assert!(
+            why.contains("has 3 drafts, and at most 3 may be")
+                && why.contains(&format!("`co pr join {LEADS}`")),
+            "{why}"
+        );
+    }
+    let alone = "Alone: a version";
+    assert_eq!(crowding.judge.drafted(&["net/d.rs"], alone), None);
+
+    let [first, second, third] = three;
+    let uncounted = [
+        OpenPull {
+            body: alone.to_owned(),
+            ..third.clone()
+        },
+        OpenPull {
+            fork: true,
+            ..third.clone()
+        },
+        OpenPull {
+            title: "Stranger's".to_owned(),
+            ..third
+        },
+    ];
+    for one in uncounted {
+        let ready = [open(5, "e.rs"), open(6, "f.rs")];
+        let open = [&ready[..], &[first.clone(), second.clone(), one]].concat();
+        let crowding = Crowding::new(open);
+        assert_eq!(crowding.judge.drafted(&["net/d.rs"], ""), None);
+    }
+}
+
 /// PR 9, a draft that says why it waits.
 fn draft() -> OpenPull {
     OpenPull {
@@ -2737,7 +2854,10 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
     };
     let rows = MainRow::read(
         &[
-            row("acme/shop", "most_ready = 9\nmost_points = 13"),
+            row(
+                "acme/shop",
+                "most_ready = 9\nmost_drafts = 2\nmost_points = 13",
+            ),
             row("acme/bank", ""),
         ]
         .concat(),
@@ -2747,13 +2867,14 @@ fn a_repository_s_row_says_how_many_may_be_ready() {
         let Few {
             base,
             most,
+            most_drafts,
             most_points,
         } = Few::of(&rows, repo);
-        (base, most, most_points)
+        (base, most, most_drafts, most_points)
     };
-    assert_eq!(few("Acme/shop"), ("trunk".to_owned(), 9, 13));
-    assert_eq!(few("acme/bank"), ("trunk".to_owned(), 5, 8));
-    assert_eq!(few("acme/elsewhere"), ("main".to_owned(), 5, 8));
+    assert_eq!(few("Acme/shop"), ("trunk".to_owned(), 9, 2, 13));
+    assert_eq!(few("acme/bank"), ("trunk".to_owned(), 5, 3, 8));
+    assert_eq!(few("acme/elsewhere"), ("main".to_owned(), 5, 3, 8));
 }
 
 /// Breaks: tell the author of the oldest; name a younger one to join; leave its author out; tell at each pass; or end the

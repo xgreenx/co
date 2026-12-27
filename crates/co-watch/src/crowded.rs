@@ -360,6 +360,8 @@ struct Look<'l> {
     board: &'l CallBoard,
     /// Those that are ready and that a member goes on with.
     done: Vec<&'l OpenPull>,
+    /// The drafts that a member goes on with.
+    drafts: Vec<&'l OpenPull>,
     /// How far their checks are, where that is told.
     tested: BTreeMap<PullRequestRef, Tested>,
     /// How large each is, where that is told.
@@ -376,11 +378,16 @@ impl<'l> Look<'l> {
     ) -> Look<'l> {
         let goes_on = |one: &&OpenPull| roster.goes_on(index.open(), &one.pr).is_some();
         let done = open.iter().filter(|one| one.takes_place()).filter(goes_on);
+        let drafts = open
+            .iter()
+            .filter(|one| one.draft && !one.fork)
+            .filter(goes_on);
         Look {
             index,
             roster,
             board,
             done: done.collect(),
+            drafts: drafts.collect(),
             tested: BTreeMap::new(),
             sizes: BTreeMap::new(),
             most_points: MainRow::most_points(),
@@ -394,7 +401,7 @@ impl<'l> Look<'l> {
             (one.pr.clone(), plans.of_rows(&rows, Some(one.lines)))
         };
         Look {
-            sizes: self.done.iter().map(size).collect(),
+            sizes: self.done.iter().chain(&self.drafts).map(size).collect(),
             most_points: most,
             ..self
         }
@@ -669,6 +676,23 @@ struct Nearest<'l> {
     author: Option<&'l str>,
 }
 
+impl Nearest<'_> {
+    /// How the member `asker` puts their change into it.
+    fn joins(&self, asker: &str) -> String {
+        let link = &self.into.pr;
+        let other = self.author.filter(|author| *author != asker);
+        let ask = other.map_or_else(String::new, |author| {
+            format!(
+                "ask {author} first, by `co msg send {author} --body-file -`: a yes, or why not, comes within minutes. Then "
+            )
+        });
+        format!(
+            "To put yours into one, the nearest is {self}: {ask}`co pr join {link}`, from the folder of your branch, puts your \
+             commits onto its branch"
+        )
+    }
+}
+
 impl fmt::Display for Nearest<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({})", self.into.pr, self.into.title)?;
@@ -680,6 +704,65 @@ impl fmt::Display for Nearest<'_> {
 }
 
 impl<G: GitHub> Crowd<G> {
+    /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them changes
+    /// a file of it or is for its task, or it would be one draft more than `few` lets there be. One that says why it needs a
+    /// request of its own, or that stands in line for one, is sent into none that fits it.
+    fn sent_into(
+        &self,
+        asking: &Asking,
+        ask: &CrowdAsk,
+        change: &Change<'_>,
+        open: &[OpenPull],
+        few: &Few,
+    ) -> Result<Option<String>, PassError> {
+        if change.alone() {
+            return Ok(None);
+        }
+        let in_line = |tip: &Tip| self.line.holds(&ask.repo, &tip.branch);
+        let waits = change.may_wait() || ask.tip.as_ref().is_some_and(in_line);
+        Ok(self.staff.read(|index, roster| {
+            let plans = RowPlans { crowd: self, index };
+            let look = Look::of((index, roster), &self.board, open)
+                .with_sizes(&plans, few.most_points);
+            let asker = asking.name.as_str();
+            let row = look.row(asker, &ask.repo, |task| self.open_rows(task));
+            let rows = plans.rows(None, row.as_ref());
+            let sized = (change, plans.of_rows(&rows, ask.lines));
+            let all = || look.done.iter().chain(&look.drafts).copied();
+            let fits = |one: &&OpenPull| {
+                let theirs = plans.rows(Some(&one.pr), None);
+                let is_theirs = |task: &str| theirs.iter().any(|(their, _)| their == task);
+                !change.shares(one).is_empty() || rows.iter().any(|(task, _)| is_theirs(task))
+            };
+            let repo = &ask.repo;
+            if !waits && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
+                return Some(format!(
+                    "Refused: an open request of {repo} fits yours, so yours goes into it. {}. Does it not fit? Say why in one \
+                     sentence, in a line of its text, `{WAITS} <why>`",
+                    nearest.joins(asker)
+                ));
+            }
+            let drafts = look.drafts.iter().filter(|one| !one.change().alone()).count();
+            if !ask.draft || drafts < few.most_drafts {
+                return None;
+            }
+            let into = look.nearest(sized, all()).map_or_else(
+                || {
+                    "None of the open requests takes yours in now: help one of them to its merge, and keep yours on its branch \
+                     until then"
+                        .to_owned()
+                },
+                |nearest| nearest.joins(asker),
+            );
+            Some(format!(
+                "Refused: {repo} has {drafts} drafts, and at most {} may be. {into}. One that mends a gap or a standstill, a \
+                 version, or a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} \
+                 <why>`",
+                few.most_drafts
+            ))
+        })?)
+    }
+
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready:
     /// what each of these needs, and which one takes it in. One that says why it stands alone is sent into no other. One that
     /// is finished and says why it waits is in line for a place from then on.
@@ -741,6 +824,18 @@ impl<G: GitHub> Crowd<G> {
             let look = Look::of((index, roster), &self.board, &open);
             self.taken(&look, ask, few.most, now).leave_one(few.most)
         })?;
+        if ask.own.is_none()
+            && (free || ask.draft)
+            && let Some(why) = self.sent_into(asking, ask, &change, &open, &few)?
+        {
+            return Ok(Some(why));
+        }
+        if ask.draft {
+            if let Some(tip) = &ask.tip {
+                self.line.drafts_by(&ask.repo, &tip.branch, now);
+            }
+            return Ok(None);
+        }
         let tested = match free {
             true => BTreeMap::new(),
             false => self.tested(&open, now),
@@ -786,20 +881,7 @@ impl<G: GitHub> Crowd<G> {
                 None if change.alone() => {
                     "Yours says why it stands alone, so it goes into none of them".to_owned()
                 }
-                Some(nearest) => {
-                    let link = &nearest.into.pr;
-                    let other = nearest.author.filter(|author| *author != asking.name.as_str());
-                    let ask = other.map_or_else(String::new, |author| {
-                        format!(
-                            "ask {author} first, by `co msg send {author} --body-file -`: a yes, or why not, comes within \
-                             minutes. Then "
-                        )
-                    });
-                    format!(
-                        "To put yours into one, the nearest is {nearest}: {ask}`co pr join {link}`, from the folder of your \
-                         branch, puts your commits onto its branch"
-                    )
-                }
+                Some(nearest) => nearest.joins(asking.name.as_str()),
                 None if others().any(|one| one.takes_in() && !look.has_room(one, size))
                     && !others().any(|one| one.takes_in() && look.has_room(one, size)) =>
                 {

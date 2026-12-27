@@ -28,8 +28,9 @@ to = "team-lead"
 held = true
 
 # The checks on a main branch: who broke them hears at once, and the team lead again when nobody repaired them.
-# `most_ready`, how many pull requests of it may be ready at once: five without it. `most_points`, how many points the
-# rows of one of them have together at most where several finished changes go into it: eight without it.
+# `most_ready`, how many pull requests of it may be ready at once: five without it. `most_drafts`, how many
+# drafts there may be beside them: three without it. `most_points`, how many points the rows of one of them have together
+# at most where several finished changes go into it: eight without it.
 [[main]]
 repo = "acme/site"
 branch = "main"

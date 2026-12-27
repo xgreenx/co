@@ -199,6 +199,7 @@ impl Branch {
             repair,
             stops_merges: false,
             most_ready: MainRow::most_ready(),
+            most_drafts: MainRow::most_drafts(),
             most_points: MainRow::most_points(),
         };
         let mut ground = Ground::of(&folder, github);
