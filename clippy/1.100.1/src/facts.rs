@@ -86,6 +86,7 @@ use rustc_span::{
 };
 
 use crate::{
+    REFUSES,
     loops::{
         Loops,
         Repeats as _,
@@ -283,8 +284,14 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             .map(|item| (item.file.as_str(), item.line))
             .collect();
         let left_out = written.left_out(&known);
-        let mut finds = self.free_functions(&written);
-        finds.extend(written.finds);
+        let free = self.free_functions(&written);
+        if env::var_os(REFUSES).is_some() {
+            for (span, find) in &free {
+                self.dcx().span_err(*span, find.says.clone());
+            }
+        }
+        let finds = free.into_iter().map(|(_, find)| find);
+        let finds = finds.chain(written.finds).collect();
         let facts = Facts {
             maker: env::var(MAKER).unwrap_or_default(),
             name: self.crate_name(LOCAL_CRATE).to_string(),

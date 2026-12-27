@@ -55,10 +55,13 @@ impl Callbacks for Plain {}
 /// The compiler with clippy's lints.
 struct Clippy;
 
+/// Set where the compiler refuses a crate for what clippy warns of, and for each free function that belongs on a type.
+const REFUSES: &str = "CO_REFUSES";
+
 /// Tells cargo what a crate's lints depend on beside its code.
 fn track(session: &Session) {
     // The maker is compared by its name: the file of another version may be older than the build.
-    let variables = ["CLIPPY_CONF_DIR", co_facts::MAKER].map(|name| {
+    let variables = ["CLIPPY_CONF_DIR", co_facts::MAKER, REFUSES].map(|name| {
         (
             Symbol::intern(name),
             env::var(name).ok().map(|value| Symbol::intern(&value)),
@@ -128,6 +131,9 @@ fn main() -> ExitCode {
             rustc_driver::run_compiler(&words, &mut Plain);
         } else {
             words.extend(["--cfg", "clippy"].map(str::to_owned));
+            if env::var_os(REFUSES).is_some() {
+                words.extend(["-D", "warnings"].map(str::to_owned));
+            }
             rustc_driver::run_compiler(&words, &mut Clippy);
         }
         ExitCode::SUCCESS

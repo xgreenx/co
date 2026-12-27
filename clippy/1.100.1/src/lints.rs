@@ -31,6 +31,7 @@ use rustc_middle::ty::{
     Ty,
     TyCtxt,
 };
+use rustc_span::Span;
 
 use crate::{
     facts::Reads as _,
@@ -99,26 +100,27 @@ const AROUND: [&str; 8] = ["Arc", "Box", "MutexGuard", "Option", "Pin", "Rc", "R
 pub(crate) trait Lints<'tcx> {
     /// The free functions that belong on the type of their first parameter, but for those that `written` tells a macro or
     /// a framework wants free.
-    fn free_functions(self, written: &Written<'tcx>) -> Vec<Find>;
+    fn free_functions(self, written: &Written<'tcx>) -> Vec<(Span, Find)>;
 
     /// The types of its program that serde writes and reads.
     fn stored(self) -> Vec<Stored>;
 }
 
 impl<'tcx> Lints<'tcx> for TyCtxt<'tcx> {
-    fn free_functions(self, written: &Written<'tcx>) -> Vec<Find> {
+    fn free_functions(self, written: &Written<'tcx>) -> Vec<(Span, Find)> {
         let functions = self.hir_crate_items(()).definitions();
         let functions = functions.filter(|id| self.def_kind(*id) == DefKind::Fn && !self.def_span(*id).from_expansion());
         let finds = functions.filter_map(|id| {
             let on = self.belongs_on(id)?;
             let name = self.item_name(id);
-            let (file, line, _) = self.lines(self.item_ident(id).span);
+            let span = self.item_ident(id).span;
+            let (file, line, _) = self.lines(span);
             let place = (file, line);
             if written.handed.contains(&place) || written.named.contains(name.as_str()) {
                 return None;
             }
             let (file, line) = place;
-            Some(Find {
+            let find = Find {
                 file,
                 line,
                 lint: "free-function".to_owned(),
@@ -126,7 +128,8 @@ impl<'tcx> Lints<'tcx> for TyCtxt<'tcx> {
                 says: format!(
                     "fn {name} belongs on {on}: make it a method, or a trait's where the type is another crate's"
                 ),
-            })
+            };
+            Some((span, find))
         });
         finds.collect()
     }

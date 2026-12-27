@@ -982,40 +982,50 @@ fn what_stands_in_a_test_is_no_code_that_serves() -> Outcome {
     Ok(())
 }
 
-/// Breaks: pass a commit in which the lint finds a place, name no line of it, or refuse one for the finds of another lint.
+/// Breaks: pass what clippy warns of or a free function that belongs on a type; name no line of it; refuse one in a build
+/// whose word is not asked; or take the answer of such a build for this one's.
 #[test]
-fn a_commit_is_refused_for_what_a_lint_finds_in_it() -> Outcome {
+fn a_crate_is_refused_for_what_clippy_and_our_lint_find() -> Outcome {
     let manifest =
         "[package]\nname = \"scale\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-    let code = "struct Cup;\nfn fill(_cup: &Cup) {}\nfn main() {\n    fill(&Cup);\n}\n";
-    let program = Program::of(&[("Cargo.toml", manifest), ("src/main.rs", code)])?;
-    let commit = program.clone.path().commit_all("the program");
-    let refuse = |lint: &str, github: Option<&str>| -> Outcome<(bool, String)> {
-        let mut refuse = Command::new(env!("CARGO_BIN_EXE_co-callers"));
-        refuse
-            .arg("refuse")
-            .arg(program.kept.path())
-            .args([commit.as_str(), lint])
-            .current_dir(program.clone.path())
-            .env_remove("GITHUB_ACTIONS")
-            .env("CO_CLIPPY", &*crate::CLIPPY);
-        refuse.envs(github.map(|is| ("GITHUB_ACTIONS", is)));
-        let done = refuse.output()?;
-        Ok((done.status.success(), String::from_utf8(done.stdout)?))
+    let world = tempfile::tempdir()?;
+    let checks = |code: &str, refuses: bool| -> Outcome<(bool, String)> {
+        fs::create_dir_all(world.path().join("src"))?;
+        fs::write(world.path().join("Cargo.toml"), manifest)?;
+        fs::write(world.path().join("src/main.rs"), code)?;
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../clippy/check.sh");
+        let mut check = Command::new("sh");
+        check
+            .args([script, "1.100.1", "--offline"])
+            .current_dir(world.path())
+            .env("CO_CLIPPY", &*crate::CLIPPY)
+            .env("CARGO_TARGET_DIR", world.path().join("target"));
+        if !refuses {
+            check.env("CO_REFUSES", "");
+        }
+        let done = check.output()?;
+        Ok((done.status.success(), String::from_utf8(done.stderr)?))
     };
-    let (passes, told) = refuse("free-function", None)?;
-    assert!(!passes, "{told}");
-    assert!(
-        told.starts_with("src/main.rs:2: fn fill belongs on Cup"),
-        "{told}"
-    );
-    let (passes, told) = refuse("free-function", Some("true"))?;
-    assert!(!passes, "{told}");
-    assert!(
-        told.starts_with("::error file=src/main.rs,line=2::fn fill"),
-        "{told}"
-    );
-    assert_eq!(refuse("nested-deep", None)?, (true, String::new()));
+    let good = "struct Cup;\nimpl Cup {\n    fn fill(&self) {}\n}\nfn main() {\n    Cup.fill();\n}\n";
+    let free = "struct Cup;\nfn fill(_cup: &Cup) {}\nfn main() {\n    fill(&Cup);\n}\n";
+    let warned =
+        "fn main() {\n    let cups = 1;\n    println!(\"{}\", cups);\n    return;\n}\n";
+    for (code, refuses, wants) in [
+        (free, false, None),
+        (
+            free,
+            true,
+            Some(["fn fill belongs on Cup", "src/main.rs:2:4"]),
+        ),
+        (good, true, None),
+        (warned, true, Some(["needless_return", "src/main.rs:4:5"])),
+    ] {
+        let (passes, told) = checks(code, refuses)?;
+        assert_eq!(passes, wants.is_none(), "{told}");
+        for part in wants.into_iter().flatten() {
+            assert!(told.contains(part), "{told}");
+        }
+    }
     Ok(())
 }
 
