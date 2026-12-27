@@ -27,6 +27,7 @@ use co_review::{
 use co_store::{
     NewCell,
     Points,
+    Row,
     order::Subtask,
     steps::{
         GivenSteps,
@@ -224,27 +225,32 @@ pub struct PlanRowArgs {
 impl PlanRowArgs {
     /// Whether it gives the row so many points that it is designed first.
     fn is_designed_first(&self) -> bool {
-        let points = self.cells.iter().filter(|cell| cell.heading == "points");
+        let points = self
+            .cells
+            .iter()
+            .filter(|cell| cell.heading.eq_ignore_ascii_case("points"));
         points
             .filter_map(|cell| cell.text.parse::<Points>().ok())
             .any(|points| points >= Points::DESIGNED)
     }
 
-    /// The design to open once the row is written; none for a row that needs none. Refused where the row needs one and
-    /// nobody says who writes it.
+    /// The design to open once the row is written, where it stood as `held` before; none for a row that needs none, as one
+    /// that somebody took. Refused where the row needs one and nobody says who writes it.
     pub(crate) fn design(
         &self,
         designs_first: bool,
+        held: Option<&Row>,
     ) -> Result<Option<DesignArgs>, Refusal> {
         if !designs_first && !self.role.is_empty() {
             return Err(Refusal::new(
                 "routing.toml names no repository for designs, so nobody can be called to one: leave `--role` out",
             ));
         }
-        if self.role.is_empty() && !(designs_first && self.is_designed_first()) {
-            return Ok(None);
-        }
         if self.role.is_empty() {
+            let is_built = held.is_some_and(|row| row.taker().is_some());
+            if !designs_first || is_built || !self.is_designed_first() {
+                return Ok(None);
+            }
             return Err(Refusal::new(format!(
                 "a row of {} points or more is designed and split before anybody builds it: name who writes the design of {} \
                  beside an architect and a developer, `--role security-auditor`, once for each, or `--role architect` where \

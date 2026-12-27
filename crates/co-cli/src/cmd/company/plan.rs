@@ -121,7 +121,11 @@ impl Command for PlanArgs {
             Some(PlanPart::Row(row)) => {
                 let designs_first =
                     place.build().limits().map_err(Refusal::of)?.designs_first;
-                let design = row.design(designs_first)?;
+                let held = store
+                    .plan(row.row.task.as_str())?
+                    .one_row(&row.row.row)
+                    .ok();
+                let design = row.design(designs_first, held.as_ref())?;
                 let (id, planned) = row.write(&mut co)?;
                 place.tell_planned(out, store, &id, &[planned])?;
                 if let Some(design) = design {
