@@ -22,7 +22,10 @@ use co_review::{
     },
     split::SplitAnswer,
 };
-use co_store::steps::RowLists;
+use co_store::{
+    steps::RowLists,
+    task::Tasks as _,
+};
 
 use crate::{
     Checked,
