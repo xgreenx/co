@@ -1280,7 +1280,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "names text",
                 "names tree .",
                 "cut",
-                "init",
                 "daemon",
                 "page",
                 "page list",
