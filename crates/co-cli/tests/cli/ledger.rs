@@ -530,6 +530,7 @@ fn decision(words: &str) -> DecisionAdd {
         feature: Some(Touches(Vec::new())),
         features: None,
         split_file: None,
+        asked: Vec::new(),
     }
 }
 
@@ -792,12 +793,18 @@ fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
         feature: Some(format!("{}/Files", desk.task).parse()?),
         features: None,
         split_file: None,
+        asked: Vec::new(),
     };
     let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
     let line = line.replace(&id.to_string(), &built.decision.id.to_string());
+    let id = built.decision.id;
     assert_eq!(
         worked.to_string(),
-        format!("{}: recorded\n{line}", built.decision.id)
+        format!(
+            "{id}: recorded\n{id}.2 {}/Files: no words of the owner named\nNo point takes up these words of {OWNER}: give \
+             each to a feature with --asked, or to a feature of its own.\n> Talk about the pictures\n{line}",
+            desk.task
+        )
     );
     Ok(())
 }
@@ -822,6 +829,7 @@ fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
             feature: None,
             features: desk.asks_for(task, row)?.features,
             split_file: None,
+            asked: Vec::new(),
         };
         Ok(desk.by(key, |pen| work.run(pen, || MAIN.parse())))
     };
@@ -930,6 +938,7 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
         feature: Some(feature.parse().expect("features")),
         features: None,
         split_file: None,
+        asked: Vec::new(),
     };
     desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
     let own = confirm("team-lead", later)
@@ -2733,5 +2742,59 @@ fn a_decision_shows_whole() -> Outcome {
     };
     desk.add("manager", replacing)?;
     assert!(show()?.ends_with("It is over: replaced by P-0002.\n"));
+    Ok(())
+}
+
+/// A decision's points hold the part of the owner's line that each answers, and what no point takes up of that line is
+/// printed, in `add` and in `work`. Breaks: look for the words in the decision's own words alone; or print nothing of
+/// the line's other sentences.
+#[test]
+fn a_decision_s_points_hold_the_owners_words_and_tell_what_none_takes_up() -> Outcome {
+    let desk = Desk::open();
+    let line = format!(
+        "- **{}, 2026-11-26, chat:** \"Pictures open in place. Talk stays short.\"\n",
+        &*OWNER
+    );
+    let own = desk.folder.root().join(&desk.task);
+    fs::write(own.join("intake.md"), line)?;
+    let added = DecisionAdd {
+        source: Some(format!(".tasks/{}/intake.md:1", desk.task).parse()?),
+        asked: vec!["Files=Pictures open  in place".parse()?],
+        ..desk.touching("Files")?
+    };
+    let added = DecisionAdd {
+        words: Some("Pictures open in place.".into()),
+        ..added
+    };
+    let recorded = desk.recorded("manager", added)?;
+    let id = recorded.decision.id;
+    let task = &desk.task;
+    let printed = recorded.to_string();
+    let untaken = format!(
+        "No point takes up these words of {}: give each to a feature with --asked, or to a feature of its own.\n> Talk stays short.\n",
+        &*OWNER
+    );
+    assert!(
+        printed.contains(&format!(
+            "Point {id}.1 {task}/Files: \"Pictures open in place\"\n"
+        )),
+        "{printed}"
+    );
+    assert!(printed.contains(&untaken), "{printed}");
+
+    let work = DecisionWork {
+        id,
+        feature: Some(format!("{task}/Files, {task}/Talk").parse()?),
+        features: None,
+        split_file: None,
+        asked: vec!["Talk=Talk stays short.".parse()?],
+    };
+    let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
+    assert_eq!(
+        worked.to_string(),
+        format!(
+            "{id}: recorded\n{id}.1 {task}/Files: \"Pictures open in place\"\n{id}.2 {task}/Talk: \"Talk stays short.\"\n`{task}/Files`: no row builds it. `co decision work {id} --features <file>` gives it one.\n"
+        )
+    );
     Ok(())
 }

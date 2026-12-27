@@ -23,6 +23,7 @@ use thiserror::Error;
 
 use super::{
     CheckError,
+    Saying,
     first,
 };
 use crate::text::Words;
@@ -85,6 +86,23 @@ impl Source {
         let lines: Vec<&str> = text.lines().collect();
         let line = lines.get(self.line.get() - 1).copied().unwrap_or_default();
         line.folded().contains(&first(words).folded())
+    }
+
+    /// The owner's whole words on the store line it cites, spelt as `tasks` lists it, where that line quotes him; `words`,
+    /// those a decision quotes, where it cites another place or a line that quotes nobody.
+    pub fn said(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        words: &str,
+    ) -> Result<String, Refusal> {
+        let Some(cited) = self.cited()? else {
+            return Ok(words.to_owned());
+        };
+        let sayings = Saying::all(&tasks.text_at(cited)?);
+        let line = sayings
+            .into_iter()
+            .find(|saying| saying.number == self.line.get());
+        Ok(line.map_or_else(|| words.to_owned(), |saying| saying.words))
     }
 
     /// Refused unless the store file it cites, spelt as `tasks` lists it, holds the first line of `words` on its line;
