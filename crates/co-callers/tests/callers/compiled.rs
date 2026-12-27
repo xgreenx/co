@@ -872,6 +872,46 @@ fn a_call_on_a_generic_type_may_mean_each_one() -> Outcome {
     Ok(())
 }
 
+/// What the change of a program's one file from `old` to `new` reaches.
+fn rewritten(old: &str, new: &str) -> Outcome<Reaches> {
+    let manifest =
+        "[package]\nname = \"scale\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/main.rs", old)])?;
+    let clone = program.clone.path();
+    let base = clone.commit_all("the program").parse()?;
+    program.write("src/main.rs", new)?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone,
+        base,
+        head: index.commit().clone(),
+    };
+    Ok(index.reaches(&asked, None, &System::default())?)
+}
+
+/// Breaks: tell that nobody calls what a trait declares, where who calls its implementation is known; or leave out one that
+/// nobody calls either way.
+#[test]
+fn the_implementation_tells_who_calls_what_a_trait_declares() -> Outcome {
+    let code = |kind: &str| {
+        format!(
+            "struct Cup;\n\ntrait Weighs {{\n    fn weigh(&self) -> {kind};\n    fn idle(&self) -> {kind};\n}}\n\n\
+             impl Weighs for Cup {{\n    fn weigh(&self) -> {kind} {{\n        1\n    }}\n    \
+             fn idle(&self) -> {kind} {{\n        2\n    }}\n}}\n\nfn main() {{\n    Cup.weigh();\n}}\n"
+        )
+    };
+    let changed = rewritten(&code("u8"), &code("u16"))?.changed;
+    let told: Vec<_> = changed
+        .iter()
+        .map(|one| (one.name.as_str(), one.ways.len()))
+        .collect();
+    assert_eq!(
+        told,
+        [("Weighs::idle", 0), ("Cup::weigh", 1), ("Cup::idle", 0)]
+    );
+    Ok(())
+}
+
 /// Break: leave the constants of patterns to the compiler, which puts their values there.
 #[test]
 fn a_constant_reaches_who_reads_it() -> Outcome {
@@ -922,6 +962,19 @@ fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
     let found = reaches("shop/src/other/below.rs", "    250\n", "    251\n")?;
     assert_eq!(found.callers(), ["asks"]);
     assert_eq!(found.gaps, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: tell of a constant in the body of a test as of code that serves, and that nobody calls it.
+#[test]
+fn what_stands_in_a_test_is_no_code_that_serves() -> Outcome {
+    let code = |lease: u8| {
+        format!(
+            "fn main() {{}}\n\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn it_ends() {{\n        \
+             const LEASE: u8 = {lease};\n        assert!(LEASE > 1);\n    }}\n}}\n"
+        )
+    };
+    assert_eq!(rewritten(&code(2), &code(3))?.changed, []);
     Ok(())
 }
 

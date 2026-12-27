@@ -190,6 +190,7 @@ impl Index {
             &texts,
             &rules,
         );
+        let tests = TestCode::of(&texts);
         index
             .items
             .extend(compiled.left_out().into_iter().map(|item| Item {
@@ -201,7 +202,7 @@ impl Index {
                 first: item.first,
                 last: item.last,
                 is_type: false,
-                test: false,
+                test: tests.holds(&item.file, item.line),
                 entry: None,
                 off: true,
                 tested: false,

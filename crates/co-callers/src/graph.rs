@@ -9,6 +9,7 @@ use crate::{
         runs_nothing,
     },
     index::{
+        Call,
         How,
         Index,
         Item,
@@ -72,6 +73,9 @@ impl<'i> Graph<'i> {
             };
             let hunks = hunks.parts.iter();
             starts.extend(hunks.flat_map(|hunk| standing.changed(hunk)));
+        }
+        for declared in index.called_as_implemented(&starts) {
+            starts.remove(&declared);
         }
         let stood: Option<HashSet<&str>> = before
             .map(|before| before.items.iter().map(|item| item.name.as_str()).collect());
@@ -186,6 +190,27 @@ impl<'i> Graph<'i> {
             line: call.line,
             how: call.how,
         })
+    }
+}
+
+impl Index {
+    /// Those of `among` that a trait declares and nobody calls by it, while who calls an implementation is known: that one
+    /// tells the ways, and the declaration would stand there as called by nobody.
+    fn called_as_implemented(&self, among: &BTreeSet<u32>) -> BTreeSet<u32> {
+        let uncalled = |number: &u32| {
+            let item = self.items.get(*number as usize);
+            item.is_some_and(|item| item.callers.is_empty() && item.entry.is_none())
+        };
+        let by_trait = |call: &&Call| call.how == How::Trait;
+        let called = self
+            .items
+            .iter()
+            .filter(|item| !item.callers.iter().all(|call| by_trait(&call)));
+        called
+            .flat_map(|item| item.callers.iter().filter(by_trait))
+            .map(|call| call.by)
+            .filter(|by| among.contains(by) && uncalled(by))
+            .collect()
     }
 }
 
