@@ -1326,13 +1326,15 @@ fn an_answer_says_how_old_it_is() {
     assert_eq!(old, "as GitHub stood 6 min ago");
 }
 
-/// Breaks: tell of a row of 13 points that anybody may begin it; or tell it where no repository holds designs.
+/// Breaks: tell of a row of 13 points that anybody may begin it; tell it where no repository holds designs; or of one that
+/// waits for another.
 #[test]
 fn a_large_row_says_how_far_its_design_is() {
     let epic = Epic::open();
     epic.timed(
-        "| task | owner | points | state |\n|---|---|---|---|\n\
-         | Door: it opens | free (developer) | 13 | open |\n",
+        "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+         | Door: it opens | free (developer) | | 13 | open |\n\
+         | Hall: behind it | free (developer) | Door | 13 | open |\n",
     );
     for (designs_first, says) in [
         (
@@ -1352,6 +1354,6 @@ fn a_large_row_says_how_far_its_design_is() {
         let stages = reads.serve(Ask::default()).expect("the store reads");
         assert_eq!(stages.stage_of("Door"), Some(Stage::NotStarted));
         let next: Vec<&str> = stages.rows.values().map(|row| row.next.as_str()).collect();
-        assert_eq!(next, [says]);
+        assert_eq!(next, [says, "waits for `Door`"]);
     }
 }

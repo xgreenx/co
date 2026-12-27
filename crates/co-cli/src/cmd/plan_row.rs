@@ -33,6 +33,7 @@ use co_store::{
         GivenSteps,
         Steps,
     },
+    task::Task,
 };
 
 use crate::cmd::{
@@ -234,21 +235,21 @@ impl PlanRowArgs {
             .any(|points| points >= Points::DESIGNED)
     }
 
-    /// The design to open once the row is written, where it stood as `held` before; none for a row that needs none, as one
-    /// that somebody took. Refused where the row needs one and nobody says who writes it.
+    /// The design to open once `co` wrote the row, where it stood as `held` before; none for a row that needs none, as one
+    /// that somebody took or that has a design. Refused where the row needs one and nobody says who writes it, and for roles
+    /// that can open none.
     pub(crate) fn design(
         &self,
+        co: &Company<'_>,
         designs_first: bool,
+        task: &Task,
         held: Option<&Row>,
     ) -> Result<Option<DesignArgs>, Refusal> {
-        if !designs_first && !self.role.is_empty() {
-            return Err(Refusal::new(
-                "routing.toml names no repository for designs, so nobody can be called to one: leave `--role` out",
-            ));
-        }
+        let merged = task.merged_design(&self.row.row);
         if self.role.is_empty() {
             let is_built = held.is_some_and(|row| row.taker().is_some());
-            if !designs_first || is_built || !self.is_designed_first() {
+            let has_design = merged.or_else(|| task.open_design(&self.row.row)).is_some();
+            if !designs_first || is_built || has_design || !self.is_designed_first() {
                 return Ok(None);
             }
             return Err(Refusal::new(format!(
@@ -259,6 +260,13 @@ impl PlanRowArgs {
                 self.row
             )));
         }
+        if let Some(merged) = merged {
+            return Err(Refusal::new(format!(
+                "{} has its design: {merged}, which is merged: leave `--role` out",
+                self.row
+            )));
+        }
+        co.designers(&self.row, &self.role)?;
         Ok(Some(DesignArgs {
             row: self.row.clone(),
             role: self.role.clone(),

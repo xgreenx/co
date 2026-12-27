@@ -24,12 +24,8 @@ impl LargeRow<'_> {
                 "{merged} is merged, and `co plan split {id}/{row}` writes its rows into the plan"
             );
         }
-        let mut designs = self.task.designs.iter();
-        let open = designs.find(|(pr, rows)| {
-            rows.iter().any(|one| one == row) && !self.task.settled.contains_key(*pr)
-        });
-        match open {
-            Some((pr, _)) => format!("{pr} is its design, and is open"),
+        match self.task.open_design(row) {
+            Some(pr) => format!("{pr} is its design, and is open"),
             None => format!("`co pr design {id}/{row} --role <role>` opens its design"),
         }
     }

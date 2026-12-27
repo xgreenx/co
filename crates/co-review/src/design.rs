@@ -4,7 +4,6 @@ use std::fmt;
 
 use co_core::{
     ARCHITECT,
-    ChangeName,
     DEVELOPER,
     Designs,
     Group,
@@ -66,6 +65,15 @@ pub struct Design {
     pub repository: Repo,
     /// The row's goal, which is all that stands in it at first.
     pub goal: String,
+}
+
+/// Who writes the design of a row, and where it lies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Designers {
+    /// The roles that it calls.
+    pub roles: Vec<String>,
+    /// The repository in which it lies.
+    pub repository: Repo,
 }
 
 impl Design {
@@ -201,14 +209,33 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         row: &Subtask,
         named: &[String],
     ) -> Result<Design, CompanyError> {
+        let Designers { roles, repository } = self.designers(row, named)?;
+        let plan = self.store.as_ref().plan(row.task.as_str())?;
+        let goal = plan.unfinished_row(&row.row).ok_or_else(|| {
+            Refusal::new(format!("{} has no open row {}.", row.task, row.row))
+        })?;
+        Ok(Design {
+            row: row.clone(),
+            roles,
+            repository,
+            goal: Design::goal(row, &goal),
+        })
+    }
+
+    /// Who writes the design of `row`, and where, by what [`Company::design`] refuses but for the row itself, which the plan
+    /// may not hold yet.
+    pub fn designers(
+        &self,
+        row: &Subtask,
+        named: &[String],
+    ) -> Result<Designers, CompanyError> {
         let designs = self.config.routing.designs().ok_or_else(|| {
             Refusal::new(
                 "routing.toml names no repository for designs: a path rule of the one that holds them has `designs/**` in its globs",
             )
         })?;
-        let store = self.store.as_ref();
         let id = row.task.as_str();
-        let task = store.load(id)?;
+        let task = self.store.as_ref().load(id)?;
         self.member(&task, &[self.config.roles.holder(TEAM_LEAD), MANAGER])?;
         if self.build.closed_tasks()?.named(id).is_some() {
             return Err(Refusal::new(format!(
@@ -216,19 +243,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        let mut open = task.unsettled_links().map(|(pr, _)| pr);
-        let is_its = |pr: &&ChangeName| {
-            task.designs
-                .get(*pr)
-                .is_some_and(|rows| rows.contains(&row.row))
-        };
-        if let Some(pr) = open.find(is_its) {
+        if let Some(pr) = task.open_design(&row.row) {
             return Err(Refusal::new(format!("{row} has its design: {pr}")).into());
         }
-        let plan = store.plan(&task.id)?;
-        let goal = plan
-            .unfinished_row(&row.row)
-            .ok_or_else(|| Refusal::new(format!("{id} has no open row {}.", row.row)))?;
         let mut roles = vec![ARCHITECT.to_owned(), DEVELOPER.to_owned()];
         for role in named {
             let group: Group = vec![role.clone()];
@@ -251,11 +268,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         }
-        Ok(Design {
-            row: row.clone(),
+        Ok(Designers {
             roles,
             repository: designs.repository,
-            goal: Design::goal(row, &goal),
         })
     }
 }
