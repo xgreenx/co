@@ -608,13 +608,17 @@ fn the_settings_hold_the_stamp_that_fits_them() -> Outcome {
         Ok(
             Command::new(Installed::with(&settings("office"))?.program()?)
                 .args(["settings", "stamp"])
-                .arg(checkout.0.path())
+                .current_dir(checkout.0.path())
                 .env("HOME", checkout.1.path())
                 .output()?,
         )
     };
     let bare = fs::read_to_string(&file)?;
-    assert!(checkout.said()?.contains("`env` has no `CO_SETTINGS`"));
+    assert!(
+        checkout
+            .said()?
+            .contains("`env` has no `CO_SETTINGS_STAMP`")
+    );
     let none = stamp(&checkout)?;
     let said = String::from_utf8(none.stderr)?;
     assert!(
@@ -623,17 +627,23 @@ fn the_settings_hold_the_stamp_that_fits_them() -> Outcome {
         none.status
     );
 
-    let placed = bare.replacen('{', r#"{"env": {"CO_SETTINGS": ""},"#, 1);
+    let placed = bare.replacen('{', r#"{"env": {"CO_SETTINGS_STAMP": ""},"#, 1);
     fs::write(&file, &placed)?;
     let [fault] = checkout
         .faults()?
         .try_into()
         .map_err(|all| format!("{all:?}"))?;
-    assert!(fault.contains("`co settings stamp` writes it"), "{fault}");
+    assert!(
+        fault.contains("`co settings stamp`, run in this checkout, writes it"),
+        "{fault}"
+    );
     let printed = String::from_utf8(stamp(&checkout)?.stdout)?;
     let stamped = fs::read_to_string(&file)?;
-    let entry = format!(r#""CO_SETTINGS": "{}""#, printed.trim());
-    assert_eq!(stamped, placed.replacen(r#""CO_SETTINGS": """#, &entry, 1));
+    let entry = format!(r#""CO_SETTINGS_STAMP": "{}""#, printed.trim());
+    assert_eq!(
+        stamped,
+        placed.replacen(r#""CO_SETTINGS_STAMP": """#, &entry, 1)
+    );
     assert_eq!(checkout.faults()?, Vec::<String>::new());
     stamp(&checkout)?;
     assert_eq!(fs::read_to_string(&file)?, stamped);

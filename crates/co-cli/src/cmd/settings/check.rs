@@ -421,7 +421,7 @@ impl Found {
                 "{SETTINGS}: `env` has no `{name}`, so nobody sees which session runs with older settings"
             )),
             Some(stamp) if stamp != fits => self.wrong.push(format!(
-                "{SETTINGS}: `{name}` is \"{stamp}\" and has to be \"{fits}\": `co settings stamp` writes it"
+                "{SETTINGS}: `{name}` is \"{stamp}\" and has to be \"{fits}\": `co settings stamp`, run in this checkout, writes it"
             )),
             Some(_) => {}
         }

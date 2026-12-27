@@ -25,7 +25,7 @@ use crate::{
 /// How many bytes of the sum it has.
 const BYTES: usize = 8;
 /// The variable with its value, as the file writes it.
-static ENTRY: LazyLock<Regex> = pattern!(r#"("CO_SETTINGS"\s*:\s*")([^"\\]*)(")"#);
+static ENTRY: LazyLock<Regex> = pattern!(r#"("CO_SETTINGS_STAMP"\s*:\s*")([^"\\]*)(")"#);
 
 /// The stamp of one text of the settings.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,7 +33,7 @@ pub struct SettingsStamp(String);
 
 impl SettingsStamp {
     /// The variable that holds it.
-    pub const VARIABLE: &str = "CO_SETTINGS";
+    pub const VARIABLE: &str = "CO_SETTINGS_STAMP";
 
     /// The one that fits `text`, whatever stamp stands in it.
     pub fn of(text: &str) -> SettingsStamp {

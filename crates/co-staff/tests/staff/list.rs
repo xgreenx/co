@@ -198,7 +198,7 @@ fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
 #[test]
 fn a_member_on_older_settings_is_marked() -> Outcome {
     let staff = Staff::open()?;
-    let text = r#"{"env": {"CO_SETTINGS": ""}}"#;
+    let text = r#"{"env": {"CO_SETTINGS_STAMP": ""}}"#;
     let now = SettingsStamp::of(text);
     fs::write(
         staff.suite.root().join("settings.json"),

@@ -179,10 +179,11 @@ enum Alone {
         folder: PathBuf,
     },
     /// Write into a checkout's `.claude/settings.json` the stamp by which a session says which settings it runs with; its
-    /// `env` has the place, `"CO_SETTINGS": ""`.
+    /// `env` has the place, `"CO_SETTINGS_STAMP": ""`.
     Stamp {
-        /// The checkout; without it the main one.
-        folder: Option<PathBuf>,
+        /// The checkout; without it the folder it is run in.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
     },
     /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
     /// for with this program's.
@@ -224,8 +225,7 @@ impl Command for SettingsArgs {
             });
         }
         if let Some(Alone::Stamp { folder }) = self.alone {
-            let root = folder.map_or_else(|| ctx.company.main_checkout(), Ok)?;
-            let file = root.join(SETTINGS);
+            let file = folder.join(SETTINGS);
             let refused = |why: &dyn fmt::Display| {
                 Refusal::new(format!("co settings stamp: {}: {why}", file.display()))
             };

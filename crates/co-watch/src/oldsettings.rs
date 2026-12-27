@@ -1,6 +1,6 @@
 //! Members whose session goes on with older settings: a session takes a change over at its next call, so one that still
 //! calls with another stamp ten minutes after the main checkout had the new settings keeps them until it starts anew. The
-//! team lead hears of a member once for each stamp.
+//! team lead hears of a member once for each stamp, of all that a pass finds in one message.
 
 use std::{
     collections::BTreeSet,
@@ -73,23 +73,25 @@ impl Duty for OldSettings {
         let Some(beside) = told else {
             return Ok(Vec::new());
         };
-        let mut tells = Vec::new();
-        for (member, called) in stamps.others(&stamp) {
-            if called.duration_since(beside.since) < PATIENCE
-                || !beside.told.insert(member.clone())
-            {
-                continue;
-            }
-            tells.push(Tell::notice(
-                TEAM_LEAD,
-                format!(
-                    "**{member}'s session still runs with older settings,** ten minutes after the main checkout had \
-                     the new ones: a hook or a refused command that changed holds in every session but this. Have it \
-                     started anew once its turn ends; `co staff list` then no longer marks it."
-                ),
-                Wake::Now,
-            ));
+        let behind: Vec<String> = stamps
+            .others(&stamp)
+            .into_iter()
+            .filter(|(_, called)| called.duration_since(beside.since) >= PATIENCE)
+            .filter(|(member, _)| beside.told.insert(member.clone()))
+            .map(|(member, _)| member.to_string())
+            .collect();
+        if behind.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(tells)
+        Ok(vec![Tell::notice(
+            TEAM_LEAD,
+            format!(
+                "**These sessions still run with older settings: {}.** Each called ten minutes or more after the main \
+                 checkout had the new ones, so a hook or a refused command that changed does not hold there. Have each \
+                 started anew once its turn ends; `co staff list` then no longer marks it.",
+                behind.join(", ")
+            ),
+            Wake::Now,
+        )])
     }
 }
