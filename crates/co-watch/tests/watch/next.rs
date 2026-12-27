@@ -2044,7 +2044,8 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
 
 /// The requests under review are told once a look has read them, a draft's left out, and whether the company opened each.
 /// The heads of the linked ones are told with a draft's.
-/// Breaks: leave the draft out of the linked heads; tell none before the first look as if no request were open; or take a stranger's for ours.
+/// Breaks: leave the draft out of the linked heads; tell none before the first look as if no request were open; take a stranger's for ours;
+/// leave out one from a fork; or take one from there for ours, since we opened it.
 #[test]
 fn the_requests_under_review_are_not_known_before_the_first_look() {
     let desk = Desk::open();
@@ -2080,8 +2081,13 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         head: ready.head.clone(),
         base: ready.base.clone(),
         ours: true,
+        draft: false,
     };
-    assert_eq!(look(draft), Some(Vec::new()));
+    let begun = UnderReview {
+        draft: true,
+        ..open.clone()
+    };
+    assert_eq!(look(draft), Some(vec![begun]));
     assert_eq!(
         standings.told().linked_heads(),
         BTreeMap::from([(pull(URL), ready.head.clone())])
@@ -2091,13 +2097,19 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
     standings.hear(&event(Kind::PullRequest));
     let stranger = Ci {
         opener: "stranger".into(),
+        ..ready.clone()
+    };
+    let forked = Ci {
+        cross: true,
         ..ready
     };
     let theirs = UnderReview {
         ours: false,
         ..open
     };
-    assert_eq!(look(stranger), Some(vec![theirs]));
+    assert_eq!(look(stranger), Some(vec![theirs.clone()]));
+    standings.hear(&event(Kind::PullRequest));
+    assert_eq!(look(forked), Some(vec![theirs]));
 }
 
 /// The merge table and the list of a request's files read GitHub once between them, also after a push the reviews are not

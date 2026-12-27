@@ -1,7 +1,10 @@
 use std::{
     collections::BTreeMap,
     env,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
@@ -14,13 +17,13 @@ use co_watch::callersindex::{
 };
 
 use super::Starting;
-use crate::{
-    Provenance,
-    cmd::daemon::{
-        common::Common,
-        compiler::OwnCompiler,
-        copies::CopyUse,
+use crate::cmd::daemon::{
+    common::Common,
+    compiler::{
+        CARRIED,
+        OwnCompiler,
     },
+    copies::CopyUse,
 };
 
 impl Starting<'_> {
@@ -37,14 +40,15 @@ impl Starting<'_> {
         let state = daemon.home.state_dir(&daemon.id);
         self.start(CallersIndex {
             github: daemon.github(),
-            compiler: Box::new(OwnCompiler {
+            compiler: Arc::new(OwnCompiler {
                 folder: state.join("compiled"),
                 program,
+                clippy: CARRIED,
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),
+                laying: Mutex::default(),
             }),
-            version: Provenance::here().to_string(),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
             beside: daemon.mirrors(CopyUse::Names),
@@ -55,7 +59,9 @@ impl Starting<'_> {
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            without: BTreeMap::new(),
+            stranger_waits: None,
+            building: None,
+            last_stranger: None,
         })
     }
 }

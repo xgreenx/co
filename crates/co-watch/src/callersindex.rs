@@ -1,5 +1,5 @@
 //! The index of who calls whom at the newest state of main of each repository with an open request, which the daemon
-//! compiles from its own copy and `co callers` answers from. A branch is answered by that index and its changed files.
+//! compiles from its own copy, and that of the head of each such request, which goes on from main's build.
 
 use std::{
     collections::{
@@ -8,25 +8,34 @@ use std::{
     },
     io,
     mem,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     path::{
         Path,
         PathBuf,
     },
+    slice,
     sync::{
         Arc,
         Mutex,
+        OnceLock,
     },
+    thread,
     time::Duration,
 };
 
 use co_callers::{
     Asked,
     Index,
-    Missing,
+    MainBranch,
+    NoIndex,
     NoWorkspace,
     Shelf,
     ShelfError,
     TraceShelf,
+    Why,
     Workspaces,
 };
 use co_core::{
@@ -43,6 +52,7 @@ use co_github::{
     GitHubError,
     Mirror,
     Mirrors,
+    Part,
 };
 use co_ledger::Projects;
 use jiff::Timestamp;
@@ -91,8 +101,11 @@ pub struct UnderReview {
     pub head: Sha,
     /// The branch it goes into.
     pub base: String,
-    /// Whether the company opened it: a stranger who may write opens one from a branch of the repository's own too.
+    /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
+    /// too.
     pub ours: bool,
+    /// Whether it is a draft.
+    pub draft: bool,
 }
 
 /// Tells the requests under review.
@@ -100,8 +113,7 @@ pub trait Reviewed: Send + Sync {
     /// Each repository that may have one.
     fn repositories(&self) -> BTreeSet<Repo>;
 
-    /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while they are not
-    /// known.
+    /// Each open request of `repo`; none while they are not known.
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
 
@@ -124,18 +136,54 @@ pub enum Unmade {
     /// Something else stood in the way, which may pass.
     #[error("{0}")]
     ForNow(String),
+    /// It was a stranger's, and [`Compiles::stop`] ended it.
+    #[error("it was stopped, and goes on later")]
+    Stopped,
+}
+
+/// The folder that a build goes on in: each holds what the last build there left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    /// That of the main branch.
+    Main,
+    /// That of the open request of this number, which begins as a copy of main's.
+    Request(u64),
+    /// The same of a stranger's request, made anew for each commit: one alone that was stopped goes on there. Nothing that its
+    /// code says is told in its words.
+    Stranger(u64),
+    /// The same folder, for the commit of the main branch that the stranger's head is compared with: it is read as our own.
+    StrangersBase(u64),
+}
+
+/// Who waits for a build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// Nobody: it goes behind all else on this machine.
+    AtLeisure,
+    /// The author of a request.
+    Awaited,
 }
 
 /// Makes the index of a commit on this machine.
-pub trait Compiles: Send {
+pub trait Compiles: Send + Sync {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of `commit` of `repo`, which the repository at `copy` holds; else why there is none.
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade>;
+    /// The index of `commit` of `repo`, which the repository at `copy` holds, built `at` a folder and a pace; else why there is
+    /// none.
+    fn index(
+        &self,
+        repo: &Repo,
+        at: (Place, Pace),
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, Unmade>;
 
-    /// Removes what the builds of each repository left that is none of `repos`.
-    fn keep_only(&self, repos: &BTreeSet<Repo>);
+    /// Ends the build of the stranger's request `number` of `repo` within a few seconds, with [`Unmade::Stopped`].
+    fn stop(&self, repo: &Repo, number: u64);
+
+    /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not.
+    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>);
 }
 
 /// What tells the duty of a push.
@@ -194,10 +242,8 @@ pub struct CallersIndex<G> {
     pub build: Build,
     /// Tells whose requests are open.
     pub reviewed: Arc<dyn Reviewed>,
-    /// Makes the indexes, one at a time.
-    pub compiler: Box<dyn Compiles>,
-    /// This program's version: another one tries again what gave no index.
-    pub version: String,
+    /// Makes the indexes: one at a time for ourselves, and one for strangers beside it.
+    pub compiler: Arc<dyn Compiles>,
     /// What tells of a push.
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
@@ -206,23 +252,109 @@ pub struct CallersIndex<G> {
     pub looked: BTreeMap<Repo, Timestamp>,
     /// Since when the build of each waits for the queue.
     pub waits: BTreeMap<Repo, Timestamp>,
-    /// The heads of each that left main before its oldest index: none of so old a commit is made any more.
-    pub without: BTreeMap<Repo, BTreeSet<Untraced>>,
+    /// Since when a stranger's head waits for it.
+    pub stranger_waits: Option<Timestamp>,
+    /// The build of one, which goes on beside the passes.
+    pub building: Option<Building>,
+    /// The request whose head was built last of the strangers': those behind it are next.
+    pub last_stranger: Option<PullRequestRef>,
 }
 
-/// A head that has no traces for want of an index, and the branch that it merges into.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Untraced {
+/// The build of a stranger's head, on a thread of its own.
+pub struct Building {
+    /// Whose head.
+    pub pr: PullRequestRef,
+    /// Its end, once it came.
+    pub ended: Arc<OnceLock<Ended>>,
+}
+
+/// How the build of a stranger's head came to an end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// With an answer, which is kept.
+    Answered,
+    /// By one of ours that came. It goes on later.
+    Stopped,
+    /// With an answer that was not kept: why.
+    Unkept(String),
+}
+
+/// Makes the indexes of one repository.
+struct Builder {
+    compiler: Arc<dyn Compiles>,
+    repo: Repo,
+    copy: PathBuf,
+}
+
+impl Builder {
+    fn index(&self, at: (Place, Pace), commit: &Sha) -> Result<Index, Unmade> {
+        let made = self.compiler.index(&self.repo, at, &self.copy, commit);
+        made.inspect_err(|why| {
+            tracing::warn!(repo = %self.repo, ?at, %commit, %why, "no index of callers");
+        })
+    }
+}
+
+/// The build of a stranger's head.
+struct StrangerBuild {
+    builder: Builder,
+    /// The number of the request.
+    number: u64,
     head: Sha,
-    base: String,
+    /// The commit that it is compared with.
+    base: Option<Sha>,
+    /// Whether that one has to be built too.
+    with_base: bool,
+    /// Where the indexes of the main branch's commits are kept.
+    bases: Shelf,
 }
 
-impl Untraced {
-    fn of(request: &UnderReview) -> Untraced {
-        Untraced {
-            head: request.head.clone(),
-            base: request.base.clone(),
+impl StrangerBuild {
+    /// Builds both in the request's own folder, since one of ours may need main's. That the commit it is compared with gives
+    /// none is not kept, so that a request of ours tries it.
+    fn run(self, now: Timestamp) -> Result<Ended, CallersIndexError> {
+        if let Some(base) = self.base.as_ref().filter(|_| self.with_base) {
+            let at = (Place::StrangersBase(self.number), Pace::AtLeisure);
+            match self.builder.index(at, base) {
+                Ok(index) => self.bases.keep(&index, None)?,
+                Err(Unmade::Stopped) => return Ok(Ended::Stopped),
+                Err(Unmade::ByCommit(_) | Unmade::ForNow(_)) => {}
+            }
         }
+        let shelf = self.bases.stranger_s(self.number);
+        let at = (Place::Stranger(self.number), Pace::AtLeisure);
+        let made = self.builder.index(at, &self.head);
+        Built { shelf: &shelf, now }.keep(made, (&self.head, self.base.as_ref()))
+    }
+}
+
+/// Where the outcome of a build is kept.
+struct Built<'s> {
+    shelf: &'s Shelf,
+    now: Timestamp,
+}
+
+impl Built<'_> {
+    /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing.
+    fn keep(
+        self,
+        made: Result<Index, Unmade>,
+        (commit, base): (&Sha, Option<&Sha>),
+    ) -> Result<Ended, CallersIndexError> {
+        let why = match made {
+            Ok(index) => {
+                self.shelf.keep(&index, base)?;
+                return Ok(Ended::Answered);
+            }
+            Err(Unmade::Stopped) => return Ok(Ended::Stopped),
+            Err(Unmade::ByCommit(why)) => NoIndex::Never(Why::Hindered(why)),
+            Err(Unmade::ForNow(why)) => NoIndex::NotNow {
+                why,
+                again: self.now + AGAIN,
+            },
+        };
+        self.shelf.keep_none(commit, base, why)?;
+        Ok(Ended::Answered)
     }
 }
 
@@ -273,6 +405,12 @@ pub enum CallersIndexError {
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
+    /// No thread began for a stranger's head.
+    #[error("no thread for the build of a stranger's head: {0}")]
+    Thread(io::Error),
+    /// What the build of a stranger's head gave was not kept.
+    #[error("the build of a stranger's head: {0}")]
+    Unkept(String),
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
@@ -287,31 +425,36 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         Ok(self.heard.rung.taken())
     }
 
-    /// The traces come first, since a build takes minutes. One repository that fails keeps none of the others back.
+    /// One repository that fails keeps none of the others back.
     fn pass(
         &mut self,
         _told: &mut KeepsNothing,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CallersIndexError> {
         let repos = self.reviewed.repositories();
-        // While the requests are not known, neither is what no build needs any more.
-        if repos
+        let open: Option<BTreeMap<Repo, BTreeSet<u64>>> = repos
             .iter()
-            .any(|repo| self.reviewed.under_review(repo).is_some())
-        {
-            self.compiler.keep_only(&repos);
+            .map(|repo| {
+                let requests = self.reviewed.under_review(repo)?;
+                let numbers = requests.iter().map(|request| request.pr.number);
+                Some((repo.clone(), numbers.collect()))
+            })
+            .collect();
+        // While the requests are not known, neither is what no build needs any more.
+        if let Some(open) = open {
+            self.compiler.keep_only(&open);
         }
-        self.without.retain(|repo, _| repos.contains(repo));
-        let mut kept = Ok(());
-        for repo in &repos {
-            kept = kept.and(self.trace(repo));
-        }
-        kept = kept.and(self.fetch_beside(now));
+        let mut kept = self.fetch_beside(now);
         let projects = Projects::of(&self.build)?;
         for repo in &repos {
             kept = kept.and(self.keep(repo, &projects, now));
+            if projects.of_repo(repo).next().is_some() {
+                kept = kept.and(self.watched(repo).build_heads(now));
+            }
+            kept = kept.and(self.watched(repo).trace());
         }
-        kept.map(|()| Vec::new())
+        kept.and(self.build_stranger_s(&repos, &projects, now))
+            .map(|()| Vec::new())
     }
 }
 
@@ -363,14 +506,8 @@ impl<G: GitHub> CallersIndex<G> {
         }
         if projects.of_repo(repo).next().is_none() {
             self.looked.insert(repo.clone(), now);
-            let missing = Missing {
-                commit: None,
-                at: now,
-                why: NOT_OURS.to_owned(),
-                tried: None,
-                no_code: false,
-            };
-            return Ok(self.watched(repo).shelf().keep_missing(&missing)?);
+            let main = MainBranch::Unread(NOT_OURS.to_owned());
+            return Ok(self.watched(repo).shelf().keep_main(&main)?);
         }
         let named = self.mains.get(repo);
         let main = match named.filter(|main| main.asked + NAMED > now) {
@@ -400,18 +537,83 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        if self.watched(repo).build(&newest, now)? {
-            self.trace(repo)?;
-        }
-        Ok(())
+        let at = (Place::Main, Pace::AtLeisure);
+        let watched = self.watched(repo);
+        watched.build(at, &watched.shelf(), (&newest, None), now)
     }
 
-    /// Keeps the traces of each request of `repo` that has none, but for the heads that no index stands before.
-    fn trace(&mut self, repo: &Repo) -> Result<(), CallersIndexError> {
-        let mut without = self.without.remove(repo).unwrap_or_default();
-        let traced = self.watched(repo).trace(&mut without);
-        self.without.insert(repo.clone(), without);
-        traced
+    /// Ends the build of a stranger's head that goes on, since one of ours is to begin.
+    fn stop_stranger_s(&self) {
+        if let Some(building) = &self.building
+            && building.ended.get().is_none()
+        {
+            let pr = &building.pr;
+            tracing::info!(%pr, "the build of a stranger's head is stopped for one of ours");
+            self.compiler.stop(&pr.repo, pr.number);
+        }
+    }
+
+    /// Has a thread of its own build the head of one stranger's request of `repos` that is due, behind the queue as main waits:
+    /// each request in its turn, and one that was stopped again. It begins once every head of ours is built.
+    fn build_stranger_s(
+        &mut self,
+        repos: &BTreeSet<Repo>,
+        projects: &Projects,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        if let Some(Building { pr, ended }) = &self.building {
+            let Some(ended) = ended.get().cloned() else {
+                return Ok(());
+            };
+            if ended != Ended::Stopped {
+                self.last_stranger = Some(pr.clone());
+            }
+            self.building = None;
+            if let Ended::Unkept(why) = ended {
+                return Err(CallersIndexError::Unkept(why));
+            }
+        }
+        let mut due = Vec::new();
+        for repo in repos {
+            if projects.of_repo(repo).next().is_some() && self.mains.contains_key(repo) {
+                due.extend(self.watched(repo).due_heads(false, now)?);
+            }
+        }
+        let had_its_turn = |pr: &PullRequestRef| self.last_stranger.as_ref() >= Some(pr);
+        let Some(next) = due
+            .into_iter()
+            .min_by_key(|request| (had_its_turn(&request.pr), request.pr.clone()))
+        else {
+            self.stranger_waits = None;
+            return Ok(());
+        };
+        let since = *self.stranger_waits.get_or_insert(now);
+        if self.compiler.is_busy() && since + WAITS > now {
+            return Ok(());
+        }
+        self.stranger_waits = None;
+        let build = self.watched(&next.pr.repo).stranger_s(&next, now);
+        // One whose commits do not come had its turn too.
+        let Some(build) =
+            build.inspect_err(|_| self.last_stranger = Some(next.pr.clone()))?
+        else {
+            return Ok(());
+        };
+        let named = thread::Builder::new().name("co stranger's build".to_owned());
+        let part = Part::here();
+        let ended = Arc::new(OnceLock::new());
+        let end = Arc::clone(&ended);
+        let run = move || {
+            let ran = AssertUnwindSafe(|| part.does(|| build.run(now)));
+            let ran = match panic::catch_unwind(ran) {
+                Ok(ran) => ran.map_err(|error| error.to_string()),
+                Err(_) => Err("it panicked".to_owned()),
+            };
+            end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
+        };
+        named.spawn(run).map_err(CallersIndexError::Thread)?;
+        self.building = Some(Building { pr: next.pr, ended });
+        Ok(())
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -424,80 +626,256 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
-    /// The newest commit of the branch `main` where it has no index and is not known to give none. Where cargo has nothing
-    /// to compile there, that is kept, and no build is due.
+    /// The one that keeps the head of `request`.
+    fn shelf_of(&self, request: &UnderReview) -> Shelf {
+        match request.ours {
+            true => self.shelf(),
+            false => self.shelf().stranger_s(request.pr.number),
+        }
+    }
+
+    /// Whether `commit` is to be read into `shelf` at `now`: nobody did yet, or what stood in the way may have passed.
+    fn is_due(
+        shelf: &Shelf,
+        commit: &Sha,
+        now: Timestamp,
+    ) -> Result<bool, CallersIndexError> {
+        let note = shelf.note(commit)?;
+        Ok(note.is_none_or(|note| note.is_due(now)))
+    }
+
+    /// The newest commit of the branch `main` where it is to be read. Where cargo has nothing to compile there, that is
+    /// kept, and no build is due.
     fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
         let copy = self.duty.mirrors.of(self.repo);
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         let newest = copy.base(main)?;
         let shelf = self.shelf();
-        let gave_none = shelf.missing()?.is_some_and(|missing| {
-            missing.commit.as_ref() == Some(&newest)
-                && match &missing.tried {
-                    Some(version) => *version == self.duty.version,
-                    None => missing.at + AGAIN > now,
-                }
-        });
-        if gave_none || shelf.holds(&newest)? {
+        shelf.keep_main(&MainBranch::At(newest.clone()))?;
+        if !Watched::<G>::is_due(&shelf, &newest, now)? {
             return Ok(None);
         }
-        let nothing = match Workspaces::of(copy.git_dir(), &newest, &System::default()) {
-            Err(nothing @ (NoWorkspace::NoRust | NoWorkspace::NoLock)) => nothing,
-            // Where git gives no answer, the build says why.
-            Ok(_) | Err(NoWorkspace::Run(_)) => return Ok(Some(newest)),
-        };
-        shelf.keep_missing(&Missing {
-            commit: Some(newest),
-            at: now,
-            why: nothing.to_string(),
-            tried: Some(self.duty.version.clone()),
-            no_code: matches!(nothing, NoWorkspace::NoRust),
-        })?;
-        Ok(None)
+        if let Some(nothing) = Watched::<G>::nothing(&copy, &newest) {
+            shelf.keep_none(&newest, None, nothing)?;
+            return Ok(None);
+        }
+        Ok(Some(newest))
     }
 
-    /// Makes the index of `commit` and keeps it, or why there is none: says whether there is one.
-    fn build(&self, commit: &Sha, now: Timestamp) -> Result<bool, CallersIndexError> {
-        let copy = Mirrors::git_dir(&self.duty.mirrors.folder, self.repo);
-        match self.duty.compiler.index(self.repo, &copy, commit) {
-            Ok(index) => {
-                self.shelf().keep(&index)?;
-                Ok(true)
-            }
-            Err(why) => {
-                tracing::warn!(repo = %self.repo, %commit, %why, "no index of callers");
-                self.shelf().keep_missing(&Missing {
-                    commit: Some(commit.clone()),
-                    at: now,
-                    why: why.to_string(),
-                    tried: matches!(why, Unmade::ByCommit(_))
-                        .then(|| self.duty.version.clone()),
-                    no_code: false,
-                })?;
-                Ok(false)
+    /// That cargo has nothing to compile at `commit` of `copy`; none where it has. Where git gives no answer, the build says
+    /// why.
+    fn nothing(copy: &Mirror<'_>, commit: &Sha) -> Option<NoIndex> {
+        match Workspaces::of(copy.git_dir(), commit, &System::default()) {
+            Ok(_) | Err(NoWorkspace::Run(_)) => None,
+            Err(NoWorkspace::NoRust) => Some(NoIndex::Never(Why::NoCode)),
+            Err(nothing @ NoWorkspace::NoLock) => {
+                Some(NoIndex::Never(Why::Hindered(nothing.to_string())))
             }
         }
     }
 
-    /// Keeps the traces of each request under review at its head, by the nearest index before it. One that gets none keeps
-    /// none of the others back. The heads `without` an index before them are left alone, and those found so join them.
-    fn trace(&self, without: &mut BTreeSet<Untraced>) -> Result<(), CallersIndexError> {
+    /// Makes the index of `commit` at `at` and keeps it on `shelf`, or why there is none; `base` is the commit that it is
+    /// compared with.
+    fn build(
+        &self,
+        at: (Place, Pace),
+        shelf: &Shelf,
+        (commit, base): (&Sha, Option<&Sha>),
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        self.duty.stop_stranger_s();
+        let made = self.builder().index(at, commit);
+        Built { shelf, now }.keep(made, (commit, base)).map(drop)
+    }
+
+    fn builder(&self) -> Builder {
+        Builder {
+            compiler: Arc::clone(&self.duty.compiler),
+            repo: self.repo.clone(),
+            copy: Mirrors::git_dir(&self.duty.mirrors.folder, self.repo),
+        }
+    }
+
+    /// Reads the head of each open request of ours. The author waits for it, so no run of the queue goes first.
+    fn build_heads(&self, now: Timestamp) -> Result<(), CallersIndexError> {
         let shelf = self.shelf();
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
-        if shelf.is_empty()? {
-            return Ok(());
-        }
-        let open: BTreeSet<_> = requests.iter().map(Untraced::of).collect();
-        without.retain(|head| open.contains(head));
+        let (ours, strangers): (Vec<_>, Vec<_>) =
+            requests.iter().partition(|request| request.ours);
+        shelf.keep_only(
+            &ours.iter().map(|one| one.head.clone()).collect(),
+            &strangers
+                .iter()
+                .map(|one| (one.pr.number, one.head.clone()))
+                .collect(),
+        )?;
+        self.build_due(&self.due_heads(true, now)?, now)
+    }
+
+    /// The open requests, `ours` or those of strangers, whose head is to be read. A stranger's draft is none.
+    fn due_heads(
+        &self,
+        ours: bool,
+        now: Timestamp,
+    ) -> Result<Vec<UnderReview>, CallersIndexError> {
+        let shelf = self.shelf();
+        let requests = self.duty.reviewed.under_review(self.repo);
         let mut due = Vec::new();
-        for request in &requests {
-            if without.contains(&Untraced::of(request)) {
+        for request in requests.unwrap_or_default() {
+            if request.ours != ours || (request.draft && !ours) {
                 continue;
             }
+            let is_due = match self.shelf_of(&request).note(&request.head)? {
+                None => true,
+                Some(note) if note.is_due(now) => true,
+                // What fails with its base is no reason to compile a stranger's again.
+                Some(_) if !ours => false,
+                Some(note) => match note.base {
+                    Some(base) => Watched::<G>::is_due(&shelf, &base, now)?,
+                    None => false,
+                },
+            };
+            if is_due {
+                due.push(request);
+            }
+        }
+        Ok(due)
+    }
+
+    /// Reads the head of each of `due`, and before it the commit of main where its branch began: what the head brings is
+    /// told by the two. Until the main branch has a name none is read.
+    fn build_due(
+        &self,
+        due: &[UnderReview],
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        if due.is_empty() {
+            return Ok(());
+        }
+        let copy = self.duty.mirrors.of(self.repo);
+        let Some(main) = self.fetched(&copy, due)? else {
+            return Ok(());
+        };
+        let mut kept = Ok(());
+        for request in due {
+            kept = kept.and(self.build_head((&copy, &main), request, now));
+        }
+        kept
+    }
+
+    /// The newest commit of the main branch, brought into `copy` with the commits of `due`; none until that has a name.
+    fn fetched(
+        &self,
+        copy: &Mirror<'_>,
+        due: &[UnderReview],
+    ) -> Result<Option<Sha>, CallersIndexError> {
+        let Some(main) = self.duty.mains.get(self.repo) else {
+            return Ok(None);
+        };
+        copy.fetch(
+            &due.iter()
+                .map(|request| &request.base)
+                .chain([&main.name])
+                .cloned()
+                .collect(),
+            &due.iter().map(|request| request.pr.number).collect(),
+        )?;
+        Ok(Some(copy.base(&main.name)?))
+    }
+
+    /// The commit that the head of `request` is compared with, by `copy` that holds both and the newest of `main`: where the
+    /// branch begins at a commit of another one, it is the last one of main before that.
+    fn compared(
+        (copy, main): (&Mirror<'_>, &Sha),
+        request: &UnderReview,
+    ) -> Result<Option<Sha>, CallersIndexError> {
+        Ok(
+            match copy.fork(&copy.base(&request.base)?, &request.head)? {
+                Some(began) => copy.fork(main, &began)?,
+                None => None,
+            },
+        )
+    }
+
+    /// The build of the head of `request`, a stranger's; none where there is nothing to build, which is kept.
+    fn stranger_s(
+        &self,
+        request: &UnderReview,
+        now: Timestamp,
+    ) -> Result<Option<StrangerBuild>, CallersIndexError> {
+        let copy = self.duty.mirrors.of(self.repo);
+        let Some(main) = self.fetched(&copy, slice::from_ref(request))? else {
+            return Ok(None);
+        };
+        let base = Watched::<G>::compared((&copy, &main), request)?;
+        if let Some(nothing) = Watched::<G>::nothing(&copy, &request.head) {
+            self.shelf_of(request)
+                .keep_none(&request.head, base.as_ref(), nothing)?;
+            return Ok(None);
+        }
+        let bases = self.shelf();
+        let with_base = match &base {
+            Some(base) => {
+                Watched::<G>::is_due(&bases, base, now)?
+                    && Watched::<G>::nothing(&copy, base).is_none()
+            }
+            None => false,
+        };
+        Ok(Some(StrangerBuild {
+            builder: self.builder(),
+            number: request.pr.number,
+            head: request.head.clone(),
+            base,
+            with_base,
+            bases,
+        }))
+    }
+
+    /// Reads the head of `request`, one of ours, whose commits `copy` holds, with the newest of `main`.
+    fn build_head(
+        &self,
+        (copy, main): (&Mirror<'_>, &Sha),
+        request: &UnderReview,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        let head = &request.head;
+        let base = Watched::<G>::compared((copy, main), request)?;
+        let shelf = self.shelf();
+        if let Some(nothing) = Watched::<G>::nothing(copy, head) {
+            return Ok(shelf.keep_none(head, base.as_ref(), nothing)?);
+        }
+        if let Some(base) = &base
+            && Watched::<G>::is_due(&shelf, base, now)?
+        {
+            match Watched::<G>::nothing(copy, base) {
+                Some(nothing) => shelf.keep_none(base, None, nothing)?,
+                None => {
+                    let at = (Place::Main, Pace::Awaited);
+                    self.build(at, &shelf, (base, None), now)?;
+                }
+            }
+        }
+        if !Watched::<G>::is_due(&shelf, head, now)? {
+            return Ok(());
+        }
+        let at = (Place::Request(request.pr.number), Pace::Awaited);
+        self.build(at, &shelf, (head, base.as_ref()), now)
+    }
+
+    /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others
+    /// back.
+    fn trace(&self) -> Result<(), CallersIndexError> {
+        let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
+            return Ok(());
+        };
+        let mut due = Vec::new();
+        for request in &requests {
             let traces = TraceShelf::of(&self.duty.state, &request.pr);
-            if !traces.holds(&request.head)? {
+            if !traces.holds(&request.head)?
+                && self.shelf_of(request).holds(&request.head)?
+            {
                 due.push((request, traces));
             }
         }
@@ -505,43 +883,36 @@ impl<G: GitHub> Watched<'_, G> {
             return Ok(());
         }
         let copy = self.duty.mirrors.of(self.repo);
-        let bases = due
-            .iter()
-            .map(|(request, _)| request.base.clone())
-            .collect();
         copy.fetch(
-            &bases,
+            &due.iter()
+                .map(|(request, _)| request.base.clone())
+                .collect(),
             &due.iter().map(|(request, _)| request.pr.number).collect(),
         )?;
         let mut kept = Ok(());
         for (request, traces) in &due {
-            match self.trace_one(&shelf, &copy, request, traces) {
-                Ok(true) => {}
-                Ok(false) => drop(without.insert(Untraced::of(request))),
-                Err(error) => kept = kept.and(Err(error)),
-            }
+            kept = kept.and(self.trace_one(&copy, request, traces));
         }
         kept
     }
 
-    /// Keeps the traces of `request`; says whether an index stands before it.
+    /// Keeps the traces of `request`; none where its branch shares no commit with its base.
     fn trace_one(
         &self,
-        shelf: &Shelf,
         copy: &Mirror<'_>,
         request: &UnderReview,
         kept: &TraceShelf,
-    ) -> Result<bool, CallersIndexError> {
+    ) -> Result<(), CallersIndexError> {
         let head = request.head.clone();
         let Some(base) = copy.fork(&copy.base(&request.base)?, &head)? else {
-            return Ok(false);
+            return Ok(());
         };
         let clone = copy.git_dir();
         let asked = Asked { clone, base, head };
-        let traces = shelf.traces(&asked, &System::default())?;
-        if let Some(traces) = &traces {
-            kept.keep(traces)?;
+        let shelf = self.shelf_of(request);
+        if let Some(traces) = shelf.traces(&asked, &System::default())? {
+            kept.keep(&traces)?;
         }
-        Ok(traces.is_some())
+        Ok(())
     }
 }

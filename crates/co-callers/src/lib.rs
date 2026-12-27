@@ -11,7 +11,6 @@
     clippy::unwrap_used
 )]
 
-mod added;
 mod arguments;
 mod build;
 mod cases;
@@ -19,12 +18,14 @@ mod change;
 mod commands;
 mod compiled;
 mod doors;
+mod facts;
 mod fence;
 mod fenced;
 mod graph;
 mod index;
-mod join;
-pub mod lists;
+mod known;
+mod lines;
+mod lints;
 mod names;
 mod page;
 mod reaches;
@@ -32,10 +33,10 @@ mod rules;
 mod scip;
 mod script;
 mod shelf;
-mod source;
 mod symbol;
 mod testcode;
 mod texts;
+mod toolchain;
 mod traces;
 mod uses;
 mod walk;
@@ -45,6 +46,7 @@ mod workspaces;
 pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 
 pub use build::BuildError;
+pub use co_facts::Find;
 pub use compiled::{
     Build,
     CompileError,
@@ -54,6 +56,7 @@ pub use compiled::{
 pub use fence::{
     Bounds,
     FenceError,
+    STOP,
 };
 pub use fenced::FencedError;
 pub use index::Index;
@@ -72,19 +75,27 @@ pub use reaches::{
     Source,
     Step,
     Trace,
-    Uncalled,
     WIDE,
     Way,
 };
 pub use scip::NotScip;
 pub use shelf::{
-    Missing,
+    Brought,
+    MainBranch,
+    NoIndex,
+    Note,
+    Reading,
     Shelf,
     ShelfError,
     TraceShelf,
     Why,
 };
 pub use texts::Files;
+pub use toolchain::{
+    CLIPPY,
+    Compiler,
+    hand_over,
+};
 pub use traces::{
     COUNTED,
     Count,
@@ -96,6 +107,7 @@ pub use uses::{
     Beside,
     FileNames,
     Found,
+    Read,
     TooManyNames,
     Use,
     Used,

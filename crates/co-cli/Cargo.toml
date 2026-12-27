@@ -51,6 +51,8 @@ co-sys.workspace = true
 co-usage.workspace = true
 co-watch.workspace = true
 co-web.workspace = true
+# flate2: the clippy that the program carries.
+flate2.workspace = true
 hex.workspace = true
 jiff.workspace = true
 # regex and toml: `build/triggers.toml`, the hook's plain trigger rules.

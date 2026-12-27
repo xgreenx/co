@@ -55,6 +55,8 @@ use std::{
     },
 };
 
+/// The ending of the file that stops a build: it stands beside the build's folder and has its name.
+pub const STOP: &str = "stop";
 /// How often the watch looks.
 const LOOK: Duration = Duration::from_secs(1);
 /// How many looks go by from one count of the folder to the next, which reads all of it.
@@ -82,11 +84,14 @@ const SYSTEM: [&str; 9] = [
     "/Library/Apple",
     "/Library/Developer",
 ];
-/// What else is read of the system: which compiler is chosen, and the certificates it trusts.
-const CHOSEN: [&str; 3] = [
+/// What else is read of the system: which compiler is chosen, the certificates it trusts, and the libraries that Homebrew
+/// installs, by which build scripts look for one such as OpenSSL. None of its programs starts.
+const CHOSEN: [&str; 5] = [
     "/private/var/select",
     "/private/var/db/xcode_select_link",
     "/private/etc/ssl",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/opt",
 ];
 /// What every fence begins with. The system's own rules let a program start; all they allow of writing, of the network and
 /// of other processes' services is taken back.
@@ -392,6 +397,8 @@ struct Inside {
     other: CString,
     bounds: Bounds,
     folder: PathBuf,
+    /// A file that ends them once it is there. It stands beside the folder, where nothing inside may write.
+    stop: PathBuf,
     /// When the time is over.
     until: Instant,
 }
@@ -406,6 +413,7 @@ impl Inside {
             other: CString::new(format!("{mark}.other")).unwrap_or_default(),
             mark: CString::new(mark).unwrap_or_default(),
             bounds,
+            stop: folder.with_extension(STOP),
             folder: folder.to_owned(),
             until: began + bounds.time,
         }
@@ -448,6 +456,9 @@ impl Inside {
             processes,
             folder,
         } = self.bounds;
+        if self.stop.exists() {
+            return Some("it was stopped".to_owned());
+        }
         if Instant::now() >= self.until {
             return Some(format!("it took longer than {time:?}"));
         }
