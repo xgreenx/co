@@ -188,8 +188,8 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell the place in the script in place of the error; take it for this machine's fault, so that each later look tries
-/// again; or keep the end by a signal as the commit's.
+/// Breaks: tell the place in the script in place of the error; say nothing of an end without an error; take it for this
+/// machine's fault, so that each later look tries again; or keep the end by a signal as the commit's.
 #[test]
 fn a_script_that_fails_says_why() -> Outcome {
     let ended = |does: &str| -> Outcome<NoPart> {
@@ -202,6 +202,11 @@ fn a_script_that_fails_says_why() -> Outcome {
     let why = ended(fails)?;
     assert!(
         matches!(&why, NoPart::InCommit(why) if why == "TypeError: no tree"),
+        "{why:?}"
+    );
+    let why = ended("printf 'dyld: no library\\n' >&2; exit 1")?;
+    assert!(
+        matches!(&why, NoPart::InCommit(why) if why == "dyld: no library"),
         "{why:?}"
     );
     let why = ended("kill -9 $$")?;

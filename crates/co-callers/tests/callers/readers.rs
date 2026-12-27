@@ -201,7 +201,7 @@ fn a_call_that_the_script_tells_is_in_the_index() -> Outcome {
     assert_eq!(callers, ["page::page.js::low <- page::page.js::top"]);
     let few = TOLD.replace("[6, 9, 1]", "[6, 9, 3]");
     let refused = of_page()?.scripts(Place::that_writes(&few)?.path());
-    assert!(matches!(refused, Err(NoPart::ForNow(_))), "{refused:?}");
+    assert!(matches!(refused, Err(NoPart::InCommit(_))), "{refused:?}");
     Ok(())
 }
 

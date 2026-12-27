@@ -172,6 +172,26 @@ fn a_repository_without_code_to_read_is_told_so() -> Outcome {
     Ok(())
 }
 
+/// Break: end as at a commit that never gives an index, which the daemon would keep: once the programs are installed, a later
+/// try gives one.
+#[test]
+fn scripts_wait_for_the_programs_that_read_them() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    fs::write(clone.join("package.json"), "{}")?;
+    fs::write(clone.join("page.js"), "export const one = 1\n")?;
+    let commit = clone.commit_all("a page");
+    fs::create_dir(world.folder.path().join("build"))?;
+    let made = world.co(&["make", "../build", &commit, "../index.json"])?;
+    assert_eq!(made.code, Some(75), "{made}");
+    assert!(
+        made.stdout.contains("co-typescript/node is not there"),
+        "{made}"
+    );
+    assert!(!world.folder.path().join("index.json").exists());
+    Ok(())
+}
+
 /// Breaks: answer by the index of the base; or keep an index by hand where another session reads it, or in the daemon's
 /// folder.
 #[test]
