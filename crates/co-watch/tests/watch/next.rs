@@ -168,6 +168,7 @@ use co_watch::{
         Reads,
         Unbuilt,
         Unconfirmed,
+        Undecided,
         Unknown,
         Unread,
         Unsaid,
@@ -559,6 +560,11 @@ fn every() -> Next {
             settles: "Be brief".to_owned(),
             by: Some("lead-1".to_owned()),
         }],
+        undecided: vec![Undecided {
+            task: "T-0071".to_owned(),
+            source: ".tasks/T-0071/intake.md:4".to_owned(),
+            words: "Can the menu wait?".to_owned(),
+        }],
         unread: vec![
             Unread {
                 task: "T-0071".to_owned(),
@@ -623,6 +629,9 @@ fn the_report_prints_a_line_each() {
          confirm: T-0071: P-0008: Be brief: said to ask for nothing by lead-1; co decision confirm P-0008, or co \
          decision work P-0008 --features <file>\n\
          nobody builds: T-0071: Talk, Files: give each a row that names it\n\
+         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\": co decision add … --source \
+         .tasks/T-0071/intake.md:4, or co decision none .tasks/T-0071/intake.md:4 --because <question, confirms P-… or \
+         rule <where>>\n\
          held: T-0071: dev-4 holds https://github.com/o/r/pull/6 since 2026-12-17T10:00:00+00:00: it drops a store\n\
          CI red: https://github.com/o/r/pull/9\n\
          what GitHub told of the open requests is 7 minutes old\n\
@@ -672,6 +681,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         unbuilt: Vec::new(),
         unsaid: Vec::new(),
         unconfirmed: Vec::new(),
+        undecided: Vec::new(),
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
@@ -796,6 +806,44 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     assert_eq!(lead.unconfirmed, [unconfirmed]);
     assert_eq!((other.unbuilt, other.unsaid), (Vec::new(), Vec::new()));
     assert_eq!(other.unconfirmed, []);
+}
+
+/// The manager sees each of the owner's lines in the intake that no decision holds. Breaks: show them to the lead, or
+/// leave out a line because a decision of another task cites the same line number.
+#[test]
+fn the_manager_sees_the_owners_lines_no_decision_holds() {
+    let desk = Desk::open();
+    let own = desk.folder.root().join(&desk.task);
+    let intake = format!(
+        "- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Open them.\"\n- **{OWNER}, 2026-12-17T10:05Z, chat:** \"Build \
+         each branch.\"\n"
+    );
+    std::fs::write(own.join("intake.md"), intake).expect("the intake");
+    let decision = |id: &str, task: &str, words: &str| {
+        format!(
+            "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"2026-12-17T10:00Z\",\
+             \"words\":\"{words}\",\"settles\":\"Pictures open\",\"task\":\"{task}\",\
+             \"source\":\".tasks/{task}/intake.md:1\",\"supersedes\":\"\"}}\n"
+        )
+    };
+    let log = desk.folder.root().join("decisions");
+    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    let lines = decision("P-0001", &desk.task, "Open them.")
+        + &decision("P-0002", "T-0999", "Other words.");
+    std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
+
+    let manager = desk.next("manager", None, &mut NoCarry).expect("the moves");
+    let lead = desk
+        .next("team-lead", None, &mut NoCarry)
+        .expect("the moves");
+
+    let undecided = Undecided {
+        task: desk.task.clone(),
+        source: format!(".tasks/{}/intake.md:2", desk.task),
+        words: "Build each branch.".to_owned(),
+    };
+    assert_eq!(manager.undecided, [undecided]);
+    assert_eq!(lead.undecided, []);
 }
 
 /// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the

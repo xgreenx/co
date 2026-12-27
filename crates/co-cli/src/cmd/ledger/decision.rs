@@ -6,6 +6,7 @@ mod asked;
 mod confirm;
 mod flags;
 mod listed;
+mod none;
 mod show;
 mod sort;
 
@@ -95,6 +96,7 @@ pub use flags::{
     Whom,
 };
 pub use listed::DecisionList;
+pub use none::DecisionNone;
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
 
@@ -123,6 +125,9 @@ pub enum DecisionCommand {
     /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
     /// asks for nothing to be built.
     Confirm(DecisionConfirm),
+    /// Manager: say why a line of the owner's words in a task's intake holds no decision: `question`, `confirms P-…` or
+    /// `rule <where>`. `co next` lists every other line that no decision holds.
+    None(DecisionNone),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
     /// Manager: end a decision whose event happened, or that fell away.

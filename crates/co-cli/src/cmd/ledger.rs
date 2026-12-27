@@ -346,6 +346,7 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
                 confirm.run(&writes()?)?
             }
+            LedgerArgs::Decision(DecisionCommand::None(none)) => none.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
