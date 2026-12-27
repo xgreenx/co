@@ -163,25 +163,50 @@ fn found(words: &str, part: &str) -> Option<Range<usize>> {
     })
 }
 
-/// The sentences of `words` that none of `parts` takes up, trimmed: each ends at `.`, `!` or `?` before a blank, or at a
-/// line's end. A sentence of no letter or digit is left out.
+/// How many words a piece of a sentence that a part leaves holds at least to be told: fewer are what joins two parts.
+const FEW: usize = 4;
+
+/// What of `words` none of `parts` takes up, trimmed: each sentence that no part touches, and of one that a part touches
+/// each piece the parts leave of [`FEW`] words or more. A sentence ends at `.`, `!` or `?` before a blank, or at a line's
+/// end. A piece of no letter or digit is left out.
 pub(crate) fn untaken<'w, 'p>(
     words: &'w str,
-    parts: impl IntoIterator<Item = &'p String>,
+    parts: impl IntoIterator<Item = &'p str>,
 ) -> Vec<&'w str> {
-    let taken: Vec<Range<usize>> = parts
+    let mut taken: Vec<Range<usize>> = parts
         .into_iter()
         .filter_map(|part| found(words, part))
         .collect();
-    sentences(words)
-        .filter(|sentence| {
-            !taken
-                .iter()
-                .any(|part| part.start < sentence.end && sentence.start < part.end)
-        })
-        .map(|sentence| words[sentence].trim())
-        .filter(|sentence| sentence.chars().any(char::is_alphanumeric))
-        .collect()
+    taken.sort_by_key(|part| part.start);
+    let mut pieces = Vec::new();
+    for sentence in sentences(words) {
+        let touching: Vec<&Range<usize>> = taken
+            .iter()
+            .filter(|part| part.start < sentence.end && sentence.start < part.end)
+            .collect();
+        let mut from = sentence.start;
+        let mut left = Vec::new();
+        for part in &touching {
+            left.push(from..part.start.max(from));
+            from = from.max(part.end);
+        }
+        left.push(from..sentence.end.max(from));
+        let few = match touching.is_empty() {
+            true => 1,
+            false => FEW,
+        };
+        let told = left
+            .into_iter()
+            .map(|piece| {
+                words[piece].trim_matches(|letter: char| {
+                    letter.is_whitespace() || ",;:-".contains(letter)
+                })
+            })
+            .filter(|piece| piece.chars().any(char::is_alphanumeric))
+            .filter(|piece| piece.split_whitespace().count() >= few);
+        pieces.extend(told);
+    }
+    pieces
 }
 
 /// Where each sentence of `words` stands.

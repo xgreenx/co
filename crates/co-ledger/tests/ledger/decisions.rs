@@ -2322,3 +2322,61 @@ fn a_point_reads_as_it_prints() -> Outcome {
     }
     Ok(())
 }
+
+/// The words of a feature that the decision no longer asks for are taken up by no point. Break: count the words kept for
+/// every feature it ever named.
+#[test]
+fn a_dropped_feature_gives_its_words_back() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast. Build each branch.";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", "Make it fast.");
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Make it fast.", "Files=Build each branch."],
+        said,
+    )?;
+    records.answer(id, features(&["Talk"]), &[], said)?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(decision.points().len(), 1);
+    assert_eq!(ledger.untaken(decision, said), ["Build each branch."]);
+    Ok(())
+}
+
+/// A few words of a long sentence leave the rest of it to be told, and the few words between two parts are not. Breaks:
+/// count a sentence taken up whole by any word of it; or tell each word a part leaves.
+#[test]
+fn a_few_words_do_not_take_up_a_long_sentence() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Store the index for each repo, use it as a base for a branch and apply only the diff";
+    let mut first = row("2026-12-17", "chat:1", "An index is stored", said);
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Store the index", "Files=apply only the diff"],
+        said,
+    )?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(
+        ledger.untaken(decision, said),
+        ["for each repo, use it as a base for a branch and"]
+    );
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Store the index for each repo, use it as a base for a branch"],
+        said,
+    )?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert!(ledger.untaken(decision, said).is_empty());
+    Ok(())
+}

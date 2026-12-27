@@ -842,17 +842,20 @@ impl Ledger {
         Ok((decision, line))
     }
 
-    /// The sentences of `said`, the owner's whole line that `decision`'s source cites, that no point of it or of
-    /// another decision from that line takes up. `decision` counts as it is given, not as the ledger holds it.
+    /// What of `said`, the owner's whole line that `decision`'s source cites, no point of it or of another decision from
+    /// that line takes up: each sentence no point touches, and the longer pieces of one that a point leaves. `decision`
+    /// counts as it is given, not as the ledger holds it.
     pub fn untaken<'s>(&self, decision: &Decision, said: &'s str) -> Vec<&'s str> {
         let others = self
             .current
             .values()
             .filter(|other| other.source == decision.source && other.id != decision.id);
-        let parts = others
+        // The words of a feature that it no longer asks for are taken up by none.
+        let points: Vec<Point<'_>> = others
             .chain([decision])
-            .flat_map(|from| from.parts.values());
-        point::untaken(said, parts)
+            .flat_map(Decision::points)
+            .collect();
+        point::untaken(said, points.iter().filter_map(|point| point.words))
     }
 
     /// The decisions `task` recorded of which nobody has said yet what they ask to be built; none that is over.
