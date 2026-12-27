@@ -18,6 +18,7 @@ use std::{
         PathBuf,
     },
     process::Command,
+    sync::Mutex,
     time::{
         Duration,
         Instant,
@@ -32,7 +33,13 @@ use co_callers::{
     Index,
     Whose,
 };
-use co_core::System;
+use co_core::{
+    Command as Told,
+    CommandRunner,
+    Done,
+    RunError,
+    System,
+};
 use co_fixtures::github::Repo as _;
 use co_sys::{
     Bytes,
@@ -94,13 +101,23 @@ impl Project {
         commit: &str,
         whose: Whose,
     ) -> Outcome<Result<Compiled, CompileError>> {
+        self.build_by(commit, whose, &System::default())
+    }
+
+    /// Its build, each command of which `runner` starts.
+    fn build_by(
+        &self,
+        commit: &str,
+        whose: Whose,
+        runner: &dyn CommandRunner,
+    ) -> Outcome<Result<Compiled, CompileError>> {
         let build = Build {
             clone: self.clone.path(),
             folder: &self.kept()?,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             whose,
         };
-        Ok(build.run(&commit.parse()?, &System::default()))
+        Ok(build.run(&commit.parse()?, runner))
     }
 }
 
@@ -246,8 +263,34 @@ pub fn {long}() -> u8 {{
     Ok(())
 }
 
-/// Breaks: take `.cargo` away with the variables that it sets; leave it there with its wrapper; let the outer file win;
-/// or read a path from elsewhere than the folder that holds `.cargo`.
+/// Runs what the system runs, and keeps the words of each command.
+#[derive(Default)]
+struct Noted(Mutex<Vec<Vec<String>>>);
+
+impl CommandRunner for Noted {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        let mut noted = self.0.lock().expect("no test panics with it");
+        noted.push(command.argv().to_vec());
+        drop(noted);
+        System::default().run(command)
+    }
+}
+
+impl Noted {
+    /// Whether cargo got a setting beside its command `name`, for each time that it ran.
+    fn configured(&self, name: &str) -> Vec<bool> {
+        let noted = self.0.lock().expect("no test panics with it");
+        let has = |words: &[String], word: &str| words.iter().any(|one| one == word);
+        noted
+            .iter()
+            .filter(|words| has(words, name))
+            .map(|words| has(words, "--config"))
+            .collect()
+    }
+}
+
+/// Breaks: hand the variables to the fetch, which has a network; take `.cargo` away with the variables that it sets; leave
+/// it there with its wrapper; let the outer file win; or read a path from elsewhere than the folder that holds `.cargo`.
 #[test]
 fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
     let project = Project::of(&[
@@ -279,14 +322,33 @@ fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
     fs::set_permissions(wrapper, fs::Permissions::from_mode(0o755))?;
     let commit = project.clone.path().commit_all("the project");
     for whose in [Whose::Fenced, Whose::Others] {
-        let compiled = project.build_at(&commit, whose(Bounds::default()))??;
-        let runner = System::default();
+        let runner = Noted::default();
+        let compiled = project.build_by(&commit, whose(Bounds::default()), &runner)??;
+        assert_eq!(runner.configured("fetch"), [false, false]);
+        assert_eq!(runner.configured("check"), [true, true]);
         let clone = project.clone.path();
         let index = Index::of_compiled(clone, commit.parse()?, &compiled, &runner)?;
         let index = String::from_utf8(index.written()?)?;
         assert!(!index.contains("was not read"), "{index}");
         assert_eq!(project.word("started")?, None);
     }
+    Ok(())
+}
+
+/// Break: hand every name to cargo. A dot or an equals sign in one makes another setting of it.
+#[test]
+fn a_variable_of_another_name_than_a_plain_one_stays_out() -> Outcome {
+    let project = Project::of(&[
+        (
+            "src/lib.rs",
+            "const _: () = assert!(option_env!(\"A.B\").is_none() && option_env!(\"A=B\").is_none());\npub const KEPT: &str = env!(\"KEPT\");\n",
+        ),
+        (
+            ".cargo/config.toml",
+            "[env]\n\"A.B\" = \"x\"\n\"A=B\" = \"x\"\nKEPT = \"x\"\n",
+        ),
+    ])?;
+    project.compiled(Bounds::default())??;
     Ok(())
 }
 
