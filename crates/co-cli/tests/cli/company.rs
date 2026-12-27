@@ -446,6 +446,12 @@ impl Offers {
         Offers::by_key(tells)
     }
 
+    /// The names of the members at rest, whom a look may go to.
+    fn at_rest(&self) -> Vec<String> {
+        let members = self.duty.offers.at_rest().expect("who is at rest");
+        members.into_iter().map(|one| one.name).collect()
+    }
+
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
     fn left(&mut self, now: Timestamp) -> Vec<(String, String)> {
         Offers::by_key(self.left_free.pass(&mut self.left, now).expect("a pass"))

@@ -479,6 +479,17 @@ impl Company<'_> {
             .to_owned();
         Ok((directory, me))
     }
+
+    /// Refused when `text` holds a credential, since the staff log is pushed; `holds` begins the refusal, such as
+    /// "the words hold".
+    fn loggable(&self, text: &str, holds: &str) -> Result<(), Refusal> {
+        match self.config()?.approvals.secret(text) {
+            Some(found) => Err(Refusal::new(format!(
+                "{holds} a credential ({found}); the staff log is pushed to the tasks branch."
+            ))),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The staff log's kind of a hire's line, of a fire's and of a persona's.
@@ -607,12 +618,8 @@ impl RestArgs {
         let (_, me) =
             company.seated(store, &[MANAGER, TEAM_LEAD], "a member's rest belongs")?;
         let RestArgs { name, because, .. } = &self;
-        if let Some(why) = because
-            && let Some(found) = company.config()?.approvals.secret(why)
-        {
-            return Err(Refusal::new(format!(
-                "the words hold a credential ({found}); the staff log is pushed to the tasks branch."
-            )));
+        if let Some(why) = because {
+            company.loggable(why, "the words hold")?;
         }
         store.write(|write| {
             let (roster, now) = (Roster::of(write)?, company.now());
@@ -746,11 +753,7 @@ impl PersonaArgs {
         if text.is_empty() {
             return Err(Refusal::new("the persona is empty"));
         }
-        if let Some(found) = company.config()?.approvals.secret(text) {
-            return Err(Refusal::new(format!(
-                "the persona holds a credential ({found}); the staff log is pushed to the tasks branch."
-            )));
-        }
+        company.loggable(text, "the persona holds")?;
         let before = store.write(|write| {
             let roster = Roster::of(write)?;
             let member = roster.on_staff(name)?;
@@ -1018,11 +1021,7 @@ impl<'w> Words<'w> {
                 typed: hearing.typed(&me)?,
             },
         };
-        if let Some(found) = company.config()?.approvals.secret(spoken.words()) {
-            return Err(Refusal::new(format!(
-                "the words hold a credential ({found}); the staff log is pushed to the tasks branch."
-            )));
-        }
+        company.loggable(spoken.words(), "the words hold")?;
         Ok(Words {
             spoken,
             store,

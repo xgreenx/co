@@ -547,11 +547,7 @@ fn who_has_a_look_is_not_free_between_two_turns() {
     case.plan(POINTED);
     case.commit_plan();
     let mut offers = case.offers();
-    let at_rest = |offers: &Offers| -> Vec<String> {
-        let members = offers.duty.offers.at_rest().expect("who is at rest");
-        members.into_iter().map(|one| one.name).collect()
-    };
-    assert_eq!(at_rest(&offers), ["dev-free", "dev-look"]);
+    assert_eq!(offers.at_rest(), ["dev-free", "dev-look"]);
 
     let opened = LookOpened {
         row: "A".into(),
@@ -567,7 +563,7 @@ fn who_has_a_look_is_not_free_between_two_turns() {
         let written = case.folder.append(&case.task, &by, body, None);
         written.expect("an event");
     }
-    assert_eq!(at_rest(&offers), ["dev-free"]);
+    assert_eq!(offers.at_rest(), ["dev-free"]);
 
     let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
     case.plan(&format!("{POINTED}{row}\n"));
@@ -593,9 +589,7 @@ fn who_was_put_to_rest_gets_neither_a_look_nor_a_row() {
     case.plan(POINTED);
     case.commit_plan();
     let mut offers = case.offers();
-    let free = offers.duty.offers.at_rest().expect("who is at rest");
-    let names: Vec<_> = free.iter().map(|one| one.name.as_str()).collect();
-    assert_eq!(names, ["dev-free"]);
+    assert_eq!(offers.at_rest(), ["dev-free"]);
     let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
     case.plan(&format!("{POINTED}{row}\n"));
     case.commit_plan();
