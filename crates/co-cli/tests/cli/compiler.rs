@@ -14,7 +14,10 @@ use std::{
     thread,
 };
 
-use co_cli::cmd::daemon::compiler::OwnCompiler;
+use co_cli::cmd::daemon::compiler::{
+    Carried,
+    OwnCompiler,
+};
 use co_core::{
     Build,
     Env,
@@ -43,7 +46,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
     Ok(OwnCompiler {
         folder,
         program: env!("CARGO_BIN_EXE_co").into(),
-        clippy: &[],
+        clippy: Carried(&[]),
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
@@ -313,7 +316,7 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
     for said in ["the first", "the first", "the next"] {
         let compiler = OwnCompiler {
             program: program.clone(),
-            clippy: saying(said)?,
+            clippy: Carried(saying(said)?),
             ..compiler(world.path(), &[])?
         };
         let why = compiler
@@ -329,6 +332,26 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
         let files = entries.iter().filter(|entry| entry.path().is_file());
         assert_eq!(files.count(), 1, "beside the folders that builds write in");
     }
+    Ok(())
+}
+
+/// Breaks: have a program that stands alone look for a clippy that nobody laid; or pass over the one beside it.
+#[test]
+fn a_program_that_stands_alone_brings_its_clippy() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let laid = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    let clippy = || {
+        Carried(saying("carried")?)
+            .or_beside(&program, laid.path())
+            .map_err(Box::<dyn Error>::from)
+    };
+    let carried = clippy()?;
+    assert!(carried.starts_with(laid.path()), "{}", carried.display());
+    assert_eq!(Command::new(carried).output()?.stdout, b"carried\n");
+    let beside = world.path().join("co-clippy-1.100.1");
+    fs::write(&beside, "")?;
+    assert_eq!(clippy()?, beside);
     Ok(())
 }
 
