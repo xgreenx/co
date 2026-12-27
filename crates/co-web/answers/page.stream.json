@@ -467,6 +467,11 @@
                 "owner": "acme",
                 "repo": "site",
                 "number": 12,
+                "size": {
+                  "files": 6,
+                  "added": 228,
+                  "removed": 60
+                },
                 "registered_by": "dev-1",
                 "move": "merge",
                 "since": null,
@@ -893,7 +898,12 @@
             "pr": {
               "owner": "acme",
               "repo": "site",
-              "number": 34
+              "number": 34,
+              "size": {
+                "files": 7,
+                "added": 646,
+                "removed": 170
+              }
             },
             "by": "rev-1",
             "since": "2026-05-04T09:41:00+00:00",
@@ -905,7 +915,12 @@
             "pr": {
               "owner": "acme",
               "repo": "site",
-              "number": 28
+              "number": 28,
+              "size": {
+                "files": 1,
+                "added": 532,
+                "removed": 140
+              }
             },
             "at": "2026-05-04T08:50:20+00:00",
             "end": {
@@ -923,7 +938,12 @@
             "pr": {
               "owner": "acme",
               "repo": "site",
-              "number": 29
+              "number": 29,
+              "size": {
+                "files": 2,
+                "added": 551,
+                "removed": 145
+              }
             },
             "at": "2026-05-04T09:30:20+00:00",
             "end": {
@@ -1061,6 +1081,18 @@
             "what": "Merge the calendar",
             "recommend": "yes",
             "link": "https://github.com/acme/site/pull/12",
+            "requests": [
+              {
+                "owner": "acme",
+                "repo": "site",
+                "number": 12,
+                "size": {
+                  "files": 6,
+                  "added": 228,
+                  "removed": 60
+                }
+              }
+            ],
             "since": "2026-05-04T10:00:00+00:00",
             "details": {
               "task": "T-0001",
