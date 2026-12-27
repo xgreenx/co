@@ -491,6 +491,13 @@ impl Build {
         })
     }
 
+    /// The limit that keeps the member `name` from every review seat, by `limits.toml` alone; none where it reviews.
+    pub fn seatless(&self, name: &str) -> Result<Option<Limit>, ConfigError> {
+        let limits: StaffLimits = self.read(LIMITS)?;
+        let mut own = limits.of(name);
+        Ok(own.find(|limit| limit.never == Never::Reviews).cloned())
+    }
+
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
         let mut roles: BTreeSet<String> =
