@@ -174,8 +174,9 @@ impl Command for LinkArgs {
                     callers,
                     linted: linted.as_ref(),
                 };
-                let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
-                post.out.print(asked)?;
+                let given = post.answering(answers.as_ref());
+                let told = co.ask_author(&github, at, given, all)?;
+                post.asked(co, at, &told)?;
             }
             post.out.print(co.asks_looks(&id, &url)?)?;
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
@@ -263,8 +264,9 @@ impl Command for LinkArgs {
             callers,
             linted: linted.as_ref(),
         };
-        let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
-        post.out.print(asked)?;
+        let given = post.answering(answers.as_ref());
+        let told = co.ask_author(&github, at, given, all)?;
+        post.asked(co, at, &told)?;
         post.out.print(co.asks_looks(&id, &url)?)?;
         post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
         Ok(ExitCode::SUCCESS)

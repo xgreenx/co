@@ -253,7 +253,14 @@ fn a_find_keeps_its_number_once_the_change_is_followed() -> Outcome {
         linted: case.linted.as_ref(),
     };
     let co = case.desk.co("developer");
-    let after = co.ask_author(&case.github, at, Some(&answer.parse()?), false)?;
+    let after = co
+        .ask_author(
+            &case.github,
+            at,
+            case.desk.answering(Some(&answer.parse()?)),
+            false,
+        )?
+        .text;
     let finds = places(&before);
     assert_eq!(finds.len(), 2, "{before}");
     let left = places(&after);

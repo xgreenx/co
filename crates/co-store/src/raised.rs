@@ -116,6 +116,15 @@ impl Answer {
             Answer::Wordless | Answer::TakenBack => None,
         }
     }
+
+    /// Whether its words begin with the word `answer`, in any case: `Yes: the menu goes live` begins with `yes`.
+    pub fn says(&self, answer: &str) -> bool {
+        let words = self.words().unwrap_or_default().trim_start();
+        let Some((head, rest)) = words.split_at_checked(answer.len()) else {
+            return false;
+        };
+        head.eq_ignore_ascii_case(answer) && !rest.starts_with(char::is_alphanumeric)
+    }
 }
 
 /// The questions asked in some tasks, by task.

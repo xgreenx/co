@@ -81,18 +81,6 @@ enum Asked {
     Ended(Answer),
 }
 
-impl Asked {
-    /// Whether `words` begin with the word `answer`, in any case: `Yes: the menu goes live` begins with `yes`.
-    fn begins(words: &str, answer: &str) -> bool {
-        let words = words.trim_start();
-        let Some(head) = words.get(..answer.len()) else {
-            return false;
-        };
-        let rest = &words[answer.len()..];
-        head.eq_ignore_ascii_case(answer) && !rest.starts_with(char::is_alphanumeric)
-    }
-}
-
 /// What a name in a cell stands for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum What {
@@ -375,8 +363,8 @@ impl Outside {
             Some(Asked::Open) => Stands::Open,
             Some(Asked::Ended(Answer::TakenBack)) => Stands::TakenBack,
             Some(Asked::Ended(Answer::Wordless)) if answer.is_some() => Stands::Unjudged,
-            Some(Asked::Ended(Answer::Words(words)))
-                if answer.is_some_and(|answer| !Asked::begins(words, answer)) =>
+            Some(Asked::Ended(given))
+                if answer.is_some_and(|answer| !given.says(answer)) =>
             {
                 Stands::Dropped
             }
@@ -668,15 +656,19 @@ impl Waits {
         linked
     }
 
-    /// What each row of `task` waits for since its last let-go.
+    /// What each row of `task` waits for by the log alone: what its last let-go names, and the owner's answer to each
+    /// point that it would build otherwise than he said.
     fn left(task: &Task) -> BTreeMap<String, Vec<Need>> {
-        let waits = task.row_lefts.iter().map(|(row, left)| {
-            (
-                row.clone(),
-                left.waits.iter().map(|one| Need::of(one)).collect(),
-            )
-        });
-        waits.collect()
+        let mut waits: BTreeMap<String, Vec<Need>> = BTreeMap::new();
+        for (row, left) in &task.row_lefts {
+            let needs = left.waits.iter().map(|one| Need::of(one));
+            waits.entry(row.clone()).or_default().extend(needs);
+        }
+        for (row, asked) in task.points_asked() {
+            let need = Need::of(&asked.to_string());
+            waits.entry(row.to_owned()).or_default().push(need);
+        }
+        waits
     }
 
     /// How each row that `task`'s log has ended stood at its last end.

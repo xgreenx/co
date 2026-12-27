@@ -10,12 +10,14 @@ use serde::{
     Deserialize,
     Serialize,
 };
-
 use thiserror::Error;
 
-use crate::row_id::{
-    DecisionId,
-    RowIdError,
+use crate::{
+    refusal::Refuses,
+    row_id::{
+        DecisionId,
+        RowIdError,
+    },
 };
 
 /// How the answer that a point is built as asked reads.
@@ -120,6 +122,8 @@ pub enum PointIdError {
     Digits(#[from] ParseIntError),
 }
 
+impl Refuses for PointIdError {}
+
 impl FromStr for PointId {
     type Err = PointIdError;
 
@@ -211,6 +215,15 @@ pub enum AnsweredPointError {
     /// Its answer is none.
     #[error(transparent)]
     Answer(#[from] PointAnswerError),
+}
+
+impl AnsweredPoint {
+    /// The answer that `line` of a longer text holds alone, in a list or not; none where it says something else.
+    pub fn of_line(line: &str) -> Option<AnsweredPoint> {
+        let line = line.trim();
+        let line = line.strip_prefix("- ").unwrap_or(line);
+        line.trim_matches('`').parse().ok()
+    }
 }
 
 impl fmt::Display for AnsweredPoint {

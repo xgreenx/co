@@ -7,11 +7,14 @@ use std::{
 
 use co_core::{
     PlanSplit,
+    PointAnswered,
     PrRow,
     PrTagged,
+    QuestionId,
     ScopePlaces,
 };
 use co_fixtures::tasks::{
+    HEAD,
     URL,
     pull,
 };
@@ -21,6 +24,7 @@ use co_ledger::decisions::{
 };
 use co_store::{
     log::LogRow as _,
+    raised::Answer,
     spec::FeatureName,
 };
 
@@ -30,9 +34,11 @@ use crate::{
         Changed,
         Elsewhere,
         Entry,
+        ONE,
         Place,
     },
     fixture::Outcome,
+    merge,
 };
 
 /// One question for each point.
@@ -148,6 +154,20 @@ impl Case {
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("events.jsonl"), lines)?;
         Ok(case)
+    }
+
+    /// The author of PR 9 builds P-0001.1 as a count, which the owner is asked about, and P-0002.1 as asked.
+    pub(crate) fn answers_as_designed(&self) -> Outcome {
+        let changed = Entry {
+            changed: Some(Changed {
+                proposed: "a count",
+                why: "a list is long",
+            }),
+            ..FIRST
+        };
+        let [_, second] = AS_ASKED;
+        self.link("developer", Some(&[changed, second]))?;
+        Ok(())
     }
 
     /// Why the request stays a draft; empty where nothing keeps it.
@@ -298,5 +318,148 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
         "{lead}"
     );
     assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}
+
+/// Breaks: let the lead's approve through before the owner said yes; hold back another role's; ask him again of the same
+/// proposal, or not of another one; or take his no, or a question taken back, for a yes; or keep
+/// from the lead what he adds to it.
+#[test]
+fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let changes = |proposed, why| {
+        let changed = Entry {
+            changed: Some(Changed { proposed, why }),
+            ..FIRST
+        };
+        case.link("developer", Some(&[changed]))
+    };
+    case.link("developer", Some(&AS_ASKED[1..]))?;
+    changes("a count", "a list is long")?;
+    let put = |n: usize| case.desk.owner.0.borrow().get(n).cloned();
+    let first = put(0).ok_or("a question to the owner")?;
+    assert_eq!(
+        first.about.to_string(),
+        format!("{}/Stream", case.desk.task)
+    );
+    assert_eq!(first.point.to_string(), "P-0001.1");
+    assert_eq!(
+        (first.proposed.as_str(), first.why.as_str()),
+        ("a count", "a list is long")
+    );
+    assert_eq!(first.request, Some(pull(URL)));
+    let answers = |id: &str, answer: Answer| -> Outcome {
+        let id = id.parse::<QuestionId>()?;
+        case.desk.questions.1.replace(vec![(id, answer)]);
+        Ok(())
+    };
+    let words = |words: &str| Answer::Words(words.to_owned());
+
+    assert_eq!(
+        case.approve("peer", &[])?,
+        "",
+        "the developer judges no point"
+    );
+    let open = case.approve("team-lead", &HELD)?;
+    assert!(
+        open.contains("Q-0101 waits for the owner's answer"),
+        "{open}"
+    );
+    answers("Q-0101", words("no, show the list"))?;
+    let no = case.approve("team-lead", &HELD)?;
+    assert!(no.contains("the owner did not say yes to Q-0101"), "{no}");
+    changes("a count", "it is short")?;
+    assert_eq!(put(1), None, "the same proposal is asked once");
+    answers("Q-0101", Answer::TakenBack)?;
+    let back = case.approve("team-lead", &HELD)?;
+    assert!(
+        back.contains("Q-0101 about") && back.contains("was taken back"),
+        "{back}"
+    );
+    changes("a count", "it is short")?;
+    assert!(put(1).is_some(), "a question taken back is asked anew");
+    changes("a sum", "it is short")?;
+    assert!(put(2).is_some(), "another proposal is another question");
+    answers("Q-0102", words("yes"))?;
+    let other = case.approve("team-lead", &HELD)?;
+    assert!(other.contains("Q-0103 waits"), "{other}");
+    answers("Q-0103", words("Yes, but name the largest"))?;
+    let agreed = case.weigh("team-lead", &[], &HELD)?;
+    assert!(agreed.refused.is_none(), "{agreed:?}");
+    assert!(
+        agreed
+            .said
+            .contains("The owner answered: “Yes, but name the largest”"),
+        "{agreed:?}"
+    );
+    Ok(())
+}
+
+/// Break: let a merge pass over the owner's answer.
+#[test]
+fn a_merge_of_a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
+    let mut case = Case::of_points()?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    let changed = Entry {
+        changed: Some(Changed {
+            proposed: "a count",
+            why: "a list is long",
+        }),
+        ..FIRST
+    };
+    case.link("developer", Some(&[changed, AS_ASKED[1]]))?;
+    let waits = || -> Outcome<bool> {
+        let stops = case.stops()?;
+        Ok(stops
+            .iter()
+            .any(|stop| stop.why.contains("Q-0101 waits for the owner's answer")))
+    };
+    assert!(waits()?);
+    let yes = (
+        "Q-0101".parse::<QuestionId>()?,
+        Answer::Words("yes".to_owned()),
+    );
+    case.desk.questions.1.replace(vec![yes]);
+    assert!(!waits()?);
+    Ok(())
+}
+
+/// Breaks: ask the owner again in the review about what the row put to him before its code; or take that question for one
+/// about another proposal, or go on with it once it was taken back.
+#[test]
+fn a_change_put_to_the_owner_before_the_code_is_not_asked_again() -> Outcome {
+    let case = Case::of_points()?;
+    let said = PointAnswered {
+        row: "Stream".to_owned(),
+        answered: "P-0001.1=changed: a count; why: a list is long".parse()?,
+        asked: Some("Q-0042".parse()?),
+    };
+    case.desk.write_as("local_developer", said)?;
+    let changes = |proposed| {
+        let changed = Entry {
+            changed: Some(Changed {
+                proposed,
+                why: "a list is long",
+            }),
+            ..FIRST
+        };
+        case.link("developer", Some(&[changed]))
+    };
+    let asked = || case.desk.owner.0.borrow().len();
+    case.link("developer", Some(&AS_ASKED[1..]))?;
+    changes("a count")?;
+    assert_eq!(asked(), 0, "he was asked before the code");
+    case.seats()?;
+    let open = case.approve("team-lead", &HELD)?;
+    assert!(open.contains("Q-0042 waits"), "{open}");
+    changes("a sum")?;
+    assert_eq!(asked(), 1, "another proposal is another question");
+    let back = ("Q-0042".parse()?, Answer::TakenBack);
+    case.desk.questions.1.replace(vec![back]);
+    changes("a count")?;
+    assert_eq!(asked(), 2, "a question taken back is asked anew");
     Ok(())
 }

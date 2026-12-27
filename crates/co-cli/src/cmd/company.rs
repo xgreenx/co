@@ -20,6 +20,7 @@ mod link;
 mod look;
 mod merge;
 mod plan;
+mod point;
 mod propose;
 mod push;
 mod resolve;
@@ -81,6 +82,12 @@ use co_messages::{
     },
 };
 use co_review::{
+    answers::{
+        Answering,
+        AskedAt,
+        GivenAnswers,
+        ToldAuthor,
+    },
     company::{
         Assignment,
         Company,
@@ -139,6 +146,7 @@ pub use link::LinkArgs;
 pub use look::LookArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
+pub use point::PointArgs;
 pub use propose::ProposeArgs;
 pub use push::{
     Landing,
@@ -222,6 +230,7 @@ handed! {
         Handover(HandoverArgs),
         Plan(PlanArgs),
         Route(RouteArgs),
+        Point(PointArgs),
         Step(StepArgs),
     }
 }
@@ -352,7 +361,7 @@ struct Post<'p, 'c> {
     out: &'p mut dyn Write,
 }
 
-impl Post<'_, '_> {
+impl<'p> Post<'p, '_> {
     /// Prints the piece the caller, who ended a row or let one go, starts next, where there is one to name.
     fn next_piece(&mut self) -> Result<(), Refusal> {
         match ask::<PieceRoute>(self.place.daemon()?, &PieceAsk::Ended, ANSWER) {
@@ -728,6 +737,48 @@ impl Post<'_, '_> {
         Ok(())
     }
 
+    /// `answers` of an author, whose changed points this command puts to the owner.
+    fn answering(&self, answers: Option<&'p GivenAnswers>) -> Option<Answering<'p>> {
+        answers.map(|answers| Answering {
+            answers,
+            owner: self.place,
+        })
+    }
+
+    /// Prints what the author of the request at `at` is asked, and tells the task's leads, but the author, of the points of
+    /// the owner that wait for his yes now. The managers hear of each question from the daemon.
+    fn asked(
+        &mut self,
+        co: &Company<'_>,
+        at: AskedAt<'_>,
+        told: &ToldAuthor,
+    ) -> Result<(), Refusal> {
+        self.out.print(&told.text)?;
+        if told.changed.is_empty() {
+            return Ok(());
+        }
+        let changed: String = told
+            .changed
+            .iter()
+            .map(|point| format!("\n- {point}"))
+            .collect();
+        let pr = at.pr;
+        let text = format!(
+            "**{pr} would build a part of what the owner asked for otherwise. It is not approved before he says yes:**\
+             {changed}"
+        );
+        self.out.print(format_args!("{text}\n"))?;
+        let task = co.store.load(at.task_id)?;
+        let author = BTreeSet::from([task.member_id(&co.session.id).to_owned()]);
+        for lead in task.holding(&[TEAM_LEAD], &author) {
+            Post::landed(
+                self.tell(lead, text.clone(), Kind::Notice),
+                format!("the notice to {lead} of what {pr} changes"),
+            );
+        }
+        Ok(())
+    }
+
     /// A message `what` sent after its write landed: one that fails is only said, so the member does not rerun the
     /// write.
     fn landed(sent: Result<(), Refusal>, what: String) {
@@ -778,11 +829,21 @@ impl Post<'_, '_> {
             .parse()
             .unwrap_or_default();
         if !featureless.is_empty() && !spec.features().is_empty() {
-            self.out.print(format_args!(
+            let text = format!(
                 "{id}: rows {} say nothing of a feature: name in the column `feature` the one each builds, or `–` \
-                 for none.\n",
+                 for none. What the owner asked for reaches a pull request by the feature of its row alone.",
                 featureless.join(", ")
-            ))?;
+            );
+            self.out.print(format_args!("{text}\n"))?;
+            // A lead that writes the plan has read it here.
+            if task.role_of(&co.session) != Some(TEAM_LEAD) {
+                for lead in task.holding(&[TEAM_LEAD], &BTreeSet::new()) {
+                    Post::landed(
+                        self.tell(lead, text.clone(), Kind::Notice),
+                        format!("the notice to {lead} of rows without a feature"),
+                    );
+                }
+            }
         }
         let undone = planned.undone(&task, &Roster::of(co.store)?);
         self.out.print(

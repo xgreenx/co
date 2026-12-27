@@ -2,7 +2,12 @@
 //! list, the owner's answer or decision ends it and wakes who needs it, and the answer goes on record once.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
+    fs,
     slice,
     sync::{
         Arc,
@@ -25,6 +30,7 @@ use co_core::{
     Limit,
     MemberName,
     Never,
+    PointId,
     QuestionId,
     Refusal,
     StaffLimits,
@@ -54,11 +60,13 @@ use co_fixtures::{
 };
 use co_ledger::decisions::{
     self,
+    Decision,
     Ends,
     Ledger,
     Level,
     Reach,
     RowName,
+    Wanted,
 };
 use co_messages::{
     awaited::{
@@ -102,6 +110,8 @@ use co_messages::{
         About,
         Answered,
         Asking,
+        Change,
+        ChangeRoute,
         Reply,
     },
     send::Sending,
@@ -117,11 +127,13 @@ use co_messages::{
     },
 };
 use co_store::{
+    log::LogRow as _,
     raised::{
         self,
         TellsQuestions,
     },
     settings::Settings,
+    spec::FeatureName,
     task::{
         Step,
         Tasks as _,
@@ -1086,7 +1098,7 @@ fn a_decision_keeps_a_question_only_where_it_holds_and_says_so() {
     let office = Office::new();
     let Kitchen { task, folder, .. } = &office.kitchen;
     let plan = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n| Till the till | dev-1 | open |\n";
-    std::fs::write(folder.root().join(task.to_string()).join("plan.md"), plan)
+    fs::write(folder.root().join(task.to_string()).join("plan.md"), plan)
         .expect("a plan");
     let ask = |level: Level, ends: Ends, keeps: Option<&str>| {
         let kept = office.keeps(
@@ -1606,7 +1618,7 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     let plan = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dry-peer | open |\n| Till the till | | open |\n\
                 | Oven the oven | dry-peer, dry-architect | open |\n";
     for of in [task.as_str(), &closed] {
-        std::fs::write(folder.root().join(of).join("plan.md"), plan).expect("a plan");
+        fs::write(folder.root().join(of).join("plan.md"), plan).expect("a plan");
     }
     folder
         .append(
@@ -2184,4 +2196,108 @@ fn the_count_of_the_questions_moves_with_what_they_tell_and_with_nothing_else() 
         },
     );
     assert_eq!(now(), (told, changes));
+}
+
+/// Breaks: let a member's words stand for the owner's; refuse it for an item that is like it; ask twice; ask of a point
+/// that no decision has; cut words that are too long; or let the lead or the manager answer.
+#[test]
+fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
+-> Result<(), Box<dyn Error>> {
+    let office = Office::new();
+    office.kitchen.plan_of(&office.kitchen.task);
+    let task = &office.kitchen.task;
+    let feature = FeatureName {
+        task: Some(task.clone()),
+        name: "Menu".to_owned(),
+    };
+    let talk = FeatureName {
+        name: "Talk".to_owned(),
+        ..feature.clone()
+    };
+    let long = "Print the menu on paper. ".repeat(20);
+    let decision = Decision {
+        id: "P-0001".parse()?,
+        at: "2026-12-01T10:00:00+00:00".parse()?,
+        said: "2026-12-01".parse()?,
+        words: format!("{long}Talk too."),
+        settles: "The menu is printed.".to_owned(),
+        task: Some(task.to_string()),
+        source: "chat:1".parse()?,
+        supersedes: None,
+        reach: None,
+        keeps: None,
+        wanted: Some(Wanted::Features(vec![feature.clone(), talk])),
+        parts: BTreeMap::from([(feature, "Print the menu on paper".to_owned())]),
+        named: Vec::new(),
+        word: None,
+        by: None,
+        asked: None,
+    };
+    let folder = office.kitchen.folder.root().join("decisions");
+    fs::create_dir_all(&folder)?;
+    fs::write(
+        folder.join("events.jsonl"),
+        decision.log_line().line()? + "\n",
+    )?;
+    let point = |number| PointId {
+        decision: decision.id,
+        number,
+    };
+    let change = Change {
+        about: format!("{task}/Menu").parse()?,
+        point: point(1),
+        proposed: "The menu stands on a screen.".to_owned(),
+        why: "The printer is late.".to_owned(),
+        request: Some(URL.parse()?),
+    };
+    let asks = |change: &Change| {
+        Desk::ask::<ChangeRoute, _>(office.kitchen.questioning.clone(), DEVELOPER, change)
+    };
+
+    let placed = asks(&change)?;
+    let item = office.items().pop().ok_or("an item")?;
+    assert_eq!(placed.item, Some(item.n));
+    assert_eq!(
+        item.what,
+        "May it be built otherwise than you said in P-0001.1, so: The menu stands on a screen?"
+    );
+    let details = item.details.as_ref().ok_or("its details")?;
+    assert_eq!(details.why, "You said: “Print the menu on paper”");
+    assert_eq!(details.because, "The printer is late.");
+    assert_eq!(details.his, Some(His::Decision(decision.id)));
+    assert_eq!(asks(&change)?.id, placed.id, "it is asked once");
+    let other = Change {
+        proposed: "The menu stands on a big screen.".to_owned(),
+        ..change.clone()
+    };
+    assert_ne!(
+        asks(&other)?.id,
+        placed.id,
+        "another proposal is another question"
+    );
+    let unnamed = Change {
+        point: point(2),
+        ..change.clone()
+    };
+    assert!(asks(&unnamed).is_err_and(|why| why.contains("co cuts none of them")));
+    let unknown = Change {
+        point: point(3),
+        ..change
+    };
+    assert!(asks(&unknown).is_err_and(|why| why.contains("has P-0001.3")));
+
+    for who in [LEAD, MANAGER] {
+        assert!(
+            office.kitchen.act(who, placed.id, answer("yes")).is_err(),
+            "{who}"
+        );
+    }
+    let said = |answer: &str| {
+        let raised = office.kitchen.raised();
+        raised.answer(&placed.id).map(|given| given.says(answer))
+    };
+    assert_eq!(said("yes"), None);
+    office.answers(1, &item, "yes");
+    assert_eq!((said("yes"), said("no")), (Some(true), Some(false)));
+    Ok(())
 }

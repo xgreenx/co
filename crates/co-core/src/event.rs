@@ -48,6 +48,7 @@ use crate::{
         ChangeId,
         DecisionId,
         NoteId,
+        QuestionId,
         RowId,
         WordId,
     },
@@ -289,6 +290,9 @@ pub struct PointAnswered {
     /// The point and its answer.
     #[serde(flatten)]
     pub answered: AnsweredPoint,
+    /// The question that asks the owner whether it may be changed so; none for another answer, and until he is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<QuestionId>,
 }
 
 /// A row of the task's plan ended.

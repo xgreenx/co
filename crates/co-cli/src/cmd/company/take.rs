@@ -11,6 +11,7 @@ use co_core::{
     AnsweredPoint,
     Left,
     MANAGER,
+    PointId,
     PushRef,
     QuestionId,
     Refusal,
@@ -156,6 +157,7 @@ impl Command for TakeArgs {
             )));
         }
         let roster = Roster::of(&**store)?;
+        let now: Vec<PointId> = points.iter().map(|said| said.point).collect();
         let wanted = Wanted {
             rows: [row.join(" ")].into_iter().chain(with).collect(),
             said: TakeSaid {
@@ -171,6 +173,9 @@ impl Command for TakeArgs {
             out.print(format_args!("Left out: {}\n", gone.reason()))?;
         }
         let Took { task, row, .. } = &took;
+        for row in [row].into_iter().chain(&took.joined) {
+            out.print(co.put_points(&id, row.id(), place)?)?;
+        }
         let questions = Question::open(store, &[task])?;
         let asked = TellsQuestions::of(place, slice::from_ref(&id)).ok();
         let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
@@ -189,6 +194,11 @@ impl Command for TakeArgs {
                 task: id.clone(),
                 row: row.id().to_owned(),
             };
+            for agreed in co.agreed(task, &row.row)? {
+                if !now.contains(&agreed.said.answered.point) {
+                    out.print(format_args!("- {agreed}\n"))?;
+                }
+            }
             if let Some(design) = task.designed.get(&row.row) {
                 let task = id.as_str();
                 let behind = Behind { task, design };
