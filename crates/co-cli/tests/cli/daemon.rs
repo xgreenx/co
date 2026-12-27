@@ -89,6 +89,7 @@ use co_core::{
     PrSettled,
     PrState,
     Presence,
+    SettingsStamp,
     StaffList,
     StaffRow,
     SystemClock,
@@ -164,6 +165,7 @@ use co_messages::{
             FromBrowser,
             PressRoute,
         },
+        stamps::PATIENCE,
     },
     word::{
         FileRoom,
@@ -906,6 +908,7 @@ impl Asker {
                     room: HookRoom::hook(),
                     requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
+                    settings: None,
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE)
                     .unwrap_or_else(|e| panic!("msg.post: {e}"));
@@ -1890,6 +1893,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
 /// thread. A call with nothing new since asks the daemon nothing: with the daemon down it stays silent, where a
 /// conversation with no cursor says the daemon did not answer. Input that is no PostToolUse input, or names no plain
 /// conversation id, adds nothing and says why.
+/// A session whose settings have another stamp than at its last ask asks again.
 /// Break: save no cursor; with the daemon down the repeat call says the daemon did not answer.
 /// Break: print the text unquoted; the planted "Human:" line starts a line of its own.
 #[test]
@@ -1955,6 +1959,17 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
     silent(tool);
     serving.crash();
     silent(tool);
+    let changed = Ran::of(
+        lab.co("local_peer", tool, &["hook", "post"])
+            .env(SettingsStamp::VARIABLE, "0123456789abcdef"),
+    );
+    assert!(
+        changed
+            .err
+            .starts_with("co hook post: the daemon did not say what is new: "),
+        "{}",
+        changed.err
+    );
     let fresh = hook(r#"{"session_id": "9e2d-b4"}"#);
     assert_eq!((fresh.code, fresh.out.as_str()), (Some(0), ""));
     assert!(
@@ -2019,6 +2034,59 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let nothing = Prompt::default().line().unwrap_or_else(|e| panic!("{e}"));
     assert_ne!(wake.out.trim_end(), nothing);
     serving.crash();
+}
+
+/// A session that keeps its settings while the main checkout's change asks the daemon again after ten minutes, though no
+/// message came: else nobody hears that it goes on with older ones. One with the same settings asks nothing.
+/// Breaks: compare no settings; compare them at each call; or ask whatever they are.
+#[test]
+fn a_quiet_session_on_older_settings_asks_again_after_ten_minutes()
+-> Result<(), Box<dyn Error>> {
+    let lab = Lab::installed()?;
+    let file = lab.home.path().join("main/.claude/settings.json");
+    fs::create_dir_all(file.with_file_name(""))?;
+    let has = |words: &str| -> Result<SettingsStamp, Box<dyn Error>> {
+        let text =
+            format!(r#"{{"env": {{"CO_SETTINGS_STAMP": ""}}, "words": "{words}"}}"#);
+        let stamp = SettingsStamp::of(&text);
+        fs::write(&file, stamp.put(&text).ok_or("a place for the stamp")?)?;
+        Ok(stamp)
+    };
+    let own = has("first")?.to_string();
+    let call = || {
+        let tool = r#"{"session_id": "5f1c-a7", "hook_event_name": "PostToolUse", "tool_name": "Bash"}"#;
+        let mut command = lab.co("local_peer", tool, &["hook", "post"]);
+        Ran::of(command.env(SettingsStamp::VARIABLE, &own)).err
+    };
+    let cursor = Home::at(lab.home.path()).cache("co/post").join("5f1c-a7");
+    let compared = || -> Result<String, Box<dyn Error>> {
+        let text = fs::read_to_string(&cursor)?;
+        let (_, rest) = text.split_once(r#""compared":""#).ok_or("a time")?;
+        Ok(rest.split_once('"').ok_or("its end")?.0.to_owned())
+    };
+    let ages = || -> Result<(), Box<dyn Error>> {
+        let at: Timestamp = compared()?.parse()?;
+        let before = (at - PATIENCE).to_string();
+        let text = fs::read_to_string(&cursor)?;
+        Ok(fs::write(&cursor, text.replace(&compared()?, &before))?)
+    };
+
+    let serving = lab.serving_by_home();
+    assert_eq!(call(), "");
+    serving.crash();
+    ages()?;
+    let aged = compared()?;
+    assert_eq!(call(), "", "the settings are the same");
+    assert_ne!(compared()?, aged, "compared anew");
+    has("second")?;
+    assert_eq!(call(), "", "not yet ten minutes");
+    ages()?;
+    let asks = call();
+    assert!(
+        asks.starts_with("co hook post: the daemon did not say what is new: "),
+        "{asks}"
+    );
+    Ok(())
 }
 
 /// Rules and messages added to one tool result stay together within the 10,000 characters Claude Code keeps of one
@@ -2642,6 +2710,7 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         }]),
         since: None,
     };
