@@ -519,7 +519,7 @@ fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
     for state in [PrState::Merged, PrState::Closed] {
         let mut asks = Asks::new();
         let settled = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state,
         };
         asks.desk

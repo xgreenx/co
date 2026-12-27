@@ -1191,7 +1191,10 @@ impl Paths for clap::Command {
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
     let table = [
-        (QueueCheck::Upkeep, &["publish"] as &[&str]),
+        (
+            QueueCheck::Upkeep,
+            &["task repository own", "publish"] as &[&str],
+        ),
         (
             QueueCheck::Resolve,
             &[
@@ -1215,6 +1218,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr apart oven --because w",
                 "pr take",
                 "pr take https://github.com/ada/company/pull/9",
+                "pr propose https://github.com/ada/company/pull/9 --none busy",
                 "wait add ask --recommend yes",
                 "wait edit 1 --why because",
                 "wait done 1",
@@ -1262,6 +1266,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook failed",
                 "hook prompt",
                 "hook write",
+                "hook compact",
                 "hook triggers --transcript a.jsonl",
                 "hook settings",
                 "hook clones",
@@ -1388,6 +1393,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "plan T-0001 plan.md --body-file - --base-file a.md",
                 "plan row T-0001/Menu --set points=3",
                 "plan steps T-0001/Menu --done 1",
+                "plan split T-0001/Menu",
                 "route T-0001",
                 "step T-0001 execution",
                 "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",
@@ -1407,6 +1413,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "gripes end G-0001 --no w",
                 "staff hire local_a1 developer --name dev-1",
                 "staff fire dev-1",
+                "staff persona dev-1 --body-file -",
                 "research agree wallet --dollars 1",
                 "staff quiet on",
                 "pr design T-0001/Menu --role security-auditor",

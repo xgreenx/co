@@ -45,13 +45,16 @@ pub enum RolePinError {
 }
 
 impl RolePin {
-    /// By how many commits the pin of the checkout `main` trails, and how it is moved; empty where it does not.
+    /// By how many commits the pin of the checkout `main` trails, and how it is moved; empty where it does not, and where
+    /// the texts are the repository's own.
     pub(crate) fn trailing(
         &self,
         main: &Path,
         github: &dyn GitHub,
     ) -> Result<String, RolePinError> {
-        let pin = Catalog::load(&Build::at(main.join(BUILD)))?.pin;
+        let Some(pin) = Catalog::load(&Build::at(main.join(BUILD)))?.texts.pin else {
+            return Ok(String::new());
+        };
         let repo: Repo = pin.repo.parse()?;
         let RolePin { branch, mend } = self;
         Ok(match github.ahead(&repo, &pin.commit, branch)? {

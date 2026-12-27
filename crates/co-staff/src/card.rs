@@ -6,7 +6,6 @@ use co_core::{
     CompanyRoles,
     ConfigError,
     MANAGER,
-    Never,
 };
 use co_roles::roles::{
     Part,
@@ -42,16 +41,12 @@ impl<'m> Card<'m> {
     /// `limits.toml`.
     pub fn of(member: &'m Member, build: &Build) -> Result<Card<'m>, ConfigError> {
         let position = CompanyRoles::position_of(&member.role);
-        let limits = build.limits()?;
-        let seatless = limits
-            .of(&member.name)
-            .find(|limit| limit.never == Never::Reviews);
         Ok(Card {
             member,
             briefed: build.briefed(&member.role)?,
             seat: member.harness == CLAUDE
                 && build.seats()?.iter().any(|seat| seat == position),
-            seatless: seatless.map(ToString::to_string),
+            seatless: build.seatless(&member.name)?.map(|limit| limit.to_string()),
             templates: Templates::of(build),
         })
     }

@@ -27,6 +27,7 @@ use co_core::{
     HookRoom,
     Lenient,
     Refusal,
+    Refuses,
     Replace as _,
     ToolUseId,
     daemon::{
@@ -198,7 +199,11 @@ pub(crate) enum Event {
     PostToolUseFailure,
     /// A turn would end.
     Stop,
+    /// A conversation is about to be compacted.
+    PreCompact,
 }
+
+impl Refuses for Skipped {}
 
 impl PostInput {
     /// The tool call's id.

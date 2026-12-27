@@ -28,9 +28,9 @@ use crate::task::{
 /// git reads the commit's own objects: a replacement anyone can set in the clone would read as another file.
 pub(crate) const OWN: &str = "--no-replace-objects";
 
-/// The tasks a decision rests on: a git-backed store's branch at its last commit, resolved once and read from the
-/// main checkout by the branch's full name, so no file in the store's own folder has a say; a plain folder, which
-/// commits nothing, as its files are.
+/// The tasks a decision rests on: a git-backed store's branch at its last commit, resolved once and read by the branch's
+/// full name from the main checkout, or from the store's own repository where the checkout says that it has one; so no file
+/// in the store's folder decides which. A plain folder, which commits nothing, is as its files are.
 pub struct Snapshot<'s> {
     store: &'s ReadStore,
     record: Record,
@@ -77,7 +77,7 @@ impl ReadStore {
 impl Commit {
     /// The branch's last commit and the files it holds.
     fn of(store: &ReadStore) -> Result<Commit, StoreError> {
-        let main = store.checkout();
+        let main = store.record_folder()?;
         let git = store.git_in(&main);
         let sha = git
             .run(&[OWN, "show-ref", "--verify", "--hash", HEADS], None)
@@ -121,7 +121,7 @@ impl Commit {
             .iter()
             .map(|(_, blob)| format!("{blob}\n"))
             .collect::<String>();
-        let main = store.checkout();
+        let main = store.record_folder()?;
         let out = store
             .git_in(&main)
             .bytes(&[OWN, "cat-file", "--batch"], input.into_bytes())?;

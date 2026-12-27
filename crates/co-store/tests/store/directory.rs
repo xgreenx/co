@@ -2,6 +2,7 @@
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
 use co_fixtures::tasks::{
+    TaskFolder,
     commit_id,
     pull,
     subject,
@@ -172,7 +173,7 @@ fn task(id: &str, bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Tas
 /// The PR linked by the developer and self-reviewed at its head.
 fn linked() -> Vec<(&'static str, Body)> {
     let link = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     vec![
@@ -710,4 +711,41 @@ fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() 
         )
     );
     assert_eq!(directory.resolve(RED).expect("the member"), [RED]);
+}
+
+/// Who may repair or move the store: a team lead of the staff, and a manager by the staff or by an open task alone.
+/// Breaks: ask the staff alone, and the manager of an open task is refused; ask the open tasks for a team lead too; or
+/// count the manager of a closed task.
+#[test]
+fn a_manager_by_an_open_task_leads_as_the_staff_s_manager_and_team_leads_do() {
+    let folder = TaskFolder::open();
+    let staff: String = [
+        Hand::of("boss", "local_boss", "manager"),
+        Hand::of("lead-2", "local_lead2", "team-lead"),
+        Hand::of("dev-3", DEV, "developer"),
+    ]
+    .map(|hand| hand.hired("claude").line().expect("a line") + "\n")
+    .concat();
+    fs::create_dir_all(folder.root().join("staff")).expect("the staff's folder");
+    fs::write(folder.root().join("staff/events.jsonl"), staff).expect("the staff");
+    let open = folder.create("Open", &session(MGR, None)).id;
+    let lead = Hand::of("lead-1", LEAD, "team-lead").assigned();
+    folder
+        .append(&open, &session(MGR, None), lead, None)
+        .expect("a team lead of the task");
+    let ended = folder.create("Ended", &session("local_past", None)).id;
+    let (_, done) = done();
+    folder
+        .append(&ended, &session("local_past", None), done, None)
+        .expect("the task's end");
+
+    let leads =
+        |key| Directory::leads(folder.store(), &session(key, None)).expect("an answer");
+
+    assert!(leads("local_lead2"), "a team lead of the staff");
+    assert!(leads("local_boss"), "the staff's manager");
+    assert!(leads(MGR), "a manager by an open task alone");
+    assert!(!leads("local_past"), "the manager of a closed task");
+    assert!(!leads(LEAD), "a team lead by a task alone");
+    assert!(!leads(DEV), "a developer");
 }

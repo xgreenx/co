@@ -44,6 +44,9 @@ pub enum FencedError {
     /// There is no fence.
     #[error(transparent)]
     Fence(#[from] FenceError),
+    /// The way from the checkout to the workspace leaves it.
+    #[error("its path passes a link")]
+    Linked,
     /// A file or folder did not read, write or go.
     #[error("{}: {source}", path.display())]
     Io {
@@ -101,6 +104,32 @@ impl Toolchain {
     }
 }
 
+/// Apple's compiler, which links what a build starts, and the SDK it needs. The programs of that name in `/usr/bin` look
+/// both up at each start, and refuse to in the fence.
+struct Linker {
+    /// The folder of its programs.
+    programs: PathBuf,
+    sdk: PathBuf,
+}
+
+impl Linker {
+    /// The one that is chosen on this machine, asked for in `folder`, which holds nothing of the project's.
+    fn of(folder: &Path, runner: &dyn CommandRunner) -> Result<Linker, RunError> {
+        let asked = |words: &[&str]| -> Result<PathBuf, RunError> {
+            let words = ["/usr/bin/xcrun"].iter().chain(words);
+            let words = words.map(|word| (*word).to_owned());
+            let told = runner.run(&Command::new(words, ASK).cwd(folder))?;
+            let told = told.checked()?.stdout;
+            Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
+        };
+        let compiler = asked(&["--find", "cc"])?;
+        Ok(Linker {
+            programs: compiler.parent().unwrap_or(&compiler).to_owned(),
+            sdk: asked(&["--show-sdk-path"])?,
+        })
+    }
+}
+
 /// What cargo does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -111,8 +140,8 @@ pub(crate) enum Step {
 }
 
 impl Step {
-    /// What is said of one that failed over code of others, in the form in which cargo tells an error. The project's own code writes what cargo
-    /// says, so none of that is told.
+    /// What is said of one that failed over code of others, in the form in which cargo tells an error. Their code writes what
+    /// cargo says, so none of that is told.
     fn failed(self) -> &'static str {
         match self {
             Step::Fetch => {
@@ -147,6 +176,7 @@ pub(crate) struct Fencing<'b> {
 pub(crate) struct Fenced {
     fence: Fence,
     toolchain: Toolchain,
+    linker: Linker,
     /// The checkout.
     code: PathBuf,
     /// The packages that cargo fetched for this build alone.
@@ -160,9 +190,17 @@ impl Fencing<'_> {
     /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the version that it names
     /// is read as text.
     pub(crate) fn stand(self, runner: &dyn CommandRunner) -> Result<Fenced, FencedError> {
+        let real = |path: &Path| path.canonicalize().map_err(io_at(path));
+        let (folder, code) = (real(self.folder)?, real(self.code)?);
+        // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
+        // and what is taken away below would go elsewhere.
+        let workspace = code.join(self.workspace);
+        if !real(&workspace).is_ok_and(|real| real == workspace) {
+            return Err(FencedError::Linked);
+        }
         let mut named = None;
         for above in Path::new(self.workspace).ancestors() {
-            let above = self.code.join(above);
+            let above = code.join(above);
             for file in ["rust-toolchain.toml", "rust-toolchain"] {
                 let file = above.join(file);
                 named = named.or_else(|| Channel::of(&file.text()?));
@@ -172,8 +210,6 @@ impl Fencing<'_> {
             settings.leave().map_err(io_at(&settings))?;
         }
         let toolchain = Toolchain::of(named.as_ref(), self.folder, runner)?;
-        let real = |path: &Path| path.canonicalize().map_err(io_at(path));
-        let (folder, code) = (real(self.folder)?, real(self.code)?);
         let store = folder.join("store");
         for made in self.built.iter().chain([&store]) {
             fs::create_dir_all(made).map_err(io_at(made))?;
@@ -188,6 +224,7 @@ impl Fencing<'_> {
         Ok(Fenced {
             fence,
             toolchain,
+            linker: Linker::of(&folder, runner)?,
             code,
             store,
             built,
@@ -200,8 +237,11 @@ impl Fencing<'_> {
 impl Fenced {
     /// The environment of a program.
     pub(crate) fn env(&self) -> Env {
-        let mut env = self.fence.env(&[&self.toolchain.programs()]);
+        let mut env = self
+            .fence
+            .env(&[&self.toolchain.programs(), &self.linker.programs]);
         let set = [
+            ("SDKROOT", self.linker.sdk.clone()),
             ("CARGO_HOME", self.store.clone()),
             ("CARGO", self.toolchain.program("cargo")),
             ("RUSTC", self.toolchain.program("rustc")),

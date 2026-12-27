@@ -259,7 +259,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
             Doer::Account(Account::App) => {
                 self.token(act.repo())?;
-                Some(APP_LOGIN.to_owned())
+                APP_LOGIN.get().map(str::to_owned)
             }
             Doer::Program { file, login } => {
                 file.ready(&self.programs.folder)?;

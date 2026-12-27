@@ -1,5 +1,6 @@
 //! The contracts of a change, read in a clone of its repository.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     fs,
     path::Path,
@@ -21,10 +22,7 @@ use co_fixtures::{
     },
     tasks::REPO,
 };
-use co_github::github::login::{
-    APP_LOGIN,
-    OWNER_LOGIN,
-};
+use co_github::github::login::OWNER_LOGIN;
 use co_lints::{
     LintRules,
     Linted,
@@ -202,7 +200,7 @@ fn no_compiler_starts_on_what_others_wrote_before_the_default_branch_holds_it() 
         ("grace@example.com".to_owned(), false),
         ("t@t".to_owned(), true),
         (by_github(&OWNER_LOGIN), true),
-        (by_github(&APP_LOGIN), true),
+        (by_github(APP_LOGIN), true),
     ] {
         git(clone, &["checkout", "-q", "--detach", main.as_str()]);
         fs::write(clone.join("End.sol"), "one\ntwo\nthree\n").expect("a file");

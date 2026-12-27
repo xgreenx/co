@@ -20,6 +20,7 @@ mod link;
 mod look;
 mod merge;
 mod plan;
+mod propose;
 mod push;
 mod resolve;
 mod route;
@@ -138,6 +139,7 @@ pub use link::LinkArgs;
 pub use look::LookArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
+pub use propose::ProposeArgs;
 pub use push::{
     Landing,
     PushArgs,
@@ -238,6 +240,7 @@ handed! {
         Tag(TagArgs),
         Helped(HelpedArgs),
         Take(SeatArgs),
+        Propose(ProposeArgs),
         First(FirstArgs),
         Apart(ApartArgs),
         Hold(HoldArgs),

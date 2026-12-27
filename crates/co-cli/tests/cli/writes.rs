@@ -11,11 +11,15 @@ use std::{
     time::Duration,
 };
 
-use co_cli::cmd::daemon::{
-    together::Together,
-    writes::Writes,
+use co_cli::{
+    Lands,
+    cmd::daemon::{
+        together::Together,
+        writes::Writes,
+    },
 };
 use co_core::{
+    Env,
     Refusal,
     daemon::{
         Caller,
@@ -45,6 +49,7 @@ use co_store::{
     store::{
         Hand,
         Handed,
+        REPAIR,
         Store,
         StoreError,
         Way,
@@ -79,7 +84,7 @@ struct Applier {
 }
 
 impl Way for Applier {
-    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError> {
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError> {
         let ask = to_raw_value(handed).expect("an ask");
         let answer = match self.writes.handle(&CALLER, WriteRoute::NAME, &ask) {
             Reply::Answer(answer) => {
@@ -88,7 +93,7 @@ impl Way for Applier {
             Reply::Refused(why) => panic!("{why}"),
         };
         *self.answered.lock().expect("the answer") = Some(answer);
-        Ok(Some(Hand::Kept))
+        Ok(Hand::Kept)
     }
 }
 
@@ -102,6 +107,20 @@ struct Gripe {
     at: &'static str,
     by: &'static str,
     text: &'static str,
+}
+
+impl Gripe {
+    fn by(by: &'static str) -> Gripe {
+        Gripe {
+            v: 1,
+            kind: "again",
+            id: "G-0001",
+            opens: false,
+            at: AT,
+            by,
+            text: "The queue is long.",
+        }
+    }
 }
 
 impl LogRow for Gripe {
@@ -121,15 +140,7 @@ impl Seat {
             ),
             answered: Arc::clone(&answered),
         };
-        let gripe = Gripe {
-            v: 1,
-            kind: "again",
-            id: "G-0001",
-            opens: false,
-            at: AT,
-            by,
-            text: "The queue is long.",
-        };
+        let gripe = Gripe::by(by);
         Store::folder(folder.root())
             .handing(applier)
             .write(|write| write.add_rows(slice::from_ref(&gripe), "gripe"))
@@ -139,7 +150,7 @@ impl Seat {
     }
 }
 
-/// Breaks: go by the line's own word on who writes; or refuse a caller of no session, whose command then writes nothing.
+/// Breaks: go by the line's own word on who writes; or apply the write of a caller that is no member.
 #[test]
 fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     let folder = TaskFolder::open();
@@ -152,9 +163,58 @@ fn a_write_is_applied_for_the_member_that_the_kernel_names() {
         "{posing:?}"
     );
     let nobody = Seat(None).gripes(&folder, "local_a");
-    assert!(matches!(nobody, Applied::Nobody(_)), "{nobody:?}");
+    assert!(matches!(nobody, Applied::Refused(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
     assert_eq!(lines.lines().count(), 1);
+}
+
+/// Breaks: let a command write by itself in a store that holds something; ask the daemon for a new store's first write;
+/// take an empty reason for a repair; or let any member repair.
+#[test]
+fn the_daemon_lands_all_but_a_new_stores_first_write_and_a_repair() {
+    let env = |why: &str| Env([(REPAIR.into(), why.into())].into());
+    let unasked = || panic!("nobody asks who repairs");
+    let lands = |new, env: &Env| Lands::of(new, env, unasked).expect("no repair");
+    assert_eq!(lands(false, &Env::default()), Lands::ByDaemon);
+    assert_eq!(lands(false, &env("")), Lands::ByDaemon);
+    assert_eq!(lands(true, &Env::default()), Lands::Here);
+
+    let repair = |lead| Lands::of(false, &env("a cut line"), || Ok(lead));
+    assert_eq!(repair(true).expect("a lead's repair"), Lands::Here);
+    let refused = repair(false).expect_err("a member's repair").to_string();
+    assert!(refused.contains(REPAIR), "{refused}");
+}
+
+/// A daemon that is away.
+struct Away;
+
+impl Way for Away {
+    fn hand(&self, _: &Handed) -> Result<Hand, StoreError> {
+        Err(StoreError::NotTaken("no daemon runs".to_owned()))
+    }
+}
+
+/// Breaks: land here what the daemon is to land; or hand over what lands here.
+#[test]
+fn without_a_daemon_only_a_write_that_lands_here_is_in_the_store() {
+    let folder = TaskFolder::open();
+    let write = |lands: Lands| {
+        lands
+            .on(Store::folder(folder.root()), || Ok(Away))
+            .expect("a store")
+            .write(|write| write.add_rows(&[Gripe::by("local_a")], "gripe"))
+    };
+    let lines = || {
+        let log = folder.store().read_log("gripes").expect("the log");
+        log.lines().count()
+    };
+
+    let handed: Result<(), StoreError> = write(Lands::ByDaemon).map(drop);
+    assert!(matches!(handed, Err(StoreError::NotTaken(_))), "{handed:?}");
+    assert_eq!(lines(), 0);
+
+    write(Lands::Here).map(drop).expect("a write");
+    assert_eq!(lines(), 1);
 }
 
 /// Three jobs, the first of which holds its round until the others are on their way. Nothing tells when a job stands in the

@@ -361,11 +361,13 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             Grounds::Shown { at, .. } => Some(at.file.as_str()),
             Grounds::Cannot(_) => None,
         });
-        let changed = self.changed(&files, |path| questions.reads(path), shown)?;
+        let telling = questions.telling(files.iter().map(|file| file.filename.as_str()));
+        let beside = shown.chain(telling.iter().map(String::as_str));
+        let changed = self.changed(&files, |path| questions.reads(path), beside)?;
         asked.unread.extend(changed.unread);
         let read: Vec<ChangedFile<'_>> =
             changed.read.iter().map(ReadFile::as_changed).collect();
-        let touched = questions.touched(&read);
+        let touched = questions.touched(&read, &self.read);
         asked.points = questions.points(&read, &touched);
         if let Some(reaches) = reaches {
             let (points, followed) = Followed::of(reaches, questions.ways());

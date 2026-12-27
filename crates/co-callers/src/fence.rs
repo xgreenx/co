@@ -344,7 +344,8 @@ impl CommandRunner for Runs<'_> {
                     source: io::Error::other(error),
                 })?;
         let inside = &self.fence.inside;
-        let (done, passed) = thread::scope(|scope| {
+        let began = Instant::now();
+        let (done, watched) = thread::scope(|scope| {
             let (ran, ended) = mpsc::channel::<()>();
             let watch = scope.spawn(move || inside.watch(&ended));
             let done = self.runner.run(&fenced);
@@ -360,13 +361,25 @@ impl CommandRunner for Runs<'_> {
             code: None,
             stderr: format!("error: {why}"),
         };
-        match passed {
-            Ok(None) => {}
-            Ok(Some(bound)) => return Err(ended(bound)),
-            Err(_) => return Err(ended("nothing watched over it".to_owned())),
+        let Ok(Watched { passed, most }) = watched else {
+            return Err(ended("nothing watched over it".to_owned()));
+        };
+        let step = command.argv().get(1);
+        tracing::info!(%program, step, took = ?began.elapsed(), memory = %most, "a fenced step ended");
+        if let Some(bound) = passed {
+            return Err(ended(bound));
         }
         Ok(Done { program, ..done? })
     }
+}
+
+/// What the watch over one command saw.
+#[derive(Clone, Debug)]
+struct Watched {
+    /// The bound that its programs passed.
+    passed: Option<String>,
+    /// The most memory that they held at one look.
+    most: Bytes,
 }
 
 /// The processes inside one build's fences.
@@ -407,23 +420,27 @@ impl Inside {
         Ok(all)
     }
 
-    /// Waits until the program `ended`, and ends all that runs inside once it passes a bound: says which.
-    fn watch(&self, ended: &Receiver<()>) -> Option<String> {
+    /// Waits until the program `ended`, and ends all that runs inside once it passes a bound.
+    fn watch(&self, ended: &Receiver<()>) -> Watched {
+        let mut most = Bytes(0);
         for look in 0_u32.. {
             if ended.recv_timeout(LOOK) != Err(RecvTimeoutError::Timeout) {
                 break;
             }
-            if let Some(bound) = self.passed(look) {
+            if let Some(bound) = self.passed(look, &mut most) {
                 // What still runs is ended once more after the program, and told there.
                 self.end().ok();
-                return Some(bound);
+                return Watched {
+                    passed: Some(bound),
+                    most,
+                };
             }
         }
-        None
+        Watched { passed: None, most }
     }
 
-    /// The bound that they pass; one that cannot be read is passed.
-    fn passed(&self, look: u32) -> Option<String> {
+    /// The bound that they pass; one that cannot be read is passed. `most` grows to the memory that they hold.
+    fn passed(&self, look: u32, most: &mut Bytes) -> Option<String> {
         let Bounds {
             time,
             memory,
@@ -440,6 +457,7 @@ impl Inside {
             return Some(format!("it ran more than {processes} processes at once"));
         }
         let held: u64 = running.iter().filter_map(|process| process.memory()).sum();
+        *most = (*most).max(Bytes(held));
         if held > memory.0 {
             return Some(format!("it took more than {memory} of memory"));
         }

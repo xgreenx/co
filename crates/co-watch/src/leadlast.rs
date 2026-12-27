@@ -283,7 +283,7 @@ impl Open {
         let mut open = Vec::new();
         for task in &index.shared() {
             let events = task.events.len();
-            for (pr, author) in task.unsettled_links() {
+            for (pr, author) in task.unsettled_pr_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
                 if owner.is_none_or(|owner| owner.id != task.id)
                     || questions.blocks(task, pr)

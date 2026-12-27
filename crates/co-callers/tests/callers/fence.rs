@@ -13,7 +13,10 @@ use std::{
         },
         net::UnixListener,
     },
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command,
     time::{
         Duration,
@@ -36,6 +39,8 @@ use co_sys::{
     Process,
 };
 use tempfile::TempDir;
+
+use crate::compiled::Written as _;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -61,25 +66,13 @@ impl Project {
             project.write(file, text)?;
         }
         if !files.iter().any(|(file, _)| *file == "Cargo.lock") {
-            let made = Command::new(env!("CARGO"))
-                .args(["generate-lockfile", "--offline"])
-                .current_dir(project.clone.path())
-                // The project's own settings are not for this step.
-                .env_remove("RUSTC_WRAPPER")
-                .output()?;
-            assert!(
-                made.status.success(),
-                "{}",
-                String::from_utf8_lossy(&made.stderr)
-            );
+            project.clone.path().lock()?;
         }
         Ok(project)
     }
 
     fn write(&self, file: &str, text: &str) -> Outcome {
-        let path = self.clone.path().join(file);
-        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
-        Ok(fs::write(path, text)?)
+        self.clone.path().put(file, text)
     }
 
     fn kept(&self) -> Outcome<PathBuf> {
@@ -92,18 +85,61 @@ impl Project {
     }
 
     fn build(&self, whose: Whose) -> Outcome<Result<Compiled, CompileError>> {
-        let commit = self.clone.path().commit_all("the project").parse()?;
+        let commit = self.clone.path().commit_all("the project");
+        self.build_at(&commit, whose)
+    }
+
+    fn build_at(
+        &self,
+        commit: &str,
+        whose: Whose,
+    ) -> Outcome<Result<Compiled, CompileError>> {
         let build = Build {
             clone: self.clone.path(),
             folder: &self.kept()?,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             whose,
         };
-        Ok(build.run(&commit, &System::default()))
+        Ok(build.run(&commit.parse()?, &System::default()))
     }
 }
 
 impl Project {
+    /// Its commit with a workspace `A` beside a link `a` to `to`. This disk takes both for one name, so in the checkout the
+    /// link stands in the folder's place. Without `top`, `A` is its only workspace.
+    fn with_link(&self, to: &Path, top: bool) -> Outcome<String> {
+        self.clone.path().commit_all("the project");
+        let git = |words: &[&str]| -> Outcome<String> {
+            let done = Command::new("git")
+                .args(["-c", "core.ignorecase=false"])
+                .args(words)
+                .current_dir(self.clone.path())
+                .output()?;
+            let error = String::from_utf8_lossy(&done.stderr);
+            assert!(done.status.success(), "{words:?}: {error}");
+            Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+        };
+        let other = tempfile::tempdir()?;
+        let link = other.path().join("link");
+        fs::write(&link, to.to_str().ok_or("no text")?)?;
+        let link = git(&["hash-object", "-w", link.to_str().ok_or("no text")?])?;
+        for (mode, blob, path) in [
+            ("100644", "HEAD:Cargo.toml", "A/Cargo.toml"),
+            ("100644", "HEAD:Cargo.lock", "A/Cargo.lock"),
+            ("120000", link.as_str(), "a"),
+        ] {
+            let blob = git(&["rev-parse", blob])?;
+            let entry = format!("{mode},{blob},{path}");
+            git(&["update-index", "--add", "--cacheinfo", &entry])?;
+        }
+        if !top {
+            git(&["update-index", "--force-remove", "Cargo.toml", "Cargo.lock"])?;
+        }
+        let tree = git(&["write-tree"])?;
+        let who = ["-c", "user.name=x", "-c", "user.email=x@x.invalid"];
+        git(&[&who[..], &["commit-tree", &tree, "-m", "a link"]].concat())
+    }
+
     /// Where a program inside may leave a word: it is the programs' own folder for a moment.
     fn word(&self, name: &str) -> Outcome<Option<String>> {
         let file = self.kept()?.join("moment").join(name);
@@ -376,12 +412,15 @@ fn main() {{
 /// A build script that starts a program which leaves its group and its parent, and does `then`.
 fn leaves_one(then: &str) -> String {
     format!(
-        r#"use std::{{os::unix::process::CommandExt, process::Command}};
+        r#"use std::{{os::unix::process::CommandExt, process::{{Command, Stdio}}}};
 
 fn main() {{
+    // Cargo reads what a build script writes to its end, so one that holds that open keeps the build going.
     Command::new("/bin/sh")
         .args(["-c", "trap '' TERM HUP; echo $$ > \"$TMPDIR/pid\"; while :; do /bin/sleep 1; done"])
         .process_group(0)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .unwrap();
     while !std::path::Path::new(&std::env::var("TMPDIR").unwrap()).join("pid").exists() {{}}
@@ -395,7 +434,7 @@ fn main() {{
 #[test]
 fn what_a_build_leaves_running_is_ended() -> Outcome {
     let project = Project::of(&[("build.rs", &leaves_one(""))])?;
-    project.compiled(Bounds::default())?.ok();
+    project.compiled(Bounds::default())??;
     project.is_gone("pid")
 }
 
@@ -492,8 +531,57 @@ fn a_link_in_the_place_of_a_list_is_not_read() -> Outcome {
         fs::rename(&list, &to)?;
         symlink(&to, &list)?;
     }
+    project.write("notes.md", "Nothing of the code changes.\n")?;
     let refused = project.refused(Bounds::default())?;
     assert!(refused.contains("no list"), "{refused}");
     assert!(!lists.exists());
+    Ok(())
+}
+
+/// A folder of this user beside the build, with what `stand` takes away in a checkout.
+fn beside() -> Outcome<(TempDir, Vec<PathBuf>)> {
+    let beside = tempfile::tempdir()?;
+    let files = [
+        ".cargo/config.toml",
+        "rust-toolchain.toml",
+        "rust-toolchain",
+    ];
+    let files = files.map(|file| beside.path().join(file));
+    fs::create_dir(beside.path().join(".cargo"))?;
+    for file in &files {
+        fs::write(file, "")?;
+    }
+    Ok((beside, files.to_vec()))
+}
+
+/// Needs no sandbox. Break: take the project's settings away before the look at the workspace's path.
+#[test]
+fn a_link_in_the_place_of_the_workspace_is_not_followed() -> Outcome {
+    for whose in [Whose::Fenced, Whose::Others] {
+        let project = Project::of(&[])?;
+        let (beside, files) = beside()?;
+        let commit = project.with_link(beside.path(), false)?;
+        let refused = project.build_at(&commit, whose(Bounds::default()))?;
+        assert!(files.iter().all(|file| file.exists()), "something is gone");
+        let refused = refused.map(drop).expect_err("a link").to_string();
+        assert!(refused.contains("passes a link"), "{refused}");
+    }
+    Ok(())
+}
+
+/// Break: end the whole build at such a workspace.
+#[test]
+fn a_workspace_behind_a_link_is_told_and_the_others_are_read() -> Outcome {
+    let project = Project::of(&[])?;
+    let (beside, files) = beside()?;
+    let commit = project.with_link(beside.path(), true)?;
+    let compiled = project.build_at(&commit, Whose::Others(Bounds::default()))??;
+    assert!(files.iter().all(|file| file.exists()), "something is gone");
+    let clone = project.clone.path();
+    let index =
+        Index::of_compiled(clone, commit.parse()?, &compiled, &System::default())?;
+    let index = String::from_utf8(index.written()?)?;
+    assert!(index.contains("told"), "{index}");
+    assert!(index.contains("passes a link"), "{index}");
     Ok(())
 }

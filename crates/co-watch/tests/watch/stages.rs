@@ -230,7 +230,7 @@ impl Epic {
     /// The author links the request at `url` for `Oven`.
     fn links(&self, url: &str) {
         let row = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: "Oven".to_owned(),
             beside: Vec::new(),
         };
@@ -253,7 +253,7 @@ impl Epic {
 
     fn settles(&self, url: &str, state: PrState) {
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         };
         self.folder
@@ -476,6 +476,7 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
             public: false,
             part: None,
             in_turn: None,
+            github: None,
         };
         let [added, started, ended] = times.map(|time| time.map(at));
         let place = runs
@@ -688,7 +689,7 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
             said: TakeSaid::default(),
         };
         let row = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: "Oven".to_owned(),
             beside: vec!["Door".to_owned()],
         };
@@ -746,7 +747,7 @@ fn a_change_that_another_task_s_request_took_in_leaves_nothing_to_write() {
         said: TakeSaid::default(),
     };
     let joined = PrJoined {
-        url: pull(URL),
+        url: pull(URL).into(),
         rows: vec!["Roof".to_owned()],
     };
     for body in [Body::from(taken), joined.into()] {
@@ -826,7 +827,7 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
 fn a_row_names_who_helped_with_its_request() {
     let epic = Epic::open();
     let help = PrHelped {
-        url: pull(URL),
+        url: pull(URL).into(),
         name: "dry-peer".to_owned(),
         what: "merged main in".to_owned(),
         minutes: 10,
@@ -1066,7 +1067,7 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
     let row = || "Oven".to_owned();
     says(Body::from(LookOpened {
         row: row(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
     }));
     let free = "its last look is free since 2026-12-17T10:00:00";
     oven(Stage::Merged, "merged, last look", free);
@@ -1323,4 +1324,36 @@ fn an_answer_says_how_old_it_is() {
         .old(read + Duration::from_secs(360))
         .expect("its age");
     assert_eq!(old, "as GitHub stood 6 min ago");
+}
+
+/// Breaks: tell of a row of 13 points that anybody may begin it; tell it where no repository holds designs; or of one that
+/// waits for another.
+#[test]
+fn a_large_row_says_how_far_its_design_is() {
+    let epic = Epic::open();
+    epic.timed(
+        "| task | owner | after | points | state |\n|---|---|---|---|---|\n\
+         | Door: it opens | free (developer) | | 13 | open |\n\
+         | Hall: behind it | free (developer) | Door | 13 | open |\n",
+    );
+    for (designs_first, says) in [
+        (
+            true,
+            "`co pr design T-0001/Door --role <role>` opens its design",
+        ),
+        (false, "any free developer may begin it"),
+    ] {
+        let limits = StaffLimits {
+            designs_first,
+            ..StaffLimits::default()
+        };
+        let reads = StageReads {
+            settings: settings(limits),
+            ..epic.reads(github())
+        };
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        assert_eq!(stages.stage_of("Door"), Some(Stage::NotStarted));
+        let next: Vec<&str> = stages.rows.values().map(|row| row.next.as_str()).collect();
+        assert_eq!(next, [says, "waits for `Door`"]);
+    }
 }

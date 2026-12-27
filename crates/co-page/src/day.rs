@@ -13,6 +13,7 @@ use co_core::{
     Assigned,
     At,
     Body,
+    ChangeName,
     Created,
     Decision,
     Event,
@@ -224,7 +225,7 @@ struct Logged<'t> {
     title: &'t str,
     repos: Vec<Repo>,
     /// The pull requests it links.
-    links: &'t IndexMap<PullRequestRef, String>,
+    links: &'t IndexMap<ChangeName, String>,
     events: &'t [Event],
 }
 
@@ -329,13 +330,15 @@ impl Reader {
             Body::PrLinked(linked) => {
                 let PrLinked { url, author: _ } = &**linked;
                 (
-                    Did::Linked { pr: url.clone() },
+                    Did::Linked {
+                        pr: url.pull_request()?.clone(),
+                    },
                     vec![Cow::Owned(url.to_string())],
                 )
             }
             Body::PrSettled(settled) => {
                 let PrSettled { url, state } = &**settled;
-                let (pr, state) = (url.clone(), *state);
+                let (pr, state) = (url.pull_request()?.clone(), *state);
                 (
                     Did::Settled { pr, state },
                     vec![Cow::Owned(url.to_string())],
@@ -456,6 +459,9 @@ impl Reader {
             | Body::PushCounts(_)
             | Body::PrLook(_)
             | Body::PrHelped(_)
+            | Body::ChangeOpened(_)
+            | Body::ChangeShown(_)
+            | Body::RowsDesigned(_)
             | Body::Published(_)
             | Body::RunOver(_)
             | Body::PrHeld(_)

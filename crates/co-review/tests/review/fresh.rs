@@ -446,7 +446,7 @@ fn a_row_let_go_before_it_was_begun_ends_no_conversation() -> Outcome {
         desk.begins("dev-row", "c-1", HEARD, false)?;
         let desk = desk.later();
         let request = |row: &str| PrRow {
-            url: pull("https://github.com/acme/shop/pull/12"),
+            url: pull("https://github.com/acme/shop/pull/12").into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };
@@ -525,7 +525,7 @@ fn a_member_that_waits_gets_no_look_before_its_empty_conversation() -> Outcome {
     desk.logs_end("dev-row", "A", None)?;
     let opened = LookOpened {
         row: "F".to_owned(),
-        requests: BTreeSet::from([pull("https://github.com/acme/shop/pull/7")]),
+        requests: BTreeSet::from([pull("https://github.com/acme/shop/pull/7").into()]),
     };
     desk.write_as(MANAGER, opened)?;
     let free = [Subtask {

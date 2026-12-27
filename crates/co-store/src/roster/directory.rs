@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     ClosedTasks,
     CompanySession,
     MANAGER,
@@ -21,6 +22,7 @@ use co_core::{
     SessionRecord,
     SessionRecords,
     SessionsError,
+    TEAM_LEAD,
 };
 use indexmap::IndexMap;
 use thiserror::Error;
@@ -117,7 +119,8 @@ impl Directory {
         };
         for task in tasks {
             if task.open() {
-                let own = |pr: &PullRequestRef| {
+                let own = |name: &ChangeName| {
+                    let pr = name.pull_request()?;
                     Some((pr.clone(), task.self_reviewer(pr)?.to_owned()))
                 };
                 directory.authors.extend(task.prs.keys().filter_map(own));
@@ -227,6 +230,16 @@ impl Directory {
             Some(true) => Ok(true),
             _ => Ok(Directory::load(store)?.manages(session)),
         }
+    }
+
+    /// Whether `session` runs as a team lead of the staff, or as a manager as [`Directory::managed_by`] tells. The tasks
+    /// are read only where the staff does not tell, so a team lead's answer needs none that reads.
+    pub fn leads(store: &ReadStore, session: &Session) -> Result<bool, DirectoryError> {
+        let standing = store
+            .roster()?
+            .by_session(&session.id)
+            .is_some_and(|member| member.role == TEAM_LEAD);
+        Ok(standing || Directory::managed_by(store, session)?)
     }
 
     /// These members, in a company that calls its roles as `called` says.

@@ -92,4 +92,8 @@ impl Waker for Resumer {
     fn context(&self, member: &CompanySession) -> Option<u64> {
         self.resume.context(member.as_str())
     }
+
+    fn compacted_at(&self, member: &CompanySession) -> Option<u64> {
+        self.resume.compacted_at(&self.store, member.as_str())
+    }
 }

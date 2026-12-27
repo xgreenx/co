@@ -1,9 +1,10 @@
-//! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role; a design opens
-//! those of the roles that write it while it is one. Every member
-//! of it who is free hears of it at once, or each at work beside its work while none is free, and the first to take it
-//! gets one ask with the link. Who gave the last verdict gets that ask after a push without a take, while free. An ask
-//! without a verdict goes back to the role after [`READ`]. It ends with the verdict, and the watcher takes it back once
-//! the request merges, closes, turns draft or is held.
+//! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role; a design
+//! opens those of the roles that write it while it is one. Of its members who are free, or at work while none is
+//! free, as many hear of it as `calls_at_once` says, and the next ones where nobody took it within [`NEXT`]. Of the
+//! free ones, who judged the request before hears first, then whoever has the shortest conversation; those at work are
+//! drawn at random. Who had the seat and gave no verdict hears last. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
+//! without a take, while free. An ask without a verdict goes back to the role after [`READ`]. It ends with the
+//! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
 
 mod board;
 
@@ -12,6 +13,11 @@ use std::{
         BTreeMap,
         BTreeSet,
         HashMap,
+        hash_map::DefaultHasher,
+    },
+    hash::{
+        Hash as _,
+        Hasher as _,
     },
     io,
     slice,
@@ -21,6 +27,7 @@ use std::{
 
 use co_core::{
     At,
+    ChangeName,
     CompanyRoles,
     Config,
     Decision,
@@ -100,6 +107,11 @@ pub use board::{
 };
 
 use crate::{
+    designdrafts::{
+        DraftBox,
+        DraftText,
+        WITHIN,
+    },
     duty::{
         Duty,
         News,
@@ -122,6 +134,9 @@ const EVERY: Duration = Duration::from_secs(60 * 60);
 /// role's again.
 const READ: Duration = Duration::from_secs(15 * 60);
 
+/// How long those who heard of an open seat have to take it before the next ones hear.
+const NEXT: Duration = Duration::from_secs(3 * 60);
+
 /// The shortest sleep: a moment that is past stays so while the passes fail, and they never run without a rest.
 const PAUSE: Duration = Duration::from_secs(60);
 
@@ -133,6 +148,16 @@ pub trait KnowsSides: Send + Sync {
     /// Each of them with what both share, and its request at the commit that the author of `pr`, of `task`, compared; none
     /// where it has none.
     fn sides(&self, task: &str, pr: &PullRequestRef) -> Vec<String>;
+
+    /// What whoever designs `rows` of `task` has to know: their goal, what the owner decided for them, and what to ask of
+    /// a design.
+    fn brief(&self, task: &str, rows: &[String]) -> String;
+}
+
+/// Who knows how long the members' conversations are.
+pub trait KnowsSizes: Send + Sync {
+    /// The tokens that the conversation of each of `members` holds, by its session; none for one that is not known.
+    fn sizes(&self, members: &BTreeSet<&str>) -> HashMap<String, u64>;
 }
 
 /// The duty: one pass at each change of a task and each event of a request.
@@ -157,8 +182,14 @@ pub struct Calls<G, A> {
     pub board: CallBoard,
     /// Where it is written whom the files that the approves name would have called.
     pub pushes: Pushes,
-    /// What a request does one thing with, which its reviewers read beside it.
+    /// What a request does one thing with, which its reviewers read beside it, and what a design is of.
     pub sides: Arc<dyn KnowsSides>,
+    /// The drafts of the designs: a role that handed one in is called no more.
+    pub drafts: Arc<DraftBox>,
+    /// How long the members' conversations are.
+    pub sizes: Arc<dyn KnowsSizes>,
+    /// The number that the draws among the members at work start from, another one in each process.
+    pub seed: u64,
     /// What the passes before found.
     pub looked: Looked,
 }
@@ -172,6 +203,8 @@ struct Reviews {
     changes: Vec<String>,
     /// What it does one thing with.
     sides: Vec<String>,
+    /// What its designers have to know; empty for any request but a design that is a draft.
+    brief: String,
 }
 
 /// What a pass leaves for the next one.
@@ -186,6 +219,8 @@ pub struct Looked {
     by: Option<Arc<SettingsSet>>,
     /// When a request whose files did not read is read again, or a seat that was taken goes back to its role.
     next: Option<Timestamp>,
+    /// Who heard of an open seat in this pass: of another seat somebody else hears first.
+    rung: BTreeSet<String>,
 }
 
 /// How the reviews of a request stood.
@@ -196,6 +231,8 @@ struct Known {
     sha: Sha,
     /// Whether it was a draft: a design calls others then than once it is ready.
     draft: bool,
+    /// The roles that it called as a design.
+    design: Vec<Group>,
     reviews: Reviews,
 }
 
@@ -210,6 +247,7 @@ impl Looked {
             known.events != one.events
                 || known.sha != live.sha
                 || known.draft != live.draft
+                || known.design != one.design
         })
     }
 
@@ -269,6 +307,12 @@ struct Call {
     /// Who was told so beside its work, which its turn may end without reading.
     #[serde(default)]
     rode: BTreeSet<String>,
+    /// When the last of them heard.
+    #[serde(default)]
+    asked: Option<At>,
+    /// Who had the seat and let the time pass without a verdict.
+    #[serde(default)]
+    late: BTreeSet<String>,
 }
 
 /// A seat that no verdict fills at the newest commit.
@@ -276,6 +320,8 @@ struct Call {
 struct Vacant {
     group: Group,
     last: Option<Judged>,
+    /// All who gave a verdict for it, the newest first.
+    judges: Vec<String>,
     /// Who read for it the merged request that this one mends.
     knows: Option<String>,
     /// Whose `changes` of an older commit stand for it, with findings another review can judge.
@@ -335,11 +381,12 @@ impl Open {
         set: &Arc<SettingsSet>,
         questions: &TaskQuestions,
         looked: &Looked,
+        drafts: &DraftBox,
     ) -> Vec<Open> {
         let mut open = Vec::new();
         for task in &index.shared() {
             let events = task.events.len();
-            for (pr, author) in task.unsettled_links() {
+            for (pr, author) in task.unsettled_pr_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
                 let ours = owner.is_some_and(|owner| owner.id == task.id)
                     && task.calls_reviewers(pr, &set.config.routing);
@@ -348,22 +395,28 @@ impl Open {
                 }
                 let author = task.member_id(author);
                 let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                let same = looked
-                    .vacant
-                    .get(pr)
-                    .is_some_and(|known| known.events == events)
-                    && looked.found_by(set);
+                let seats = task.design_seats(pr).into_iter().flatten().cloned();
+                let awaited = drafts.awaited(pr, seats.collect());
+                let design: Vec<Group> =
+                    awaited.into_iter().map(|role| vec![role]).collect();
+                let same = looked.vacant.get(pr).is_some_and(|known| {
+                    known.events == events && known.design == design
+                }) && looked.found_by(set);
                 let mut one = Open {
                     pr: pr.clone(),
                     task: task.id.clone(),
                     title: task.title.clone(),
                     rows: task.rows_of(pr).to_vec(),
-                    mends: task.mends.get(pr).cloned(),
+                    mends: task
+                        .mends
+                        .get(pr)
+                        .and_then(ChangeName::pull_request)
+                        .cloned(),
                     author: author.to_owned(),
                     outside: task.outside.get(pr).cloned(),
                     wrote: task.wrote.get(pr).cloned().unwrap_or_default(),
                     lead: None,
-                    design: task.design_seats(pr).into_iter().cloned().collect(),
+                    design,
                     own: OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links),
                     events,
                     changed: (!same).then(|| Arc::clone(task)),
@@ -399,6 +452,8 @@ struct Round<'a> {
     rows: &'a [StaffRow],
     /// What it does one thing with.
     sides: &'a [String],
+    /// What its designers have to know.
+    brief: &'a str,
     /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
 }
@@ -440,7 +495,7 @@ pub(crate) struct Words {
     first: String,
     /// The ask of who gave the last one.
     again: String,
-    /// The offer to each free member of its role.
+    /// The offer to a member of its role.
     offer: String,
     /// The word that nobody can fill it.
     nobody: String,
@@ -464,6 +519,7 @@ impl Words {
             ours,
             members,
             sides,
+            brief,
             ..
         } = round;
         let Open {
@@ -491,6 +547,10 @@ impl Words {
         }
         let sha = sha.short_sha();
         let minutes = READ.as_secs() / 60;
+        let next = format!(
+            "Without a take in {} minutes the next one of that role hears of it.",
+            NEXT.as_secs() / 60
+        );
         let until = match alone {
             true => String::new(),
             false => format!(
@@ -507,13 +567,16 @@ impl Words {
             let rows = rows.join(", ");
             return Words {
                 first: format!(
-                    "{pr} waits for your design of {rows}, as {positions}. {whose}\n`co pr diff {pr}` shows the goal, which is \
-                     all that stands there. Work out your own, 25 lines at most, before you read another's.{until}"
+                    "{pr} waits for your design of {rows}, as {positions}. {whose}\n\n{brief}\n\nWork out your own, {} lines at \
+                     most: how it works, who does what in which order, and what it leaves open. Ask none of the others what \
+                     they think. Hand it in with `co pr propose {pr} --body-file -`, or `--none \"<why>\"`: nobody sees it \
+                     before all are in, {} minutes after the call at the latest, and nobody changes theirs.{until}",
+                    DraftText::LINES,
+                    WITHIN.as_mins()
                 ),
                 again: String::new(),
                 offer: format!(
-                    "{pr} waits for a design of {rows} by {positions}. {whose}\n`co pr take {pr}` makes it yours. Everybody \
-                     of that role who is free hears of it at once, and the first take gets it."
+                    "{pr} waits for a design of {rows} by {positions}. {whose}\n`co pr take {pr}` makes it yours. {next}"
                 ),
                 nobody: format!(
                     "Nobody can write the design of {rows} as {positions}, {pr}: each of them opened it, has the row or is \
@@ -569,8 +632,8 @@ impl Words {
                 since,
             ) + &others,
             offer: format!(
-                "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. Everybody \
-                 of that role who is free hears of it at once, and the first take gets it.{old}"
+                "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. \
+                 {next}{old}"
             ),
             nobody: format!(
                 "Nobody can review {pr} as {positions}: each of them wrote it, works on it, is off or takes no such review. \
@@ -738,17 +801,18 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 .any(|v| v.decision == Decision::Changes && v.role.is_in(group))
         };
         let thread = task.thread(&pr.into());
-        let last = |group: &Group| {
-            let mut given = thread.iter().rev().filter(|entry| {
+        let judged = |group: &Group| -> Vec<Judged> {
+            let given = thread.iter().rev().filter(|entry| {
                 entry
                     .counted()
                     .is_some_and(|verdict| verdict.role.is_in(group))
                     && !open.is_by(task.member_id(&entry.event.session))
             });
-            given.next().map(|entry| Judged {
+            let given = given.map(|entry| Judged {
                 by: task.member_id(&entry.event.session).to_owned(),
                 at: entry.event.at,
-            })
+            });
+            given.collect()
         };
         let merged = task.mends.get(pr);
         let wrote = merged.and_then(|merged| task.self_reviewer(merged));
@@ -785,8 +849,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             .filter(|group| !answered(group));
         let vacant = unmet.map(|group| {
             let (asking, bare) = asking(&group);
+            let judged = judged(&group);
             Vacant {
-                last: last(&group),
+                judges: judged.iter().map(|one| one.by.clone()).collect(),
+                last: judged.into_iter().next(),
                 knows: knows(&group),
                 asking,
                 bound: bare.into_iter().next(),
@@ -797,6 +863,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             vacant: vacant.collect(),
             changes,
             sides: self.sides.sides(&open.task, pr),
+            brief: match live.draft && !open.design.is_empty() {
+                true => self.sides.brief(&open.task, &open.rows),
+                false => String::new(),
+            },
         })
     }
 
@@ -892,6 +962,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                         events: one.events,
                         sha: live.sha.clone(),
                         draft: live.draft,
+                        design: one.design.clone(),
                         reviews: reviews.clone(),
                     };
                     kept.insert(one.pr.clone(), known);
@@ -1050,6 +1121,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let alone = given.as_ref().is_some_and(|given| given.alone);
         let words = Words::of(round, vacant, alone);
         let reading = self.reading(round, vacant, &words, last);
+        let mut late = last.map(|last| last.late.clone()).unwrap_or_default();
+        let had = reading.as_ref().and_then(|reading| reading.to.clone());
         let mut tells = Vec::new();
         let mut call = Call {
             group: group.clone(),
@@ -1061,6 +1134,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             longer: false,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
+            asked: None,
+            late: BTreeSet::new(),
         };
         if let Some(reading) =
             reading.filter(|reading| self.reads_on(reading, given.as_ref(), now))
@@ -1070,6 +1145,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             given.filter(|given| given.alone || last.is_none())
         {
             // An open seat is only taken.
+            late.extend(had);
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
             tells.push(Tell::owed(&to, &call.text, Wake::Now));
             call.to = Some(to);
@@ -1083,27 +1159,54 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 tells.push(Tell::owed(lead, &call.text, Wake::Now));
             }
         } else {
+            late.extend(had);
             if let Some(open) = last.filter(|last| last.to.is_none() && !last.nobody) {
                 call.at = open.at;
-                call.heard = &open.heard | &self.board.heard(pr, group);
+                let (heard, asked) = self.board.heard(pr, group);
+                call.heard = &open.heard | &heard;
                 call.rode.clone_from(&open.rode);
+                call.asked = open.asked.max(asked);
             }
-            let new = sitters.free.difference(&call.heard);
-            tells.extend(new.map(|member| Tell::notice(member, &words.offer, Wake::Now)));
-            if sitters.free.is_empty() {
+            // Who went off or left takes it no more, so nobody waits for them.
+            let may_take = call
+                .heard
+                .union(&call.rode)
+                .any(|member| sitters.able.contains(member) && !round.off(member));
+            let waits = call
+                .asked
+                .is_some_and(|asked| now < Timestamp::from(asked) + NEXT);
+            if !(waits && may_take) {
                 // A turn can last for hours, and the seat would wait for its end.
-                let new = sitters.working.iter().filter(|member| {
-                    !call.heard.contains(*member) && !call.rode.contains(*member)
-                });
-                let new: Vec<String> = new.cloned().collect();
+                let rides = sitters.free.is_empty();
+                let mut next = if rides {
+                    let left = &(&sitters.working - &call.heard) - &call.rode;
+                    self.drawn(left, pr, &late, now)
+                } else {
+                    self.in_order(&sitters.free - &call.heard, vacant, &late)
+                };
+                next.truncate(self.settings.now().config.routing.calls_at_once.get());
+                let wake = if rides { Wake::Ride } else { Wake::Now };
                 tells.extend(
-                    new.iter()
-                        .map(|member| Tell::notice(member, &words.offer, Wake::Ride)),
+                    next.iter()
+                        .map(|member| Tell::notice(member, &words.offer, wake)),
                 );
-                call.rode.extend(new);
+                if !next.is_empty() {
+                    call.asked = Some(now.into());
+                }
+                self.looked.rung.extend(next.iter().cloned());
+                match rides {
+                    true => call.rode.extend(next),
+                    false => call.heard.extend(next),
+                }
             }
-            call.heard.extend(sitters.free);
+            if let Some(asked) = call.asked {
+                let then = Timestamp::from(asked) + NEXT;
+                if now < then {
+                    self.wake(then);
+                }
+            }
         }
+        call.late = late;
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
@@ -1118,10 +1221,60 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             longer: call.longer,
             alone,
             heard: call.heard.clone(),
+            asked: call.asked,
             last: vacant.last.as_ref().map(|last| last.by.clone()),
             words,
         };
         Seated { call, shows, tells }
+    }
+
+    /// `members`, who are at work, in the order in which they hear at `now` of an open seat of `pr`: those who are not
+    /// `late`, those who heard of no other in this pass, then as the draw has it.
+    fn drawn(
+        &self,
+        members: BTreeSet<String>,
+        pr: &PullRequestRef,
+        late: &BTreeSet<String>,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let mut members: Vec<String> = members.into_iter().collect();
+        members.sort_by_cached_key(|member| {
+            let mut draw = DefaultHasher::new();
+            (self.seed, now, pr, member).hash(&mut draw);
+            (
+                late.contains(member),
+                self.looked.rung.contains(member),
+                draw.finish(),
+            )
+        });
+        members
+    }
+
+    /// `members`, who are free, in the order in which they hear of the open seat `vacant`: those who are not `late`, those who heard
+    /// of no other in this pass, who judged the request before, the last one first, then by how long their
+    /// conversations are, one not known last.
+    fn in_order(
+        &self,
+        members: BTreeSet<String>,
+        vacant: &Vacant,
+        late: &BTreeSet<String>,
+    ) -> Vec<String> {
+        let mut members: Vec<String> = members.into_iter().collect();
+        if members.len() < 2 {
+            return members;
+        }
+        let all: BTreeSet<&str> = members.iter().map(String::as_str).collect();
+        let sizes = self.sizes.sizes(&all);
+        members.sort_by_cached_key(|member| {
+            let judged = vacant.judges.iter().position(|judge| judge == member);
+            (
+                late.contains(member),
+                self.looked.rung.contains(member),
+                judged.unwrap_or(usize::MAX),
+                sizes.get(member).copied().unwrap_or(u64::MAX),
+            )
+        });
+        members
     }
 
     /// The call of who has the seat `vacant`: by an open ask, or by `last`, whose ask was closed without a verdict.
@@ -1158,6 +1311,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             nobody: false,
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
+            asked: None,
+            late: BTreeSet::new(),
         })
     }
 
@@ -1205,7 +1360,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let members = self.staff.members()?;
         let set = self.settings.now();
         let mut open = self.staff.read(|index, roster| {
-            Open::all((index, roster), &set, &questions, &self.looked)
+            Open::all(
+                (index, roster),
+                &set,
+                &questions,
+                &self.looked,
+                &self.drafts,
+            )
         })?;
         open.retain(|open| {
             let holds = self
@@ -1215,6 +1376,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             holds.is_empty()
         });
         self.looked.next = None;
+        self.looked.rung.clear();
         self.look(&open, now)?;
         let (vacant, unknown) = self.stand(&open, &set);
 
@@ -1250,6 +1412,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 vacant: seats,
                 changes,
                 sides,
+                brief,
             }) = vacant.get(&one.pr)
             else {
                 continue;
@@ -1281,6 +1444,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 members: &members,
                 rows,
                 sides,
+                brief,
                 helpers: self.helpers(one, &members.roster),
             };
             let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =

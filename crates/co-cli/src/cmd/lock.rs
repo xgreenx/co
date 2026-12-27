@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     fmt,
+    path::PathBuf,
     process::ExitCode,
 };
 
@@ -11,10 +12,12 @@ use co_command::lock::{
     Gap,
     Lock,
     LockFolder,
+    writing::Writable,
 };
 use co_core::{
     Build,
     Refusal,
+    System,
 };
 use co_messages::queue::QueueCheck;
 
@@ -38,6 +41,9 @@ pub struct LockArgs {
     /// What to do with the lock.
     #[arg(value_enum)]
     act: Act,
+    /// With `check`: names each path in place of a count.
+    #[arg(long)]
+    paths: bool,
 }
 
 /// What is done with the lock.
@@ -47,7 +53,7 @@ enum Act {
     On,
     /// Every command starts without it from the next one on.
     Off,
-    /// Goes through everything in the closed places and prints what can be read under the lock all the same.
+    /// Goes through everything in the closed places and counts what can be read, or written, under the lock all the same.
     Check,
 }
 
@@ -56,11 +62,82 @@ impl LockArgs {
         Refusal::new(format!("co lock: {error}"))
     }
 
-    /// What the table of the main checkout closes and leaves open; nothing where it has no lock.
-    fn gaps(ctx: &Context<'_>, folder: &LockFolder) -> Result<Gaps, Refusal> {
+    /// The lock of the main checkout's table; none where it has none.
+    fn table(ctx: &Context<'_>) -> Result<Option<Lock>, Refusal> {
         let build = Build::at(ctx.company.main_checkout()?.join("build"));
         let shell = ShellToml::of(&build).map_err(|e| LockArgs::refused(&e))?;
-        Gaps::of(ctx, shell.lock.as_ref(), folder)
+        Ok(shell.lock)
+    }
+}
+
+/// What a locked command can write of the places closed to writing.
+struct Writing {
+    found: Writable,
+    /// Whether the paths are named, or only counted.
+    named: bool,
+}
+
+impl Writing {
+    /// The folders of the job files that launchd reads, beside the one of the home.
+    const JOBS: [&'static str; 2] = ["/Library/LaunchAgents", "/Library/LaunchDaemons"];
+
+    /// What `lock` leaves open to writing in the home of `folder`.
+    fn of(lock: &Lock, folder: &LockFolder, named: bool) -> Result<Writing, Refusal> {
+        let home = folder.home();
+        let own = home.join("Library/LaunchAgents");
+        let jobs: Vec<PathBuf> = [own]
+            .into_iter()
+            .chain(Writing::JOBS.map(PathBuf::from))
+            .collect();
+        let found = lock.writable(home, &jobs, &System::default());
+        let found = found.map_err(|error| match named {
+            true => LockArgs::refused(&error),
+            false => Refusal::new(format!(
+                "co lock: a place closed to writing did not read, `co lock check --paths` says which: {}",
+                error.kind()
+            )),
+        })?;
+        Ok(Writing { found, named })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.found.second.is_empty() && self.found.programs.is_empty()
+    }
+
+    /// What is printed of it, a line each.
+    fn lines(&self) -> Vec<String> {
+        let Writable {
+            second,
+            programs,
+            unread,
+        } = &self.found;
+        let mut lines = Vec::new();
+        if self.named {
+            lines.extend(second.iter().map(|file| {
+                format!("{}: has a name outside the kept places", file.display())
+            }));
+            lines.extend(programs.iter().map(|program| {
+                format!(
+                    "{}: launchd's job {} starts it or looks for a program there",
+                    program.file.display(),
+                    program.job
+                )
+            }));
+        }
+        lines.push(format!(
+            "files closed to writing that have a name outside those places: {}",
+            second.len()
+        ));
+        lines.push(format!(
+            "programs of launchd's jobs, and folders they look for one in, that a locked command writes: {}",
+            programs.len()
+        ));
+        if *unread > 0 {
+            lines.push(format!(
+                "job files that did not read, so nobody knows what they start: {unread}"
+            ));
+        }
+        lines
     }
 }
 
@@ -86,6 +163,16 @@ impl Gaps {
             tracing::warn!(%error, "co lock: nobody can tell who asks, so the places are counted");
             false
         });
+        Gaps::told(ctx, lock, folder, named)
+    }
+
+    /// The same, with the places named where `named` says so.
+    fn told(
+        ctx: &Context<'_>,
+        lock: Option<&Lock>,
+        folder: &LockFolder,
+        named: bool,
+    ) -> Result<Gaps, Refusal> {
         // A lock is laid before a new company has its store, and then no walk has been.
         let state = ctx.company.state_dir().ok();
         let walked = lock
@@ -100,7 +187,7 @@ impl Gaps {
         let found = found.map_err(|error| match named {
             true => LockArgs::refused(&error),
             false => Refusal::new(format!(
-                "co lock: a closed place did not read: {}",
+                "co lock: a closed place did not read, `co lock check --paths` says which: {}",
                 error.kind()
             )),
         })?;
@@ -127,7 +214,7 @@ impl Gaps {
             (false, count) => {
                 let ways = Ways { count, new: false };
                 vec![format!(
-                    "{ways}: `co lock check` prints them to a team lead"
+                    "{ways}: `co lock check --paths` names them to a team lead"
                 )]
             }
         };
@@ -173,6 +260,9 @@ impl Command for LockArgs {
             LockFolder::of(ctx.company.home()?).map_err(|e| LockArgs::refused(&e))?;
         let switch = |on| folder.switch(on).map_err(|e| LockArgs::refused(&e));
         match self.act {
+            Act::On | Act::Off if self.paths => {
+                return Err(Refusal::new("co lock: `--paths` goes with `check`"));
+            }
             Act::Off => {
                 switch(false)?;
                 ctx.out
@@ -185,12 +275,16 @@ impl Command for LockArgs {
             }
             Act::Check if !ctx.company.is_lead_or_terminal()? => {
                 return Err(Refusal::new(
-                    "co lock check: it prints the places to a lead: ask a team lead to run it",
+                    "co lock check: a member's command can't look into a closed place: ask a team lead to run it",
                 ));
             }
             Act::Check => {}
         }
-        let gaps = LockArgs::gaps(ctx, &folder)?;
+        let table = LockArgs::table(ctx)?;
+        let gaps = match self.act {
+            Act::Check => Gaps::told(ctx, table.as_ref(), &folder, self.paths)?,
+            Act::On | Act::Off => Gaps::of(ctx, table.as_ref(), &folder)?,
+        };
         for line in gaps.lines() {
             ctx.out.print(format_args!("{line}\n"))?;
         }
@@ -203,16 +297,23 @@ impl Command for LockArgs {
                 gaps.in_work
             ))?;
         }
-        Ok(match self.act {
-            Act::Check if !gaps.is_empty() || gaps.walked.unsought > 0 => {
-                ExitCode::from(NO)
-            }
-            Act::Check => {
-                ctx.out
-                    .print("nothing in the closed places reads under the lock\n")?;
-                ExitCode::SUCCESS
-            }
-            Act::On | Act::Off => ExitCode::SUCCESS,
+        if !matches!(self.act, Act::Check) {
+            return Ok(ExitCode::SUCCESS);
+        }
+        let read = gaps.is_empty() && gaps.walked.unsought == 0;
+        if read {
+            ctx.out
+                .print("nothing in the closed places reads under the lock\n")?;
+        }
+        let writing = table
+            .map(|lock| Writing::of(&lock, &folder, self.paths))
+            .transpose()?;
+        for line in writing.iter().flat_map(Writing::lines) {
+            ctx.out.print(format_args!("{line}\n"))?;
+        }
+        Ok(match read && writing.is_none_or(|found| found.is_empty()) {
+            true => ExitCode::SUCCESS,
+            false => ExitCode::from(NO),
         })
     }
 }

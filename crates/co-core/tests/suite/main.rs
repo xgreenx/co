@@ -5,6 +5,7 @@
 mod acts;
 mod at;
 mod chat;
+mod company;
 mod config;
 mod copy_files;
 mod corpus;

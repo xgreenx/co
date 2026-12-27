@@ -448,6 +448,36 @@ const FILES: [(&str, &str); 12] = [
     ("shop/tests/plain.rs", TEST),
 ];
 
+/// A folder of code that a test writes.
+pub(crate) trait Written {
+    /// Writes `text` to `file` in it.
+    fn put(&self, file: &str, text: &str) -> Outcome;
+
+    /// Writes the `Cargo.lock` of the workspace in it.
+    fn lock(&self) -> Outcome;
+}
+
+impl Written for Path {
+    fn put(&self, file: &str, text: &str) -> Outcome {
+        let path = self.join(file);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        Ok(fs::write(path, text)?)
+    }
+
+    fn lock(&self) -> Outcome {
+        let made = Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(self)
+            .output()?;
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        Ok(())
+    }
+}
+
 /// The program in a clone, with the folder of its build.
 struct Program {
     clone: TempDir,
@@ -474,22 +504,11 @@ impl Program {
 
     /// Writes the `Cargo.lock` of the workspace in `folder`.
     fn lock_in(&self, folder: &str) -> Outcome {
-        let made = Command::new(env!("CARGO"))
-            .args(["generate-lockfile", "--offline"])
-            .current_dir(self.clone.path().join(folder))
-            .output()?;
-        assert!(
-            made.status.success(),
-            "{}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        Ok(())
+        self.clone.path().join(folder).lock()
     }
 
     fn write(&self, file: &str, text: &str) -> Outcome {
-        let path = self.clone.path().join(file);
-        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
-        Ok(fs::write(path, text)?)
+        self.clone.path().put(file, text)
     }
 
     /// `co-callers compile` of the commit `commit`.

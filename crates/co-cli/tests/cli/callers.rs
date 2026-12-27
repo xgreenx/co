@@ -527,9 +527,41 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         .index(&repo, &clone, &good)
         .expect_err("the disk is full");
     assert!(
-        why.ends_with("no build starts with fewer than 1000000000"),
+        why.ends_with("no build starts with fewer than 1000000005"),
         "{why}"
     );
     assert!(!left.exists(), "what the builds left goes");
+    Ok(())
+}
+
+/// Breaks: count a change from `main` in a repository that calls its main branch otherwise; or go by the branch that the
+/// clone was told of once it is gone.
+#[test]
+fn a_change_is_counted_from_the_main_branch_that_origin_names() -> Outcome {
+    for (branch, named) in [("master", "master"), ("main", "gone")] {
+        let world = World::new()?;
+        let clone = world.folder.path().join("station");
+        clone.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        clone.run(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{branch}"),
+            &world.base,
+        ]);
+        clone.run(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            &format!("refs/remotes/origin/{named}"),
+        ]);
+        fs::write(clone.join("src/more.rs"), "fn more() {}\n")?;
+        clone.commit_all("a function");
+        let told = world.co(&["uses"])?;
+        assert!(told.stdout.contains("\"src/more.rs\""), "{branch}: {told}");
+        // Without an index each of these names the commit that it counts from.
+        for asks in ["of", "traces"] {
+            let told = world.co(&[asks])?;
+            let from = format!("no call paths at {}", &world.base[..7]);
+            assert!(told.stderr.contains(&from), "{branch}, {asks}: {told}");
+        }
+    }
     Ok(())
 }

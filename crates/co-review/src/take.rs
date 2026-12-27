@@ -16,6 +16,7 @@ use co_store::{
     Row,
     Waits,
     called::called,
+    large_row::LargeRow,
     roster::{
         CLAUDE,
         Member,
@@ -194,6 +195,10 @@ impl Takes for Task {
                 called(&member.role),
                 row.owner
             )));
+        }
+        if limits.designs_first && row.is_designed_first() {
+            let design = LargeRow { task: self, row };
+            return Some(Refusal::new(format!("{design}")));
         }
         let reach = row.repos_in(&self.repos);
         if let Some(over) = row.over(limits, &member.name, &reach) {

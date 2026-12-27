@@ -232,6 +232,9 @@ pub trait Waker: Send + Sync {
 
     /// Its last call's context in tokens.
     fn context(&self, member: &CompanySession) -> Option<u64>;
+
+    /// The context in tokens at which its conversation is compacted; none where no setting says so.
+    fn compacted_at(&self, member: &CompanySession) -> Option<u64>;
 }
 
 /// What the ringer keeps between ticks: the messages each member was woken for, each wake not ended yet, and the
@@ -252,8 +255,8 @@ pub struct RingState {
     /// process ends, so this is all that names a down member's conversation.
     #[serde(default)]
     pub resumed: BTreeMap<CompanySession, SessionId>,
-    /// By member's session, the context in tokens its wake read in its last call past `COMPACT_WINDOW`
-    /// ([`co_messages::envelope::COMPACT_WINDOW`]), which the managers were told of: they are told again only after a
+    /// By member's session, the context in tokens its wake read in its last call past the size it is
+    /// compacted at, which the managers were told of: they are told again only after a
     /// wake of the member read no more.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub large: BTreeMap<CompanySession, u64>,
@@ -810,7 +813,7 @@ impl Ringer {
     /// failed wake forgets its messages, which wake the member again after [`RETRY`]; a cut one, or one that launched
     /// nothing, at once, unless its session runs and is rung for them. A wake that launched is handed over to its
     /// member's session that runs now, if one does, however it ended; one that answered tells the managers of a
-    /// context past `COMPACT_WINDOW`. `saved` is called once the launched claude's pid is saved: a tick from then on
+    /// context past the size it is compacted at. `saved` is called once the launched claude's pid is saved: a tick from then on
     /// finds it, so one must follow for a hold that came before.
     pub fn run(&self, wake: &Wake, saved: &dyn Fn()) -> Result<Ran, StateError> {
         if let Some(why) = self.left(wake) {

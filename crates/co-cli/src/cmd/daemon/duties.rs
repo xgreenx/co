@@ -13,6 +13,7 @@ mod costs;
 mod crowded;
 mod days;
 mod deploys;
+mod design_drafts;
 mod disk_space;
 mod follow_main;
 mod github_calls;
@@ -153,6 +154,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["gripes"],
         start: |starting| starting.gripes(),
+    },
+    Timed {
+        names: &["design-drafts"],
+        start: |starting| starting.design_drafts(),
     },
     Timed {
         names: &["last-merge"],

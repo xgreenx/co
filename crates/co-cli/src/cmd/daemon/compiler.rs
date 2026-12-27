@@ -48,6 +48,14 @@ const LONGEST: Duration = Duration::from_secs(90 * 60);
 const GB: u64 = 1_000_000_000;
 /// From this many GB on, what the builds of one repository left goes: cargo removes none of it.
 const MOST_GB: u64 = 12;
+/// This many GB beyond what a run of the queue needs are free where one starts: it writes as much.
+const BEYOND_GB: u64 = 5;
+/// What starts a program behind all others: on macOS it gets the slow cores and the disk's leisure alone.
+const BEHIND: &[&str] = if cfg!(target_os = "macos") {
+    &["/usr/sbin/taskpolicy", "-b"]
+} else {
+    &["nice", "-n", "19"]
+};
 /// The variables that a build gets. The code it compiles starts programs of its own, which would read a token here.
 const KEPT: [&str; 6] = [
     "PATH",
@@ -123,7 +131,7 @@ impl OwnCompiler {
         }
         let began = Instant::now();
         let file = folder.join("index.json");
-        let words = ["nice", "-n", "19"].map(str::to_owned).into_iter().chain([
+        let words = BEHIND.iter().map(|word| (*word).to_owned()).chain([
             self.program.display().to_string(),
             "callers".to_owned(),
             "make".to_owned(),
@@ -134,9 +142,15 @@ impl OwnCompiler {
         let words = words.chain(self.fenced.then(|| "--fenced".to_owned()));
         let command = Command::new(words, LONGEST).cwd(copy).env(self.env());
         let done = System::default().run(&command)?;
+        let said = String::from_utf8_lossy(&done.stderr);
+        for line in said
+            .lines()
+            .filter(|line| line.contains(" INFO co_callers"))
+        {
+            tracing::info!(copy = %copy.display(), %commit, line, "a step of an index");
+        }
         if !done.succeeded() {
             // Its log may stand before what it says at its end.
-            let said = String::from_utf8_lossy(&done.stderr).into_owned();
             let last = said.lines().rfind(|line| !line.trim().is_empty());
             let why = last.unwrap_or("the build ended without a word");
             return Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(why)));
@@ -162,6 +176,8 @@ impl OwnCompiler {
         if let Ok(path) = std::env::join_paths(path.into_iter().chain([cargo])) {
             env.0.insert("PATH".into(), path);
         }
+        env.0
+            .insert("RUST_LOG".into(), "warn,co_callers=info".into());
         env
     }
 
@@ -170,7 +186,7 @@ impl OwnCompiler {
         let lanes = Lanes::if_there(&self.build)?;
         Ok(lanes
             .and_then(|lanes| lanes.programs_need_gb())
-            .unwrap_or_default())
+            .map_or(0, |queue| queue.saturating_add(BEYOND_GB)))
     }
 
     /// Removes what the build in `folder` left where it is too much, or where the queue's runs need the room.

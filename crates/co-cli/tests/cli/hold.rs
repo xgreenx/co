@@ -1,6 +1,6 @@
 //! `co staff hold` and `co staff lift` on the command line: the owner's words checked against what a person typed into the
 //! manager's own conversation, the staff log's line that the ringer and the daemon read, and the daemon asked to tell
-//! the members. `co staff hire` and `co staff fire` write the same log.
+//! the members. `co staff hire`, `co staff fire` and `co staff persona` write the same log.
 
 use std::{
     collections::BTreeMap,
@@ -760,6 +760,69 @@ fn only_a_manager_hires_and_never_itself() {
         )
     );
     assert_eq!(case.roster().members(), []);
+}
+
+/// A manager gives a member another persona: the command prints both, and the member's card shows the new one alone.
+/// Break: write the text to the log under another name.
+#[test]
+fn a_member_s_card_shows_the_persona_its_manager_gave_it_last() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let give = ["staff", "persona", "dev-9", "--body-file", "-"];
+    let ran = case.co("manager", &give, "You test first.\n");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        ran.out,
+        "dev-9's persona was:\nnone\n\nIt is now, and dev-9 reads it at its next start:\nYou test first.\n"
+    );
+    let ran = case.co("manager", &give, "You measure first.\n");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        ran.out,
+        "dev-9's persona was:\nYou test first.\n\nIt is now, and dev-9 reads it at its next start:\nYou measure first.\n"
+    );
+    let roster = case.roster();
+    let member = roster.by_session("local_developer").expect("on the staff");
+    let card = Card::of(member, case.folder.build()).expect("a card");
+    let text = card.text("0123456789abcdef0123456789abcdef01234567", "/opt/co", false);
+    assert!(text.contains("You measure first."), "{text}");
+    assert!(!text.contains("You test first."), "{text}");
+}
+
+/// Break: drop one of the checks, and the persona changes.
+#[test]
+fn a_persona_that_may_not_stand_is_refused() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let secret = format!("You sign in with ghp_{}", "a".repeat(36));
+    for (who, name, text, why) in [
+        (
+            "developer",
+            "dev-9",
+            "You test first.",
+            "a persona belongs to the manager",
+        ),
+        (
+            "manager",
+            "dev-8",
+            "You test first.",
+            "no member \"dev-8\" on the staff: `co staff list` names them",
+        ),
+        ("manager", "dev-9", " \n", "the persona is empty"),
+        (
+            "manager",
+            "dev-9",
+            secret.as_str(),
+            "the persona holds a credential (ghp_aa…); the staff log is pushed to the tasks branch.",
+        ),
+    ] {
+        let ran = case.co(who, &["staff", "persona", name, "--body-file", "-"], text);
+        assert_eq!((ran.code, ran.err), (Some(1), format!("co: {why}\n")));
+    }
+    let roster = case.roster();
+    assert_eq!(roster.member("dev-9").expect("on the staff").persona, "");
 }
 
 /// Break: let every member say it, or write a line that the roster doesn't read.

@@ -36,17 +36,17 @@ fn main() -> ExitCode {
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [scip, commit, index] => make(scip, commit, index),
         [word, folder, commit, index] if word == "compile" => {
-            compiled(Whose::Ours, folder, commit, index)
+            Whose::Ours.write_compiled(folder, commit, index)
         }
         [word, fenced, folder, commit, index]
             if word == "compile" && fenced == "--fenced" =>
         {
-            compiled(Whose::Fenced(Bounds::default()), folder, commit, index)
+            Whose::Fenced(Bounds::default()).write_compiled(folder, commit, index)
         }
         [word, others, folder, commit, index]
             if word == "compile" && others == "--others" =>
         {
-            compiled(Whose::Others(Bounds::default()), folder, commit, index)
+            Whose::Others(Bounds::default()).write_compiled(folder, commit, index)
         }
         _ => Err(Refusal::new(
             "co-callers <scip> <commit> <index>, or co-callers compile [--fenced|--others] <folder> <commit> <index>",
@@ -72,25 +72,39 @@ fn make(scip: &str, commit: &str, index: &str) -> Result<(), Refusal> {
     Index::of(Path::new("."), commit, &bytes, &System::default())?.write_to(index)
 }
 
-/// Writes the index of `commit`, compiled in `folder`, to `index`.
-fn compiled(
-    whose: Whose,
-    folder: &str,
-    commit: &str,
-    index: &str,
-) -> Result<(), Refusal> {
-    let refused = |error| Refusal::new(format!("{folder}: {error}"));
-    fs::create_dir_all(folder).map_err(refused)?;
-    let commit: Sha = commit
-        .parse()
-        .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
-    let build = Build {
-        clone: Path::new("."),
-        folder: &Path::new(folder).canonicalize().map_err(refused)?,
-        program: &env::current_exe().map_err(refused)?,
-        whose,
-    };
-    build.index(&commit, &System::default())?.write_to(index)
+/// Code that is compiled for its index.
+trait WritesCompiled {
+    /// Writes the index of `commit`, compiled in `folder`, to the file `index`.
+    fn write_compiled(
+        self,
+        folder: &str,
+        commit: &str,
+        index: &str,
+    ) -> Result<(), Refusal>;
+}
+
+impl WritesCompiled for Whose {
+    fn write_compiled(
+        self,
+        folder: &str,
+        commit: &str,
+        index: &str,
+    ) -> Result<(), Refusal> {
+        let refused = |error| Refusal::new(format!("{folder}: {error}"));
+        fs::create_dir_all(folder).map_err(refused)?;
+        let commit: Sha = commit
+            .parse()
+            .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
+        let build = Build {
+            clone: Path::new("."),
+            folder: &Path::new(folder).canonicalize().map_err(refused)?,
+            program: &env::current_exe().map_err(refused)?,
+            whose: self,
+        };
+        let runner = System::default();
+        let compiled = build.run(&commit, &runner)?;
+        Index::of_compiled(build.clone, commit, &compiled, &runner)?.write_to(index)
+    }
 }
 
 /// An index that goes into a file.

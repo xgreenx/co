@@ -35,15 +35,20 @@ use std::{
 use co_core::{
     Build,
     CLAUDE_CHILD,
+    Compaction,
     Env,
     Exited,
     HOST_SESSION,
     Home,
+    MANAGER,
 };
-use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
 use co_store::{
-    roster::RosterError,
+    roster::{
+        Directory,
+        DirectoryError,
+        RosterError,
+    },
     store::ReadStore,
 };
 use co_sys::{
@@ -94,9 +99,10 @@ pub struct WakeEnv {
 impl WakeEnv {
     /// The environment of `member`'s wake, keeping [`KEPT`] of `parent`, the watcher's own: what a claude that signs in starts with, its member id,
     /// `CO_WATCHER_WAKE`, which keeps a mod that delivers from listening in a run whose prompt already
-    /// names the messages, and the context it compacts itself at.
+    /// names the messages, and the `window` it compacts itself in, if any.
     pub fn of(
         member: &str,
+        window: Option<u64>,
         parent: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> WakeEnv {
         let kept = parent
@@ -107,11 +113,10 @@ impl WakeEnv {
         vars.extend([
             (HOST_SESSION.into(), member.into()),
             (WAKE.into(), "1".into()),
-            (
-                "CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(),
-                COMPACT_WINDOW.to_string().into(),
-            ),
         ]);
+        vars.extend(
+            window.map(|window| (Compaction::VARIABLE.into(), window.to_string().into())),
+        );
         WakeEnv { vars }
     }
 
@@ -281,6 +286,34 @@ impl Resume {
         Printed::of(&self.folder, member)?.context()
     }
 
+    /// The context at which the conversation of the member whose session is `session` is compacted, by its role in
+    /// `store`; none where the settings name no size.
+    pub fn compacted_at(&self, store: &ReadStore, session: &str) -> Option<u64> {
+        let role = Resume::role(store, session)
+            .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: the member's role did not read"))
+            .ok()?;
+        self.compaction(role.as_deref())
+            .map(|compaction| compaction.at)
+    }
+
+    /// The role of the member whose session is `session`: the staff's, else a manager's where an open task names it one.
+    fn role(store: &ReadStore, session: &str) -> Result<Option<String>, DirectoryError> {
+        if let Some(member) = store.roster()?.by_session(session) {
+            return Ok(Some(member.role.clone()));
+        }
+        let manages = Directory::load(store)?.is_manager(session);
+        Ok(manages.then(|| MANAGER.to_owned()))
+    }
+
+    /// When the conversations of `role` are compacted; none, too, where the settings do not read, so a member still wakes.
+    fn compaction(&self, role: Option<&str>) -> Option<Compaction> {
+        self.build
+            .compaction(role)
+            .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: no size to compact at was read"))
+            .ok()
+            .flatten()
+    }
+
     /// Runs claude once with `argv`: its exit code, negative for a signal, and what it printed on standard error.
     fn run(
         &self,
@@ -307,7 +340,8 @@ impl Resume {
             .stdout(out)
             .stderr(err.try_clone().map_err(cannot)?)
             .new_session();
-        WakeEnv::of(wake.member, self.env.iter().cloned()).apply(&mut command);
+        let window = self.compaction(None).map(|compaction| compaction.window);
+        WakeEnv::of(wake.member, window, self.env.iter().cloned()).apply(&mut command);
         let mut claude = Claude(command.spawn().map_err(cannot)?);
         if let Err(e) = launched(claude.0.id()) {
             claude.stop();

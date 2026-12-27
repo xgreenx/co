@@ -17,11 +17,11 @@ use co_core::{
     GitDir,
     IfThere as _,
     MemberName,
-    ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
     Repo,
     RoleSettings,
+    company::main_ref,
     daemon::{
         Route,
         Serves,
@@ -231,10 +231,11 @@ impl RoleSetups {
                 self.main.display()
             ))
         })?;
-        let commit = git.commit(ORIGIN_MAIN).ok_or_else(|| {
+        let commit = git.commit(main_ref()).ok_or_else(|| {
             Refusal::new(format!(
-                "page.roles: {} has no {ORIGIN_MAIN}",
-                self.main.display()
+                "page.roles: {} has no {}",
+                self.main.display(),
+                main_ref()
             ))
         })?;
         let main = TaskPin::new(&self.main, &commit);
