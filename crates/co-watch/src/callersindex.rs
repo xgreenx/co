@@ -1,5 +1,5 @@
 //! The index of who calls whom at the newest state of main of each repository with an open request, which the daemon
-//! compiles from its own copy and `co callers` answers from. A branch is answered by that index and its changed files.
+//! compiles from its own copy, and that of the head of each such request, which goes on from main's build.
 
 use std::{
     collections::{
@@ -93,6 +93,23 @@ pub struct UnderReview {
     pub base: String,
     /// Whether the company opened it: a stranger who may write opens one from a branch of the repository's own too.
     pub ours: bool,
+    /// Whether it is a draft.
+    pub draft: bool,
+}
+
+/// Why a commit has no index.
+trait Stands {
+    /// Whether that still holds for `version` of this program at `now`, so that nobody tries again.
+    fn stands(&self, version: &str, now: Timestamp) -> bool;
+}
+
+impl Stands for Missing {
+    fn stands(&self, version: &str, now: Timestamp) -> bool {
+        match &self.tried {
+            Some(tried) => tried == version,
+            None => self.at + AGAIN > now,
+        }
+    }
 }
 
 /// Tells the requests under review.
@@ -100,8 +117,7 @@ pub trait Reviewed: Send + Sync {
     /// Each repository that may have one.
     fn repositories(&self) -> BTreeSet<Repo>;
 
-    /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while they are not
-    /// known.
+    /// Each open request of `repo` whose branch is the repository's own; none while they are not known.
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
 
@@ -126,16 +142,31 @@ pub enum Unmade {
     ForNow(String),
 }
 
+/// The folder that a build goes on in: each holds what the last build there left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    /// That of the main branch.
+    Main,
+    /// That of the open request of this number, which begins as a copy of main's.
+    Request(u64),
+}
+
 /// Makes the index of a commit on this machine.
 pub trait Compiles: Send {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of `commit` of `repo`, which the repository at `copy` holds; else why there is none.
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade>;
+    /// The index of `commit` of `repo`, which the repository at `copy` holds, built at `place`; else why there is none.
+    fn index(
+        &self,
+        repo: &Repo,
+        place: Place,
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, Unmade>;
 
-    /// Removes what the builds of each repository left that is none of `repos`.
-    fn keep_only(&self, repos: &BTreeSet<Repo>);
+    /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not.
+    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>);
 }
 
 /// What tells the duty of a push.
@@ -287,29 +318,34 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         Ok(self.heard.rung.taken())
     }
 
-    /// The traces come first, since a build takes minutes. One repository that fails keeps none of the others back.
+    /// One repository that fails keeps none of the others back.
     fn pass(
         &mut self,
         _told: &mut KeepsNothing,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CallersIndexError> {
         let repos = self.reviewed.repositories();
-        // While the requests are not known, neither is what no build needs any more.
-        if repos
+        let open: Option<BTreeMap<Repo, BTreeSet<u64>>> = repos
             .iter()
-            .any(|repo| self.reviewed.under_review(repo).is_some())
-        {
-            self.compiler.keep_only(&repos);
+            .map(|repo| {
+                let requests = self.reviewed.under_review(repo)?;
+                let numbers = requests.iter().map(|request| request.pr.number);
+                Some((repo.clone(), numbers.collect()))
+            })
+            .collect();
+        // While the requests are not known, neither is what no build needs any more.
+        if let Some(open) = open {
+            self.compiler.keep_only(&open);
         }
         self.without.retain(|repo, _| repos.contains(repo));
-        let mut kept = Ok(());
-        for repo in &repos {
-            kept = kept.and(self.trace(repo));
-        }
-        kept = kept.and(self.fetch_beside(now));
+        let mut kept = self.fetch_beside(now);
         let projects = Projects::of(&self.build)?;
         for repo in &repos {
             kept = kept.and(self.keep(repo, &projects, now));
+            if projects.of_repo(repo).next().is_some() {
+                kept = kept.and(self.watched(repo).build_heads(now));
+            }
+            kept = kept.and(self.trace(repo));
         }
         kept.map(|()| Vec::new())
     }
@@ -400,10 +436,7 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        if self.watched(repo).build(&newest, now)? {
-            self.trace(repo)?;
-        }
-        Ok(())
+        self.watched(repo).build(&newest, now)
     }
 
     /// Keeps the traces of each request of `repo` that has none, but for the heads that no index stands before.
@@ -433,10 +466,7 @@ impl<G: GitHub> Watched<'_, G> {
         let shelf = self.shelf();
         let gave_none = shelf.missing()?.is_some_and(|missing| {
             missing.commit.as_ref() == Some(&newest)
-                && match &missing.tried {
-                    Some(version) => *version == self.duty.version,
-                    None => missing.at + AGAIN > now,
-                }
+                && missing.stands(&self.duty.version, now)
         });
         if gave_none || shelf.holds(&newest)? {
             return Ok(None);
@@ -446,37 +476,107 @@ impl<G: GitHub> Watched<'_, G> {
             // Where git gives no answer, the build says why.
             Ok(_) | Err(NoWorkspace::Run(_)) => return Ok(Some(newest)),
         };
-        shelf.keep_missing(&Missing {
-            commit: Some(newest),
+        shelf.keep_missing(&self.nothing(newest, &nothing, now))?;
+        Ok(None)
+    }
+
+    /// That cargo has nothing to compile at `commit`.
+    fn nothing(&self, commit: Sha, nothing: &NoWorkspace, now: Timestamp) -> Missing {
+        Missing {
+            commit: Some(commit),
             at: now,
             why: nothing.to_string(),
             tried: Some(self.duty.version.clone()),
             no_code: matches!(nothing, NoWorkspace::NoRust),
-        })?;
-        Ok(None)
+        }
     }
 
-    /// Makes the index of `commit` and keeps it, or why there is none: says whether there is one.
-    fn build(&self, commit: &Sha, now: Timestamp) -> Result<bool, CallersIndexError> {
+    /// Makes the index of `commit` at `place`, or says why there is none.
+    fn make(&self, place: Place, commit: &Sha, now: Timestamp) -> Result<Index, Missing> {
         let copy = Mirrors::git_dir(&self.duty.mirrors.folder, self.repo);
-        match self.duty.compiler.index(self.repo, &copy, commit) {
-            Ok(index) => {
-                self.shelf().keep(&index)?;
-                Ok(true)
+        let made = self.duty.compiler.index(self.repo, place, &copy, commit);
+        made.map_err(|why| {
+            tracing::warn!(repo = %self.repo, ?place, %commit, %why, "no index of callers");
+            Missing {
+                commit: Some(commit.clone()),
+                at: now,
+                why: why.to_string(),
+                tried: matches!(why, Unmade::ByCommit(_))
+                    .then(|| self.duty.version.clone()),
+                no_code: false,
             }
-            Err(why) => {
-                tracing::warn!(repo = %self.repo, %commit, %why, "no index of callers");
-                self.shelf().keep_missing(&Missing {
-                    commit: Some(commit.clone()),
-                    at: now,
-                    why: why.to_string(),
-                    tried: matches!(why, Unmade::ByCommit(_))
-                        .then(|| self.duty.version.clone()),
-                    no_code: false,
-                })?;
-                Ok(false)
+        })
+    }
+
+    /// Makes the index of `commit`, one of main, and keeps it, or why there is none.
+    fn build(&self, commit: &Sha, now: Timestamp) -> Result<(), CallersIndexError> {
+        match self.make(Place::Main, commit, now) {
+            Ok(index) => self.shelf().keep(&index)?,
+            Err(why) => self.shelf().keep_missing(&why)?,
+        }
+        Ok(())
+    }
+
+    /// Keeps the index of the head of each open request of ours, or why it has none, and before it that of the commit where
+    /// its branch began: what the head brings is told by the two. The author waits for it, so no run of the queue goes
+    /// first. A stranger's code runs nowhere here: its build scripts could do what they like.
+    fn build_heads(&self, now: Timestamp) -> Result<(), CallersIndexError> {
+        let shelf = self.shelf();
+        let Some(mut requests) = self.duty.reviewed.under_review(self.repo) else {
+            return Ok(());
+        };
+        requests.retain(|request| request.ours);
+        shelf.keep_heads(&requests.iter().map(|one| one.head.clone()).collect())?;
+        let mut due = Vec::new();
+        for request in requests {
+            let missing = shelf.unmade(&request.head)?;
+            let gave_none =
+                missing.is_some_and(|missing| missing.stands(&self.duty.version, now));
+            if !gave_none && !shelf.holds(&request.head)? {
+                due.push(request);
             }
         }
+        if due.is_empty() {
+            return Ok(());
+        }
+        let copy = self.duty.mirrors.of(self.repo);
+        copy.fetch(
+            &due.iter().map(|request| request.base.clone()).collect(),
+            &due.iter().map(|request| request.pr.number).collect(),
+        )?;
+        let mut kept = Ok(());
+        for request in &due {
+            kept = kept.and(self.build_head(&shelf, &copy, request, now));
+        }
+        kept
+    }
+
+    /// The same for `request` alone, whose commits `copy` holds.
+    fn build_head(
+        &self,
+        shelf: &Shelf,
+        copy: &Mirror<'_>,
+        request: &UnderReview,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        let head = &request.head;
+        if let Err(nothing @ (NoWorkspace::NoRust | NoWorkspace::NoLock)) =
+            Workspaces::of(copy.git_dir(), head, &System::default())
+        {
+            let nothing = self.nothing(head.clone(), &nothing, now);
+            return Ok(shelf.keep_unmade(head, &nothing)?);
+        }
+        if let Some(base) = copy.fork(&copy.base(&request.base)?, head)?
+            && !shelf.holds(&base)?
+            && let Ok(index) = self.make(Place::Main, &base, now)
+        {
+            shelf.keep(&index)?;
+        }
+        match self.make(Place::Request(request.pr.number), head, now) {
+            Ok(index) => shelf.keep_head(&index)?,
+            Err(why) => shelf.keep_unmade(head, &why)?,
+        }
+        Ok(())
     }
 
     /// Keeps the traces of each request under review at its head, by the nearest index before it. One that gets none keeps

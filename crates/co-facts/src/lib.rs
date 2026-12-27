@@ -143,6 +143,9 @@ pub struct Item {
     pub derives: Vec<u32>,
     /// Whether it is a test or serves tests alone.
     pub test: bool,
+    /// Whether it may run though no code names it: a trait asks for it, a macro made it, an attribute gives it to a
+    /// framework, or it is there under a feature for tests.
+    pub handed: bool,
     /// The trait's item that it stands for in an `impl`, by its path's number.
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.

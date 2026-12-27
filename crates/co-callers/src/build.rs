@@ -208,7 +208,7 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
-        index.lints = Some(Lints::of(&compiled.facts, &known));
+        index.lints = Some(Lints::of(&compiled.facts, &known, &index.items));
         index.outside = Some(compiled.outside.clone());
         index.gaps.extend(compiled.written.first().map(|name| {
             format!(

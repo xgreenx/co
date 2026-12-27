@@ -73,12 +73,12 @@ pub use reaches::{
     Source,
     Step,
     Trace,
-    Uncalled,
     WIDE,
     Way,
 };
 pub use scip::NotScip;
 pub use shelf::{
+    Brought,
     Missing,
     Shelf,
     ShelfError,

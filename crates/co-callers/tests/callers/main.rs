@@ -9,7 +9,6 @@ mod fence;
 mod lints;
 mod newcode;
 mod page;
-mod uncalled;
 mod uses;
 
 use co_callers::{

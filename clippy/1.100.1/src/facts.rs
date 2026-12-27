@@ -24,6 +24,7 @@ use co_facts::{
     Use,
     Variant,
 };
+use rustc_attr_ir::CfgEntry;
 use rustc_hir::{
     Attribute,
     BodyId,
@@ -46,6 +47,7 @@ use rustc_hir::{
         LOCAL_CRATE,
         LocalDefId,
     },
+    find_attr,
     intravisit::{
         self,
         Visitor,
@@ -104,6 +106,9 @@ const TOLD: [&str; 6] = [
     "std::thread::functions::spawn",
 ];
 
+/// What the name of a feature for tests has in it.
+const FOR_TESTS: [&str; 2] = ["fixture", "test"];
+
 /// The compiler's answers to whom an item uses.
 pub(crate) trait Reads<'tcx> {
     /// Leaves the facts of the crate beside what the compiler makes of it.
@@ -135,6 +140,9 @@ pub(crate) trait Reads<'tcx> {
 
     /// Whether the compiler's test harness adds `id`: the `main` of a test program, and a constant for each test.
     fn is_of_harness(self, id: LocalDefId) -> bool;
+
+    /// Whether `id` runs though no code names it: a trait asks for it, a macro made it, or a feature for tests holds it.
+    fn is_run_by_others(self, id: LocalDefId) -> bool;
 
     /// Whether `id` belongs to the standard library.
     fn is_standard(self, id: DefId) -> bool;
@@ -214,6 +222,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             tcx: self,
             uses: &mut uses,
         });
+        let written = self.written();
         let mut items = Vec::new();
         let mut paths = Paths::default();
         for id in self.hir_crate_items(()).definitions() {
@@ -229,6 +238,9 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 .map_or_else(|| self.def_span(id), |name| name.span);
             let (file, line, _) = self.lines(name);
             let (first, last) = self.whole(hir);
+            let place = (file, line);
+            let handed = self.is_run_by_others(id) || written.handed.contains(&place);
+            let (file, line) = place;
             let mut uses = uses.remove(&id).unwrap_or_default();
             self.held_by(id, line, &mut uses);
             let path = self.path_of(id.to_def_id());
@@ -249,6 +261,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                     .map(|of| paths.number(self.path_of(of)))
                     .collect(),
                 test: is_in_test(self, hir),
+                handed,
                 implements: self
                     .opt_associated_item(id.to_def_id())
                     .and_then(|item| item.trait_item_def_id())
@@ -268,7 +281,6 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             .iter()
             .map(|item| (item.file.as_str(), item.line))
             .collect();
-        let written = self.written();
         let left_out = written.left_out(&known);
         let mut finds = self.free_functions(&written);
         finds.extend(written.finds);
@@ -497,6 +509,20 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             })
     }
 
+    fn is_run_by_others(self, id: LocalDefId) -> bool {
+        let is_of_trait = self.trait_of_assoc(id.to_def_id()).is_some()
+            || self
+                .opt_associated_item(id.to_def_id())
+                .is_some_and(|item| item.trait_item_def_id().is_some());
+        let hir = self.local_def_id_to_hir_id(id);
+        let mut around = iter::once(hir).chain(self.hir_parent_id_iter(hir));
+        is_of_trait
+            || self.def_span(id).from_expansion()
+            || around.any(|id| {
+                find_attr!(self, id, CfgTrace(all) if all.iter().any(|(cfg, _)| cfg.is_for_tests()))
+            })
+    }
+
     fn is_standard(self, id: DefId) -> bool {
         STANDARD.contains(&self.crate_name(id.krate).as_str())
     }
@@ -511,6 +537,25 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         let line = |line: usize| u32::try_from(line).unwrap_or(u32::MAX);
         let file = begins.file.name.prefer_local_unconditionally().to_string();
         (file, line(begins.line), line(ends.line))
+    }
+}
+
+/// The condition of a `cfg` attribute.
+trait Condition {
+    /// Whether it asks for a feature that only tests switch on.
+    fn is_for_tests(&self) -> bool;
+}
+
+impl Condition for CfgEntry {
+    fn is_for_tests(&self) -> bool {
+        match self {
+            CfgEntry::All(parts, _) => parts.iter().any(Condition::is_for_tests),
+            CfgEntry::Any(parts, _) => parts.iter().all(Condition::is_for_tests),
+            CfgEntry::NameValue { name, value: Some(value), .. } => {
+                name.as_str() == "feature" && FOR_TESTS.iter().any(|word| value.as_str().contains(word))
+            }
+            _ => false,
+        }
     }
 }
 

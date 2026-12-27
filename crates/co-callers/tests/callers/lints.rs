@@ -58,8 +58,65 @@ impl Heats for Oven {
     }
 }
 
+pub fn idle() {}
+
+fn size() -> u8 {
+    4
+}
+";
+
+/// What the library loses: `cool` calls `size` before the change alone.
+const COOLED: &str = "
+pub fn cool(_: u8) -> bool {
+    size() > 3
+}
+";
+
+/// What it gets.
+const COOLS: &str = "
 pub fn cool(_: u8) -> bool {
     true
+}
+
+pub fn lonely() -> u8 {
+    below()
+}
+
+fn below() -> u8 {
+    8
+}
+
+#[must_use]
+#[inline]
+pub fn again(times: u8) -> u8 {
+    if times > 0 { again(times - 1) } else { 0 }
+}
+
+pub fn tested() {}
+
+#[test]
+fn a_test() {
+    tested();
+}
+
+#[unsafe(no_mangle)]
+pub fn handed() {}
+
+#[cfg(feature = \"test-helpers\")]
+pub mod helpers {
+    pub fn helps() {}
+}
+
+pub trait Reads {
+    fn read(&self) -> u8 {
+        1
+    }
+}
+
+impl Reads for Oven {
+    fn read(&self) -> u8 {
+        2
+    }
 }
 ";
 
@@ -237,8 +294,14 @@ fn compiled() -> Outcome<[Index; 2]> {
             &package("serde_derive", "[lib]\nproc-macro = true\n"),
         ),
         ("serde_derive/src/lib.rs", SERDE_DERIVE),
-        ("oven/Cargo.toml", &package("oven", "")),
-        ("oven/src/lib.rs", OVEN),
+        (
+            "oven/Cargo.toml",
+            &package(
+                "oven",
+                "[features]\ndefault = [\"test-helpers\"]\ntest-helpers = []\n",
+            ),
+        ),
+        ("oven/src/lib.rs", &[OVEN, COOLED].concat()),
         (
             "shop/Cargo.toml",
             &package(
@@ -248,11 +311,16 @@ fn compiled() -> Outcome<[Index; 2]> {
         ),
         ("shop/src/count.rs", &count("one")),
         ("shop/src/more.rs", ""),
+        (
+            "shop/src/main.rs",
+            "fn main() {\n    shop::stood(&oven::Oven);\n}\n",
+        ),
         ("shop/src/lib.rs", &of(BEFORE)),
     ])?;
     let before = program.indexed()?;
     program.write("shop/src/lib.rs", &of(AFTER))?;
     program.write("shop/src/more.rs", &count("other"))?;
+    program.write("oven/src/lib.rs", &[OVEN, COOLS].concat())?;
     Ok([before, program.indexed()?])
 }
 
@@ -325,10 +393,33 @@ fn a_block_that_the_change_copies_is_named_with_the_other_one() {
     );
 }
 
+/// `size` stands in a file that this names as left alone. Breaks: name `below`, whose caller nobody calls; take a test or
+/// the function itself for a caller; name `idle`, which nobody called before
+/// either, though no program used its library then; read no attribute; or name what a trait
+/// asks for.
+#[test]
+fn what_nothing_outside_tests_calls_is_named() {
+    let [before, after] = &*TWO;
+    let finds = after.brings(before, &BTreeSet::new());
+    let finds = finds.expect("our clippy made both").into_iter();
+    let of_oven = finds.filter(|find| find.file == "oven/src/lib.rs");
+    assert_eq!(
+        of_oven.map(|find| find.says).collect::<Vec<_>>(),
+        [
+            "the change takes the last caller of `size` outside tests",
+            "nothing outside tests calls the new `lonely`",
+            "nothing outside tests calls the new `again`",
+            "nothing outside tests calls the new `tested`",
+        ]
+    );
+}
+
 /// Break: tell what stands in a file that the change leaves alone.
 #[test]
 fn a_file_that_the_change_leaves_alone_brings_nothing() {
     let [before, after] = &*TWO;
-    let finds = after.brings(before, &BTreeSet::from(["oven/src/lib.rs"]));
-    assert_eq!(finds, Some(Vec::new()));
+    let finds = after.brings(before, &BTreeSet::from(["oven/Cargo.toml"]));
+    let mut finds = finds.expect("our clippy made both");
+    finds.retain(|find| find.lint != "no-caller");
+    assert_eq!(finds, []);
 }

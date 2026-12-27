@@ -53,10 +53,6 @@ impl Tongue {
         if Tongue::is_made(text) {
             return Vec::new();
         }
-        let uses = match self {
-            Tongue::Rust => "use",
-            Tongue::Script | Tongue::Solidity => "import",
-        };
         let (mut counted, mut skips, mut last) = (Vec::new(), false, 0);
         let mut words = self.words(text).into_iter().peekable();
         while let Some(word) = words.next() {
@@ -66,14 +62,14 @@ impl Tongue {
             let called = words
                 .peek()
                 .is_some_and(|next| ["(", "."].contains(&next.text));
-            skips |= begins && word.text == uses && !called;
+            skips |= begins && word.text == "import" && !called;
             // A formatter puts a comma behind the last of a list that it breaks into lines.
             let closes = |next: &&Word<'_>| [")", "]", "}"].contains(&next.text);
             let trails = word.text == "," && words.peek().filter(closes).is_some();
             if !skips && !trails {
                 counted.push(word);
             }
-            let whence = self != Tongue::Rust && word.text.starts_with(['"', '\'']);
+            let whence = word.text.starts_with(['"', '\'']);
             skips &= word.text != ";" && !whence;
         }
         counted

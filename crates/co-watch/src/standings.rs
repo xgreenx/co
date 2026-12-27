@@ -475,8 +475,7 @@ impl Told {
         self.requests.keys().map(|pr| pr.repo.clone()).collect()
     }
 
-    /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while one of them is
-    /// not read yet.
+    /// Each open request of `repo` whose branch is the repository's own; none while one of them is not read yet.
     pub(crate) fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
         self.at?;
         let requests = self
@@ -486,12 +485,13 @@ impl Told {
         let read: Option<Vec<_>> = requests
             .map(|(pr, one)| Some((pr, one.ci.as_ref()?)))
             .collect();
-        let own = read?.into_iter().filter(|(_, ci)| !ci.draft && !ci.cross);
+        let own = read?.into_iter().filter(|(_, ci)| !ci.cross);
         let told = own.map(|(pr, ci)| UnderReview {
             pr: pr.clone(),
             head: ci.head.clone(),
             base: ci.base.clone(),
             ours: ci.opener.opened_by_us(),
+            draft: ci.draft,
         });
         Some(told.collect())
     }

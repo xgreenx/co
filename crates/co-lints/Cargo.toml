@@ -18,14 +18,11 @@ co-core.workspace = true
 cpd-core.workspace = true
 # hex, sha2: the sum of a compiler's file.
 hex.workspace = true
-proc-macro2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 similar.workspace = true
-syn.workspace = true
 thiserror.workspace = true
-toml.workspace = true
 tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true
 
@@ -33,6 +30,7 @@ tree-sitter-typescript.workspace = true
 # cargo_metadata: the manifests of the workspace's crates, for the rules between them.
 cargo_metadata.workspace = true
 tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

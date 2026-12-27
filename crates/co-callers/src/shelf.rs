@@ -4,10 +4,10 @@
 use crate::{
     Answer,
     Asked,
+    Find,
     Index,
     Source,
     Traces,
-    Uncalled,
     index::FORM,
 };
 use co_core::{
@@ -34,7 +34,10 @@ use serde::{
     Serialize,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt::{
         self,
         Display,
@@ -78,8 +81,14 @@ const MISSING: &str = "missing.json";
 /// Why a branch is not followed that left main before the oldest index: none of so old a commit is made any more.
 const OLDER: &str =
     "the branch left the main one before the oldest index; merge the main branch into it";
+/// Why the lints of Rust compare a head with nothing.
+const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 /// The folder where a program before this one kept an index of each branch.
 const BRANCHES: &str = "branches";
+/// The folder of the indexes of the open requests' heads, and of the reasons why one has none.
+const HEADS: &str = "heads";
+/// The ending of such a reason.
+const REASON: &str = ".json";
 
 /// Why a repository's newest commit has no index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +123,17 @@ impl Display for Why {
             Why::Hindered(why) => f.write_str(why),
         }
     }
+}
+
+/// What a change brings by the lints of Rust, which read the index of its head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Brought {
+    /// What they find.
+    Finds(Vec<Find>),
+    /// The head waits for its build.
+    NotYet,
+    /// The head has no index or nothing to compare it with: why, in one sentence.
+    Never(String),
 }
 
 /// The file of an index, in the order in which they were written.
@@ -178,8 +198,54 @@ impl Shelf {
 
     /// Whether it has the index of `commit`.
     pub fn holds(&self, commit: &Sha) -> Result<bool, ShelfError> {
-        let path = self.path(commit);
-        path.try_exists().map_err(failed(&path))
+        let there = |path: PathBuf| path.try_exists().map_err(failed(&path));
+        Ok(there(self.path(commit))? || there(self.of_head(commit, &Shelf::ending()))?)
+    }
+
+    /// Keeps `index`, that of an open request's head, for as long as [`Shelf::keep_heads`] names its commit.
+    pub fn keep_head(&self, index: &Index) -> Result<(), ShelfError> {
+        self.folder
+            .join(HEADS)
+            .make_own()
+            .map_err(failed(&self.folder))?;
+        self.of_head(index.commit(), &Shelf::ending())
+            .pack(index.written())?;
+        let unmade = self.of_head(index.commit(), REASON);
+        fs::remove_file(&unmade)
+            .if_there()
+            .map_err(failed(&unmade))
+            .map(drop)
+    }
+
+    /// Keeps why the head `commit` of an open request has no index, for as long.
+    pub fn keep_unmade(&self, commit: &Sha, why: &Missing) -> Result<(), ShelfError> {
+        self.folder
+            .join(HEADS)
+            .make_own()
+            .map_err(failed(&self.folder))?;
+        self.of_head(commit, REASON).write_missing(why)
+    }
+
+    /// Why the head `commit` of an open request has no index; none where it has one or nobody tried yet.
+    pub fn unmade(&self, commit: &Sha) -> Result<Option<Missing>, ShelfError> {
+        self.of_head(commit, REASON).read_missing()
+    }
+
+    /// Lets go of what stands for a head that is none of `open`.
+    pub fn keep_heads(&self, open: &BTreeSet<Sha>) -> Result<(), ShelfError> {
+        for (name, path) in self.folder.join(HEADS).files()? {
+            let commit = [Shelf::ending().as_str(), REASON]
+                .iter()
+                .find_map(|ending| name.strip_suffix(ending)?.parse::<Sha>().ok());
+            if commit.is_none_or(|commit| !open.contains(&commit)) {
+                fs::remove_file(&path).if_there().map_err(failed(&path))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn of_head(&self, commit: &Sha, ending: &str) -> PathBuf {
+        self.folder.join(HEADS).join(format!("{commit}{ending}"))
     }
 
     /// Whether it has no index at all.
@@ -190,17 +256,12 @@ impl Shelf {
     /// Keeps why the newest commit has no index, until one is kept.
     pub fn keep_missing(&self, missing: &Missing) -> Result<(), ShelfError> {
         self.folder.make_own().map_err(failed(&self.folder))?;
-        let path = self.folder.join(MISSING);
-        let text = serde_json::to_vec(missing).map_err(garbled(&path))?;
-        path.replace_with(&text).map_err(failed(&path))
+        self.folder.join(MISSING).write_missing(missing)
     }
 
     /// Why the newest commit has no index; none where it has one or nobody tried yet.
     pub fn missing(&self) -> Result<Option<Missing>, ShelfError> {
-        let path = self.folder.join(MISSING);
-        let text = fs::read(&path).if_there().map_err(failed(&path))?;
-        text.map(|text| serde_json::from_slice(&text).map_err(garbled(&path)))
-            .transpose()
+        self.folder.join(MISSING).read_missing()
     }
 
     /// Why a commit is followed by none of these indexes: it is older than each, or the reason that there is none. None
@@ -270,23 +331,32 @@ impl Shelf {
         Ok(index.map(|index| index.traces(asked, runner)).transpose()?)
     }
 
-    /// What `asked` adds or leaves behind without a caller outside tests, by the index of its base or of the nearest commit
-    /// before that has one; none without one. That of its head no longer knows the calls that it took out,
-    /// and settles which item a new line names.
-    pub fn uncalled(
+    /// What the change of `asked` to the files `touched` brings by the lints of Rust.
+    pub fn brings(
         &self,
         asked: &Asked<'_>,
+        touched: &BTreeSet<&str>,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Vec<Uncalled>>, ShelfError> {
-        let index = match self.read(&asked.base)? {
+    ) -> Result<Brought, ShelfError> {
+        let Some(head) = self.read(&asked.head)? else {
+            return Ok(match self.unmade(&asked.head)? {
+                Some(missing) => Brought::Never(missing.why),
+                None => Brought::NotYet,
+            });
+        };
+        let base = match self.read(&asked.base)? {
             None => self.before(asked, runner)?,
             index => index,
         };
-        let Some(index) = index else {
-            return Ok(None);
-        };
-        let head = self.read(&asked.head)?;
-        Ok(Some(index.uncalled(asked, head.as_ref(), runner)?))
+        let finds = base.and_then(|base| {
+            let mut finds = head.brings(&base, touched)?;
+            // An older base has the calls that others took out since.
+            if *base.commit() != asked.base {
+                finds.retain(|find| touched.contains(find.file.as_str()));
+            }
+            Some(finds)
+        });
+        Ok(finds.map_or_else(|| Brought::Never(NO_BASE.to_owned()), Brought::Finds))
     }
 
     fn nearest(
@@ -330,7 +400,10 @@ impl Shelf {
 
     /// The index of `commit`; none where none is kept.
     fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
-        let index = self.path(commit).unpack(Index::read)?;
+        let index = match self.path(commit).unpack(Index::read)? {
+            None => self.of_head(commit, &Shelf::ending()).unpack(Index::read)?,
+            index => index,
+        };
         let source = self.source;
         Ok(index.map(|index| Index { source, ..index }))
     }
@@ -435,6 +508,12 @@ impl TraceShelf {
 
 /// A folder of packed files, or one of them.
 trait Packed {
+    /// Writes `missing` there.
+    fn write_missing(&self, missing: &Missing) -> Result<(), ShelfError>;
+
+    /// What stands there; none where there is no file.
+    fn read_missing(&self) -> Result<Option<Missing>, ShelfError>;
+
     /// What the folder holds, each with its name; nothing where there is no folder.
     fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError>;
 
@@ -449,6 +528,17 @@ trait Packed {
 }
 
 impl Packed for PathBuf {
+    fn write_missing(&self, missing: &Missing) -> Result<(), ShelfError> {
+        let text = serde_json::to_vec(missing).map_err(garbled(self))?;
+        self.replace_with(&text).map_err(failed(self))
+    }
+
+    fn read_missing(&self) -> Result<Option<Missing>, ShelfError> {
+        let text = fs::read(self).if_there().map_err(failed(self))?;
+        text.map(|text| serde_json::from_slice(&text).map_err(garbled(self)))
+            .transpose()
+    }
+
     fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError> {
         let Some(files) = fs::read_dir(self).if_there().map_err(failed(self))? else {
             return Ok(Vec::new());

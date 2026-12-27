@@ -108,6 +108,9 @@ pub struct Linted {
     pub finds: Vec<Found>,
     /// What did not read, a line each with why; nothing is said of that.
     pub unread: Vec<String>,
+    /// Whether some have not looked yet and will, once the head is built.
+    #[serde(default)]
+    pub waits: bool,
 }
 
 impl Linted {
@@ -116,6 +119,7 @@ impl Linted {
         self.read.extend(other.read);
         self.finds.extend(other.finds);
         self.unread.extend(other.unread);
+        self.waits |= other.waits;
         self
     }
 

@@ -14,6 +14,7 @@ use co_core::{
 };
 use co_watch::callersindex::{
     Compiles as _,
+    Place,
     Unmade,
 };
 
@@ -57,26 +58,32 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     fill(world.path())?;
     let commit = "a".repeat(40).parse()?;
     let why = compiler
-        .index(&"acme/station".parse()?, world.path(), &commit)
+        .index(&"acme/station".parse()?, Place::Main, world.path(), &commit)
         .expect_err("the disk is full");
     assert!(
         matches!(&why, Unmade::ForNow(why) if why.ends_with("no build starts with fewer than 1000000002")),
         "{why}"
     );
-    for repo in ["acme/station/target", "other/yard"] {
+    for repo in ["acme/station", "other/yard"] {
         assert!(!compiler.folder.join(repo).exists(), "{repo}");
     }
     Ok(())
 }
 
-/// Breaks: keep what the builds of a repository out of work left; or drop that of one in work.
+/// Breaks: keep what the builds of a repository out of work or of a closed request left; or drop that of one in work.
 #[test]
-fn what_builds_left_goes_with_the_work_on_a_repository() -> Outcome {
+fn what_builds_left_goes_with_the_work_on_a_repository_and_a_request() -> Outcome {
     let world = tempfile::tempdir()?;
-    let compiler = compiler(world.path(), &["acme/station", "acme/yard"])?;
-    compiler.keep_only(&["acme/station".parse()?].into());
-    assert!(compiler.folder.join("acme/station/target").exists());
-    assert!(!compiler.folder.join("acme/yard").exists());
+    let left = [
+        "acme/station/main",
+        "acme/station/7",
+        "acme/station/8",
+        "acme/yard",
+    ];
+    let compiler = compiler(world.path(), &left)?;
+    compiler.keep_only(&[("acme/station".parse()?, [7].into())].into());
+    let stands = left.map(|folder| compiler.folder.join(folder).exists());
+    assert_eq!(stands, [true, true, false, false]);
     Ok(())
 }
 
@@ -126,18 +133,20 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         ..compiler(world.path(), &[])?
     };
     let repo = "acme/station".parse()?;
-    let index = compiler.index(&repo, &clone, &good)?;
+    let index = compiler.index(&repo, Place::Main, &clone, &good)?;
     assert_eq!(index.commit(), &good);
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("depart"), "{written}");
-    let left = compiler.folder.join("acme/station");
+    let left = compiler.folder.join("acme/station/main");
     assert!(left.exists(), "the next build goes on from this one");
     let why = compiler
-        .index(&repo, &clone, &bad)
+        .index(&repo, Place::Request(7), &clone, &bad)
         .expect_err("it calls nothing");
     assert_eq!(
         why,
         Unmade::ByCommit("error[E0425]: cannot find function `arrive` in this scope, at src/main.rs:2:5".to_owned())
     );
+    let own = compiler.folder.join("acme/station/7/target");
+    assert!(own.exists(), "it began as a copy of main's");
     Ok(())
 }

@@ -2080,8 +2080,13 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         head: ready.head.clone(),
         base: ready.base.clone(),
         ours: true,
+        draft: false,
     };
-    assert_eq!(look(draft), Some(Vec::new()));
+    let begun = UnderReview {
+        draft: true,
+        ..open.clone()
+    };
+    assert_eq!(look(draft), Some(vec![begun]));
     assert_eq!(
         standings.told().linked_heads(),
         BTreeMap::from([(pull(URL), ready.head.clone())])

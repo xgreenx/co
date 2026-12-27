@@ -2,9 +2,15 @@
 //! that has cargo compile the code in a sandbox.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     ffi::OsStr,
-    fs,
+    fs::{
+        self,
+        File,
+    },
     io,
     path::{
         Path,
@@ -43,10 +49,14 @@ use co_sys::{
 };
 use co_watch::callersindex::{
     Compiles,
+    Place,
     Unmade,
 };
 
-use crate::NO;
+use crate::{
+    NO,
+    cmd::callers::LOCK,
+};
 
 /// How long one may take: cargo ends its own steps before.
 const LONGEST: Duration = Duration::from_secs(90 * 60);
@@ -62,8 +72,26 @@ const BEHIND: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &["nice", "-n", "19"]
 };
+/// What starts a program that somebody waits for, behind those alone that a person has in front.
+const BESIDE: &[&str] = if cfg!(target_os = "macos") {
+    &["/usr/sbin/taskpolicy", "-c", "utility"]
+} else {
+    &["nice", "-n", "5"]
+};
+/// What copies a folder with the times of its files, each file's blocks shared with the first until one of them is
+/// written.
+const COPY: &[&str] = if cfg!(target_os = "macos") {
+    &["/bin/cp", "-Rcp"]
+} else {
+    &["cp", "-Rp", "--reflink=auto"]
+};
+/// How long that may take.
+const COPYING: Duration = Duration::from_secs(5 * 60);
+/// The folder of the main branch's build, beside those that bear a request's number.
+const MAIN: &str = "main";
 
-/// Compiles in a folder for each repository, which holds the build for its next commit.
+/// Compiles in a folder for the main branch of each repository and for each open request, which holds the build for the
+/// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone.
 #[derive(Debug)]
 pub struct OwnCompiler {
     /// The folder of those.
@@ -96,8 +124,19 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade> {
-        let folder = self.folder.join(repo.to_string());
+    fn index(
+        &self,
+        repo: &Repo,
+        place: Place,
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, Unmade> {
+        let of_repo = self.folder.join(repo.to_string());
+        let main = of_repo.join(MAIN);
+        let (folder, starts) = match place {
+            Place::Main => (main.clone(), BEHIND),
+            Place::Request(number) => (of_repo.join(number.to_string()), BESIDE),
+        };
         let give_back = || {
             if let Err(error) = self.give_back(&folder) {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
@@ -106,18 +145,32 @@ impl Compiles for OwnCompiler {
         // What the last build left may be what the disk lacks for this one.
         give_back();
         let made = self
-            .has_room(&folder)
-            .and_then(|()| self.make(&folder, copy, commit))
+            .has_room()
+            .and_then(|()| self.begin(&folder, &main))
+            .and_then(|()| self.make((&folder, starts), copy, commit))
             .unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
         give_back();
         made
     }
 
-    fn keep_only(&self, repos: &BTreeSet<Repo>) {
+    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
         let let_go = || -> io::Result<()> {
-            for (name, folder) in self.left()? {
-                if !repos.iter().any(|repo| repo.to_string() == name) {
-                    fs::remove_dir_all(folder).if_there()?;
+            for (name, of_repo) in self.left()? {
+                let Some((_, numbers)) =
+                    open.iter().find(|(repo, _)| repo.to_string() == name)
+                else {
+                    fs::remove_dir_all(of_repo).if_there()?;
+                    continue;
+                };
+                for folder in Folders::of(&of_repo)? {
+                    let place = folder.file_name().and_then(OsStr::to_str);
+                    let stays = place.is_some_and(|place| {
+                        place == MAIN
+                            || place.parse().is_ok_and(|number| numbers.contains(&number))
+                    });
+                    if !stays {
+                        fs::remove_dir_all(folder).if_there()?;
+                    }
                 }
             }
             Ok(())
@@ -129,12 +182,14 @@ impl Compiles for OwnCompiler {
 }
 
 impl OwnCompiler {
-    /// That a build may begin in `folder`, which it makes.
-    fn has_room(&self, folder: &Path) -> Result<(), Refusal> {
-        let failed =
-            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
-        fs::create_dir_all(folder).map_err(failed)?;
-        let (free, least) = (folder.free_space().map_err(failed)? / GB, self.least()?);
+    /// That a build may begin.
+    fn has_room(&self) -> Result<(), Refusal> {
+        let folder = &self.folder;
+        fs::create_dir_all(folder).map_err(folder.refused())?;
+        let (free, least) = (
+            folder.free_space().map_err(folder.refused())? / GB,
+            self.least()?,
+        );
         if free < least {
             return Err(Refusal::new(format!(
                 "{free} GB are free on the disk, and no build starts with fewer than {least}"
@@ -143,18 +198,43 @@ impl OwnCompiler {
         Ok(())
     }
 
-    /// The index of `commit`, or why the commit gives none; refused where something else stands in the way.
+    /// Makes `folder` where no build was yet: a copy of `main`, where there is one.
+    fn begin(&self, folder: &Path, main: &Path) -> Result<(), Refusal> {
+        if folder.exists() {
+            return Ok(());
+        }
+        let of_repo = folder.parent().unwrap_or(folder);
+        fs::create_dir_all(of_repo).map_err(of_repo.refused())?;
+        if folder == main || !main.exists() {
+            return fs::create_dir(folder).map_err(folder.refused());
+        }
+        // One that a daemon started before its end may still write there.
+        let lock = File::create(main.join(LOCK)).map_err(main.refused())?;
+        lock.lock().map_err(main.refused())?;
+        // Under another name until it is whole.
+        let half = folder.with_extension("half");
+        fs::remove_dir_all(&half)
+            .if_there()
+            .map_err(half.refused())?;
+        let words = COPY.iter().map(|word| (*word).to_owned());
+        let paths = [main, half.as_path()].map(|path| path.display().to_string());
+        let copy = Command::new(words.chain(paths), COPYING);
+        System::default().run(&copy)?.checked()?;
+        fs::rename(&half, folder).map_err(folder.refused())
+    }
+
+    /// The index of `commit`, made in `folder` by a program that `starts` starts, or why the commit gives none; refused
+    /// where something else stands in the way.
     fn make(
         &self,
-        folder: &Path,
+        (folder, starts): (&Path, &[&str]),
         copy: &Path,
         commit: &Sha,
     ) -> Result<Result<Index, Unmade>, Refusal> {
-        let failed =
-            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
+        let failed = |error: io::Error| folder.refused()(error);
         let began = Instant::now();
         let file = folder.join("index.json");
-        let words = BEHIND.iter().map(|word| (*word).to_owned()).chain([
+        let words = starts.iter().map(|word| (*word).to_owned()).chain([
             self.program.display().to_string(),
             "callers".to_owned(),
             "make".to_owned(),
@@ -234,8 +314,7 @@ impl OwnCompiler {
         if !self.folder.exists() {
             return Ok(());
         }
-        let failed =
-            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
+        let failed = |error: io::Error| folder.refused()(error);
         if self.folder.free_space().map_err(failed)? / GB < self.least()? {
             for (_, folder) in self.left().map_err(failed)? {
                 fs::remove_dir_all(folder).if_there().map_err(failed)?;
@@ -248,6 +327,19 @@ impl OwnCompiler {
             }
         }
         Ok(())
+    }
+}
+
+/// A path at which something may fail.
+trait Refused {
+    /// The refusal that names it.
+    fn refused(&self) -> impl FnOnce(io::Error) -> Refusal;
+}
+
+impl Refused for Path {
+    fn refused(&self) -> impl FnOnce(io::Error) -> Refusal {
+        let path = self.display().to_string();
+        move |error| Refusal::new(format!("{path}: {error}"))
     }
 }
 

@@ -81,6 +81,8 @@ use uses::{
     UsesArgs,
 };
 
+/// The file in the folder of a build that is held while it goes on.
+pub(crate) const LOCK: &str = "lock";
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
 
@@ -381,7 +383,7 @@ impl MakeArgs {
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
         };
         // One that a daemon started before its end may still compile here.
-        let lock = self.folder.join("lock");
+        let lock = self.folder.join(LOCK);
         let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
         let held = held.map_err(refused(&lock))?;
         let program = env::current_exe().map_err(refused(Path::new("this program")))?;

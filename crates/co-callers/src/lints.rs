@@ -3,18 +3,23 @@
 mod asks;
 mod copies;
 mod stored;
+mod uncalled;
 
 use self::{
     asks::Asks,
     copies::Copied,
     stored::Changes as _,
+    uncalled::Uncalled,
 };
 use crate::{
     facts::{
         Crates,
         Target,
     },
-    index::Index,
+    index::{
+        Index,
+        Item,
+    },
     testcode::TestCode,
 };
 use co_facts::{
@@ -30,6 +35,7 @@ use std::collections::{
     BTreeMap,
     BTreeSet,
     HashMap,
+    HashSet,
 };
 
 /// What the lints find in a commit.
@@ -41,21 +47,35 @@ pub(crate) struct Lints {
     stored: Vec<Stored>,
     /// The blocks that stand somewhere else too.
     copies: Vec<Copied>,
+    /// What nothing outside tests names.
+    uncalled: Vec<Uncalled>,
 }
 
 impl Index {
     /// What a change to the files `touched` brings, by the lints, where `before` is the index without it; none where one of
-    /// the two was not made by our clippy.
+    /// the two was not made by our clippy. What loses its last caller may stand in a file that the change leaves alone.
     pub fn brings(&self, before: &Index, touched: &BTreeSet<&str>) -> Option<Vec<Find>> {
-        let (after, before) = (self.lints.as_ref()?, before.lints.as_ref()?);
-        Some(after.since(before, touched))
+        let (after, lints) = (self.lints.as_ref()?, before.lints.as_ref()?);
+        let mut finds = after.since(lints, touched);
+        finds.extend(Uncalled::since(&after.uncalled, &self.items, &before.items));
+        finds.sort_unstable();
+        Some(finds)
     }
 }
 
 impl Lints {
-    /// Those of a repository's crates.
-    pub(crate) fn of(crates: &BTreeMap<Target, Vec<Facts>>, known: &Crates<'_>) -> Lints {
+    /// Those of a repository's crates, whose joined `items` tell who calls each.
+    pub(crate) fn of(
+        crates: &BTreeMap<Target, Vec<Facts>>,
+        known: &Crates<'_>,
+        items: &[Item],
+    ) -> Lints {
         let all = || crates.values().flatten();
+        let handed: HashSet<(&str, u32)> = all()
+            .flat_map(|facts| &facts.items)
+            .filter(|item| item.handed)
+            .map(|item| (item.file.as_str(), item.line))
+            .collect();
         // A crate is compiled once more with its own tests.
         let finds: BTreeSet<&Find> = all().flat_map(|facts| &facts.finds).collect();
         let mut finds: Vec<Find> = finds.into_iter().cloned().collect();
@@ -79,6 +99,7 @@ impl Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),
             copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
+            uncalled: Uncalled::among(items, &handed),
         }
     }
 
