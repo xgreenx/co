@@ -94,6 +94,7 @@ pub mod taken;
 pub mod toolless;
 pub mod train;
 pub mod tried;
+pub mod turns;
 pub mod unbegun;
 pub mod unbuilt;
 pub mod unjudged;
