@@ -1181,6 +1181,13 @@ fn a_submodule_is_built_at_the_commit_that_is_named() -> Outcome {
     assert_eq!(built(empties, &second)?, Ok(()));
     assert!(built(fills, &second)?.is_err(), "it has that name no more");
     assert!(built(empties, &[])?.is_err(), "nothing of it stays");
+    // Whatever stands in the list, nothing goes but below the files.
+    let outside = program.kept.path().join("outside");
+    fs::create_dir(&outside)?;
+    let list = program.kept.path().join("code/.git/submodules-laid");
+    fs::write(list, format!("../outside\n{}\n", outside.display()))?;
+    assert_eq!(built(fills, &first)?, Ok(()));
+    assert!(outside.exists());
     for path in [
         "../out",
         "/out",

@@ -34,12 +34,7 @@ impl Submodule {
         commit: Sha,
         git_dir: PathBuf,
     ) -> Result<Submodule, NoSubmodule> {
-        let mut parts = Path::new(path).components();
-        let is_below = parts.all(|part| match part {
-            Component::Normal(name) => !name.eq_ignore_ascii_case(".git"),
-            _ => false,
-        });
-        if path.is_empty() || path.contains('\n') || !is_below {
+        if !Submodule::may_lie_at(path) {
             return Err(NoSubmodule);
         }
         Ok(Submodule {
@@ -47,6 +42,16 @@ impl Submodule {
             commit,
             git_dir,
         })
+    }
+
+    /// Whether one may lie at `path`: below the files, and not in git's own.
+    pub(crate) fn may_lie_at(path: &str) -> bool {
+        let mut parts = Path::new(path).components();
+        let is_below = parts.all(|part| match part {
+            Component::Normal(name) => !name.eq_ignore_ascii_case(".git"),
+            _ => false,
+        });
+        is_below && !path.is_empty() && !path.contains('\n')
     }
 
     /// Its folder among the files of the commit.

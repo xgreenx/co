@@ -686,7 +686,8 @@ impl Build<'_> {
         // Git leaves the files of a submodule that the commit names no more, and cargo would find them.
         let laid = code.join(".git").join(LAID);
         let before = fs::read_to_string(&laid).if_there().map_err(io_at(&laid))?;
-        for path in before.iter().flat_map(|paths| paths.lines()) {
+        let before = before.iter().flat_map(|paths| paths.lines());
+        for path in before.filter(|path| Submodule::may_lie_at(path)) {
             let is_named = self.submodules.iter().any(|one| one.path() == path);
             if !is_named && !leads_away(&code, path).map_err(io_at(&code))? {
                 let gone = code.join(path);
