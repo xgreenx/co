@@ -63,6 +63,7 @@ use co_watch::{
         Unmade,
     },
     duty::Duty as _,
+    ends::Builds,
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
@@ -128,6 +129,10 @@ struct Given {
     asked: Vec<(String, String)>,
     /// The folder of each, and who waited for it.
     places: Vec<(Place, Pace)>,
+    /// The daemon's folder, by which a restart looks for builds as each begins.
+    state: Option<PathBuf>,
+    /// What it found.
+    under_way: Vec<String>,
     /// Whether the build of a stranger's head goes on until it is stopped.
     holds_strangers: bool,
     /// The stranger's request whose build is to stop.
@@ -174,6 +179,11 @@ impl Compiles for Noted {
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(at);
+        if let Some(state) = &given.state {
+            let halted = Builds::of(state).halt().expect("the lock");
+            let under_way = halted.under_way().expect("the builds");
+            given.under_way.extend(under_way);
+        }
         self.1.notify_all();
         if given.dies {
             drop(given);
@@ -956,6 +966,35 @@ fn a_head_of_ours_stops_the_build_of_a_stranger_s() {
     assert!(shelf.holds(&open[2].head).expect("a look"));
     let strangers = shelf.stranger_s(2);
     assert!(strangers.holds(&open[0].head).expect("a look"));
+}
+
+/// Breaks: begin a build of ours or of a stranger's that no restart knows of, or beside a restart that waits; or keep for
+/// built what was not.
+#[test]
+fn a_restart_knows_of_each_build_and_holds_back_the_next() {
+    let mut yard = Yard::new();
+    let state = yard.desk.state.path().to_owned();
+    let theirs = yard.request(2, 2);
+    let ours = UnderReview {
+        ours: true,
+        ..yard.request(6, 3)
+    };
+    let open = [theirs, ours];
+    let halted = Builds::of(&state).halt().expect("the lock");
+    yard.duty.reviewed = Arc::new(Open(open.to_vec()));
+    let passed = yard.duty.pass(&mut KeepsNothing, Desk::at(0));
+    passed.expect("a pass");
+    yard.settle();
+    assert_eq!(yard.desk.compiler.asked(), []);
+    drop(halted);
+
+    yard.desk.compiler.set(|given| given.state = Some(state));
+    let both = [Place::Request(6), Place::Stranger(2)];
+    assert_eq!(yard.pass(1, &open), both);
+    yard.settle();
+    let under_way = yard.desk.compiler.0.lock().expect("it").under_way.clone();
+    let [theirs, ours] = open.map(|one| format!("o/r at {}", one.head));
+    assert_eq!(under_way, [ours, theirs]);
 }
 
 /// Breaks: build the commit of main that a stranger's head is compared with as other people's code, or leave it out; or keep

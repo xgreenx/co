@@ -61,11 +61,14 @@ use co_sys::{
     FreeSpace as _,
     Size,
 };
-use co_watch::callersindex::{
-    Compiles,
-    Pace,
-    Place,
-    Unmade,
+use co_watch::{
+    callersindex::{
+        Compiles,
+        Pace,
+        Place,
+        Unmade,
+    },
+    ends::Builds,
 };
 use flate2::read::GzDecoder;
 use sha2::{
@@ -82,8 +85,6 @@ use crate::{
 /// The clippy of ours that a program carries, packed by gzip; empty where its build was given none.
 #[derive(Clone, Copy, Debug)]
 pub struct Carried(pub &'static [u8]);
-/// How long one may take: cargo ends its own steps before.
-const LONGEST: Duration = Duration::from_secs(90 * 60);
 /// A GB, as the settings count it.
 const GB: u64 = 1_000_000_000;
 /// From this many GB on, what the builds of one repository left goes: cargo removes none of it.
@@ -526,7 +527,7 @@ impl OwnCompiler {
         let clippy = self.clippy.serves(&env, &self.program, &self.folder)?;
         env.0.insert(CLIPPY.into(), clippy.into());
         drop(laying);
-        let command = Command::new(words, LONGEST).cwd(copy).env(env);
+        let command = Command::new(words, Builds::LONGEST).cwd(copy).env(env);
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);
         for line in said
