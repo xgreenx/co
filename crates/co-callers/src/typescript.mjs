@@ -49,12 +49,50 @@ const own = (() => {
     api.close()
   }
 })()
+/** Each `package.json` that npm would read, by its path. */
+const manifests = new Map(
+  given
+    .filter((file) => path.posix.basename(file) === 'package.json')
+    .flatMap((file) => {
+      try {
+        const says = JSON.parse(readFileSync(whole(file), 'utf8'))
+        return says && typeof says === 'object' ? [[file, says]] : []
+      } catch {
+        return []
+      }
+    }),
+)
+const known = new Set(scripts)
+/** The script that `name` means in the file `from`. */
+const found = (from, name) => {
+  const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), name.split(/[?#]/)[0]))
+  return ENDS.map((end) => base + end).find((one) => known.has(one))
+}
+/** The script that a package gives as `value`: what a build writes comes from the source beside it. */
+const sourceOf = (file, value) => found(file, value) ?? found(file, value.replace(/^(\.\/)?(dist|build|lib|out)\//, 'src/').replace(/(\.d)?\.[cm]?[jt]s$/, ''))
+const each = (value, take) => {
+  if (typeof value === 'string') take(value)
+  else if (value && typeof value === 'object') for (const one of Object.values(value)) each(one, take)
+}
+/** Where a name of the project's own packages leads, whose builds are not there. */
+const packaged = {}
+for (const [file, { name, exports, main }] of manifests) {
+  if (typeof name !== 'string') continue
+  const parts = exports && typeof exports === 'object' && Object.keys(exports).some((key) => key.startsWith('.')) ? exports : { '.': exports ?? main ?? 'index' }
+  for (const [part, value] of Object.entries(parts)) {
+    const all = new Set()
+    each(value, (one) => all.add(sourceOf(file, one)))
+    all.delete(undefined)
+    if (all.size) packaged[path.posix.join(name, part)] = [...all].map(whole)
+  }
+}
 const compilerOptions = {
   target: 99,
   module: 99,
   moduleResolution: 100,
   jsx: 4,
   ...own,
+  paths: { ...packaged, ...own.paths },
   allowJs: true,
   checkJs: true,
   allowImportingTsExtensions: true,
@@ -91,6 +129,7 @@ const takenOf = (all) => {
       if (symbol && symbol.flags & SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol)
       if (!symbol) return []
       takes.set(name, symbol)
+      if (ast.isIdentifier(one.name)) takes.set(one.name, symbol)
       return [symbol]
     })
   })
@@ -102,9 +141,10 @@ const gives = new Map()
 const givenTo = (all) => {
   for (const object of all) {
     const type = (ast.isObjectLiteralExpression(object) || object.kind === SyntaxKind.JsxAttributes) && object.properties.length && checker.getContextualType(object)
-    if (!type) continue
+    const wanted = type && checker.getNonNullableType(type)
+    if (!wanted) continue
     for (const { name } of object.properties) {
-      const symbol = name && ast.isIdentifier(name) && checker.getPropertyOfType(type, name.text)
+      const symbol = name && ast.isIdentifier(name) && checker.getPropertyOfType(wanted, name.text)
       if (symbol) gives.set(name, symbol)
     }
   }
@@ -543,35 +583,21 @@ const isTakenApart = (call) => {
 
 /** The modules that somebody has whole, whom the compiler does not follow: each of their exports may be used. */
 const handed = () => {
-  const known = new Map(trees.map((one) => [one.file, one]))
   const out = new Set()
   const named = (from, name) => {
-    const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), name.split(/[?#]/)[0]))
-    const hit = ENDS.map((end) => base + end).find((one) => known.has(one))
+    const hit = found(from, name)
     if (hit) out.add(hit)
     return hit !== undefined
   }
   const read = (file) => readFileSync(whole(file), 'utf8')
-  const each = (value, take) => {
-    if (typeof value === 'string') take(value)
-    else if (value && typeof value === 'object') for (const one of Object.values(value)) each(one, take)
-  }
   // What a package gives to others, and what a worker's settings start.
   for (const file of given) {
     const name = path.posix.basename(file)
     if (name === 'package.json') {
-      let own
-      try {
-        own = JSON.parse(read(file))
-      } catch {
-        // npm would not read it either.
-        continue
-      }
       for (const field of ['main', 'module', 'browser', 'types', 'typings', 'bin', 'exports']) {
-        each(own[field], (value) => {
-          // What a build writes comes from the source beside it.
-          const source = value.replace(/^(\.\/)?(dist|build|lib|out)\//, 'src/').replace(/(\.d)?\.[cm]?[jt]s$/, '')
-          if (!named(file, value)) named(file, source)
+        each(manifests.get(file)?.[field], (value) => {
+          const source = sourceOf(file, value)
+          if (source) out.add(source)
         })
       }
     } else if (/^wrangler\.(jsonc?|toml)$/.test(name)) {
@@ -641,18 +667,10 @@ const unused = () => {
 
 /** The name and version that each `package.json` gives, by its folder. */
 const packages = new Map(
-  given
-    .filter((file) => path.basename(file) === 'package.json')
-    .map((file) => {
-      let says = {}
-      try {
-        says = JSON.parse(readFileSync(whole(file), 'utf8')) ?? {}
-      } catch {
-        // A package without a name is told as one.
-      }
-      const word = (value) => (typeof value === 'string' && value ? value.replace(/\s+/g, '-') : '.')
-      return [path.dirname(file), `${word(says.name)} ${word(says.version)}`]
-    }),
+  [...manifests].map(([file, says]) => {
+    const word = (value) => (typeof value === 'string' && value ? value.replace(/\s+/g, '-') : '.')
+    return [path.dirname(file), `${word(says.name)} ${word(says.version)}`]
+  }),
 )
 /** The package of `file`: the closest one above it. */
 const packageOf = (file) => {
@@ -708,10 +726,10 @@ const extent = (node) => {
   if (ast.isVariableDeclaration(node)) return isFunction(node.initializer) ? node.parent.parent : node.name
   return VALUES.has(node.kind) && !isFunction(node.initializer) ? node.name : node
 }
-/** Whether `node` names the file that a script loads. */
-const isLoaded = (node) => {
+/** Whether `node` is a text that names something: the file that a script loads, or a part of a type, as in `Train['depart']`. */
+const isName = (node) => {
   const by = node.parent
-  if (by?.kind === SyntaxKind.LiteralType && by.parent.kind === SyntaxKind.ImportType) return true
+  if (by?.kind === SyntaxKind.LiteralType && (by.parent.kind === SyntaxKind.ImportType || by.parent.kind === SyntaxKind.IndexedAccessType)) return true
   return ast.isStringLiteral(node) && (ast.isImportDeclaration(by) || ast.isExportDeclaration(by) || (ast.isCallExpression(by) && by.expression.kind === SyntaxKind.ImportKeyword))
 }
 
@@ -744,8 +762,8 @@ const calls = () => {
         for (const one of all) out.push([...place(name), one])
       }
     }
-    const loads = all.filter(isLoaded)
-    for (const [at, symbol] of checker.getSymbolAtLocation(loads).entries()) for (const one of meant(symbol)) out.push([...place(loads[at]), one])
+    const texts = all.filter(isName)
+    for (const [at, symbol] of checker.getSymbolAtLocation(texts).entries()) for (const one of meant(symbol)) out.push([...place(texts[at]), one])
     return { file, names: out }
   })
   return { symbols: [...numbers.keys()], files }

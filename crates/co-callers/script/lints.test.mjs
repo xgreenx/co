@@ -195,9 +195,24 @@ test('a name from another file means what stands there', () => {
   assert.deepEqual(met('type.ts'), ['1:30 . . `low.mjs`/'])
 })
 
-// Breaks: miss the parts of a type where an object gives them, a pattern takes them, or a tag of JSX names them.
+// Breaks: miss the parts of a type where an object gives them, a pattern takes them, or a tag of JSX or another type names them.
 test('the parts of a type are met where they are given and taken', () => {
-  const text = 'type Train = { depart: () => void }\nconst made = (): Train => ({ depart: () => {} })\nconst run = () => {\n  const { depart: go } = made()\n  go()\n}\nconst Seat = (props: Train) => null\nconst shown = () => <Seat depart={run} />\n'
+  const text = 'type Train = { depart: () => void }\nconst made = (): Train | undefined => ({ depart: () => {} })\nconst run = () => {\n  const { depart: go } = made()!\n  go()\n}\nconst Seat = (props: Train) => null\nconst shown = () => <Seat depart={run} />\ntype Way = Train["depart"]\n'
   const met = names('a.tsx', { 'a.tsx': text }).filter((one) => one.endsWith('depart().'))
-  assert.deepEqual(met, ['1:15 1-1 . . `a.tsx`/Train#depart().', '2:29 . . `a.tsx`/Train#depart().', '4:10 . . `a.tsx`/Train#depart().', '5:2 . . `a.tsx`/Train#depart().', '8:26 . . `a.tsx`/Train#depart().'])
+  assert.deepEqual(met, ['1:15 1-1 . . `a.tsx`/Train#depart().', '2:41 . . `a.tsx`/Train#depart().', '4:10 . . `a.tsx`/Train#depart().', '4:18 . . `a.tsx`/Train#depart().', '5:2 . . `a.tsx`/Train#depart().', '8:26 . . `a.tsx`/Train#depart().', '9:17 . . `a.tsx`/Train#depart().'])
+})
+
+// Breaks: leave out the project's own packages, whose builds are not there; or read one part of a package for all of it.
+test('a package of the project leads to its source', () => {
+  const files = {
+    'low/package.json': '{"name": "@rail/low", "exports": {".": {"types": "./dist/index.d.ts", "default": "./dist/index.js"}, "./deep": "./dist/deep.js"}}',
+    'low/src/index.ts': 'export const low = 1\n',
+    'low/src/deep.ts': 'export const deep = 2\n',
+    'old/package.json': '{"name": "old"}',
+    'old/index.js': 'export const old = 3\n',
+    'top/package.json': '{"name": "@rail/top"}',
+    'top/top.ts': "import { low } from '@rail/low'\nimport { deep } from '@rail/low/deep'\nimport { old } from 'old'\nexport const all = [low, deep, old]\n",
+  }
+  const met = names('top/top.ts', files).filter((one) => one.startsWith('4:'))
+  assert.deepEqual(met.slice(1), ['4:20 @rail/low . low/src/`index.ts`/low.', '4:25 @rail/low . low/src/`deep.ts`/deep.', '4:31 old . old/`index.js`/old.'])
 })

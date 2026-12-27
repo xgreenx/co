@@ -205,6 +205,24 @@ fn a_call_that_the_script_tells_is_in_the_index() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read a project at the top alone; or take the scripts beside one for a part of it.
+#[test]
+fn a_project_in_a_folder_is_read_and_scripts_without_one_are_not() -> Outcome {
+    let place = Place::that_writes(TOLD)?;
+    let read = |settings: &str| -> Outcome<Result<Index, NoPart>> {
+        let station = Station::of(&[(settings, "{}"), ("page/page.js", PAGE)])?;
+        Ok(station.scripts(place.path()))
+    };
+    read("page/package.json")??;
+    read("page/tsconfig.json")??;
+    let refused = read("pages/package.json")?.expect_err("no project");
+    assert_eq!(
+        refused.to_string(),
+        "this repository holds no code that can be read here"
+    );
+    Ok(())
+}
+
 /// Breaks: give no index where one language gives none; say nothing of it; or tell a missing program as the commit's fault,
 /// which no later try would mend.
 #[test]

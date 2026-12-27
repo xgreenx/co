@@ -43,8 +43,8 @@ use std::{
 const SCRIPT: &str = include_str!("typescript.mjs");
 /// How long it may take: 5 seconds for a project of 300 files.
 const LONGEST: Duration = Duration::from_secs(5 * 60);
-/// The project's own settings, at its top.
-const SETTINGS: &str = "tsconfig.json";
+/// The files that make the scripts below them one project.
+const PROJECT: [&str; 2] = ["package.json", "tsconfig.json"];
 /// The variable that names the folder of the programs.
 const PLACE: &str = "CO_TYPESCRIPT";
 
@@ -126,13 +126,22 @@ pub(crate) struct TypeScript<'t> {
 }
 
 impl TypeScript<'_> {
-    /// Whether `paths`, those of a commit, are a project of scripts. A page or a tool of another project's has scripts too,
-    /// and nothing that says how they belong together.
+    /// Whether `paths`, those of a commit, hold a project of scripts, at the top or in a folder. A page or a tool of another
+    /// project's has scripts too, and nothing that says how they belong together.
     pub(crate) fn is_among(paths: &[String]) -> bool {
-        paths
-            .iter()
-            .any(|path| path == SETTINGS || path == "package.json")
-            && paths.iter().any(|path| is_script(path))
+        let folders = paths.iter().filter_map(|path| {
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            PROJECT.contains(&name).then_some(folder)
+        });
+        let folders: Vec<&str> = folders.collect();
+        paths.iter().filter(|path| is_script(path)).any(|path| {
+            folders.iter().any(|folder| {
+                folder.is_empty()
+                    || path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        })
     }
 }
 
@@ -186,17 +195,16 @@ impl Reader for TypeScript<'_> {
         let text = fs::read(&facts).map_err(failed(&facts))?;
         let told: Told = serde_json::from_slice(&text)
             .map_err(|error| NoPart::ForNow(format!("{}: {error}", facts.display())))?;
-        let read: BTreeSet<String> = paths
-            .into_iter()
-            .filter(|path| holds_code(path) && !told.unread.contains(path))
-            .collect();
+        let read = paths.into_iter().filter(|path| !told.unread.contains(path));
+        let read: BTreeSet<String> = read.filter(|path| is_script(path)).collect();
         let mut index = Index::of_documents(
             at.clone,
             at.commit.clone(),
             told.documents()?,
             at.runner,
         )?;
-        index.lints = Some(Lints::of_scripts(Scripts::of(told.finds, read.clone())));
+        let linted = read.iter().filter(|path| holds_code(path)).cloned();
+        index.lints = Some(Lints::of_scripts(Scripts::of(told.finds, linted.collect())));
         index.files = Some(read);
         Ok(index)
     }
