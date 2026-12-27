@@ -577,6 +577,18 @@ impl<G: GitHub> RowPlans<'_, G> {
             .collect()
     }
 
+    /// The features that `rows` serve, each by its task and its name.
+    fn features(&self, rows: &[(String, String)]) -> BTreeSet<(String, String)> {
+        let of = |(task, row): &(String, String)| {
+            let open = self.crowd.open_rows(task);
+            let served = open.into_iter().find(|one| one.id() == row);
+            let served = served.into_iter().flat_map(|row| row.features);
+            let named = served.map(|one| (one.task(task).to_owned(), one.name.clone()));
+            named.collect::<Vec<_>>()
+        };
+        rows.iter().flat_map(of).collect()
+    }
+
     /// How large a change for `rows` is that changes `lines`.
     fn of_rows(&self, rows: &[(String, String)], lines: Option<u64>) -> Size {
         let points = rows.iter().filter_map(|(task, row)| {
@@ -704,8 +716,8 @@ impl fmt::Display for Nearest<'_> {
 }
 
 impl<G: GitHub> Crowd<G> {
-    /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them changes
-    /// a file of it or is for its task, or it would be one draft more than `few` lets there be. One that says why it needs a
+    /// Why the change of `ask`, which has no request yet, goes into one of the `open` ones, a draft too: one of them fits it by
+    /// its files or serves the same feature, or it would be one draft more than `few` lets there be. One that says why it needs a
     /// request of its own, or that stands in line for one, is sent into none that fits it.
     fn sent_into(
         &self,
@@ -729,10 +741,10 @@ impl<G: GitHub> Crowd<G> {
             let rows = plans.rows(None, row.as_ref());
             let sized = (change, plans.of_rows(&rows, ask.lines));
             let all = || look.done.iter().chain(&look.drafts).copied();
+            let features = plans.features(&rows);
             let fits = |one: &&OpenPull| {
-                let theirs = plans.rows(Some(&one.pr), None);
-                let is_theirs = |task: &str| theirs.iter().any(|(their, _)| their == task);
-                !change.shares(one).is_empty() || rows.iter().any(|(task, _)| is_theirs(task))
+                let theirs = plans.features(&plans.rows(Some(&one.pr), None));
+                change.overlaps(one) || !features.is_disjoint(&theirs)
             };
             let repo = &ask.repo;
             if !waits && let Some(nearest) = look.nearest(sized, all().filter(fits)) {
@@ -931,7 +943,7 @@ impl<G: GitHub> Crowd<G> {
         Ok(match refused {
             None if ask.unbuilt => {
                 let finished = self.staff.read(|index, roster| {
-                    let look = Look::of((index, roster), &self.board, &open, now);
+                    let look = Look::of((index, roster), &self.board, &open);
                     ask.own.as_ref().is_none_or(|own| look.finished(own, tip))
                 })?;
                 if !finished {

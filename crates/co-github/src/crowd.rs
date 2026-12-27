@@ -95,6 +95,13 @@ impl Change<'_> {
         other.files.iter().filter(own).map(String::as_str).collect()
     }
 
+    /// Whether at least half of the files of the smaller of the two are files of the other too. One file alone says little:
+    /// many changes share a file that wires the program up.
+    pub fn overlaps(&self, other: &OpenPull) -> bool {
+        let smaller = self.files.len().min(other.files.len());
+        smaller > 0 && 2 * self.shares(other).len() >= smaller
+    }
+
     /// How many of its folders `other` changes files in.
     fn folders(&self, other: &OpenPull) -> usize {
         let of = |files: &[String]| -> BTreeSet<String> {

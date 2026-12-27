@@ -660,7 +660,7 @@ fn drafts(n: u64, file: &str) -> OpenPull {
     }
 }
 
-/// Breaks: open a request beside one that changes the same file, a draft too; send one into another that has nothing of it,
+/// Breaks: open a request beside one that changes the same file, a draft too; send one into another that has nothing or little of it,
 /// or that says why it needs its own; or say nothing of how the two become one.
 #[test]
 fn a_change_goes_into_the_open_request_that_fits_it() {
@@ -674,27 +674,38 @@ fn a_change_goes_into_the_open_request_that_fits_it() {
         );
         assert_eq!(judge.drafted(&["a.rs"], ""), Some(why));
         assert_eq!(judge.drafted(&["b.rs"], ""), None, "it shares nothing");
+        let large = Crowding::new(vec![OpenPull {
+            files: ["a.rs", "x.rs", "y.rs"].map(str::to_owned).to_vec(),
+            ..drafts(12, "")
+        }]);
+        let one_of_three = large.judge.drafted(&["a.rs", "b.rs", "c.rs"], "");
+        assert_eq!(one_of_three, None, "it shares the least part");
         assert_eq!(judge.drafted(&["a.rs"], LAST), None, "it says why");
     }
 }
 
-/// Break: go by the files alone, and two changes of one task stand beside each other.
+/// Breaks: go by the files alone, and two changes of one feature stand beside each other; or go by the task, and each one
+/// fits all others.
 #[test]
-fn a_change_goes_into_the_open_request_of_its_task() {
-    let crowding = Crowding::new(vec![drafts(12, "a.rs")]);
+fn a_change_goes_into_the_open_request_of_its_feature() {
+    let crowding = Crowding::new(vec![drafts(5, "e.rs"), drafts(12, "a.rs")]);
     let tasks = &crowding.desk.tasks;
-    let plan = "| task | owner | after | state |\n|---|---|---|---|\n\
-                | Oven: it bakes | dry-developer (took; was free (developer)) | | open |\n\
-                | Door: it opens | b | | open |\n";
+    let plan = "| task | feature | owner | after | state |\n|---|---|---|---|---|\n\
+                | Oven: it bakes | Bread | dry-developer (took; was free (developer)) | | open |\n\
+                | Door: it opens | Bread, Shop | b | | open |\n\
+                | Sign: it shines | Shop | b | | open |\n";
     fs::write(tasks.root().join(TASK).join("plan.md"), plan).expect("a plan");
-    let theirs = PrRow {
-        url: open(12, "").pr.into(),
-        row: "Door".to_owned(),
-        beside: Vec::new(),
+    let is_for = |n: u64, row: &str| {
+        let theirs = PrRow {
+            url: open(n, "").pr.into(),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        tasks
+            .append(TASK, &session(LEAD), theirs.into(), None)
+            .expect("their row");
     };
-    tasks
-        .append(TASK, &session(LEAD), theirs.into(), None)
-        .expect("their row");
+    is_for(5, "Sign");
     assert_eq!(crowding.judge.drafted(&["b.rs"], ""), None, "it has no row");
     let taken = Taken {
         role: "developer".to_owned(),
@@ -702,11 +713,15 @@ fn a_change_goes_into_the_open_request_of_its_task() {
         name: "dry-developer".to_owned(),
         row: "Oven".to_owned(),
         repos: Vec::new(),
+        word: None,
         said: TakeSaid::default(),
     };
     tasks
         .append(TASK, &session("local_developer"), taken.into(), None)
         .expect("a take");
+    let other = crowding.judge.drafted(&["b.rs"], "");
+    assert_eq!(other, None, "one of its task alone does not fit");
+    is_for(12, "Door");
     let why = crowding.judge.drafted(&["b.rs"], "").expect("one fits");
     assert!(why.contains(&format!("`co pr join {LEADS}`")), "{why}");
 }
