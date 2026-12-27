@@ -121,6 +121,14 @@ impl Work {
         work
     }
 
+    /// Whether `level`, wider than a task, holds for it.
+    pub fn within(&self, level: &Level) -> bool {
+        matches!(
+            self.near(level),
+            Nearness::Repository | Nearness::Project | Nearness::Company
+        )
+    }
+
     /// How near `level` is to it.
     pub(crate) fn near(&self, level: &Level) -> Nearness {
         match level {

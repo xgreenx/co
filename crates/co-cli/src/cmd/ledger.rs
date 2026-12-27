@@ -316,13 +316,13 @@ impl Command for LedgerArgs {
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
                 for member in recorded
-                    .woken
+                    .released
                     .iter()
                     .filter(|_| company.copy_folder().is_none())
                 {
-                    printed.push_str(&match recorded.wake(member, company) {
-                        Ok(sent) => format!("woken: {sent}\n"),
-                        Err(error) => format!("not woken: {member}: {error}\n"),
+                    printed.push_str(&match recorded.release(member, company) {
+                        Ok(sent) => format!("told: {sent}\n"),
+                        Err(error) => format!("not told: {member}: {error}\n"),
                     });
                 }
                 if let Some(lead) = recorded

@@ -43,10 +43,12 @@ use co_ledger::{
         Draft,
         Ledger,
         Level,
+        OwnRows,
         Said,
         Settles as _,
         Spoken,
         Wanted,
+        Work,
     },
     notes::{
         self,
@@ -292,8 +294,9 @@ impl fmt::Display for Unbuilt<'_> {
 pub struct Recorded {
     /// The decision.
     pub decision: Decision,
-    /// The members with an open row under the decision it replaces, by session, who are woken.
-    pub woken: Vec<String>,
+    /// The members, by session, with an open row under the decision it replaces and none that it holds for itself: no
+    /// list of new decisions tells them.
+    pub released: Vec<String>,
     /// The shown notes that rest on the decision it replaces, which went back to their reader.
     pub rechecked: Vec<NoteId>,
     /// The other shown notes nearest to it by their words, best first, each with its text on one line.
@@ -483,13 +486,15 @@ impl DecisionAdd {
             if let Some(reach) = &decision.reach {
                 reach.check(&*write, &projects)?;
             }
-            let woken = replaced.map(|old| office.owners_under(old)).transpose()?;
+            let released = replaced
+                .map(|old| office.released(old, &decision, &projects))
+                .transpose()?;
             let lead = match &decision.wanted {
                 Some(Wanted::Nothing) => office.other_lead(decision.task.as_deref())?,
                 _ => None,
             };
             Ok(Added::Recorded(Box::new(Recorded {
-                woken: woken.unwrap_or_default(),
+                released: released.unwrap_or_default(),
                 decision,
                 rechecked,
                 near,
@@ -680,34 +685,43 @@ impl Office<'_> {
         Ok(lead.map(str::to_owned))
     }
 
-    /// The members with an open row under `decision`, but the caller. A decision wider than a task has none.
-    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, Refusal> {
-        let Some(Level::Task { task, rows }) =
-            decision.reach.as_ref().map(|reach| reach.level())
-        else {
+    /// The members with an open row under `old` and none that `new` holds for, but the caller. An `old` wider than a
+    /// task has none.
+    fn released(
+        &self,
+        old: &Decision,
+        new: &Decision,
+        projects: &Projects,
+    ) -> Result<Vec<String>, Refusal> {
+        let level = |decision: &'_ Decision| {
+            decision.reach.as_ref().map(|reach| reach.level().clone())
+        };
+        let Some(before @ Level::Task { task: id, .. }) = &level(old) else {
             return Ok(Vec::new());
         };
-        let plan = self.store.plan(task.as_str())?;
-        let its: Vec<_> = plan
-            .rows()
-            .into_iter()
-            .filter(|row| {
-                row.open() && (rows.is_empty() || rows.iter().any(|name| name.names(row)))
-            })
-            .collect();
-        let task = self.store.load(task.as_str())?;
+        let plan = self.store.plan(id.as_str())?;
+        let task = self.store.load(id.as_str())?;
+        let now = level(new);
+        let work = Work::of([&*task], projects);
+        if now.as_ref().is_some_and(|now| work.within(now)) {
+            return Ok(Vec::new());
+        }
         let writer = task.member_of(self.session);
-        let owners = task.names.iter().filter(|(member, name)| {
-            Some(member.as_str()) != writer && its.iter().any(|row| row.owned_by(name))
+        let released = task.names.iter().filter(|(member, name)| {
+            let mut own = OwnRows::default();
+            own.add(id, plan.every(), name);
+            Some(member.as_str()) != writer
+                && own.under(before)
+                && !now.as_ref().is_some_and(|now| own.under(now))
         });
-        Ok(owners.map(|(member, _)| member.clone()).collect())
+        Ok(released.map(|(member, _)| member.clone()).collect())
     }
 }
 
 impl Recorded {
-    /// Sends `member`, a session, that a decision its row stood under is replaced, in the caller's name: it wakes the
-    /// member, whose next turn shows the new decision where that is for its rows. Answers the message and who got it.
-    pub fn wake(
+    /// Tells `member`, a session, beside its next message that a decision its row stood under is over. Answers who got
+    /// it.
+    pub fn release(
         &self,
         member: &str,
         company: &crate::Company<'_>,
@@ -720,12 +734,13 @@ impl Recorded {
         let old =
             supersedes.map_or_else(|| "a decision".to_owned(), |old| old.to_string());
         let text = format!(
-            "{OWNER} replaced {old}, which holds for your open row, by {new}: `co decision show {new}`."
+            "{old} held for your open row and is over: {OWNER} replaced it by {new}, which holds for others: \
+             `co decision show {new}`."
         );
-        company.tell(member, text, Kind::Prompt)
+        company.tell(member, text, Kind::Notice)
     }
 
-    /// Tells `lead`, a session, that the decision asks for nothing to be built, with the commands that confirm it and
+    /// Tells `lead`, a session, beside its next message that the decision asks for nothing to be built, with the commands that confirm it and
     /// that say otherwise.
     /// Answers who got it.
     pub fn tell_lead(
