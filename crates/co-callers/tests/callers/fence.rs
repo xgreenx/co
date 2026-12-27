@@ -508,7 +508,7 @@ fn a_build_starts_and_reads_what_the_machine_opens_to_it() -> Outcome {
         fs::create_dir(machine.join(folder))?;
         let program = machine.join(folder).join(format!("told-{folder}"));
         fs::write(&program, format!("#!/bin/sh\necho {says}\n"))?;
-        fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
     }
     let build = r#"use std::{env, fs, path::PathBuf, process::Command};
 fn main() {
