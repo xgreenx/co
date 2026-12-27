@@ -12,7 +12,10 @@ use co_core::{
     Env,
     Home,
 };
-use co_watch::callersindex::Compiles as _;
+use co_watch::callersindex::{
+    Compiles as _,
+    Unmade,
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -57,7 +60,7 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
         .index(&"acme/station".parse()?, world.path(), &commit)
         .expect_err("the disk is full");
     assert!(
-        why.ends_with("no build starts with fewer than 1000000002"),
+        matches!(&why, Unmade::ForNow(why) if why.ends_with("no build starts with fewer than 1000000002")),
         "{why}"
     );
     for repo in ["acme/station/target", "other/yard"] {
@@ -77,7 +80,8 @@ fn what_builds_left_goes_with_the_work_on_a_repository() -> Outcome {
     Ok(())
 }
 
-/// The daemon's own way, with the real compiler. Breaks: have cargo call another program than this one; read the folder's
+/// The daemon's own way, with the real compiler and by a link, as `co update` leaves one. Breaks: have cargo call the link,
+/// which the sandbox starts no program behind; have it call another program than this one; read the folder's
 /// files in place of the commit's; compile outside of the sandbox; hand a build script the
 /// daemon's tokens; keep what a commit left that does not compile for an index; or tell more than its first error.
 #[cfg(target_os = "macos")]
@@ -114,8 +118,11 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     let bad = clone.commit_all("a call of nothing").parse()?;
     let mut env = Env::current();
     env.0.insert("STATION_TOKEN".into(), "a secret".into());
+    let link = world.path().join("co-current");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_co"), &link)?;
     let compiler = OwnCompiler {
         env,
+        program: link,
         ..compiler(world.path(), &[])?
     };
     let repo = "acme/station".parse()?;
@@ -130,7 +137,7 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         .expect_err("it calls nothing");
     assert_eq!(
         why,
-        "error[E0425]: cannot find function `arrive` in this scope, at src/main.rs:2:5"
+        Unmade::ByCommit("error[E0425]: cannot find function `arrive` in this scope, at src/main.rs:2:5".to_owned())
     );
     Ok(())
 }

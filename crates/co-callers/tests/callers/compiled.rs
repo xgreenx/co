@@ -17,6 +17,7 @@ use co_callers::{
     Bounds,
     Build,
     Changed,
+    CompileError,
     Index,
     Reaches,
     Whose,
@@ -26,6 +27,7 @@ use co_core::{
     Done,
     RunError,
     SANDBOX,
+    Sha,
     System,
 };
 use co_fixtures::github::Repo as _;
@@ -527,6 +529,18 @@ impl Program {
             // As GitHub's machines have it.
             .env("CARGO_TERM_COLOR", "always");
         compile
+    }
+
+    /// Why the build of `commit` gives nothing.
+    fn refused(&self, commit: &Sha) -> CompileError {
+        let build = Build {
+            clone: self.clone.path(),
+            folder: self.kept.path(),
+            program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            whose: Whose::Ours,
+        };
+        let made = build.run(commit, &System::default()).map(drop);
+        made.expect_err("it does not compile")
     }
 
     fn index(&self) -> std::path::PathBuf {
@@ -1205,15 +1219,67 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
     Ok(())
 }
 
-/// Break: write an index of nothing where the outermost workspace does not compile.
+/// Break: tell the first line of cargo's error alone, which names the package and not what is wrong with it.
+#[test]
+fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "aside/Cargo.toml",
+        "[package]\nname = \"aside\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    program.write("aside/src/lib.rs", "")?;
+    program.write(
+        "Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = \"shop/src/other/below.rs\"\n[dependencies]\naside = { path = \"aside\" }\n[workspace]\n",
+    )?;
+    program.lock()?;
+    fs::remove_dir_all(program.clone.path().join("aside"))?;
+    let commit = program.clone.path().commit_all("a gap").parse()?;
+    let refused = program.refused(&commit);
+    assert!(!refused.lies_in_commit(), "a package may come back");
+    assert_eq!(
+        refused.sentence(),
+        "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
+    );
+    Ok(())
+}
+
+/// Breaks: take a `Cargo.lock` without a `Cargo.toml` for a workspace; or start cargo where there is none.
+#[test]
+fn code_without_a_workspace_is_told_so() -> Outcome {
+    let program = Program::new()?;
+    let why = |said: &str| -> Outcome {
+        let done = program.compile(&program.clone.path().commit_all("less"))?;
+        let told = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert!(!done.status.success() && told.contains(said), "{told}");
+        assert!(!program.kept.path().join("code").exists());
+        Ok(())
+    };
+    let clone = program.clone.path();
+    fs::rename(clone.join("Cargo.lock"), clone.join("shop/src/Cargo.lock"))?;
+    why("a `Cargo.toml` and no `Cargo.lock` beside one")?;
+    for file in [
+        "Cargo.toml",
+        "lend/Cargo.toml",
+        "shop/Cargo.toml",
+        "axum/Cargo.toml",
+    ] {
+        fs::remove_file(clone.join(file))?;
+    }
+    why("holds no Rust code")
+}
+
+/// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
 #[test]
 fn the_outermost_workspace_has_to_compile() -> Outcome {
     let program = Program::new()?;
     program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
-    let done = program.compile(&program.clone.path().commit_all("a fault"))?;
+    let commit = program.clone.path().commit_all("a fault");
+    let done = program.compile(&commit)?;
     let said = String::from_utf8_lossy(&done.stderr);
     assert!(!done.status.success() && said.contains("E0425"), "{said}");
     assert!(!program.index().exists());
+    assert!(program.refused(&commit.parse()?).lies_in_commit());
     Ok(())
 }
 

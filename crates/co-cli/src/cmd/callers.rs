@@ -40,6 +40,7 @@ use co_callers::{
     Trace,
     Way,
     Whose,
+    Why,
 };
 use co_core::{
     Build,
@@ -67,6 +68,7 @@ use crate::{
     Command,
     Company,
     Context,
+    NO,
 };
 
 mod traces;
@@ -298,9 +300,15 @@ impl Here {
     /// Why nobody can say who calls what changed since `base`: the daemon's reason, where it knows one.
     fn no_index(&self, base: &Sha, ctx: &Context<'_>) -> Result<Refusal, Refusal> {
         let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
-        let why = daemon.why()?.unwrap_or_else(|| {
-            "the daemon makes one within minutes of the first open request".to_owned()
-        });
+        let why = match daemon.why()? {
+            Some(Why::NoCode) => {
+                return Ok(Refusal::new(format!("co callers: {}", Why::NoCode)));
+            }
+            Some(why) => why.to_string(),
+            None => {
+                "the daemon makes one within minutes of the first open request".to_owned()
+            }
+        };
         Ok(Refusal::new(format!(
             "co callers: no call paths at {}: {why}",
             base.short_sha()
@@ -365,7 +373,8 @@ impl KeepArgs {
 }
 
 impl MakeArgs {
-    fn make(&self) -> Result<String, Refusal> {
+    /// Ends with [`NO`] where the commit itself gives no index, and prints why.
+    fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
             move |error| Refusal::new(format!("co callers: {path}: {error}"))
@@ -380,15 +389,21 @@ impl MakeArgs {
             program: &env::current_exe().map_err(refused(Path::new("this program")))?,
             whose: Whose::Fenced(Bounds::default()),
         };
-        let index = build
-            .index(&self.commit, &System::default())
-            .map_err(|error| Refusal::new(error.sentence()))?;
+        let index = match build.index(&self.commit, &System::default()) {
+            Ok(index) => index,
+            Err(error) if error.lies_in_commit() => {
+                writeln!(ctx.out, "{}", error.sentence())
+                    .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+                return Ok(ExitCode::from(NO));
+            }
+            Err(error) => return Err(Refusal::new(error.sentence())),
+        };
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;
         fs::write(&self.index, index).map_err(refused(&self.index))?;
         drop(held);
-        Ok(String::new())
+        Ok(ExitCode::SUCCESS)
     }
 }
 
@@ -409,7 +424,7 @@ impl Command for CallersArgs {
             }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
-            CallersArgs::Make(make) => make.make()?,
+            CallersArgs::Make(make) => return make.make(ctx),
         };
         ctx.out
             .write_all(text.as_bytes())

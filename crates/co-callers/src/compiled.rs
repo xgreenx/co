@@ -20,7 +20,10 @@ use crate::{
         List,
     },
     source::Target,
-    texts::Files,
+    workspaces::{
+        NoWorkspace,
+        Workspaces,
+    },
 };
 use co_core::{
     Command,
@@ -67,6 +70,9 @@ pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// Cargo has nothing to compile there.
+    #[error(transparent)]
+    Nothing(#[from] NoWorkspace),
     /// The lists are there, and no index comes of them.
     #[error(transparent)]
     Index(#[from] BuildError),
@@ -99,6 +105,16 @@ impl CompileError {
             other => other.to_string(),
         };
         why.lines().next().unwrap_or_default().to_owned()
+    }
+
+    /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, or cargo has
+    /// nothing to compile. Anything else may pass, such as a network that fails or a bound of the fence.
+    pub fn lies_in_commit(&self) -> bool {
+        match self {
+            CompileError::Run(refused) => refused.names_a_place(),
+            CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
+            _ => false,
+        }
     }
 }
 
@@ -256,6 +272,7 @@ impl Build<'_> {
         commit: &Sha,
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
+        let Workspaces(folders) = Workspaces::of(self.clone, commit, runner)?;
         let lists = self.lists();
         fs::create_dir_all(&lists).map_err(io_at(&lists))?;
         self.check_out(commit, runner)?;
@@ -268,7 +285,7 @@ impl Build<'_> {
                 ..Compiled::default()
             },
         };
-        for folder in self.workspaces(commit, runner)? {
+        for folder in folders {
             if let Some(bounds) = self.whose.bounds()
                 && so_far.began.elapsed() >= bounds.time
             {
@@ -313,35 +330,6 @@ impl Build<'_> {
             &compiled,
             runner,
         )?)
-    }
-
-    /// The folder of each workspace that `commit` holds, the outermost first: cargo keeps a `Cargo.lock` beside its
-    /// `Cargo.toml`, and builds none without. The top where git names none.
-    fn workspaces(
-        &self,
-        commit: &Sha,
-        runner: &dyn CommandRunner,
-    ) -> Result<Vec<String>, RunError> {
-        let files = Files {
-            clone: self.clone,
-            commit,
-            runner,
-        };
-        let paths = files.paths()?;
-        let paths: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-        let locks = paths
-            .iter()
-            .filter_map(|path| path.strip_suffix("Cargo.lock"));
-        let mut folders: Vec<String> = locks
-            .filter(|folder| folder.is_empty() || folder.ends_with('/'))
-            .filter(|folder| paths.contains(format!("{folder}Cargo.toml").as_str()))
-            .map(str::to_owned)
-            .collect();
-        folders.sort_by_key(|folder| folder.matches('/').count());
-        if folders.is_empty() {
-            folders.push(String::new());
-        }
-        Ok(folders)
     }
 
     /// Compiles the workspace of `folder` too; nothing where it is one of those done.
@@ -500,6 +488,8 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Env, CompileError> {
         let mut env = fenced.map_or_else(|| Env::current().for_repo(), Fenced::env);
+        // Behind a link lies another path, and the fence lets only the program itself start.
+        let program = fenced.map_or(self.program, Fenced::program);
         let words = ["rustc", "-vV"].map(str::to_owned);
         let asked = Command::new(words, ASK).cwd(at).env(env.clone());
         let told = runner.run(&asked)?.checked()?.stdout;
@@ -511,7 +501,7 @@ impl Build<'_> {
             (COMPILER, compiler.unwrap_or("unknown").into()),
             (FOLDER, lists.as_os_str().to_owned()),
             ("CARGO_TARGET_DIR", self.target().into_os_string()),
-            (WRAPPER, self.program.as_os_str().to_owned()),
+            (WRAPPER, program.as_os_str().to_owned()),
             // An incremental build looks at changed functions alone, and the others would be in no list.
             ("CARGO_INCREMENTAL", "0".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
@@ -595,8 +585,11 @@ fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
 
 /// What a refused run of the compiler or of cargo says of the code.
 trait FirstError {
-    /// The first error that it wrote, with its place in the code; else why there was no answer.
+    /// The first error that it wrote, with its place in the code or the last of its causes; else why there was no answer.
     fn first_error(&self) -> String;
+
+    /// Whether that error has a place in the code.
+    fn names_a_place(&self) -> bool;
 }
 
 impl FirstError for RunError {
@@ -604,17 +597,57 @@ impl FirstError for RunError {
         let RunError::Failed { stderr, .. } = self else {
             return self.to_string();
         };
-        let mut lines = stderr.lines().skip_while(|line| !line.starts_with("error"));
+        let mut lines = stderr.since_first_error();
         let Some(error) = lines.next() else {
             return self.to_string();
         };
-        match lines
-            .next()
-            .and_then(|line| line.trim_start().strip_prefix("--> "))
-        {
-            Some(place) => format!("{error}, at {place}"),
+        if let Some(place) = stderr.place() {
+            return format!("{error}, at {place}");
+        }
+        // Cargo tells each cause below the one before, from the outermost to what went wrong.
+        let causes = lines
+            .take_while(|line| !line.starts_with("error"))
+            .collect::<Vec<_>>();
+        // What asks for a login says so, or goes by ssh, which needs one.
+        let needs_key = causes.iter().any(|line| {
+            line.contains("failed to authenticate") || line.contains("update ssh://")
+        });
+        if needs_key && let Some(package) = error.split('`').nth(1) {
+            return format!(
+                "error: the package `{package}` needs a key, and builds here have none"
+            );
+        }
+        let last = causes.iter().rposition(|line| *line == "Caused by:");
+        match last.and_then(|last| causes.get(last + 1)) {
+            Some(cause) => format!("{error}: {}", cause.trim()),
             None => error.to_owned(),
         }
+    }
+
+    fn names_a_place(&self) -> bool {
+        matches!(self, RunError::Failed { stderr, .. } if stderr.place().is_some())
+    }
+}
+
+/// What the compiler or cargo wrote to standard error.
+trait Said {
+    /// Its lines from the first error on.
+    fn since_first_error(&self) -> impl Iterator<Item = &str>;
+
+    /// The place in the code that the first error names.
+    fn place(&self) -> Option<&str>;
+}
+
+impl Said for str {
+    fn since_first_error(&self) -> impl Iterator<Item = &str> {
+        self.lines().skip_while(|line| !line.starts_with("error"))
+    }
+
+    fn place(&self) -> Option<&str> {
+        self.since_first_error()
+            .nth(1)?
+            .trim_start()
+            .strip_prefix("--> ")
     }
 }
 

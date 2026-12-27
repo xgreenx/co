@@ -15,6 +15,7 @@ use co_callers::{
     Use,
     Used,
     Way,
+    Why,
 };
 use co_core::{
     Globs,
@@ -270,20 +271,26 @@ fn an_answered_way_stays_answered_while_the_code_on_it_moves() -> Outcome {
     Ok(())
 }
 
-/// Breaks: say nothing where the code has no index; or keep the head as asked, and the ways are never asked about.
+/// Breaks: say nothing where the code has no index; say it of a repository that holds none of the code there are indexes of; or keep the head as asked, and the ways are never asked about.
 #[test]
 fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     let case = Case::of_ways()?;
     let base = commit_id(LATER);
-    let none = |why: Option<&str>| {
+    let none = |why: Option<Why>| {
         Index(Answer::NoIndex {
             base: base.clone(),
-            why: why.map(str::to_owned),
+            why,
         })
     };
     let said = case.follow(&none(None), None)?;
     assert!(said.contains(&format!("no index at {base} yet")), "{said}");
-    let said = case.follow(&none(Some("the code does not compile")), None)?;
+    let said = case.follow(&none(Some(Why::NoCode)), None)?;
+    assert!(
+        !said.contains("index") && !said.contains("call paths"),
+        "{said}"
+    );
+    let broken = Why::Hindered("the code does not compile".to_owned());
+    let said = case.follow(&none(Some(broken)), None)?;
     assert!(
         said.contains("no call paths: the code does not compile\n"),
         "{said}"

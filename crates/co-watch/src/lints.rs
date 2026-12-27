@@ -5,6 +5,7 @@ mod contracts;
 
 use std::{
     collections::BTreeMap,
+    iter,
     path::{
         Path,
         PathBuf,
@@ -18,6 +19,7 @@ use co_callers::{
     Files,
     Shelf,
     Uncalled,
+    Why,
 };
 use co_core::{
     Build,
@@ -171,6 +173,10 @@ impl Linter {
                 linted.over_change(&Lint::NO_CALLER, finds);
             }
             Ok(None) => linted.unread.push(match shelf.why() {
+                // Of code in no language that it knows, it has nothing to find.
+                Ok(Some(Why::NoCode)) => {
+                    return linted.over_change(&Lint::NO_CALLER, iter::empty());
+                }
                 Ok(Some(why)) => format!("{name}: no call paths: {why}"),
                 Ok(None) => {
                     format!("{name}: no index of who calls whom in {repo} is kept")

@@ -15,6 +15,7 @@ use std::{
 use co_callers::{
     Answer,
     Reaches,
+    Why,
 };
 use co_core::{
     At,
@@ -155,7 +156,7 @@ struct Changed<'f> {
 struct Unindexed {
     base: Sha,
     /// Why, where the daemon knows it.
-    why: Option<String>,
+    why: Option<Why>,
 }
 
 impl fmt::Display for Unindexed {
@@ -315,6 +316,10 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         if self.followed.is_none() {
             let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
                 Some(Answer::Reaches(reaches)) => Some(reaches),
+                Some(Answer::NoIndex {
+                    why: Some(Why::NoCode),
+                    ..
+                }) => None,
                 Some(Answer::NoIndex { base, why }) => {
                     self.unindexed = Some(Unindexed { base, why });
                     None

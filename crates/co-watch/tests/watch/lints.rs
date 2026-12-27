@@ -18,6 +18,7 @@ use std::{
 
 use co_callers::{
     Index,
+    Missing,
     Shelf,
 };
 use co_core::{
@@ -491,6 +492,24 @@ fn a_change_that_takes_the_last_caller_is_asked_about_what_it_leaves() {
     assert!(linted.finds.is_empty() && !linted.read.contains("no-caller"));
     let unread = linted.unread().expect("a line");
     assert!(unread.contains("no index of who calls whom"), "{unread}");
+    let shelf = Shelf::of(&case.state(), &REPO.parse().expect("a repository"));
+    let mut missing = Missing {
+        commit: None,
+        at: Timestamp::UNIX_EPOCH,
+        why: "it broke".to_owned(),
+        tried: None,
+        no_code: false,
+    };
+    shelf.keep_missing(&missing).expect("kept");
+    let unread = case.says(&head).unread().expect("a line");
+    assert!(unread.contains("no call paths: it broke"), "{unread}");
+    missing.no_code = true;
+    shelf.keep_missing(&missing).expect("kept");
+    let linted = case.says(&head);
+    assert!(
+        linted.unread.is_empty() && linted.read.contains("no-caller"),
+        "{linted:?}"
+    );
 }
 
 /// Breaks: leave the old name of a renamed file out.

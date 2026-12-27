@@ -41,7 +41,12 @@ use co_sys::{
     FreeSpace as _,
     Size,
 };
-use co_watch::callersindex::Compiles;
+use co_watch::callersindex::{
+    Compiles,
+    Unmade,
+};
+
+use crate::NO;
 
 /// How long one may take: cargo ends its own steps before.
 const LONGEST: Duration = Duration::from_secs(90 * 60);
@@ -91,7 +96,7 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String> {
+    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade> {
         let folder = self.folder.join(repo.to_string());
         let give_back = || {
             if let Err(error) = self.give_back(&folder) {
@@ -101,8 +106,9 @@ impl Compiles for OwnCompiler {
         // What the last build left may be what the disk lacks for this one.
         give_back();
         let made = self
-            .make(&folder, copy, commit)
-            .map_err(|error| error.to_string());
+            .has_room(&folder)
+            .and_then(|()| self.make(&folder, copy, commit))
+            .unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
         give_back();
         made
     }
@@ -123,7 +129,8 @@ impl Compiles for OwnCompiler {
 }
 
 impl OwnCompiler {
-    fn make(&self, folder: &Path, copy: &Path, commit: &Sha) -> Result<Index, Refusal> {
+    /// That a build may begin in `folder`, which it makes.
+    fn has_room(&self, folder: &Path) -> Result<(), Refusal> {
         let failed =
             |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
         fs::create_dir_all(folder).map_err(failed)?;
@@ -133,6 +140,18 @@ impl OwnCompiler {
                 "{free} GB are free on the disk, and no build starts with fewer than {least}"
             )));
         }
+        Ok(())
+    }
+
+    /// The index of `commit`, or why the commit gives none; refused where something else stands in the way.
+    fn make(
+        &self,
+        folder: &Path,
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Result<Index, Unmade>, Refusal> {
+        let failed =
+            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
         let began = Instant::now();
         let file = folder.join("index.json");
         let words = BEHIND.iter().map(|word| (*word).to_owned()).chain([
@@ -152,6 +171,10 @@ impl OwnCompiler {
         {
             tracing::info!(copy = %copy.display(), %commit, line, "a step of an index");
         }
+        if done.code == Some(NO.into()) {
+            let why = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+            return Ok(Err(Unmade::ByCommit(why)));
+        }
         if !done.succeeded() {
             // Its log may stand before what it says at its end.
             let last = said.lines().rfind(|line| !line.trim().is_empty());
@@ -163,7 +186,7 @@ impl OwnCompiler {
         fs::remove_file(&file).map_err(failed)?;
         let left = Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
         tracing::info!(copy = %copy.display(), %commit, took = ?began.elapsed(), left_mb = left / 1_000_000, "compiled an index of callers");
-        Ok(index)
+        Ok(Ok(index))
     }
 
     /// This program's own with the folder where rustup puts cargo, which launchd leaves out. What the code starts gets one of

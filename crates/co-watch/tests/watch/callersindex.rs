@@ -25,6 +25,7 @@ use co_callers::{
     Shelf,
     TraceShelf,
     Traces,
+    Why,
 };
 use co_core::{
     Build,
@@ -51,6 +52,7 @@ use co_watch::{
         Main,
         Reviewed,
         UnderReview,
+        Unmade,
     },
     duty::Duty as _,
     event::GitHubEvent,
@@ -85,6 +87,8 @@ struct Given {
     busy: bool,
     /// Why it makes no index.
     refuses: Option<String>,
+    /// Whether that may pass.
+    may_pass: bool,
     /// What stands in each index that it makes.
     items: String,
     /// The first letters of each commit it was asked for, with its repository.
@@ -108,13 +112,16 @@ impl Compiles for Noted {
         self.0.lock().expect("it").busy
     }
 
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String> {
+    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade> {
         // The copy holds the commit.
         copy.to_owned().run(&["cat-file", "-e", commit.as_str()]);
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         match &given.refuses {
-            Some(why) => Err(why.clone()),
+            Some(why) => Err(match given.may_pass {
+                true => Unmade::ForNow(why.clone()),
+                false => Unmade::ByCommit(why.clone()),
+            }),
             None => Ok(Index::read(Desk::index(commit, &given.items).as_bytes())
                 .expect("an index")),
         }
@@ -150,6 +157,9 @@ impl Desk {
         let origin = self.state.path().join(format!("origin/{repo}.git"));
         fs::create_dir_all(origin.join("src")).expect("a folder");
         origin.init("trunk");
+        for file in ["Cargo.toml", "Cargo.lock"] {
+            fs::write(origin.join(file), "").expect("written");
+        }
         (origin.clone(), Desk::merged(&origin, 1))
     }
 
@@ -233,6 +243,7 @@ impl Desk {
             reviewed: Arc::new(Open(open.collect())),
             heard,
             compiler: Box::new(self.compiler.clone()),
+            version: "main at 1111111".to_owned(),
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
@@ -425,28 +436,90 @@ fn builds_are_kept_for_the_repositories_in_work_alone() {
     assert_eq!(kept(), Some([desk.repo.clone()].into()));
 }
 
-/// Breaks: try the same commit at each look; never again; keep the reason once an index is there; or call the pass failed,
-/// which a lead would hear of.
+/// Breaks: try a commit again that itself gives none, a day later too; leave it alone for another version, or after a
+/// cause that may pass; keep the reason once an index is there; or call the pass failed, which a lead would hear of.
 #[test]
-fn a_commit_that_does_not_compile_is_told_and_left_for_an_hour() {
+fn a_commit_that_does_not_compile_is_told_and_tried_once_by_each_version() {
     let desk = Desk::new();
-    desk.main_of("o/r");
+    let (origin, _) = desk.main_of("o/r");
     desk.project(&["o/r"]);
     let head = Desk::commit("b");
     desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
     desk.compiler
         .set(|given| given.refuses = Some("error: no".to_owned()));
-    for (minutes, asked) in [(0, 1), (10, 1), (59, 1), (60, 2)] {
+    let day = 24 * 60;
+    for (minutes, version, may_pass, asked) in [
+        (0, "1", true, 1),
+        (59, "2", true, 1),
+        (60, "2", false, 2),
+        (day, "2", false, 2),
+        (day + 10, "3", false, 3),
+        (day + 20, "3", false, 3),
+    ] {
+        desk.compiler.set(|given| given.may_pass = may_pass);
         // Each after a start of the daemon.
-        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        let mut duty = CallersIndex {
+            version: version.to_owned(),
+            ..desk.duty(FakeGitHub::new(), slice::from_ref(&head))
+        };
         duty.pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass");
         assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
         assert_eq!(desk.missing().as_deref(), Some("error: no"));
     }
     desk.compiler.set(|given| given.refuses = None);
+    Desk::merged(&origin, 2);
+    let mut duty = CallersIndex {
+        version: "3".to_owned(),
+        ..desk.duty(FakeGitHub::new(), slice::from_ref(&head))
+    };
+    duty.pass(&mut KeepsNothing, Desk::at(day + 30))
+        .expect("a pass");
+    assert_eq!(desk.missing(), None);
+}
+
+/// Breaks: have the compiler try a commit without a workspace of cargo; take a missing lock file for code in another
+/// language, or tell a reviewer of code in another language as of a fault; or leave the repository alone once a workspace
+/// came.
+#[test]
+fn a_commit_without_a_workspace_is_not_compiled() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    // A run of the queue keeps a build waiting, and no answer that needs none.
+    desk.compiler.set(|given| given.busy = true);
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    duty.pass(&mut KeepsNothing, Desk::at(120)).expect("a pass");
+    let mut pass = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass")
+    };
+    fs::remove_file(origin.join("Cargo.lock")).expect("gone");
+    Desk::merged(&origin, 2);
+    pass(0);
+    assert_eq!(
+        desk.shelf().why().expect("a look"),
+        Some(Why::Hindered(
+            "this repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
+                .to_owned()
+        ))
+    );
+    desk.compiler.set(|given| given.busy = false);
+    fs::remove_file(origin.join("Cargo.toml")).expect("gone");
+    Desk::merged(&origin, 3);
+    pass(10);
+    assert_eq!(desk.shelf().why().expect("a look"), Some(Why::NoCode));
+    assert_eq!(desk.compiler.asked(), []);
+    for file in ["Cargo.toml", "Cargo.lock"] {
+        fs::write(origin.join(file), "").expect("written");
+    }
+    let whole = Desk::merged(&origin, 4);
+    pass(20);
+    assert_eq!(
+        desk.compiler.asked(),
+        [("o/r".to_owned(), whole.to_string())]
+    );
     assert_eq!(desk.missing(), None);
 }
 

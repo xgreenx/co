@@ -244,6 +244,11 @@ impl Fencing<'_> {
 }
 
 impl Fenced {
+    /// The program that cargo starts in the compiler's place, by the path without links.
+    pub(crate) fn program(&self) -> &Path {
+        &self.program
+    }
+
     /// The environment of a program.
     pub(crate) fn env(&self) -> Env {
         let mut env = self
