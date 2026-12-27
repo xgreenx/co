@@ -14,6 +14,7 @@ use co_core::{
     PointAnswer,
     PointAnswered,
     PointId,
+    QuestionId,
     Refusal,
     TaskId,
 };
@@ -268,19 +269,20 @@ impl fmt::Display for PointsPut {
 impl Company<'_> {
     /// Keeps the answers `given` for the row of `task` that `words` name, which this member has, in place of those that
     /// stand. Refused where one is about a point that the row does not build, or leaves it to a row that does not.
+    /// Answers the row with the questions that still ask the owner about an answer that no longer stands.
     pub fn answer_points(
         &mut self,
         task: &TaskId,
         words: &[&str],
         given: &[AnsweredPoint],
-    ) -> Result<String, CompanyError> {
+    ) -> Result<(String, Vec<QuestionId>), CompanyError> {
         for one in given {
             self.clean(&one.answer.to_string())?;
         }
         let roster = self.staff()?;
         let member = self.standing(&roster)?;
         let store = self.store;
-        store.write(|write| {
+        let (row, before) = store.write(|write| {
             let plan = write.plan(task.as_str())?;
             let named = plan.named(words);
             let [row] = &named[..] else {
@@ -301,11 +303,34 @@ impl Company<'_> {
                 Some(asked) => asked.of_take(&known, &plan, [row].into_iter(), given)?,
                 None => PointsTaken::unasked(given)?,
             };
+            let mut before = Vec::new();
             for said in taken.answered {
+                let last = known.points.get(row.id());
+                let last = last.and_then(|last| last.get(&said.answered.point));
+                before.extend(
+                    last.filter(|last| last.asked != said.asked)
+                        .and_then(|last| last.asked),
+                );
                 self.append(write, task.as_str(), said.into(), None)?;
             }
-            Ok(row.id().to_owned())
-        })
+            Ok::<_, CompanyError>((row.id().to_owned(), before))
+        })?;
+        let open = self.of_these(task, before, |answer| answer.is_none())?;
+        Ok((row, open))
+    }
+
+    /// Those of the questions `asked` about `task` whose answer `is` so.
+    fn of_these(
+        &self,
+        task: &TaskId,
+        mut asked: Vec<QuestionId>,
+        is: impl Fn(Option<&Answer>) -> bool,
+    ) -> Result<Vec<QuestionId>, CompanyError> {
+        if !asked.is_empty() {
+            let told = self.questions.of(slice::from_ref(task))?;
+            asked.retain(|one| is(told.answer(one)));
+        }
+        Ok(asked)
     }
 
     /// Asks the owner by `owner` about each point that `row` of `task` would build otherwise than he said and that he
@@ -324,16 +349,18 @@ impl Company<'_> {
             row: row.to_owned(),
             asked: Vec::new(),
         };
-        for said in known.points.get(row).into_iter().flat_map(BTreeMap::values) {
+        let points = known.points.get(row).into_iter().flat_map(BTreeMap::values);
+        let asked: Vec<QuestionId> =
+            points.clone().filter_map(|said| said.asked).collect();
+        let taken_back =
+            self.of_these(task, asked, |answer| answer == Some(&Answer::TakenBack))?;
+        for said in points {
             let AnsweredPoint { point, answer } = &said.answered;
             let PointAnswer::Changed(Instead { proposed, why }) = answer else {
                 continue;
             };
-            if let Some(asked) = said.asked {
-                let told = self.questions.of(slice::from_ref(task))?;
-                if told.answer(&asked) != Some(&Answer::TakenBack) {
-                    continue;
-                }
+            if said.asked.is_some_and(|asked| !taken_back.contains(&asked)) {
+                continue;
             }
             // The daemon asks him, and it may write: the store is not held meanwhile. Killed here, the same call finds
             // the question that is open and keeps its number.

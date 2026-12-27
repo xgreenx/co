@@ -50,9 +50,14 @@ impl Command for PointArgs {
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;
         let words: Vec<&str> = row.split_whitespace().collect();
-        let row = co.answer_points(&id, &words, &points)?;
+        let (row, open) = co.answer_points(&id, &words, &points)?;
         for point in &points {
             ctx.out.print(format_args!("{id}/{row}: {point}\n"))?;
+        }
+        for asked in open {
+            ctx.out.print(format_args!(
+                "{asked} still asks the owner about the answer before: `co answer {asked} --take-back` takes it off.\n"
+            ))?;
         }
         ctx.out.print(co.put_points(&id, &row, place)?)?;
         Ok(ExitCode::SUCCESS)
