@@ -173,7 +173,8 @@ fn a_changed_point_is_put_to_the_owner_and_its_row_alone_rests_until_he_answers(
     Ok(())
 }
 
-/// Breaks: keep the first answer; ask again about the same proposal; keep the old question for a new one; not ask again
+/// Breaks: keep the first answer; ask again about the same proposal; keep the old question for a new one, or leave it on
+/// the owner's list without a word; not ask again
 /// where the question was taken back; or let somebody else answer for the row.
 #[test]
 fn whoever_has_the_row_answers_a_point_anew_while_it_is_in_work() -> Outcome {
@@ -197,8 +198,17 @@ fn whoever_has_the_row_answers_a_point_anew_while_it_is_in_work() -> Outcome {
     case.stands(ended, Some(Answer::TakenBack))?;
     assert!(case.put("Oven")?.starts_with("Q-0102 "));
     let other = "P-0001.1=changed: a sum; why: a count says too little";
-    assert_eq!(answer("dev-a", other)?, "");
+    let anew = |text: &str| -> Outcome<Vec<String>> {
+        let mut co = case.desk.co("dev-a");
+        let (_, open) = co.answer_points(case.desk.id(), &["Oven"], &[text.parse()?])?;
+        Ok(open.iter().map(ToString::to_string).collect())
+    };
+    assert_eq!(anew(other)?, ["Q-0102"], "he is still asked about a count");
     assert!(case.put("Oven")?.starts_with("Q-0103 "));
+    let id = "Q-0103".parse()?;
+    let yes = Answer::Words("yes".to_owned());
+    case.desk.questions.1.replace(vec![(id, yes)]);
+    assert!(anew("P-0001.1=as asked")?.is_empty(), "he answered it");
     Ok(())
 }
 
