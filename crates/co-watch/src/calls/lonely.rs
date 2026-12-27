@@ -16,7 +16,6 @@ use co_core::{
     ShortSha as _,
 };
 use co_github::{
-    Answers,
     Ci,
     GitHub,
     RequiredChecks,
@@ -64,26 +63,40 @@ impl Lonely {
             told: None,
         })
     }
+
+    /// When its lead is asked, the last call for it being at `asked`; none once they were.
+    fn due(&self, asked: Option<At>) -> Option<Timestamp> {
+        let since = asked.map_or(self.since, |asked| asked.max(self.since));
+        self.told.is_none().then(|| Timestamp::from(since) + LONELY)
+    }
+}
+
+impl Call {
+    /// Whether its lead may be asked at `now` about the seat that stands open at `sha`.
+    pub(crate) fn asks_lead(&self, sha: &Sha, now: Timestamp) -> bool {
+        let lonely = self.lonely.as_ref().filter(|one| one.sha == *sha);
+        let due = lonely.and_then(|one| one.due(self.asked));
+        due.is_some_and(|due| due <= now)
+    }
 }
 
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     /// The ask of the lead where `call`, which the board shows as `seat`, is all that its request has lacked for long; none
-    /// where somebody reads, the lead was asked, or a check is not in.
+    /// where somebody reads, the lead was asked, or it is none of `checked`, whose checks are in.
     pub(crate) fn lonely(
         &mut self,
         round: &Round<'_>,
         call: &mut Call,
-        seat: &OpenSeat,
+        (seat, checked): (&OpenSeat, &BTreeSet<PullRequestRef>),
         now: Timestamp,
     ) -> Option<Tell> {
-        let lonely = call.lonely.as_mut().filter(|one| one.told.is_none())?;
-        let since = call.asked.max(Some(lonely.since)).map(Timestamp::from)?;
-        let due = since + LONELY;
+        let lonely = call.lonely.as_mut()?;
+        let due = lonely.due(call.asked)?;
         if now < due {
             self.wake(due);
             return None;
         }
-        if !self.checked(&round.open.pr, round.sha, now) {
+        if !checked.contains(&round.open.pr) {
             // No event of a check wakes the duty.
             self.wake(now + AGAIN);
             return None;
@@ -95,21 +108,35 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         Some(Tell::owed(lead, text, Wake::Now))
     }
 
-    /// Whether the checks that `pr` must pass passed at `sha`, or it has none to pass.
-    fn checked(&self, pr: &PullRequestRef, sha: &Sha, now: Timestamp) -> bool {
-        let read = self.checks.read(slice::from_ref(pr), now);
-        let passed = |ci: &Ci| match ci.required_checks() {
-            RequiredChecks::Passed => true,
-            RequiredChecks::Absent(required) => required.is_empty(),
-            _ => false,
-        };
-        match read.and_then(Answers::whole) {
-            Ok(told) => told.get(pr).is_some_and(|ci| ci.head == *sha && passed(ci)),
-            Err(error) => {
-                tracing::warn!(%error, %pr, "co_watch::calls: how its checks stand is not known");
-                false
-            }
+    /// Those of `prs` whose checks passed at the commit that the duty knows, or that have none to pass.
+    pub(crate) fn checked(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> BTreeSet<PullRequestRef> {
+        if prs.is_empty() {
+            return BTreeSet::new();
         }
+        let (told, unread) = match self.checks.read(prs, now) {
+            Ok(read) => read.apart(),
+            Err(error) => {
+                tracing::warn!(%error, "co_watch::calls: how the checks stand is not known");
+                return BTreeSet::new();
+            }
+        };
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::calls: how these checks stand is not known");
+        }
+        let passed = |(pr, ci): &(PullRequestRef, Ci)| {
+            let live = self.looked.live.get(pr);
+            live.is_some_and(|live| live.sha == ci.head)
+                && match ci.required_checks() {
+                    RequiredChecks::Passed => true,
+                    RequiredChecks::Absent(required) => required.is_empty(),
+                    _ => false,
+                }
+        };
+        told.into_iter().filter(passed).map(|(pr, _)| pr).collect()
     }
 }
 

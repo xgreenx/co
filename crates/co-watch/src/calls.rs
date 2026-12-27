@@ -1412,6 +1412,24 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let mut rows = None;
         let (mut calls, mut shown, mut tells) =
             (BTreeMap::new(), BTreeMap::new(), Vec::new());
+        // A stop of the work sends no call and takes none back: its end lets them go.
+        let stopped = |one: &Open| {
+            stop.as_ref().is_some_and(|hold| {
+                hold.stops_reviews(&one.task, &one.rows, one.outside.is_some())
+            })
+        };
+        let due = open.iter().filter(|one| {
+            let (live, calls) = (
+                self.looked.live.get(&one.pr),
+                told.0.get(&one.pr.to_string()),
+            );
+            live.zip(calls).is_some_and(|(live, calls)| {
+                calls.iter().any(|call| call.asks_lead(&live.sha, now))
+            }) && !stopped(one)
+        });
+        let due: Vec<PullRequestRef> = due.map(|one| one.pr.clone()).collect();
+        // GitHub may take its time, and every take waits for the turn.
+        let checked = self.checked(&due, now);
         // No seat is taken between the look at the asks and what the board shows.
         let board = self.board.clone();
         let turn = board.turn();
@@ -1420,10 +1438,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         for one in &open {
             let url = one.pr.to_string();
             let before = told.0.get(&url).cloned().unwrap_or_default();
-            // A stop of the work sends no call and takes none back: its end lets them go.
-            let stopped = stop.as_ref().is_some_and(|hold| {
-                hold.stops_reviews(&one.task, &one.rows, one.outside.is_some())
-            });
+            let stopped = stopped(one);
             if stopped || unknown.contains(&url) {
                 stand.extend(before.iter().flat_map(Call::asks).cloned());
                 if let Some(mut followed) = self.board.seats(&one.pr) {
@@ -1492,7 +1507,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 && changes.is_empty()
                 && !draft
             {
-                tells.extend(self.lonely(&round, call, seat, now));
+                tells.extend(self.lonely(&round, call, (seat, &checked), now));
             }
             stand.extend(out.iter().flat_map(Call::asks).cloned());
             shown.insert(
