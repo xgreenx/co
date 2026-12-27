@@ -14,7 +14,10 @@ use co_core::{
     Elsewhere,
     Group,
     PointAnswer,
+    PointId,
+    PointIdError,
     PullRequestRef,
+    Refusal,
     TEAM_LEAD,
 };
 use co_ledger::decisions::{
@@ -69,8 +72,14 @@ impl OwnerPoint {
         &self.known.id
     }
 
+    /// Its number, `P-0001.2`.
+    pub(crate) fn number(&self) -> Result<PointId, Refusal> {
+        let number: Result<PointId, PointIdError> = self.known.id.file.parse();
+        Ok(number?)
+    }
+
     /// Its feature, `T-0001/Talk`.
-    fn feature(&self) -> &str {
+    pub(crate) fn feature(&self) -> &str {
         &self.known.id.text
     }
 }

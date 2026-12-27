@@ -51,6 +51,7 @@ use co_core::{
     NamesChange,
     NoteId,
     Orbit,
+    PointAnswer,
     PointAnswered,
     PointId,
     PrHelped,
@@ -1319,6 +1320,24 @@ impl Task {
         self.points.iter().flat_map(|(row, points)| {
             let asked = points.values().filter_map(|said| said.asked);
             asked.map(move |asked| (row.as_str(), asked))
+        })
+    }
+
+    /// The question by which a row of `pr` put `proposed` in place of `point` to the owner before its code.
+    pub fn asked_before_code(
+        &self,
+        pr: &impl NamesChange,
+        point: PointId,
+        proposed: &str,
+    ) -> Option<QuestionId> {
+        self.rows_of(pr).iter().find_map(|row| {
+            let said = self.points.get(row)?.get(&point)?;
+            match &said.answered.answer {
+                PointAnswer::Changed(changed) if changed.proposed == proposed => {
+                    said.asked
+                }
+                _ => None,
+            }
         })
     }
 

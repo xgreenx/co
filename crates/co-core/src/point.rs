@@ -10,12 +10,14 @@ use serde::{
     Deserialize,
     Serialize,
 };
-
 use thiserror::Error;
 
-use crate::row_id::{
-    DecisionId,
-    RowIdError,
+use crate::{
+    refusal::Refuses,
+    row_id::{
+        DecisionId,
+        RowIdError,
+    },
 };
 
 /// How the answer that a point is built as asked reads.
@@ -119,6 +121,8 @@ pub enum PointIdError {
     #[error("a point's number is none: {0}")]
     Digits(#[from] ParseIntError),
 }
+
+impl Refuses for PointIdError {}
 
 impl FromStr for PointId {
     type Err = PointIdError;

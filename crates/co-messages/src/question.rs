@@ -10,9 +10,11 @@ use co_core::{
     At,
     DecisionId,
     MemberName,
+    PointId,
     PullRequestRef,
     QuestionId,
     REVIEWER,
+    Refuses,
     TaskId,
     WordId,
     daemon::Route,
@@ -24,7 +26,6 @@ use co_core::{
     },
 };
 use co_ledger::decisions::{
-    PointId,
     RowName,
     RowNameError,
 };
@@ -56,6 +57,8 @@ pub struct About {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0:?} is no task, such as `T-0001`, and no task's row, such as `T-0001/Menu`")]
 pub struct AboutError(String);
+
+impl Refuses for AboutError {}
 
 impl FromStr for About {
     type Err = AboutError;
