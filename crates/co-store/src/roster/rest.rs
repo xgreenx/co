@@ -33,7 +33,7 @@ pub struct Rest {
 
 /// The end of a member's rest.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Called {
+pub struct RestEnd {
     /// When.
     pub at: At,
     /// The member's name.
@@ -81,7 +81,7 @@ impl Roster {
         if self.rest_of(name).is_none() {
             return Err(Refusal::new(format!("{name} is not at rest")));
         }
-        Ok(Change::Called(Called {
+        Ok(Change::RestEnd(RestEnd {
             at: At::exact(now),
             name: member.name.clone(),
             by: by.to_owned(),

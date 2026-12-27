@@ -85,7 +85,6 @@ impl Staff {
             hire("rev-1", "reviewer", "claude"),
             hire("kimi-1", "developer", "kimi"),
             hire("lead-1", "team-lead", "claude"),
-            hire("lead-1", "team-lead", "claude"),
             Change::Rest(Rest {
                 at,
                 name: "lead-1".into(),

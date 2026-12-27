@@ -73,8 +73,8 @@ pub use directory::{
 pub use hire::Hire;
 pub use proof::Proof;
 pub use rest::{
-    Called,
     Rest,
+    RestEnd,
 };
 pub use seating::{
     Seating,
@@ -179,7 +179,8 @@ pub enum Change {
     /// A lead or the manager put a member to rest. An older co passes it over and goes on offering it work.
     Rest(Rest),
     /// The rest of a member ended.
-    Called(Called),
+    #[serde(rename = "rest-end")]
+    RestEnd(RestEnd),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -654,8 +655,8 @@ impl Roster {
             Change::Rest(rest) => {
                 self.rests.insert(rest.name.clone(), rest);
             }
-            Change::Called(called) => {
-                self.rests.remove(&called.name);
+            Change::RestEnd(end) => {
+                self.rests.remove(&end.name);
             }
             Change::Agreed(agreed) => {
                 let round = (agreed.research.clone(), agreed.round);
