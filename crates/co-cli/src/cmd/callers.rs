@@ -49,6 +49,7 @@ use co_core::{
     Build,
     Command as Run,
     CommandRunner as _,
+    Env,
     GitDir,
     Globs,
     ORIGIN_MAIN,
@@ -401,7 +402,7 @@ impl MakeArgs {
         let program = env::current_exe().map_err(refused(Path::new("this program")))?;
         let laid = tempfile::tempdir().map_err(refused(&env::temp_dir()))?;
         let beside = laid.path().canonicalize().map_err(refused(laid.path()))?;
-        let clippy = Carried::OURS.or_beside(&program, &beside)?;
+        let clippy = Carried::OURS.serves(&Env::current(), &program, &beside)?;
         let build = Compiling {
             clone: Path::new("."),
             folder: &self.folder.canonicalize().map_err(refused(&self.folder))?,

@@ -335,23 +335,25 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
     Ok(())
 }
 
-/// Breaks: have a program that stands alone look for a clippy that nobody laid; or pass over the one beside it.
+/// Breaks: pass over the clippy that somebody names, whose place may be written wrongly; take the one beside the program before
+/// the one that it carries; or look for one where the program carries none.
 #[test]
-fn a_program_that_stands_alone_brings_its_clippy() -> Outcome {
+fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Outcome {
     let world = tempfile::tempdir()?;
     let laid = tempfile::tempdir()?;
-    let program = world.path().join("co");
-    let clippy = || {
-        Carried(saying("carried")?)
-            .or_beside(&program, laid.path())
-            .map_err(Box::<dyn Error>::from)
-    };
-    let carried = clippy()?;
-    assert!(carried.starts_with(laid.path()), "{}", carried.display());
-    assert_eq!(Command::new(carried).output()?.stdout, b"carried\n");
     let beside = world.path().join("co-clippy-1.100.1");
     fs::write(&beside, "")?;
-    assert_eq!(clippy()?, beside);
+    let program = world.path().join("co");
+    let plain = Env::default();
+    let carries = Carried(saying("carried")?);
+    let named = Env([("CO_CLIPPY".into(), "/no/clippy".into())].into());
+    assert_eq!(
+        carries.serves(&named, &program, laid.path())?,
+        Path::new("/no/clippy")
+    );
+    let carried = carries.serves(&plain, &program, laid.path())?;
+    assert_eq!(Command::new(carried).output()?.stdout, b"carried\n");
+    assert_eq!(Carried(&[]).serves(&plain, &program, laid.path())?, beside);
     Ok(())
 }
 

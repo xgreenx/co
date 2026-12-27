@@ -136,14 +136,19 @@ impl Carried {
     pub const OURS: Carried =
         Carried(include_bytes!(concat!(env!("OUT_DIR"), "/co-clippy.gz")));
 
-    /// The clippy for a build by `program`: the one that `CO_CLIPPY` names or that stands beside it, else this one, laid in
-    /// `folder`.
-    pub fn or_beside(self, program: &Path, folder: &Path) -> Result<PathBuf, Refusal> {
-        let beside = Compiler::SERVES.clippy_beside(program);
-        if env::var_os(CLIPPY).is_some() || beside.is_file() {
-            return Ok(beside);
+    /// The clippy for a build by `program`: the one that `CO_CLIPPY` names in `env`, else this one, laid in `folder`, else
+    /// the one beside `program`.
+    pub fn serves(
+        self,
+        env: &Env,
+        program: &Path,
+        folder: &Path,
+    ) -> Result<PathBuf, Refusal> {
+        if let Some(named) = env.0.get(OsStr::new(CLIPPY)) {
+            return Ok(named.into());
         }
-        Ok(self.lay(folder)?.unwrap_or(beside))
+        let laid = self.lay(folder)?;
+        Ok(laid.unwrap_or_else(|| Compiler::SERVES.clippy_beside(program)))
     }
 
     /// It in `folder`, where no build may write; none where it is empty. It stays for each later build, and those of other
@@ -415,9 +420,8 @@ impl OwnCompiler {
         let words = words.chain(is_others.then(|| "--others".to_owned()));
         let mut env = self.env();
         let laying = self.laying.lock().whole();
-        if let Some(clippy) = self.clippy.lay(&self.folder)? {
-            env.0.entry(CLIPPY.into()).or_insert(clippy.into());
-        }
+        let clippy = self.clippy.serves(&env, &self.program, &self.folder)?;
+        env.0.insert(CLIPPY.into(), clippy.into());
         drop(laying);
         let command = Command::new(words, LONGEST).cwd(copy).env(env);
         let done = System::default().run(&command)?;
