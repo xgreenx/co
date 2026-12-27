@@ -30,6 +30,7 @@ use co_core::{
 };
 use co_fixtures::github::{
     Answer,
+    Repo as _,
     ScriptedGh,
 };
 use co_github::GitHub as _;
@@ -341,6 +342,36 @@ fn what_the_process_is_built_on_needs_a_start() -> Outcome {
             "{name}: the others wait for the start too"
         );
     }
+    Ok(())
+}
+
+/// Breaks: leave out the file that keeps the builds quiet; or the owner's page, which counts as main has it.
+#[test]
+fn another_quiet_file_and_another_page_need_a_start() -> Outcome {
+    const PAGE: &str = "unnamed = []\n";
+    let site = "[site]\nhost = \"co.localhost:8444\"\nowner = \"ada\"\nasked = \"Host\"\nlogin = \"X-Page-Owner\"\noutside = \"X-Page-Outside\"\n";
+    let mut company = Company::holding(&[("page.toml", PAGE)])?;
+    let folder = company.folder.path().to_owned();
+    let on_main = |page: &str| -> Outcome {
+        fs::write(folder.join("page.toml"), page)?;
+        folder.commit_all("the page");
+        folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        Ok(())
+    };
+    folder.init("main");
+    on_main(PAGE)?;
+    let build = company.taking.build.clone();
+    company.taking.parts = Arc::new(Parts::of(PartsOf::Company {
+        main: build.clone(),
+        own: build,
+    }));
+
+    let noted = format!("# a comment\n{PAGE}");
+    assert_eq!(company.takes("page.toml", &noted)?, Took::Nothing);
+    let quiet = format!("quiet = \"~/quiet\"\n{PAGE}");
+    assert_eq!(company.takes("page.toml", &quiet)?, Took::NeedsStart);
+    on_main(&format!("{PAGE}{site}"))?;
+    assert_eq!(company.takes("page.toml", PAGE)?, Took::NeedsStart);
     Ok(())
 }
 

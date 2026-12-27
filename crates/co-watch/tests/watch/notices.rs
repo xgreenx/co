@@ -311,6 +311,14 @@ fn issue_watch() -> IssueWatch {
     }
 }
 
+/// The issues of [`issue_watch`].
+fn watched_issues() -> WatchedIssues {
+    WatchedIssues {
+        rows: vec![issue_watch()],
+        model: "a-model".into(),
+    }
+}
+
 /// A `claude` that prints this, whatever it is asked.
 #[derive(Clone)]
 struct Prints {
@@ -462,14 +470,15 @@ impl TaskSettles for Recording {
 }
 
 /// What each worker of a test stands on: the store, the GitHub it reads, the texts logged, the home its co and caches
-/// are in, the task that reviews what requests the owner's review, if one does, and the clock the issues are told by.
+/// are in, the task that reviews what requests the owner's review, if one does, the issues it watches, and the clock the issues are told by.
 #[derive(Clone)]
 pub(crate) struct Ground {
     store: Arc<Store>,
     pub(crate) github: Arc<FakeGitHub>,
     logged: Logged,
     home: Home,
-    reviewing: Option<String>,
+    reviewing: Live<Option<String>>,
+    issues: Live<Option<WatchedIssues>>,
     pub(crate) clock: Hands,
     reach: Arc<dyn Reach>,
     limits: StaffLimits,
@@ -487,7 +496,8 @@ impl Ground {
             github: Arc::new(github),
             logged: Logged::default(),
             home: Home::at(folder.suite().root().join("home")),
-            reviewing: None,
+            reviewing: Live::default(),
+            issues: Some(watched_issues()).into(),
             clock: Hands::at(Stopped.now()),
             reach: Arc::new(Lost::default()),
             limits: StaffLimits::default(),
@@ -554,16 +564,12 @@ impl Worker {
         });
         let staff = Arc::new(KeptStaff::of(Arc::clone(on.store.reading())));
         let unlinked = Unlinked {
-            reviews: on.reviewing.clone().map(|task| Reviews {
-                task: Some(task).into(),
+            reviews: Some(Reviews {
+                task: on.reviewing.clone(),
                 owners: vec![OWNER_LOGIN.to_owned(), "elsewhere".to_owned()],
             }),
             reports: Some(Reports {
-                watched: Some(WatchedIssues {
-                    rows: vec![issue_watch()],
-                    model: "a-model".into(),
-                })
-                .into(),
+                watched: on.issues.clone(),
                 reader: ReportReader {
                     runner: Arc::new(on.claude.clone()),
                     program: PathBuf::from("claude"),
@@ -905,7 +911,7 @@ impl Watched {
             reviewing,
         } = wiring;
         let ground = Ground {
-            reviewing,
+            reviewing: reviewing.into(),
             ..Ground::of(&folder, github)
         };
         Watched::wired(ground, Staffed { folder, task }, held, settles)
@@ -935,7 +941,7 @@ impl Watched {
         setup(&folder, &task);
         folder.hire(off);
         let ground = Ground {
-            reviewing: Some(task.id.clone()),
+            reviewing: Some(task.id.clone()).into(),
             limits: StaffLimits {
                 limits: vec![Limit {
                     member: member_name(off),
@@ -2706,6 +2712,22 @@ fn a_review_requested_while_no_daemon_ran_is_told_at_the_next_start_once() {
     assert_eq!(again.next(), watched.reviewed());
 }
 
+/// Break: search before a task reviews them, and the search counts as done once one does.
+#[test]
+fn a_review_task_named_as_the_daemon_runs_hears_of_the_open_requests() {
+    let github = FakeGitHub {
+        settled: [(URL.to_owned(), settlement(PrState::Open))].into(),
+        ..finding([12], heads([(pr(12), asking())]))
+    };
+    let watched = Watched::of(github);
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+
+    assert!(watched.ground.reviewing.take(Some(watched.task.clone())));
+    watched.event(Kind::CheckSuite, Some(9));
+    assert_eq!(watched.next(), watched.requested(HEAD));
+}
+
 /// `issues.toml` names whom the site's bug reports are told to.
 #[test]
 fn the_issue_watch_reads() {
@@ -2787,6 +2809,24 @@ fn issues_opened_while_no_daemon_ran_are_told_at_the_next_start_once_oldest_firs
     assert!(again.next().staffs(6));
     again.event(Kind::PullRequestReview, Some(9));
     assert_eq!(again.next(), watched.reviewed());
+}
+
+/// Break: read the open issues at the start alone, and those of a row named later wait for an event of their own.
+#[test]
+fn issues_named_as_the_daemon_runs_are_told_at_the_next_event() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let ground = Ground {
+        issues: Live::default(),
+        ..Ground::of(&folder, reported([60]))
+    };
+    let watched = Watched::on(ground, folder, task);
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+
+    assert!(watched.ground.issues.take(Some(watched_issues())));
+    watched.event(Kind::CheckSuite, Some(9));
+    assert!(watched.next().staffs(60));
 }
 
 /// Break: drop the hour's cap, and all nine issues are told at once; say how many more at each event, and

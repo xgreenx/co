@@ -13,11 +13,11 @@ use std::{
 };
 
 /// `/bin/cat`, which runs until it is dropped.
-pub struct OtherProgram(Child);
+pub(crate) struct OtherProgram(Child);
 
 impl OtherProgram {
     /// One that runs. Linux may still name the file of its parent for a program just started, so it has to answer first.
-    pub fn runs() -> OtherProgram {
+    pub(crate) fn runs() -> OtherProgram {
         let mut cat = Command::new("/bin/cat")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -32,7 +32,7 @@ impl OtherProgram {
     }
 
     /// The number of its process.
-    pub fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         self.0.id()
     }
 }
