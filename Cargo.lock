@@ -442,6 +442,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
+ "rustix",
  "serde",
  "serde_json",
  "syn 3.0.10",

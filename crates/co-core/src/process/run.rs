@@ -204,7 +204,6 @@ impl<'lock> Command<'lock> {
     }
 
     /// The same command with `argv` in place of its own.
-    #[cfg(feature = "test-helpers")]
     pub fn with_argv(mut self, argv: impl IntoIterator<Item = String>) -> Command<'lock> {
         self.argv = argv.into_iter().collect();
         self

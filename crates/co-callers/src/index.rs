@@ -116,7 +116,53 @@ impl How {
     }
 }
 
+/// The most letters of a name that others wrote.
+const LONGEST: usize = 240;
+
+/// A name that others wrote.
+trait Cut {
+    /// Its letters and the signs that stand in a name, a type, a route or a path, as many as a name may have.
+    fn cut(&mut self);
+}
+
+impl Cut for String {
+    fn cut(&mut self) {
+        let stays = |letter: &char| {
+            letter.is_alphanumeric() || (' '..='~').contains(letter) && *letter != '\\'
+        };
+        if self.chars().count() > LONGEST || !self.chars().all(|letter| stays(&letter)) {
+            *self = self.chars().filter(stays).take(LONGEST).collect();
+        }
+    }
+}
+
 impl Index {
+    /// The index with each name cut: other people wrote them, and members read them in a question.
+    pub(crate) fn cut(mut self) -> Index {
+        let cut = |mut name: String| {
+            name.cut();
+            name
+        };
+        for item in &mut self.items {
+            item.name.cut();
+            item.at.file.cut();
+            if let Some((_, known)) = &mut item.entry {
+                known.cut();
+            }
+        }
+        self.traits.iter_mut().for_each(|(name, _)| name.cut());
+        self.gaps.iter_mut().for_each(Cut::cut);
+        self.used = self.used.into_iter().map(cut).collect();
+        self.test_modules = self.test_modules.into_iter().map(cut).collect();
+        self.outside = self.outside.map(|outside| {
+            let outside = outside.into_iter();
+            outside
+                .map(|(folder, package)| (cut(folder), cut(package)))
+                .collect()
+        });
+        self
+    }
+
     /// The commit it tells of.
     pub fn commit(&self) -> &Sha {
         &self.commit
