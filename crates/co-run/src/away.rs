@@ -511,7 +511,7 @@ impl Away<'_> {
         if !on_mac {
             return Ok(());
         }
-        let elsewhere = code.elsewhere(git, commit, &tests.suites)?;
+        let elsewhere = code.elsewhere(git, commit, &tests)?;
         match names.find(|name| {
             code.runs(&tests.suites, name)
                 && !elsewhere.iter().any(|test| test.contains(name.as_str()))

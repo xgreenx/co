@@ -776,7 +776,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
 /// test, a test of another program, or a part of
 /// a name where a whole one stands; keep a test or a check of such a file here; miss it among the files left unbuilt; or
 /// count what `cfg!` alone tells apart. Keep a run whose name picks a test of every system too; let one go for a test that
-/// macOS alone runs, or for another name's sake; or count a test's name without its module.
+/// macOS alone runs, or for another name's sake; count a test's name without its
+/// module; or count the tests of a crate that the run does not name.
 #[test]
 fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
@@ -828,6 +829,11 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         ("tests/launch/rest.rs", "#[test]\nfn a_place_starts() {}\n"),
         ("tests/main/rest.rs", "#[test]\nfn adds() {}\n"),
         (
+            "crates/lamp/tests/bulb.rs",
+            &format!("{MAC}#[test]\nfn it_dims() {{}}\n"),
+        ),
+        ("crates/desk/tests/bulb.rs", "#[test]\nfn one_dims() {}\n"),
+        (
             "tests/power.rs",
             &format!(
                 "#[test]\nfn a_lid_opens() {{}}\n\n{MAC}#[test]\nfn a_lid_closes() {{}}\n\n{MAC}#[test]\nfn it_restarts() {{}}\n"
@@ -858,6 +864,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         &["cargo", "test", "--test", "power", "lid_closes"][..],
         &["cargo", "test", "--test", "power", "opens", "closes"],
         &["cargo", "test", "--workspace", "launch"],
+        &["cargo", "test", "-p", "lamp", "--test", "bulb", "dims"],
     ] {
         bench.stays("picks tests for macOS", &bench.run(command)?)?;
     }
