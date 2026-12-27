@@ -14,7 +14,10 @@ use std::{
         OpenOptions,
     },
     io,
-    os::unix::fs::OpenOptionsExt as _,
+    os::unix::fs::{
+        OpenOptionsExt as _,
+        symlink,
+    },
     path::{
         Path,
         PathBuf,
@@ -31,6 +34,7 @@ use co_callers::{
     CLIPPY,
     Compiler,
     Index,
+    LeftIn,
     STOP,
 };
 use co_core::{
@@ -109,10 +113,12 @@ const COPY: &[&str] = if cfg!(target_os = "macos") {
 const COPYING: Duration = Duration::from_secs(5 * 60);
 /// The folder of the main branch's build, beside those that bear a request's number.
 const MAIN: &str = "main";
+/// The name that each folder of a repository bears while it builds.
+const SITE: &str = "building";
 
 /// Compiles in a folder for the main branch of each repository and for each open request, which holds the build for the
 /// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone; a
-/// stranger's does so for each commit, and nothing of it stays.
+/// stranger's does so for each commit, and nothing of it stays. Each builds at the [`Site`] of its repository.
 #[derive(Debug)]
 pub struct OwnCompiler {
     /// The folder of those.
@@ -208,13 +214,17 @@ impl Compiles for OwnCompiler {
         copy: &Path,
         commit: &Sha,
     ) -> Result<Index, Unmade> {
-        let of_repo = self.folder.join(repo.to_string());
-        let main = of_repo.join(MAIN);
+        let for_now = |error: Refusal| Unmade::ForNow(error.to_string());
+        let site = Site::of(self.folder.join(repo.to_string()));
+        let turn = site.turn().map_err(for_now)?;
+        let mine = turn.lock().map_err(site.of_repo.refused());
+        mine.and_then(|()| site.leave()).map_err(for_now)?;
+        let main = site.of_repo.join(MAIN);
         let folder = match place {
             Place::Main => main.clone(),
             Place::Request(number)
             | Place::Stranger(number)
-            | Place::StrangersBase(number) => of_repo.join(number.to_string()),
+            | Place::StrangersBase(number) => site.of_repo.join(number.to_string()),
         };
         let starts = match pace {
             Pace::AtLeisure => BEHIND,
@@ -231,20 +241,27 @@ impl Compiles for OwnCompiler {
                 folder: &folder,
                 head_follows: !is_others,
             };
-            return strangers.build(commit, || {
+            let made = strangers.build(commit, || {
                 self.has_room()?;
                 self.begin(&folder, &main)?;
-                self.make((&folder, starts), copy, (commit, is_others))
+                site.build(&folder, |at| {
+                    self.make((at, starts), copy, (commit, is_others))
+                })
             });
+            drop(turn);
+            return made;
         }
         // What the last build left may be what the disk lacks for this one.
         give_back();
         let made = self
             .has_room()
             .and_then(|()| self.begin(&folder, &main))
-            .and_then(|()| self.make((&folder, starts), copy, (commit, false)))
-            .unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
+            .and_then(|()| {
+                site.build(&folder, |at| self.make((at, starts), copy, (commit, false)))
+            })
+            .unwrap_or_else(|error| Err(for_now(error)));
         give_back();
+        drop(turn);
         made
     }
 
@@ -259,6 +276,83 @@ impl Compiles for OwnCompiler {
         if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
+    }
+}
+
+/// Where the folders of one repository build, one at a time: each stands there under one name while it does, since cargo
+/// compiles a package again whose source lies at another path. A link beside it, in the place of the file that stops the
+/// build there, leads to the one of the folder's own name, and so tells whose it is where a daemon ended meanwhile.
+struct Site {
+    of_repo: PathBuf,
+    at: PathBuf,
+    link: PathBuf,
+}
+
+impl Site {
+    fn of(of_repo: PathBuf) -> Site {
+        let at = of_repo.join(SITE);
+        Site {
+            link: at.with_extension(STOP),
+            at,
+            of_repo,
+        }
+    }
+
+    /// The file that whoever builds there holds locked.
+    fn turn(&self) -> Result<File, Refusal> {
+        let mut beside = self.of_repo.clone().into_os_string();
+        beside.push(".turn");
+        let beside = PathBuf::from(beside);
+        let owner = beside.parent().unwrap_or(&beside);
+        fs::create_dir_all(owner).map_err(owner.refused())?;
+        File::create(&beside).map_err(beside.refused())
+    }
+
+    /// What `build` makes in `folder` while that stands there.
+    fn build<T>(
+        &self,
+        folder: &Path,
+        build: impl FnOnce(&Path) -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
+        self.clear()?;
+        let stop = folder.with_extension(STOP);
+        let stop = Path::new(stop.file_name().unwrap_or_default());
+        symlink(stop, &self.link).map_err(self.link.refused())?;
+        fs::rename(folder, &self.at).map_err(folder.refused())?;
+        let made = build(&self.at);
+        self.leave()?;
+        made
+    }
+
+    /// Gives the folder that stands there its own name again, once nothing runs in it any more.
+    fn leave(&self) -> Result<(), Refusal> {
+        if self.at.exists() {
+            let lock = File::create(self.at.join(LOCK)).map_err(self.at.refused())?;
+            lock.lock().map_err(self.at.refused())?;
+            self.clear()?;
+            match self.whose().map_err(self.link.refused())? {
+                Some(own) if !own.exists() => fs::rename(&self.at, own),
+                _ => fs::remove_dir_all(&self.at),
+            }
+            .map_err(self.at.refused())?;
+            drop(lock);
+        }
+        let gone = fs::remove_file(&self.link).if_there();
+        gone.map(drop).map_err(self.link.refused())
+    }
+
+    /// Ends what still runs of an earlier build there, a stranger's too: its sandbox lets it write to whatever folder comes
+    /// next.
+    fn clear(&self) -> Result<(), Refusal> {
+        let of_repo = self.of_repo.canonicalize();
+        let at = of_repo.map_err(self.of_repo.refused())?.join(SITE);
+        Ok(LeftIn(&at).end()?)
+    }
+
+    /// The folder, by its own name, that stands there.
+    fn whose(&self) -> io::Result<Option<PathBuf>> {
+        let stop = fs::read_link(&self.link).if_there()?;
+        Ok(stop.map(|stop| self.of_repo.join(stop).with_extension("")))
     }
 }
 
@@ -329,30 +423,39 @@ impl StrangerFolder<'_> {
 }
 
 impl OwnCompiler {
-    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others.
+    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others. One
+    /// that does not go keeps none of the others.
     fn let_go_but(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) -> io::Result<()> {
         for (name, of_repo) in self.left()? {
             let mut open = open.iter();
             let Some((_, numbers)) = open.find(|(repo, _)| repo.to_string() == name)
             else {
-                fs::remove_dir_all(of_repo).if_there()?;
+                of_repo.let_go();
                 continue;
             };
-            let stays = |folder: &PathBuf| {
+            let site = Site::of(of_repo);
+            let free = site.turn().and_then(|turn| {
+                let free = turn.try_lock().is_ok();
+                if free {
+                    site.leave()?;
+                }
+                Ok(turn)
+            });
+            if let Err(error) = &free {
+                tracing::warn!(%name, %error, "a folder does not leave the place where it was built");
+            }
+            for folder in Folders::of(&site.of_repo)? {
                 let place = folder.file_name().and_then(OsStr::to_str);
                 let is_open = |number| numbers.contains(&number);
-                place.is_some_and(|place| {
-                    place == MAIN || place.parse().is_ok_and(is_open)
-                })
-            };
-            for folder in Folders::of(&of_repo)?
-                .iter()
-                .filter(|folder| !stays(folder))
-            {
-                fs::remove_dir_all(folder).if_there()?;
-                fs::remove_file(folder.with_extension(StrangerFolder::STOPPED))
-                    .if_there()?;
+                let stays = place.is_some_and(|place| {
+                    // A build goes on there, whose end gives the folder its own name.
+                    [MAIN, SITE].contains(&place) || place.parse().is_ok_and(is_open)
+                });
+                if !stays {
+                    folder.let_go();
+                }
             }
+            drop(free);
         }
         Ok(())
     }
@@ -536,6 +639,9 @@ impl Refused for Path {
 trait Vacates {
     /// Removes it once no build goes on in it: one that a daemon started before its end may.
     fn vacate(&self) -> Result<(), Refusal>;
+
+    /// Removes it with what is known of it, or says in the log that it stays.
+    fn let_go(&self);
 }
 
 impl Vacates for Path {
@@ -546,6 +652,15 @@ impl Vacates for Path {
         let lock = File::create(self.join(LOCK)).map_err(self.refused())?;
         lock.lock().map_err(self.refused())?;
         fs::remove_dir_all(self).map_err(self.refused())
+    }
+
+    fn let_go(&self) {
+        let gone = fs::remove_dir_all(self).if_there().and_then(|_| {
+            fs::remove_file(self.with_extension(StrangerFolder::STOPPED)).if_there()
+        });
+        if let Err(error) = gone {
+            tracing::warn!(folder = %self.display(), %error, "what the builds of work that ended left stays");
+        }
     }
 }
 
