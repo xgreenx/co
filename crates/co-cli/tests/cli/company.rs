@@ -239,6 +239,7 @@ use co_watch::{
         Tell,
     },
     event::ApprovedRoute,
+    lastmerge::Looks as _,
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,

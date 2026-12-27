@@ -5,7 +5,6 @@ use co_core::{
     LookOpened,
 };
 use co_fixtures::cost::Cost;
-use co_watch::lastmerge::Looks as _;
 
 use super::*;
 
