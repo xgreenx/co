@@ -71,7 +71,6 @@ impl Bakery {
             head: "a".repeat(40).parse::<Sha>().expect("a commit"),
             base: "main".to_owned(),
             ours: true,
-            opener: "us".into(),
             draft: false,
         });
     }

@@ -491,7 +491,6 @@ impl Told {
             head: ci.head.clone(),
             base: ci.base.clone(),
             ours: !ci.cross && ci.opener.opened_by_us(),
-            opener: ci.opener.clone(),
             draft: ci.draft,
         });
         Some(told.collect())

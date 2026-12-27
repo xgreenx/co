@@ -55,6 +55,8 @@ use std::{
     },
 };
 
+/// The ending of the file that stops a build: it stands beside the build's folder and has its name.
+pub const STOP: &str = "stop";
 /// How often the watch looks.
 const LOOK: Duration = Duration::from_secs(1);
 /// How many looks go by from one count of the folder to the next, which reads all of it.
@@ -395,6 +397,8 @@ struct Inside {
     other: CString,
     bounds: Bounds,
     folder: PathBuf,
+    /// A file that ends them once it is there. It stands beside the folder, where nothing inside may write.
+    stop: PathBuf,
     /// When the time is over.
     until: Instant,
 }
@@ -409,6 +413,7 @@ impl Inside {
             other: CString::new(format!("{mark}.other")).unwrap_or_default(),
             mark: CString::new(mark).unwrap_or_default(),
             bounds,
+            stop: folder.with_extension(STOP),
             folder: folder.to_owned(),
             until: began + bounds.time,
         }
@@ -451,6 +456,9 @@ impl Inside {
             processes,
             folder,
         } = self.bounds;
+        if self.stop.exists() {
+            return Some("it was stopped".to_owned());
+        }
         if Instant::now() >= self.until {
             return Some(format!("it took longer than {time:?}"));
         }

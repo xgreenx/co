@@ -9,6 +9,8 @@ use std::{
     io::Write as _,
     os::unix::fs::PermissionsExt as _,
     path::Path,
+    sync::Mutex,
+    thread,
 };
 
 use co_cli::cmd::daemon::compiler::OwnCompiler;
@@ -44,6 +46,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
+        laying: Mutex::default(),
     })
 }
 
@@ -141,6 +144,95 @@ fn a_stranger_s_build_begins_at_main_s_each_time() -> Outcome {
     }
     let stands = left.map(|folder| compiler.folder.join(folder).exists());
     assert_eq!(stands, [true, true, false]);
+    Ok(())
+}
+
+/// Breaks: let a build go on that is told to stop; tell it as one that failed; begin the same commit anew after it; or begin
+/// a newer one, or one after a build that ended, in the folder that it left.
+#[test]
+fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let compiler = compiler(world.path(), &["acme/station/main"])?;
+    fs::write(compiler.folder.join("acme/station/main/target/main"), "")?;
+    // In the place of the program that compiles: it tells what it finds, leaves something and goes on until it is stopped.
+    let program = world.path().join("co");
+    let goes_on = world.path().join("goes-on");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho $(ls \"$3/target\")\ntouch \"$3/target/more\"\nwhile [ -e {} ] && [ ! -e \"$3.stop\" ]; do sleep 0.01; done\nexit 3\n",
+            goes_on.display()
+        ),
+    )?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler
+    };
+    let repo = "acme/station".parse()?;
+    let made = |digit: &str| -> Result<Unmade, Box<dyn Error>> {
+        let commit = digit.repeat(40).parse()?;
+        let at = (Place::Stranger(8), Pace::AtLeisure);
+        let made = compiler.index(&repo, at, world.path(), &commit);
+        Ok(made.expect_err("no commit"))
+    };
+    let stopped = |digit: &str| -> Outcome {
+        fs::write(&goes_on, "")?;
+        let more = compiler.folder.join("acme/station/8/target/more");
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !more.exists() {
+                    thread::yield_now();
+                }
+                compiler.stop(&repo, 8);
+            });
+            assert_eq!(made(digit)?, Unmade::Stopped);
+            Ok::<(), Box<dyn Error>>(())
+        })?;
+        Ok(fs::remove_file(&goes_on)?)
+    };
+    let finds = |what: &str| Unmade::ByCommit(what.to_owned());
+    stopped("a")?;
+    assert_eq!(made("a")?, finds("main more"));
+    assert_eq!(made("a")?, finds("main"));
+    stopped("a")?;
+    assert_eq!(made("b")?, finds("main"));
+    // One that is told to stop before it begins.
+    compiler.stop(&repo, 8);
+    assert_eq!(made("b")?, Unmade::Stopped);
+    assert_eq!(made("b")?, finds("main"));
+    let left = fs::read_dir(compiler.folder.join("acme/station"))?.count();
+    assert_eq!(left, 1, "main's alone");
+    Ok(())
+}
+
+/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network.
+#[test]
+fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let program = world.path().join("co");
+    let commit = "a".repeat(40).parse()?;
+    let made = |script: &str, place| -> Result<Unmade, Box<dyn Error>> {
+        fs::write(&program, format!("#!/bin/sh\n{script}\n"))?;
+        fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+        let compiler = OwnCompiler {
+            program: program.clone(),
+            ..compiler(world.path(), &[])?
+        };
+        let at = (place, Pace::AtLeisure);
+        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        Ok(made.expect_err("no commit"))
+    };
+    let said = |what: &str| what.to_owned();
+    let theirs = Place::Stranger(8);
+    let no_network = made("echo no network; exit 75", theirs)?;
+    assert_eq!(no_network, Unmade::ForNow(said("no network")));
+    let broke = "echo it broke >&2; exit 1";
+    assert_eq!(made(broke, theirs)?, Unmade::ByCommit(said("it broke")));
+    assert_eq!(
+        made(broke, Place::Request(7))?,
+        Unmade::ForNow(said("it broke"))
+    );
     Ok(())
 }
 

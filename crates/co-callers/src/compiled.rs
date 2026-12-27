@@ -27,6 +27,7 @@ use crate::{
 use co_core::{
     Command,
     CommandRunner,
+    Done,
     Env,
     Refuses,
     RunError,
@@ -97,6 +98,9 @@ pub enum CompileError {
     /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
     #[error("no facts {} by the clippy of this program: its build is taken away, so run it again", .0.display())]
     NoFacts(PathBuf),
+    /// The packages of other people's code were not fetched, and this machine reaches nothing itself.
+    #[error("this machine has no network now, so the packages were not fetched")]
+    NoNetwork,
     /// The facts take more than this program reads.
     #[error("the facts of its crates take more than {} MB", MOST_FACTS >> 20)]
     TooMuch,
@@ -137,6 +141,25 @@ impl CompileError {
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
             _ => false,
         }
+    }
+}
+
+/// The way to other machines.
+struct Network;
+
+impl Network {
+    /// Whether this machine reaches the registry of crates by itself.
+    fn is_there(runner: &dyn CommandRunner) -> bool {
+        let words = [
+            "curl",
+            "--silent",
+            "--fail",
+            "--max-time",
+            "20",
+            "https://index.crates.io/config.json",
+        ];
+        let asked = Command::new(words.map(str::to_owned), ASK);
+        runner.run(&asked).is_ok_and(|done| done.succeeded())
     }
 }
 
@@ -407,20 +430,26 @@ impl Build<'_> {
             .as_ref()
             .map_or(outer, |steps| steps as &dyn CommandRunner);
         let env = self.env(fenced.as_ref(), outer)?;
-        if let Some(fenced) = &fenced {
-            let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
-            let mut bare = env.clone();
-            // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
-            bare.0.remove(OsStr::new(WRAPPER));
-            let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
-            fenced.step(Step::Fetch, outer).run(&fetch)?.checked()?;
-        }
         let theirs = |error| match error {
             CompileError::Run(refused) if self.whose.is_others() => {
                 CompileError::Theirs(refused)
             }
             other => other,
         };
+        if let Some(fenced) = &fenced {
+            let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
+            let mut bare = env.clone();
+            // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
+            bare.0.remove(OsStr::new(WRAPPER));
+            let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
+            let fetched = fenced.step(Step::Fetch, outer).run(&fetch);
+            if let Err(refused) = fetched.and_then(Done::checked) {
+                if self.whose.is_others() && !Network::is_there(outer) {
+                    return Err(CompileError::NoNetwork);
+                }
+                return Err(theirs(refused.into()));
+            }
+        }
         let workspace = self.workspace(&at, &env, runner).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
             return Ok(());

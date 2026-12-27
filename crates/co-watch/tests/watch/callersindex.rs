@@ -14,8 +14,10 @@ use std::{
     slice,
     sync::{
         Arc,
+        Condvar,
         Mutex,
     },
+    thread,
     time::Duration,
 };
 
@@ -83,7 +85,7 @@ impl Reviewed for Open {
 
 /// A compiler that notes what it is asked for.
 #[derive(Clone, Default)]
-struct Noted(Arc<Mutex<Given>>);
+struct Noted(Arc<Mutex<Given>>, Arc<Condvar>);
 
 #[derive(Default)]
 struct Given {
@@ -100,6 +102,10 @@ struct Given {
     asked: Vec<(String, String)>,
     /// The folder of each, and who waited for it.
     places: Vec<(Place, Pace)>,
+    /// Whether the build of a stranger's head goes on until it is stopped.
+    holds_strangers: bool,
+    /// The stranger's request whose build is to stop.
+    stops: Option<u64>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
     kept: Option<BTreeMap<Repo, BTreeSet<u64>>>,
 }
@@ -107,6 +113,17 @@ struct Given {
 impl Noted {
     fn set(&self, change: impl FnOnce(&mut Given)) {
         change(&mut self.0.lock().expect("it"));
+        self.1.notify_all();
+    }
+
+    /// Waits until the builds that it was asked for are `enough`, by their places.
+    fn begun(&self, enough: impl Fn(&[Place]) -> bool) {
+        let given = self.0.lock().expect("it");
+        let more = |given: &mut Given| {
+            let places: Vec<_> = given.places.iter().map(|(place, _)| *place).collect();
+            !enough(&places)
+        };
+        drop(self.1.wait_while(given, more).expect("it"));
     }
 
     fn asked(&self) -> Vec<(String, String)> {
@@ -131,6 +148,15 @@ impl Compiles for Noted {
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
         given.places.push(at);
+        self.1.notify_all();
+        if let Place::Stranger(number) = at.0
+            && given.holds_strangers
+        {
+            let goes_on = |given: &mut Given| given.stops != Some(number);
+            given = self.1.wait_while(given, goes_on).expect("it");
+            given.stops = None;
+            return Err(Unmade::Stopped);
+        }
         let gives_none = given.refused.as_ref().is_none_or(|one| one == commit);
         match given.refuses.as_ref().filter(|_| gives_none) {
             Some(why) => Err(match given.may_pass {
@@ -140,6 +166,10 @@ impl Compiles for Noted {
             None => Ok(Index::read(Desk::index(commit, &given.items).as_bytes())
                 .expect("an index")),
         }
+    }
+
+    fn stop(&self, _: &Repo, number: u64) {
+        self.set(|given| given.stops = Some(number));
     }
 
     fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
@@ -267,11 +297,13 @@ impl Desk {
             build: Build::at(build),
             reviewed: Arc::new(Open(open.collect())),
             heard,
-            compiler: Box::new(self.compiler.clone()),
+            compiler: Arc::new(self.compiler.clone()),
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,
+            building: None,
+            last_stranger: None,
         }
     }
 
@@ -282,7 +314,6 @@ impl Desk {
             head: head.clone(),
             base: "trunk".to_owned(),
             ours: true,
-            opener: "us".into(),
             draft: false,
         }
     }
@@ -291,7 +322,6 @@ impl Desk {
     fn stranger_s(&self, head: &Sha) -> UnderReview {
         UnderReview {
             ours: false,
-            opener: "stranger".into(),
             ..self.request(head)
         }
     }
@@ -666,6 +696,7 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
     for minutes in [0, 1] {
         duty.pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass");
+        Yard::ends(&duty);
     }
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
@@ -718,6 +749,7 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     for minutes in [0, 1] {
         duty.pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass");
+        Yard::ends(&duty);
     }
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
@@ -736,128 +768,156 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     assert!(desk.traces().holds(&head).expect("a look"));
 }
 
-/// Breaks: build a stranger's draft; build two of theirs in one pass, or before ours; let one author have more than three
-/// builds in a day; count them in memory alone, or after the build; or never forget them.
-#[test]
-fn the_builds_of_strangers_come_last_and_are_counted() {
-    let desk = Desk::new();
-    let (origin, _) = desk.main_of("o/r");
-    desk.project(&["o/r"]);
-    let heads: Vec<Sha> = (2..9).map(|n| Desk::head(&origin, n)).collect();
-    let by = |author: &str, number: u64, draft: bool| {
-        let head = &heads[usize::try_from(number).expect("small")];
-        origin.run(&[
-            "update-ref",
-            &format!("refs/pull/{number}/head"),
-            head.as_str(),
-        ]);
+/// Strangers' requests beside those of ours, each at a head of its own.
+struct Yard {
+    desk: Desk,
+    origin: PathBuf,
+    duty: CallersIndex<FakeGitHub>,
+}
+
+impl Yard {
+    /// One whose main branch is read.
+    fn new() -> Yard {
+        let desk = Desk::new();
+        let (origin, first) = desk.main_of("o/r");
+        desk.project(&["o/r"]);
+        let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
+        desk.shelf().keep(&index, None).expect("kept");
+        let duty = desk.duty(FakeGitHub::new(), &[]);
+        Yard { desk, origin, duty }
+    }
+
+    /// The request `number` at a new head that gives `n`.
+    fn request(&self, number: u64, n: u32) -> UnderReview {
+        let head = Desk::head(&self.origin, n);
+        let at = format!("refs/pull/{number}/head");
+        self.origin.run(&["update-ref", &at, head.as_str()]);
         UnderReview {
             pr: format!("https://github.com/o/r/pull/{number}")
                 .parse()
                 .expect("a request"),
-            opener: author.into(),
-            draft,
-            ..desk.stranger_s(head)
+            ..self.desk.stranger_s(&head)
         }
+    }
+
+    /// The places of the builds that begin while a pass goes on with `open`. It does not wait for a stranger's.
+    fn pass(&mut self, minutes: u64, open: &[UnderReview]) -> Vec<Place> {
+        let places = || self.desk.compiler.0.lock().expect("it").places.clone();
+        let before = places().len();
+        let thread = |duty: &CallersIndex<FakeGitHub>| {
+            let building = duty.building.as_ref();
+            building.map(|building| building.thread.thread().id())
+        };
+        let earlier = thread(&self.duty);
+        self.duty.reviewed = Arc::new(Open(open.to_vec()));
+        self.duty
+            .pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        if self.duty.building.is_some() && thread(&self.duty) != earlier {
+            self.desk.compiler.begun(|places| {
+                let mut new = places.iter().skip(before);
+                new.any(|place| matches!(place, Place::Stranger(_)))
+            });
+        }
+        places()[before..].iter().map(|(place, _)| *place).collect()
+    }
+
+    /// Waits for the end of the stranger's build that goes on.
+    fn settle(&self) {
+        Yard::ends(&self.duty);
+    }
+
+    fn ends(duty: &CallersIndex<FakeGitHub>) {
+        while let Some(building) = &duty.building
+            && !building.thread.is_finished()
+        {
+            thread::yield_now();
+        }
+    }
+}
+
+/// Breaks: build a stranger's draft, or a head of theirs before ours; build two of theirs at a time; or begin with the first
+/// request again while others wait for their turn.
+#[test]
+fn strangers_are_built_after_ours_each_in_its_turn() {
+    let mut yard = Yard::new();
+    let draft = UnderReview {
+        draft: true,
+        ..yard.request(1, 2)
     };
     let ours = UnderReview {
         ours: true,
-        ..by("us", 6, false)
+        ..yard.request(6, 3)
     };
-    let open = vec![
-        by("ann", 0, true),
-        by("ann", 1, false),
-        by("ann", 2, false),
-        by("ann", 3, false),
-        by("ann", 4, false),
-        by("bob", 5, false),
-        ours,
-    ];
-    let mut built = 0;
-    let mut pass = |minutes: u64| {
-        // The daemon starts again before each.
-        let mut duty = desk.duty(FakeGitHub::new(), &[]);
-        duty.reviewed = Arc::new(Open(open.clone()));
-        duty.pass(&mut KeepsNothing, Desk::at(minutes))
-            .expect("a pass");
-        let places = desk.compiler.0.lock().expect("it").places.clone();
-        let new = places[built..].iter().map(|(place, _)| *place).collect();
-        built = places.len();
-        new
-    };
-    let passes: Vec<Vec<Place>> = [0, 1, 2, 3, 4, 1439, 1440].map(&mut pass).into();
-    assert_eq!(
-        passes,
-        [
-            vec![Place::Main, Place::Request(6), Place::Stranger(1)],
-            vec![Place::Stranger(5)],
-            vec![Place::Stranger(2)],
-            vec![Place::Stranger(3)],
-            vec![],
-            vec![],
-            vec![Place::Stranger(4)],
-        ]
-    );
+    let mut open = vec![draft, yard.request(2, 4), yard.request(3, 5), ours];
+    let first = yard.pass(0, &open);
+    assert_eq!(first, [Place::Request(6), Place::Stranger(2)]);
+    yard.settle();
+    open[1] = yard.request(2, 6);
+    assert_eq!(yard.pass(1, &open), [Place::Stranger(3)]);
+    yard.settle();
+    // Two pushes came since: the last alone is built.
+    open[1] = yard.request(2, 7);
+    let newest = open[1].head.clone();
+    assert_eq!(yard.pass(2, &open), [Place::Stranger(2)]);
+    yard.settle();
+    let built = yard.desk.compiler.asked().last().expect("one").1.clone();
+    assert_eq!(built, newest.to_string());
+    assert_eq!(yard.pass(3, &open), []);
 }
 
-/// Ten people have a request each. Break: count each author alone.
+/// Breaks: have a pass wait for a stranger's build; let that go on beside one of ours; keep one that was stopped for one that
+/// failed; or let another go first after it.
 #[test]
-fn many_strangers_get_eight_builds_a_day_together() {
-    let desk = Desk::new();
-    let (origin, _) = desk.main_of("o/r");
-    desk.project(&["o/r"]);
-    let head = Desk::head(&origin, 2);
-    let open = (10..20_u64).map(|number| {
-        origin.run(&[
-            "update-ref",
-            &format!("refs/pull/{number}/head"),
-            head.as_str(),
-        ]);
-        UnderReview {
-            pr: format!("https://github.com/o/r/pull/{number}")
-                .parse()
-                .expect("a request"),
-            opener: format!("person-{number}").as_str().into(),
-            ..desk.stranger_s(&head)
-        }
+fn a_head_of_ours_stops_the_build_of_a_stranger_s() {
+    let mut yard = Yard::new();
+    yard.desk.compiler.set(|given| given.holds_strangers = true);
+    let mut open = vec![yard.request(2, 2), yard.request(3, 3)];
+    assert_eq!(yard.pass(0, &open), [Place::Stranger(2)]);
+    assert_eq!(yard.pass(1, &open), [], "it goes on");
+    open.push(UnderReview {
+        ours: true,
+        ..yard.request(6, 4)
     });
-    let mut duty = desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed = Arc::new(Open(open.collect()));
-    for minutes in 0..12 {
-        duty.pass(&mut KeepsNothing, Desk::at(minutes))
-            .expect("a pass");
-    }
-    // The first is main's.
-    assert_eq!(desk.compiler.asked().len(), 1 + 8);
+    // It goes on once the one of ours is built, at the end of that pass or in the next.
+    yard.desk
+        .compiler
+        .set(|given| given.holds_strangers = false);
+    let mut built = yard.pass(2, &open);
+    yard.settle();
+    built.extend(yard.pass(3, &open));
+    yard.settle();
+    assert_eq!(built[..2], [Place::Request(6), Place::Stranger(2)]);
+    let shelf = yard.desk.shelf();
+    assert!(shelf.holds(&open[2].head).expect("a look"));
+    let strangers = shelf.stranger_s(2);
+    assert!(strangers.holds(&open[0].head).expect("a look"));
 }
 
-/// Breaks: build a stranger's head beside the runs of the queue; never while some go on; or try it again after a failure that may pass.
+/// Breaks: build a stranger's head beside the runs of the queue; never while some go on; try one again whose code failed; or
+/// never one that lacked the network.
 #[test]
-fn a_stranger_s_head_waits_an_hour_for_the_queue() {
-    let desk = Desk::new();
-    let (origin, first) = desk.main_of("o/r");
-    desk.project(&["o/r"]);
-    let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
-    desk.shelf().keep(&index, None).expect("kept");
-    let head = Desk::head(&origin, 2);
-    desk.compiler.set(|given| {
+fn a_stranger_s_head_waits_for_the_queue_and_for_the_network() {
+    let mut yard = Yard::new();
+    let open = [yard.request(2, 2)];
+    yard.desk.compiler.set(|given| {
         given.busy = true;
-        given.refuses = Some("the disk is full".to_owned());
+        given.refuses = Some("no network".to_owned());
         given.may_pass = true;
     });
-    let mut duty = desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed = Arc::new(Open(vec![desk.stranger_s(&head)]));
-    for (minutes, asked) in [(0, 0), (59, 0), (60, 1), (61, 1)] {
-        duty.pass(&mut KeepsNothing, Desk::at(minutes))
-            .expect("a pass");
-        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+    let two = [Place::Stranger(2)];
+    for (minutes, built) in [(0, 0), (59, 0), (60, 1)] {
+        assert_eq!(yard.pass(minutes, &open), two[..built], "after {minutes}");
+        yard.settle();
     }
-    desk.compiler.set(|given| given.busy = false);
-    duty.pass(&mut KeepsNothing, Desk::at(3 * 24 * 60))
-        .expect("a pass");
-    assert_eq!(desk.compiler.asked().len(), 1, "it is tried once");
-    let why = desk.shelf().stranger_s(7).why(&head).expect("a look");
-    assert_eq!(why, Some(Why::Hindered("the disk is full".to_owned())));
+    yard.desk.compiler.set(|given| {
+        given.busy = false;
+        given.may_pass = false;
+    });
+    for (minutes, built) in [(119, 0), (120, 1), (10_000, 0)] {
+        assert_eq!(yard.pass(minutes, &open), two[..built], "after {minutes}");
+        yard.settle();
+    }
 }
 
 /// The branch begins at a commit of another branch. Breaks: build that as one of main; or compare the head with nothing.
@@ -882,6 +942,7 @@ fn no_commit_of_another_branch_is_built_in_main_s_folder() {
             ..request
         }]));
         duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        Yard::ends(&duty);
         let note = shelf.note(&head).expect("a look").expect("it is read");
         assert_eq!(note.base.as_ref(), Some(&first));
     }
@@ -905,7 +966,6 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         head: Desk::commit("b"),
         base: "trunk".to_owned(),
         ours: true,
-        opener: "us".into(),
         draft: false,
     };
     let mut duty = CallersIndex {

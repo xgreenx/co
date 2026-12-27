@@ -23,6 +23,7 @@ use std::{
     process::Command,
     slice,
     sync::Mutex,
+    thread,
     time::{
         Duration,
         Instant,
@@ -36,6 +37,7 @@ use co_callers::{
     Compiled,
     Compiler,
     Index,
+    STOP,
     Whose,
 };
 use co_core::{
@@ -175,14 +177,13 @@ impl Project {
             .transpose()?)
     }
 
-    /// Why its build gave nothing. Only where a package did not come is it worth another try.
+    /// Why its build gave nothing, whatever ended it: no other try is worth its time.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
         let Err(refused) = self.compiled(bounds)? else {
             return Err("it compiled".into());
         };
         let told = refused.to_string();
-        let may_pass = told.contains("is not to be had");
-        assert_eq!(refused.lies_in_commit(), !may_pass, "{told}");
+        assert!(refused.lies_in_commit(), "{told}");
         Ok(told)
     }
 
@@ -357,6 +358,42 @@ impl Noted {
             .map(|words| has(words, "--config"))
             .collect()
     }
+}
+
+/// Runs what the system runs, on a machine that reaches the registry of crates or does not.
+struct Reaches(bool);
+
+impl CommandRunner for Reaches {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        match command.argv().first().is_some_and(|name| name == "curl") {
+            true => Ok(Done {
+                program: "curl".to_owned(),
+                code: Some(if self.0 { 0 } else { 6 }),
+                signal: None,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            }),
+            false => System::default().run(command),
+        }
+    }
+}
+
+/// Breaks: take a package that nobody can have for a network that fails, which is tried again and again; or a network that
+/// fails for a package.
+#[test]
+fn a_package_that_does_not_come_is_the_network_s_fault_where_that_fails() -> Outcome {
+    let manifest = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = \"=99.0.0\"\n";
+    let lock = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"99.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
+    let project = Project::of(&[("Cargo.toml", manifest), ("Cargo.lock", lock)])?;
+    let commit = project.clone.path().commit_all("the project");
+    let whose = Whose::Others(Bounds::default());
+    for (reaches, says) in [(true, "is not to be had"), (false, "has no network now")] {
+        let built = project.build_by(&commit, whose, &Reaches(reaches))?;
+        let refused = built.map(drop).expect_err("nobody has it");
+        assert!(refused.to_string().contains(says), "{refused}");
+        assert_eq!(refused.lies_in_commit(), reaches, "{refused}");
+    }
+    Ok(())
 }
 
 /// A project with one package that git serves.
@@ -754,6 +791,29 @@ fn a_build_that_never_ends_is_ended() -> Outcome {
         "{:?}",
         began.elapsed()
     );
+    project.is_gone("pid")
+}
+
+/// Break: end the first process alone, or none before the time is over.
+#[test]
+fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
+    let project = Project::of(&[("build.rs", &leaves_one("loop {}"))])?;
+    let (kept, began) = (project.kept()?, Instant::now());
+    let pid = kept.join("moment/pid");
+    let stop = kept.with_extension(STOP);
+    let refused = thread::scope(|scope| {
+        scope.spawn(|| {
+            // It is there once the build script runs; without one the build ends by its time.
+            while !pid.exists() && began.elapsed() < Duration::from_secs(120) {
+                thread::yield_now();
+            }
+            fs::write(&stop, "").expect("written");
+        });
+        project.refused(Bounds::default())
+    });
+    fs::remove_file(&stop)?;
+    let refused = refused?;
+    assert!(refused.contains("it was stopped"), "{refused}");
     project.is_gone("pid")
 }
 

@@ -69,7 +69,6 @@ impl Case {
             head: head.clone(),
             base: "main".to_owned(),
             ours: true,
-            opener: "us".into(),
             draft: false,
         }
     }

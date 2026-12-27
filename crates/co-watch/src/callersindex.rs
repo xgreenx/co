@@ -17,6 +17,10 @@ use std::{
         Arc,
         Mutex,
     },
+    thread::{
+        self,
+        JoinHandle,
+    },
     time::Duration,
 };
 
@@ -44,9 +48,9 @@ use co_core::{
 use co_github::{
     GitHub,
     GitHubError,
-    Login,
     Mirror,
     Mirrors,
+    Part,
 };
 use co_ledger::Projects;
 use jiff::Timestamp;
@@ -71,10 +75,6 @@ use crate::{
     hook::Kind,
     prs::Hears,
     standings::OpenRequests,
-    state::{
-        StateError,
-        StateFile,
-    },
 };
 
 /// How often the main branch of each repository is looked at, and so the least time between two builds of one.
@@ -87,12 +87,6 @@ const WAITS: Duration = Duration::from_secs(60 * 60);
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long the name of a main branch stands: another branch can become the main one while the old one stays.
 const NAMED: Duration = Duration::from_secs(60 * 60);
-/// How many builds of strangers' heads begin in a day.
-const A_DAY: usize = 8;
-/// How many of those are of one author.
-const OF_ONE: usize = 3;
-/// How long one counts.
-const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Why a repository of no project here has no index.
 const NOT_OURS: &str = "the repository stands in no project of `projects.toml`";
 
@@ -108,8 +102,6 @@ pub struct UnderReview {
     /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
     /// too.
     pub ours: bool,
-    /// Who opened it.
-    pub opener: Login,
     /// Whether it is a draft.
     pub draft: bool,
 }
@@ -142,6 +134,9 @@ pub enum Unmade {
     /// Something else stood in the way, which may pass.
     #[error("{0}")]
     ForNow(String),
+    /// It was a stranger's, and [`Compiles::stop`] ended it.
+    #[error("it was stopped, and goes on later")]
+    Stopped,
 }
 
 /// The folder that a build goes on in: each holds what the last build there left.
@@ -151,7 +146,8 @@ pub enum Place {
     Main,
     /// That of the open request of this number, which begins as a copy of main's.
     Request(u64),
-    /// The same of a stranger's request, made anew for each build. Nothing that its code says is told in its words.
+    /// The same of a stranger's request, made anew for each commit: one alone that was stopped goes on there. Nothing that its
+    /// code says is told in its words.
     Stranger(u64),
 }
 
@@ -165,7 +161,7 @@ pub enum Pace {
 }
 
 /// Makes the index of a commit on this machine.
-pub trait Compiles: Send {
+pub trait Compiles: Send + Sync {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
@@ -178,6 +174,9 @@ pub trait Compiles: Send {
         copy: &Path,
         commit: &Sha,
     ) -> Result<Index, Unmade>;
+
+    /// Ends the build of the stranger's request `number` of `repo` within a few seconds, with [`Unmade::Stopped`].
+    fn stop(&self, repo: &Repo, number: u64);
 
     /// Removes what the builds left of each repository that `open` does not name, and of each request that it does not.
     fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>);
@@ -239,8 +238,8 @@ pub struct CallersIndex<G> {
     pub build: Build,
     /// Tells whose requests are open.
     pub reviewed: Arc<dyn Reviewed>,
-    /// Makes the indexes, one at a time.
-    pub compiler: Box<dyn Compiles>,
+    /// Makes the indexes: one at a time for ourselves, and one for strangers beside it.
+    pub compiler: Arc<dyn Compiles>,
     /// What tells of a push.
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
@@ -251,26 +250,104 @@ pub struct CallersIndex<G> {
     pub waits: BTreeMap<Repo, Timestamp>,
     /// Since when a stranger's head waits for it.
     pub stranger_waits: Option<Timestamp>,
+    /// The build of one, which goes on beside the passes.
+    pub building: Option<Building>,
+    /// The request whose head was built last of the strangers': those behind it are next.
+    pub last_stranger: Option<PullRequestRef>,
 }
 
-/// The builds of strangers' heads that began in the last day.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Begun(Vec<(Login, Timestamp)>);
+/// The build of a stranger's head, on a thread of its own.
+pub struct Building {
+    /// Whose head.
+    pub pr: PullRequestRef,
+    /// Its end.
+    pub thread: JoinHandle<Result<Ended, CallersIndexError>>,
+}
 
-impl Begun {
-    /// Those that still count at `now`.
-    fn at(mut self, now: Timestamp) -> Begun {
-        self.0.retain(|(_, at)| *at + DAY > now);
-        self
+/// How the build of a stranger's head came to an end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// With an answer, which is kept.
+    Answered,
+    /// By one of ours that came. It goes on later.
+    Stopped,
+}
+
+/// Makes the indexes of one repository.
+struct Builder {
+    compiler: Arc<dyn Compiles>,
+    repo: Repo,
+    copy: PathBuf,
+}
+
+impl Builder {
+    fn index(&self, at: (Place, Pace), commit: &Sha) -> Result<Index, Unmade> {
+        let made = self.compiler.index(&self.repo, at, &self.copy, commit);
+        made.inspect_err(|why| {
+            tracing::warn!(repo = %self.repo, ?at, %commit, %why, "no index of callers");
+        })
     }
+}
 
-    fn of(&self, author: &Login) -> usize {
-        self.0.iter().filter(|(by, _)| by == author).count()
+/// The build of a stranger's head.
+struct StrangerBuild {
+    builder: Builder,
+    /// The number of the request.
+    number: u64,
+    head: Sha,
+    /// The commit that it is compared with.
+    base: Option<Sha>,
+    /// Whether that one has to be built too.
+    with_base: bool,
+    /// Where the indexes of the main branch's commits are kept.
+    bases: Shelf,
+}
+
+impl StrangerBuild {
+    /// Builds both in the request's own folder, since one of ours may need main's. That the commit it is compared with gives
+    /// none is not kept, so that a request of ours tries it.
+    fn run(self, now: Timestamp) -> Result<Ended, CallersIndexError> {
+        let at = (Place::Stranger(self.number), Pace::AtLeisure);
+        if let Some(base) = self.base.as_ref().filter(|_| self.with_base) {
+            match self.builder.index(at, base) {
+                Ok(index) => self.bases.keep(&index, None)?,
+                Err(Unmade::Stopped) => return Ok(Ended::Stopped),
+                Err(Unmade::ByCommit(_) | Unmade::ForNow(_)) => {}
+            }
+        }
+        let shelf = self.bases.stranger_s(self.number);
+        let made = self.builder.index(at, &self.head);
+        Built { shelf: &shelf, now }.keep(made, (&self.head, self.base.as_ref()))
     }
+}
 
-    /// Whether one more of `author` may begin.
-    fn allows(&self, author: &Login) -> bool {
-        self.0.len() < A_DAY && self.of(author) < OF_ONE
+/// Where the outcome of a build is kept.
+struct Built<'s> {
+    shelf: &'s Shelf,
+    now: Timestamp,
+}
+
+impl Built<'_> {
+    /// Keeps what the build of `commit`, compared with `base`, `made`; of one that was stopped nothing.
+    fn keep(
+        self,
+        made: Result<Index, Unmade>,
+        (commit, base): (&Sha, Option<&Sha>),
+    ) -> Result<Ended, CallersIndexError> {
+        let why = match made {
+            Ok(index) => {
+                self.shelf.keep(&index, base)?;
+                return Ok(Ended::Answered);
+            }
+            Err(Unmade::Stopped) => return Ok(Ended::Stopped),
+            Err(Unmade::ByCommit(why)) => NoIndex::Never(Why::Hindered(why)),
+            Err(Unmade::ForNow(why)) => NoIndex::NotNow {
+                why,
+                again: self.now + AGAIN,
+            },
+        };
+        self.shelf.keep_none(commit, base, why)?;
+        Ok(Ended::Answered)
     }
 }
 
@@ -321,9 +398,12 @@ pub enum CallersIndexError {
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
-    /// The count of the builds of strangers' heads was not read or kept.
-    #[error(transparent)]
-    Begun(#[from] StateError),
+    /// No thread began for a stranger's head.
+    #[error("no thread for the build of a stranger's head: {0}")]
+    Thread(io::Error),
+    /// The build of a stranger's head panicked.
+    #[error("the build of a stranger's head panicked")]
+    Panicked,
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
@@ -455,27 +535,49 @@ impl<G: GitHub> CallersIndex<G> {
         watched.build(at, &watched.shelf(), (&newest, None), now)
     }
 
-    /// Builds the head of one stranger's request of `repos` that is due, once all else is, behind the queue as main waits: of
-    /// the author with the fewest builds in the last day, where that allows one more. The rest wait for later passes.
+    /// Ends the build of a stranger's head that goes on, since one of ours is to begin.
+    fn stop_stranger_s(&self) {
+        if let Some(building) = &self.building
+            && !building.thread.is_finished()
+        {
+            let pr = &building.pr;
+            tracing::info!(%pr, "the build of a stranger's head is stopped for one of ours");
+            self.compiler.stop(&pr.repo, pr.number);
+        }
+    }
+
+    /// Has a thread of its own build the head of one stranger's request of `repos` that is due, behind the queue as main waits:
+    /// each request in its turn, and one that was stopped again. It begins once every head of ours is built.
     fn build_stranger_s(
         &mut self,
         repos: &BTreeSet<Repo>,
         projects: &Projects,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        let file = self.state.join("strangers-built.json");
-        let mut file = StateFile::<Begun>::open(file)?;
-        let mut begun = file.state().clone().at(now);
+        if self
+            .building
+            .as_ref()
+            .is_some_and(|one| !one.thread.is_finished())
+        {
+            return Ok(());
+        }
+        if let Some(Building { pr, thread }) = self.building.take() {
+            let ended = thread.join().unwrap_or(Err(CallersIndexError::Panicked));
+            if !matches!(ended, Ok(Ended::Stopped)) {
+                self.last_stranger = Some(pr);
+            }
+            ended?;
+        }
         let mut due = Vec::new();
         for repo in repos {
             if projects.of_repo(repo).next().is_some() && self.mains.contains_key(repo) {
                 due.extend(self.watched(repo).due_heads(false, now)?);
             }
         }
-        due.retain(|request| begun.allows(&request.opener));
+        let had_its_turn = |pr: &PullRequestRef| self.last_stranger.as_ref() >= Some(pr);
         let Some(next) = due
             .into_iter()
-            .min_by_key(|request| (begun.of(&request.opener), request.pr.clone()))
+            .min_by_key(|request| (had_its_turn(&request.pr), request.pr.clone()))
         else {
             self.stranger_waits = None;
             return Ok(());
@@ -485,12 +587,19 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         }
         self.stranger_waits = None;
-        begun.0.push((next.opener.clone(), now));
-        // Before the build, so that one which ends this program counts too.
-        file.save(&begun)?;
-        let watched = self.watched(&next.pr.repo);
-        watched.build_due(slice::from_ref(&next), now)?;
-        watched.trace()
+        let Some(build) = self.watched(&next.pr.repo).stranger_s(&next, now)? else {
+            return Ok(());
+        };
+        let named = thread::Builder::new().name("co stranger's build".to_owned());
+        let part = Part::here();
+        let thread = named
+            .spawn(move || part.does(|| build.run(now)))
+            .map_err(CallersIndexError::Thread)?;
+        self.building = Some(Building {
+            pr: next.pr,
+            thread,
+        });
+        Ok(())
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -560,27 +669,17 @@ impl<G: GitHub> Watched<'_, G> {
         (commit, base): (&Sha, Option<&Sha>),
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        let is_stranger_s = matches!(at.0, Place::Stranger(_));
-        let copy = Mirrors::git_dir(&self.duty.mirrors.folder, self.repo);
-        match self.duty.compiler.index(self.repo, at, &copy, commit) {
-            Ok(index) => shelf.keep(&index, base)?,
-            Err(why) => {
-                tracing::warn!(repo = %self.repo, ?at, %commit, %why, "no index of callers");
-                let why = match why {
-                    Unmade::ByCommit(why) => NoIndex::Never(Why::Hindered(why)),
-                    // A stranger's head is built once.
-                    Unmade::ForNow(why) if is_stranger_s => {
-                        NoIndex::Never(Why::Hindered(why))
-                    }
-                    Unmade::ForNow(why) => NoIndex::NotNow {
-                        why,
-                        again: now + AGAIN,
-                    },
-                };
-                shelf.keep_none(commit, base, why)?;
-            }
+        self.duty.stop_stranger_s();
+        let made = self.builder().index(at, commit);
+        Built { shelf, now }.keep(made, (commit, base)).map(drop)
+    }
+
+    fn builder(&self) -> Builder {
+        Builder {
+            compiler: Arc::clone(&self.duty.compiler),
+            repo: self.repo.clone(),
+            copy: Mirrors::git_dir(&self.duty.mirrors.folder, self.repo),
         }
-        Ok(())
     }
 
     /// Reads the head of each open request of ours. The author waits for it, so no run of the queue goes first.
@@ -617,6 +716,8 @@ impl<G: GitHub> Watched<'_, G> {
             let is_due = match self.shelf_of(&request).note(&request.head)? {
                 None => true,
                 Some(note) if note.is_due(now) => true,
+                // What fails with its base is no reason to compile a stranger's again.
+                Some(_) if !ours => false,
                 Some(note) => match note.base {
                     Some(base) => Watched::<G>::is_due(&shelf, &base, now)?,
                     None => false,
@@ -636,13 +737,29 @@ impl<G: GitHub> Watched<'_, G> {
         due: &[UnderReview],
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        let Some(main) = self.duty.mains.get(self.repo) else {
-            return Ok(());
-        };
         if due.is_empty() {
             return Ok(());
         }
         let copy = self.duty.mirrors.of(self.repo);
+        let Some(main) = self.fetched(&copy, due)? else {
+            return Ok(());
+        };
+        let mut kept = Ok(());
+        for request in due {
+            kept = kept.and(self.build_head((&copy, &main), request, now));
+        }
+        kept
+    }
+
+    /// The newest commit of the main branch, brought into `copy` with the commits of `due`; none until that has a name.
+    fn fetched(
+        &self,
+        copy: &Mirror<'_>,
+        due: &[UnderReview],
+    ) -> Result<Option<Sha>, CallersIndexError> {
+        let Some(main) = self.duty.mains.get(self.repo) else {
+            return Ok(None);
+        };
         copy.fetch(
             &due.iter()
                 .map(|request| &request.base)
@@ -651,16 +768,58 @@ impl<G: GitHub> Watched<'_, G> {
                 .collect(),
             &due.iter().map(|request| request.pr.number).collect(),
         )?;
-        let main = copy.base(&main.name)?;
-        let mut kept = Ok(());
-        for request in due {
-            kept = kept.and(self.build_head((&copy, &main), request, now));
-        }
-        kept
+        Ok(Some(copy.base(&main.name)?))
     }
 
-    /// The same for `request` alone, whose commits `copy` holds, with the newest of `main`. Where a branch
-    /// begins at a commit of another one, it is compared with the last one of main before that.
+    /// The commit that the head of `request` is compared with, by `copy` that holds both and the newest of `main`: where the
+    /// branch begins at a commit of another one, it is the last one of main before that.
+    fn compared(
+        (copy, main): (&Mirror<'_>, &Sha),
+        request: &UnderReview,
+    ) -> Result<Option<Sha>, CallersIndexError> {
+        Ok(
+            match copy.fork(&copy.base(&request.base)?, &request.head)? {
+                Some(began) => copy.fork(main, &began)?,
+                None => None,
+            },
+        )
+    }
+
+    /// The build of the head of `request`, a stranger's; none where there is nothing to build, which is kept.
+    fn stranger_s(
+        &self,
+        request: &UnderReview,
+        now: Timestamp,
+    ) -> Result<Option<StrangerBuild>, CallersIndexError> {
+        let copy = self.duty.mirrors.of(self.repo);
+        let Some(main) = self.fetched(&copy, slice::from_ref(request))? else {
+            return Ok(None);
+        };
+        let base = Watched::<G>::compared((&copy, &main), request)?;
+        if let Some(nothing) = Watched::<G>::nothing(&copy, &request.head) {
+            self.shelf_of(request)
+                .keep_none(&request.head, base.as_ref(), nothing)?;
+            return Ok(None);
+        }
+        let bases = self.shelf();
+        let with_base = match &base {
+            Some(base) => {
+                Watched::<G>::is_due(&bases, base, now)?
+                    && Watched::<G>::nothing(&copy, base).is_none()
+            }
+            None => false,
+        };
+        Ok(Some(StrangerBuild {
+            builder: self.builder(),
+            number: request.pr.number,
+            head: request.head.clone(),
+            base,
+            with_base,
+            bases,
+        }))
+    }
+
+    /// Reads the head of `request`, one of ours, whose commits `copy` holds, with the newest of `main`.
     fn build_head(
         &self,
         (copy, main): (&Mirror<'_>, &Sha),
@@ -668,34 +827,26 @@ impl<G: GitHub> Watched<'_, G> {
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let head = &request.head;
-        let base = match copy.fork(&copy.base(&request.base)?, head)? {
-            Some(began) => copy.fork(main, &began)?,
-            None => None,
-        };
-        let shelf = self.shelf_of(request);
+        let base = Watched::<G>::compared((copy, main), request)?;
+        let shelf = self.shelf();
         if let Some(nothing) = Watched::<G>::nothing(copy, head) {
             return Ok(shelf.keep_none(head, base.as_ref(), nothing)?);
         }
-        let (place, pace): (fn(u64) -> Place, _) = match request.ours {
-            true => (Place::Request, Pace::Awaited),
-            false => (Place::Stranger, Pace::AtLeisure),
-        };
-        let bases = self.shelf();
         if let Some(base) = &base
-            && Watched::<G>::is_due(&bases, base, now)?
+            && Watched::<G>::is_due(&shelf, base, now)?
         {
             match Watched::<G>::nothing(copy, base) {
-                Some(nothing) => bases.keep_none(base, None, nothing)?,
+                Some(nothing) => shelf.keep_none(base, None, nothing)?,
                 None => {
-                    let at = (Place::Main, pace);
-                    self.build(at, &bases, (base, None), now)?;
+                    let at = (Place::Main, Pace::Awaited);
+                    self.build(at, &shelf, (base, None), now)?;
                 }
             }
         }
         if !Watched::<G>::is_due(&shelf, head, now)? {
             return Ok(());
         }
-        let at = (place(request.pr.number), pace);
+        let at = (Place::Request(request.pr.number), Pace::Awaited);
         self.build(at, &shelf, (head, base.as_ref()), now)
     }
 

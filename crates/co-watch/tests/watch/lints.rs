@@ -195,7 +195,6 @@ impl Case {
             head: head.clone(),
             base: TRUNK.to_owned(),
             ours: true,
-            opener: "us".into(),
             draft: false,
         }]);
         head

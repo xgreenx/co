@@ -31,6 +31,7 @@ use co_callers::{
     Build as Compiling,
     Caller,
     Changed,
+    CompileError,
     Compiler,
     Found,
     Index,
@@ -71,6 +72,7 @@ use crate::{
     Company,
     Context,
     NO,
+    NOT_NOW,
 };
 
 mod traces;
@@ -384,7 +386,8 @@ impl KeepArgs {
 }
 
 impl MakeArgs {
-    /// Ends with [`NO`] where the commit itself gives no index, and prints why.
+    /// Ends with [`NO`] where the commit itself gives no index, and prints why. Other people's code gives none whatever ends
+    /// its build, but for a network that this machine has not either: with that it ends with [`NOT_NOW`].
     fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |path: &Path| {
             let path = path.display().to_string();
@@ -409,10 +412,14 @@ impl MakeArgs {
         };
         let index = match build.index(&self.commit, &System::default()) {
             Ok(index) => index,
-            Err(error) if error.lies_in_commit() => {
+            Err(error) if self.others || error.lies_in_commit() => {
                 writeln!(ctx.out, "{}", error.sentence())
                     .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-                return Ok(ExitCode::from(NO));
+                let code = match error {
+                    CompileError::NoNetwork => NOT_NOW,
+                    _ => NO,
+                };
+                return Ok(ExitCode::from(code));
             }
             Err(error) => return Err(Refusal::new(error.sentence())),
         };

@@ -56,6 +56,7 @@ pub use compiled::{
 pub use fence::{
     Bounds,
     FenceError,
+    STOP,
 };
 pub use fenced::FencedError;
 pub use index::Index;

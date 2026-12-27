@@ -1,7 +1,10 @@
 use std::{
     collections::BTreeMap,
     env,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
@@ -37,13 +40,14 @@ impl Starting<'_> {
         let state = daemon.home.state_dir(&daemon.id);
         self.start(CallersIndex {
             github: daemon.github(),
-            compiler: Box::new(OwnCompiler {
+            compiler: Arc::new(OwnCompiler {
                 folder: state.join("compiled"),
                 program,
                 clippy: CARRIED,
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),
+                laying: Mutex::default(),
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
@@ -56,6 +60,8 @@ impl Starting<'_> {
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
             stranger_waits: None,
+            building: None,
+            last_stranger: None,
         })
     }
 }

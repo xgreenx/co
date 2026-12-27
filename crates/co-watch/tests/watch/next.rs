@@ -2081,7 +2081,6 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         head: ready.head.clone(),
         base: ready.base.clone(),
         ours: true,
-        opener: ready.opener.clone(),
         draft: false,
     };
     let begun = UnderReview {
@@ -2108,11 +2107,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         ours: false,
         ..open
     };
-    let by_another = UnderReview {
-        opener: "stranger".into(),
-        ..theirs.clone()
-    };
-    assert_eq!(look(stranger), Some(vec![by_another]));
+    assert_eq!(look(stranger), Some(vec![theirs.clone()]));
     standings.hear(&event(Kind::PullRequest));
     assert_eq!(look(forked), Some(vec![theirs]));
 }
