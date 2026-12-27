@@ -13,12 +13,18 @@ use co_core::{
     Refusal,
 };
 use co_store::spec::FeatureName;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 use crate::decisions::Wanted;
 
 /// A point of a decision, `P-0001.2`: its decision and its number there, from 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct PointId {
     /// The decision.
     pub decision: DecisionId,
@@ -29,6 +35,24 @@ pub struct PointId {
 impl fmt::Display for PointId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.decision, self.number)
+    }
+}
+
+/// A text that is no point's id.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("`{0}` is no point: write its decision and its number there, such as `P-0001.2`")]
+pub struct PointIdError(String);
+
+impl FromStr for PointId {
+    type Err = PointIdError;
+
+    fn from_str(text: &str) -> Result<PointId, PointIdError> {
+        let refused = || PointIdError(text.to_owned());
+        let (decision, number) = text.split_once('.').ok_or_else(refused)?;
+        Ok(PointId {
+            decision: decision.parse().map_err(|_| refused())?,
+            number: number.parse().map_err(|_| refused())?,
+        })
     }
 }
 

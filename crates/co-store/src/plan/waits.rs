@@ -81,18 +81,6 @@ enum Asked {
     Ended(Answer),
 }
 
-impl Asked {
-    /// Whether `words` begin with the word `answer`, in any case: `Yes: the menu goes live` begins with `yes`.
-    fn begins(words: &str, answer: &str) -> bool {
-        let words = words.trim_start();
-        let Some(head) = words.get(..answer.len()) else {
-            return false;
-        };
-        let rest = &words[answer.len()..];
-        head.eq_ignore_ascii_case(answer) && !rest.starts_with(char::is_alphanumeric)
-    }
-}
-
 /// What a name in a cell stands for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum What {
@@ -375,8 +363,8 @@ impl Outside {
             Some(Asked::Open) => Stands::Open,
             Some(Asked::Ended(Answer::TakenBack)) => Stands::TakenBack,
             Some(Asked::Ended(Answer::Wordless)) if answer.is_some() => Stands::Unjudged,
-            Some(Asked::Ended(Answer::Words(words)))
-                if answer.is_some_and(|answer| !Asked::begins(words, answer)) =>
+            Some(Asked::Ended(given))
+                if answer.is_some_and(|answer| !given.says(answer)) =>
             {
                 Stands::Dropped
             }

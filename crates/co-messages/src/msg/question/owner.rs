@@ -278,7 +278,7 @@ impl Listing {
 
 impl Placed {
     /// Of the question `id`, which `item` of the owner's list asks.
-    fn with_the_owner(id: QuestionId, item: u32) -> Placed {
+    pub(crate) fn with_the_owner(id: QuestionId, item: u32) -> Placed {
         Placed {
             id,
             to: OWNER_WORD.to_owned(),

@@ -10,6 +10,7 @@ use co_core::{
     At,
     DecisionId,
     MemberName,
+    PullRequestRef,
     QuestionId,
     REVIEWER,
     TaskId,
@@ -23,6 +24,7 @@ use co_core::{
     },
 };
 use co_ledger::decisions::{
+    PointId,
     RowName,
     RowNameError,
 };
@@ -181,6 +183,31 @@ pub struct Asking {
     /// Whether the task's other moves wait for the answer. A daemon older than this field refuses a question with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocks: bool,
+}
+
+/// `question.change`: whether a point of a decision may be built otherwise than the owner said, which the owner alone
+/// answers. The same question asked again while it is open answers where it is.
+pub struct ChangeRoute;
+
+impl Route for ChangeRoute {
+    const NAME: &'static str = "question.change";
+    type Ask = Change;
+    type Answer = Placed;
+}
+
+/// A point that somebody would build otherwise than the owner said.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    /// The row that builds it.
+    pub about: About,
+    /// The point.
+    pub point: PointId,
+    /// What is proposed in place of the owner's words, in one line.
+    pub proposed: String,
+    /// Why, in one line.
+    pub why: String,
+    /// The request that builds it; none before any code.
+    pub request: Option<PullRequestRef>,
 }
 
 /// Where a question is now.
