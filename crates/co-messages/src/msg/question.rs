@@ -1,6 +1,6 @@
-//! `question.ask`, `question.answer`, `question.raised` and `question.mine`: the daemon's answers on the questions of a task. A question,
-//! what becomes of it and the messages that say so are one write. Who asks, who may answer and whom an answer goes to
-//! are read from the task and the staff at that moment, never taken from the caller.
+//! `question.ask`, `question.change`, `question.answer`, `question.raised` and `question.mine`: the daemon's answers on
+//! the questions of a task. A question, what becomes of it and the messages that say so are one write. Who asks, who may
+//! answer and whom an answer goes to are read from the task and the staff at that moment, never taken from the caller.
 
 use std::{
     collections::{
@@ -106,6 +106,7 @@ use crate::{
     },
 };
 
+mod change;
 mod heard;
 mod item;
 mod owner;
