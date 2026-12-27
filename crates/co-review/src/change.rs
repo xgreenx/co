@@ -417,6 +417,18 @@ impl Checkout {
         Ok(borrowed)
     }
 
+    /// A repository over this one into which `source` brought `commits` of `repo`.
+    fn beside(
+        &self,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<Borrowed, ChangeError> {
+        let borrowed = self.borrowed()?;
+        source.bring(repo, commits, &borrowed.path())?;
+        Ok(borrowed)
+    }
+
     /// The change from `since` to `head`. `start` is the base's commit `head` holds: where `since` lacks it, the step
     /// starts from the tree git merges the two into, so it shows what the PR changed and each place it merged
     /// otherwise. A conflict, or a merge git cannot make, leaves the step whole.
@@ -573,20 +585,33 @@ impl AtHand {
                 .as_ref()
                 == Some(repo)
         };
-        let brought = || -> Result<Borrowed, ChangeError> {
-            let borrowed = clone.borrowed()?;
-            source.bring(repo, commits, &borrowed.path())?;
-            Ok(borrowed)
-        };
-        let borrowed = (!clone.holds_all(commits) && same()).then(brought).and_then(|brought| {
-            brought
-                .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
-                .ok()
-        });
+        let borrowed = (!clone.holds_all(commits) && same())
+            .then(|| clone.beside(source, repo, commits))
+            .and_then(|brought| {
+                brought
+                    .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
+                    .ok()
+            });
         AtHand {
             checkout: borrowed.as_ref().map_or(clone, Borrowed::checkout),
             _borrowed: borrowed,
         }
+    }
+
+    /// The same for `copy`, a copy of `repo` that names no origin; refused where `source` does not bring what it lacks.
+    pub fn of_copy(
+        copy: Checkout,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        let borrowed = (!copy.holds_all(commits))
+            .then(|| copy.beside(source, repo, commits))
+            .transpose()?;
+        Ok(AtHand {
+            checkout: borrowed.as_ref().map_or(copy, Borrowed::checkout),
+            _borrowed: borrowed,
+        })
     }
 
     /// Where the change is read.

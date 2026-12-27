@@ -580,6 +580,14 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
     );
 
     assert_eq!(read("acme/other")?.checkout(), &c.checkout());
+
+    // A copy that names no origin says for itself which repository it is of.
+    c.path().run(&["remote", "remove", "origin"]);
+    let tool = "acme/tool".parse()?;
+    let of_copy =
+        |commit| AtHand::of_copy(c.checkout(), &source, &tool, &[commit, &base]);
+    assert!(of_copy(&next)?.checkout().resolve(next.as_str()).is_ok());
+    assert!(of_copy(&commit_id(&"f".repeat(40))).is_err());
     Ok(())
 }
 
