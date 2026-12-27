@@ -10,6 +10,7 @@ mod lints;
 mod loaded;
 mod opens;
 mod page;
+mod readers;
 mod uses;
 
 use co_callers::{

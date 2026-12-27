@@ -647,6 +647,30 @@ fn a_commit_without_a_workspace_is_not_compiled() {
     assert_eq!(desk.missing(), None);
 }
 
+/// Breaks: leave a repository without Rust alone; or take scripts beside a `Cargo.toml` without a lock file for nothing.
+#[test]
+fn a_repository_of_scripts_is_read_with_rust_beside_them_or_not() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.settle(&head);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    fs::remove_file(origin.join("Cargo.lock")).expect("gone");
+    for file in ["package.json", "page.js"] {
+        fs::write(origin.join(file), "").expect("written");
+    }
+    let unlocked = Desk::merged(&origin, 2);
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    fs::remove_file(origin.join("Cargo.toml")).expect("gone");
+    let alone = Desk::merged(&origin, 3);
+    duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
+    assert_eq!(
+        desk.compiler.asked(),
+        [unlocked, alone].map(|commit| ("o/r".to_owned(), commit.to_string()))
+    );
+}
+
 /// Break: compile what anybody links: its build scripts run here.
 #[test]
 fn the_code_of_a_repository_of_no_project_is_never_compiled() {

@@ -35,7 +35,7 @@ pub struct Index {
     pub(crate) commit: Sha,
     /// Each function, constant and type, by its file and line.
     pub(crate) items: Vec<Item>,
-    /// The files whose code the compiler read; none where nothing was compiled.
+    /// The files whose code was read, by the compiler where it is Rust; none where the indexer did not tell.
     #[serde(default)]
     pub(crate) files: Option<BTreeSet<String>>,
     /// What is missing from it wherever a change stands, a sentence each.
@@ -232,6 +232,30 @@ impl Index {
     /// The commit it tells of.
     pub fn commit(&self) -> &Sha {
         &self.commit
+    }
+
+    /// Takes in `part`, what the reader of another language found in the same commit.
+    pub(crate) fn join(&mut self, part: Index) {
+        let before = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
+        self.items.extend(part.items.into_iter().map(|mut item| {
+            for call in &mut item.callers {
+                call.by = call.by.saturating_add(before);
+            }
+            item
+        }));
+        if let Some(files) = part.files {
+            self.files.get_or_insert_default().extend(files);
+        }
+        if let Some(outside) = part.outside {
+            self.outside.get_or_insert_default().extend(outside);
+        }
+        self.gaps.extend(part.gaps);
+        self.unread.extend(part.unread);
+        match (&mut self.lints, part.lints) {
+            (Some(lints), Some(more)) => lints.join(more),
+            (lints, more) => *lints = lints.take().or(more),
+        }
+        self.shapes = self.shapes.take().or(part.shapes);
     }
 
     /// The index as a file holds it.
