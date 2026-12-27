@@ -1,6 +1,9 @@
 //! Cargo and rustc in a fence: those of our own compiler alone, whatever a project says of them.
 
 use crate::{
+    Lent,
+    Opened,
+    Started,
     fence::{
         Bounds,
         Fence,
@@ -35,6 +38,7 @@ use std::{
         self,
         Read as _,
     },
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -171,6 +175,8 @@ pub(crate) struct Fencing<'b> {
     pub(crate) clippy: &'b Path,
     /// Whether other people write what the programs say, so that none of it is told.
     pub(crate) others: bool,
+    /// What else of this machine it starts and reads.
+    pub(crate) opened: Opened<'b>,
     /// How much it may take.
     pub(crate) bounds: Bounds,
     /// When it began.
@@ -191,6 +197,8 @@ pub(crate) struct Fenced {
     programs: [PathBuf; 2],
     others: bool,
     variables: Variables,
+    starts: Vec<Started>,
+    reads: Vec<Lent>,
 }
 
 impl Fencing<'_> {
@@ -229,6 +237,15 @@ impl Fencing<'_> {
             (self.bounds, self.began),
             runner,
         )?;
+        for started in self.opened.starts {
+            // Programs look for others, and for their versions, in the home folder.
+            if let Some(place) = started.in_home() {
+                let link = fence.moment().join(place);
+                let above = link.parent().unwrap_or(&link);
+                fs::create_dir_all(above).map_err(io_at(above))?;
+                symlink(&started.folder, &link).map_err(io_at(&link))?;
+            }
+        }
         Ok(Fenced {
             fence,
             toolchain,
@@ -239,6 +256,8 @@ impl Fencing<'_> {
             programs: [real(self.program)?, real(self.clippy)?],
             others: self.others,
             variables,
+            starts: self.opened.starts.to_vec(),
+            reads: self.opened.reads.to_vec(),
         })
     }
 }
@@ -251,9 +270,13 @@ impl Fenced {
 
     /// The environment of a program.
     pub(crate) fn env(&self) -> Env {
-        let mut env = self
-            .fence
-            .env(&[&self.toolchain.programs(), &self.linker.programs]);
+        let toolchain = self.toolchain.programs();
+        let mut folders = vec![toolchain.as_path(), &self.linker.programs];
+        folders.extend(self.starts.iter().map(|one| one.folder.as_path()));
+        let mut env = self.fence.env(&folders);
+        let read = self.reads.iter();
+        env.0
+            .extend(read.map(|one| ((&one.variable).into(), (&one.folder).into())));
         let set = [
             ("SDKROOT", self.linker.sdk.clone()),
             ("CARGO_HOME", self.store.clone()),
@@ -291,7 +314,9 @@ impl Fenced {
                 .into_iter()
                 .chain(self.programs.clone())
                 .chain([self.fence.moment().to_owned()])
+                .chain(self.starts.iter().map(|one| one.folder.clone()))
                 .collect(),
+                reads: self.reads.iter().map(|one| one.folder.clone()).collect(),
                 system: true,
                 // The build script of a package that git serves may write beside its own code.
                 writes: vec![self.built.clone(), self.store.join("git/checkouts")],

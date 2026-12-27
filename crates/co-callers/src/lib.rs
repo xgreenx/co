@@ -27,6 +27,7 @@ mod known;
 mod lines;
 mod lints;
 mod names;
+mod opened;
 mod page;
 mod reaches;
 mod rules;
@@ -63,6 +64,12 @@ pub use fence::{
 pub use fenced::FencedError;
 pub use index::Index;
 pub use names::NameKind;
+pub use opened::{
+    Lent,
+    NoFolder,
+    Opened,
+    Started,
+};
 pub use reaches::{
     Answer,
     Asked,

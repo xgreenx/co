@@ -174,6 +174,8 @@ impl Refuses for FenceError {}
 pub(crate) struct May {
     /// The folders and files whose programs start, and which are read.
     pub(crate) starts: Vec<PathBuf>,
+    /// The folders that are read beside what every program of the fence reads.
+    pub(crate) reads: Vec<PathBuf>,
     /// Whether those of the system and Apple's compiler start too.
     pub(crate) system: bool,
     /// The folders below which they write.
@@ -306,7 +308,7 @@ impl Fence {
             .collect();
         let reads: Vec<&Path> = system
             .chain(CHOSEN.iter().map(Path::new))
-            .chain(self.reads.iter().map(PathBuf::as_path))
+            .chain(self.reads.iter().chain(&may.reads).map(PathBuf::as_path))
             .chain(starts.iter().copied())
             .chain(writes.iter().copied())
             .collect();

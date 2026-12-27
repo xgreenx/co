@@ -35,10 +35,13 @@ use co_callers::{
     Compiler,
     Found,
     Index,
+    Lent,
     ORIGIN_HEAD,
+    Opened,
     Reaches,
     Shelf,
     Source,
+    Started,
     Step,
     Submodule,
     Trace,
@@ -159,6 +162,12 @@ pub struct MakeArgs {
     /// A submodule to lay among its files: its commit, its folder there and a git folder that holds it, a line each.
     #[arg(long = "submodule")]
     submodules: Vec<Submodule>,
+    /// A folder whose programs it starts, by its path without links, and its place in the home folder on a second line.
+    #[arg(long)]
+    starts: Vec<Started>,
+    /// A folder that it reads, by its path without links, after the variable that names it and a `=`.
+    #[arg(long)]
+    reads: Vec<Lent>,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -418,6 +427,10 @@ impl MakeArgs {
                 false => Whose::Fenced(Bounds::default()),
             },
             submodules: &self.submodules,
+            opened: Opened {
+                starts: &self.starts,
+                reads: &self.reads,
+            },
         };
         let index = match build.index(&self.commit, &System::default()) {
             Ok(index) => index,

@@ -27,6 +27,7 @@ use co_callers::{
     CompileError,
     Compiler,
     Index,
+    Opened,
     Reaches,
     Submodule,
     Whose,
@@ -597,6 +598,7 @@ impl Program {
             compiler: Compiler::SERVES,
             whose: Whose::Ours,
             submodules: &[],
+            opened: Opened::default(),
         }
     }
 
@@ -1730,6 +1732,7 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             compiler: Compiler::SERVES,
             whose: whose(Bounds::default()),
             submodules: &[],
+            opened: Opened::default(),
         };
         let refused = build.run(&commit, &NoSandbox).map(drop);
         let refused = refused.expect_err("no lists").to_string();

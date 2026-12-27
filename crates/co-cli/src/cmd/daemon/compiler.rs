@@ -31,6 +31,10 @@ use std::{
 };
 
 use super::submodules::Submodules;
+use crate::cmd::compiles::{
+    Given,
+    Machine,
+};
 use co_callers::{
     CLIPPY,
     Compiler,
@@ -239,7 +243,18 @@ impl Compiles for OwnCompiler {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
             }
         };
-        let brought = self.submodules.of(copy, commit, place).map_err(for_now)?;
+        let mut brought = self.submodules.of(copy, commit, place).map_err(for_now)?;
+        // Read again for each: what stood there at the last build may be another folder now.
+        let given = Machine::of(&self.build)
+            .and_then(|table| table.given(&self.build, &self.home));
+        // Most projects need none of it, so their builds go on.
+        let given = given.unwrap_or_else(|error| {
+            brought.lacks(error.to_string());
+            Given::default()
+        });
+        for refused in &given.refused {
+            brought.lacks(refused.to_string());
+        }
         if matches!(place, Place::Stranger(_) | Place::StrangersBase(_)) {
             let is_others = matches!(place, Place::Stranger(_));
             let strangers = StrangerFolder {
@@ -250,7 +265,12 @@ impl Compiles for OwnCompiler {
                 self.has_room()?;
                 self.begin(&folder, &main)?;
                 site.build(&folder, |at| {
-                    self.make((at, starts), copy, (commit, is_others), &brought.held)
+                    self.make(
+                        (at, starts),
+                        copy,
+                        (commit, is_others),
+                        (&brought.held, &given),
+                    )
                 })
             });
             drop(turn);
@@ -263,7 +283,12 @@ impl Compiles for OwnCompiler {
             .and_then(|()| self.begin(&folder, &main))
             .and_then(|()| {
                 site.build(&folder, |at| {
-                    self.make((at, starts), copy, (commit, false), &brought.held)
+                    self.make(
+                        (at, starts),
+                        copy,
+                        (commit, false),
+                        (&brought.held, &given),
+                    )
                 })
             })
             .unwrap_or_else(|error| Err(for_now(error)));
@@ -515,7 +540,7 @@ impl OwnCompiler {
         (folder, starts): (&Path, &[&str]),
         copy: &Path,
         (commit, is_others): (&Sha, bool),
-        submodules: &[Submodule],
+        (submodules, given): (&[Submodule], &Given),
     ) -> Result<Result<Index, Unmade>, Refusal> {
         let failed = |error: io::Error| folder.refused()(error);
         let began = Instant::now();
@@ -530,7 +555,9 @@ impl OwnCompiler {
         ]);
         let words = words.chain(is_others.then(|| "--others".to_owned()));
         let laid = submodules.iter().map(|one| format!("--submodule={one}"));
-        let words = words.chain(laid);
+        let starts = given.starts.iter().map(|one| format!("--starts={one}"));
+        let reads = given.reads.iter().map(|one| format!("--reads={one}"));
+        let words = words.chain(laid).chain(starts).chain(reads);
         let mut env = self.env();
         let laying = self.laying.lock().whole();
         let clippy = self.clippy.serves(&env, &self.program, &self.folder)?;

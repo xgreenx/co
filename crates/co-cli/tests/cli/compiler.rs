@@ -25,14 +25,21 @@ use std::{
     },
 };
 
-use co_cli::cmd::daemon::{
-    compiler::{
-        Carried,
-        OwnCompiler,
+use co_callers::Started;
+use co_cli::cmd::{
+    compiles::{
+        Given,
+        Machine,
     },
-    submodules::{
-        LARGEST,
-        Submodules,
+    daemon::{
+        compiler::{
+            Carried,
+            OwnCompiler,
+        },
+        submodules::{
+            LARGEST,
+            Submodules,
+        },
     },
 };
 use co_core::{
@@ -766,5 +773,74 @@ fn a_build_gets_the_submodules_that_its_commit_names() -> Outcome {
     let why = made.expect_err("no index").to_string();
     assert!(why.contains("more than the"), "{why}");
     assert_eq!(fs::read_dir(&kept)?.count(), 1);
+    Ok(())
+}
+
+/// Breaks: give a folder that members write, one that the lock closes or that holds such a place, the home folder, or what co
+/// keeps; or judge a link by its own name.
+#[test]
+fn a_build_gets_the_folders_that_the_machine_opens_to_it() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let path = world.path().canonicalize()?;
+    let compiler = compiler(&path, &[])?;
+    let home = compiler.home.path().to_owned();
+    for folder in [
+        "build",
+        "tools/bin",
+        "files",
+        "open",
+        "closed/below",
+        "above/closed",
+        "deep/in",
+        ".local/state/co/x",
+    ] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    fs::write(home.join("deep/in/shut.txt"), "")?;
+    symlink(home.join("closed/below"), home.join("led"))?;
+    fs::write(
+        compiler.build.path().join("shell.toml"),
+        r#"[lock]
+on = true
+who = { only = ["one"] }
+places = ["~/closed", "~/above/closed", "~/deep/*/shut.txt"]
+kept = ["~/tools", "~/files", "~/closed", "~/above", "~/deep", "~/led", "~/gone", "~/.local"]
+"#,
+    )?;
+    let table = |text: &str| -> Result<Given, Box<dyn Error>> {
+        fs::write(compiler.build.path().join("compiles.toml"), text)?;
+        Ok(Machine::of(&compiler.build)?.given(&compiler.build, &compiler.home)?)
+    };
+    let given = table("starts = [\"~/tools/bin\"]\n[reads]\nTOLD_FILES = \"~/files\"\n")?;
+    assert!(given.refused.is_empty(), "{:?}", given.refused);
+    let tools = Started::at(home.join("tools/bin"), Some("tools/bin".into()))?;
+    assert_eq!(given.starts, [tools]);
+    let files = format!("TOLD_FILES={}", home.join("files").display());
+    assert_eq!(given.reads[0].to_string(), files);
+    let above = home.parent().ok_or("a folder above")?.display().to_string();
+    for (folder, why) in [
+        ("~/open", "written by members"),
+        ("~/closed/below", "is closed by"),
+        ("~/led", "is closed by"),
+        ("~/above", "is closed by"),
+        ("~/deep/in", "is closed by"),
+        ("~/.local/state/co/x", "what co keeps"),
+        ("~/.local", "what co keeps"),
+        (above.as_str(), "the home folder"),
+        ("~/gone", "is not there"),
+    ] {
+        for text in [
+            format!("starts = [{folder:?}]\n"),
+            format!("[reads]\nTOLD = {folder:?}\n"),
+        ] {
+            let given = table(&text)?;
+            assert!(
+                given.starts.is_empty() && given.reads.is_empty(),
+                "{folder}"
+            );
+            let told = given.refused[0].to_string();
+            assert!(told.contains(why), "{folder}: {told}");
+        }
+    }
     Ok(())
 }

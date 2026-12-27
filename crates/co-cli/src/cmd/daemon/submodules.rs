@@ -201,6 +201,12 @@ impl Submodules {
 }
 
 impl Brought {
+    /// Adds folders of this machine that the build does not get. Once they are there, another try may succeed.
+    pub(crate) fn lacks(&mut self, why: String) {
+        self.missing.push(why);
+        self.may_come = true;
+    }
+
     /// Why a build gave no index, with what it lacked.
     pub(crate) fn told(&self, why: Unmade) -> Unmade {
         let lacked = |why: String| match self.missing.is_empty() {
