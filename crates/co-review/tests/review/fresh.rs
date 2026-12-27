@@ -219,6 +219,7 @@ fn takes(row: &str) -> Taken {
         name: "dev-row".to_owned(),
         row: row.to_owned(),
         repos: Vec::new(),
+        word: None,
         said: TakeSaid::default(),
     }
 }

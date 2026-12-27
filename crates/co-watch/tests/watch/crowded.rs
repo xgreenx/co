@@ -1877,6 +1877,7 @@ fn a_change_in_line_keeps_the_one_row_that_it_is_for() {
             name: "dry-developer".to_owned(),
             row: row.to_owned(),
             repos: Vec::new(),
+            word: None,
             said: TakeSaid::default(),
         };
         let by = session("local_developer");

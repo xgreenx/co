@@ -125,6 +125,7 @@ fn a_day_counts_each_request_that_somebody_else_helped_with() -> Outcome {
         name: format!("dry-{who}"),
         row: row.to_owned(),
         repos: Vec::new(),
+        word: None,
         said: TakeSaid::default(),
     };
     let own = pr!(12);
