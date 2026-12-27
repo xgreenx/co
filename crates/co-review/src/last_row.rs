@@ -474,6 +474,12 @@ impl<'r> Board<'r> {
         self.in_order(self.tasks.iter().flat_map(of))
     }
 
+    /// Whether a pull request of `member` is open, a draft too, in a task that is not paused.
+    pub(crate) fn has_request(&self, member: &Member) -> bool {
+        let mut going = self.tasks.iter().filter(|open| open.task.paused.is_none());
+        going.any(|open| open.share(member, self).prs > 0)
+    }
+
     /// What `member` has in work, nothing of a paused task or under the owner's hold: a row with an open pull request, a
     /// held one and one that waits don't count. Nothing tells which row a pull request without one is for, so it takes off the largest.
     pub(crate) fn in_work(&self, member: &Member) -> InWork {
