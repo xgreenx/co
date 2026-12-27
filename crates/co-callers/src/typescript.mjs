@@ -1,8 +1,8 @@
-// What the compiler of TypeScript knows of a project, and what the lints find by it.
+// What the compiler of TypeScript knows of a project: each name with what it means, and what the lints find by it.
 //
-// `node scripts.mjs <typescript> <project> <facts>` reads on its standard input the paths of the project's files, a JSON list,
-// and writes one JSON object to the file `facts`: `finds` and `unread`. It starts nothing of the project and needs none of its
-// packages.
+// `node typescript.mjs <typescript> <project> <facts>` reads on its standard input the paths of the project's files, a JSON
+// list, and writes one JSON object to the file `facts`: `symbols`, the `files` with the names in each, `finds` and `unread`. It
+// starts nothing of the project and needs none of its packages.
 
 import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -13,6 +13,7 @@ const load = (file) => import(pathToFileURL(path.join(typescript, 'dist', file))
 const { API, SymbolFlags, TypeFlags } = await load('api/sync/api.js')
 const ast = await load('ast/index.js')
 const { SyntaxKind } = ast
+const { version } = JSON.parse(readFileSync(path.join(typescript, 'package.json'), 'utf8'))
 
 const SCRIPT = /\.[cm]?[jt]sx?$/
 const DECLARES = /\.d\.[cm]?ts$/
@@ -77,6 +78,7 @@ const unread = []
 const finds = []
 
 /** What `{ name }` takes out of a file that `import(...)` loads: the name beside it is a new one to the compiler. */
+const takes = new Map()
 const takenOf = (all) => {
   const patterns = all.filter((node) => ast.isObjectBindingPattern(node))
   const from = checker.getTypeAtLocation(patterns)
@@ -87,9 +89,25 @@ const takenOf = (all) => {
       const name = one.propertyName ?? one.name
       let symbol = ast.isIdentifier(name) && checker.getPropertyOfType(type, name.text)
       if (symbol && symbol.flags & SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol)
-      return symbol ? [symbol] : []
+      if (!symbol) return []
+      takes.set(name, symbol)
+      return [symbol]
     })
   })
+}
+
+/** What the parts of an object are to the type that is wanted of it: `{ depart() {} }` gives the `depart` of a `Train`, as
+ * `<Train depart={...} />` does. */
+const gives = new Map()
+const givenTo = (all) => {
+  for (const object of all) {
+    const type = (ast.isObjectLiteralExpression(object) || object.kind === SyntaxKind.JsxAttributes) && object.properties.length && checker.getContextualType(object)
+    if (!type) continue
+    for (const { name } of object.properties) {
+      const symbol = name && ast.isIdentifier(name) && checker.getPropertyOfType(type, name.text)
+      if (symbol) gives.set(name, symbol)
+    }
+  }
 }
 
 // Every name with what it means, asked file by file.
@@ -113,6 +131,7 @@ for (const file of scripts) {
   walk(tree)
   const meant = checker.getSymbolAtLocation(names)
   const taken = takenOf(all)
+  givenTo(all)
   for (const [at, name] of names.entries()) {
     let symbol = meant[at]
     if (ast.isShorthandPropertyAssignment(name.parent)) symbol = checker.getShorthandAssignmentValueSymbol(name.parent) ?? symbol
@@ -620,6 +639,118 @@ const unused = () => {
   }
 }
 
+/** The name and version that each `package.json` gives, by its folder. */
+const packages = new Map(
+  given
+    .filter((file) => path.basename(file) === 'package.json')
+    .map((file) => {
+      let says = {}
+      try {
+        says = JSON.parse(readFileSync(whole(file), 'utf8')) ?? {}
+      } catch {
+        // A package without a name is told as one.
+      }
+      const word = (value) => (typeof value === 'string' && value ? value.replace(/\s+/g, '-') : '.')
+      return [path.dirname(file), `${word(says.name)} ${word(says.version)}`]
+    }),
+)
+/** The package of `file`: the closest one above it. */
+const packageOf = (file) => {
+  for (let at = path.dirname(file); ; at = path.dirname(at)) {
+    if (packages.has(at)) return packages.get(at)
+    if (at === path.dirname(at)) return '. .'
+  }
+}
+const quoted = (name) => (/^[\w$+-]+$/.test(name) ? name : `\`${name.replaceAll('`', '')}\``)
+/** The file at `at`, as the first part of a name. */
+const moduleOf = (at) => {
+  const inside = path.relative(root, at)
+  const own = !inside.startsWith('..')
+  const file = own ? inside : `lib/${path.basename(at)}`
+  return `scip-typescript npm ${own ? packageOf(file) : `typescript ${version}`} ${file.split('/').map(quoted).join('/')}/`
+}
+const TYPES = new Set([SyntaxKind.ClassDeclaration, SyntaxKind.InterfaceDeclaration, SyntaxKind.TypeAliasDeclaration, SyntaxKind.EnumDeclaration])
+const FUNCTIONS = new Set([
+  SyntaxKind.FunctionDeclaration,
+  SyntaxKind.MethodDeclaration,
+  SyntaxKind.MethodSignature,
+  SyntaxKind.GetAccessor,
+  SyntaxKind.SetAccessor,
+  SyntaxKind.Constructor,
+])
+const VALUES = new Set([SyntaxKind.VariableDeclaration, SyntaxKind.PropertyDeclaration, SyntaxKind.PropertySignature, SyntaxKind.EnumMember])
+/** What stands between a declaration and what it belongs to. */
+const BETWEEN = new Set([SyntaxKind.VariableDeclarationList, SyntaxKind.VariableStatement, SyntaxKind.ModuleBlock])
+const isFunction = (node) => node && (ast.isArrowFunction(node) || node.kind === SyntaxKind.FunctionExpression)
+/** Whether `node` is a part of a type that holds a function, which is called as a method is. */
+const isCalled = (node) => (node.kind === SyntaxKind.PropertyDeclaration || node.kind === SyntaxKind.PropertySignature) && (isFunction(node.initializer) || node.type?.kind === SyntaxKind.FunctionType)
+const ends = (node) => (TYPES.has(node.kind) ? '#' : FUNCTIONS.has(node.kind) || isCalled(node) ? '().' : VALUES.has(node.kind) ? '.' : undefined)
+const paths = new Map()
+/** The name of what `node` declares, as SCIP writes it; none for what stands inside a function. */
+const pathOf = (node) => {
+  if (!paths.has(node)) paths.set(node, madeOf(node))
+  return paths.get(node)
+}
+const madeOf = (node) => {
+  if (ast.isSourceFile(node)) return moduleOf(node.fileName)
+  if (BETWEEN.has(node.kind) || (node.kind === SyntaxKind.TypeLiteral && ast.isTypeAliasDeclaration(node.parent))) return pathOf(node.parent)
+  const name = node.kind === SyntaxKind.Constructor ? 'constructor' : node.name?.text
+  const around = name && ends(node) && pathOf(node.parent)
+  return around ? around + quoted(name) + ends(node) : undefined
+}
+/** The names of what `symbol` means, one for each place that declares it. */
+const pathsOf = (symbol) => {
+  const all = (symbol.declarations ?? []).map((one) => one.resolve()).map((node) => node && pathOf(node))
+  return [...new Set(all.filter(Boolean))]
+}
+/** What `node` declares with all that belongs to it; its name alone for a value. */
+const extent = (node) => {
+  if (ast.isVariableDeclaration(node)) return isFunction(node.initializer) ? node.parent.parent : node.name
+  return VALUES.has(node.kind) && !isFunction(node.initializer) ? node.name : node
+}
+/** Whether `node` names the file that a script loads. */
+const isLoaded = (node) => {
+  const by = node.parent
+  if (by?.kind === SyntaxKind.LiteralType && by.parent.kind === SyntaxKind.ImportType) return true
+  return ast.isStringLiteral(node) && (ast.isImportDeclaration(by) || ast.isExportDeclaration(by) || (ast.isCallExpression(by) && by.expression.kind === SyntaxKind.ImportKeyword))
+}
+
+/** Each name of the project's scripts: its line, its column, the number of what it means, and the lines of what it declares. */
+const calls = () => {
+  const numbers = new Map()
+  const number = (one) => {
+    if (!numbers.has(one)) numbers.set(one, numbers.size)
+    return numbers.get(one)
+  }
+  /** What a name taken out of `import(...)` means, by the number of the name that it is to the compiler. */
+  const taken = new Map([...takes].map(([name, symbol]) => [symbols.get(name)?.id, symbol]))
+  const met = new Map()
+  const meant = (symbol) => {
+    if (!symbol) return []
+    if (!met.has(symbol.id)) met.set(symbol.id, pathsOf(taken.get(symbol.id) ?? symbol).map(number))
+    return met.get(symbol.id)
+  }
+  const files = trees.map(({ file, tree, names, all }) => {
+    const row = (at) => tree.getLineAndCharacterOfPosition(at).line + 1
+    const out = [[1, 0, number(moduleOf(whole(file))), 1, row(tree.end)]]
+    const place = (node) => [line(tree, node), tree.getLineAndCharacterOfPosition(node.getStart(tree)).character]
+    for (const name of names) {
+      const own = name.parent.name === name && pathOf(name.parent)
+      if (own) {
+        const around = extent(name.parent)
+        out.push([...place(name), number(own), line(tree, around), row(around.end)])
+      } else {
+        const all = new Set([...meant(symbols.get(name)), ...meant(gives.get(name))])
+        for (const one of all) out.push([...place(name), one])
+      }
+    }
+    const loads = all.filter(isLoaded)
+    for (const [at, symbol] of checker.getSymbolAtLocation(loads).entries()) for (const one of meant(symbol)) out.push([...place(loads[at]), one])
+    return { file, names: out }
+  })
+  return { symbols: [...numbers.keys()], files }
+}
+
 const written = trees.filter((one) => !isPacked(one.tree.text))
 for (const one of written) {
   branches(one)
@@ -629,5 +760,6 @@ for (const one of written) {
 }
 requests()
 unused()
+const told = { ...calls(), finds, unread }
 api.close()
-writeFileSync(facts, JSON.stringify({ finds, unread }))
+writeFileSync(facts, JSON.stringify(told))

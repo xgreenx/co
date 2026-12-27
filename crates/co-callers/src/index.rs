@@ -234,21 +234,6 @@ impl Index {
         &self.commit
     }
 
-    /// Of `commit`, what the `lints` find alone.
-    pub(crate) fn of_lints(commit: Sha, lints: Lints) -> Index {
-        Index {
-            commit,
-            items: Vec::new(),
-            files: None,
-            gaps: Vec::new(),
-            unread: BTreeMap::new(),
-            outside: None,
-            lints: Some(lints),
-            shapes: None,
-            source: Source::default(),
-        }
-    }
-
     /// Takes in `part`, what the reader of another language found in the same commit.
     pub(crate) fn join(&mut self, part: Index) {
         let before = u32::try_from(self.items.len()).unwrap_or(u32::MAX);

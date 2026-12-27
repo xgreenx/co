@@ -23,7 +23,7 @@ use tempfile::TempDir;
 const TOLD: &str = include_str!("../../script/told.json");
 
 /// The programs that read scripts, in a folder of their own.
-struct Place(TempDir);
+pub(crate) struct Place(TempDir);
 
 impl Place {
     /// With the version `version` of `typescript`, and a `node` that runs the lines `does`.
@@ -42,7 +42,7 @@ impl Place {
     }
 
     /// Whose `node` writes `facts`, and keeps what it was given.
-    fn that_writes(facts: &str) -> Outcome<Place> {
+    pub(crate) fn that_writes(facts: &str) -> Outcome<Place> {
         let place = Place::with("7.1.2", "")?;
         let folder = place.0.path();
         fs::write(folder.join("facts"), facts)?;
@@ -56,7 +56,7 @@ impl Place {
         Ok(place)
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         self.0.path()
     }
 }
@@ -73,10 +73,13 @@ fn place(file: &str, line: u32, lint: &str, of: &[&str], size: Option<u32>) -> S
 
 /// The index of a page of the scripts `a.ts` and `b.ts`, of which the script tells `places`.
 fn index(places: &[String]) -> Outcome<Index> {
-    let facts = format!("{{\"finds\":[{}],\"unread\":[]}}", places.join(","));
+    let facts = format!(
+        "{{\"symbols\":[],\"files\":[],\"finds\":[{}],\"unread\":[]}}",
+        places.join(",")
+    );
     let station =
         Station::of(&[("package.json", "{}"), ("a.ts", "1\n"), ("b.ts", "2\n")])?;
-    Ok(station.linted(Place::that_writes(&facts)?.path())?)
+    Ok(station.scripts(Place::that_writes(&facts)?.path())?)
 }
 
 /// What a change of `a.ts` brings where the script told `before` without it and tells `after` with it: the place and the key of
@@ -93,7 +96,7 @@ fn brings(before: &[String], after: &[String]) -> Outcome<Vec<String>> {
 fn what_the_script_tells_is_found_in_the_change() -> Outcome {
     let station = Station::of(&[("package.json", "{}"), ("page.ts", "1\n")])?;
     let place = Place::that_writes(TOLD)?;
-    let after = station.linted(place.path())?;
+    let after = station.scripts(place.path())?;
     assert_eq!(
         fs::read_to_string(place.path().join("given"))?,
         "[\"package.json\",\"page.ts\"]"
@@ -151,7 +154,7 @@ fn a_change_answers_for_other_files_where_it_takes_a_last_use() -> Outcome {
 fn a_program_that_is_not_there_is_named() -> Outcome {
     let refused = |place: &Path| -> Outcome<NoPart> {
         let station = Station::of(&[("package.json", "{}"), ("page.ts", "1\n")])?;
-        Ok(station.linted(place).expect_err("no index"))
+        Ok(station.scripts(place).expect_err("no index"))
     };
     let older = Place::with("7.1.1", "")?;
     let why = refused(older.path())?;
@@ -171,16 +174,19 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
 /// again; or keep the end by a signal as the commit's.
 #[test]
 fn a_script_that_fails_says_why() -> Outcome {
-    let fails = "printf 'scripts.mjs:7\\n  const x\\nTypeError: no tree\\n' >&2; exit 1";
-    let index = Station::indexed(Place::with("7.1.2", fails)?.path())?;
+    let ended = |does: &str| -> Outcome<NoPart> {
+        let station = Station::of(&[("package.json", "{}"), ("page.ts", "1\n")])?;
+        let place = Place::with("7.1.2", does)?;
+        Ok(station.scripts(place.path()).expect_err("no index"))
+    };
+    let fails =
+        "printf 'typescript.mjs:7\\n  const x\\nTypeError: no tree\\n' >&2; exit 1";
+    let why = ended(fails)?;
     assert!(
-        index.contains(
-            "\"The lints did not read the JavaScript and TypeScript\":\"TypeError: no tree\""
-        ),
-        "{index}"
+        matches!(&why, NoPart::InCommit(why) if why == "TypeError: no tree"),
+        "{why:?}"
     );
-    let killed = Station::indexed(Place::with("7.1.2", "kill -9 $$")?.path());
-    let why = killed.expect_err("no index").downcast::<NoPart>()?;
-    assert!(matches!(*why, NoPart::ForNow(_)), "{why:?}");
+    let why = ended("kill -9 $$")?;
+    assert!(matches!(why, NoPart::ForNow(_)), "{why:?}");
     Ok(())
 }

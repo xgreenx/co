@@ -64,7 +64,6 @@ pub use fence::{
 };
 pub use fenced::FencedError;
 pub use index::Index;
-pub use lints::ScriptPrograms;
 pub use names::NameKind;
 pub use reaches::{
     Answer,
@@ -113,6 +112,7 @@ pub use traces::{
     Pick,
     Traces,
 };
+pub use typescript::ScriptPrograms;
 pub use uses::{
     Beside,
     FileNames,

@@ -1,10 +1,45 @@
 {
+  "symbols": [
+    "scip-typescript npm . . `page.ts`/",
+    "scip-typescript npm . . `page.ts`/line.",
+    "scip-typescript npm . . `page.ts`/spare."
+  ],
+  "files": [
+    {
+      "file": "page.ts",
+      "names": [
+        [
+          1,
+          0,
+          0,
+          1,
+          7
+        ],
+        [
+          1,
+          13,
+          1,
+          1,
+          5
+        ],
+        [
+          6,
+          6,
+          2,
+          6,
+          6
+        ]
+      ]
+    }
+  ],
   "finds": [
     {
       "file": "page.ts",
       "line": 2,
       "lint": "branches-on-one-value",
-      "of": ["kind"],
+      "of": [
+        "kind"
+      ],
       "size": 3,
       "says": "3 branches on `kind`, and none for `d`"
     },
@@ -12,7 +47,9 @@
       "file": "page.ts",
       "line": 6,
       "lint": "unused-code",
-      "of": ["spare"],
+      "of": [
+        "spare"
+      ],
       "says": "nobody uses `spare`"
     }
   ],

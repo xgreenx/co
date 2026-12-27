@@ -6,12 +6,13 @@ mod scripts;
 mod stored;
 mod uncalled;
 
-pub(crate) use self::scripts::ScriptLints;
-pub use self::scripts::ScriptPrograms;
+pub(crate) use self::scripts::{
+    Place,
+    Scripts,
+};
 use self::{
     asks::Asks,
     copies::Copied,
-    scripts::Scripts,
     stored::Changes as _,
     uncalled::Uncalled,
 };

@@ -122,7 +122,16 @@ impl Index {
         scip: &[u8],
         runner: &dyn CommandRunner,
     ) -> Result<Index, BuildError> {
-        let documents = scip::documents(scip)?;
+        Index::of_documents(clone, commit, scip::documents(scip)?, runner)
+    }
+
+    /// The index of `commit` in `clone`, where `documents` are the names in its files.
+    pub(crate) fn of_documents(
+        clone: &Path,
+        commit: Sha,
+        documents: Vec<Document<'_>>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, BuildError> {
         let held = Files {
             clone,
             commit: &commit,

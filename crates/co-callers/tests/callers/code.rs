@@ -479,13 +479,6 @@ impl Known {
     }
 }
 
-/// What an indexer writes of the file `file` of the text `text`, in which the `names` stand.
-pub(crate) fn scip_of(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
-    let mut scip = field(1, b"");
-    scip.extend(field(2, &Known::of(file, text, names).written(text)));
-    scip
-}
-
 /// What an indexer writes of the program.
 pub(crate) fn scip() -> Vec<u8> {
     let of = [

@@ -19,7 +19,7 @@ const told = (files) => {
       writeFileSync(at, text)
     }
     const facts = path.join(folder, 'facts.json')
-    execFileSync(process.execPath, [path.join(here, '../src/lints/scripts.mjs'), typescript, project, facts], { input: JSON.stringify(Object.keys(files)) })
+    execFileSync(process.execPath, [path.join(here, '../src/typescript.mjs'), typescript, project, facts], { input: JSON.stringify(Object.keys(files)) })
     return JSON.parse(readFileSync(facts, 'utf8'))
   } finally {
     rmSync(folder, { recursive: true })
@@ -35,6 +35,12 @@ const flags = (text) => finds('flags-for-one-state', { 'a.tsx': text })
 const loops = (text) => finds('loop-in-loop', { 'a.ts': text })
 const requests = (text) => finds('ask-in-loop', { 'a.ts': text })
 const unused = (files) => finds('unused-code', files)
+/** What the names of `file` mean, a line each: where the name stands, the lines of what it declares, and what it means. */
+const names = (file, files) => {
+  const { symbols, files: all } = told(files)
+  const own = (symbol) => symbol.replace(/^scip-typescript npm /, '')
+  return all.find((one) => one.file === file).names.map(([line, column, symbol, first, last]) => `${line}:${column}${first ? ` ${first}-${last}` : ''} ${own(symbols[symbol])}`)
+}
 
 // Break: write another form than the one that the index reads.
 test('the facts have the form that the index reads', () => {
@@ -153,4 +159,45 @@ test('an alias of a folder leads to its file', () => {
 // Break: ask about what a program wrote, whose lines nobody reads.
 test('a packed file is left alone', () => {
   assert.deepEqual(told({ 'a.js': `const spare = 1;${'spare;'.repeat(200)}\nconst left = 1` }).finds, [])
+})
+
+// Breaks: give a name inside a function; name a constant's lines for a function's; or leave out the parts of a class or a type.
+test('each declaration is named with its lines', () => {
+  const text =
+    'export const low = 1\nexport const top = () => {\n  const inner = low\n  return inner\n}\nclass Train {\n  seats = 2\n  depart() {\n    return top()\n  }\n  stop = () => {\n    this.depart()\n  }\n}\ntype Stop = {\n  place: string\n  open: (at: number) => void\n}\n'
+  assert.deepEqual(names('src/a.ts', { 'package.json': '{"name": "rail", "version": "1.0.0"}', 'src/a.ts': text }), [
+    '1:0 1-19 rail 1.0.0 src/`a.ts`/',
+    '1:13 1-1 rail 1.0.0 src/`a.ts`/low.',
+    '2:13 2-5 rail 1.0.0 src/`a.ts`/top.',
+    '3:16 rail 1.0.0 src/`a.ts`/low.',
+    '6:6 6-14 rail 1.0.0 src/`a.ts`/Train#',
+    '7:2 7-7 rail 1.0.0 src/`a.ts`/Train#seats.',
+    '8:2 8-10 rail 1.0.0 src/`a.ts`/Train#depart().',
+    '9:11 rail 1.0.0 src/`a.ts`/top.',
+    '11:2 11-13 rail 1.0.0 src/`a.ts`/Train#stop().',
+    '12:9 rail 1.0.0 src/`a.ts`/Train#depart().',
+    '15:5 15-18 rail 1.0.0 src/`a.ts`/Stop#',
+    '16:2 16-16 rail 1.0.0 src/`a.ts`/Stop#place.',
+    '17:2 17-17 rail 1.0.0 src/`a.ts`/Stop#open().',
+  ])
+})
+
+// Breaks: end at the import instead of what it names; miss the file that is loaded, by code or by a type; or miss what is taken
+// out of `import()`.
+test('a name from another file means what stands there', () => {
+  const files = {
+    'low.mjs': 'export const low = () => 1\n',
+    'top.mjs': "import { low as down } from './low.mjs'\ndown()\nconst late = async () => {\n  const { low } = await import('./low.mjs')\n  low()\n}\n",
+    'type.ts': "export let all: typeof import('./low.mjs')\n",
+  }
+  const met = (file) => names(file, files).filter((one) => one.includes('low.mjs'))
+  assert.deepEqual(met('top.mjs'), ['1:9 . . `low.mjs`/low.', '1:16 . . `low.mjs`/low.', '2:0 . . `low.mjs`/low.', '4:10 . . `low.mjs`/low.', '5:2 . . `low.mjs`/low.', '1:28 . . `low.mjs`/', '4:31 . . `low.mjs`/'])
+  assert.deepEqual(met('type.ts'), ['1:30 . . `low.mjs`/'])
+})
+
+// Breaks: miss the parts of a type where an object gives them, a pattern takes them, or a tag of JSX names them.
+test('the parts of a type are met where they are given and taken', () => {
+  const text = 'type Train = { depart: () => void }\nconst made = (): Train => ({ depart: () => {} })\nconst run = () => {\n  const { depart: go } = made()\n  go()\n}\nconst Seat = (props: Train) => null\nconst shown = () => <Seat depart={run} />\n'
+  const met = names('a.tsx', { 'a.tsx': text }).filter((one) => one.endsWith('depart().'))
+  assert.deepEqual(met, ['1:15 1-1 . . `a.tsx`/Train#depart().', '2:29 . . `a.tsx`/Train#depart().', '4:10 . . `a.tsx`/Train#depart().', '5:2 . . `a.tsx`/Train#depart().', '8:26 . . `a.tsx`/Train#depart().'])
 })
