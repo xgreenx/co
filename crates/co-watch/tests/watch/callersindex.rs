@@ -178,6 +178,16 @@ impl Desk {
         (origin.clone(), Desk::merged(&origin, 1))
     }
 
+    /// The project `o/r`, whose main branch has an index, and a head that begins from there.
+    fn head_beside_main(&self) -> (PathBuf, Sha) {
+        let (origin, main) = self.main_of("o/r");
+        self.project(&["o/r"]);
+        let index = Index::read(Desk::index(&main, "").as_bytes()).expect("an index");
+        self.shelf().keep(&index, None).expect("kept");
+        let head = Desk::head(&origin, 2);
+        (origin, head)
+    }
+
     /// The commit that has `size` give `n`.
     fn merged(origin: &Path, n: u32) -> Sha {
         let text = format!("fn size() {{\n    {n};\n}}\n");
@@ -437,11 +447,7 @@ fn a_newer_commit_is_compiled_within_the_hour_of_a_failed_one() {
 #[test]
 fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
     let desk = Desk::new();
-    let (origin, first) = desk.main_of("o/r");
-    desk.project(&["o/r"]);
-    let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
-    desk.shelf().keep(&index, None).expect("kept");
-    let head = Desk::head(&origin, 2);
+    let (origin, head) = desk.head_beside_main();
 
     desk.compiler
         .set(|given| given.refuses = Some("error: no".to_owned()));
@@ -682,11 +688,7 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
 #[test]
 fn a_head_that_does_not_compile_keeps_the_reason() {
     let desk = Desk::new();
-    let (origin, first) = desk.main_of("o/r");
-    desk.project(&["o/r"]);
-    let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
-    desk.shelf().keep(&index, None).expect("kept");
-    let head = Desk::head(&origin, 2);
+    let (_, head) = desk.head_beside_main();
     desk.compiler
         .set(|given| given.refuses = Some("error: no".to_owned()));
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));

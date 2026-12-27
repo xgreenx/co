@@ -444,33 +444,32 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 self.unread = true;
                 continue;
             };
-            match self
-                .linter
-                .linted(&request.pr.repo, &tips.base.tip, &request.head)
-            {
-                Ok(linted) => {
-                    if linted.waits {
-                        self.unread = true;
-                        continue;
-                    }
-                    if let Some(refused) = linted.refused(&rules) {
-                        let text = format!(
-                            "**{} has places that the lints refuse**, at {}:\n{refused}",
-                            request.pr, request.head
-                        );
-                        let author = authors.get(&request.pr);
-                        tells
-                            .extend(author.map(|author| {
-                                Tell::ask(author.clone(), text, Wake::Now)
-                            }));
-                    }
-                    told.0.insert(request.pr.to_string(), request.head);
+            let linted =
+                self.linter
+                    .linted(&request.pr.repo, &tips.base.tip, &request.head);
+            let linted = match linted {
+                Ok(linted) if !linted.waits => linted,
+                Ok(_) => {
+                    self.unread = true;
+                    continue;
                 }
                 Err(error) => {
                     tracing::warn!(pr = %request.pr, %error, "lints: the head was not read");
                     self.unread = true;
+                    continue;
                 }
+            };
+            if let Some(refused) = linted.refused(&rules) {
+                let text = format!(
+                    "**{} has places that the lints refuse**, at {}:\n{refused}",
+                    request.pr, request.head
+                );
+                let author = authors.get(&request.pr);
+                tells.extend(
+                    author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),
+                );
             }
+            told.0.insert(request.pr.to_string(), request.head);
         }
         Ok(tells)
     }

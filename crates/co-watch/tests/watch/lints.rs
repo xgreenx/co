@@ -398,19 +398,21 @@ fn a_change_without_rust_says_nothing() {
     );
 }
 
+/// A contract `name` with the lines that each other one has.
+fn contract(name: &str) -> String {
+    let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
+    format!(
+        "abstract contract {name} {{ function f() {{\n{}}} }}\n",
+        lines.collect::<String>()
+    )
+}
+
 /// Breaks: hand the lints the changed files alone; run them where nobody is asked; or leave out that they looked, and an answer to them ends.
 #[test]
 fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     let mut case = Case::new();
-    let block = |name: &str| {
-        let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
-        format!(
-            "abstract contract {name} {{ function f() {{\n{}}} }}\n",
-            lines.collect::<String>()
-        )
-    };
-    case.base = case.push("onchain/there.sol", &block("THERE"));
-    let head = case.push("onchain/here.sol", &block("HERE"));
+    case.base = case.push("onchain/there.sol", &contract("THERE"));
+    let head = case.push("onchain/here.sol", &contract("HERE"));
     assert_eq!(case.says(&head).finds, [], "nobody is asked");
 
     let asks = case.asks();
@@ -437,15 +439,8 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
 #[test]
 fn a_file_whose_path_is_not_ascii_is_compared_with_the_change() {
     let mut case = Case::new();
-    let block = |name: &str| {
-        let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
-        format!(
-            "abstract contract {name} {{ function f() {{\n{}}} }}\n",
-            lines.collect::<String>()
-        )
-    };
-    case.base = case.push("onchain/café menu.sol", &block("THERE"));
-    let head = case.push("onchain/here.sol", &block("HERE"));
+    case.base = case.push("onchain/café menu.sol", &contract("THERE"));
+    let head = case.push("onchain/here.sol", &contract("HERE"));
     let asks = case.asks();
     let linted = case.said_by(&asks, &head);
     let finds: Vec<String> = linted.finds.iter().map(ToString::to_string).collect();

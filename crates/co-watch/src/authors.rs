@@ -16,15 +16,18 @@ pub(crate) trait Authors {
 impl Authors for KeptStaff {
     fn authors(&self) -> Result<BTreeMap<PullRequestRef, String>, Refusal> {
         self.read(|index, _| {
+            let linked = index.open().flat_map(|task| {
+                let names = task.prs.iter();
+                names.filter_map(|(name, member)| {
+                    Some((name.pull_request()?, task.member_id(member)))
+                })
+            });
             let mut authors = BTreeMap::new();
-            for task in index.open() {
-                for (name, member) in &task.prs {
-                    // The first task that links it names its author.
-                    if let Some(pr) = name.pull_request() {
-                        let author = || task.member_id(member).to_owned();
-                        authors.entry(pr.clone()).or_insert_with(author);
-                    }
-                }
+            for (pr, author) in linked {
+                // The first task that links it names its author.
+                authors
+                    .entry(pr.clone())
+                    .or_insert_with(|| author.to_owned());
             }
             authors
         })

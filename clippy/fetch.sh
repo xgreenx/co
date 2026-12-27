@@ -9,5 +9,6 @@ rm -rf source
 git init --quiet source
 cd source
 git sparse-checkout set --no-cone /src/tools/clippy/
-git fetch --quiet --depth 1 --filter=blob:none https://github.com/rust-lang/rust "$commit"
-git checkout --quiet --detach FETCH_HEAD
+# A minute without data ends it.
+git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --quiet --depth 1 --filter=blob:none https://github.com/rust-lang/rust "$commit"
+git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 checkout --quiet --detach FETCH_HEAD

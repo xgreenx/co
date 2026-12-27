@@ -178,35 +178,39 @@ impl Compiles for OwnCompiler {
     }
 
     fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
-        let let_go = || -> io::Result<()> {
-            for (name, of_repo) in self.left()? {
-                let Some((_, numbers)) =
-                    open.iter().find(|(repo, _)| repo.to_string() == name)
-                else {
-                    fs::remove_dir_all(of_repo).if_there()?;
-                    continue;
-                };
-                let stays = |folder: &PathBuf| {
-                    let place = folder.file_name().and_then(OsStr::to_str);
-                    let is_open = |place: &str| {
-                        place.parse().is_ok_and(|number| numbers.contains(&number))
-                    };
-                    place.is_some_and(|place| place == MAIN || is_open(place))
-                };
-                let left = Folders::of(&of_repo)?.into_iter();
-                for folder in left.filter(|folder| !stays(folder)) {
-                    fs::remove_dir_all(folder).if_there()?;
-                }
-            }
-            Ok(())
-        };
-        if let Err(error) = let_go() {
+        if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
     }
 }
 
 impl OwnCompiler {
+    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others.
+    fn let_go_but(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) -> io::Result<()> {
+        for (name, of_repo) in self.left()? {
+            let mut open = open.iter();
+            let Some((_, numbers)) = open.find(|(repo, _)| repo.to_string() == name)
+            else {
+                fs::remove_dir_all(of_repo).if_there()?;
+                continue;
+            };
+            let stays = |folder: &PathBuf| {
+                let place = folder.file_name().and_then(OsStr::to_str);
+                let is_open = |number| numbers.contains(&number);
+                place.is_some_and(|place| {
+                    place == MAIN || place.parse().is_ok_and(is_open)
+                })
+            };
+            for folder in Folders::of(&of_repo)?
+                .iter()
+                .filter(|folder| !stays(folder))
+            {
+                fs::remove_dir_all(folder).if_there()?;
+            }
+        }
+        Ok(())
+    }
+
     /// That a build may begin.
     fn has_room(&self) -> Result<(), Refusal> {
         let folder = &self.folder;

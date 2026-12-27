@@ -58,8 +58,13 @@ struct Clippy;
 /// Set where the compiler refuses a crate for what clippy warns of, and for each free function that belongs on a type.
 const REFUSES: &str = "CO_REFUSES";
 
-/// Tells cargo what a crate's lints depend on beside its code.
-fn track(session: &Session) {
+trait Tracks {
+    /// Tells cargo what a crate's lints depend on beside its code.
+    fn track(&self);
+}
+
+impl Tracks for Session {
+    fn track(&self) {
     // The maker is compared by its name: the file of another version may be older than the build.
     let variables = ["CLIPPY_CONF_DIR", co_facts::MAKER, REFUSES].map(|name| {
         (
@@ -67,8 +72,8 @@ fn track(session: &Session) {
             env::var(name).ok().map(|value| Symbol::intern(&value)),
         )
     });
-    session.env_depinfo.borrow_mut().extend(variables);
-    let mut files = session.file_depinfo.borrow_mut();
+    self.env_depinfo.borrow_mut().extend(variables);
+    let mut files = self.file_depinfo.borrow_mut();
     if Path::new("Cargo.toml").exists() {
         files.insert(sym::Cargo_toml);
     }
@@ -77,10 +82,11 @@ fn track(session: &Session) {
         files.insert(Symbol::intern(own));
     }
 }
+}
 
 impl Callbacks for Clippy {
     fn config(&mut self, config: &mut Config) {
-        config.track_state = Some(Box::new(track));
+        config.track_state = Some(Box::new(|session| session.track()));
         config.register_lints = Some(Box::new(|session, store| {
             let mut lints = LintListBuilder::default();
             lints.insert(clippy_lints::declared_lints::LINTS);
