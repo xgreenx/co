@@ -136,7 +136,7 @@ pub enum Place {
     Main,
     /// That of the open request of this number, which begins as a copy of main's.
     Request(u64),
-    /// The same of a stranger's request: nothing that its code says is told in its words.
+    /// The same of a stranger's request, made anew for each build. Nothing that its code says is told in its words.
     Stranger(u64),
 }
 
@@ -409,7 +409,8 @@ impl<G: GitHub> CallersIndex<G> {
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
         let at = (Place::Main, Pace::AtLeisure);
-        self.watched(repo).build(at, &newest, None, now)
+        let watched = self.watched(repo);
+        watched.build(at, &watched.shelf(), (&newest, None), now)
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -422,9 +423,21 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
-    /// Whether `commit` is to be read at `now`: nobody did yet, or what stood in the way may have passed.
-    fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, CallersIndexError> {
-        let note = self.shelf().note(commit)?;
+    /// The one that keeps the head of `request`.
+    fn shelf_of(&self, request: &UnderReview) -> Shelf {
+        match request.ours {
+            true => self.shelf(),
+            false => self.shelf().stranger_s(request.pr.number),
+        }
+    }
+
+    /// Whether `commit` is to be read into `shelf` at `now`: nobody did yet, or what stood in the way may have passed.
+    fn is_due(
+        shelf: &Shelf,
+        commit: &Sha,
+        now: Timestamp,
+    ) -> Result<bool, CallersIndexError> {
+        let note = shelf.note(commit)?;
         Ok(note.is_none_or(|note| note.is_due(now)))
     }
 
@@ -436,7 +449,7 @@ impl<G: GitHub> Watched<'_, G> {
         let newest = copy.base(main)?;
         let shelf = self.shelf();
         shelf.keep_main(&MainBranch::At(newest.clone()))?;
-        if !self.is_due(&newest, now)? {
+        if !Watched::<G>::is_due(&shelf, &newest, now)? {
             return Ok(None);
         }
         if let Some(nothing) = Watched::<G>::nothing(&copy, &newest) {
@@ -458,17 +471,16 @@ impl<G: GitHub> Watched<'_, G> {
         }
     }
 
-    /// Makes the index of `commit` at `at` and keeps it, or why there is none; `base` is the commit that it is compared
-    /// with.
+    /// Makes the index of `commit` at `at` and keeps it on `shelf`, or why there is none; `base` is the commit that it is
+    /// compared with.
     fn build(
         &self,
         at: (Place, Pace),
-        commit: &Sha,
-        base: Option<&Sha>,
+        shelf: &Shelf,
+        (commit, base): (&Sha, Option<&Sha>),
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let copy = Mirrors::git_dir(&self.duty.mirrors.folder, self.repo);
-        let shelf = self.shelf();
         match self.duty.compiler.index(self.repo, at, &copy, commit) {
             Ok(index) => shelf.keep(&index, base)?,
             Err(why) => {
@@ -486,21 +498,33 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(())
     }
 
-    /// Reads the head of each open request, and before it the commit where its branch began: what the head brings is told by
-    /// the two. The author waits for it, so no run of the queue goes first.
+    /// Reads the head of each open request, and before it the commit of main where its branch began: what the head brings is
+    /// told by the two. The author waits for it, so no run of the queue goes first. Until the main branch has a name none is
+    /// read.
     fn build_heads(&self, now: Timestamp) -> Result<(), CallersIndexError> {
         let shelf = self.shelf();
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
-        shelf.keep_only(&requests.iter().map(|one| one.head.clone()).collect())?;
+        let (ours, strangers): (Vec<_>, Vec<_>) =
+            requests.iter().partition(|request| request.ours);
+        shelf.keep_only(
+            &ours.iter().map(|one| one.head.clone()).collect(),
+            &strangers
+                .iter()
+                .map(|one| (one.pr.number, one.head.clone()))
+                .collect(),
+        )?;
+        let Some(main) = self.duty.mains.get(self.repo) else {
+            return Ok(());
+        };
         let mut due = Vec::new();
         for request in requests {
-            let is_due = match shelf.note(&request.head)? {
+            let is_due = match self.shelf_of(&request).note(&request.head)? {
                 None => true,
                 Some(note) if note.is_due(now) => true,
                 Some(note) => match note.base {
-                    Some(base) => self.is_due(&base, now)?,
+                    Some(base) => Watched::<G>::is_due(&shelf, &base, now)?,
                     None => false,
                 },
             };
@@ -513,37 +537,51 @@ impl<G: GitHub> Watched<'_, G> {
         }
         let copy = self.duty.mirrors.of(self.repo);
         copy.fetch(
-            &due.iter().map(|request| request.base.clone()).collect(),
+            &due.iter()
+                .map(|request| &request.base)
+                .chain([&main.name])
+                .cloned()
+                .collect(),
             &due.iter().map(|request| request.pr.number).collect(),
         )?;
+        let main = copy.base(&main.name)?;
         let mut kept = Ok(());
         for request in &due {
-            kept = kept.and(self.build_head(&copy, request, now));
+            kept = kept.and(self.build_head((&copy, &main), request, now));
         }
         kept
     }
 
-    /// The same for `request` alone, whose commits `copy` holds.
+    /// The same for `request` alone, whose commits `copy` holds, with the newest of `main`. Where a branch
+    /// begins at a commit of another one, it is compared with the last one of main before that.
     fn build_head(
         &self,
-        copy: &Mirror<'_>,
+        (copy, main): (&Mirror<'_>, &Sha),
         request: &UnderReview,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let head = &request.head;
-        let base = copy.fork(&copy.base(&request.base)?, head)?;
+        let base = match copy.fork(&copy.base(&request.base)?, head)? {
+            Some(began) => copy.fork(main, &began)?,
+            None => None,
+        };
+        let shelf = self.shelf_of(request);
         if let Some(nothing) = Watched::<G>::nothing(copy, head) {
-            return Ok(self.shelf().keep_none(head, base.as_ref(), nothing)?);
+            return Ok(shelf.keep_none(head, base.as_ref(), nothing)?);
         }
+        let bases = self.shelf();
         if let Some(base) = &base
-            && self.is_due(base, now)?
+            && Watched::<G>::is_due(&bases, base, now)?
         {
             match Watched::<G>::nothing(copy, base) {
-                Some(nothing) => self.shelf().keep_none(base, None, nothing)?,
-                None => self.build((Place::Main, Pace::Awaited), base, None, now)?,
+                Some(nothing) => bases.keep_none(base, None, nothing)?,
+                None => {
+                    let at = (Place::Main, Pace::Awaited);
+                    self.build(at, &bases, (base, None), now)?;
+                }
             }
         }
-        if !self.is_due(head, now)? {
+        if !Watched::<G>::is_due(&shelf, head, now)? {
             return Ok(());
         }
         let place = match request.ours {
@@ -551,20 +589,21 @@ impl<G: GitHub> Watched<'_, G> {
             false => Place::Stranger,
         };
         let at = (place(request.pr.number), Pace::Awaited);
-        self.build(at, head, base.as_ref(), now)
+        self.build(at, &shelf, (head, base.as_ref()), now)
     }
 
     /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others
     /// back.
     fn trace(&self) -> Result<(), CallersIndexError> {
-        let shelf = self.shelf();
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
         let mut due = Vec::new();
         for request in &requests {
             let traces = TraceShelf::of(&self.duty.state, &request.pr);
-            if !traces.holds(&request.head)? && shelf.holds(&request.head)? {
+            if !traces.holds(&request.head)?
+                && self.shelf_of(request).holds(&request.head)?
+            {
                 due.push((request, traces));
             }
         }
@@ -580,7 +619,7 @@ impl<G: GitHub> Watched<'_, G> {
         )?;
         let mut kept = Ok(());
         for (request, traces) in &due {
-            kept = kept.and(self.trace_one(&shelf, &copy, request, traces));
+            kept = kept.and(self.trace_one(&copy, request, traces));
         }
         kept
     }
@@ -588,7 +627,6 @@ impl<G: GitHub> Watched<'_, G> {
     /// Keeps the traces of `request`; none where its branch shares no commit with its base.
     fn trace_one(
         &self,
-        shelf: &Shelf,
         copy: &Mirror<'_>,
         request: &UnderReview,
         kept: &TraceShelf,
@@ -599,6 +637,7 @@ impl<G: GitHub> Watched<'_, G> {
         };
         let clone = copy.git_dir();
         let asked = Asked { clone, base, head };
+        let shelf = self.shelf_of(request);
         if let Some(traces) = shelf.traces(&asked, &System::default())? {
             kept.keep(&traces)?;
         }

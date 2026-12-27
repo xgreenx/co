@@ -92,9 +92,19 @@ const PLAIN: [&str; 50] = [
     "Zoned",
 ];
 /// The same where a type of ours may have the name too: these count with their crate.
-const PLAIN_OF: [(&str, &str); 3] = [("serde_json", "Value"), ("toml", "Map"), ("toml", "Value")];
+const PLAIN_OF: [(&str, &str); 3] =
+    [("serde_json", "Value"), ("toml", "Map"), ("toml", "Value")];
 /// What holds one value of another type, which is what the function takes.
-const AROUND: [&str; 8] = ["Arc", "Box", "MutexGuard", "Option", "Pin", "Rc", "RwLockReadGuard", "RwLockWriteGuard"];
+const AROUND: [&str; 8] = [
+    "Arc",
+    "Box",
+    "MutexGuard",
+    "Option",
+    "Pin",
+    "Rc",
+    "RwLockReadGuard",
+    "RwLockWriteGuard",
+];
 
 /// What the lints find in one crate.
 pub(crate) trait Lints<'tcx> {
@@ -109,7 +119,9 @@ pub(crate) trait Lints<'tcx> {
 impl<'tcx> Lints<'tcx> for TyCtxt<'tcx> {
     fn free_functions(self, written: &Written<'tcx>) -> Vec<(Span, Find)> {
         let functions = self.hir_crate_items(()).definitions();
-        let functions = functions.filter(|id| self.def_kind(*id) == DefKind::Fn && !self.def_span(*id).from_expansion());
+        let functions = functions.filter(|id| {
+            self.def_kind(*id) == DefKind::Fn && !self.def_span(*id).from_expansion()
+        });
         let finds = functions.filter_map(|id| {
             let on = self.belongs_on(id)?;
             let name = self.item_name(id);
@@ -137,7 +149,8 @@ impl<'tcx> Lints<'tcx> for TyCtxt<'tcx> {
     fn stored(self) -> Vec<Stored> {
         let types = self.hir_crate_items(()).definitions();
         let types = types.filter(|id| {
-            matches!(self.def_kind(*id), DefKind::Struct | DefKind::Enum) && self.is_stored(*id)
+            matches!(self.def_kind(*id), DefKind::Struct | DefKind::Enum)
+                && self.is_stored(*id)
         });
         types.map(|id| self.stored_form(id)).collect()
     }
@@ -174,7 +187,11 @@ impl<'tcx> Takes<'tcx> for TyCtxt<'tcx> {
         if !matches!(first.pat.kind, PatKind::Binding(..)) {
             return None;
         }
-        let signature = self.fn_sig(id).instantiate_identity().skip_norm_wip().skip_binder();
+        let signature = self
+            .fn_sig(id)
+            .instantiate_identity()
+            .skip_norm_wip()
+            .skip_binder();
         let taken = self.taken(*signature.inputs().first()?)?;
         let output = match self.asyncness(id).is_async() {
             true => self.get_impl_future_output_ty(signature.output())?,
@@ -186,7 +203,10 @@ impl<'tcx> Takes<'tcx> for TyCtxt<'tcx> {
 
     fn taken(self, of: Ty<'tcx>) -> Option<Taken> {
         match of.kind() {
-            ty::Ref(_, inner, _) => self.taken(*inner).map(|taken| Taken { lent: true, ..taken }),
+            ty::Ref(_, inner, _) => self.taken(*inner).map(|taken| Taken {
+                lent: true,
+                ..taken
+            }),
             ty::Adt(adt, args) => {
                 let name = self.item_name(adt.did());
                 match AROUND.contains(&name.as_str()) && !adt.did().is_local() {
@@ -207,7 +227,10 @@ impl<'tcx> Takes<'tcx> for TyCtxt<'tcx> {
             ty::Array(part, _) => self.makes(*part),
             ty::Dynamic(..) => true,
             ty::Alias(..) => true,
-            ty::Adt(_, args) => self.taken(of).is_some() || args.types().next().is_some_and(|part| self.makes(part)),
+            ty::Adt(_, args) => {
+                self.taken(of).is_some()
+                    || args.types().next().is_some_and(|part| self.makes(part))
+            }
             _ => false,
         }
     }
@@ -216,7 +239,9 @@ impl<'tcx> Takes<'tcx> for TyCtxt<'tcx> {
         let (of, name) = (self.crate_name(id.krate), self.item_name(id));
         !id.is_local()
             && (PLAIN.contains(&name.as_str())
-                || PLAIN_OF.iter().any(|(from, plain)| of.as_str() == *from && name.as_str() == *plain))
+                || PLAIN_OF
+                    .iter()
+                    .any(|(from, plain)| of.as_str() == *from && name.as_str() == *plain))
     }
 }
 
@@ -236,10 +261,16 @@ impl Stores for TyCtxt<'_> {
     fn is_stored(self, id: LocalDefId) -> bool {
         let derived = self.derived_by(id);
         let derives = |wanted: &str| {
-            let mut of = derived.iter().map(|of| (self.crate_name(of.krate), self.item_name(*of)));
-            of.any(|(from, name)| from.as_str().starts_with("serde") && name.as_str() == wanted)
+            let mut of = derived
+                .iter()
+                .map(|of| (self.crate_name(of.krate), self.item_name(*of)));
+            of.any(|(from, name)| {
+                from.as_str().starts_with("serde") && name.as_str() == wanted
+            })
         };
-        derives("Serialize") && derives("Deserialize") && !is_in_test(self, self.local_def_id_to_hir_id(id))
+        derives("Serialize")
+            && derives("Deserialize")
+            && !is_in_test(self, self.local_def_id_to_hir_id(id))
     }
 
     fn stored_form(self, id: LocalDefId) -> Stored {
@@ -261,7 +292,8 @@ impl Stores for TyCtxt<'_> {
                     continue;
                 }
                 form.takes_any_kind |= words.contains("other");
-                form.kinds.push((kind.clone(), self.lines(variant.ident(self).span).1));
+                form.kinds
+                    .push((kind.clone(), self.lines(variant.ident(self).span).1));
             }
             for field in &variant.fields {
                 let Some(own) = field.did.as_local() else {
@@ -272,11 +304,17 @@ impl Stores for TyCtxt<'_> {
                     continue;
                 }
                 let has = |names: &[&str]| names.iter().any(|name| words.contains(*name));
-                let of = self.type_of(field.did).instantiate_identity().skip_norm_wip();
-                let is_option = of.ty_adt_def().is_some_and(|of| self.is_lang_item(of.did(), LangItem::Option));
+                let of = self
+                    .type_of(field.did)
+                    .instantiate_identity()
+                    .skip_norm_wip();
+                let is_option = of
+                    .ty_adt_def()
+                    .is_some_and(|of| self.is_lang_item(of.did(), LangItem::Option));
                 // A reader of its own is called for a value that is there alone.
                 let may_lack = is_option && !has(&["with", "deserialize_with"]);
-                let spared = has(&["default", "flatten", "skip_deserializing"]) || !is_enum && whole.contains("default");
+                let spared = has(&["default", "flatten", "skip_deserializing"])
+                    || !is_enum && whole.contains("default");
                 form.fields.push(StoredField {
                     name: field.name.to_string(),
                     kind: kind.clone(),
@@ -292,7 +330,11 @@ impl Stores for TyCtxt<'_> {
         let mut words = BTreeSet::new();
         for attribute in self.hir_attrs(id) {
             if let Attribute::Unparsed(written) = attribute
-                && written.path.segments.first().is_some_and(|first| first.as_str() == "serde")
+                && written
+                    .path
+                    .segments
+                    .first()
+                    .is_some_and(|first| first.as_str() == "serde")
                 && let AttrArgs::Delimited(args) = &written.args
             {
                 args.tokens.gather(&mut words);
@@ -312,7 +354,9 @@ impl Gathers for TokenStream {
     fn gather(&self, words: &mut BTreeSet<String>) {
         for token in self.iter() {
             match token {
-                TokenTree::Token(token, _) => words.extend(token.ident().map(|(word, _)| word.to_string())),
+                TokenTree::Token(token, _) => {
+                    words.extend(token.ident().map(|(word, _)| word.to_string()))
+                }
                 TokenTree::Delimited(_, _, _, inner) => inner.gather(words),
             }
         }

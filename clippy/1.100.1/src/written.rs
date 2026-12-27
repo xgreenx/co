@@ -89,7 +89,10 @@ pub(crate) trait Reading<'tcx> {
 
 impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
     fn written(self) -> Written<'tcx> {
-        let modules = self.hir_crate_items(()).definitions().filter(|id| self.def_kind(*id) == DefKind::Mod);
+        let modules = self
+            .hir_crate_items(())
+            .definitions()
+            .filter(|id| self.def_kind(*id) == DefKind::Mod);
         let map = self.sess.source_map();
         let mut written = Written {
             tcx: self,
@@ -109,7 +112,9 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
             let (module, _) = self.hir_get_module(LocalModId::new_unchecked(module));
             let file = map.lookup_source_file(module.spans.inner_span.lo());
             if read.insert(file.start_pos) {
-                written.files.push(file.name.prefer_local_unconditionally().to_string());
+                written
+                    .files
+                    .push(file.name.prefer_local_unconditionally().to_string());
                 written.read(&file);
             }
         }
@@ -146,7 +151,10 @@ impl Written<'_> {
     /// The items whose names stand at none of the places `known`, a file and a line each.
     pub(crate) fn left_out(&self, known: &BTreeSet<(&str, u32)>) -> Vec<LeftOut> {
         let items = self.items.iter();
-        items.filter(|item| !known.contains(&(item.file.as_str(), item.line))).cloned().collect()
+        items
+            .filter(|item| !known.contains(&(item.file.as_str(), item.line)))
+            .cloned()
+            .collect()
     }
 
     /// Takes in what `file` holds. One that is no whole file of code, such as a piece that a build script wrote, holds
@@ -167,7 +175,12 @@ impl Written<'_> {
         };
         match parser.parse_crate_mod() {
             Ok(code) => {
-                self.run(code.items.iter().filter(|item| !matches!(item.kind, ItemKind::Use(..))).map(|item| item.span));
+                self.run(
+                    code.items
+                        .iter()
+                        .filter(|item| !matches!(item.kind, ItemKind::Use(..)))
+                        .map(|item| item.span),
+                );
                 visit::walk_crate(self, &code);
             }
             Err(error) => error.cancel(),
@@ -177,8 +190,16 @@ impl Written<'_> {
     fn add(&mut self, name: Ident, span: Span, attributes: &AttrVec) {
         let (file, line, _) = self.tcx.lines(name.span);
         let (_, first, last) = self.tcx.lines(span);
-        let first = attributes.iter().map(|one| self.tcx.lines(one.span).1).fold(first, u32::min);
-        if self.is_handed || !attributes.iter().all(|one| one.path().iter().any(|word| KNOWN.contains(&word.as_str())) || one.is_doc_comment()) {
+        let first = attributes
+            .iter()
+            .map(|one| self.tcx.lines(one.span).1)
+            .fold(first, u32::min);
+        if self.is_handed
+            || !attributes.iter().all(|one| {
+                one.path().iter().any(|word| KNOWN.contains(&word.as_str()))
+                    || one.is_doc_comment()
+            })
+        {
             self.handed.insert((file.clone(), line));
         }
         self.items.insert(LeftOut {
@@ -219,7 +240,13 @@ impl Written<'_> {
                     let word = text.get(at..at + token.len as usize).unwrap_or_default();
                     at += token.len as usize;
                     // A formatter adds a comma behind the last of a list that it breaks into lines.
-                    if !matches!(token.kind, TokenKind::Whitespace | TokenKind::LineComment { .. } | TokenKind::BlockComment { .. } | TokenKind::Comma) {
+                    if !matches!(
+                        token.kind,
+                        TokenKind::Whitespace
+                            | TokenKind::LineComment { .. }
+                            | TokenKind::BlockComment { .. }
+                            | TokenKind::Comma
+                    ) {
                         word.hash(&mut hasher);
                         words += 1;
                     }
@@ -249,7 +276,9 @@ impl<'ast> Visitor<'ast> for Written<'_> {
             | ItemKind::Union(..)
             | ItemKind::TyAlias(..) => {
                 // `const _` has no name to be known by.
-                if let Some(name) = item.kind.ident().filter(|name| name.name.as_str() != "_") {
+                if let Some(name) =
+                    item.kind.ident().filter(|name| name.name.as_str() != "_")
+                {
                     self.add(name, item.span, &item.attrs);
                 }
                 visit::walk_item(self, item);
@@ -258,17 +287,27 @@ impl<'ast> Visitor<'ast> for Written<'_> {
                 if let Some(name) = item.kind.ident() {
                     self.add(name, item.span, &item.attrs);
                     self.run(of.items.iter().map(|item| item.span));
-                    self.within(name.to_string(), |written| visit::walk_item(written, item));
+                    self.within(name.to_string(), |written| {
+                        visit::walk_item(written, item)
+                    });
                 }
             }
             ItemKind::Impl(of) => {
-                let name = self.tcx.sess.source_map().span_to_snippet(of.self_ty.span).unwrap_or_default();
+                let name = self
+                    .tcx
+                    .sess
+                    .source_map()
+                    .span_to_snippet(of.self_ty.span)
+                    .unwrap_or_default();
                 self.run(of.items.iter().map(|item| item.span));
                 self.within(name, |written| visit::walk_item(written, item));
             }
             ItemKind::Mod(..) => {
                 let around = self.is_handed;
-                self.is_handed |= item.attrs.iter().any(|one| !one.is_doc_comment() && !one.path().iter().any(|word| KNOWN.contains(&word.as_str())));
+                self.is_handed |= item.attrs.iter().any(|one| {
+                    !one.is_doc_comment()
+                        && !one.path().iter().any(|word| KNOWN.contains(&word.as_str()))
+                });
                 self.deeper(|written| visit::walk_item(written, item));
                 self.is_handed = around;
             }
@@ -286,7 +325,13 @@ impl<'ast> Visitor<'ast> for Written<'_> {
         visit::walk_assoc_item(self, item, context);
     }
 
-    fn visit_fn(&mut self, kind: FnKind<'ast>, _: &AttrVec, _: Span, _: rustc_ast::NodeId) {
+    fn visit_fn(
+        &mut self,
+        kind: FnKind<'ast>,
+        _: &AttrVec,
+        _: Span,
+        _: rustc_ast::NodeId,
+    ) {
         let name = match &kind {
             FnKind::Fn(_, _, function) => Some(function.ident.to_string()),
             FnKind::Closure(..) => None,
@@ -298,7 +343,10 @@ impl<'ast> Visitor<'ast> for Written<'_> {
     }
 
     fn visit_block(&mut self, block: &'ast Block) {
-        let statements = block.stmts.iter().filter(|one| !matches!(one.kind, StmtKind::Empty));
+        let statements = block
+            .stmts
+            .iter()
+            .filter(|one| !matches!(one.kind, StmtKind::Empty));
         self.run(statements.map(|one| one.span));
         self.deeper(|written| {
             for (lint, bound) in DEEP {
@@ -311,7 +359,9 @@ impl<'ast> Visitor<'ast> for Written<'_> {
                         line,
                         lint: lint.to_owned(),
                         key: of.to_owned(),
-                        says: format!("a block in `{of}` stands more than {bound} levels deep"),
+                        says: format!(
+                            "a block in `{of}` stands more than {bound} levels deep"
+                        ),
                     });
                 }
             }

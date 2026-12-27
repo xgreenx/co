@@ -1,13 +1,13 @@
 //! What the compiler knows of a crate's items and of whom each uses.
 
 use std::{
-    env,
     collections::{
         BTreeMap,
         BTreeSet,
         HashMap,
         HashSet,
     },
+    env,
     fs,
     io,
     iter,
@@ -20,7 +20,6 @@ use co_facts::{
     How,
     Item,
     Kind,
-    MAKER,
     Paths,
     Use,
     Variant,
@@ -87,11 +86,11 @@ use rustc_span::{
 
 use crate::{
     REFUSES,
+    lints::Lints as _,
     loops::{
         Loops,
         Repeats as _,
     },
-    lints::Lints as _,
     written::Reading as _,
 };
 
@@ -207,7 +206,8 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             else {
                 continue;
             };
-            let mut body = Body::of(self, owner, Runs::Once, uses.entry(item).or_default());
+            let mut body =
+                Body::of(self, owner, Runs::Once, uses.entry(item).or_default());
             body.visit_body(self.hir_body_owned_by(owner));
             body.end();
             if !is_in_test(self, self.local_def_id_to_hir_id(item)) {
@@ -293,7 +293,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         let finds = free.into_iter().map(|(_, find)| find);
         let finds = finds.chain(written.finds).collect();
         let facts = Facts {
-            maker: env::var(MAKER).unwrap_or_default(),
+            maker: co_facts::CODE.to_owned(),
             name: self.crate_name(LOCAL_CRATE).to_string(),
             compiler: self.sess.cfg_version.to_owned(),
             paths: paths.into(),
@@ -560,8 +560,13 @@ impl Condition for CfgEntry {
         match self {
             CfgEntry::All(parts, _) => parts.iter().any(Condition::is_for_tests),
             CfgEntry::Any(parts, _) => parts.iter().all(Condition::is_for_tests),
-            CfgEntry::NameValue { name, value: Some(value), .. } => {
-                name.as_str() == "feature" && FOR_TESTS.iter().any(|word| value.as_str().contains(word))
+            CfgEntry::NameValue {
+                name,
+                value: Some(value),
+                ..
+            } => {
+                name.as_str() == "feature"
+                    && FOR_TESTS.iter().any(|word| value.as_str().contains(word))
             }
             _ => false,
         }
@@ -706,7 +711,12 @@ pub(crate) struct Body<'b, 'tcx> {
 
 impl<'b, 'tcx> Body<'b, 'tcx> {
     /// A piece of what `owner` holds, which has to be walked.
-    pub(crate) fn of(tcx: TyCtxt<'tcx>, owner: LocalDefId, runs: Runs, uses: &'b mut BTreeSet<Used>) -> Self {
+    pub(crate) fn of(
+        tcx: TyCtxt<'tcx>,
+        owner: LocalDefId,
+        runs: Runs,
+        uses: &'b mut BTreeSet<Used>,
+    ) -> Self {
         Body {
             runs,
             tcx,
@@ -938,7 +948,9 @@ impl<'tcx> Visitor<'tcx> for Body<'_, 'tcx> {
             }
         }
         match (self.runs, expr.starts_beside(self.typeck, self.tcx)) {
-            (Runs::ForEach, Some(on)) => on.into_iter().for_each(|on| self.visit_expr(on)),
+            (Runs::ForEach, Some(on)) => {
+                on.into_iter().for_each(|on| self.visit_expr(on))
+            }
             _ => intravisit::walk_expr(self, expr),
         }
     }

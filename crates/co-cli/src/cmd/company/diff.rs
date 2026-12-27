@@ -148,7 +148,8 @@ impl DiffArgs {
         if pull.outside() {
             change.push_str(&match LintRules::of(co.build) {
                 Ok(rules) => {
-                    let shelf = Shelf::of(state, &pr.repo);
+                    let shelf =
+                        Shelf::of(state, &pr.repo).telling(pr.number, &pull.head_sha)?;
                     whole.linted_here((&pr.repo, clone.checkout().path()), &shelf, &rules)
                 }
                 Err(why) => format!("the lints did not read this request: {why}\n"),

@@ -104,7 +104,8 @@ const COPYING: Duration = Duration::from_secs(5 * 60);
 const MAIN: &str = "main";
 
 /// Compiles in a folder for the main branch of each repository and for each open request, which holds the build for the
-/// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone.
+/// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone; a
+/// stranger's does so for each commit, and nothing of it stays.
 #[derive(Debug)]
 pub struct OwnCompiler {
     /// The folder of those.
@@ -165,14 +166,19 @@ impl Compiles for OwnCompiler {
         };
         // What the last build left may be what the disk lacks for this one.
         give_back();
+        let is_others = matches!(place, Place::Stranger(_));
         let made = self
             .has_room()
-            .and_then(|()| self.begin(&folder, &main))
-            .and_then(|()| {
-                let is_others = matches!(place, Place::Stranger(_));
-                self.make((&folder, starts), copy, (commit, is_others))
+            .and_then(|()| match is_others {
+                true => folder.vacate(),
+                false => Ok(()),
             })
+            .and_then(|()| self.begin(&folder, &main))
+            .and_then(|()| self.make((&folder, starts), copy, (commit, is_others)))
             .unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
+        if is_others && let Err(error) = folder.vacate() {
+            tracing::warn!(%repo, %error, "what the build of a stranger's head left stays until the next one");
+        }
         give_back();
         made
     }
@@ -406,6 +412,23 @@ impl Refused for Path {
     fn refused(&self) -> impl FnOnce(io::Error) -> Refusal {
         let path = self.display().to_string();
         move |error| Refusal::new(format!("{path}: {error}"))
+    }
+}
+
+/// The folder of a build.
+trait Vacates {
+    /// Removes it once no build goes on in it: one that a daemon started before its end may.
+    fn vacate(&self) -> Result<(), Refusal>;
+}
+
+impl Vacates for Path {
+    fn vacate(&self) -> Result<(), Refusal> {
+        if !self.exists() {
+            return Ok(());
+        }
+        let lock = File::create(self.join(LOCK)).map_err(self.refused())?;
+        lock.lock().map_err(self.refused())?;
+        fs::remove_dir_all(self).map_err(self.refused())
     }
 }
 

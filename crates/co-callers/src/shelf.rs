@@ -80,6 +80,8 @@ const ENDING: &str = ".gz";
 const MAIN: &str = "main.json";
 /// What programs before this one kept beside the indexes.
 const BEFORE: [&str; 3] = ["missing.json", "heads", "branches"];
+/// The folder of what the heads of strangers' requests gave, a folder for each request.
+const STRANGERS: &str = "strangers";
 /// Why the lints of Rust compare a head with nothing.
 const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 
@@ -215,6 +217,8 @@ struct Kept {
 #[derive(Clone, Debug)]
 pub struct Shelf {
     folder: PathBuf,
+    /// The folder of the commits that its heads are compared with, where they are not in this one.
+    bases: Option<PathBuf>,
     /// Who made what it holds.
     source: Source,
 }
@@ -251,7 +255,34 @@ impl Shelf {
     pub fn of(state: &Path, repo: &Repo) -> Shelf {
         Shelf {
             folder: state.join("indexes").join(repo.to_string()),
+            bases: None,
             source: Source::Run,
+        }
+    }
+
+    /// What the heads of a stranger's request gave, which tells of this request alone.
+    pub fn stranger_s(&self, number: u64) -> Shelf {
+        Shelf {
+            folder: self.folder.join(STRANGERS).join(number.to_string()),
+            bases: Some(self.folder.clone()),
+            source: self.source,
+        }
+    }
+
+    /// The one that tells of `head` in request `number`: the stranger's, where this one does not know the commit.
+    pub fn telling(self, number: u64, head: &Sha) -> Result<Shelf, ShelfError> {
+        let stranger_s = self.stranger_s(number);
+        let is_stranger_s =
+            self.note(head)?.is_none() && stranger_s.note(head)?.is_some();
+        Ok(if is_stranger_s { stranger_s } else { self })
+    }
+
+    /// The one of the commits that its heads are compared with.
+    fn bases(&self) -> Shelf {
+        Shelf {
+            folder: self.bases.clone().unwrap_or_else(|| self.folder.clone()),
+            bases: None,
+            source: self.source,
         }
     }
 
@@ -346,10 +377,11 @@ impl Shelf {
                 Reading::None(why) => Some(why.into_why()),
             });
         }
-        let newest = match self.main()? {
+        let bases = self.bases();
+        let newest = match bases.main()? {
             None => return Ok(None),
             Some(MainBranch::Unread(why)) => return Ok(Some(Why::Hindered(why))),
-            Some(MainBranch::At(newest)) => self.note(&newest)?,
+            Some(MainBranch::At(newest)) => bases.note(&newest)?,
         };
         let no_code = Reading::None(NoIndex::Never(Why::NoCode));
         Ok(newest
@@ -358,8 +390,13 @@ impl Shelf {
     }
 
     /// Lets go of what another program made, and of the readings that are too old or beyond the room. The newest one of
-    /// main stays, and so does what the requests at `heads` need: their own, and those that they are compared with.
-    pub fn keep_only(&self, heads: &BTreeSet<Sha>) -> Result<(), ShelfError> {
+    /// main stays, and so does what the requests at `heads` need, and those of `strangers` by their numbers: their own, and
+    /// those that they are compared with.
+    pub fn keep_only(
+        &self,
+        heads: &BTreeSet<Sha>,
+        strangers: &BTreeMap<u64, Sha>,
+    ) -> Result<(), ShelfError> {
         for name in BEFORE {
             let path = self.folder.join(name);
             let gone = match path.is_dir() {
@@ -378,6 +415,7 @@ impl Shelf {
         for head in heads {
             needed.extend(self.note(head)?.and_then(|note| note.base));
         }
+        needed.extend(self.keep_strangers(strangers)?);
         if let Some(MainBranch::At(newest)) = self.main()? {
             needed.insert(newest);
         }
@@ -399,13 +437,38 @@ impl Shelf {
         Ok(())
     }
 
+    /// Lets go of what the strangers' requests gave, but for the head of each that is open, and answers with the commits that
+    /// those are compared with.
+    fn keep_strangers(&self, open: &BTreeMap<u64, Sha>) -> Result<Vec<Sha>, ShelfError> {
+        let mut bases = Vec::new();
+        for (name, folder) in self.folder.join(STRANGERS).files()? {
+            let request = name.parse::<u64>().ok();
+            let head = request.and_then(|number| Some((number, open.get(&number)?)));
+            let Some((number, head)) = head else {
+                fs::remove_dir_all(&folder)
+                    .if_there()
+                    .map_err(failed(&folder))?;
+                continue;
+            };
+            let shelf = self.stranger_s(number);
+            let stays = shelf.path(head);
+            for (_, path) in folder.files()? {
+                if path != stays {
+                    fs::remove_file(&path).if_there().map_err(failed(&path))?;
+                }
+            }
+            bases.extend(shelf.note(head)?.and_then(|note| note.base));
+        }
+        Ok(bases)
+    }
+
     /// What `asked` reaches, by the index of its head.
     pub fn reaches(
         &self,
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Answer, ShelfError> {
-        let before = self.read(&asked.base)?;
+        let before = self.bases().read(&asked.base)?;
         Ok(match self.read(&asked.head)? {
             Some(index) => {
                 Answer::Reaches(index.reaches(asked, before.as_ref(), runner)?)
@@ -426,7 +489,7 @@ impl Shelf {
         let Some(index) = self.read(&asked.head)? else {
             return Ok(None);
         };
-        let before = self.read(&asked.base)?;
+        let before = self.bases().read(&asked.base)?;
         Ok(Some(index.traces(asked, before.as_ref(), runner)?))
     }
 
@@ -452,14 +515,15 @@ impl Shelf {
                 Some(Reading::Index { .. }) | None => Brought::NotYet(None),
             });
         };
-        let base = match self.read(&asked.base)? {
+        let bases = self.bases();
+        let base = match bases.read(&asked.base)? {
             None => {
-                if let Some(why) = self.note(&asked.base)?.and_then(waits) {
+                if let Some(why) = bases.note(&asked.base)?.and_then(waits) {
                     return Ok(Brought::NotYet(Some(format!(
                         "the commit where the branch began: {why}"
                     ))));
                 }
-                self.before(asked, runner)?
+                bases.before(asked, runner)?
             }
             index => index,
         };

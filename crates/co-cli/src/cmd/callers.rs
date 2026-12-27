@@ -1,6 +1,7 @@
 //! `co callers`: who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
 
 use std::{
+    collections::BTreeMap,
     env,
     fmt::{
         self,
@@ -207,13 +208,14 @@ impl InClone {
         }
     }
 
-    fn follow(&self, head: &Sha) -> Result<Answer, Refusal> {
+    fn follow(&self, number: u64, head: &Sha) -> Result<Answer, Refusal> {
         let asked = Asked {
             clone: &self.here.clone,
             base: self.start(head)?,
             head: head.clone(),
         };
-        Ok(self.shelf.reaches(&asked, &System::default())?)
+        let shelf = self.shelf.clone().telling(number, head)?;
+        Ok(shelf.reaches(&asked, &System::default())?)
     }
 }
 
@@ -223,7 +225,7 @@ impl Callers for InClone {
         if pr.repo != self.here.repo {
             return None;
         }
-        self.follow(head)
+        self.follow(pr.number, head)
             .inspect_err(|error| tracing::warn!(%pr, %error, "co callers: the change is not followed"))
             .ok()
     }
@@ -372,7 +374,7 @@ impl KeepArgs {
             Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
         let own = here.own(ctx)?;
         own.keep(&index, None)?;
-        own.keep_only(&[self.commit.clone()].into())?;
+        own.keep_only(&[self.commit.clone()].into(), &BTreeMap::new())?;
         Ok(format!(
             "The index of {} is kept for you alone.\n",
             self.commit.short_sha()

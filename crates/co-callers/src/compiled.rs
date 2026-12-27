@@ -15,7 +15,6 @@ use crate::{
         Toolchain,
         Written as _,
     },
-    index::MAKER,
     toolchain::{
         CLIPPY,
         Compiler,
@@ -48,7 +47,10 @@ use std::{
     },
     ffi::OsStr,
     fs,
-    io,
+    io::{
+        self,
+        Read as _,
+    },
     mem,
     path::{
         Path,
@@ -72,6 +74,9 @@ const LIBRARY: &str = "--lib";
 /// The variable by which cargo starts a program in the place of the compiler.
 const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
+/// How many bytes the facts of one build may take together. Those of a workspace with 25 crates take a fifth of it.
+const MOST_FACTS: u64 = 256 * 1024 * 1024;
+
 /// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]
 pub enum CompileError {
@@ -92,8 +97,11 @@ pub enum CompileError {
     #[error("the answer of `cargo metadata`: {0}")]
     Metadata(#[from] serde_json::Error),
     /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
-    #[error("no facts {} of this maker: its build is taken away, so run it again", .0.display())]
+    #[error("no facts {} by the clippy of this program: its build is taken away, so run it again", .0.display())]
     NoFacts(PathBuf),
+    /// The facts take more than this program reads.
+    #[error("the facts of its crates take more than {} MB", MOST_FACTS >> 20)]
+    TooMuch,
     /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
     Fenced(#[from] FencedError),
@@ -127,7 +135,7 @@ impl CompileError {
     pub fn lies_in_commit(&self) -> bool {
         match self {
             CompileError::Run(refused) => refused.names_a_place(),
-            CompileError::Theirs(_) => true,
+            CompileError::Theirs(_) | CompileError::TooMuch => true,
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
             _ => false,
         }
@@ -282,6 +290,8 @@ struct SoFar {
     done: BTreeSet<PathBuf>,
     /// What the project said of cargo and of the compiler, which a fence leaves out of the checkout.
     left: Left,
+    /// How many bytes of facts it may still read.
+    room: u64,
     /// What they gave.
     compiled: Compiled,
 }
@@ -343,6 +353,7 @@ impl Build<'_> {
             began: Instant::now(),
             done: BTreeSet::new(),
             left: Left::default(),
+            room: MOST_FACTS,
             compiled: Compiled {
                 others: self.whose.is_others(),
                 ..Compiled::default()
@@ -450,7 +461,7 @@ impl Build<'_> {
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
         {
-            self.take(message, &workspace, &mut so_far.compiled)?;
+            self.take(message, &workspace, so_far)?;
         }
         so_far.done.insert(workspace.folder);
         Ok(())
@@ -461,8 +472,9 @@ impl Build<'_> {
         &self,
         message: Message,
         workspace: &Workspace,
-        into: &mut Compiled,
+        so_far: &mut SoFar,
     ) -> Result<(), CompileError> {
+        let into = &mut so_far.compiled;
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
         };
@@ -494,10 +506,19 @@ impl Build<'_> {
         let file = made
             .map_or(Path::new(""), |file| file.as_path())
             .with_file_name(format!("{}.{ENDING}", stem.unwrap_or(&name)));
-        let facts = file
-            .text_below(self.folder)
-            .and_then(|text| Facts::read(text.as_bytes()).ok())
-            .filter(|facts| facts.maker == MAKER);
+        let mut text = Vec::new();
+        if let Some(file) = file.open_below(self.folder) {
+            file.take(so_far.room + 1)
+                .read_to_end(&mut text)
+                .map_err(io_at(self.folder))?;
+        }
+        so_far.room = so_far
+            .room
+            .checked_sub(text.len() as u64)
+            .ok_or(CompileError::TooMuch)?;
+        let facts = Facts::read(&text)
+            .ok()
+            .filter(|facts| facts.maker == co_facts::CODE);
         let Some(mut facts) = facts else {
             let built = self.target();
             fs::remove_dir_all(&built).map_err(io_at(&built))?;
@@ -599,7 +620,7 @@ impl Build<'_> {
             ("CARGO_TARGET_DIR", self.target().into_os_string()),
             (WRAPPER, program.as_os_str().to_owned()),
             (CLIPPY, clippy.as_os_str().to_owned()),
-            (co_facts::MAKER, MAKER.into()),
+            (co_facts::MAKER, co_facts::CODE.into()),
             // Of a changed crate only what the change reaches is read again.
             ("CARGO_INCREMENTAL", "1".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),

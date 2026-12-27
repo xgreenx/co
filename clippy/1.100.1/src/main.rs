@@ -65,23 +65,23 @@ trait Tracks {
 
 impl Tracks for Session {
     fn track(&self) {
-    // The maker is compared by its name: the file of another version may be older than the build.
-    let variables = ["CLIPPY_CONF_DIR", co_facts::MAKER, REFUSES].map(|name| {
-        (
-            Symbol::intern(name),
-            env::var(name).ok().map(|value| Symbol::intern(&value)),
-        )
-    });
-    self.env_depinfo.borrow_mut().extend(variables);
-    let mut files = self.file_depinfo.borrow_mut();
-    if Path::new("Cargo.toml").exists() {
-        files.insert(sym::Cargo_toml);
+        // The maker is compared by its name: the file of another version may be older than the build.
+        let variables = ["CLIPPY_CONF_DIR", co_facts::MAKER, REFUSES].map(|name| {
+            (
+                Symbol::intern(name),
+                env::var(name).ok().map(|value| Symbol::intern(&value)),
+            )
+        });
+        self.env_depinfo.borrow_mut().extend(variables);
+        let mut files = self.file_depinfo.borrow_mut();
+        if Path::new("Cargo.toml").exists() {
+            files.insert(sym::Cargo_toml);
+        }
+        // Another version of this program reads every crate anew.
+        if let Some(own) = env::current_exe().ok().as_deref().and_then(Path::to_str) {
+            files.insert(Symbol::intern(own));
+        }
     }
-    // Another version of this program reads every crate anew.
-    if let Some(own) = env::current_exe().ok().as_deref().and_then(Path::to_str) {
-        files.insert(Symbol::intern(own));
-    }
-}
 }
 
 impl Callbacks for Clippy {

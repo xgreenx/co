@@ -30,6 +30,9 @@ thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
 
+[build-dependencies]
+co-facts.workspace = true
+
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true

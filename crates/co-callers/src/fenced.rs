@@ -27,7 +27,10 @@ use std::{
         BTreeMap,
         btree_map::Entry,
     },
-    fs,
+    fs::{
+        self,
+        File,
+    },
     io::{
         self,
         Read as _,
@@ -44,6 +47,9 @@ use std::{
 
 /// How long rustc may take to say where it lies.
 const ASK: Duration = Duration::from_secs(60);
+
+/// How many bytes of a project's settings of cargo are read.
+const MOST_SETTINGS: u64 = 1024 * 1024;
 
 /// Why cargo does not start in a fence.
 #[derive(Debug, thiserror::Error)]
@@ -360,7 +366,12 @@ impl Left {
             .is_ok_and(|held| held.is_dir())
             .then(|| {
                 let mut files = ["config", "config.toml"].iter();
-                files.find_map(|file| folder.join(file).text_below(at))
+                files.find_map(|file| {
+                    let mut text = String::new();
+                    let file = folder.join(file).open_below(at)?;
+                    file.take(MOST_SETTINGS).read_to_string(&mut text).ok()?;
+                    Some(text)
+                })
             })
             .flatten();
         folder.leave().map_err(io_at(&folder))?;
@@ -423,27 +434,22 @@ impl Variables {
 
 /// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
 pub(crate) trait Written {
-    /// The text of the file below `root`, a folder of ours; none where it is no plain file or where a link leads to it.
-    fn text_below(&self, root: &Path) -> Option<String>;
+    /// The file below `root`, a folder of ours; none where it is no plain one or where a link leads to it.
+    fn open_below(&self, root: &Path) -> Option<File>;
 
     /// Takes it away, whatever it is; a link goes alone.
     fn leave(&self) -> io::Result<()>;
 }
 
 impl Written for Path {
-    fn text_below(&self, root: &Path) -> Option<String> {
+    fn open_below(&self, root: &Path) -> Option<File> {
         let own = root
             .canonicalize()
             .ok()?
             .join(self.strip_prefix(root).ok()?);
-        let mut file = self.open_plain().ok()??;
+        let file = self.open_plain().ok()??;
         // A folder on the way may be a link as well.
-        if file.real_path().ok()? != own {
-            return None;
-        }
-        let mut text = String::new();
-        file.read_to_string(&mut text).ok()?;
-        Some(text)
+        (file.real_path().ok()? == own).then_some(file)
     }
 
     fn leave(&self) -> io::Result<()> {

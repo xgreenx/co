@@ -10,7 +10,14 @@ use serde::{
 };
 use std::collections::HashMap;
 
-/// The variable that names the maker of the facts, which stands in them: those of another one are made anew.
+mod code;
+
+pub use code::Code;
+
+/// What makes the facts, by a digest of the code that this program was built with: a clippy writes its own into them, and
+/// whoever reads them takes those of its own code alone.
+pub const CODE: &str = env!("CO_FACTS_CODE");
+/// The variable that names to a clippy the code that its facts are read by: for another one cargo has it read a crate anew.
 pub const MAKER: &str = "CO_MAKER";
 /// The ending of the file, which stands beside what the compiler made of the crate.
 pub const ENDING: &str = "facts";
@@ -18,7 +25,7 @@ pub const ENDING: &str = "facts";
 /// A crate as it was compiled, its tests in it or not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
-    /// Who made them, as [`MAKER`] named it.
+    /// Who made them: the [`CODE`] of the clippy.
     pub maker: String,
     /// The crate's name, as code writes it.
     pub name: String,

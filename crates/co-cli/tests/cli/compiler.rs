@@ -104,6 +104,46 @@ fn what_builds_left_goes_with_the_work_on_a_repository_and_a_request() -> Outcom
     Ok(())
 }
 
+/// Breaks: begin the build of a stranger's head anywhere but at main's; let it stay; or begin that of ours anew each time.
+#[test]
+fn a_stranger_s_build_begins_at_main_s_each_time() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/main", "acme/station/7", "acme/station/8"];
+    let compiler = compiler(world.path(), &left)?;
+    for folder in left {
+        let of = folder.rsplit('/').next().unwrap_or(folder);
+        fs::write(compiler.folder.join(folder).join("target").join(of), "")?;
+    }
+    // In the place of the program that compiles: it tells as the fault of the commit what it finds, and leaves something.
+    let program = world.path().join("co");
+    fs::write(
+        &program,
+        "#!/bin/sh\necho $(ls \"$3/target\")\ntouch \"$3/target/more\"\nexit 3\n",
+    )?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler
+    };
+    let commit = "a".repeat(40).parse()?;
+    let repo = "acme/station".parse()?;
+    for (place, finds) in [
+        (Place::Request(7), "7"),
+        (Place::Request(7), "7 more"),
+        (Place::Stranger(8), "main"),
+        (Place::Stranger(8), "main"),
+    ] {
+        let at = (place, Pace::Awaited);
+        let why = compiler
+            .index(&repo, at, world.path(), &commit)
+            .expect_err("no commit");
+        assert_eq!(why, Unmade::ByCommit(finds.to_owned()), "{place:?}");
+    }
+    let stands = left.map(|folder| compiler.folder.join(folder).exists());
+    assert_eq!(stands, [true, true, false]);
+    Ok(())
+}
+
 /// `said` by a program, packed by gzip.
 fn saying(said: &str) -> Result<&'static [u8], Box<dyn Error>> {
     let mut packed = GzEncoder::new(Vec::new(), Compression::default());

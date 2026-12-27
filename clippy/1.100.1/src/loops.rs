@@ -39,27 +39,46 @@ use crate::facts::{
 };
 
 /// The calls of an iterator that run a closure for each item.
-const EACH: [&str; 6] = ["filter", "filter_map", "flat_map", "for_each", "map", "try_for_each"];
+const EACH: [&str; 6] = [
+    "filter",
+    "filter_map",
+    "flat_map",
+    "for_each",
+    "map",
+    "try_for_each",
+];
 /// The calls that give several items at once: whoever loops over those asks for many already.
 const TOGETHER: [&str; 4] = ["array_chunks", "chunks", "chunks_exact", "windows"];
 
 /// Code as its loops are told.
 pub(crate) trait Repeats<'tcx> {
     /// What it goes over and what it runs for each item, where it is a loop whose items the code does not count.
-    fn each_item(self, typeck: &TypeckResults<'tcx>, tcx: TyCtxt<'tcx>) -> Option<[&'tcx Expr<'tcx>; 2]>;
+    fn each_item(
+        self,
+        typeck: &TypeckResults<'tcx>,
+        tcx: TyCtxt<'tcx>,
+    ) -> Option<[&'tcx Expr<'tcx>; 2]>;
 
     /// Whether the code itself says how many items it gives, or gives many at once.
     fn gives_few(self, typeck: &TypeckResults<'tcx>, tcx: TyCtxt<'tcx>) -> bool;
 
     /// Whether what it calls runs what it is given beside the caller; then the receiver alone runs here.
-    fn starts_beside(self, typeck: &TypeckResults<'tcx>, tcx: TyCtxt<'tcx>) -> Option<Option<&'tcx Expr<'tcx>>>;
+    fn starts_beside(
+        self,
+        typeck: &TypeckResults<'tcx>,
+        tcx: TyCtxt<'tcx>,
+    ) -> Option<Option<&'tcx Expr<'tcx>>>;
 
     /// Whether it is a block that runs once somebody waits for it.
     fn waits(self) -> bool;
 }
 
 impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
-    fn each_item(self, typeck: &TypeckResults<'tcx>, tcx: TyCtxt<'tcx>) -> Option<[&'tcx Expr<'tcx>; 2]> {
+    fn each_item(
+        self,
+        typeck: &TypeckResults<'tcx>,
+        tcx: TyCtxt<'tcx>,
+    ) -> Option<[&'tcx Expr<'tcx>; 2]> {
         let (over, runs) = match ForLoop::hir(self) {
             Some(each) if matches!(each.pat.kind, PatKind::Wild) => return None,
             Some(each) => (each.arg, each.body),
@@ -68,12 +87,16 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
                     return None;
                 };
                 let of = typeck.type_dependent_def_id(self.hir_id)?;
-                let is_iterator = tcx.trait_of_assoc(of).is_some_and(|of| tcx.is_diagnostic_item(sym::Iterator, of));
+                let is_iterator = tcx
+                    .trait_of_assoc(of)
+                    .is_some_and(|of| tcx.is_diagnostic_item(sym::Iterator, of));
                 if !is_iterator || !EACH.contains(&name.ident.as_str()) {
                     return None;
                 }
                 match &first.kind {
-                    ExprKind::Closure(closure) => (*over, tcx.hir_body(closure.body).value),
+                    ExprKind::Closure(closure) => {
+                        (*over, tcx.hir_body(closure.body).value)
+                    }
                     // A function by its name.
                     _ => (*over, first),
                 }
@@ -93,17 +116,30 @@ impl<'tcx> Repeats<'tcx> for &'tcx Expr<'tcx> {
                 ExprKind::AddrOf(_, _, inner) => inner.gives_few(typeck, tcx),
                 ExprKind::Path(path) => matches!(
                     typeck.qpath_res(path, self.hir_id),
-                    Res::Def(DefKind::Const { .. } | DefKind::AssocConst { .. } | DefKind::Static { .. }, _)
+                    Res::Def(
+                        DefKind::Const { .. }
+                            | DefKind::AssocConst { .. }
+                            | DefKind::Static { .. },
+                        _
+                    )
                 ),
-                ExprKind::MethodCall(name, over, ..) => TOGETHER.contains(&name.ident.as_str()) || over.gives_few(typeck, tcx),
+                ExprKind::MethodCall(name, over, ..) => {
+                    TOGETHER.contains(&name.ident.as_str()) || over.gives_few(typeck, tcx)
+                }
                 _ => false,
             }
     }
 
-    fn starts_beside(self, typeck: &TypeckResults<'tcx>, tcx: TyCtxt<'tcx>) -> Option<Option<&'tcx Expr<'tcx>>> {
+    fn starts_beside(
+        self,
+        typeck: &TypeckResults<'tcx>,
+        tcx: TyCtxt<'tcx>,
+    ) -> Option<Option<&'tcx Expr<'tcx>>> {
         let spawns = |name: Symbol| name.as_str().starts_with("spawn");
         match &self.kind {
-            ExprKind::MethodCall(name, on, ..) => spawns(name.ident.name).then_some(Some(*on)),
+            ExprKind::MethodCall(name, on, ..) => {
+                spawns(name.ident.name).then_some(Some(*on))
+            }
             ExprKind::Call(called, _) => {
                 let of = typeck.expr_ty(called).ty_adt_def().map(|of| of.did());
                 let of = match typeck.expr_ty(called).kind() {

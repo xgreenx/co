@@ -12,6 +12,7 @@ mod uses;
 
 use co_callers::{
     Answer,
+    Brought,
     BuildError,
     Changed,
     Count,
@@ -38,8 +39,12 @@ use code::{
     TESTS,
     scip,
 };
+use jiff::Timestamp;
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     path::PathBuf,
     sync::LazyLock,
     time::{
@@ -654,12 +659,88 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
         std::fs::write(folder.join(left).join("one.3.gz"), "").expect("written");
     }
 
-    shelf.keep_only(&[head.clone()].into()).expect("kept");
+    shelf
+        .keep_only(&[head.clone()].into(), &BTreeMap::new())
+        .expect("kept");
     let mut stay: BTreeSet<String> = [main, base, head, newer, newest]
         .map(|commit| format!("{commit}{maker}"))
         .into();
     stay.insert("main.json".to_owned());
     assert_eq!(names(), stay);
+}
+
+/// Breaks: tell of it in another request, or not in its own; look beside it for the commit that it is compared with; or keep it
+/// for an older head or a closed request, or let that commit go.
+#[test]
+fn a_stranger_s_head_is_read_for_its_own_request_alone() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let [older, head] = [4, 5]
+        .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]));
+    shelf
+        .keep_main(&MainBranch::Unread("no build".to_owned()))
+        .expect("kept");
+    shelf.keep(&post.index_now(&post.base), None).expect("kept");
+    let stranger_s = shelf.stranger_s(7);
+    for commit in [&older, &head] {
+        stranger_s
+            .keep(&post.index_now(commit), Some(&post.base))
+            .expect("kept");
+    }
+
+    assert!(!shelf.holds(&head).expect("a look"), "ours");
+    let has = |number, commit: &Sha| {
+        let telling = shelf.clone().telling(number, commit).expect("a look");
+        telling.holds(commit).expect("a look")
+    };
+    assert_eq!([has(7, &head), has(8, &head)], [true, false]);
+    let waits = NoIndex::NotNow {
+        why: "later".to_owned(),
+        again: Timestamp::MAX,
+    };
+    shelf.keep_none(&post.base, None, waits).expect("kept");
+    let asked = post.asked(&post.base, &head);
+    let brought = stranger_s.brings(&asked, &[LIB].into(), &System::default());
+    let Ok(Brought::NotYet(Some(waits))) = brought else {
+        panic!("{brought:?}")
+    };
+    assert!(waits.contains("branch began: later"), "{waits}");
+    let unknown = "a".repeat(40).parse().expect("a commit");
+    let why = stranger_s.why(&unknown);
+    assert_eq!(
+        why.expect("a look"),
+        Some(Why::Hindered("no build".to_owned())),
+        "main's reason"
+    );
+
+    let base = state.path().join("indexes/a/post");
+    let base = std::fs::read_dir(base)
+        .expect("the folder")
+        .find_map(|file| {
+            let path = file.expect("a file").path();
+            path.display()
+                .to_string()
+                .contains(post.base.as_str())
+                .then_some(path)
+        });
+    let base = std::fs::File::options()
+        .write(true)
+        .open(base.expect("it is kept"));
+    base.expect("it opens")
+        .set_modified(SystemTime::now() - Duration::from_secs(200 * 3600))
+        .expect("set back");
+    let none = BTreeSet::new();
+    shelf
+        .keep_only(&none, &[(7, head.clone())].into())
+        .expect("kept");
+    let held = [&older, &head].map(|commit| stranger_s.holds(commit).expect("a look"));
+    assert_eq!(held, [false, true]);
+    assert!(
+        shelf.note(&post.base).expect("a look").is_some(),
+        "it is compared with it"
+    );
+    shelf.keep_only(&none, &BTreeMap::new()).expect("kept");
+    assert!(!stranger_s.holds(&head).expect("a look"), "it is closed");
 }
 
 #[test]

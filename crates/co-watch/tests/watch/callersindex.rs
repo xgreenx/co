@@ -702,7 +702,8 @@ fn a_head_that_does_not_compile_keeps_the_reason() {
     assert_eq!(desk.missing(), None);
 }
 
-/// Break: compile a head that a stranger wrote as one of ours: what its build prints is then told in its own words.
+/// Breaks: compile a head that a stranger wrote as one of ours: what its build prints is then told in its own words; keep what
+/// it gave beside ours; build it again; or leave it without its traces.
 #[test]
 fn a_stranger_s_head_is_built_as_other_people_s() {
     let desk = Desk::new();
@@ -711,7 +712,10 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     let head = Desk::head(&origin, 2);
     let mut duty = desk.duty(FakeGitHub::new(), &[]);
     duty.reviewed = Arc::new(Open(vec![desk.stranger_s(&head)]));
-    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    for minutes in [0, 1] {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+    }
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
     let places = desk.compiler.0.lock().expect("it").places.clone();
@@ -721,6 +725,43 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
             (Place::Main, Pace::AtLeisure),
             (Place::Stranger(7), Pace::Awaited)
         ]
+    );
+    let shelf = desk.shelf();
+    let kept =
+        [&shelf, &shelf.stranger_s(7)].map(|one| one.holds(&head).expect("a look"));
+    assert_eq!(kept, [false, true]);
+    assert!(desk.traces().holds(&head).expect("a look"));
+}
+
+/// The branch begins at a commit of another branch. Breaks: build that as one of main; or compare the head with nothing.
+#[test]
+fn no_commit_of_another_branch_is_built_in_main_s_folder() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let below = Desk::head(&origin, 2);
+    origin.run(&["branch", "below", below.as_str()]);
+    origin.run(&["checkout", "--quiet", "wider"]);
+    let head = Desk::merged(&origin, 3);
+    origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
+    origin.run(&["checkout", "--quiet", "trunk"]);
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    for (request, shelf) in [
+        (desk.request(&head), desk.shelf()),
+        (desk.stranger_s(&head), desk.shelf().stranger_s(7)),
+    ] {
+        duty.reviewed = Arc::new(Open(vec![UnderReview {
+            base: "below".to_owned(),
+            ..request
+        }]));
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        let note = shelf.note(&head).expect("a look").expect("it is read");
+        assert_eq!(note.base.as_ref(), Some(&first));
+    }
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
+    assert_eq!(
+        desk.compiler.asked(),
+        [made(&first), made(&head), made(&head)]
     );
 }
 
