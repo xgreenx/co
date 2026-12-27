@@ -393,8 +393,8 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         "{taken:?}"
     );
     let good = [
-        payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\""),
         payload(r#"["T-0001/threads/ada-app-1.md","x\n"]"#, "", "\"said\""),
+        payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\""),
     ];
     for handed in good {
         assert_eq!(applier.take(&handed, |_| Ok::<_, Wrong>(()))?, Hand::Kept);
