@@ -83,8 +83,19 @@ pub fn lonely() -> u8 {
 }
 
 fn below() -> u8 {
+    struct Local;
+    #[automatically_derived]
+    impl Default for Local {
+        fn default() -> Self {
+            given();
+            Local
+        }
+    }
+    let _ = Local::default();
     8
 }
+
+fn given() {}
 
 #[must_use]
 #[inline]
@@ -264,6 +275,9 @@ const BLOCK: &str = "    let mut sum = first + 1;
     sum -= second * 10;
 ";
 
+/// A library that no program calls, though it starts a thread itself.
+const TRAY: &str = "pub fn warm() {\n    std::thread::spawn(hold);\n}\nfn hold() {}\n";
+
 const MANIFEST: &str =
     "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
 
@@ -279,7 +293,7 @@ fn compiled() -> Outcome<[Index; 2]> {
     let program = Program::of(&[
         (
             "Cargo.toml",
-            "[workspace]\nmembers = [\"oven\", \"shop\"]\nexclude = [\"serde\", \"serde_derive\"]\nresolver = \"3\"\n",
+            "[workspace]\nmembers = [\"oven\", \"shop\", \"tray\", \"rack\"]\nexclude = [\"serde\", \"serde_derive\"]\nresolver = \"3\"\n",
         ),
         (
             "serde/Cargo.toml",
@@ -309,6 +323,16 @@ fn compiled() -> Outcome<[Index; 2]> {
                 "[dependencies]\noven = { path = \"../oven\" }\nserde = { path = \"../serde\" }\n",
             ),
         ),
+        ("tray/Cargo.toml", &package("tray", "")),
+        ("tray/src/lib.rs", TRAY),
+        (
+            "rack/Cargo.toml",
+            &package("rack", "[dependencies]\ntray = { path = \"../tray\" }\n"),
+        ),
+        (
+            "rack/src/lib.rs",
+            "pub fn holds() {\n    tray::warm();\n}\n",
+        ),
         ("shop/src/count.rs", &count("one")),
         ("shop/src/more.rs", ""),
         (
@@ -321,6 +345,7 @@ fn compiled() -> Outcome<[Index; 2]> {
     program.write("shop/src/lib.rs", &of(AFTER))?;
     program.write("shop/src/more.rs", &count("other"))?;
     program.write("oven/src/lib.rs", &[OVEN, COOLS].concat())?;
+    program.write("tray/src/lib.rs", &format!("{TRAY}pub fn cool() {{}}\n"))?;
     Ok([before, program.indexed()?])
 }
 
@@ -393,18 +418,25 @@ fn a_block_that_the_change_copies_is_named_with_the_other_one() {
     );
 }
 
-/// `size` stands in a file that this names as left alone. Breaks: name `below`, whose caller nobody calls; take a test or
-/// the function itself for a caller; name `idle`, which nobody called before
-/// either, though no program used its library then; read no attribute; or name what a trait
-/// asks for.
+/// `size` stands in a file that this names as left alone. Breaks: name `below`, whose caller nobody calls, or `given`, which the derive of a type inside a function calls; take a test or
+/// the function itself for a caller; name `idle`, which nobody called before either, though no program used its library
+/// then; read no attribute; name what a trait asks for; or name what stands in a library that no program calls, where that
+/// library starts a thread or another such library calls it.
 #[test]
 fn what_nothing_outside_tests_calls_is_named() {
     let [before, after] = &*TWO;
     let finds = after.brings(before, &BTreeSet::new());
     let finds = finds.expect("our clippy made both").into_iter();
-    let of_oven = finds.filter(|find| find.file == "oven/src/lib.rs");
+    let uncalled = finds.filter(|find| find.lint == "no-caller");
+    let (of_oven, others): (Vec<_>, Vec<_>) =
+        uncalled.partition(|find| find.file == "oven/src/lib.rs");
+    let unserving = others.iter().filter(|find| !find.file.starts_with("shop/"));
+    assert_eq!(unserving.count(), 0);
     assert_eq!(
-        of_oven.map(|find| find.says).collect::<Vec<_>>(),
+        of_oven
+            .into_iter()
+            .map(|find| find.says)
+            .collect::<Vec<_>>(),
         [
             "the change takes the last caller of `size` outside tests",
             "nothing outside tests calls the new `lonely`",
