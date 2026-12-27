@@ -1265,6 +1265,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "hook failed",
                 "hook prompt",
                 "hook write",
+                "hook compact",
                 "hook triggers --transcript a.jsonl",
                 "hook settings",
                 "hook clones",

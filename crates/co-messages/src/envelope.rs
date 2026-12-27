@@ -643,11 +643,6 @@ impl Route for EndedRoute {
 /// The most messages one `msg.handover` names as its wake's, so one call stays bounded.
 pub const WOKEN_LIMIT: usize = 200;
 
-/// The window in tokens a woken claude compacts within: a last call past it was not compacted, and the managers hear of
-/// it. A conversation often starts again with more than 100,000 tokens after a compaction, and claude ends a session
-/// that fills up again three times in quick succession.
-pub const COMPACT_WINDOW: u64 = 350_000;
-
 /// A `msg.handover` ask: `member`'s wake for `woken`, started at `since`, has ended while a session of the member ran
 /// beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -701,13 +696,15 @@ impl Route for UnpublishedRoute {
     type Answer = SentTo;
 }
 
-/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than [`COMPACT_WINDOW`].
+/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than its `limit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SizedAsk {
     /// The member whose wake read it.
     pub member: CompanySession,
     /// The context its last call read, in tokens.
     pub tokens: u64,
+    /// The context its conversation is compacted at.
+    pub limit: u64,
 }
 
 /// `msg.sized`: tells the managers that a member's wake read more context than a compacted wake does, in a notice from

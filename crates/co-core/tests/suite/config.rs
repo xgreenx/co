@@ -22,6 +22,7 @@ use co_core::{
     Build,
     ByHand,
     Changed,
+    Compaction,
     Config,
     ConfigError,
     CredentialShapes,
@@ -663,6 +664,59 @@ fn what_no_role_of_the_company_can_give_is_refused_when_the_tables_load() {
     );
     let why = refused("roles.toml", "[role.manager]", "[role.boss]").expect("no manager");
     assert!(why.starts_with("roles.toml has no role.manager"), "{why}");
+}
+
+/// A role's conversations are compacted at its own size, everybody else's at that of `[common]`; a size of its own needs
+/// that one, and is no smaller, since every session starts with it. One under Claude Code's own least is
+/// refused. Breaks: take a role's own as the window, or a smaller one.
+#[test]
+fn a_role_s_conversations_are_compacted_at_its_own_size() {
+    let read = |common: &str, own: &str| {
+        let folder = Rewritten::new();
+        let card = "card = \"developer\"\n";
+        let manager = "[role.manager]\n";
+        folder.rewrite(
+            "roles.toml",
+            manager,
+            &format!("[common]\n{common}{manager}"),
+        );
+        folder.rewrite("roles.toml", card, &format!("{card}{own}"));
+        ["developer", "manager"].map(|role| folder.build().compaction(Some(role)))
+    };
+    let at = |at| {
+        Some(Compaction {
+            window: 400_000,
+            at,
+        })
+    };
+    let [developer, manager] = read("compact_at = 400000\n", "compact_at = 600000\n");
+    assert_eq!(developer.expect("roles.toml reads"), at(600_000));
+    assert_eq!(manager.expect("roles.toml reads"), at(400_000));
+    let [developer, _] = read("", "");
+    assert_eq!(developer.expect("roles.toml reads"), None);
+    for (common, own, why) in [
+        (
+            "compact_at = 99999\n",
+            "",
+            "of `[common]` is 99999: Claude Code takes 100000 tokens or more",
+        ),
+        (
+            "",
+            "compact_at = 600000\n",
+            "of role developer needs one in `[common]`",
+        ),
+        (
+            "compact_at = 400000\n",
+            "compact_at = 399999\n",
+            "of role developer is 399999, under the 400000",
+        ),
+    ] {
+        let [refused, _] = read(common, own);
+        let said = refused
+            .expect_err("a size that no session keeps")
+            .to_string();
+        assert!(said.contains(why), "{said}");
+    }
 }
 
 /// A role goes by its key and by what the company calls it. Break: leave the key out of `key`, and a store's older words

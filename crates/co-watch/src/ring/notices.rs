@@ -11,7 +11,6 @@ use co_core::{
     daemon,
 };
 use co_messages::envelope::{
-    COMPACT_WINDOW,
     HandoverAsk,
     HandoverRoute,
     LimitedAsk,
@@ -76,15 +75,17 @@ impl Ringer {
         }
     }
 
-    /// Tells the managers once when `member`'s wake read more than [`COMPACT_WINDOW`] tokens in its
-    /// last call, and again only after a wake of it read no more. A notice the daemon did not answer is asked again
+    /// Tells the managers once when `member`'s wake read more tokens in its last call than its
+    /// conversation is compacted at, and again only after a wake of it read no more. A notice the daemon did not answer is asked again
     /// after the member's next wake past it.
     pub(crate) fn sized(&self, member: &CompanySession) {
-        let Some(tokens) = self.waker.context(member) else {
+        let (Some(tokens), Some(limit)) =
+            (self.waker.context(member), self.waker.compacted_at(member))
+        else {
             return;
         };
         let mut kept = self.kept();
-        if tokens <= COMPACT_WINDOW {
+        if tokens <= limit {
             if kept.state.large.remove(member).is_some()
                 && let Err(error) = kept.save()
             {
@@ -105,6 +106,7 @@ impl Ringer {
         let ask = SizedAsk {
             member: member.clone(),
             tokens,
+            limit,
         };
         match daemon::ask::<SizedRoute>(&*self.daemon, &ask, NOTICE) {
             Ok(sent) => {

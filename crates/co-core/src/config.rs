@@ -111,6 +111,7 @@ pub use newer::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 pub use roles::{
+    Compaction,
     Effort,
     RoleSettings,
 };
@@ -531,6 +532,34 @@ impl Build {
         Ok(roles
             .into_iter()
             .map(|(role, prompt)| (role, prompt.settings))
+            .collect())
+    }
+
+    /// When the conversations of `role` are compacted, or those of a session without one; none where `roles.toml` leaves
+    /// it to Claude Code, or is not there yet.
+    pub fn compaction(
+        &self,
+        role: Option<&str>,
+    ) -> Result<Option<Compaction>, ConfigError> {
+        let Some(roles) = self.read_if_there::<Roles>(Build::ROLES)? else {
+            return Ok(None);
+        };
+        let own = role
+            .and_then(|role| roles.role.get(role))
+            .and_then(|prompt| prompt.compact_at);
+        Ok(roles.compact_at.map(|window| Compaction {
+            window,
+            at: own.unwrap_or(window),
+        }))
+    }
+
+    /// The size at which the conversations of each role with one of its own are compacted, by role.
+    pub fn own_compactions(&self) -> Result<BTreeMap<String, u64>, ConfigError> {
+        let roles = self.read_if_there::<Roles>(Build::ROLES)?;
+        Ok(roles
+            .into_iter()
+            .flat_map(|roles| roles.role)
+            .filter_map(|(role, prompt)| Some((role, prompt.compact_at?)))
             .collect())
     }
 
