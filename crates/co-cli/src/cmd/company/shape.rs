@@ -164,7 +164,7 @@ impl Command for ShapeArgs {
                                 pr.head_sha.short_sha()
                             )));
                         }
-                        github.changed_files(&pr)?
+                        github.pr_files(url)?
                     }
                 };
                 let looked = match (&words, &ask.code) {
@@ -216,11 +216,16 @@ impl Command for ShapeArgs {
                         tracing::warn!(%error, "co shape: `co usage` does not count this job");
                     }
                 }
+                let (answer, failed) = match answered {
+                    Ok(answer) => (Some(answer.text), None),
+                    Err(error) => (None, Some(error.to_string())),
+                };
                 let asked = ShapeAsked {
                     row: posed.row,
                     pr: ask.code.clone().map(ChangeName::from),
                     seconds,
-                    answer: answered.ok().map(|answer| answer.text),
+                    answer,
+                    failed,
                 };
                 let asked = co.without_credentials(asked);
                 let told = Told {

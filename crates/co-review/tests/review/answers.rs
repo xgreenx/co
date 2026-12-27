@@ -1841,6 +1841,7 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
             row: row.to_owned(),
             pr: pr.map(|pr| pull(pr).into()),
             answer: Some(format!("Another main object: {object}")),
+            failed: None,
             seconds: 90,
         };
         case.desk.write_as("developer", asked)
