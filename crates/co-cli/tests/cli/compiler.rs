@@ -777,7 +777,8 @@ fn a_build_gets_the_submodules_that_its_commit_names() -> Outcome {
 }
 
 /// Breaks: give a folder that members write, one that the lock closes or that holds such a place, the home folder, or what co
-/// keeps; or judge a link by its own name.
+/// keeps; or judge a link by its own name; let a
+/// line change a variable of the sandbox; or give a stranger's build the folders of files.
 #[test]
 fn a_build_gets_the_folders_that_the_machine_opens_to_it() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -791,6 +792,7 @@ fn a_build_gets_the_folders_that_the_machine_opens_to_it() -> Outcome {
         "open",
         "closed/below",
         "above/closed",
+        "later",
         "deep/in",
         ".local/state/co/x",
     ] {
@@ -803,8 +805,8 @@ fn a_build_gets_the_folders_that_the_machine_opens_to_it() -> Outcome {
         r#"[lock]
 on = true
 who = { only = ["one"] }
-places = ["~/closed", "~/above/closed", "~/deep/*/shut.txt"]
-kept = ["~/tools", "~/files", "~/closed", "~/above", "~/deep", "~/led", "~/gone", "~/.local"]
+places = ["~/closed", "~/above/closed", "~/later/closed", "~/deep/*/shut.txt"]
+kept = ["~/tools", "~/files", "~/closed", "~/above", "~/later", "~/deep", "~/led", "~/gone", "~/.local"]
 "#,
     )?;
     let table = |text: &str| -> Result<Given, Box<dyn Error>> {
@@ -823,6 +825,8 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/deep", "~/led", "~/gone"
         ("~/closed/below", "is closed by"),
         ("~/led", "is closed by"),
         ("~/above", "is closed by"),
+        // It is not there yet, but may come.
+        ("~/later", "is closed by"),
         ("~/deep/in", "is closed by"),
         ("~/.local/state/co/x", "what co keeps"),
         ("~/.local", "what co keeps"),
@@ -841,6 +845,40 @@ kept = ["~/tools", "~/files", "~/closed", "~/above", "~/deep", "~/led", "~/gone"
             let told = given.refused[0].to_string();
             assert!(told.contains(why), "{folder}: {told}");
         }
+    }
+    for name in [
+        "PATH",
+        "CARGO_HOME",
+        "RUSTC",
+        "RUSTUP_HOME",
+        "DYLD_INSERT_LIBRARIES",
+    ] {
+        let given = table(&format!("[reads]\n{name} = \"~/files\"\n"))?;
+        assert!(given.reads.is_empty(), "{name}");
+        assert!(given.refused[0].to_string().contains(name), "{name}");
+    }
+
+    // Ours gets all of it, a stranger's the programs alone.
+    let program = path.join("says");
+    fs::write(&program, "#!/bin/sh\nshift 5\necho \"$@\"\nexit 3\n")?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler
+    };
+    let text = "starts = [\"~/tools/bin\"]\n[reads]\nTOLD_FILES = \"~/files\"\n";
+    fs::write(compiler.build.path().join("compiles.toml"), text)?;
+    let commit = station(&path, &[])?;
+    for (place, reads) in [(Place::Request(7), true), (Place::Stranger(8), false)] {
+        let at = (place, Pace::AtLeisure);
+        let copy = path.join("station");
+        let made = compiler.index(&"acme/station".parse()?, at, &copy, &commit);
+        let Unmade::ByCommit(why) = made.expect_err("no index") else {
+            return Err("another try gives no more".into());
+        };
+        assert!(why.contains("--starts="), "{place:?}: {why}");
+        assert_eq!(why.contains("--reads="), reads, "{place:?}: {why}");
+        assert_eq!(why.contains("do not get"), !reads, "{place:?}: {why}");
     }
     Ok(())
 }

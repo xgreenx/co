@@ -248,12 +248,18 @@ impl Compiles for OwnCompiler {
         let given = Machine::of(&self.build)
             .and_then(|table| table.given(&self.build, &self.home));
         // Most projects need none of it, so their builds go on.
-        let given = given.unwrap_or_else(|error| {
+        let mut given = given.unwrap_or_else(|error| {
             brought.lacks(error.to_string());
             Given::default()
         });
         for refused in &given.refused {
             brought.lacks(refused.to_string());
+        }
+        if matches!(place, Place::Stranger(_)) && !given.reads.is_empty() {
+            // They may hold what is ours alone, and a stranger's build can carry it into its index.
+            given.reads.clear();
+            brought
+                .withheld("a folder of `[reads]`, which the builds of others do not get");
         }
         if matches!(place, Place::Stranger(_) | Place::StrangersBase(_)) {
             let is_others = matches!(place, Place::Stranger(_));

@@ -69,10 +69,27 @@ pub enum Refused {
         "{0} can be written by members: name it in `[lock] kept` of build/shell.toml"
     )]
     Writable(LockedPath),
+    /// The sandbox or the toolchain reads that variable itself.
+    #[error(
+        "`{0}` under `[reads]` is a name that the sandbox, cargo or the system reads: take another"
+    )]
+    Taken(Variable),
     /// It was not looked at.
     #[error("{0}: {1}")]
     Io(LockedPath, io::Error),
 }
+
+/// The variables that the sandbox sets.
+const SET: [&str; 6] = [
+    "HOME",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "PATH",
+    "RUSTC",
+    "SDKROOT",
+    "TMPDIR",
+];
+/// How the names of others begin by which cargo, rustup, the compiler or the system's loader changes what it does.
+const LEADS: [&str; 4] = ["CARGO", "DYLD_", "RUSTC_", "RUSTUP_"];
 
 /// Those that a build gets, and why it lacks others.
 #[derive(Debug, Default)]
@@ -125,9 +142,16 @@ impl Machine {
             }
         }
         for (variable, path) in &self.reads {
+            let name = variable.to_string();
+            if SET.contains(&name.as_str())
+                || LEADS.iter().any(|lead| name.starts_with(lead))
+            {
+                given.refused.push(Refused::Taken(variable.clone()));
+                continue;
+            }
             match closed.opens(path) {
                 Ok(folder) => given.reads.push(Lent {
-                    variable: variable.to_string(),
+                    variable: name,
                     folder,
                 }),
                 Err(refused) => given.refused.push(refused),

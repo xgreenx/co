@@ -207,6 +207,11 @@ impl Brought {
         self.may_come = true;
     }
 
+    /// Adds what a build never gets, however often it is tried.
+    pub(crate) fn withheld(&mut self, why: &str) {
+        self.missing.push(why.to_owned());
+    }
+
     /// Why a build gave no index, with what it lacked.
     pub(crate) fn told(&self, why: Unmade) -> Unmade {
         let lacked = |why: String| match self.missing.is_empty() {
