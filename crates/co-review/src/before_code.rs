@@ -40,7 +40,10 @@ use co_store::{
 };
 
 use crate::{
-    answers::AsksOwner,
+    answers::{
+        AsksOwner,
+        OwnerPoint,
+    },
     company::{
         Company,
         CompanyError,
@@ -72,7 +75,7 @@ impl From<Point<'_>> for AskedOf {
         AskedOf {
             id: point.id,
             feature: point.feature.to_string(),
-            said: point.to_string(),
+            said: OwnerPoint::from(point).to_string(),
         }
     }
 }

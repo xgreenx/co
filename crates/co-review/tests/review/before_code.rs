@@ -204,7 +204,10 @@ fn a_take_asks_about_each_point_of_the_owner_before_the_code() -> Outcome {
     let why = case.takes("Oven", &["P-0001.1=as asked"])?;
     assert!(why.starts_with("nothing is taken yet."), "{why}");
     assert!(why.contains("Do you build it as the owner asked?"), "{why}");
-    let open = format!("- P-0002.1 {task}/Marks: no words of the owner named (row Oven)");
+    let open = format!(
+        "- P-0002.1 {task}/Marks, one of 2 features, under all the owner's words of the decision, since nobody named \
+         its part: \"Show the marks. Talk too.\" (row Oven)"
+    );
     assert!(why.contains(&open), "{why}");
     assert!(!why.contains("- P-0001.1"), "it is answered: {why}");
     let command = "--point 'P-0001.1=as asked' --point \"P-0002.1=<answer>\"`";
