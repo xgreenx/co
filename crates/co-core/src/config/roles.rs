@@ -34,6 +34,12 @@ pub(crate) enum BadRoles {
     /// What a role is called.
     #[error(transparent)]
     Name(#[from] BadRoleName),
+    /// A size that Claude Code does not take.
+    #[error(
+        "`compact_at` of `[common]` is {0}: Claude Code takes {} tokens or more",
+        Compaction::LEAST
+    )]
+    Small(u64),
     /// A role's own number, with none for the others.
     #[error(
         "`compact_at` of role {0} needs one in `[common]`, which every session starts with"
@@ -67,6 +73,9 @@ impl TryFrom<RolesFile> for Roles {
     type Error = BadRoles;
 
     fn try_from(RolesFile { common, role }: RolesFile) -> Result<Roles, BadRoles> {
+        if let Some(small) = common.compact_at.filter(|&at| at < Compaction::LEAST) {
+            return Err(BadRoles::Small(small));
+        }
         for (key, prompt) in &role {
             match (prompt.compact_at, common.compact_at) {
                 (Some(_), None) => return Err(BadRoles::Alone(key.clone())),
@@ -127,6 +136,8 @@ pub struct Compaction {
 impl Compaction {
     /// The variable that gives a session its window. It goes before each settings file's.
     pub const VARIABLE: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+    /// The smallest window that Claude Code takes from it.
+    pub const LEAST: u64 = 100_000;
 
     /// Whether a conversation of `tokens` is compacted soon: nine tenths of its size are full.
     pub fn is_near(&self, tokens: u64) -> bool {

@@ -1,5 +1,7 @@
 //! The end of a turn: the next piece and the news it names. The hold on a compaction.
 
+use co_cli::cmd::hook::lines::Lines;
+
 use super::*;
 
 /// Breaks: let what a member left with nobody take the place of its next piece, which the turn's second end names to
@@ -87,6 +89,44 @@ fn a_turn_s_end_names_the_news_of_the_tasks_its_member_runs() {
         "{}",
         ran.out
     );
+}
+
+/// Breaks: name the piece whatever the size, or count every role's nine tenths from the window that all start with.
+#[test]
+fn a_turn_s_end_names_no_piece_once_nine_tenths_of_the_role_s_size_are_full() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let transcript = case.home.path().join("turn.jsonl");
+    let named = |key: &str, role: &str, tokens: u64| {
+        let conversation = format!("claude-{key}");
+        Lines::of(&Home::at(case.home.path()))
+            .renew(&conversation, Some(role))
+            .expect("the conversation's role");
+        fs::write(
+            &transcript,
+            format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"usage\":{{\"input_tokens\":{tokens}}}}}}}\n"
+            ),
+        )
+        .expect("a transcript");
+        let input = format!(
+            r#"{{"hook_event_name": "Stop", "session_id": "{conversation}", "transcript_path": {transcript:?}}}"#
+        );
+        let ran = case.co(key, &["hook", "stop"], &input);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out.contains(PIECE)
+    };
+    for (key, role, nearly) in [
+        ("dev-9", "developer", 360_000),
+        ("manager", "manager", 540_000),
+    ] {
+        assert_eq!(
+            (named(key, role, nearly - 1), named(key, role, nearly)),
+            (true, false),
+            "{role}"
+        );
+    }
 }
 
 /// Break: read the role from the staff alone, and a manager whom only an open task names has the others' size.
