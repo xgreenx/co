@@ -22,6 +22,7 @@ use std::{
 use co_callers::{
     Count,
     Index,
+    MainBranch,
     Shelf,
     TraceShelf,
     Traces,
@@ -50,6 +51,7 @@ use co_watch::{
         IndexNews,
         KeepsNothing,
         Main,
+        Pace,
         Place,
         Reviewed,
         UnderReview,
@@ -88,14 +90,16 @@ struct Given {
     busy: bool,
     /// Why it makes no index.
     refuses: Option<String>,
+    /// The one commit that gives none; without it all do.
+    refused: Option<Sha>,
     /// Whether that may pass.
     may_pass: bool,
     /// What stands in each index that it makes.
     items: String,
     /// The first letters of each commit it was asked for, with its repository.
     asked: Vec<(String, String)>,
-    /// The folder of each.
-    places: Vec<Place>,
+    /// The folder of each, and who waited for it.
+    places: Vec<(Place, Pace)>,
     /// The repositories whose builds alone it was last told to keep, with their requests.
     kept: Option<BTreeMap<Repo, BTreeSet<u64>>>,
 }
@@ -118,7 +122,7 @@ impl Compiles for Noted {
     fn index(
         &self,
         repo: &Repo,
-        place: Place,
+        at: (Place, Pace),
         copy: &Path,
         commit: &Sha,
     ) -> Result<Index, Unmade> {
@@ -126,8 +130,9 @@ impl Compiles for Noted {
         copy.to_owned().run(&["cat-file", "-e", commit.as_str()]);
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
-        given.places.push(place);
-        match &given.refuses {
+        given.places.push(at);
+        let gives_none = given.refused.as_ref().is_none_or(|one| one == commit);
+        match given.refuses.as_ref().filter(|_| gives_none) {
             Some(why) => Err(match given.may_pass {
                 true => Unmade::ForNow(why.clone()),
                 false => Unmade::ByCommit(why.clone()),
@@ -199,7 +204,12 @@ impl Desk {
 
     /// Why the newest commit has no index.
     fn missing(&self) -> Option<String> {
-        self.shelf().missing().expect("a look").map(|one| one.why)
+        let shelf = self.shelf();
+        match shelf.main().expect("a look")? {
+            MainBranch::At(newest) => shelf.why(&newest).expect("a look"),
+            MainBranch::Unread(why) => Some(Why::Hindered(why)),
+        }
+        .map(|why| why.to_string())
     }
 
     fn origin(&self) -> Source {
@@ -248,7 +258,6 @@ impl Desk {
             reviewed: Arc::new(Open(open.collect())),
             heard,
             compiler: Box::new(self.compiler.clone()),
-            version: "main at 1111111".to_owned(),
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
@@ -308,7 +317,7 @@ impl Desk {
     fn settle(&self, head: &Sha) {
         self.traces().keep(&Desk::traces_of(head)).expect("kept");
         let index = Index::read(Desk::index(head, "").as_bytes()).expect("an index");
-        self.shelf().keep_head(&index).expect("kept");
+        self.shelf().keep(&index, None).expect("kept");
     }
 
     /// The commit of request 7, whose branch leaves the main one of `origin` where that stands, and that gives `n`.
@@ -398,7 +407,7 @@ fn a_wait_ends_with_the_need_for_its_build() {
     };
     assert_eq!(asked(0), 0);
     let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
-    desk.shelf().keep(&index).expect("kept");
+    desk.shelf().keep(&index, None).expect("kept");
     assert_eq!(asked(10), 0);
     Desk::merged(&origin, 2);
     for (minutes, builds) in [(70, 0), (129, 0), (130, 1)] {
@@ -431,7 +440,7 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
     let (origin, first) = desk.main_of("o/r");
     desk.project(&["o/r"]);
     let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
-    desk.shelf().keep(&index).expect("kept");
+    desk.shelf().keep(&index, None).expect("kept");
     let head = Desk::head(&origin, 2);
 
     desk.compiler
@@ -474,10 +483,10 @@ fn builds_are_kept_for_the_repositories_in_work_alone() {
     assert_eq!(kept(), Some([(desk.repo.clone(), [7].into())].into()));
 }
 
-/// Breaks: try a commit again that itself gives none, a day later too; leave it alone for another version, or after a
-/// cause that may pass; keep the reason once an index is there; or call the pass failed, which a lead would hear of.
+/// Breaks: try a commit again that itself gives none, a day later too; leave it alone after a cause that may pass, or try it
+/// before an hour went; keep the reason once an index is there; or call the pass failed, which a lead would hear of.
 #[test]
-fn a_commit_that_does_not_compile_is_told_and_tried_once_by_each_version() {
+fn a_commit_that_does_not_compile_is_told_and_tried_once() {
     let desk = Desk::new();
     let (origin, _) = desk.main_of("o/r");
     desk.project(&["o/r"]);
@@ -486,34 +495,65 @@ fn a_commit_that_does_not_compile_is_told_and_tried_once_by_each_version() {
     desk.compiler
         .set(|given| given.refuses = Some("error: no".to_owned()));
     let day = 24 * 60;
-    for (minutes, version, may_pass, asked) in [
-        (0, "1", true, 1),
-        (59, "2", true, 1),
-        (60, "2", false, 2),
-        (day, "2", false, 2),
-        (day + 10, "3", false, 3),
-        (day + 20, "3", false, 3),
+    for (minutes, may_pass, asked) in [
+        (0, true, 1),
+        (59, true, 1),
+        (60, false, 2),
+        (day, false, 2),
+        (2 * day, false, 2),
     ] {
         desk.compiler.set(|given| given.may_pass = may_pass);
         // Each after a start of the daemon.
-        let mut duty = CallersIndex {
-            version: version.to_owned(),
-            ..desk.duty(FakeGitHub::new(), slice::from_ref(&head))
-        };
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
         duty.pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass");
         assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
-        assert_eq!(desk.missing().as_deref(), Some("error: no"));
+        let why = desk.missing().expect("a reason");
+        assert!(why.starts_with("error: no"), "{why}");
+        assert_eq!(why.contains("the next try is at"), asked == 1, "{why}");
     }
     desk.compiler.set(|given| given.refuses = None);
     Desk::merged(&origin, 2);
-    let mut duty = CallersIndex {
-        version: "3".to_owned(),
-        ..desk.duty(FakeGitHub::new(), slice::from_ref(&head))
-    };
-    duty.pass(&mut KeepsNothing, Desk::at(day + 30))
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    duty.pass(&mut KeepsNothing, Desk::at(3 * day))
         .expect("a pass");
     assert_eq!(desk.missing(), None);
+}
+
+/// The request's branch began at a commit that gives no index. Breaks: build that commit again for each later head; leave
+/// it alone where its cause may pass, since the head has its index; or build the head again with it.
+#[test]
+fn the_commit_that_a_branch_began_from_is_read_once_as_any_other() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::head(&origin, 2);
+    let main = Desk::merged(&origin, 3);
+    let index = Index::read(Desk::index(&main, "").as_bytes()).expect("an index");
+    desk.shelf().keep(&index, None).expect("kept");
+    desk.compiler.set(|given| {
+        given.refuses = Some("error: no".to_owned());
+        given.refused = Some(first.clone());
+        given.may_pass = true;
+    });
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let mut pass = |head: &Sha, minutes| {
+        duty.reviewed = Arc::new(Open(vec![desk.request(head)]));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        let asked = desk.compiler.asked().into_iter();
+        asked.map(|(_, commit)| commit).collect::<Vec<_>>()
+    };
+    let [first, whole] = [&first, &head].map(ToString::to_string);
+    assert_eq!(pass(&head, 0), [first.clone(), whole.clone()]);
+    assert_eq!(pass(&head, 59).len(), 2, "within the hour");
+    desk.compiler.set(|given| given.may_pass = false);
+    let again = [first.clone(), whole, first];
+    assert_eq!(pass(&head, 60), again);
+    assert_eq!(pass(&head, 200).len(), 3, "it gives none for good");
+    let next = Desk::head(&origin, 4);
+    assert_eq!(pass(&next, 201).last(), Some(&next.to_string()));
+    assert_eq!(desk.compiler.asked().len(), 4, "the next head alone");
 }
 
 /// Breaks: have the compiler try a commit without a workspace of cargo; take a missing lock file for code in another
@@ -547,10 +587,10 @@ fn a_commit_without_a_workspace_is_not_compiled() {
     fs::remove_file(origin.join("Cargo.toml")).expect("gone");
     Desk::merged(&origin, 3);
     pass(10);
-    for commit in [&without, &head] {
-        let why = desk.shelf().why(commit).expect("a look");
-        assert_eq!(why, Some(Why::NoCode), "of all its commits");
-    }
+    let why = |commit: &Sha| desk.shelf().why(commit).expect("a look");
+    let nobody_s = Desk::commit("c");
+    assert_eq!(why(&nobody_s), Some(Why::NoCode), "of all its commits");
+    assert!(matches!(why(&without), Some(Why::Hindered(_))), "its own");
     assert_eq!(desk.compiler.asked(), []);
     for file in ["Cargo.toml", "Cargo.lock"] {
         fs::write(origin.join(file), "").expect("written");
@@ -602,7 +642,7 @@ fn a_request_is_traced_by_the_index_of_its_head() {
 }
 
 /// The branch leaves main at a commit that has no index. Breaks: build the head in main's folder, or before the commit where
-/// its branch began; build it again; wait for the queue; or keep the index of a head that was replaced.
+/// its branch began; build either behind all else, though the author waits; build it again; or wait for the queue.
 #[test]
 fn a_head_is_built_once_in_the_folder_of_its_request() {
     let desk = Desk::new();
@@ -611,7 +651,7 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
     let head = Desk::head(&origin, 2);
     let main = Desk::merged(&origin, 3);
     let index = Index::read(Desk::index(&main, "").as_bytes()).expect("an index");
-    desk.shelf().keep(&index).expect("kept");
+    desk.shelf().keep(&index, None).expect("kept");
     desk.compiler.set(|given| given.busy = true);
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
     for minutes in [0, 1] {
@@ -621,14 +661,21 @@ fn a_head_is_built_once_in_the_folder_of_its_request() {
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
     let places = desk.compiler.0.lock().expect("it").places.clone();
-    assert_eq!(places, [Place::Main, Place::Request(7)]);
+    assert_eq!(
+        places,
+        [
+            (Place::Main, Pace::Awaited),
+            (Place::Request(7), Pace::Awaited)
+        ]
+    );
 
     let next = Desk::head(&origin, 4);
     duty.reviewed = Arc::new(Open(vec![desk.request(&next)]));
     duty.pass(&mut KeepsNothing, Desk::at(2)).expect("a pass");
     let shelf = desk.shelf();
     assert!(shelf.holds(&next).expect("a look"));
-    assert!(!shelf.holds(&head).expect("a look"));
+    let note = shelf.note(&next).expect("a look").expect("it is read");
+    assert_eq!(note.base, Some(main), "what it is compared with");
 }
 
 /// Breaks: forget what the compiler said of it; try it again; or take it for a fault of main.
@@ -638,7 +685,7 @@ fn a_head_that_does_not_compile_keeps_the_reason() {
     let (origin, first) = desk.main_of("o/r");
     desk.project(&["o/r"]);
     let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
-    desk.shelf().keep(&index).expect("kept");
+    desk.shelf().keep(&index, None).expect("kept");
     let head = Desk::head(&origin, 2);
     desk.compiler
         .set(|given| given.refuses = Some("error: no".to_owned()));
@@ -648,8 +695,8 @@ fn a_head_that_does_not_compile_keeps_the_reason() {
             .expect("a pass");
     }
     assert_eq!(desk.compiler.asked().len(), 1);
-    let unmade = desk.shelf().unmade(&head).expect("a look");
-    assert_eq!(unmade.expect("a reason").why, "error: no");
+    let why = desk.shelf().why(&head).expect("a look");
+    assert_eq!(why, Some(Why::Hindered("error: no".to_owned())));
     assert_eq!(desk.missing(), None);
 }
 
@@ -666,7 +713,13 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
     let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
     let places = desk.compiler.0.lock().expect("it").places.clone();
-    assert_eq!(places, [Place::Main, Place::Stranger(7)]);
+    assert_eq!(
+        places,
+        [
+            (Place::Main, Pace::AtLeisure),
+            (Place::Stranger(7), Pace::Awaited)
+        ]
+    );
 }
 
 /// Break: end the pass at the first repository that does not answer.

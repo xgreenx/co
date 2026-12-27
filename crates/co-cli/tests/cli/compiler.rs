@@ -14,6 +14,7 @@ use co_core::{
 };
 use co_watch::callersindex::{
     Compiles as _,
+    Pace,
     Place,
     Unmade,
 };
@@ -58,7 +59,12 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     fill(world.path())?;
     let commit = "a".repeat(40).parse()?;
     let why = compiler
-        .index(&"acme/station".parse()?, Place::Main, world.path(), &commit)
+        .index(
+            &"acme/station".parse()?,
+            (Place::Main, Pace::AtLeisure),
+            world.path(),
+            &commit,
+        )
         .expect_err("the disk is full");
     assert!(
         matches!(&why, Unmade::ForNow(why) if why.ends_with("no build starts with fewer than 1000000002")),
@@ -133,21 +139,21 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         ..compiler(world.path(), &[])?
     };
     let repo = "acme/station".parse()?;
-    let index = compiler.index(&repo, Place::Main, &clone, &good)?;
+    let index = compiler.index(&repo, (Place::Main, Pace::AtLeisure), &clone, &good)?;
     assert_eq!(index.commit(), &good);
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("depart"), "{written}");
     let left = compiler.folder.join("acme/station/main");
     assert!(left.exists(), "the next build goes on from this one");
     let why = compiler
-        .index(&repo, Place::Request(7), &clone, &bad)
+        .index(&repo, (Place::Request(7), Pace::Awaited), &clone, &bad)
         .expect_err("it calls nothing");
     assert_eq!(
         why,
         Unmade::ByCommit("error[E0425]: cannot find function `arrive` in this scope, at src/main.rs:2:5".to_owned())
     );
     let why = compiler
-        .index(&repo, Place::Stranger(8), &clone, &bad)
+        .index(&repo, (Place::Stranger(8), Pace::Awaited), &clone, &bad)
         .expect_err("it calls nothing");
     let ours = "error: the code does not compile here, without a network";
     assert_eq!(why, Unmade::ByCommit(ours.to_owned()), "a stranger's");

@@ -57,7 +57,8 @@ struct Clippy;
 
 /// Tells cargo what a crate's lints depend on beside its code.
 fn track(session: &Session) {
-    let variables = ["CLIPPY_CONF_DIR"].map(|name| {
+    // The maker is compared by its name: the file of another version may be older than the build.
+    let variables = ["CLIPPY_CONF_DIR", co_facts::MAKER].map(|name| {
         (
             Symbol::intern(name),
             env::var(name).ok().map(|value| Symbol::intern(&value)),

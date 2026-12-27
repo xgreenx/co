@@ -18,8 +18,9 @@ use std::{
 
 use co_callers::{
     Index,
-    Missing,
+    NoIndex,
     Shelf,
+    Why,
 };
 use co_core::{
     Build,
@@ -165,7 +166,7 @@ impl Case {
         case.write("README.md", "one\n");
         case.base = commit_id(&case.origin().commit_all("start"));
         let base = Case::index(&case.base, &[]);
-        case.shelf().keep(&base).expect("kept");
+        case.shelf().keep(&base, None).expect("kept");
         case
     }
 
@@ -207,24 +208,28 @@ impl Case {
 
     /// The index of `commit`, in which the lints find `finds`.
     fn index(commit: &Sha, finds: &[Found]) -> Index {
+        Index::read(Case::written(commit, finds, "null").as_bytes()).expect("an index")
+    }
+
+    /// The same as it is written, by a compiler that read `files` alone; `null` where nobody asks.
+    fn written(commit: &Sha, finds: &[Found], files: &str) -> String {
         let finds: Vec<String> = finds
             .iter()
             .map(|Found { lint, file, line, says }| {
                 format!(r#"{{"file":"{file}","line":{line},"lint":"{lint}","key":"{says}","says":"{says}"}}"#)
             })
             .collect();
-        let text = format!(
-            r#"{{"commit":"{commit}","items":[],
+        format!(
+            r#"{{"commit":"{commit}","items":[],"files":{files},
                 "lints":{{"finds":[{}],"stored":[],"copies":[],"uncalled":[]}}}}"#,
             finds.join(",")
-        );
-        Index::read(text.as_bytes()).expect("an index")
+        )
     }
 
     /// Keeps what the build of `head` finds.
     fn built(&self, head: &Sha, finds: &[Found]) {
         let index = Case::index(head, finds);
-        self.shelf().keep_head(&index).expect("kept");
+        self.shelf().keep(&index, Some(&self.base)).expect("kept");
     }
 
     /// The linter with settings by which each lint of the change asks.
@@ -312,24 +317,36 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
     assert!(linted.unread.is_empty() && !linted.waits, "{linted:?}");
 }
 
-/// Breaks: take a head without its build for one that brings nothing; or let one that does not compile wait for ever.
+/// Breaks: take a head without its build for one that brings nothing; end the wait at a failure that may pass, of the head or
+/// of the commit that its branch began from; keep why to itself; or let a head that never compiles wait for ever.
 #[test]
 fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let case = Case::new();
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
-    let linted = case.says(&head);
-    assert!(
-        linted.waits && !linted.read.contains("free-function"),
-        "{linted:?}"
-    );
-    let unmade = Missing {
-        commit: Some(head.clone()),
-        at: Timestamp::UNIX_EPOCH,
-        why: "error: no `Row`, at next.rs:1:19".to_owned(),
-        tried: None,
-        no_code: false,
+    let waits = |said: &str| {
+        let linted = case.says(&head);
+        let looked = linted.read.contains("free-function");
+        assert!(linted.waits && !looked, "{linted:?}");
+        let unread = linted.unread().expect("a line");
+        assert!(unread.contains(said), "{unread}");
     };
-    case.shelf().keep_unmade(&head, &unmade).expect("kept");
+    waits("the head waits for its build");
+    let not_now = || NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: Timestamp::UNIX_EPOCH,
+    };
+    let base = Some(&case.base);
+    let shelf = case.shelf();
+    shelf.keep_none(&head, base, not_now()).expect("kept");
+    waits("not looked yet: the disk is full; the next try is at 1970-01-01T00:00:00Z");
+    case.built(&head, &[NEXT]);
+    shelf.keep_none(&case.base, None, not_now()).expect("kept");
+    waits("the commit where the branch began: the disk is full");
+
+    let why = Why::Hindered("error: no `Row`, at next.rs:1:19".to_owned());
+    shelf
+        .keep_none(&head, base, NoIndex::Never(why))
+        .expect("kept");
     let linted = case.says(&head);
     assert!(
         !linted.waits && linted.read.contains("free-function"),
@@ -338,6 +355,36 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let unread = linted.unread().expect("a line");
     assert!(unread.contains("no `Row`, at next.rs:1:19"), "{unread}");
     assert_eq!(case.refused(&linted), None);
+}
+
+/// Breaks: say nothing of a changed file that the compiler did not read; name one that is not there or was read; or refuse a
+/// place for new in a file that nobody read before the change.
+#[test]
+fn a_changed_file_that_the_compiler_did_not_read_is_named() {
+    let mut case = Case::new();
+    let lib = "onchain/program/src/lib.rs";
+    case.base = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.write("onchain/new.rs", "fn new() {}\n");
+    case.write(lib, "pub fn old(row: &Row) {}\n\n");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n\n");
+    let keep = |commit: &Sha, finds: &[Found], files: &str| {
+        let index = Case::written(commit, finds, files);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        let base = Some(&case.base);
+        case.shelf().keep(&index, base).expect("kept");
+    };
+    let both = format!(r#"["{lib}","{}"]"#, NEXT.file);
+    keep(&case.base, &[], &format!(r#"["{lib}"]"#));
+    keep(&head, &[NEXT], &both);
+    let linted = case.says(&head);
+    assert_eq!(case.refused(&linted), None, "it may have stood there");
+    let unread = linted.unread().expect("a line");
+    for (file, is_named) in [("onchain/new.rs", true), (NEXT.file, true), (lib, false)] {
+        assert_eq!(unread.contains(file), is_named, "{file}: {unread}");
+    }
+    keep(&case.base, &[], &both);
+    let linted = case.says(&head);
+    assert!(case.refused(&linted).is_some(), "it is new");
 }
 
 /// Break: have a change without Rust wait for a build.

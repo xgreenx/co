@@ -49,6 +49,7 @@ use co_sys::{
 };
 use co_watch::callersindex::{
     Compiles,
+    Pace,
     Place,
     Unmade,
 };
@@ -127,17 +128,21 @@ impl Compiles for OwnCompiler {
     fn index(
         &self,
         repo: &Repo,
-        place: Place,
+        (place, pace): (Place, Pace),
         copy: &Path,
         commit: &Sha,
     ) -> Result<Index, Unmade> {
         let of_repo = self.folder.join(repo.to_string());
         let main = of_repo.join(MAIN);
-        let (folder, starts) = match place {
-            Place::Main => (main.clone(), BEHIND),
+        let folder = match place {
+            Place::Main => main.clone(),
             Place::Request(number) | Place::Stranger(number) => {
-                (of_repo.join(number.to_string()), BESIDE)
+                of_repo.join(number.to_string())
             }
+        };
+        let starts = match pace {
+            Pace::AtLeisure => BEHIND,
+            Pace::Awaited => BESIDE,
         };
         let give_back = || {
             if let Err(error) = self.give_back(&folder) {

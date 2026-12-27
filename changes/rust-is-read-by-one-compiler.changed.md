@@ -3,7 +3,10 @@
   read what the compiler knows, and no longer the text of the changed files. Until the build is there, both say that
   they wait for it.
 - **Every project of Rust is compiled by version 1.100.1,** whatever toolchain it names.
-- **The author of a request hears once of each head that does not compile,** with the first error. A draft is passed over,
-  and so is every request while the main branch does not compile.
+- **The author of a request hears once of each head that does not compile,** or whose tests alone do not, with the first
+  error and the compiler's version. A draft is passed over, and so is what the commit that the branch began from does not
+  compile either.
+- **A build that failed for now,** by a full disk for one, is tried again after an hour; the lints of Rust wait for it and
+  say why. They name each changed file that the compiler did not read.
 - **A request from outside the company is compiled too, in a sandbox:** `co pr diff` ends with what the lints of Rust find
   in it, or that it does not compile, for its reviewer to post.

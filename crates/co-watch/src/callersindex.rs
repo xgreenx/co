@@ -22,11 +22,13 @@ use std::{
 use co_callers::{
     Asked,
     Index,
-    Missing,
+    MainBranch,
+    NoIndex,
     NoWorkspace,
     Shelf,
     ShelfError,
     TraceShelf,
+    Why,
     Workspaces,
 };
 use co_core::{
@@ -97,21 +99,6 @@ pub struct UnderReview {
     pub draft: bool,
 }
 
-/// Why a commit has no index.
-trait Stands {
-    /// Whether that still holds for `version` of this program at `now`, so that nobody tries again.
-    fn stands(&self, version: &str, now: Timestamp) -> bool;
-}
-
-impl Stands for Missing {
-    fn stands(&self, version: &str, now: Timestamp) -> bool {
-        match &self.tried {
-            Some(tried) => tried == version,
-            None => self.at + AGAIN > now,
-        }
-    }
-}
-
 /// Tells the requests under review.
 pub trait Reviewed: Send + Sync {
     /// Each repository that may have one.
@@ -153,16 +140,26 @@ pub enum Place {
     Stranger(u64),
 }
 
+/// Who waits for a build.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pace {
+    /// Nobody: it goes behind all else on this machine.
+    AtLeisure,
+    /// The author of a request.
+    Awaited,
+}
+
 /// Makes the index of a commit on this machine.
 pub trait Compiles: Send {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of `commit` of `repo`, which the repository at `copy` holds, built at `place`; else why there is none.
+    /// The index of `commit` of `repo`, which the repository at `copy` holds, built `at` a folder and a pace; else why there is
+    /// none.
     fn index(
         &self,
         repo: &Repo,
-        place: Place,
+        at: (Place, Pace),
         copy: &Path,
         commit: &Sha,
     ) -> Result<Index, Unmade>;
@@ -229,8 +226,6 @@ pub struct CallersIndex<G> {
     pub reviewed: Arc<dyn Reviewed>,
     /// Makes the indexes, one at a time.
     pub compiler: Box<dyn Compiles>,
-    /// This program's version: another one tries again what gave no index.
-    pub version: String,
     /// What tells of a push.
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
@@ -382,14 +377,8 @@ impl<G: GitHub> CallersIndex<G> {
         }
         if projects.of_repo(repo).next().is_none() {
             self.looked.insert(repo.clone(), now);
-            let missing = Missing {
-                commit: None,
-                at: now,
-                why: NOT_OURS.to_owned(),
-                tried: None,
-                no_code: false,
-            };
-            return Ok(self.watched(repo).shelf().keep_missing(&missing)?);
+            let main = MainBranch::Unread(NOT_OURS.to_owned());
+            return Ok(self.watched(repo).shelf().keep_main(&main)?);
         }
         let named = self.mains.get(repo);
         let main = match named.filter(|main| main.asked + NAMED > now) {
@@ -419,7 +408,8 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        self.watched(repo).build(&newest, now)
+        let at = (Place::Main, Pace::AtLeisure);
+        self.watched(repo).build(at, &newest, None, now)
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -432,80 +422,89 @@ impl<G: GitHub> Watched<'_, G> {
         Shelf::of(&self.duty.state, self.repo)
     }
 
-    /// The newest commit of the branch `main` where it has no index and is not known to give none. Where cargo has nothing
-    /// to compile there, that is kept, and no build is due.
+    /// Whether `commit` is to be read at `now`: nobody did yet, or what stood in the way may have passed.
+    fn is_due(&self, commit: &Sha, now: Timestamp) -> Result<bool, CallersIndexError> {
+        let note = self.shelf().note(commit)?;
+        Ok(note.is_none_or(|note| note.is_due(now)))
+    }
+
+    /// The newest commit of the branch `main` where it is to be read. Where cargo has nothing to compile there, that is
+    /// kept, and no build is due.
     fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
         let copy = self.duty.mirrors.of(self.repo);
         copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
         let newest = copy.base(main)?;
         let shelf = self.shelf();
-        let gave_none = shelf.missing()?.is_some_and(|missing| {
-            missing.commit.as_ref() == Some(&newest)
-                && missing.stands(&self.duty.version, now)
-        });
-        if gave_none || shelf.holds(&newest)? {
+        shelf.keep_main(&MainBranch::At(newest.clone()))?;
+        if !self.is_due(&newest, now)? {
             return Ok(None);
         }
-        let nothing = match Workspaces::of(copy.git_dir(), &newest, &System::default()) {
-            Err(nothing @ (NoWorkspace::NoRust | NoWorkspace::NoLock)) => nothing,
-            // Where git gives no answer, the build says why.
-            Ok(_) | Err(NoWorkspace::Run(_)) => return Ok(Some(newest)),
-        };
-        shelf.keep_missing(&self.nothing(newest, &nothing, now))?;
-        Ok(None)
+        if let Some(nothing) = Watched::<G>::nothing(&copy, &newest) {
+            shelf.keep_none(&newest, None, nothing)?;
+            return Ok(None);
+        }
+        Ok(Some(newest))
     }
 
-    /// That cargo has nothing to compile at `commit`.
-    fn nothing(&self, commit: Sha, nothing: &NoWorkspace, now: Timestamp) -> Missing {
-        Missing {
-            commit: Some(commit),
-            at: now,
-            why: nothing.to_string(),
-            tried: Some(self.duty.version.clone()),
-            no_code: matches!(nothing, NoWorkspace::NoRust),
+    /// That cargo has nothing to compile at `commit` of `copy`; none where it has. Where git gives no answer, the build says
+    /// why.
+    fn nothing(copy: &Mirror<'_>, commit: &Sha) -> Option<NoIndex> {
+        match Workspaces::of(copy.git_dir(), commit, &System::default()) {
+            Ok(_) | Err(NoWorkspace::Run(_)) => None,
+            Err(NoWorkspace::NoRust) => Some(NoIndex::Never(Why::NoCode)),
+            Err(nothing @ NoWorkspace::NoLock) => {
+                Some(NoIndex::Never(Why::Hindered(nothing.to_string())))
+            }
         }
     }
 
-    /// Makes the index of `commit` at `place`, or says why there is none.
-    fn make(&self, place: Place, commit: &Sha, now: Timestamp) -> Result<Index, Missing> {
+    /// Makes the index of `commit` at `at` and keeps it, or why there is none; `base` is the commit that it is compared
+    /// with.
+    fn build(
+        &self,
+        at: (Place, Pace),
+        commit: &Sha,
+        base: Option<&Sha>,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
         let copy = Mirrors::git_dir(&self.duty.mirrors.folder, self.repo);
-        let made = self.duty.compiler.index(self.repo, place, &copy, commit);
-        made.map_err(|why| {
-            tracing::warn!(repo = %self.repo, ?place, %commit, %why, "no index of callers");
-            Missing {
-                commit: Some(commit.clone()),
-                at: now,
-                why: why.to_string(),
-                tried: matches!(why, Unmade::ByCommit(_))
-                    .then(|| self.duty.version.clone()),
-                no_code: false,
+        let shelf = self.shelf();
+        match self.duty.compiler.index(self.repo, at, &copy, commit) {
+            Ok(index) => shelf.keep(&index, base)?,
+            Err(why) => {
+                tracing::warn!(repo = %self.repo, ?at, %commit, %why, "no index of callers");
+                let why = match why {
+                    Unmade::ByCommit(why) => NoIndex::Never(Why::Hindered(why)),
+                    Unmade::ForNow(why) => NoIndex::NotNow {
+                        why,
+                        again: now + AGAIN,
+                    },
+                };
+                shelf.keep_none(commit, base, why)?;
             }
-        })
-    }
-
-    /// Makes the index of `commit`, one of main, and keeps it, or why there is none.
-    fn build(&self, commit: &Sha, now: Timestamp) -> Result<(), CallersIndexError> {
-        match self.make(Place::Main, commit, now) {
-            Ok(index) => self.shelf().keep(&index)?,
-            Err(why) => self.shelf().keep_missing(&why)?,
         }
         Ok(())
     }
 
-    /// Keeps the index of the head of each open request, or why it has none, and before it that of the commit where its
-    /// branch began: what the head brings is told by the two. The author waits for it, so no run of the queue goes first.
+    /// Reads the head of each open request, and before it the commit where its branch began: what the head brings is told by
+    /// the two. The author waits for it, so no run of the queue goes first.
     fn build_heads(&self, now: Timestamp) -> Result<(), CallersIndexError> {
         let shelf = self.shelf();
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
-        shelf.keep_heads(&requests.iter().map(|one| one.head.clone()).collect())?;
+        shelf.keep_only(&requests.iter().map(|one| one.head.clone()).collect())?;
         let mut due = Vec::new();
         for request in requests {
-            let missing = shelf.unmade(&request.head)?;
-            let gave_none =
-                missing.is_some_and(|missing| missing.stands(&self.duty.version, now));
-            if !gave_none && !shelf.holds(&request.head)? {
+            let is_due = match shelf.note(&request.head)? {
+                None => true,
+                Some(note) if note.is_due(now) => true,
+                Some(note) => match note.base {
+                    Some(base) => self.is_due(&base, now)?,
+                    None => false,
+                },
+            };
+            if is_due {
                 due.push(request);
             }
         }
@@ -519,7 +518,7 @@ impl<G: GitHub> Watched<'_, G> {
         )?;
         let mut kept = Ok(());
         for request in &due {
-            kept = kept.and(self.build_head(&shelf, &copy, request, now));
+            kept = kept.and(self.build_head(&copy, request, now));
         }
         kept
     }
@@ -527,33 +526,32 @@ impl<G: GitHub> Watched<'_, G> {
     /// The same for `request` alone, whose commits `copy` holds.
     fn build_head(
         &self,
-        shelf: &Shelf,
         copy: &Mirror<'_>,
         request: &UnderReview,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let head = &request.head;
-        if let Err(nothing @ (NoWorkspace::NoRust | NoWorkspace::NoLock)) =
-            Workspaces::of(copy.git_dir(), head, &System::default())
-        {
-            let nothing = self.nothing(head.clone(), &nothing, now);
-            return Ok(shelf.keep_unmade(head, &nothing)?);
+        let base = copy.fork(&copy.base(&request.base)?, head)?;
+        if let Some(nothing) = Watched::<G>::nothing(copy, head) {
+            return Ok(self.shelf().keep_none(head, base.as_ref(), nothing)?);
         }
-        if let Some(base) = copy.fork(&copy.base(&request.base)?, head)?
-            && !shelf.holds(&base)?
-            && let Ok(index) = self.make(Place::Main, &base, now)
+        if let Some(base) = &base
+            && self.is_due(base, now)?
         {
-            shelf.keep(&index)?;
+            match Watched::<G>::nothing(copy, base) {
+                Some(nothing) => self.shelf().keep_none(base, None, nothing)?,
+                None => self.build((Place::Main, Pace::Awaited), base, None, now)?,
+            }
+        }
+        if !self.is_due(head, now)? {
+            return Ok(());
         }
         let place = match request.ours {
             true => Place::Request,
             false => Place::Stranger,
         };
-        match self.make(place(request.pr.number), head, now) {
-            Ok(index) => shelf.keep_head(&index)?,
-            Err(why) => shelf.keep_unmade(head, &why)?,
-        }
-        Ok(())
+        let at = (place(request.pr.number), Pace::Awaited);
+        self.build(at, head, base.as_ref(), now)
     }
 
     /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others

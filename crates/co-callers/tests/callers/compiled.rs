@@ -579,17 +579,21 @@ impl Program {
         compile
     }
 
-    /// Why the build of `commit` gives nothing.
-    fn refused(&self, commit: &Sha) -> CompileError {
-        let build = Build {
+    /// Its build in this process.
+    fn build(&self) -> Build<'_> {
+        Build {
             clone: self.clone.path(),
             folder: self.kept.path(),
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
             whose: Whose::Ours,
-        };
-        let made = build.run(commit, &System::default()).map(drop);
+        }
+    }
+
+    /// Why the build of `commit` gives nothing.
+    fn refused(&self, commit: &Sha) -> CompileError {
+        let made = self.build().run(commit, &System::default()).map(drop);
         made.expect_err("it does not compile")
     }
 
@@ -975,6 +979,33 @@ fn what_stands_in_a_test_is_no_code_that_serves() -> Outcome {
         )
     };
     assert_eq!(rewritten(&code(2), &code(3))?.changed, []);
+    Ok(())
+}
+
+/// The system, as a program whose code is another one starts its builds.
+struct Another;
+
+impl CommandRunner for Another {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let words = ["env", "CO_MAKER=another"].map(str::to_owned);
+        let words = words.into_iter().chain(command.argv().iter().cloned());
+        System::default().run(&command.clone().with_argv(words))
+    }
+}
+
+/// Break: join what another program left of a crate that did not change since: cargo has nothing to compile then.
+#[test]
+fn a_program_with_other_lints_reads_the_same_commit_anew() -> Outcome {
+    let program = Program::new()?;
+    let commit: Sha = program.clone.path().commit_all("the program").parse()?;
+    let build = program.build();
+    build.run(&commit, &System::default())?;
+    let left = build.run(&commit, &Another).map(drop);
+    assert!(
+        matches!(left, Err(CompileError::NoFacts(_))),
+        "cargo left what stood there: {left:?}"
+    );
+    build.run(&commit, &System::default())?;
     Ok(())
 }
 

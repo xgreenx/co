@@ -14,13 +14,10 @@ use co_watch::callersindex::{
 };
 
 use super::Starting;
-use crate::{
-    Provenance,
-    cmd::daemon::{
-        common::Common,
-        compiler::OwnCompiler,
-        copies::CopyUse,
-    },
+use crate::cmd::daemon::{
+    common::Common,
+    compiler::OwnCompiler,
+    copies::CopyUse,
 };
 
 impl Starting<'_> {
@@ -44,7 +41,6 @@ impl Starting<'_> {
                 build: daemon.build.clone(),
                 env: Env::current(),
             }),
-            version: Provenance::here().to_string(),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),
             beside: daemon.mirrors(CopyUse::Names),

@@ -79,7 +79,10 @@ pub use reaches::{
 pub use scip::NotScip;
 pub use shelf::{
     Brought,
-    Missing,
+    MainBranch,
+    NoIndex,
+    Note,
+    Reading,
     Shelf,
     ShelfError,
     TraceShelf,

@@ -16,11 +16,12 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    mem,
     ops::Not,
 };
 
-/// The number of the form below, raised with each change of a field: a file of another form is passed over.
-pub(crate) const FORM: u32 = 3;
+/// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
+pub(crate) const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// Who calls whom at one commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +36,9 @@ pub struct Index {
     /// What is missing from it wherever a change stands, a sentence each.
     #[serde(default)]
     pub(crate) gaps: Vec<String>,
+    /// What the commit itself keeps the compiler from reading, a clause each, with why.
+    #[serde(default)]
+    pub(crate) unread: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
     /// None where nothing was compiled.
     #[serde(default)]
@@ -155,6 +159,10 @@ impl Index {
             }
         }
         self.gaps.iter_mut().for_each(Cut::cut);
+        self.unread = mem::take(&mut self.unread)
+            .into_iter()
+            .map(|(part, why)| (cut(part), cut(why)))
+            .collect();
         self.files = self.files.map(|files| files.into_iter().map(cut).collect());
         self.outside = self.outside.map(|outside| {
             let outside = outside.into_iter();

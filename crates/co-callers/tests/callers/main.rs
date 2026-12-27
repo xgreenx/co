@@ -18,7 +18,8 @@ use co_callers::{
     Entries,
     Index,
     Kind,
-    Missing,
+    MainBranch,
+    NoIndex,
     Shelf,
     Source,
     TraceShelf,
@@ -38,6 +39,7 @@ use code::{
     scip,
 };
 use std::{
+    collections::BTreeSet,
     path::PathBuf,
     sync::LazyLock,
     time::{
@@ -423,24 +425,26 @@ fn a_shelf_answers_by_the_index_of_the_head_alone() {
             .reaches(&asked, &System::default())
             .expect("an answer")
     };
-    shelf.keep(&post.index).expect("kept");
+    shelf.keep(&post.index, None).expect("kept");
     let none = |why| Answer::NoIndex {
         head: head.clone(),
         why,
     };
     assert_eq!(answer(), none(None));
 
-    let why = Missing {
-        commit: Some(head.clone()),
-        at: "2026-12-17T10:00:00Z".parse().expect("a time"),
-        why: "it does not compile".to_owned(),
-        tried: None,
-        no_code: false,
+    let why = Why::Hindered("it does not compile".to_owned());
+    let never = NoIndex::Never(why.clone());
+    shelf.keep_none(&head, None, never).expect("kept");
+    assert_eq!(answer(), none(Some(why)));
+    let not_now = NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: "2026-12-17T10:00:00Z".parse().expect("a time"),
     };
-    shelf.keep_unmade(&head, &why).expect("kept");
-    assert_eq!(answer(), none(Some(Why::Hindered(why.why))));
+    shelf.keep_none(&head, None, not_now).expect("kept");
+    let why = "the disk is full; the next try is at 2026-12-17T10:00:00Z".to_owned();
+    assert_eq!(answer(), none(Some(Why::Hindered(why))));
 
-    shelf.keep_head(&post.index_now(&head)).expect("kept");
+    shelf.keep(&post.index_now(&head), None).expect("kept");
     let Answer::Reaches(reaches) = answer() else {
         panic!("it has an index");
     };
@@ -566,7 +570,7 @@ fn an_answer_says_who_made_its_index() {
     let head = post.change(&[("    1;", "    4;")]);
     let state = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
-    shelf.keep(&post.index_now(&head)).expect("kept");
+    shelf.keep(&post.index_now(&head), None).expect("kept");
     for (shelf, source) in [
         (shelf.clone(), Source::Run),
         (shelf.by_hand(), Source::Member),
@@ -578,81 +582,82 @@ fn an_answer_says_who_made_its_index() {
     }
 }
 
-/// Files of other forms are passed over, and go; so does the folder of the branches' own indexes.
+/// Breaks: read what another program made, or leave it there; let one that an open request needs go by its age or its size,
+/// its head or the commit that it is compared with, or the newest of main; or keep the others past the days or the room.
 #[test]
-fn a_shelf_keeps_the_last_days_within_its_room() {
+fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
     let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
     let commits: Vec<Sha> = (1..=8)
         .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]))
         .collect();
+    let [main, base, head, old, large, older, newer, newest] = commits.as_slice() else {
+        panic!("eight")
+    };
     for commit in &commits {
-        shelf
-            .keep(&post.indexed(commit, &scip()).expect("an index"))
-            .expect("kept");
+        let of_head = (commit == head).then_some(base);
+        let index = post.indexed(commit, &scip()).expect("an index");
+        shelf.keep(&index, of_head).expect("kept");
     }
+    shelf
+        .keep_main(&MainBranch::At(main.clone()))
+        .expect("kept");
     let folder = state.path().join("indexes/a/post");
-    let file = |commit: &Sha| {
-        let path = folder.join(format!("{commit}.3.gz"));
-        std::fs::File::options()
-            .write(true)
-            .open(path)
+    let names = || -> BTreeSet<String> {
+        let files = std::fs::read_dir(&folder).expect("the folder");
+        files
+            .map(|file| file.expect("a file").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect()
+    };
+    let name = |commit: &Sha| -> String {
+        let mut names = names().into_iter();
+        names
+            .find(|name| name.starts_with(commit.as_str()))
             .expect("it is kept")
     };
-    // With the fourth all of them take more than they may.
-    file(&commits[3]).set_len(300 * 1024 * 1024).expect("grown");
+    let file = |commit: &Sha| {
+        let path = folder.join(name(commit));
+        let file = std::fs::File::options().write(true).open(path);
+        file.expect("it is kept")
+    };
     let hour = Duration::from_secs(3600);
-    let ages = [
-        120 * hour,
-        97 * hour,
-        9 * hour,
-        8 * hour,
-        7 * hour,
-        3 * hour,
-        2 * hour,
-        hour,
-    ];
-    for (commit, age) in commits.iter().zip(ages) {
+    for (commit, age) in [
+        (main, 200 * hour),
+        (base, 200 * hour),
+        (head, 200 * hour),
+        (old, 97 * hour),
+        (large, 9 * hour),
+        (older, 10 * hour),
+        (newer, 3 * hour),
+        (newest, hour),
+    ] {
+        if commit == large {
+            // With it all take more than they may, and so with each that is older.
+            file(commit).set_len(300 * 1024 * 1024).expect("grown");
+        }
         file(commit)
             .set_modified(SystemTime::now() - age)
             .expect("set back");
     }
-
-    let newest = commits.last().expect("the newest");
-    let asked = post.asked(newest, newest);
-    for ending in ["0.gz", "gz"] {
-        std::fs::write(
-            folder.join(format!("{}.{ending}", post.base)),
-            "of another form",
-        )
-        .expect("written");
+    let maker = name(main).replace(main.as_str(), "");
+    for left in ["3.gz", "0123456789abcdef.gz"] {
+        let path = folder.join(format!("{}.{left}", post.base));
+        std::fs::write(path, "of another program").expect("written");
         assert!(!shelf.holds(&post.base).expect("a look"));
-        shelf
-            .reaches(&asked, &System::default())
-            .expect("an answer");
     }
-    let branches = folder.join("branches");
-    std::fs::create_dir(&branches).expect("a folder");
-    std::fs::write(branches.join("one.3.gz"), "of a branch").expect("written");
-    shelf
-        .keep(&post.indexed(newest, &scip()).expect("an index"))
-        .expect("kept");
-    let mut kept: Vec<String> = std::fs::read_dir(&folder)
-        .expect("the folder")
-        .map(|file| {
-            file.expect("a file")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    kept.sort_unstable();
-    let mut last: Vec<String> = commits[4..]
-        .iter()
-        .map(|commit| format!("{commit}.3.gz"))
-        .collect();
-    last.sort_unstable();
-    assert_eq!(kept, last);
+    std::fs::write(folder.join("missing.json"), "{}").expect("written");
+    for left in ["branches", "heads"] {
+        std::fs::create_dir(folder.join(left)).expect("a folder");
+        std::fs::write(folder.join(left).join("one.3.gz"), "").expect("written");
+    }
+
+    shelf.keep_only(&[head.clone()].into()).expect("kept");
+    let mut stay: BTreeSet<String> = [main, base, head, newer, newest]
+        .map(|commit| format!("{commit}{maker}"))
+        .into();
+    stay.insert("main.json".to_owned());
+    assert_eq!(names(), stay);
 }
 
 #[test]
@@ -683,7 +688,7 @@ fn every_way_is_kept_and_read_again() {
             .expect("a look"),
         None
     );
-    shelf.keep(&post.index_now(&head)).expect("kept");
+    shelf.keep(&post.index_now(&head), None).expect("kept");
     let traces = shelf.traces(&post.asked(&post.base, &head), &System::default());
     let traces = traces.expect("an answer").expect("it has an index");
 

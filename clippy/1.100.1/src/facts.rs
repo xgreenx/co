@@ -1,6 +1,7 @@
 //! What the compiler knows of a crate's items and of whom each uses.
 
 use std::{
+    env,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -15,11 +16,11 @@ use std::{
 use clippy_utils::is_in_test;
 use co_facts::{
     ENDING,
-    FORM,
     Facts,
     How,
     Item,
     Kind,
+    MAKER,
     Paths,
     Use,
     Variant,
@@ -285,7 +286,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
         let mut finds = self.free_functions(&written);
         finds.extend(written.finds);
         let facts = Facts {
-            form: FORM,
+            maker: env::var(MAKER).unwrap_or_default(),
             name: self.crate_name(LOCAL_CRATE).to_string(),
             compiler: self.sess.cfg_version.to_owned(),
             paths: paths.into(),

@@ -221,20 +221,22 @@ impl Index {
                 "The calls of what a build script writes are missing, such as those of `{name}`."
             )
         }));
-        index
-            .gaps
-            .extend(compiled.no_tests.iter().map(
-                |(folder, why)| match folder.as_str() {
-                    "" => format!("None of the tests was read: {why}."),
-                    folder => {
-                        format!("None of the tests below `{folder}` was read: {why}.")
-                    }
-                },
-            ));
-        let unread = compiled.unread.iter();
-        index.gaps.extend(unread.map(|(folder, why)| {
-            format!("The code below `{folder}` was not read: {why}.")
-        }));
+        let no_tests = compiled.no_tests.iter().map(|(folder, unread)| {
+            let what = match folder.as_str() {
+                "" => "None of the tests was read".to_owned(),
+                folder => format!("None of the tests below `{folder}` was read"),
+            };
+            (what, unread)
+        });
+        let no_code = compiled.unread.iter().map(|(folder, unread)| {
+            (format!("The code below `{folder}` was not read"), unread)
+        });
+        for (what, unread) in no_tests.chain(no_code) {
+            index.gaps.push(format!("{what}: {}.", unread.why));
+            if unread.by_code {
+                index.unread.insert(what, unread.why.clone());
+            }
+        }
         index.gaps.extend(unruled);
         Ok(match compiled.others {
             true => index.cut(),
@@ -256,6 +258,7 @@ impl Index {
             items: items.items,
             files: None,
             gaps: Vec::new(),
+            unread: BTreeMap::new(),
             outside: None,
             lints: None,
             source: Source::Run,

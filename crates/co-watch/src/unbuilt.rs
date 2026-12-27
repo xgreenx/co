@@ -10,7 +10,13 @@ use std::{
     time::Duration,
 };
 
-use co_callers::Shelf;
+use co_callers::{
+    Compiler,
+    NoIndex,
+    Reading,
+    Shelf,
+    Why,
+};
 use co_core::{
     Refusal,
     Sha,
@@ -56,17 +62,33 @@ pub struct Unbuilt {
 pub struct UnbuiltTold(pub BTreeMap<String, Sha>);
 
 impl Unbuilt {
-    /// Why the head of `request` can't be built, by its own fault; none where that is not known, or main has it too.
+    /// What of the head of `request` can't be built, by its own fault; none where that is not known, or where the commit that
+    /// it began from can't be built either.
     fn fault(&self, request: &UnderReview) -> Result<Option<String>, Refusal> {
         let shelf = Shelf::of(&self.state, &request.pr.repo);
-        let Some(missing) = shelf.unmade(&request.head).map_err(Refusal::of)? else {
+        let Some(head) = shelf.note(&request.head).map_err(Refusal::of)? else {
             return Ok(None);
         };
-        let own = missing.tried.is_some() && !missing.no_code;
-        if !own || shelf.missing().map_err(Refusal::of)?.is_some() {
+        let base = match &head.base {
+            Some(base) => shelf.note(base).map_err(Refusal::of)?,
+            None => None,
+        };
+        let Some(Reading::Index { unread: before }) = base.map(|base| base.reading)
+        else {
             return Ok(None);
-        }
-        Ok(Some(missing.why))
+        };
+        Ok(match head.reading {
+            Reading::None(NoIndex::Never(Why::Hindered(why))) => Some(why),
+            Reading::None(_) => None,
+            Reading::Index { unread } => {
+                let new: Vec<String> = unread
+                    .into_iter()
+                    .filter(|(part, _)| !before.contains_key(part))
+                    .map(|(part, why)| format!("- {part}: {why}"))
+                    .collect();
+                (!new.is_empty()).then(|| new.join("\n"))
+            }
+        })
     }
 }
 
@@ -111,7 +133,8 @@ impl Duty for Unbuilt {
             let link = request.pr.to_string();
             if let Some(author) = authors.get(&request.pr) {
                 let text = format!(
-                    "**{link} does not build**, at {}: the lints of Rust and the call paths wait for a head that does.\n{why}",
+                    "**{link} does not build whole** with Rust {}, at {}: the lints and the call paths leave out what does not.\n{why}",
+                    Compiler::SERVES.version(),
                     request.head
                 );
                 tells.push(Tell::ask(author.clone(), text, Wake::Now));

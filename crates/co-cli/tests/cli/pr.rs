@@ -28,8 +28,9 @@ use std::{
 use clap::Parser;
 use co_callers::{
     Index,
-    Missing,
+    NoIndex,
     Shelf,
+    Why,
 };
 use co_cli::cmd::company::MergeArgs;
 use co_command::ghapp::handed::{
@@ -133,7 +134,6 @@ use co_watch::{
         LintRoute,
     },
 };
-use jiff::Timestamp;
 use serde::{
     Serialize,
     de::IgnoredAny,
@@ -924,15 +924,11 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
     let id = StoreId::of(case.folder.root()).expect("the store");
     let state = Home::at(case.home.path()).state_dir(&id);
     let shelf = Shelf::of(&state, &pull(NEW).repo);
-    let unmade = Missing {
-        commit: Some(head.parse().expect("a commit")),
-        at: Timestamp::UNIX_EPOCH,
-        why: "error: the code does not compile here".to_owned(),
-        tried: Some("1".to_owned()),
-        no_code: false,
-    };
+    let why = Why::Hindered("error: the code does not compile here".to_owned());
     let commit = head.parse().expect("a commit");
-    shelf.keep_unmade(&commit, &unmade).expect("kept");
+    shelf
+        .keep_none(&commit, None, NoIndex::Never(why))
+        .expect("kept");
     let unbuilt = read(stranger);
     let why = "to post with your review:\n- the lints of Rust did not look: error: the code does not compile here";
     assert!(unbuilt.contains(why), "{unbuilt}");
@@ -948,7 +944,7 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
                 "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
         );
         let index = Index::read(index.as_bytes()).expect("an index");
-        shelf.keep(&index).expect("kept");
+        shelf.keep(&index, None).expect("kept");
     }
     let outside = read(stranger);
     let found = "- a.rs:2: fn next belongs on Row";

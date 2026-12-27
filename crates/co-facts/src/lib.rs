@@ -10,16 +10,16 @@ use serde::{
 };
 use std::collections::HashMap;
 
-/// The number of the form below, raised with each change of it.
-pub const FORM: u32 = 2;
+/// The variable that names the maker of the facts, which stands in them: those of another one are made anew.
+pub const MAKER: &str = "CO_MAKER";
 /// The ending of the file, which stands beside what the compiler made of the crate.
 pub const ENDING: &str = "facts";
 
 /// A crate as it was compiled, its tests in it or not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Facts {
-    /// The number of the form.
-    pub form: u32,
+    /// Who made them, as [`MAKER`] named it.
+    pub maker: String,
     /// The crate's name, as code writes it.
     pub name: String,
     /// The compiler's version.

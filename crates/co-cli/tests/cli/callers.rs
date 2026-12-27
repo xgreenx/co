@@ -13,10 +13,12 @@ use std::{
 use co_callers::{
     Answer,
     Index,
-    Missing,
+    MainBranch,
+    NoIndex,
     Shelf,
     TraceShelf,
     Traces,
+    Why,
 };
 use co_cli::{
     Company,
@@ -48,7 +50,6 @@ use co_review::{
         Checkout,
     },
 };
-use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::done::Done;
@@ -151,7 +152,7 @@ impl World {
     fn indexed(&self, commit: &str, items: &str) -> Outcome {
         let index = format!(r#"{{"commit":"{}","items":[{items}]}}"#, commit);
         Ok(Shelf::of(&self.state()?, &"acme/station".parse()?)
-            .keep(&Index::read(index.as_bytes())?)?)
+            .keep(&Index::read(index.as_bytes())?, None)?)
     }
 }
 
@@ -159,14 +160,9 @@ impl World {
 #[test]
 fn a_repository_without_rust_is_told_so() -> Outcome {
     let world = World::new()?;
-    let missing = Missing {
-        commit: Some(world.base.parse()?),
-        at: Timestamp::UNIX_EPOCH,
-        why: "a reason".to_owned(),
-        tried: Some("1".to_owned()),
-        no_code: true,
-    };
-    Shelf::of(&world.state()?, &"acme/station".parse()?).keep_missing(&missing)?;
+    let shelf = Shelf::of(&world.state()?, &"acme/station".parse()?);
+    shelf.keep_main(&MainBranch::At(world.base.parse()?))?;
+    shelf.keep_none(&world.base.parse()?, None, NoIndex::Never(Why::NoCode))?;
     let told = world.co(&["of"])?;
     assert_eq!(
         told.stderr, "co: co callers: this repository holds no Rust code\n",
@@ -214,15 +210,12 @@ fn a_change_is_answered_once_its_head_has_an_index() -> Outcome {
     assert!(other.stderr.contains(&none), "{other}");
 
     // The daemon tried to build it.
-    let missing = Missing {
-        commit: Some(head.parse()?),
-        at: Timestamp::UNIX_EPOCH,
-        why: "it does not compile".to_owned(),
-        tried: Some("1".to_owned()),
-        no_code: false,
-    };
-    Shelf::of(&world.state()?, &"acme/station".parse()?)
-        .keep_unmade(&head.parse()?, &missing)?;
+    let why = Why::Hindered("it does not compile".to_owned());
+    Shelf::of(&world.state()?, &"acme/station".parse()?).keep_none(
+        &head.parse()?,
+        None,
+        NoIndex::Never(why),
+    )?;
     let broken = world.co_as("local_other", &["of"])?;
     let why = format!("no call paths at {short}: it does not compile");
     assert!(broken.stderr.contains(&why), "{broken}");

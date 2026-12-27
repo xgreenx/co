@@ -370,7 +370,9 @@ impl KeepArgs {
         })?;
         let index =
             Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
-        here.own(ctx)?.keep(&index)?;
+        let own = here.own(ctx)?;
+        own.keep(&index, None)?;
+        own.keep_only(&[self.commit.clone()].into())?;
         Ok(format!(
             "The index of {} is kept for you alone.\n",
             self.commit.short_sha()

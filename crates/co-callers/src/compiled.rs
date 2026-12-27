@@ -14,6 +14,7 @@ use crate::{
         Step,
         Written as _,
     },
+    index::MAKER,
     toolchain::{
         CLIPPY,
         Compiler,
@@ -33,7 +34,6 @@ use co_core::{
 };
 use co_facts::{
     ENDING,
-    FORM,
     Facts,
     Kind,
     LeftOut,
@@ -91,7 +91,7 @@ pub enum CompileError {
     #[error("the answer of `cargo metadata`: {0}")]
     Metadata(#[from] serde_json::Error),
     /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
-    #[error("no facts {} of this form: its build is taken away, so run it again", .0.display())]
+    #[error("no facts {} of this maker: its build is taken away, so run it again", .0.display())]
     NoFacts(PathBuf),
     /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
@@ -211,6 +211,34 @@ impl Workspace {
     }
 }
 
+/// Why a part of a commit was not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unread {
+    /// The first error.
+    pub(crate) why: String,
+    /// Whether the compiler refused a place in its code, so that another try gives the same.
+    pub(crate) by_code: bool,
+}
+
+impl From<&RunError> for Unread {
+    fn from(refused: &RunError) -> Unread {
+        Unread {
+            why: refused.first_error(),
+            by_code: refused.names_a_place(),
+        }
+    }
+}
+
+impl Unread {
+    /// For a cause that may pass.
+    fn for_now(why: String) -> Unread {
+        Unread {
+            why,
+            by_code: false,
+        }
+    }
+}
+
 /// The facts of a repository at a commit.
 #[derive(Debug, Default)]
 pub struct Compiled {
@@ -223,9 +251,9 @@ pub struct Compiled {
     /// The functions that a build script writes, by their paths: they stand in no file of the repository.
     pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each workspace whose tests do not compile.
-    pub(crate) no_tests: BTreeMap<String, String>,
+    pub(crate) no_tests: BTreeMap<String, Unread>,
     /// Why nothing was read of a workspace, by its folder.
-    pub(crate) unread: BTreeMap<String, String>,
+    pub(crate) unread: BTreeMap<String, Unread>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
 }
@@ -324,18 +352,19 @@ impl Build<'_> {
                 && so_far.began.elapsed() >= bounds.time
             {
                 let over = "the time for all of it was over".to_owned();
-                so_far.compiled.unread.insert(folder, over);
+                so_far.compiled.unread.insert(folder, Unread::for_now(over));
                 continue;
             }
             // The outermost must compile. A later one that does not is told as missing.
             match self.compile(&folder, &mut so_far, runner) {
                 Err(CompileError::Run(refused)) if !so_far.done.is_empty() => {
-                    so_far.compiled.unread.insert(folder, refused.first_error());
+                    so_far.compiled.unread.insert(folder, (&refused).into());
                 }
                 Err(CompileError::Fenced(linked @ FencedError::Linked))
                     if !so_far.done.is_empty() =>
                 {
-                    so_far.compiled.unread.insert(folder, linked.to_string());
+                    let linked = Unread::for_now(linked.to_string());
+                    so_far.compiled.unread.insert(folder, linked);
                 }
                 other => other?,
             }
@@ -412,7 +441,7 @@ impl Build<'_> {
                 so_far
                     .compiled
                     .no_tests
-                    .insert(folder.to_owned(), refused.first_error());
+                    .insert(folder.to_owned(), (&refused).into());
                 said
             }
         };
@@ -467,7 +496,7 @@ impl Build<'_> {
         let facts = file
             .text_below(self.folder)
             .and_then(|text| Facts::read(text.as_bytes()).ok())
-            .filter(|facts| facts.form == FORM);
+            .filter(|facts| facts.maker == MAKER);
         let Some(mut facts) = facts else {
             let built = self.target();
             fs::remove_dir_all(&built).map_err(io_at(&built))?;
@@ -555,6 +584,7 @@ impl Build<'_> {
             ("CARGO_TARGET_DIR", self.target().into_os_string()),
             (WRAPPER, program.as_os_str().to_owned()),
             (CLIPPY, clippy.as_os_str().to_owned()),
+            (co_facts::MAKER, MAKER.into()),
             // Of a changed crate only what the change reaches is read again.
             ("CARGO_INCREMENTAL", "1".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),

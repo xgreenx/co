@@ -92,6 +92,26 @@ const NOT_YET: &str = "the lints of Rust have not looked yet: the head waits for
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
+/// How many files are named that the compiler did not read.
+const NAMED: usize = 5;
+
+/// That the compiler did not read `files`, before the change or after it.
+fn not_read(files: &[String]) -> String {
+    let named: Vec<String> = files
+        .iter()
+        .take(NAMED)
+        .map(|file| format!("`{file}`"))
+        .collect();
+    let more = match files.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        "the lints of Rust say nothing of {}{more}: the compiler does not read it before the change or after it",
+        named.join(", ")
+    )
+}
+
 /// Reads what a request adds.
 #[derive(Clone)]
 pub struct Linter {
@@ -175,14 +195,22 @@ impl Linter {
         }
         let brought = shelf.brings(asked, touched, &System::default());
         let finds = match brought {
-            Ok(Brought::Finds(finds)) => finds,
-            Ok(Brought::NotYet) => {
+            Ok(Brought::Looked { finds, unread }) => {
+                if !unread.is_empty() {
+                    linted.unread.push(not_read(&unread));
+                }
+                finds
+            }
+            Ok(Brought::NotYet(why)) => {
                 // One of them may have looked at the files of another language.
                 for lint in rules.in_rust() {
                     linted.read.remove(lint.name);
                 }
                 linted.waits = true;
-                linted.unread.push(NOT_YET.to_owned());
+                linted.unread.push(why.map_or_else(
+                    || NOT_YET.to_owned(),
+                    |why| format!("the lints of Rust have not looked yet: {why}"),
+                ));
                 return;
             }
             Ok(Brought::Never(why)) => {
