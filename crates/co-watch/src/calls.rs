@@ -291,7 +291,7 @@ pub struct CallsTold(BTreeMap<String, Vec<Call>>);
 
 /// A call that is out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Call {
+pub(crate) struct Call {
     /// The positions that fill the seat.
     group: Group,
     /// Who reads: a member's session, or the manager's role; none while the seat is open to its role.
@@ -457,7 +457,7 @@ impl Open {
 }
 
 /// A request to call for, with the members it may fall to.
-struct Round<'a> {
+pub(crate) struct Round<'a> {
     open: &'a Open,
     sha: &'a Sha,
     /// Whether it is a design that is a draft still.
