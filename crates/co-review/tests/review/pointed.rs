@@ -304,7 +304,8 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
 }
 
 /// Breaks: let the lead's approve through before the owner said yes; hold back another role's; ask him again of the same
-/// proposal, or not of another one; or take his no, or a question taken back, for a yes.
+/// proposal, or not of another one; or take his no, or a question taken back, for a yes; or keep
+/// from the lead what he adds to it.
 #[test]
 fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     let case = Case::of_points()?;
@@ -365,8 +366,15 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     answers("Q-0102", words("yes"))?;
     let other = case.approve("team-lead", &HELD)?;
     assert!(other.contains("Q-0103 waits"), "{other}");
-    answers("Q-0103", words("Yes"))?;
-    assert_eq!(case.approve("team-lead", &HELD)?, "");
+    answers("Q-0103", words("Yes, but name the largest"))?;
+    let agreed = case.weigh("team-lead", &[], &HELD)?;
+    assert!(agreed.refused.is_none(), "{agreed:?}");
+    assert!(
+        agreed
+            .said
+            .contains("The owner answered: “Yes, but name the largest”"),
+        "{agreed:?}"
+    );
     Ok(())
 }
 

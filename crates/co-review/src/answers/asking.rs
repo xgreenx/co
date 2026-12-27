@@ -537,7 +537,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
         let changed = head.as_ref().map_or(&[][..], |head| &head.changed);
-        if let Some(why) = self.unagreed(at.task_id, changed)? {
+        if let Some(why) = self.owners_answers(at.task_id, changed)?.waits() {
             return Ok(Some(why));
         }
         // GitHub is asked for the files only where a lint that asks has not looked.
@@ -945,9 +945,15 @@ impl Company<'_, Store> {
             judged.push(self.row(at, RowBody::Judged { judgements }));
             head = self.head(at, &judged)?;
         }
+        // Whoever judges the points reads what the owner answered, whatever its verdict.
+        let changed = match judges(&SetName::points()) {
+            true => &head.changed[..],
+            false => &[],
+        };
+        let agreed = self.owners_answers(asked.task_id, changed)?;
         let mut weighed = Weighed {
             said: format!(
-                "{}{}",
+                "{}{}{agreed}",
                 head.unread(),
                 linted.and_then(Linted::unread).unwrap_or_default()
             ),
@@ -977,9 +983,7 @@ impl Company<'_, Store> {
                 names.join(", ")
             ));
         }
-        if judges(&SetName::points())
-            && let Some(why) = self.unagreed(asked.task_id, &head.changed)?
-        {
+        if let Some(why) = agreed.waits() {
             weighed.refused = Some(Refusal::new(format!(
                 "approve refused: {why}. What differs from the owner's words merges once he agreed."
             )));
