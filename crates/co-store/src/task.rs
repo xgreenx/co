@@ -35,7 +35,6 @@ use crate::{
     steps::Mark,
 };
 use co_core::{
-    AnsweredPoint,
     At,
     Blocker,
     Body,
@@ -52,7 +51,7 @@ use co_core::{
     NamesChange,
     NoteId,
     Orbit,
-    PointAnswer,
+    PointAnswered,
     PointId,
     PrHelped,
     PrLook,
@@ -60,6 +59,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     PushCounts,
+    QuestionId,
     Refusal,
     Refuses,
     ReleaseRef,
@@ -427,7 +427,7 @@ pub struct Task {
     /// What an agent answered about the design of plan rows, the oldest first.
     pub shapes: Vec<ShapeTold>,
     /// What each row answered last to each point of the owner, by the row's id.
-    pub points: BTreeMap<String, BTreeMap<PointId, PointAnswer>>,
+    pub points: BTreeMap<String, BTreeMap<PointId, PointAnswered>>,
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
@@ -937,8 +937,7 @@ impl Task {
             Body::ShapeSettled(settled) => self.shape_settled(settled),
             Body::PointAnswered(said) => {
                 let row = self.points.entry(said.row.clone()).or_default();
-                let AnsweredPoint { point, answer } = said.answered.clone();
-                row.insert(point, answer);
+                row.insert(said.answered.point, (**said).clone());
             }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
@@ -1313,6 +1312,14 @@ impl Task {
             .iter()
             .filter(|(pr, _)| !self.settled.contains_key(*pr));
         links.map(|(pr, by)| (pr, by.as_str()))
+    }
+
+    /// The questions that ask the owner about a point that a row would build otherwise than he said, each with its row.
+    pub fn points_asked(&self) -> impl Iterator<Item = (&str, QuestionId)> {
+        self.points.iter().flat_map(|(row, points)| {
+            let asked = points.values().filter_map(|said| said.asked);
+            asked.map(move |asked| (row.as_str(), asked))
+        })
     }
 
     /// Whether the member `name` gave `row` back as the last who let it go.

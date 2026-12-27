@@ -656,15 +656,19 @@ impl Waits {
         linked
     }
 
-    /// What each row of `task` waits for since its last let-go.
+    /// What each row of `task` waits for by the log alone: what its last let-go names, and the owner's answer to each
+    /// point that it would build otherwise than he said.
     fn left(task: &Task) -> BTreeMap<String, Vec<Need>> {
-        let waits = task.row_lefts.iter().map(|(row, left)| {
-            (
-                row.clone(),
-                left.waits.iter().map(|one| Need::of(one)).collect(),
-            )
-        });
-        waits.collect()
+        let mut waits: BTreeMap<String, Vec<Need>> = BTreeMap::new();
+        for (row, left) in &task.row_lefts {
+            let needs = left.waits.iter().map(|one| Need::of(one));
+            waits.entry(row.clone()).or_default().extend(needs);
+        }
+        for (row, asked) in task.points_asked() {
+            let need = Need::of(&asked.to_string());
+            waits.entry(row.to_owned()).or_default().push(need);
+        }
+        waits
     }
 
     /// How each row that `task`'s log has ended stood at its last end.

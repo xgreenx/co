@@ -419,8 +419,8 @@ impl<'a, S> Company<'a, S> {
 
 /// Which open tasks' questions must be asked of the daemon before a write.
 pub(crate) trait QuestionTasks: Tasks {
-    /// The open tasks of `tasks` whose questions a row waits for; empty when no open task has a left row or a row
-    /// waiting on a question.
+    /// The open tasks of `tasks` whose questions a row waits for; empty when no open task has a left row, a point put to
+    /// the owner or a row waiting on a question.
     fn question_tasks(&self, tasks: &[Arc<Task>]) -> Result<Vec<TaskId>, CompanyError> {
         let open: Vec<&Arc<Task>> = tasks.iter().filter(|task| task.open()).collect();
         let mut named = false;
@@ -428,6 +428,7 @@ pub(crate) trait QuestionTasks: Tasks {
             let question = |need: &Need| matches!(need.what, What::Question { .. });
             let rows = self.plan(&task.id)?.rows();
             named = !task.row_lefts.is_empty()
+                || task.points_asked().next().is_some()
                 || rows.iter().flat_map(|row| &row.needs).any(question);
             if named {
                 break;
@@ -578,7 +579,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// This session as `task` knows it: without its conversation where that joined the task as a member that has left
     /// the staff since, so it holds nothing of that member's.
-    fn known(&self, task: &Task, staff: &Roster) -> Session {
+    pub(crate) fn known(&self, task: &Task, staff: &Roster) -> Session {
         let joined_as = task.member_of(&self.session);
         let left = joined_as.is_some_and(|member| staff.fired.contains(member));
         Session {

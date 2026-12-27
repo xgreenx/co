@@ -1,29 +1,48 @@
 //! What whoever takes a row is asked before its code: whether each point of the owner that the row builds is built as he
 //! asked. The answer stands in the task's log under the row, and the newest one holds.
 
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    slice,
+};
 
 use co_core::{
     AnsweredPoint,
     Elsewhere,
+    Instead,
     PointAnswer,
     PointAnswered,
     PointId,
     Refusal,
+    TaskId,
 };
 use co_ledger::decisions::{
     Ledger,
     Moment,
     Point,
 };
+use co_messages::question::{
+    About,
+    AboutError,
+    Change,
+};
 use co_store::{
     Plan,
     Row,
+    raised::{
+        Answer,
+        TellsQuestions as _,
+    },
     stamp::UtcDay as _,
-    task::Task,
+    task::{
+        Task,
+        Tasks as _,
+    },
 };
 
 use crate::{
+    answers::AsksOwner,
     company::{
         Company,
         CompanyError,
@@ -181,6 +200,11 @@ impl BeforeCode {
                         taken.answered.push(PointAnswered {
                             row: row.id().to_owned(),
                             answered: answered.clone(),
+                            // The same answer again stays with the question it was put by.
+                            asked: before
+                                .and_then(|said| said.get(&point.id))
+                                .filter(|said| said.answered == *answered)
+                                .and_then(|said| said.asked),
                         });
                     }
                     None if before.is_some_and(|said| said.contains_key(&point.id)) => {}
@@ -211,5 +235,127 @@ impl AskedOf {
         row.features
             .iter()
             .any(|feature| feature.qualified(own) == self.feature)
+    }
+}
+
+/// What the answers to the points of a row led to.
+pub struct PointsPut {
+    /// The row's id.
+    pub row: String,
+    /// The points that would be built otherwise than the owner said, each with the question that asks him now.
+    pub asked: Vec<PointAnswered>,
+}
+
+/// Each question with what it proposes, and that the row rests.
+impl fmt::Display for PointsPut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for said in &self.asked {
+            let AnsweredPoint { point, answer } = &said.answered;
+            let asked = said
+                .asked
+                .map(|asked| format!("{asked} asks the owner about "));
+            writeln!(f, "{}{point}, {answer}", asked.unwrap_or_default())?;
+        }
+        match self.asked.is_empty() {
+            true => Ok(()),
+            false => writeln!(
+                f,
+                "Row {} rests until he answers: build nothing of it before.",
+                self.row
+            ),
+        }
+    }
+}
+
+impl Company<'_> {
+    /// Keeps the answers `given` for the row of `task` that `words` name, which this member has, in place of those that
+    /// stand. Refused where one is about a point that the row does not build, or leaves it to a row that does not.
+    pub fn answer_points(
+        &mut self,
+        task: &TaskId,
+        words: &[&str],
+        given: &[AnsweredPoint],
+    ) -> Result<String, CompanyError> {
+        for one in given {
+            self.clean(&one.answer.to_string())?;
+        }
+        let roster = self.staff()?;
+        let member = self.standing(&roster)?;
+        let store = self.store;
+        store.write(|write| {
+            let plan = write.plan(task.as_str())?;
+            let named = plan.named(words);
+            let [row] = &named[..] else {
+                return Err(task.not_one(words, &named).into());
+            };
+            let known = write.load(task.as_str())?;
+            let session = self.known(&known, &roster);
+            let id = known.member_of(&session).unwrap_or(&session.id);
+            let name = known.names.get(id).unwrap_or(&member.name);
+            if row.taker() != Some(name.as_str()) {
+                return Err(Refusal::new(format!(
+                    "{task} row {} is not yours: whoever took it answers its points.",
+                    row.id()
+                ))
+                .into());
+            }
+            let taken = match self.before_code(task.as_str(), &plan)? {
+                Some(asked) => asked.of_take(&known, &plan, [row].into_iter(), given)?,
+                None => PointsTaken::unasked(given)?,
+            };
+            for said in taken.answered {
+                self.append(write, task.as_str(), said.into(), None)?;
+            }
+            Ok(row.id().to_owned())
+        })
+    }
+
+    /// Asks the owner by `owner` about each point that `row` of `task` would build otherwise than he said and that he
+    /// was not asked about, or whose question was taken back, and keeps each question with its answer.
+    pub fn put_points(
+        &mut self,
+        task: &TaskId,
+        row: &str,
+        owner: &dyn AsksOwner,
+    ) -> Result<PointsPut, CompanyError> {
+        let store = self.store;
+        let known = store.load(task.as_str())?;
+        let about: About = format!("{task}/{row}")
+            .parse()
+            .map_err(|error: AboutError| Refusal::new(error.to_string()))?;
+        let mut put = PointsPut {
+            row: row.to_owned(),
+            asked: Vec::new(),
+        };
+        for said in known.points.get(row).into_iter().flat_map(BTreeMap::values) {
+            let AnsweredPoint { point, answer } = &said.answered;
+            let PointAnswer::Changed(Instead { proposed, why }) = answer else {
+                continue;
+            };
+            if let Some(asked) = said.asked {
+                let told = self.questions.of(slice::from_ref(task))?;
+                if told.answer(&asked) != Some(&Answer::TakenBack) {
+                    continue;
+                }
+            }
+            // The daemon asks him, and it may write: the store is not held meanwhile. Killed here, the same call finds
+            // the question that is open and keeps its number.
+            let asked = owner.change(&Change {
+                about: about.clone(),
+                point: *point,
+                proposed: proposed.clone(),
+                why: why.clone(),
+                request: None,
+            })?;
+            let said = PointAnswered {
+                asked: Some(asked),
+                ..said.clone()
+            };
+            store.write(|write| {
+                self.append(write, task.as_str(), said.clone().into(), None)
+            })?;
+            put.asked.push(said);
+        }
+        Ok(put)
     }
 }
