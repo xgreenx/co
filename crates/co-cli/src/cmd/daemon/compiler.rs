@@ -600,22 +600,55 @@ impl OwnCompiler {
         Ok(left)
     }
 
-    /// Removes what the build in `folder` left where it is too much, and what each left where the queue's runs need the
-    /// room.
+    /// Removes what the build in `folder` left where it is too much, and where the queue's runs need the room as much as
+    /// they lack.
     fn give_back(&self, folder: &Path) -> Result<(), Refusal> {
         if !self.folder.exists() {
             return Ok(());
         }
         let failed = |error: io::Error| folder.refused()(error);
-        if self.folder.free_space().map_err(failed)? / GB < self.least()? {
-            for (_, folder) in self.left().map_err(failed)? {
-                fs::remove_dir_all(folder).if_there().map_err(failed)?;
-            }
-        } else if folder.exists() {
+        let least = self.least()?;
+        self.give_until(folder, || Ok(self.folder.free_space()? / GB >= least))
+            .map_err(failed)?;
+        if folder.exists() {
             let left =
                 Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
             if left / GB >= MOST_GB {
                 fs::remove_dir_all(folder).if_there().map_err(failed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes one folder after the other until there is `enough` room: those of requests before those of main branches, from
+    /// which the next request begins, and of each kind the one longest unused first. The one that builds `next` goes last, and
+    /// one that builds now stays.
+    pub fn give_until(
+        &self,
+        next: &Path,
+        mut enough: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<()> {
+        if enough()? {
+            return Ok(());
+        }
+        let mut folders = Vec::new();
+        for (_, of_repo) in self.left()? {
+            for folder in Folders::of(&of_repo)? {
+                if folder.file_name() == Some(SITE.as_ref()) {
+                    continue;
+                }
+                let used = fs::metadata(folder.join(LOCK)).if_there()?;
+                let used = used.map(|lock| lock.modified()).transpose()?;
+                let is_main = folder.file_name() == Some(MAIN.as_ref());
+                folders.push((folder == next, is_main, used, folder));
+            }
+        }
+        folders.sort();
+        for (.., folder) in folders {
+            tracing::warn!(folder = %folder.display(), "the disk lacks room, so what a build left goes");
+            folder.let_go();
+            if enough()? {
+                break;
             }
         }
         Ok(())
