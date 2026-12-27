@@ -61,10 +61,7 @@ use co_github::{
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use co_sys::FileLock;
-use co_watch::{
-    diskspace::Room,
-    ends::Builds,
-};
+use co_watch::diskspace::Room;
 use serde::{
     Deserialize,
     Serialize,
@@ -277,8 +274,6 @@ impl CliCommand for UpdateArgs {
             tell: &tell,
             page: &tell,
             min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
-            indexing: tell.indexing(),
-            longest_wait: Builds::LONGEST,
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -507,16 +502,12 @@ pub struct Update<'a> {
     pub page: &'a dyn Page,
     /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
-    /// The daemon's builds of indexes, which its restart ends; none where the checkout has no store that one serves.
-    pub indexing: Option<Builds>,
-    /// How long its restart waits for them.
-    pub longest_wait: Duration,
 }
 
 impl Update<'_> {
     /// Waits for the update before it, then builds the main checkout's tree when no binary names it, turns
     /// `bin/co-current` to that binary once it serves every command it lists, reads the settings and has the acts beside
-    /// it, waits for the end of the daemon's builds where that is to restart, restarts each job whose marker stands, every job when the link moved or the settings changed, and removes
+    /// it, restarts each job whose marker stands, every job when the link moved or the settings changed, and removes
     /// staging copies and, when the link moved, binaries other than the current and the one before. What it did goes to
     /// `out`. What stopped it goes to `err`, then to the managers, and is answered; a job that did not restart is told of
     /// too, while the update stands.
@@ -576,8 +567,6 @@ impl Update<'_> {
         }
         self.settings(&binary, &sources)?;
         self.place(&sources, &binary)?;
-        // The daemon answers only a client of its own program, so it ends its builds before the link turns.
-        let mut halted = moved.then(|| self.builds_end(out, err)).flatten();
         let laid = self.lay(&sources, &binary)?;
         if moved {
             Update::swap(&bin, &tree)?;
@@ -613,11 +602,7 @@ impl Update<'_> {
             }
         }
         self.hooks(&binary, err);
-        if halted.is_none() && bin.join(Job::Daemon.marker()).exists() {
-            halted = self.builds_end(out, err);
-        }
         let restarted = self.restart(&bin, &tree, out, err);
-        drop(halted);
         let answered = match &laid {
             Some(laid) if restarted.contains(&Job::Page) => {
                 self.answered(&tree, &binary, laid, err)
