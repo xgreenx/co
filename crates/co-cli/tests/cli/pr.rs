@@ -26,6 +26,11 @@ use std::{
 };
 
 use clap::Parser;
+use co_callers::{
+    Index,
+    Missing,
+    Shelf,
+};
 use co_cli::cmd::company::MergeArgs;
 use co_command::ghapp::handed::{
     Handed,
@@ -38,6 +43,7 @@ use co_core::{
     Build,
     ChangeName,
     Created,
+    Home,
     PrLinked,
     PrRow,
     PrSettled,
@@ -45,6 +51,7 @@ use co_core::{
     daemon::{
         Request,
         Route as _,
+        StoreId,
     },
 };
 use co_fixtures::{
@@ -126,6 +133,7 @@ use co_watch::{
         LintRoute,
     },
 };
+use jiff::Timestamp;
 use serde::{
     Serialize,
     de::IgnoredAny,
@@ -174,7 +182,7 @@ struct Viewed<'a> {
 }
 
 /// A PR's author in it.
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 pub(crate) struct Author<'a> {
     pub(crate) login: &'a str,
     /// Whether it is an app.
@@ -888,8 +896,8 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
-/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the lint finds, or the
-/// App's has it.
+/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the build of its head finds,
+/// or the App's has it; or leave out that the build is still to come, or why there is none.
 #[test]
 fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
     let case = Case::new();
@@ -907,11 +915,43 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
         ran.out
     };
-    let found = "- a.rs:2: fn next belongs on Row";
-    let outside = read(Author {
+    let stranger = Author {
         login: "stranger",
         is_bot: false,
-    });
+    };
+    let early = read(stranger);
+    assert!(early.contains("the head waits for its build"), "{early}");
+    let id = StoreId::of(case.folder.root()).expect("the store");
+    let state = Home::at(case.home.path()).state_dir(&id);
+    let shelf = Shelf::of(&state, &pull(NEW).repo);
+    let unmade = Missing {
+        commit: Some(head.parse().expect("a commit")),
+        at: Timestamp::UNIX_EPOCH,
+        why: "error: the code does not compile here".to_owned(),
+        tried: Some("1".to_owned()),
+        no_code: false,
+    };
+    let commit = head.parse().expect("a commit");
+    shelf.keep_unmade(&commit, &unmade).expect("kept");
+    let unbuilt = read(stranger);
+    let why = "to post with your review:\n- the lints of Rust did not look: error: the code does not compile here";
+    assert!(unbuilt.contains(why), "{unbuilt}");
+    for (commit, finds) in [
+        (&base, ""),
+        (
+            &head,
+            r#"{"file":"a.rs","line":2,"lint":"free-function","key":"next","says":"fn next belongs on Row"}"#,
+        ),
+    ] {
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],
+                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        shelf.keep(&index).expect("kept");
+    }
+    let outside = read(stranger);
+    let found = "- a.rs:2: fn next belongs on Row";
     assert!(outside.contains(found), "{outside}");
     let ours = read(Author {
         login: APP_LOGIN,

@@ -147,6 +147,9 @@ pub struct MakeArgs {
     commit: Sha,
     /// The file the index goes into.
     index: PathBuf,
+    /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
+    #[arg(long)]
+    others: bool,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -394,7 +397,10 @@ impl MakeArgs {
             program: &program,
             clippy: &compiler.clippy_beside(&program),
             compiler,
-            whose: Whose::Fenced(Bounds::default()),
+            whose: match self.others {
+                true => Whose::Others(Bounds::default()),
+                false => Whose::Fenced(Bounds::default()),
+            },
         };
         let index = match build.index(&self.commit, &System::default()) {
             Ok(index) => index,

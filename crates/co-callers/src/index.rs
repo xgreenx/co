@@ -118,19 +118,24 @@ impl How {
 /// The most letters of a name that others wrote.
 const LONGEST: usize = 240;
 
-/// A name that others wrote.
-trait Cut {
+/// A text that others wrote.
+pub(crate) trait Cut {
     /// Its letters and the signs that stand in a name, a type, a route or a path, as many as a name may have.
-    fn cut(&mut self);
+    fn cut(&mut self) {
+        self.cut_to(LONGEST);
+    }
+
+    /// The same of a text that may have `most` of them.
+    fn cut_to(&mut self, most: usize);
 }
 
 impl Cut for String {
-    fn cut(&mut self) {
+    fn cut_to(&mut self, most: usize) {
         let stays = |letter: &char| {
             letter.is_alphanumeric() || (' '..='~').contains(letter) && *letter != '\\'
         };
-        if self.chars().count() > LONGEST || !self.chars().all(|letter| stays(&letter)) {
-            *self = self.chars().filter(stays).take(LONGEST).collect();
+        if self.chars().count() > most || !self.chars().all(|letter| stays(&letter)) {
+            *self = self.chars().filter(stays).take(most).collect();
         }
     }
 }

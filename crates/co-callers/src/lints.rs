@@ -17,6 +17,7 @@ use crate::{
         Target,
     },
     index::{
+        Cut as _,
         Index,
         Item,
     },
@@ -37,6 +38,9 @@ use std::collections::{
     HashMap,
     HashSet,
 };
+
+/// The most letters of what a lint says of a place, which others may have written.
+const MOST: usize = 1000;
 
 /// What the lints find in a commit.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +63,11 @@ impl Index {
         let mut finds = after.since(lints, touched);
         finds.extend(Uncalled::since(&after.uncalled, &self.items, &before.items));
         finds.sort_unstable();
+        for find in &mut finds {
+            find.file.cut();
+            find.key.cut_to(MOST);
+            find.says.cut_to(MOST);
+        }
         Some(finds)
     }
 }

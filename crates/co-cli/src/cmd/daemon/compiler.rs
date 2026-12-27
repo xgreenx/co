@@ -135,7 +135,9 @@ impl Compiles for OwnCompiler {
         let main = of_repo.join(MAIN);
         let (folder, starts) = match place {
             Place::Main => (main.clone(), BEHIND),
-            Place::Request(number) => (of_repo.join(number.to_string()), BESIDE),
+            Place::Request(number) | Place::Stranger(number) => {
+                (of_repo.join(number.to_string()), BESIDE)
+            }
         };
         let give_back = || {
             if let Err(error) = self.give_back(&folder) {
@@ -147,7 +149,10 @@ impl Compiles for OwnCompiler {
         let made = self
             .has_room()
             .and_then(|()| self.begin(&folder, &main))
-            .and_then(|()| self.make((&folder, starts), copy, commit))
+            .and_then(|()| {
+                let is_others = matches!(place, Place::Stranger(_));
+                self.make((&folder, starts), copy, (commit, is_others))
+            })
             .unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
         give_back();
         made
@@ -223,13 +228,13 @@ impl OwnCompiler {
         fs::rename(&half, folder).map_err(folder.refused())
     }
 
-    /// The index of `commit`, made in `folder` by a program that `starts` starts, or why the commit gives none; refused
-    /// where something else stands in the way.
+    /// The index of `commit`, which other people wrote where it says so, made in `folder` by a program that `starts`
+    /// starts, or why the commit gives none; refused where something else stands in the way.
     fn make(
         &self,
         (folder, starts): (&Path, &[&str]),
         copy: &Path,
-        commit: &Sha,
+        (commit, is_others): (&Sha, bool),
     ) -> Result<Result<Index, Unmade>, Refusal> {
         let failed = |error: io::Error| folder.refused()(error);
         let began = Instant::now();
@@ -242,6 +247,7 @@ impl OwnCompiler {
             commit.to_string(),
             file.display().to_string(),
         ]);
+        let words = words.chain(is_others.then(|| "--others".to_owned()));
         let command = Command::new(words, LONGEST).cwd(copy).env(self.env());
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);

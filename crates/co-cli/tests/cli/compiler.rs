@@ -146,6 +146,11 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         why,
         Unmade::ByCommit("error[E0425]: cannot find function `arrive` in this scope, at src/main.rs:2:5".to_owned())
     );
+    let why = compiler
+        .index(&repo, Place::Stranger(8), &clone, &bad)
+        .expect_err("it calls nothing");
+    let ours = "error: the code does not compile here, without a network";
+    assert_eq!(why, Unmade::ByCommit(ours.to_owned()), "a stranger's");
     let own = compiler.folder.join("acme/station/7/target");
     assert!(own.exists(), "it began as a copy of main's");
     Ok(())

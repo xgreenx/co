@@ -77,6 +77,10 @@ pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// The compiling of other people's code gave nothing. It ran by itself, so their code ended it, by a bound of the fence
+    /// too.
+    #[error(transparent)]
+    Theirs(RunError),
     /// Cargo has nothing to compile there.
     #[error(transparent)]
     Nothing(#[from] NoWorkspace),
@@ -108,17 +112,21 @@ impl CompileError {
     /// Why, in one line: of a compiler that refused the code, its first error and where.
     pub fn sentence(&self) -> String {
         let why = match self {
-            CompileError::Run(refused) => refused.first_error(),
+            CompileError::Run(refused) | CompileError::Theirs(refused) => {
+                refused.first_error()
+            }
             other => other.to_string(),
         };
         why.lines().next().unwrap_or_default().to_owned()
     }
 
     /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, or cargo has
-    /// nothing to compile. Anything else may pass, such as a network that fails or a bound of the fence.
+    /// nothing to compile. Anything else may pass, such as a network that fails or, where people of ours wrote the code, a
+    /// bound of the fence. Another try at the code of others would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
         match self {
             CompileError::Run(refused) => refused.names_a_place(),
+            CompileError::Theirs(_) => true,
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
             _ => false,
         }
@@ -383,7 +391,13 @@ impl Build<'_> {
             let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
             fenced.step(Step::Fetch, outer).run(&fetch)?.checked()?;
         }
-        let workspace = self.workspace(&at, &env, runner)?;
+        let theirs = |error| match error {
+            CompileError::Run(refused) if self.whose.is_others() => {
+                CompileError::Theirs(refused)
+            }
+            other => other,
+        };
+        let workspace = self.workspace(&at, &env, runner).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
             return Ok(());
         }
@@ -392,7 +406,9 @@ impl Build<'_> {
         let said = match workspace.check(&targets, &env, runner) {
             Ok(said) => said,
             Err(refused) => {
-                let said = workspace.check(&[], &env, runner)?;
+                let said = workspace
+                    .check(&[], &env, runner)
+                    .map_err(|refused| theirs(refused.into()))?;
                 so_far
                     .compiled
                     .no_tests

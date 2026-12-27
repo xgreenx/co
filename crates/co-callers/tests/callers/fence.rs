@@ -175,12 +175,15 @@ impl Project {
             .transpose()?)
     }
 
-    /// Why its build gave nothing.
+    /// Why its build gave nothing. Only where a package did not come is it worth another try.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
-        match self.compiled(bounds)? {
-            Ok(_) => Err("it compiled".into()),
-            Err(refused) => Ok(refused.to_string()),
-        }
+        let Err(refused) = self.compiled(bounds)? else {
+            return Err("it compiled".into());
+        };
+        let told = refused.to_string();
+        let may_pass = told.contains("is not to be had");
+        assert_eq!(refused.lies_in_commit(), !may_pass, "{told}");
+        Ok(told)
     }
 
     /// That the process whose pid the project left in `name` is gone.
@@ -681,6 +684,23 @@ fn what_a_build_leaves_running_is_ended() -> Outcome {
     let project = Project::of(&[("build.rs", &leaves_one(""))])?;
     project.compiled(Bounds::default())??;
     project.is_gone("pid")
+}
+
+/// Breaks: tell what the compiler says of other people's code, which their macros and build scripts write; or try it again.
+#[test]
+fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
+    for (file, text) in [
+        ("src/lib.rs", "compile_error!(\"their words\");"),
+        ("build.rs", "fn main() { panic!(\"their words\") }"),
+    ] {
+        let refused = Project::of(&[(file, text)])?.refused(Bounds::default())?;
+        assert!(
+            refused.contains("does not compile here"),
+            "{file}: {refused}"
+        );
+        assert!(!refused.contains("their words"), "{file}: {refused}");
+    }
+    Ok(())
 }
 
 /// Break: let the watch pass over the time.

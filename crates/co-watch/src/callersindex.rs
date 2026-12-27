@@ -149,6 +149,8 @@ pub enum Place {
     Main,
     /// That of the open request of this number, which begins as a copy of main's.
     Request(u64),
+    /// The same of a stranger's request: nothing that its code says is told in its words.
+    Stranger(u64),
 }
 
 /// Makes the index of a commit on this machine.
@@ -490,15 +492,13 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(())
     }
 
-    /// Keeps the index of the head of each open request of ours, or why it has none, and before it that of the commit where
-    /// its branch began: what the head brings is told by the two. The author waits for it, so no run of the queue goes
-    /// first. A stranger's code runs nowhere here: its build scripts could do what they like.
+    /// Keeps the index of the head of each open request, or why it has none, and before it that of the commit where its
+    /// branch began: what the head brings is told by the two. The author waits for it, so no run of the queue goes first.
     fn build_heads(&self, now: Timestamp) -> Result<(), CallersIndexError> {
         let shelf = self.shelf();
-        let Some(mut requests) = self.duty.reviewed.under_review(self.repo) else {
+        let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
-        requests.retain(|request| request.ours);
         shelf.keep_heads(&requests.iter().map(|one| one.head.clone()).collect())?;
         let mut due = Vec::new();
         for request in requests {
@@ -545,7 +545,11 @@ impl<G: GitHub> Watched<'_, G> {
         {
             shelf.keep(&index)?;
         }
-        match self.make(Place::Request(request.pr.number), head, now) {
+        let place = match request.ours {
+            true => Place::Request,
+            false => Place::Stranger,
+        };
+        match self.make(place(request.pr.number), head, now) {
             Ok(index) => shelf.keep_head(&index)?,
             Err(why) => shelf.keep_unmade(head, &why)?,
         }

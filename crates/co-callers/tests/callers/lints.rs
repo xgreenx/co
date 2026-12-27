@@ -423,3 +423,29 @@ fn a_file_that_the_change_leaves_alone_brings_nothing() {
     finds.retain(|find| find.lint != "no-caller");
     assert_eq!(finds, []);
 }
+
+/// Breaks: hand on what a lint says at any length, or with signs that move the cursor of who reads it: the build of a
+/// stranger's head writes it.
+#[test]
+fn what_a_lint_says_is_cut() -> Outcome {
+    let index = |finds: &str| {
+        let commit = "a".repeat(40);
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],
+                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+        );
+        Index::read(text.as_bytes())
+    };
+    let long = "a".repeat(5000);
+    let find = format!(
+        r#"{{"file":"src/lib.rs","line":1,"lint":"free-function","key":"{long}","says":"\u001b[2K\n{long}"}}"#
+    );
+    let finds = index(&find)?.brings(&index("")?, &BTreeSet::from(["src/lib.rs"]));
+    let finds = finds.ok_or("both have lints")?;
+    let [find] = finds.as_slice() else {
+        return Err(format!("one find: {finds:?}").into());
+    };
+    assert_eq!(find.says, format!("[2K{}", "a".repeat(997)));
+    assert_eq!(find.key.len(), 1000);
+    Ok(())
+}

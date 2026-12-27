@@ -434,8 +434,9 @@ fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
     desk.shelf().keep(&index).expect("kept");
     let head = Desk::head(&origin, 2);
 
-    let mut duty = desk.duty(FakeGitHub::new(), &[]);
-    duty.reviewed = Arc::new(Open(vec![desk.stranger_s(&head)]));
+    desk.compiler
+        .set(|given| given.refuses = Some("error: no".to_owned()));
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert!(!desk.traces().holds(&head).expect("a look"));
     fs::rename(&origin, origin.with_extension("away")).expect("moved");
@@ -652,9 +653,9 @@ fn a_head_that_does_not_compile_keeps_the_reason() {
     assert_eq!(desk.missing(), None);
 }
 
-/// Break: compile a head that a stranger wrote: its build scripts run here.
+/// Break: compile a head that a stranger wrote as one of ours: what its build prints is then told in its own words.
 #[test]
-fn a_stranger_s_head_is_never_built() {
+fn a_stranger_s_head_is_built_as_other_people_s() {
     let desk = Desk::new();
     let (origin, first) = desk.main_of("o/r");
     desk.project(&["o/r"]);
@@ -662,8 +663,10 @@ fn a_stranger_s_head_is_never_built() {
     let mut duty = desk.duty(FakeGitHub::new(), &[]);
     duty.reviewed = Arc::new(Open(vec![desk.stranger_s(&head)]));
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
-    let main = ("o/r".to_owned(), first.to_string());
-    assert_eq!(desk.compiler.asked(), [main]);
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
+    assert_eq!(desk.compiler.asked(), [made(&first), made(&head)]);
+    let places = desk.compiler.0.lock().expect("it").places.clone();
+    assert_eq!(places, [Place::Main, Place::Stranger(7)]);
 }
 
 /// Break: end the pass at the first repository that does not answer.

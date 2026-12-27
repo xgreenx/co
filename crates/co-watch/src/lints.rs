@@ -147,31 +147,32 @@ impl Linter {
                     .files
                     .iter()
                     .map(|file| file.filename.as_str())
-                    .filter(|path| Lint::is_rust(path))
                     .collect();
-                if touched.is_empty() || rules.in_rust().next().is_none() {
-                    return Ok(linted);
-                }
                 let asked = Asked {
                     clone,
                     base: start.clone(),
                     head: head.clone(),
                 };
-                self.in_rust((repo, &rules), &asked, &touched, &mut linted);
+                let shelf = Shelf::of(&self.state, repo);
+                Linter::in_rust((&shelf, &rules), &asked, &touched, &mut linted);
                 Ok(linted)
             })?
     }
 
-    /// Adds to `linted` what `asked`, a change of `repo` to the files `touched`, brings by the lints of Rust that run by
-    /// `rules`. While its head waits for its build they have not looked; one that will never have an index holds nothing up.
-    fn in_rust(
-        &self,
-        (repo, rules): (&Repo, &LintRules),
+    /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of Rust that run by `rules`: the
+    /// indexes on `shelf` tell. While its head waits for its build they have not looked; one that will never have an index
+    /// holds nothing up. A change without Rust brings nothing.
+    pub fn in_rust(
+        (shelf, rules): (&Shelf, &LintRules),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
         linted: &mut Linted,
     ) {
-        let shelf = Shelf::of(&self.state, repo);
+        if !touched.iter().any(|path| Lint::is_rust(path))
+            || rules.in_rust().next().is_none()
+        {
+            return;
+        }
         let brought = shelf.brings(asked, touched, &System::default());
         let finds = match brought {
             Ok(Brought::Finds(finds)) => finds,
@@ -190,7 +191,7 @@ impl Linter {
                 }
                 linted
                     .unread
-                    .push(format!("the lints of Rust found nothing: {why}"));
+                    .push(format!("the lints of Rust did not look: {why}"));
                 return;
             }
             Err(error) => {
