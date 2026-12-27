@@ -333,6 +333,17 @@ fn a_first_read_nobody_began_moves_to_a_free_member_of_the_role() {
     );
 }
 
+/// Break: count who was put to rest among the free, and the ask wakes it.
+#[test]
+fn an_ask_nobody_began_passes_over_who_was_put_to_rest() {
+    let mut asks = Asks::new();
+    asks.desk.rests(&name(SECOND));
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+}
+
 /// Break: let a moved ask move again, and it goes back to the first member.
 #[test]
 fn what_moved_once_stays_and_is_told_once() {

@@ -520,7 +520,7 @@ impl Reach {
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work
     /// there, one free member at a time; a role without them still reaches every
     /// holder in an open task. With no deadline, a review for a busy `reviewer` may go to a free performance engineer.
-    /// A member of the role whose `limits` keep it from the message is passed over, and so is one who wrote a pull request
+    /// A member of the role that was put to rest or whose `limits` keep it from the message is passed over, and so is one who wrote a pull request
     /// that an ask links, while another can take it. Refused when a recipient,
     /// or every standing member of the role, is passed over. A member that is off gets no message, and one to
     /// it alone is refused; only an answer to its own ask goes to it, which closes that ask for the answerer.
@@ -544,7 +544,9 @@ impl Reach {
             .collect();
         if self.directory.is_role(address) && address != MANAGER && !standing.is_empty() {
             let over = |member: &str| {
-                limits.over(self.directory.label(member), Work::Message(&draft.text))
+                limits
+                    .over(self.directory.label(member), Work::Message(&draft.text))
+                    .or_else(|| self.directory.resting(member))
             };
             let mut passed_over: Vec<PassedOver> =
                 standing.iter().filter_map(|member| over(member)).collect();

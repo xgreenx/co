@@ -1416,6 +1416,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff persona dev-1 --body-file -",
                 "research agree wallet --dollars 1",
                 "staff quiet on",
+                "staff rest dev-1 --because w",
                 "pr design T-0001/Menu --role security-auditor",
                 "pr link T-0001 https://github.com/ada/company/pull/9",
                 "pr join https://github.com/ada/company/pull/9",

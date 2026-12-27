@@ -212,6 +212,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        Rest,
     },
     store::{
         Store,
@@ -238,6 +239,7 @@ use co_watch::{
         Tell,
     },
     event::ApprovedRoute,
+    lastmerge::Looks as _,
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -443,6 +445,12 @@ impl Offers {
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
         Offers::by_key(tells)
+    }
+
+    /// The names of the members at rest, whom a look may go to.
+    fn at_rest(&self) -> Vec<String> {
+        let members = self.duty.offers.at_rest().expect("who is at rest");
+        members.into_iter().map(|one| one.name).collect()
     }
 
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.

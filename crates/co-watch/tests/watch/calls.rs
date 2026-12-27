@@ -889,6 +889,15 @@ fn a_member_that_goes_off_leaves_its_call_to_another_and_keeps_no_ask() {
     assert_eq!(seats.called(), Vec::<String>::new());
 }
 
+/// Break: count who was put to rest among the seat's takers, and it is called though it is free.
+#[test]
+fn a_seat_passes_over_who_was_put_to_rest() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.desk.rests(&name(FIRST));
+    assert_eq!(seats.called(), [SECOND, LEAD]);
+}
+
 /// Breaks: tell every member at rest; tell the next one early, or never; or have no pass come when their time is over.
 #[test]
 fn one_member_hears_of_an_open_seat_and_the_next_one_three_minutes_later() {

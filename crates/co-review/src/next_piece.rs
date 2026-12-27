@@ -277,6 +277,9 @@ impl Company<'_> {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
+        if roster.rest_of(&member.name).is_some() {
+            return Ok(None);
+        }
         if !self
             .awaiting_fresh(&roster, Some(&member.session))?
             .is_empty()

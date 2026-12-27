@@ -250,6 +250,9 @@ pub enum StaffCommand {
     Lift(LiftArgs),
     /// make this machine's builds slow, or fast again whoever slowed them (manager)
     Quiet(QuietArgs),
+    /// put a member to rest, or end its rest: at rest it gets no look, row, review or reminder of a later look (manager or
+    /// team lead)
+    Rest(RestArgs),
 }
 
 /// `co staff list`.
@@ -274,7 +277,8 @@ impl CliCommand for StaffArgs {
                 StaffCommand::Hire(_)
                 | StaffCommand::Fire(_)
                 | StaffCommand::Persona(_)
-                | StaffCommand::Quiet(_),
+                | StaffCommand::Quiet(_)
+                | StaffCommand::Rest(_),
             ) => QueueCheck::Forward,
             // The owner's hold and its lift run whatever waits in the manager's queue.
             StaffArgs::Staff(
@@ -372,6 +376,7 @@ impl CliCommand for StaffArgs {
                 persona.run(ctx, &checked)
             }
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
+            StaffArgs::Staff(StaffCommand::Rest(rest)) => rest.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
                 let words = {
                     // Words that let rows go on are read as a lift's: a line to one member never loosens the stop of all.
@@ -473,6 +478,17 @@ impl Company<'_> {
             .to_owned();
         Ok((directory, me))
     }
+
+    /// Refused when `text` holds a credential, since the staff log is pushed; `holds` begins the refusal, such as
+    /// "the words hold".
+    fn loggable(&self, text: &str, holds: &str) -> Result<(), Refusal> {
+        match self.config()?.approvals.secret(text) {
+            Some(found) => Err(Refusal::new(format!(
+                "{holds} a credential ({found}); the staff log is pushed to the tasks branch."
+            ))),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The staff log's kind of a hire's line, of a fire's and of a persona's.
@@ -528,6 +544,8 @@ const LIFT: &str = "lift";
 const BEGAN: &str = "began";
 /// The staff log's kind of a line on how the builds go.
 const QUIET: &str = "quiet";
+/// The staff log's kind of a line on a member's rest.
+const REST: &str = "rest";
 /// The list of its open work a member keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
 
@@ -568,6 +586,53 @@ impl QuietArgs {
         ctx.out.print(match self.to {
             Pace::On => "this machine builds one thing at a time, slowly\n",
             Pace::Off => "this machine builds at full speed\n",
+        })?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co staff rest`: puts a member to rest, or ends its rest.
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("turn").required(true).args(["because", "end"])))]
+pub struct RestArgs {
+    /// the member's name on the staff
+    pub name: String,
+    /// why it rests, which `co staff list` shows
+    #[arg(long, value_name = "WHY")]
+    pub because: Option<String>,
+    /// end its rest: it gets work again
+    #[arg(long)]
+    pub end: bool,
+}
+
+impl RestArgs {
+    /// Writes the rest, or its end, to the staff log.
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<StaffArgs>,
+    ) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let store = company.store(checked)?;
+        let (_, me) =
+            company.seated(store, &[MANAGER, TEAM_LEAD], "a member's rest belongs")?;
+        let RestArgs { name, because, .. } = &self;
+        if let Some(why) = because {
+            company.loggable(why, "the words hold")?;
+        }
+        store.write(|write| {
+            let (roster, now) = (Roster::of(write)?, company.now());
+            let line = match because {
+                Some(why) => roster.put_to_rest(name, &me, why, now)?,
+                None => roster.call(name, &me, now)?,
+            };
+            Ok::<_, Refusal>(write.add_rows(&[line], REST)?)
+        })?;
+        ctx.out.print(match because {
+            Some(_) => format!(
+                "{name} rests: a message by its name alone reaches it. `co staff rest {name} --end` ends it\n"
+            ),
+            None => format!("{name} gets work again\n"),
         })?;
         Ok(ExitCode::SUCCESS)
     }
@@ -687,11 +752,7 @@ impl PersonaArgs {
         if text.is_empty() {
             return Err(Refusal::new("the persona is empty"));
         }
-        if let Some(found) = company.config()?.approvals.secret(text) {
-            return Err(Refusal::new(format!(
-                "the persona holds a credential ({found}); the staff log is pushed to the tasks branch."
-            )));
-        }
+        company.loggable(text, "the persona holds")?;
         let before = store.write(|write| {
             let roster = Roster::of(write)?;
             let member = roster.on_staff(name)?;
@@ -959,11 +1020,7 @@ impl<'w> Words<'w> {
                 typed: hearing.typed(&me)?,
             },
         };
-        if let Some(found) = company.config()?.approvals.secret(spoken.words()) {
-            return Err(Refusal::new(format!(
-                "the words hold a credential ({found}); the staff log is pushed to the tasks branch."
-            )));
-        }
+        company.loggable(spoken.words(), "the words hold")?;
         Ok(Words {
             spoken,
             store,
