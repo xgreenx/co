@@ -184,7 +184,8 @@ fn a_trial_reads_the_records_of_the_version_that_serves() {
     assert!(!tried.folder().exists());
 }
 
-/// macOS starts no sandbox inside another one. Breaks: take the sandbox for there where its program lies; or let a trial pass that left a step out.
+/// macOS starts no sandbox inside another one. Breaks: take the sandbox for there where its program lies; or let a trial
+/// pass that left a step out.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_trial_inside_a_sandbox_names_the_step_it_left_out_and_does_not_pass() {
