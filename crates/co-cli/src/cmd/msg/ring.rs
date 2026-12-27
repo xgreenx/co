@@ -184,6 +184,8 @@ impl Ring {
             env: std::env::vars_os().collect(),
             deadline: WAKE_DEADLINE,
         };
+        let given = resume.settings.as_ref();
+        let given = given.map(|settings| settings.display().to_string());
         // One kept read of the store's tasks and roster serves the staff's questions and the cuts', each pass
         // reading again only the logs that changed.
         let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
@@ -216,6 +218,7 @@ impl Ring {
             .map_err(|e| refused(&e))?;
         tracing::info!(
             store = %store.root().display(),
+            settings = given,
             "co msg ring: ringing for the store's daemon"
         );
         // The ringing turns until the process ends, so the lock is never let go: it ends with the process.

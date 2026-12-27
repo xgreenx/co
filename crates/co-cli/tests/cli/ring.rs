@@ -516,6 +516,33 @@ fn a_ringer_follows_the_staff_log() {
     follows.expect("it follows the staff log");
 }
 
+/// The sessions a ringer starts are given the main checkout's settings file, which its first line names. Break: hand
+/// none over, and each session runs without that file's hooks and rules, and nothing says so.
+#[test]
+fn a_ringer_names_the_settings_file_its_sessions_are_given() {
+    let dir = tempfile::Builder::new()
+        .prefix("ring")
+        .tempdir_in("/tmp")
+        .expect("a temporary folder");
+    let tasks = dir.path().join("tasks");
+    fs::create_dir_all(&tasks).expect("a store folder");
+    let mut ringer = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["msg", "ring", "--tasks"])
+        .arg(&tasks)
+        .env("HOME", dir.path())
+        .env("RUST_LOG", "info")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the ringer");
+    let said = Said::of(ringer.stderr.take().expect("its errors"));
+    let named = said.until("/.claude/settings.json", STARTS_WITHIN);
+    ringer.kill().expect("the ringer stops");
+    ringer.wait().expect("its status");
+    named.expect("the ringer names the file");
+}
+
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.
 struct Said(Receiver<String>);
 
