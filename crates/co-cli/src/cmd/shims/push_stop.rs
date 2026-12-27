@@ -170,7 +170,7 @@ impl InReach {
         let (mut any, mut own) = (row.is_some(), None);
         let listing = store.tasks()?;
         for task in listing.iter().filter(|task| task.open()) {
-            for (pr, by) in task.unsettled_links().filter(|(pr, _)| pr.repo == *repo) {
+            for (pr, by) in task.unsettled_pr_links().filter(|(pr, _)| pr.repo == *repo) {
                 let mut named = listing.iter().rows_for(pr);
                 if !named.any(|(task, rows)| stopped.holds_request(&task.id, rows)) {
                     continue;

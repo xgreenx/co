@@ -468,6 +468,22 @@ impl NamedTests {
         (!named.packages.is_empty() || !named.whole_crates()).then_some(named)
     }
 
+    /// Every test, where `command` runs those of the whole workspace and asks for nothing else.
+    pub fn every(command: &[String]) -> Option<NamedTests> {
+        let cargo = Cargo::of(command)?;
+        let picks = match cargo.verb {
+            "test" => !cargo.names.is_empty(),
+            "nextest" => cargo.names != ["run"],
+            _ => true,
+        };
+        let plain = cargo.options.iter().all(|(name, _)| QUIET.contains(name));
+        (cargo.whole && !picks && cargo.crates.is_empty() && plain).then(|| NamedTests {
+            packages: Vec::new(),
+            suites: Vec::new(),
+            names: Vec::new(),
+        })
+    }
+
     /// Whether it picks every test of its crates.
     pub fn whole_crates(&self) -> bool {
         self.suites.is_empty() && self.names.is_empty()
@@ -545,6 +561,17 @@ impl Lanes {
             && !what.alone
             && what.mac.is_none()
             && (what.server.is_some() || !what.builds())
+    }
+
+    /// Whether GitHub's Linux machines may run `what`: every test of a repository whose settings say so, and nothing binds
+    /// the run to a machine of ours.
+    pub fn shares_out(&self, what: &What) -> bool {
+        let whole = |repo| self.sends(repo).and_then(|(leaves, _)| leaves.whole(repo));
+        what.repo.as_ref().and_then(whole).is_some()
+            && what.server.is_none()
+            && what.in_turn.is_none()
+            && self.leaves(what)
+            && NamedTests::every(&what.command).is_some()
     }
 
     /// Refuses a command the settings do not list, by its program and first word.

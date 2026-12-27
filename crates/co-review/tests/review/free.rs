@@ -283,14 +283,14 @@ fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
     desk.frees(task, &[("Oven. bake it", "developer", "any", "open")])?;
     let url = pull(pr!(21));
     let link = PrLinked {
-        url: url.clone(),
+        url: url.clone().into(),
         author: String::new(),
     };
     desk.write_as("arch-a", link)?;
     desk.write_as(
         "arch-a",
         PrRow {
-            url,
+            url: url.into(),
             row: "Oven".into(),
             beside: Vec::new(),
         },

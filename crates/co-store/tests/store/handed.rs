@@ -60,7 +60,6 @@ struct Inner {
     meanwhile: Mutex<VecDeque<Meanwhile>>,
     /// What it made of each write.
     made: Mutex<Vec<Hand>>,
-    serves: bool,
 }
 
 impl Applier {
@@ -69,7 +68,6 @@ impl Applier {
             store,
             meanwhile: Mutex::new(meanwhile.into_iter().collect()),
             made: Mutex::default(),
-            serves: true,
         }))
     }
 
@@ -79,10 +77,7 @@ impl Applier {
 }
 
 impl Way for Applier {
-    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError> {
-        if !self.0.serves {
-            return Ok(None);
-        }
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError> {
         let next = self.0.meanwhile.lock().expect("the list").pop_front();
         if let Some(meanwhile) = next {
             meanwhile(&self.0.store);
@@ -93,7 +88,7 @@ impl Way for Applier {
         let made = self.0.store.take(&handed, |_| Ok::<_, Wrong>(()));
         let made = made.map_err(|why| StoreError::NotTaken(why.to_string()))?;
         self.0.made.lock().expect("the list").push(made.clone());
-        Ok(Some(made))
+        Ok(made)
     }
 }
 
@@ -327,22 +322,26 @@ fn a_refusal_from_half_a_write_is_decided_anew() -> Outcome {
     Ok(())
 }
 
-/// Break: refuse where nobody serves.
+/// Nobody who applies writes.
+struct Nobody;
+
+impl Way for Nobody {
+    fn hand(&self, _: &Handed) -> Result<Hand, StoreError> {
+        Err(StoreError::NotTaken("nobody is there".to_owned()))
+    }
+}
+
+/// Break: write by itself where nobody takes the write.
 #[test]
-fn a_command_writes_by_itself_where_nobody_takes_writes() -> Outcome {
+fn a_write_that_nobody_takes_changes_nothing() -> Outcome {
     let folder = TaskFolder::open();
-    let nobody = Applier(Arc::new(Inner {
-        store: Store::folder(folder.root()),
-        meanwhile: Mutex::default(),
-        made: Mutex::default(),
-        serves: false,
-    }));
-    let store = Store::folder(folder.root()).handing(nobody);
-    store.write(|write| write.add_rows(&[Line { text: "alone" }], "said"))?;
-    assert_eq!(
-        folder.store().read_log("gripes")?,
-        "{\"text\": \"alone\"}\n"
+    let store = Store::folder(folder.root()).handing(Nobody);
+    let written = store.write(|write| write.add_rows(&[Line { text: "alone" }], "said"));
+    assert!(
+        matches!(written, Err(StoreError::NotTaken(_))),
+        "{written:?}"
     );
+    assert_eq!(folder.store().read_log("gripes")?, "");
     Ok(())
 }
 

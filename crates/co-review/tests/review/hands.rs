@@ -422,13 +422,13 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_bac
 -> Outcome {
     let case = Case::open()?;
     let tag = |importance: &str, role: &str, holds: ScopePlaces| PrTagged {
-        url: pull(URL),
+        url: pull(URL).into(),
         importance: importance.to_owned(),
         groups: vec![vec![role.to_owned()]],
         holds,
     };
     let untag = |importance: &str| PrUntagged {
-        url: pull(URL),
+        url: pull(URL).into(),
         importance: importance.to_owned(),
         reason: Some("a test's own row".to_owned()),
     };
@@ -482,7 +482,7 @@ fn a_role_that_a_design_calls_goes_by_the_manager_s_hand_alone() -> Outcome {
     let case = Case::open()?;
     let seat = "design:security-auditor";
     let tagged = PrTagged {
-        url: pull(URL),
+        url: pull(URL).into(),
         importance: seat.to_owned(),
         groups: vec![vec!["security-auditor".to_owned()]],
         holds: ScopePlaces::default(),
@@ -490,7 +490,7 @@ fn a_role_that_a_design_calls_goes_by_the_manager_s_hand_alone() -> Outcome {
     case.desk.write_as("manager", tagged)?;
     for reason in [None, Some("no key is near it".to_owned())] {
         let untagged = PrUntagged {
-            url: pull(URL),
+            url: pull(URL).into(),
             importance: seat.to_owned(),
             reason,
         };
@@ -520,7 +520,7 @@ fn the_tag_of_a_design_s_role_calls_that_role_and_no_other() -> Outcome {
         (vec![group(&[own]), group(&[other])], false),
     ] {
         let tagged = PrTagged {
-            url: pull(URL),
+            url: pull(URL).into(),
             importance: format!("design:{own}"),
             groups,
             holds: ScopePlaces::default(),

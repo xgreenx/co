@@ -18,6 +18,8 @@ pub struct Points(u8);
 impl Points {
     /// The numbers a row's work is given in.
     pub const SCALE: [u8; 9] = [0, 1, 2, 3, 5, 8, 13, 21, 34];
+    /// From how many points on a row is designed before anybody builds it.
+    pub const DESIGNED: Points = Points(13);
     /// The points of an ask, which is a piece of work without a row.
     pub const ONE: Points = Points(1);
 }

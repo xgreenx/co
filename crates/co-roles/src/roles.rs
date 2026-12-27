@@ -39,6 +39,7 @@ pub use personality::{
     Personality,
     PersonalityError,
     STAMP,
+    Version,
 };
 pub use pins::{
     Change,

@@ -1,4 +1,4 @@
-//! The end of a run whose tests GitHub's macOS machines have. The daemon alone asks GitHub, and the process that waits for
+//! The end of a run whose tests GitHub's machines have. The daemon alone asks GitHub, and the process that waits for
 //! the run reads what the daemon wrote: it needs no token, so it may be of another version than the daemon.
 
 use std::{
@@ -21,6 +21,7 @@ use co_github::{
     GitHubError,
 };
 use co_run::{
+    Host,
     HostedEnd,
     Lanes,
     Runs,
@@ -78,7 +79,7 @@ impl Hears for HostedNews {
     }
 }
 
-/// The duty that tells each run on GitHub's macOS machines how it ended.
+/// The duty that tells each run on GitHub's machines how it ended.
 pub struct HostedEnds<G> {
     /// What GitHub is asked through.
     pub github: Arc<G>,
@@ -111,15 +112,20 @@ impl<G: GitHub> HostedEnds<G> {
         lanes: &Lanes,
         (commit, what): &(Sha, What),
     ) -> Result<(), HostedEndsError> {
-        let hosted = what.repo.as_ref().and_then(|repo| {
-            let hosted = lanes.leaving()?.hosted(repo)?;
-            Some((repo, hosted))
-        });
-        let Some((repo, hosted)) = hosted else {
+        let (Some(repo), Some(leaves)) = (&what.repo, lanes.leaving()) else {
             return Ok(());
         };
-        let said = Said::of_pushed(hosted, (repo, commit), &what.command, &*self.github)?;
-        if let Some(end) = said.ends() {
+        let (at, command, github) = ((repo, commit), &what.command, &*self.github);
+        let end = if what.github == Some(Host::Linux) {
+            let whole = leaves.whole(repo);
+            let said = whole.map(|whole| Said::of_whole(whole, at, command, github));
+            said.transpose()?.and_then(|said| said.ends(Host::Linux))
+        } else {
+            let hosted = leaves.hosted(repo);
+            let said = hosted.map(|hosted| Said::of_pushed(hosted, at, command, github));
+            said.transpose()?.and_then(|said| said.ends(Host::Mac))
+        };
+        if let Some(end) = end {
             self.runs.ended_on_github(commit, &end)?;
         }
         Ok(())
@@ -161,11 +167,11 @@ pub enum Unheard {
     #[error("nothing tells of GitHub's answer: {0}")]
     Deaf(String),
     /// The time is over.
-    #[error("GitHub's Mac gave no answer in {0:#}")]
+    #[error("GitHub's machines gave no answer in {0:#}")]
     Late(SignedDuration),
 }
 
-/// What waits for the end of one run on GitHub's macOS machines.
+/// What waits for the end of one run on GitHub's machines.
 pub struct Awaited<'a> {
     file: &'a Path,
     kernel: Kernel,

@@ -113,7 +113,7 @@ fn co_offers_the_files_of_its_findings_and_of_its_role() -> Outcome {
 fn a_role_that_a_tag_asks_for_is_offered_every_file() -> Outcome {
     let bench = called(&["security-auditor"])?;
     bench.by_manager(co_core::PrTagged {
-        url: pr(),
+        url: pr().into(),
         importance: "security".to_owned(),
         groups: vec![vec!["security-auditor".to_owned()]],
         holds: co_core::ScopePlaces::default(),

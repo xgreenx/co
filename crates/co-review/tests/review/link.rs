@@ -1,6 +1,7 @@
 //! `co pr link`, `hold` and `tag`: which checkout and member link a PR, the base where only the owner's
 //! account moves one, the review group only its author holds, a hold's order, and a tag's groups.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::BTreeSet,
     fs,
@@ -26,7 +27,6 @@ use co_core::{
     Verdict,
     WATCHER,
     company::{
-        APP_LOGIN,
         OWNER,
         OWNER_LOGIN,
     },
@@ -172,7 +172,7 @@ fn a_pr_of_another_repo_does_not_link() -> Outcome {
 fn mislinked() -> Outcome<Desk> {
     let desk = Desk::open()?;
     let linked = PrLinked {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         author: String::new(),
     };
     desk.write_as("security-auditor", linked)?;
@@ -290,7 +290,7 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
         .link(&desk.task, &Pr::by(OTHER, "someone", "main")?);
     assert_eq!(outside.refused(), already(OTHER));
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     desk.write_as("manager", settled)?;
@@ -580,7 +580,7 @@ fn a_second_staffed_holder_of_the_position_lets_the_link_through() -> Outcome {
 #[test]
 fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
-    let mut link = Pr::by(SECOND, &APP_LOGIN, "t1-base")?;
+    let mut link = Pr::by(SECOND, APP_LOGIN, "t1-base")?;
     link.pr.bot = true;
     let refusal = desk.co("developer").link(&desk.task, &link).refused();
     let asked = format!(
@@ -826,7 +826,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         )?)
     };
     let link = PrLinked {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         author: String::new(),
     };
     desk.write_as("developer", link)?;
@@ -911,7 +911,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
     );
     assert_eq!(beside(Some("A"), &rows)?, both, "taken once");
     let later = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     desk.write_as("developer", later)?;
@@ -971,7 +971,7 @@ fn a_request_names_the_only_open_row_of_its_author_or_the_one_given() -> Outcome
         format!("{task} links no {} of yours.", pull(OTHER))
     );
     let moved = PrLinked {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         author: String::new(),
     };
     desk.write_as("security-auditor", moved)?;
@@ -998,7 +998,7 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
     );
     fs::write(desk.path("plan.md"), plan)?;
     let link = PrLinked {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         author: String::new(),
     };
     desk.write_as("developer", link)?;
@@ -1032,7 +1032,7 @@ fn a_link_drops_no_row_that_the_stop_holds() -> Outcome {
         "row B goes on"
     );
     let moved = PrLinked {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         author: String::new(),
     };
     desk.write_as("security-auditor", moved)?;
@@ -1103,20 +1103,20 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
     let plan = "| row | owner | files | state |\n|---|---|---|---|\n| A. work | dev-7 | a.rs | done |\n";
     fs::write(desk.path("plan.md"), plan)?;
     let link = PrLinked {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         author: String::new(),
     };
     desk.write_as("peer", link)?;
     let mended = || desk.co("developer").mended(&task, &pull(OTHER));
     assert!(mended().refused().contains("is not merged"));
     let settled = PrSettled {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         state: PrState::Merged,
     };
     desk.write_as("manager", settled)?;
     assert!(mended().refused().contains("is for no row"));
     let named = PrRow {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         row: "A".into(),
         beside: Vec::new(),
     };
@@ -1135,7 +1135,7 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
     );
 
     let own = PrRow {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "B".into(),
         beside: Vec::new(),
     };
@@ -1143,7 +1143,7 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
     desk.co("developer").mends(&task, &pull(URL), &merged)?;
     let after = desk.store().load(&desk.task)?;
     assert_eq!(after.rows_of(&pull(URL)), ["B", "A"]);
-    assert_eq!(after.mends.get(&pull(URL)), Some(&pull(OTHER)));
+    assert_eq!(after.mends.get(&pull(URL)), Some(&pull(OTHER).into()));
     desk.co("developer").mends(&task, &pull(URL), &merged)?;
     assert_eq!(
         desk.store().load(&desk.task)?.events.len(),
@@ -1270,7 +1270,7 @@ fn a_push_s_verdict_stands_once_on_a_request_linked_twice() -> Outcome {
 fn a_push_s_verdict_stands_before_a_later_one_on_the_request() -> Outcome {
     let desk = let_go(&[("team-lead", Decision::Approve)])?;
     let mislinked = PrLinked {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         author: String::new(),
     };
     desk.write_as("security-auditor", mislinked)?;

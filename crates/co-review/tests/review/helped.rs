@@ -133,7 +133,7 @@ fn a_day_counts_each_request_that_somebody_else_helped_with() -> Outcome {
     desk.write_as("developer", taken("developer", "Door"))?;
     desk.write_as("team-lead", taken("team-lead", "Sign"))?;
     let rows = |url: &str, row: &str, beside: &[&str]| PrRow {
-        url: pull(url),
+        url: pull(url).into(),
         row: row.to_owned(),
         beside: beside.iter().map(|row| (*row).to_owned()).collect(),
     };

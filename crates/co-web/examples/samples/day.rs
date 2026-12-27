@@ -52,11 +52,11 @@ pub(crate) fn sample() -> Outcome<Day> {
         )?;
     }
     let link = PrLinked {
-        url: pull(PULL),
+        url: pull(PULL).into(),
         author: String::new(),
     };
     let merged = PrSettled {
-        url: pull(PULL),
+        url: pull(PULL).into(),
         state: PrState::Merged,
     };
     let next = Moved {

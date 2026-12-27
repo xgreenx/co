@@ -515,7 +515,7 @@ impl Reads<'_> {
     ) -> Vec<Conflicting> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
-            .unsettled()
+            .unsettled_prs()
             .filter_map(|pr| {
                 Some((
                     pr,
@@ -678,7 +678,7 @@ impl Next {
                     .held
                     .iter()
                     .filter(|(pr, _)| {
-                        managed || task.developer(pr, staffing.gone) == Some(member)
+                        managed || task.developer(*pr, staffing.gone) == Some(member)
                     })
                     .filter(|(pr, _)| task.prs.contains_key(*pr))
                     .flat_map(|(_, holds)| holds)
@@ -907,7 +907,7 @@ impl Merging {
         for task in tasks.iter().map(|task| &**task).filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for pr in task.unsettled() {
+            for pr in task.unsettled_prs() {
                 if !managed && task.developer(pr, gone) != Some(member) {
                     continue;
                 }
@@ -963,8 +963,7 @@ impl Merging {
 
     /// The PRs of `task` at their merge turn GitHub did not tell all of.
     fn unread(&self, task: &Task) -> Vec<Unread> {
-        task.prs
-            .keys()
+        task.linked_prs()
             .filter_map(|pr| Some((pr, self.untold.get(pr)?)))
             .map(|(pr, unknown)| Unread {
                 task: task.id.clone(),

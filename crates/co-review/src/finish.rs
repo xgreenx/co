@@ -18,6 +18,7 @@ use co_core::{
     DecisionId,
     Finished,
     MANAGER,
+    NamesChange,
     PartEnd,
     PrState,
     PullRequestRef,
@@ -340,7 +341,7 @@ pub(crate) struct Requests<'t> {
 
 impl<'t> Requests<'t> {
     /// Whether `pr` was linked for the row's work; none where its owner linked it and it names no row.
-    fn own(&self, pr: &PullRequestRef) -> Option<bool> {
+    fn own(&self, pr: &impl NamesChange) -> Option<bool> {
         if self.task.designs.contains_key(pr) {
             return Some(false);
         }
@@ -353,9 +354,9 @@ impl<'t> Requests<'t> {
     /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
     /// company opened holds a row only where it is linked for it: the owner linked it to review it.
     pub(crate) fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
-        self.task.awaited().filter(move |pr| {
-            let rowless = rowless && self.task.self_reviewer(pr) == Some(self.owner);
-            self.own(pr).unwrap_or(rowless)
+        self.task.awaited_prs().filter(move |pr| {
+            let rowless = rowless && self.task.self_reviewer(*pr) == Some(self.owner);
+            self.own(*pr).unwrap_or(rowless)
         })
     }
 
@@ -385,9 +386,12 @@ impl<'t> Requests<'t> {
         let mut found: Vec<PullRequestRef> = Vec::new();
         for event in &self.task.events {
             let pr = match &event.body {
-                Body::PrLinked(linked) => &linked.url,
-                Body::PrJoined(joined) => &joined.url,
-                _ => continue,
+                Body::PrLinked(linked) => linked.url.pull_request(),
+                Body::PrJoined(joined) => joined.url.pull_request(),
+                _ => None,
+            };
+            let Some(pr) = pr else {
+                continue;
             };
             let taken =
                 || since.is_some_and(|since| event.at >= since) || named.contains(pr);
@@ -432,10 +436,10 @@ impl States {
         Ok(States { settled })
     }
 
-    fn of(&self, pr: &PullRequestRef) -> Option<PrState> {
+    fn of(&self, pr: &impl NamesChange) -> Option<PrState> {
         self.settled
             .iter()
-            .find(|(one, _)| one == pr)
+            .find(|(one, _)| pr.is(&one.name()))
             .map(|(_, state)| *state)
     }
 
@@ -596,7 +600,7 @@ impl Company<'_> {
         let store = self.store;
         let task = store.load(task_id.as_str())?;
         let row = Company::one_row(task_id, &*store.plan(&task.id)?, &words)?;
-        let linked = task.prs.keys().chain(task.joined()).cloned();
+        let linked = task.linked_prs().chain(task.joined_prs()).cloned();
         let given = match how {
             How::Done(done) => done.results,
             How::Dropped(_) => &[],
@@ -741,7 +745,7 @@ impl Company<'_> {
             let mut closed = self.end_row(write, task_id, end)?;
             closed.beside = beside;
             let own: BTreeSet<&PullRequestRef> =
-                closed.task.prs.keys().chain(closed.task.joined()).collect();
+                closed.task.linked_prs().chain(closed.task.joined_prs()).collect();
             let mut named: Vec<PullRequestRef> = Vec::new();
             for pr in PullRequestRef::linked(&closed.row.line) {
                 if states.of(&pr) == Some(PrState::Open) && !own.contains(&pr) && !named.contains(&pr) {

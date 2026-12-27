@@ -1,0 +1,21 @@
+[workspace]
+exclude = ["source"]
+
+[package]
+name = "co-clippy"
+description = "Clippy of Rust 1.100.1, which also writes down whom each item of a crate uses."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "FSL-1.1-ALv2"
+publish = false
+
+[package.metadata.rust-analyzer]
+rustc_private = true
+
+[dependencies]
+clippy_config = { path = "source/src/tools/clippy/clippy_config" }
+clippy_lints = { path = "source/src/tools/clippy/clippy_lints" }
+clippy_utils = { path = "source/src/tools/clippy/clippy_utils" }
+co-facts = { path = "../../crates/co-facts" }
+declare_clippy_lint = { path = "source/src/tools/clippy/declare_clippy_lint" }

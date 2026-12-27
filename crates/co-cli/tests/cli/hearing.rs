@@ -69,7 +69,10 @@ use co_fixtures::{
         held,
         hired,
     },
-    tasks::TaskFolder,
+    tasks::{
+        TaskFolder,
+        session,
+    },
     transcript::StopMark,
 };
 use co_messages::{
@@ -951,5 +954,48 @@ fn the_members_the_lock_leaves_out_are_readers_where_the_table_says_so()
         "a lock without readers leaves them outside"
     );
     assert!(held.is_disjoint(&dev), "{held:?}");
+    Ok(())
+}
+
+/// A manager whom an open task names and the staff does not is held where the table names managers, and is a reader where
+/// it leaves them out. Breaks: go through the staff alone; or give a developer who opened a task the manager's place.
+#[test]
+fn a_manager_whom_only_a_task_names_is_held_too() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    let home = folder.suite().root();
+    let staff = format!("{}\n", HIRED[1]);
+    Company::write(&folder.root().join("staff/events.jsonl"), &staff);
+    folder.create("The manager's", &session(MANAGER));
+    folder.create("The developer's", &session(DEV));
+    let record = SessionRecord {
+        host_session_id: Some(MANAGER.to_owned()),
+        session_id: Some(MANAGER_CLAUDE.to_owned()),
+        ..SessionRecord::default()
+    };
+    let record = serde_json::to_string(&record)?;
+    Company::write(&home.join(".claude/sessions/1.json"), &record);
+    let mut duty = LockedSessions {
+        build: home.join("build"),
+        home: Home::at(home),
+        staff: Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading()))),
+    };
+    let mut listed = |who: &str| -> Result<[BTreeSet<String>; 2], Box<dyn Error>> {
+        let table = format!(
+            "[lock]\non = true\nwho = {{ {who} = [\"manager\"] }}\nplaces = []\nreaders = {{ open = [] }}\n"
+        );
+        Company::write(&home.join("build/shell.toml"), &table);
+        duty.pass(&mut (), Timestamp::now())?;
+        let read = |name: &str| {
+            fs::read_to_string(home.join(".local/state/co/lock").join(name))
+                .map(|text| text.lines().map(str::to_owned).collect())
+        };
+        Ok([read("sessions")?, read("readers")?])
+    };
+    let manager = BTreeSet::from([MANAGER.to_owned(), MANAGER_CLAUDE.to_owned()]);
+    let dev = BTreeSet::from([DEV.to_owned()]);
+
+    let all = &manager | &dev;
+    assert_eq!(listed("only")?, [manager, all.clone()]);
+    assert_eq!(listed("all-but")?, [dev, all]);
     Ok(())
 }

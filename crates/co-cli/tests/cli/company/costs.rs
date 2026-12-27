@@ -159,7 +159,7 @@ impl Firm {
                 said: TakeSaid::default(),
             };
             let row = PrRow {
-                url: pull(&url),
+                url: pull(&url).into(),
                 row: "Menu".to_owned(),
                 beside: Vec::new(),
             };

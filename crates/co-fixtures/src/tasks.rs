@@ -255,7 +255,7 @@ impl TaskFolder {
             (
                 "local_developer",
                 PrLinked {
-                    url: pull(URL),
+                    url: pull(URL).into(),
                     author: String::new(),
                 }
                 .into(),
@@ -321,7 +321,7 @@ pub fn assigned(role: &str, member: &str, name: &str) -> Body {
 /// The pull request at `url`, linked to the task.
 pub fn linked(url: &str) -> Body {
     PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     }
     .into()

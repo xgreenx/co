@@ -25,12 +25,14 @@ use co_core::{
     Sha,
     company::PUBLIC_REPOSITORIES,
 };
+use co_facts::Shape;
 use serde::{
     Deserialize,
     Serialize,
 };
 
 use crate::{
+    Index,
     Place,
     names::{
         Name,
@@ -38,7 +40,6 @@ use crate::{
         Names,
         TooMany,
     },
-    texts::Files,
 };
 
 /// How long one git may take.
@@ -59,6 +60,8 @@ const LINES: usize = 20_000;
 const LOOKS: usize = 1_000_000;
 /// How many lines above the one with an option may hold its command, each of which ends with a backslash.
 const ABOVE: usize = 10;
+/// Why the names of code are not known that no compiler read.
+const READ_BY_HAND: &str = "its index was kept by hand, and such a one has no names";
 /// How many characters of a line that uses a name are told.
 const SHOWN: usize = 120;
 
@@ -88,6 +91,20 @@ pub struct Uses<'u> {
     pub past: &'u Globs,
 }
 
+/// The Rust code before a change and after it.
+#[derive(Clone, Copy, Debug)]
+pub enum Read<'u> {
+    /// As the compiler read it.
+    Compiled {
+        /// Before the change.
+        before: &'u Index,
+        /// After it.
+        after: &'u Index,
+    },
+    /// Not at all: why, in a clause.
+    Not(&'u str),
+}
+
 /// What is found of the names that a change takes away or alters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
@@ -97,6 +114,10 @@ pub struct Found {
     pub too_many: Option<TooManyNames>,
     /// The files of Rust code that the change touches, tests aside: where the names were read.
     pub read: Vec<String>,
+    /// Why the names in those are not known, in a clause; none where they are.
+    pub not_known: Option<String>,
+    /// The others of those, which the compiler saw neither before the change nor after it.
+    pub unseen: Vec<String>,
     /// The files of code in another language that the change touches, tests aside: what uses their names nobody can
     /// tell.
     pub unread: Vec<String>,
@@ -153,6 +174,8 @@ impl Found {
         used: Vec::new(),
         too_many: Some(TooManyNames::All),
         read: Vec::new(),
+        not_known: None,
+        unseen: Vec::new(),
         unread: Vec::new(),
     };
 }
@@ -235,31 +258,54 @@ struct Sought<'n> {
 
 impl Uses<'_> {
     /// Each name that the change takes away or alters and that is used.
-    pub fn found(&self, runner: &dyn CommandRunner) -> Result<Found, RunError> {
+    /// The Rust code is `read`.
+    pub fn found(
+        &self,
+        read: Read<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Found, RunError> {
         let own = Repository {
             folder: self.clone,
             runner,
         };
         let (changed, unread) = self.changed(own)?;
-        let read = changed.clone();
+        let (unseen, changed): (Vec<_>, Vec<_>) = match read {
+            Read::Compiled { before, after } => changed
+                .into_iter()
+                .partition(|file| before.lacks(file) && after.lacks(file)),
+            Read::Not(_) => (Vec::new(), changed),
+        };
         let files = |found: Found| Found {
-            read,
+            read: changed.clone(),
+            unseen,
             unread,
             ..found
         };
-        let at = |commit| Files {
-            clone: self.clone,
-            commit,
-            runner,
-        };
-        let names = |commit| -> Result<Names, RunError> {
-            let mut names = Names::default();
-            for (file, text) in at(commit).texts(changed.iter().map(String::as_str))? {
-                names.read(&file, &text);
+        if changed.is_empty() {
+            return Ok(files(Found::default()));
+        }
+        let known = match read {
+            Read::Compiled { before, after } => {
+                before.shapes.as_ref().zip(after.shapes.as_ref())
             }
-            Ok(names)
+            Read::Not(_) => None,
         };
-        let (old, new) = (names(self.base)?, names(self.head)?);
+        let Some((before, after)) = known else {
+            let why = match read {
+                Read::Not(why) => why,
+                Read::Compiled { .. } => READ_BY_HAND,
+            };
+            return Ok(files(Found {
+                not_known: Some(why.to_owned()),
+                ..Found::default()
+            }));
+        };
+        let touched: BTreeSet<&str> = changed.iter().map(String::as_str).collect();
+        let of_change = |shapes: &[Shape]| {
+            let shapes = shapes.iter();
+            Names::of(shapes.filter(|shape| touched.contains(shape.file.as_str())))
+        };
+        let (old, new) = (of_change(before), of_change(after));
         let newcomers = new.newcomers(&old);
         // A type that moved to another file has the same names there.
         let altered = old.names.iter().filter_map(|(name, before)| {
@@ -273,19 +319,11 @@ impl Uses<'_> {
         });
         let altered: Vec<_> = altered.collect();
         let of_commands = |kind| matches!(kind, NameKind::Command | NameKind::Option);
-        let (mut before, mut after) = (Names::default(), Names::default());
-        if altered.iter().any(|(name, ..)| of_commands(name.kind)) {
-            let files = self.with_commands(own)?;
-            for (commit, names) in [(self.base, &mut before), (self.head, &mut after)] {
-                let of_commit =
-                    |file| str::strip_prefix(file, commit.as_str())?.strip_prefix(':');
-                for (file, text) in
-                    at(commit).texts(files.split('\0').filter_map(of_commit))?
-                {
-                    names.read(&file, &text);
-                }
-            }
-        }
+        let (before, after) =
+            match altered.iter().any(|(name, ..)| of_commands(name.kind)) {
+                true => (Names::of(before), Names::of(after)),
+                false => Default::default(),
+            };
         let (commands, plain): (Vec<_>, Vec<_>) = altered
             .into_iter()
             .partition(|(name, ..)| of_commands(name.kind));
@@ -347,13 +385,6 @@ impl Uses<'_> {
             }
         }
         Ok((rust, other))
-    }
-
-    /// The files of both commits that may declare a command or its arguments, each `<commit>:<file>` and a zero byte.
-    fn with_commands(&self, own: Repository<'_>) -> Result<String, RunError> {
-        let words = ["-e", "Subcommand", "-e", "Parser", "-e", "Args"];
-        let (base, head) = (self.base.as_str(), self.head.as_str());
-        own.git(&[&["grep", "-lzF"], &words[..], &[base, head, "--", "*.rs"]].concat())
     }
 
     /// Looks for all of `sought` with one git a repository; none where that is too much.

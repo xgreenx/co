@@ -6,12 +6,14 @@
 //! something and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the
 //! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
 //! failed command's output lost its end.
+//! `hook compact` puts a compaction off until the conversation has the size of its member's role.
 //! `hook write` refuses a write into Claude Code's own memory folders.
 //! `hook triggers` prints where the plain trigger rules of `build/triggers.toml` fire in a conversation's transcript.
 //! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
 //! repositories strangers read.
 
 pub mod call;
+pub mod compact;
 pub mod failed;
 pub mod heard;
 pub mod lines;
@@ -44,7 +46,6 @@ use co_core::{
 };
 use co_messages::{
     envelope::{
-        COMPACT_WINDOW,
         EndedRoute,
         PostAsk,
         PostRoute,
@@ -70,7 +71,6 @@ use co_review::{
         PieceRoute,
     },
 };
-use co_session::transcript::Transcript;
 use co_watch::calls::HearRoute;
 use serde::{
     Deserialize,
@@ -96,6 +96,10 @@ use crate::{
     Open,
     cmd::{
         hook::{
+            compact::{
+                CompactHook,
+                Fullness,
+            },
             failed::FailedHook,
             lines::Lines,
             post::{
@@ -144,6 +148,9 @@ pub enum Hook {
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
     /// lost its end to `BASH_MAX_OUTPUT_LENGTH`, says so beside it; else nothing.
     Failed(FailedHook),
+    /// Claude Code's PreCompact hook: reads its input on standard input and, while the conversation is under the size
+    /// that `build/roles.toml` names for its member's role, prints a block that puts the compaction off; else nothing.
+    Compact(CompactHook),
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
@@ -176,6 +183,7 @@ impl Command for HookArgs {
             HookArgs::Hook(Hook::Stop(stop)) => stop.run(ctx),
             HookArgs::Hook(Hook::Post(post) | Hook::Prompt(post)) => post.run(ctx),
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
+            HookArgs::Hook(Hook::Compact(compact)) => compact.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
             HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
             HookArgs::Hook(Hook::Settings(settings)) => settings.run(ctx),
@@ -206,14 +214,30 @@ pub struct StopInput {
     pub transcript_path: Option<PathBuf>,
 }
 
-/// A conversation with so many tokens gets no new piece: nine tenths of the window it is compacted in.
-const NEARLY_FULL: u64 = COMPACT_WINDOW / 10 * 9;
-
-/// The block Claude Code reads on standard output: the turn goes on, with `reason` as its next instruction.
+/// The block Claude Code reads on standard output: a turn that would end goes on, with `reason` as its next
+/// instruction, and a compaction does not happen.
 #[derive(Debug, Serialize)]
-struct Block {
+pub(crate) struct Block {
     decision: &'static str,
     reason: String,
+}
+
+impl Block {
+    /// The block for `reason`.
+    pub(crate) fn of(reason: String) -> Block {
+        Block {
+            decision: "block",
+            reason,
+        }
+    }
+
+    /// Prints it.
+    pub(crate) fn print(&self, ctx: &mut Context<'_>) -> Result<(), Refusal> {
+        let line = serde_json::to_string(self)
+            .map_err(|e| Refusal::new(format!("the block: {e}")))?;
+        writeln!(ctx.out, "{line}")
+            .map_err(|e| Refusal::new(format!("the block did not print: {e}")))
+    }
 }
 
 /// Why the hook let a turn end without the caller's queue.
@@ -257,16 +281,7 @@ impl StopHook {
             });
         match decided {
             Ok(None) => {}
-            Ok(Some(reason)) => {
-                let block = Block {
-                    decision: "block",
-                    reason,
-                };
-                let line = serde_json::to_string(&block)
-                    .map_err(|e| Refusal::new(format!("the block: {e}")))?;
-                writeln!(ctx.out, "{line}")
-                    .map_err(|e| Refusal::new(format!("the block did not print: {e}")))?;
-            }
+            Ok(Some(reason)) => Block::of(reason).print(ctx)?,
             Err(allowed) => {
                 writeln!(io::stderr(), "co hook stop: {allowed}; the turn ends").ok();
             }
@@ -326,8 +341,10 @@ impl StopHook {
         }
         let asked = unlisted.and_then(|unlisted| unlisted.asked(ctx, &daemon));
         if input.stop_hook_active {
-            let parts: Vec<String> =
-                asked.into_iter().chain(input.next_piece(&daemon)).collect();
+            let parts: Vec<String> = asked
+                .into_iter()
+                .chain(input.next_piece(ctx, &daemon))
+                .collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut open =
@@ -341,7 +358,7 @@ impl StopHook {
         if !open.iter().any(Item::holds_a_turn) {
             let parts: Vec<String> = asked
                 .into_iter()
-                .chain(input.goes_on(&daemon, due.as_ref()))
+                .chain(input.goes_on(ctx, &daemon, due.as_ref()))
                 .collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
@@ -375,7 +392,7 @@ impl StopHook {
             .into_iter()
             .chain(list)
             .chain(asked)
-            .chain(input.goes_on(&daemon, due.as_ref()))
+            .chain(input.goes_on(ctx, &daemon, due.as_ref()))
             .collect();
         Ok(Some(parts.join(GAP)))
     }
@@ -396,7 +413,12 @@ impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
     /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
     /// `due` an empty conversation gets no piece: it is asked for its note, once a turn.
-    fn goes_on(&self, daemon: &impl Daemon, due: Option<&Due>) -> Vec<String> {
+    fn goes_on(
+        &self,
+        ctx: &Context<'_>,
+        daemon: &impl Daemon,
+        due: Option<&Due>,
+    ) -> Vec<String> {
         let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
             .ok()
@@ -405,7 +427,7 @@ impl StopInput {
         let piece = match due {
             Some(due) => (!due.noted()).then(|| due.asks_note()),
             None if begun => None,
-            None => self.next_piece(daemon),
+            None => self.next_piece(ctx, daemon),
         };
         let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))
@@ -434,18 +456,13 @@ impl StopInput {
     /// A review that is open to the caller, else its next piece of work, which the turn goes on with; none for a
     /// conversation that is nearly full, which its own summary interrupts soon. It is named once, so it is asked for only
     /// where the block that names it follows.
-    fn next_piece(&self, daemon: &impl Daemon) -> Option<String> {
-        let read = self
-            .transcript_path
-            .clone()
-            .map(|path| Transcript::at(path).context());
-        match read {
-            Some(Ok(Some(tokens))) if tokens >= NEARLY_FULL => return None,
-            Some(Err(error)) => {
-                tracing::warn!(%error, "co hook stop: how full the conversation is was not read");
-                return None;
-            }
-            _ => {}
+    fn next_piece(&self, ctx: &Context<'_>, daemon: &impl Daemon) -> Option<String> {
+        let full = self.is_nearly_full(ctx).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook stop: how full the conversation is was not read");
+            true
+        });
+        if full {
+            return None;
         }
         // Someone else's request waits for the review: it goes before a piece of its own.
         let review = ask::<HearRoute>(daemon, &(), DEADLINE)
@@ -467,6 +484,20 @@ impl StopInput {
             .ok()
             .flatten()
             .map(|piece| piece.line)
+    }
+
+    /// Whether the conversation is compacted soon; not where nothing says at which size, or how large it is.
+    fn is_nearly_full(&self, ctx: &Context<'_>) -> Result<bool, Refusal> {
+        let conversation = self
+            .session_id
+            .as_deref()
+            .and_then(|id| id.parse::<Conversation>().ok());
+        let (Some(conversation), Some(path)) = (conversation, &self.transcript_path)
+        else {
+            return Ok(false);
+        };
+        let full = Fullness::of(ctx, &conversation, path.clone())?;
+        Ok(full.is_some_and(|full| full.compaction.is_near(full.tokens)))
     }
 
     /// Refused when it names another conversation than `walked`, the one the process walk finds. An input or a walk

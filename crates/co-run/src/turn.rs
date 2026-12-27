@@ -57,6 +57,7 @@ use signal_hook::{
 
 use crate::{
     away::{
+        Host,
         Sends,
         Stays,
     },
@@ -278,17 +279,19 @@ impl Turn {
                 continue;
             }
             let order = self.runs.order()?;
-            if let Standing::First(place) = self.standing(places, &mut over)?
-                && !stop.holds()
-                && self.runs.taken_out(self.entry.id)?.is_none()
-            {
+            let place = match self.standing(places, &mut over)? {
+                Standing::Behind(_) => continue,
+                Standing::First(place) => Some(place),
+                Standing::Aside => None,
+            };
+            if !stop.holds() && self.runs.taken_out(self.entry.id)?.is_none() {
                 if let Some(out) = stop.takes_out() {
                     self.runs.put_out(self.entry.id, &out)?;
                     return Ok(false);
                 }
                 self.build = Some(self.runs.build(self.entry.id)?);
                 self.entry.started = Some(clock.now().into());
-                self.entry.place = Some(place);
+                self.entry.place = place;
                 self.runs.write(&self.entry)?;
                 return Ok(true);
             }
@@ -330,6 +333,12 @@ impl Turn {
             self.command(starts)
         };
         match end {
+            End::Refused | End::Unstarted(_)
+                if self.entry.what.github == Some(Host::Linux) =>
+            {
+                self.entry.what.github = None;
+                return self.anew().map(Some);
+            }
             End::Refused if let Some(tried) = tried => {
                 self.entry.shut = Some(self.runs.refused(tried, clock.now().into())?);
                 return self.anew().map(Some);
@@ -483,6 +492,7 @@ impl Turn {
         };
         let ends = match what.server {
             Some(_) => "not run",
+            None if what.github.is_some() => "at the other machine",
             None => "here",
         };
         if let Err(error) = writeln!(

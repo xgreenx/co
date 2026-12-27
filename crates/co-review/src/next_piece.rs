@@ -45,8 +45,8 @@ use crate::{
 
 /// So long a piece is not named to a member again.
 pub(crate) const NAMED: SignedDuration = SignedDuration::from_hours(24);
-/// So long an offered row waits for a taker before its task's lead hears of it, and a turn's end names a row that nobody
-/// else heard of first.
+/// So long who heard of a free row has to take it before the next member hears of it, by an offer or as a turn ends, and
+/// before its task's lead does where nobody is left.
 pub const OFFERED: SignedDuration = SignedDuration::from_mins(3);
 
 /// `piece.next`: the caller's next piece, as the line it reads; none where there is none to name.
@@ -254,8 +254,9 @@ impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
     /// it. Only for a member the company names next pieces to, none under the owner's hold, none while it has a last look,
     /// and none before a fresh conversation that the company asks of it: its own rows that it can start, else those that
-    /// `co take` gives it, but for one it gave back, the free ones before those that name another member; of each, those
-    /// first that nobody else heard of in the last [`OFFERED`], in the one order that rows are offered in.
+    /// `co take` gives it, but for one it gave back, the free ones before those that name another member; of each, in the
+    /// one order that rows are offered in. A free one is left out while as many others as the settings let hear at a time
+    /// heard of it in the last [`OFFERED`].
     pub fn next_piece(
         &self,
         looking: &Looking<'_>,
@@ -308,11 +309,18 @@ impl Company<'_> {
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
         let hearers = named.iter().filter(|one| one.at >= lately).copied();
         let hearers: Vec<Named<'_>> = hearers.chain(on_the_way.since(lately)).collect();
+        let at_once = self.config.routing.calls_at_once.get();
         let offered = |piece: &FreeRow| {
-            let mut others = hearers.iter().filter(|one| one.member != member.session);
-            others.any(|one| one.is(piece))
+            let others = hearers.iter().filter(|one| one.member != member.session);
+            let others: BTreeSet<&str> = others
+                .filter(|one| one.is(piece))
+                .map(|one| one.member)
+                .collect();
+            others.len()
         };
-        free.retain(|piece| new(piece) && !board.gave_back(piece, member));
+        free.retain(|piece| {
+            new(piece) && !board.gave_back(piece, member) && offered(piece) < at_once
+        });
         free.sort_by_key(|piece| (piece.meant_for().is_some(), offered(piece)));
         let next = own
             .into_iter()

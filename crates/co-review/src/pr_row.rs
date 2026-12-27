@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{
+    NamesChange,
     PrJoined,
     PrMends,
     PrRow,
@@ -129,7 +130,7 @@ impl fmt::Display for RowLine<'_> {
                 let (after, row) = (&taken.task, taken.row.id());
                 writeln!(f, "{pr} is for row {row}, which is yours now.")?;
                 let mut before = after
-                    .rows_of(pr)
+                    .rows_of(*pr)
                     .iter()
                     .map(String::as_str)
                     .filter(|one| *one != row)
@@ -235,17 +236,17 @@ impl Company<'_> {
                 .cloned();
             if let Some(row) = rows.next() {
                 let named = PrRow {
-                    url: pr.clone(),
+                    url: pr.clone().into(),
                     row,
                     beside: held.iter().cloned().chain(rows).collect(),
                 };
                 self.append(write, task_id.as_str(), named.into(), None)?;
             }
-            let new = task.mends.get(pr) != Some(&mended.pr);
+            let new = !task.mends.get(pr).is_some_and(|mends| mended.pr.is(mends));
             if new {
                 let mend = PrMends {
-                    url: pr.clone(),
-                    mends: mended.pr.clone(),
+                    url: pr.clone().into(),
+                    mends: mended.pr.clone().into(),
                 };
                 self.append(write, task_id.as_str(), mend.into(), None)?;
             }
@@ -316,7 +317,7 @@ impl Company<'_> {
                 all.append(&mut new);
                 if task.prs.contains_key(into) {
                     let named = PrRow {
-                        url: into.clone(),
+                        url: into.clone().into(),
                         row,
                         beside: all,
                     };
@@ -325,7 +326,7 @@ impl Company<'_> {
                 }
                 all.push(row);
                 let joined = PrJoined {
-                    url: into.clone(),
+                    url: into.clone().into(),
                     rows: all,
                 };
                 let task = self.append(write, id, joined.into(), None)?;
@@ -554,7 +555,7 @@ impl Company<'_> {
             beside.extend(joined);
             let last = task.last_rows.get(pr).into_iter().flatten();
             let dropped = last.filter(|one| **one != row.id() && !beside.contains(one));
-            roster.keeps_rows(&task, pr, dropped)?;
+            roster.keeps_rows(&task, &pr.name(), dropped)?;
             let begins = match row.cell() {
                 Some(OwnerCell::Free(_) | OwnerCell::Wish(_)) => true,
                 Some(OwnerCell::Only(names)) => names.len() == 1,
@@ -585,7 +586,7 @@ impl Company<'_> {
                 rows = task.last_rows.get(pr).cloned().unwrap_or_default();
                 rows.retain(|one| *one != row && beside.contains(one));
                 let named = PrRow {
-                    url: pr.clone(),
+                    url: pr.clone().into(),
                     row: row.clone(),
                     beside: rows.clone(),
                 };

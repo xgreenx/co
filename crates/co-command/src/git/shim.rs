@@ -145,8 +145,11 @@ impl GitShim<'_> {
         if call.kind() != Some(Kind::Commit) {
             return Ok(None);
         }
+        let Some(bot) = BOT_LOGIN.get() else {
+            return Ok(None);
+        };
         let author = self.ask(call, &["var", "GIT_AUTHOR_IDENT"])?;
-        let app = BOT_LOGIN.trim_end_matches(BOT);
+        let app = bot.trim_end_matches(BOT);
         Ok(author.stdout.starts_with(app.as_bytes()).then(|| {
             format!(
                 "this commit's author is the App, and commits are {OWNER}'s. Drop the name and email you set (`-c \

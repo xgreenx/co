@@ -13,6 +13,7 @@ use std::{
     io::{
         self,
         IsTerminal,
+        Write as _,
     },
     process::ExitCode,
 };
@@ -22,6 +23,12 @@ use tracing_subscriber::{
 };
 
 fn main() -> ExitCode {
+    // `co callers make` has cargo call this program in the compiler's place.
+    if let Some(error) = co_callers::hand_over() {
+        // Standard error may be closed; cargo reads the exit code.
+        writeln!(io::stderr(), "the clippy did not start: {error}").ok();
+        return ExitCode::FAILURE;
+    }
     // Hooks and mods read co's standard error, so it carries warnings and errors unless RUST_LOG asks for more, and
     // colours only on a terminal.
     let (filter, unread) = match EnvFilter::builder()

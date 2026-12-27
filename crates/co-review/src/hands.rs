@@ -85,9 +85,7 @@ impl Route for WriteRoute {
 pub enum Applied {
     /// It looked at it under the store's lock.
     Took(Hand),
-    /// It takes none from this caller, whom it can name as no member.
-    Nobody(String),
-    /// It refuses it.
+    /// It refuses it, as it does every write of a caller that is no member.
     Refused(String),
 }
 
@@ -238,11 +236,14 @@ impl Hands {
             | Body::FeatureSaid(_)
             | Body::Released(_)
             | Body::PlanSplit(_)
+            | Body::RowsDesigned(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_) => Hands::Leads,
             Body::KeptBack(_) => Hands::Keepers,
             Body::Dispatched(_)
             | Body::DispatchStarted(_)
+            | Body::ChangeOpened(_)
+            | Body::ChangeShown(_)
             | Body::Ran(_)
             | Body::Merged(_)
             | Body::Standing(_)

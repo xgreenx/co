@@ -9,6 +9,7 @@ use std::{
 
 use co_core::{
     Body,
+    ChangeName,
     Decision,
     Left,
     PrLinked,
@@ -16,7 +17,6 @@ use co_core::{
     PrRowLeft,
     PrSettled,
     PrState,
-    PullRequestRef,
     PushRef,
     QuestionId,
     Subject,
@@ -315,7 +315,7 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
     let desk = desk()?;
     let url = pull(pr!(21));
     let link = PrLinked {
-        url: url.clone(),
+        url: url.clone().into(),
         author: String::new(),
     };
     desk.write_to(&desk.task, "dev-9", link)?;
@@ -323,7 +323,7 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
         &desk.task,
         "dev-9",
         PrRow {
-            url,
+            url: url.into(),
             row: "A".into(),
             beside: Vec::new(),
         },
@@ -364,7 +364,7 @@ fn a_link_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
         &desk.task,
         "dev-10",
         PrLinked {
-            url: pull(pr!(21)),
+            url: pull(pr!(21)).into(),
             author: String::new(),
         },
     )?;
@@ -394,12 +394,12 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     let [shared, merged] = [pr!(31), pr!(32)].map(pull);
     for url in [&shared, &merged] {
         let link = PrLinked {
-            url: url.clone(),
+            url: url.clone().into(),
             author: String::new(),
         };
         desk.write_to(&desk.task, "dev-9", link)?;
         let named = PrRow {
-            url: url.clone(),
+            url: url.clone().into(),
             row: "B".into(),
             beside: vec!["A".into()],
         };
@@ -409,7 +409,7 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
     desk.write_as(
         "manager",
         PrSettled {
-            url: merged.clone(),
+            url: merged.clone().into(),
             state,
         },
     )?;
@@ -428,12 +428,12 @@ fn a_row_let_go_leaves_the_open_request_that_is_for_others_too() -> Outcome {
         )
     );
     let alone = PrRow {
-        url: shared.clone(),
+        url: shared.clone().into(),
         row: "A".into(),
         beside: Vec::new(),
     };
     let gone = PrRowLeft {
-        url: shared.clone(),
+        url: shared.clone().into(),
         row: "B".into(),
     };
     desk.write_to(&desk.task, "dev-9", alone)?;
@@ -455,12 +455,12 @@ fn a_row_the_stop_holds_stays_in_the_request_it_shares() -> Outcome {
         let desk = desk()?;
         let url = pull(pr!(31));
         let link = PrLinked {
-            url: url.clone(),
+            url: url.clone().into(),
             author: String::new(),
         };
         desk.write_to(&desk.task, "dev-9", link)?;
         let named = PrRow {
-            url: url.clone(),
+            url: url.clone().into(),
             row: "B".into(),
             beside: vec!["A".into()],
         };
@@ -687,23 +687,22 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     );
     let (task, row) = give(None)??;
     assert_eq!(row.owner, "free (developer)");
-    let kept =
-        |task: &Task| -> Outcome<(Option<String>, BTreeMap<PullRequestRef, String>)> {
-            let left = task.row_lefts.get("A").ok_or("no let-go")?;
-            Ok((left.back.clone(), left.handed_on.clone()))
-        };
+    let kept = |task: &Task| -> Outcome<(Option<String>, BTreeMap<ChangeName, String>)> {
+        let left = task.row_lefts.get("A").ok_or("no let-go")?;
+        Ok((left.back.clone(), left.handed_on.clone()))
+    };
     let why = Some("The door comes first.".to_owned());
     assert_eq!(kept(&task)?, (why.clone(), BTreeMap::new()));
 
     desk.co("dev-9").take(desk.id(), "A")?;
     let url = pull(pr!(31));
     let link = PrLinked {
-        url: url.clone(),
+        url: url.clone().into(),
         author: String::new(),
     };
     desk.write_to(&desk.task, "dev-9", link)?;
     let shared = PrRow {
-        url: url.clone(),
+        url: url.clone().into(),
         row: "B".into(),
         beside: vec!["A".into()],
     };
@@ -719,7 +718,7 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
 
     desk.co("dev-9").take(desk.id(), "A")?;
     let named = PrRow {
-        url: url.clone(),
+        url: url.clone().into(),
         row: "A".into(),
         beside: Vec::new(),
     };
@@ -760,7 +759,10 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     let (task, _) = give(Some("dev-12"))??;
     assert_eq!(
         kept(&task)?,
-        (why, BTreeMap::from([(url.clone(), "dev-12".to_owned())]))
+        (
+            why,
+            BTreeMap::from([(url.clone().into(), "dev-12".to_owned())])
+        )
     );
     assert!(task.self_reviewed(&url), "its author read it");
 
@@ -802,11 +804,11 @@ fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     let desk = desk()?;
     let url = pull(pr!(31));
     let link = PrLinked {
-        url: url.clone(),
+        url: url.clone().into(),
         author: String::new(),
     };
     let named = PrRow {
-        url: url.clone(),
+        url: url.clone().into(),
         row: "A".into(),
         beside: Vec::new(),
     };

@@ -17,6 +17,7 @@ mod cli;
 mod closedplaces;
 mod command;
 mod company;
+mod compiler;
 mod contentseats;
 mod context;
 mod costs;

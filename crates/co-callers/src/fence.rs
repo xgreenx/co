@@ -1,0 +1,595 @@
+//! The fence of macOS around the programs that read, fetch and compile code of other people, with nothing of this user's in
+//! reach.
+//!
+//! The system refuses what the fence does not name, to each program inside and to all they start. A watch beside them ends
+//! them all where they pass a bound. They are found by the service that their fence alone lets them look up, so one that
+//! left its group or its parent is found too.
+
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Refuses,
+    RunError,
+    SANDBOX,
+};
+use co_sys::{
+    Bytes,
+    Process,
+    Size,
+};
+use rustix::process::{
+    Pid,
+    Signal,
+    kill_process,
+};
+use std::{
+    collections::BTreeSet,
+    ffi::{
+        CString,
+        OsStr,
+    },
+    fmt::Write as _,
+    fs,
+    hash::{
+        DefaultHasher,
+        Hash as _,
+        Hasher as _,
+    },
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    slice,
+    sync::mpsc::{
+        self,
+        Receiver,
+        RecvTimeoutError,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
+
+/// The ending of the file that stops a build: it stands beside the build's folder and has its name.
+pub const STOP: &str = "stop";
+/// How often the watch looks.
+const LOOK: Duration = Duration::from_secs(1);
+/// How many looks go by from one count of the folder to the next, which reads all of it.
+const LOOKS_A_COUNT: u32 = 5;
+/// How long the ended processes have to go.
+const GONE: Duration = Duration::from_secs(10);
+/// How long to wait before looking again whether they went.
+const AGAIN: Duration = Duration::from_millis(20);
+/// How long a program of the system may take to answer.
+const ASK: Duration = Duration::from_secs(60);
+/// The most that is kept of what a fenced program writes to each of its outputs.
+const OUTPUT: u64 = 256 * 1024 * 1024;
+/// Limits itself, then becomes the program: `$0` is the most processes of this user, `$1` the seconds that a processor may
+/// work for one of them. So one that lost its watch ends too.
+const LIMITED: &str = r#"ulimit -u "$0" && ulimit -t "$1" && shift && exec "$@""#;
+/// The folders of the system and of Apple's compiler: they hold programs, and nothing of a user's.
+const SYSTEM: [&str; 9] = [
+    "/System",
+    "/usr/bin",
+    "/usr/lib",
+    "/usr/libexec",
+    "/usr/share",
+    "/bin",
+    "/sbin",
+    "/Library/Apple",
+    "/Library/Developer",
+];
+/// What else is read of the system: which compiler is chosen, the certificates it trusts, and the libraries that Homebrew
+/// installs, by which build scripts look for one such as OpenSSL. None of its programs starts.
+const CHOSEN: [&str; 5] = [
+    "/private/var/select",
+    "/private/var/db/xcode_select_link",
+    "/private/etc/ssl",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/opt",
+];
+/// What every fence begins with. The system's own rules let a program start; all they allow of writing, of the network and
+/// of other processes' services is taken back.
+const BEGINS: &str = r#"(version 1)
+(deny default)
+(import "system.sb")
+(deny file-write* network* mach-lookup mach-register)
+(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (subpath "/dev/fd"))
+(allow process-fork)
+(allow signal process-info* (target same-sandbox))
+(allow file-read-metadata (literal "/usr") (literal "/private") (literal "/Library") (literal "/Applications"))
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+"#;
+/// The way to other machines, by https alone. `localhost` is each address of this machine but for an IPv4 one written as
+/// IPv6, so nothing goes by IPv6. The services look up a machine's name and judge its certificate, `SecurityServer` for the
+/// git inside cargo. That one opens a keychain too, whose file the fence lets nobody read.
+const OUTSIDE: &str = r#"(allow network-outbound (remote tcp4 "*:443"))
+(deny network-outbound (remote ip "localhost:*"))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
+(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.SecurityServer"))
+"#;
+
+/// Apple's compiler where it came with Xcode, by whatever version stands in the name.
+const XCODE: &str = "(allow file-read* process-exec* file-map-executable (regex #\"^/Applications/Xcode[^/]*[.]app(/|$)\"))\n";
+
+/// How much the fenced programs of one build may take together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    /// The time, from its first step on.
+    pub time: Duration,
+    /// The memory.
+    pub memory: Bytes,
+    /// How many processes run at once.
+    pub processes: u32,
+    /// The folder of the build, with all that was fetched.
+    pub folder: Bytes,
+}
+
+impl Default for Bounds {
+    fn default() -> Bounds {
+        Bounds {
+            time: Duration::from_secs(30 * 60),
+            memory: Bytes(8 * Bytes::GB),
+            processes: 256,
+            folder: Bytes(12 * Bytes::GB),
+        }
+    }
+}
+
+/// Why a fence does not stand.
+#[derive(Debug, thiserror::Error)]
+pub enum FenceError {
+    /// Only macOS has this sandbox, and it starts none inside another.
+    #[error(
+        "the system starts no sandbox here, and code of other people compiles in one alone: {0}"
+    )]
+    NoSandbox(String),
+    /// A path that no rule can name.
+    #[error("{}: its name is no text", .0.display())]
+    NoText(PathBuf),
+    /// Programs of an earlier build of this folder still run.
+    #[error("programs of an earlier build do not end: {0}")]
+    Remain(io::Error),
+    /// A folder was not made.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// Which.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+}
+
+impl Refuses for FenceError {}
+
+/// What the programs of one command may do in a fence, beyond what it allows each.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct May {
+    /// The folders and files whose programs start, and which are read.
+    pub(crate) starts: Vec<PathBuf>,
+    /// Whether those of the system and Apple's compiler start too.
+    pub(crate) system: bool,
+    /// The folders below which they write.
+    pub(crate) writes: Vec<PathBuf>,
+    /// Whether they reach other machines, by https alone.
+    pub(crate) outside: bool,
+}
+
+/// The fence around the programs of one build.
+#[derive(Clone, Debug)]
+pub(crate) struct Fence {
+    /// What each of them reads.
+    reads: Vec<PathBuf>,
+    /// For what is written for a moment, which each may: the programs' home too.
+    moment: PathBuf,
+    inside: Inside,
+}
+
+impl Fence {
+    /// The fence of the build whose own folder is `folder` and that `began` then: its programs read `reads` too. Each path
+    /// is the one without links. Nothing runs in it yet, and what an earlier build of this folder left is ended.
+    pub(crate) fn around(
+        folder: &Path,
+        reads: Vec<PathBuf>,
+        (bounds, began): (Bounds, Instant),
+        runner: &dyn CommandRunner,
+    ) -> Result<Fence, FenceError> {
+        let inside = Inside::of(folder, bounds, began);
+        inside.end().map_err(FenceError::Remain)?;
+        let moment = folder.join("moment");
+        if moment.exists() {
+            fs::remove_dir_all(&moment).map_err(io_at(&moment))?;
+        }
+        fs::create_dir_all(&moment).map_err(io_at(&moment))?;
+        let fence = Fence {
+            reads,
+            moment,
+            inside,
+        };
+        let nothing = Command::new(["/usr/bin/true".to_owned()], ASK)
+            .cwd(folder)
+            .env(fence.env(&[]));
+        let system = May {
+            system: true,
+            ..May::default()
+        };
+        match runner.run(&fence.command(&nothing, &system)?) {
+            Ok(done) if done.succeeded() => Ok(fence),
+            Ok(done) => Err(FenceError::NoSandbox(done.said())),
+            Err(error) => Err(FenceError::NoSandbox(error.to_string())),
+        }
+    }
+
+    /// Where the programs write for a moment.
+    pub(crate) fn moment(&self) -> &Path {
+        &self.moment
+    }
+
+    /// The environment of a fenced program, which finds others in `folders` first: nothing of this process's own.
+    pub(crate) fn env(&self, folders: &[&Path]) -> Env {
+        let system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(Path::new);
+        let path: Vec<&OsStr> = folders
+            .iter()
+            .chain(&system)
+            .map(|folder| folder.as_os_str())
+            .collect();
+        let moment = self.moment.as_os_str();
+        let set = [
+            ("PATH", path.join(OsStr::new(":"))),
+            ("HOME", moment.into()),
+            ("TMPDIR", moment.into()),
+        ];
+        Env(set
+            .into_iter()
+            .map(|(name, value)| (name.into(), value))
+            .collect())
+    }
+
+    /// What runs commands here that do what they `may`. Each names its program by the path without links.
+    pub(crate) fn lets<'f>(
+        &'f self,
+        may: May,
+        runner: &'f dyn CommandRunner,
+    ) -> Runs<'f> {
+        Runs {
+            fence: self,
+            may,
+            runner,
+        }
+    }
+
+    /// `command` as it starts in the fence.
+    fn command<'l>(
+        &self,
+        command: &Command<'l>,
+        may: &May,
+    ) -> Result<Command<'l>, FenceError> {
+        let running = Process::of_user().map_or(0, |all| all.len());
+        let most = running + self.inside.bounds.processes as usize;
+        let lead = [
+            "/bin/bash",
+            "-c",
+            LIMITED,
+            &most.to_string(),
+            &self.inside.bounds.time.as_secs().max(1).to_string(),
+            SANDBOX,
+            "-p",
+            &self.profile(may)?,
+        ]
+        .map(str::to_owned);
+        let argv = lead.into_iter().chain(command.argv().iter().cloned());
+        Ok(command.clone().with_argv(argv).guest(OUTPUT))
+    }
+
+    /// The rules for programs that do what they `may`.
+    fn profile(&self, may: &May) -> Result<String, FenceError> {
+        let mut rules = BEGINS.to_owned();
+        let system = SYSTEM.iter().map(Path::new);
+        let starts: Vec<&Path> = may
+            .starts
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(system.clone().filter(|_| may.system))
+            .collect();
+        let writes: Vec<&Path> = may
+            .writes
+            .iter()
+            .chain([&self.moment])
+            .map(PathBuf::as_path)
+            .collect();
+        let reads: Vec<&Path> = system
+            .chain(CHOSEN.iter().map(Path::new))
+            .chain(self.reads.iter().map(PathBuf::as_path))
+            .chain(starts.iter().copied())
+            .chain(writes.iter().copied())
+            .collect();
+        let above: BTreeSet<&Path> = reads
+            .iter()
+            .flat_map(|path| path.ancestors().skip(1))
+            .collect();
+        rules.allow("file-read*", "subpath", &reads)?;
+        rules.allow("file-read-metadata", "literal", above)?;
+        if !starts.is_empty() {
+            rules.allow("process-exec* file-map-executable", "subpath", &starts)?;
+        }
+        if may.system {
+            rules.push_str(XCODE);
+        }
+        rules.allow("file-write*", "subpath", &writes)?;
+        // Else a link could take the place of the folder itself, and lead who reads it later elsewhere.
+        rules.deny("file-write*", "literal", &writes)?;
+        if may.outside {
+            rules.push_str(OUTSIDE);
+        }
+        let mark = self.inside.mark.to_string_lossy();
+        rules.allow("mach-lookup", "global-name", [Path::new(mark.as_ref())])?;
+        Ok(rules)
+    }
+}
+
+/// What runs commands in a fence.
+pub(crate) struct Runs<'f> {
+    fence: &'f Fence,
+    may: May,
+    runner: &'f dyn CommandRunner,
+}
+
+impl CommandRunner for Runs<'_> {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let program = command.argv().first().cloned().unwrap_or_default();
+        let fenced =
+            self.fence
+                .command(command, &self.may)
+                .map_err(|error| RunError::Spawn {
+                    program: program.clone(),
+                    source: io::Error::other(error),
+                })?;
+        let inside = &self.fence.inside;
+        let began = Instant::now();
+        let (done, watched) = thread::scope(|scope| {
+            let (ran, ended) = mpsc::channel::<()>();
+            let watch = scope.spawn(move || inside.watch(&ended));
+            let done = self.runner.run(&fenced);
+            drop(ran);
+            (done, watch.join())
+        });
+        inside.end().map_err(|source| RunError::Wait {
+            program: program.clone(),
+            source,
+        })?;
+        let ended = |why: String| RunError::Failed {
+            program: program.clone(),
+            code: None,
+            stderr: format!("error: {why}"),
+        };
+        let Ok(Watched { passed, most }) = watched else {
+            return Err(ended("nothing watched over it".to_owned()));
+        };
+        let step = command.argv().get(1);
+        tracing::info!(%program, step, took = ?began.elapsed(), memory = %most, "a fenced step ended");
+        if let Some(bound) = passed {
+            return Err(ended(bound));
+        }
+        Ok(Done { program, ..done? })
+    }
+}
+
+/// What the watch over one command saw.
+#[derive(Clone, Debug)]
+struct Watched {
+    /// The bound that its programs passed.
+    passed: Option<String>,
+    /// The most memory that they held at one look.
+    most: Bytes,
+}
+
+/// The processes inside one build's fences.
+#[derive(Clone, Debug)]
+struct Inside {
+    /// The service that a program inside may look up, and none outside a fence is refused. Nobody offers it.
+    mark: CString,
+    /// One that a program inside may not look up, as any but its own.
+    other: CString,
+    bounds: Bounds,
+    folder: PathBuf,
+    /// A file that ends them once it is there. It stands beside the folder, where nothing inside may write.
+    stop: PathBuf,
+    /// When the time is over.
+    until: Instant,
+}
+
+impl Inside {
+    fn of(folder: &Path, bounds: Bounds, began: Instant) -> Inside {
+        // By the folder, so that the next build there finds what one left whose watch was itself ended.
+        let mut hash = DefaultHasher::new();
+        folder.hash(&mut hash);
+        let mark = format!("co.fence.{:016x}", hash.finish());
+        Inside {
+            other: CString::new(format!("{mark}.other")).unwrap_or_default(),
+            mark: CString::new(mark).unwrap_or_default(),
+            bounds,
+            stop: folder.with_extension(STOP),
+            folder: folder.to_owned(),
+            until: began + bounds.time,
+        }
+    }
+
+    /// Those that run now.
+    fn running(&self) -> io::Result<Vec<Process>> {
+        let mut all = Process::of_user()?;
+        all.retain(|process| {
+            process.may_look_up(&self.other) == Some(false)
+                && process.may_look_up(&self.mark) == Some(true)
+        });
+        Ok(all)
+    }
+
+    /// Waits until the program `ended`, and ends all that runs inside once it passes a bound.
+    fn watch(&self, ended: &Receiver<()>) -> Watched {
+        let mut most = Bytes(0);
+        for look in 0_u32.. {
+            if ended.recv_timeout(LOOK) != Err(RecvTimeoutError::Timeout) {
+                break;
+            }
+            if let Some(bound) = self.passed(look, &mut most) {
+                // What still runs is ended once more after the program, and told there.
+                self.end().ok();
+                return Watched {
+                    passed: Some(bound),
+                    most,
+                };
+            }
+        }
+        Watched { passed: None, most }
+    }
+
+    /// The bound that they pass; one that cannot be read is passed. `most` grows to the memory that they hold.
+    fn passed(&self, look: u32, most: &mut Bytes) -> Option<String> {
+        let Bounds {
+            time,
+            memory,
+            processes,
+            folder,
+        } = self.bounds;
+        if self.stop.exists() {
+            return Some("it was stopped".to_owned());
+        }
+        if Instant::now() >= self.until {
+            return Some(format!("it took longer than {time:?}"));
+        }
+        let Ok(running) = self.running() else {
+            return Some("its processes could not be counted".to_owned());
+        };
+        if running.len() > processes as usize {
+            return Some(format!("it ran more than {processes} processes at once"));
+        }
+        let held: u64 = running.iter().filter_map(|process| process.memory()).sum();
+        *most = (*most).max(Bytes(held));
+        if held > memory.0 {
+            return Some(format!("it took more than {memory} of memory"));
+        }
+        if !look.is_multiple_of(LOOKS_A_COUNT) {
+            return None;
+        }
+        match Size::of(slice::from_ref(&self.folder)) {
+            Ok(bytes) if bytes <= folder.0 => None,
+            Ok(_) => Some(format!("it wrote more than {folder}")),
+            Err(_) => Some("what it wrote could not be counted".to_owned()),
+        }
+    }
+
+    /// Ends all that runs inside, and waits until it is gone. Each is stopped before any is ended: one that runs on could
+    /// start another meanwhile.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system announces the end of its own children alone"
+    )]
+    fn end(&self) -> io::Result<()> {
+        let until = Instant::now() + GONE;
+        loop {
+            let mut stopped = BTreeSet::new();
+            loop {
+                let mut running = self.running()?;
+                running.retain(|process| stopped.insert(process.0));
+                if running.is_empty() {
+                    break;
+                }
+                for process in running {
+                    process.send(Signal::STOP);
+                }
+            }
+            if stopped.is_empty() {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err(io::Error::other(format!("{} still run", stopped.len())));
+            }
+            for pid in stopped {
+                Process(pid).send(Signal::KILL);
+            }
+            thread::sleep(AGAIN);
+        }
+    }
+}
+
+/// A process that is told to do something.
+trait Told {
+    /// Sends it `signal`; one that is gone needs none.
+    fn send(self, signal: Signal);
+}
+
+impl Told for Process {
+    fn send(self, signal: Signal) {
+        if let Some(pid) = Pid::from_raw(self.0) {
+            kill_process(pid, signal).ok();
+        }
+    }
+}
+
+/// The rules of a sandbox as they are written.
+trait Rules {
+    /// Adds the rule that `does` what stands before it to each of `paths`, by the filter `by`.
+    fn rule<'p>(
+        &mut self,
+        does: &str,
+        by: &str,
+        paths: impl IntoIterator<Item = impl AsRef<Path> + 'p>,
+    ) -> Result<(), FenceError>;
+
+    /// Allows `operations` on each of `paths`.
+    fn allow<'p>(
+        &mut self,
+        operations: &str,
+        by: &str,
+        paths: impl IntoIterator<Item = impl AsRef<Path> + 'p>,
+    ) -> Result<(), FenceError> {
+        self.rule(&format!("allow {operations}"), by, paths)
+    }
+
+    /// Denies `operations` on each of `paths`.
+    fn deny<'p>(
+        &mut self,
+        operations: &str,
+        by: &str,
+        paths: impl IntoIterator<Item = impl AsRef<Path> + 'p>,
+    ) -> Result<(), FenceError> {
+        self.rule(&format!("deny {operations}"), by, paths)
+    }
+}
+
+impl Rules for String {
+    fn rule<'p>(
+        &mut self,
+        does: &str,
+        by: &str,
+        paths: impl IntoIterator<Item = impl AsRef<Path> + 'p>,
+    ) -> Result<(), FenceError> {
+        write!(self, "({does}").ok();
+        for path in paths {
+            let path = text(path.as_ref())?
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
+            write!(self, " ({by} \"{path}\")").ok();
+        }
+        self.push_str(")\n");
+        Ok(())
+    }
+}
+
+fn text(path: &Path) -> Result<&str, FenceError> {
+    path.to_str()
+        .ok_or_else(|| FenceError::NoText(path.to_owned()))
+}
+
+/// Of a path, the error that names it.
+fn io_at(path: &Path) -> impl FnOnce(io::Error) -> FenceError + '_ {
+    move |source| FenceError::Io {
+        path: path.to_owned(),
+        source,
+    }
+}

@@ -41,7 +41,7 @@ impl Ahead for KeptCarry {
             let listing = store.tasks()?;
             let open = listing.iter().filter(|task| task.open());
             let prs: Vec<(&Task, &PullRequestRef)> = open
-                .flat_map(|task| task.unsettled().map(move |pr| (task, pr)))
+                .flat_map(|task| task.unsettled_prs().map(move |pr| (task, pr)))
                 .collect();
             let asked: Vec<&PullRequestRef> = prs.iter().map(|(_, pr)| *pr).collect();
             let next = AtomicUsize::new(0);

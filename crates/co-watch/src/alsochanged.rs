@@ -93,8 +93,8 @@ impl NamedFiles {
         }
         // The name of a repository reads as a path too.
         named.files.retain(|path| !task.repos.contains(path));
-        let known = task.unsettled_links().filter(|(request, author)| {
-            let mut rows = task.rows_of(request).iter();
+        let known = task.unsettled_pr_links().filter(|(request, author)| {
+            let mut rows = task.rows_of(*request).iter();
             *author == taker || rows.any(|row| taken.contains(row.as_str()))
         });
         named.known = known.map(|(request, _)| request.clone()).collect();
@@ -116,7 +116,8 @@ impl NamedFiles {
             .repos
             .iter()
             .filter_map(|repo| reviewed.under_review(repo));
-        let unknown = requests.flatten().map(|request| request.pr);
+        let ready = requests.flatten().filter(|request| !request.draft);
+        let unknown = ready.map(|request| request.pr);
         for request in unknown.filter(|request| !self.known.contains(request)) {
             let Some(traces) = TraceShelf::of(state, &request).newest()? else {
                 continue;

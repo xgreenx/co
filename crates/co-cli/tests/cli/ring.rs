@@ -21,6 +21,7 @@ use std::{
         PathBuf,
     },
     process::{
+        Child,
         Command,
         Stdio,
     },
@@ -496,24 +497,58 @@ fn a_ringer_follows_the_staff_log() {
         .expect("a temporary folder");
     let staff = dir.path().join("tasks").join(FOLDER);
     fs::create_dir_all(&staff).expect("the staff folder");
-    let mut ringer = Command::new(env!("CARGO_BIN_EXE_co"))
-        .args(["msg", "ring", "--tasks"])
-        .arg(dir.path().join("tasks"))
-        .env("HOME", dir.path())
-        .env("RUST_LOG", "info")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the ringer");
-    let said = Said::of(ringer.stderr.take().expect("its errors"));
-    let rings = said.until(RINGING, STARTS_WITHIN);
+    let ringer = Ringer::start(dir.path());
+    let rings = ringer.said.until(RINGING, STARTS_WITHIN);
     fs::write(staff.join("events.jsonl"), "").expect("the staff log");
-    let follows = said.until("followed again", STARTS_WITHIN);
-    ringer.kill().expect("the ringer stops");
-    ringer.wait().expect("its status");
+    let follows = ringer.said.until("followed again", STARTS_WITHIN);
+    ringer.stop();
     rings.expect("the ringer rings");
     follows.expect("it follows the staff log");
+}
+
+/// The sessions a ringer starts are given the main checkout's settings file, which its first line names. Break: hand
+/// none over, and each session runs without that file's hooks and rules, and nothing says so.
+#[test]
+fn a_ringer_names_the_settings_file_its_sessions_are_given() {
+    let dir = tempfile::Builder::new()
+        .prefix("ring")
+        .tempdir_in("/tmp")
+        .expect("a temporary folder");
+    fs::create_dir_all(dir.path().join("tasks")).expect("a store folder");
+    let ringer = Ringer::start(dir.path());
+    let named = ringer.said.until("/.claude/settings.json", STARTS_WITHIN);
+    ringer.stop();
+    named.expect("the ringer names the file");
+}
+
+/// A running `co msg ring` over the store in its home's `tasks`, and what it says.
+struct Ringer {
+    child: Child,
+    said: Said,
+}
+
+impl Ringer {
+    /// Starts it in `home`.
+    fn start(home: &Path) -> Ringer {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["msg", "ring", "--tasks"])
+            .arg(home.join("tasks"))
+            .env("HOME", home)
+            .env("RUST_LOG", "info")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the ringer");
+        let said = Said::of(child.stderr.take().expect("its errors"));
+        Ringer { child, said }
+    }
+
+    /// Stops it and waits for its end.
+    fn stop(mut self) {
+        self.child.kill().expect("the ringer stops");
+        self.child.wait().expect("its status");
+    }
 }
 
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.

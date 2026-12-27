@@ -436,7 +436,7 @@ impl TaskSettles for Recording {
     ) -> Result<(), Refusal> {
         for &(pr, state) in states {
             let settled = PrSettled {
-                url: pr.clone(),
+                url: pr.clone().into(),
                 state,
             };
             let writer = Writer {
@@ -1405,7 +1405,7 @@ impl Links for TaskFolder {
 
     fn link_as(&self, member: &str, task: &str, url: &str) {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.append(task, &session(member), linked.into(), None)
@@ -1712,7 +1712,7 @@ fn a_merge_told_and_recorded_is_told_at_no_later_event() {
 fn a_merge_a_verdict_recorded_is_told_at_its_event() {
     let recorded = |folder: &TaskFolder, task: &Task| {
         let merged = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         };
         folder
@@ -1941,7 +1941,7 @@ fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
         let judged = |folder: &TaskFolder, task: &Task| {
             folder.approve(&task.id, "local_peer", BEFORE);
             let settled = PrSettled {
-                url: pull(URL),
+                url: pull(URL).into(),
                 state,
             };
             let settled =
@@ -2407,7 +2407,7 @@ fn a_merge_is_recorded_in_each_task_whose_row_went_into_the_pr_and_told_once() {
         let watched = Watched::with(github, false, |folder, _| {
             let other = folder.create("Another", &session("local_manager")).id;
             let joined = PrJoined {
-                url: pull(URL),
+                url: pull(URL).into(),
                 rows: vec!["Crumb".to_owned()],
             };
             folder
@@ -2436,7 +2436,7 @@ fn a_reopened_pr_is_recorded_open_in_its_task() {
     };
     let closed = |folder: &TaskFolder, task: &Task| {
         let settled = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Closed,
         };
         folder
@@ -4679,7 +4679,7 @@ fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
                 said: TakeSaid::default(),
             };
             let linked = PrRow {
-                url: pull(&pr(12)),
+                url: pull(&pr(12)).into(),
                 row: "Menu".to_owned(),
                 beside: Vec::new(),
             };

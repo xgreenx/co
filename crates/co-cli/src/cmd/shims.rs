@@ -83,7 +83,10 @@ use crate::{
     Command,
     Company,
     Context,
-    cmd::env_file::EnvFile,
+    cmd::env_file::{
+        EnvFile,
+        StartLine,
+    },
 };
 
 mod git;
@@ -94,8 +97,8 @@ use git::GitArgs;
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
 pub enum ShimsArgs {
-    /// SessionStart: puts the checkout's bin/shims, and bin/builds where it has one, first on PATH for every Bash
-    /// command of the session, or says what belongs there when it is missing, and says which git variable the session
+    /// SessionStart: has the daemon put the checkout's bin/shims, and bin/builds where it has one, first on PATH for
+    /// every Bash command of the session, or says why PATH stays as it is, and says which git variable the session
     /// was given otherwise than co's git settings, and when the file they include for the clones of public repositories
     /// is not the one co prints. Without `app.toml` the company has no App, and neither is said.
     Shims,
@@ -162,10 +165,14 @@ impl Command for ShimsArgs {
                         checkout.shims().display()
                     )
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
-                } else if let Some(env_file) = EnvFile::of(env) {
-                    env_file.append(&checkout.export()).map_err(|e| {
-                        Refusal::new(format!("shims: {}: {e}", env_file.0.display()))
-                    })?;
+                } else if let Some(env_file) = EnvFile::of(env)
+                    && let Err(why) = ctx.company.starts(env_file, StartLine::Path)
+                {
+                    writeln!(
+                        ctx.out,
+                        "co shims: PATH stays as it is, so git and gh are not the company's in this session: {why}"
+                    )
+                    .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 }
                 Ok(ExitCode::SUCCESS)
             }
@@ -175,11 +182,11 @@ impl Command for ShimsArgs {
     }
 }
 
-/// The checkout this binary lives in, as `bin/co` finds its own: the folder above its `bin`, its links resolved.
-pub struct Checkout(PathBuf);
+/// A checkout with a `bin` of the company's programs.
+pub struct Checkout(pub PathBuf);
 
 impl Checkout {
-    /// The checkout of the running binary.
+    /// The checkout this binary lives in, as `bin/co` finds its own: the folder above its `bin`, its links resolved.
     pub fn of_binary() -> io::Result<Checkout> {
         let binary = env::current_exe()?.canonicalize()?;
         binary
@@ -195,7 +202,7 @@ impl Checkout {
     }
 
     /// The folder of the programs that stand before the real ones on PATH.
-    fn shims(&self) -> PathBuf {
+    pub fn shims(&self) -> PathBuf {
         self.0.join("bin").join("shims")
     }
 
@@ -549,11 +556,18 @@ impl RealGh<'_> {
                     &cwd,
                 )?;
                 let rules = self.company.lint_rules()?;
-                if let Some(refused) =
-                    self.linted(&own).and_then(|linted| linted.refused(&rules))
-                {
+                let linted = self.linted(&own);
+                if let Some(refused) = linted.and_then(|linted| linted.refused(&rules)) {
                     return Ok(Some(format!(
                         "{} stays a draft until each of these is mended:\n{refused}",
+                        own.reference
+                    )));
+                }
+                if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
+                    return Ok(Some(format!(
+                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
+                         its way. Send the command again in a minute or two; it goes through once they have looked, or \
+                         once the build gives them nothing to look at",
                         own.reference
                     )));
                 }

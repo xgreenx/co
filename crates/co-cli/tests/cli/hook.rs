@@ -28,11 +28,14 @@ use co_cli::{
             ToolResponse,
         },
         failed::LIMIT,
+        lines::Lines,
     },
 };
 use co_command::git::GitSettings;
 use co_core::{
+    Compaction,
     Env,
+    Home,
     company::CHECKOUT,
 };
 use serde::Deserialize;
@@ -69,6 +72,10 @@ fn the_printed_settings_call_co_s_own_commands_with_its_git_settings()
         String::from_utf8_lossy(&out.stderr)
     );
     let settings: Settings = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(
+        settings.env.get(Compaction::VARIABLE).map(String::as_str),
+        Some("400000")
+    );
     let env = settings
         .env
         .into_iter()
@@ -83,6 +90,7 @@ fn the_printed_settings_call_co_s_own_commands_with_its_git_settings()
         [
             "PostToolUse",
             "PostToolUseFailure",
+            "PreCompact",
             "PreToolUse",
             "SessionStart",
             "Stop",
@@ -106,6 +114,59 @@ fn the_printed_settings_call_co_s_own_commands_with_its_git_settings()
         let args = args.strip_suffix(" || true").unwrap_or(args);
         Cli::try_parse_from(["co"].into_iter().chain(args.split(' ')))
             .map_err(|e| format!("{args}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The manager's compaction waits until its conversation has its role's size, and nobody else's does. A subagent's does
+/// not, whose context the transcript does not count, nor one of a model with a smaller context, nor one whose size does
+/// not read. Breaks: hold at the size itself, hold whoever has no size of its own, or leave out the half of the window.
+#[test]
+fn a_compaction_waits_until_the_conversation_has_its_role_s_size()
+-> Result<(), Box<dyn Error>> {
+    let home = tempfile::tempdir()?;
+    let transcript = home.path().join("a.jsonl");
+    let compact = |role: Option<&str>, context: &str, more: &str| {
+        Lines::of(&Home::at(home.path())).renew("c-1", role)?;
+        fs::write(&transcript, format!("{context}\n"))?;
+        let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["hook", "compact"])
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = format!(
+            r#"{{"session_id":"c-1","hook_event_name":"PreCompact","trigger":"auto","transcript_path":{:?}{more}}}"#,
+            transcript
+        );
+        hook.stdin
+            .take()
+            .ok_or("no standard input")?
+            .write_all(input.as_bytes())?;
+        let out = hook.wait_with_output()?;
+        assert!(out.status.success(), "{out:?}");
+        Ok::<_, Box<dyn Error>>(String::from_utf8(out.stdout)?)
+    };
+    let holding = |tokens: u64| {
+        format!(
+            r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":2,"cache_read_input_tokens":{}}}}}}}"#,
+            tokens - 2
+        )
+    };
+    assert_eq!(
+        compact(Some("manager"), &holding(599_999), "")?,
+        "{\"decision\":\"block\",\"reason\":\"the conversation holds 599999 tokens, and its role's is compacted at \
+         600000\"}\n"
+    );
+    for (role, context, more) in [
+        (Some("manager"), holding(600_000), ""),
+        (Some("manager"), holding(199_999), ""),
+        (Some("manager"), holding(500_000), r#","agent_id":"a-1""#),
+        (Some("manager"), "no call yet".to_owned(), ""),
+        (Some("developer"), holding(380_000), ""),
+        (None, holding(380_000), ""),
+    ] {
+        assert_eq!(compact(role, &context, more)?, "", "{role:?} {context}");
     }
     Ok(())
 }

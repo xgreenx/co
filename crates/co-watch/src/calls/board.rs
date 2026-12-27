@@ -59,6 +59,7 @@ use co_messages::{
     send::Sending,
 };
 use co_store::task::Turn;
+use jiff::Timestamp;
 use regex::Regex;
 use serde::{
     Deserialize,
@@ -66,7 +67,10 @@ use serde::{
 };
 use thiserror::Error;
 
-use super::Words;
+use super::{
+    NEXT,
+    Words,
+};
 use crate::{
     duty::{
         News,
@@ -111,6 +115,9 @@ pub struct OpenSeat {
     /// The sessions of those who heard that it is open.
     #[serde(skip)]
     pub heard: BTreeSet<String>,
+    /// When the last of them heard.
+    #[serde(skip)]
+    pub asked: Option<At>,
     /// The session of who gave the last verdict for it.
     #[serde(skip)]
     pub last: Option<String>,
@@ -123,6 +130,12 @@ impl OpenSeat {
     /// Whether `member` may take it now.
     pub(crate) fn free_for(&self, member: &str) -> bool {
         self.to.is_none() && self.able.contains(member)
+    }
+
+    /// Whether those who heard of it had their time to take it at `now`.
+    fn next_hears(&self, now: Timestamp) -> bool {
+        self.asked
+            .is_none_or(|asked| Timestamp::from(asked) + NEXT <= now)
     }
 }
 
@@ -163,6 +176,16 @@ impl CallBoard {
         self.drafts.lock().whole().get(pr).cloned()
     }
 
+    /// The role as which `member` has a seat of the design `pr`, a draft still; none where they have none.
+    pub(crate) fn designs(&self, pr: &PullRequestRef, member: &str) -> Option<String> {
+        self.drafted(pr)?;
+        let seats = self.seats(pr)?.seats;
+        let seat = seats
+            .into_iter()
+            .find(|seat| seat.to.as_deref() == Some(member))?;
+        seat.group.into_iter().next()
+    }
+
     /// The open seats of `pr`; none where the duty calls nobody for it.
     pub fn seats(&self, pr: &PullRequestRef) -> Option<Followed> {
         self.followed.lock().whole().get(pr).cloned()
@@ -173,15 +196,20 @@ impl CallBoard {
         self.turn.lock().whole()
     }
 
-    /// Who heard since the last pass, or at it, that the seat of `group` on `pr` is open.
-    pub(crate) fn heard(&self, pr: &PullRequestRef, group: &Group) -> BTreeSet<String> {
+    /// Who heard since the last pass, or at it, that the seat of `group` on `pr` is open, and when the last of them did.
+    pub(crate) fn heard(
+        &self,
+        pr: &PullRequestRef,
+        group: &Group,
+    ) -> (BTreeSet<String>, Option<At>) {
         let followed = self.followed.lock().whole();
         let seats = followed.get(pr).map(|followed| followed.seats.as_slice());
         let seat = seats
             .unwrap_or_default()
             .iter()
             .find(|seat| seat.group == *group);
-        seat.map(|seat| seat.heard.clone()).unwrap_or_default()
+        seat.map(|seat| (seat.heard.clone(), seat.asked))
+            .unwrap_or_default()
     }
 
     /// What the ask of who reads for the seat of `group` on `pr` says; none while nobody does.
@@ -399,7 +427,7 @@ impl Route for ReadingRoute {
 }
 
 /// `calls.hear`: what the caller hears of the seat that has waited longest of those it may take and did not hear of; none
-/// where there is none.
+/// where there is none, or while another member who just heard of it has time to take it.
 pub struct HearRoute;
 
 impl Route for HearRoute {
@@ -446,6 +474,8 @@ pub struct SeatTakes {
     pub board: CallBoard,
     /// Logs the ask of who takes one.
     pub sends: WatcherSends,
+    /// Has the duty look again once a member heard of one.
+    pub news: CallNews,
 }
 
 impl SeatTakes {
@@ -517,12 +547,20 @@ impl Answer<HearRoute> for SeatTakes {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Option<String>, Refusal> {
         let member = asking.member.as_str();
         let turn = self.board.turn();
-        let new = |_: &PullRequestRef, seat: &OpenSeat| !seat.heard.contains(member);
+        let now = self.sends.clock.now();
+        let new = |_: &PullRequestRef, seat: &OpenSeat| {
+            !seat.heard.contains(member) && seat.next_hears(now)
+        };
         let offer = self.board.oldest(member, new, |_, seat| {
             seat.heard.insert(member.to_owned());
+            seat.asked = Some(now.into());
             seat.words.offer.clone()
         });
         drop(turn);
+        if offer.is_some() {
+            // The next one hears of it by a pass, which counts from now.
+            self.news.all();
+        }
         Ok(offer)
     }
 }

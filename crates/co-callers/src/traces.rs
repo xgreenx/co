@@ -1,8 +1,6 @@
 //! Every way between a change and the entry points that reach it, kept as the graph they lie in: the ways can be more than
 //! anybody counts, the graph stays small, and each way is read from it again.
 
-#[cfg(doc)]
-use crate::Changed;
 use crate::{
     Entry,
     Kind,
@@ -49,8 +47,6 @@ pub struct Traces {
     /// Who made that index.
     #[serde(default, skip_serializing_if = "Source::is_run")]
     pub source: Source,
-    /// How many commits the change's base holds that the index does not know.
-    pub behind: u32,
     /// What is missing from the index, a sentence each.
     #[serde(default)]
     pub gaps: Vec<String>,
@@ -71,9 +67,6 @@ struct Node {
     changed: bool,
     #[serde(default)]
     entry: Option<Known>,
-    /// As in [`Changed::open_end`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    open_end: Option<String>,
 }
 
 /// A changed name, wherever it stands or at one place alone.
@@ -143,12 +136,7 @@ impl fmt::Display for Count {
 }
 
 impl Traces {
-    pub(crate) fn of(
-        above: &Above<'_, '_>,
-        head: Sha,
-        index: &Index,
-        behind: u32,
-    ) -> Traces {
+    pub(crate) fn of(above: &Above<'_, '_>, head: Sha, index: &Index) -> Traces {
         let graph = above.graph;
         let starts: BTreeSet<u32> = graph.starts().collect();
         // What has an entry point above it, and each changed name.
@@ -165,7 +153,6 @@ impl Traces {
                 }
             }
         }
-        let unreached: BTreeSet<u32> = starts.difference(&kept).copied().collect();
         kept.extend(&starts);
         let places: HashMap<u32, usize> = kept.iter().copied().zip(0..).collect();
         let links = kept.iter().zip(0..).flat_map(|(item, to)| {
@@ -186,8 +173,7 @@ impl Traces {
             head,
             index: index.commit.clone(),
             source: index.source,
-            behind,
-            gaps: above.gaps(),
+            gaps: graph.gaps(),
             calls: links.collect(),
             items: kept
                 .iter()
@@ -201,10 +187,6 @@ impl Traces {
                         name: name.to_owned(),
                         tested,
                     }),
-                    open_end: unreached
-                        .contains(item)
-                        .then(|| above.open_end(*item))
-                        .flatten(),
                 })
                 .collect(),
         }
@@ -224,14 +206,6 @@ impl Traces {
     pub fn changed(&self) -> impl Iterator<Item = (&str, &Place)> {
         let changed = self.items.iter().filter(|item| item.changed);
         changed.map(|item| (item.name.as_str(), &item.at))
-    }
-
-    /// The open end of each changed name that has one, as in [`Changed::open_end`], by where the name stands.
-    pub fn open_ends(&self) -> HashMap<&Place, &str> {
-        let changed = self.items.iter().filter(|item| item.changed);
-        changed
-            .filter_map(|item| Some((&item.at, item.open_end.as_deref()?)))
-            .collect()
     }
 
     /// How many functions and constants lie on the ways, and how many calls.

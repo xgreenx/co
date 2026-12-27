@@ -475,8 +475,8 @@ impl Told {
         self.requests.keys().map(|pr| pr.repo.clone()).collect()
     }
 
-    /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while one of them is
-    /// not read yet.
+    /// Each open request of `repo`; none while one of them is not read yet. One from a fork is never ours, whoever opened it:
+    /// its owner may push to it.
     pub(crate) fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
         self.at?;
         let requests = self
@@ -486,12 +486,12 @@ impl Told {
         let read: Option<Vec<_>> = requests
             .map(|(pr, one)| Some((pr, one.ci.as_ref()?)))
             .collect();
-        let own = read?.into_iter().filter(|(_, ci)| !ci.draft && !ci.cross);
-        let told = own.map(|(pr, ci)| UnderReview {
+        let told = read?.into_iter().map(|(pr, ci)| UnderReview {
             pr: pr.clone(),
             head: ci.head.clone(),
             base: ci.base.clone(),
-            ours: ci.opener.opened_by_us(),
+            ours: !ci.cross && ci.opener.opened_by_us(),
+            draft: ci.draft,
         });
         Some(told.collect())
     }
@@ -558,7 +558,7 @@ impl Told {
     /// The open requests of the open tasks in `listing`.
     fn open(listing: &Listing) -> BTreeSet<PullRequestRef> {
         let open = listing.iter().filter(|task| task.open());
-        open.flat_map(Task::unsettled).cloned().collect()
+        open.flat_map(Task::unsettled_prs).cloned().collect()
     }
 
     /// Logs each request that GitHub did not tell of now and had told of in `before`, the look before, where there was
@@ -711,7 +711,7 @@ impl Look<'_> {
             .iter()
             .filter(|task| !known.contains(&Arc::as_ptr(task)))
         {
-            for pr in task.unsettled() {
+            for pr in task.unsettled_prs() {
                 let thread = task.thread(&pr.into());
                 if let Some(sha) = thread
                     .iter()
@@ -751,7 +751,7 @@ impl Look<'_> {
             .filter(|task| !known.contains(&Arc::as_ptr(task)));
         // Each task that links a request has a say in its merge.
         let mut stale: BTreeSet<&PullRequestRef> =
-            written.flat_map(|task| task.prs.keys()).collect();
+            written.flat_map(|task| task.linked_prs()).collect();
         stale.extend(self.last.carried.untold());
         let (mut folds, mut due) = (BTreeMap::new(), Vec::new());
         for task in listing.iter().filter(|task| task.open()) {
@@ -764,7 +764,7 @@ impl Look<'_> {
             }
         }
         let asked: BTreeSet<&PullRequestRef> =
-            due.iter().flat_map(|task| task.unsettled()).collect();
+            due.iter().flat_map(|task| task.unsettled_prs()).collect();
         let mut carried = self.last.carried.clone();
         carried.keep(|pr| refs.contains(pr) && !asked.contains(pr));
         carry.expect(&asked.into_iter().collect::<Vec<_>>());
@@ -792,7 +792,7 @@ impl Look<'_> {
             last.map(head) == checks.get(pr).map(head)
         };
         self.outside.now.duration_since(fold.read).unsigned_abs() < PERIOD
-            && task.unsettled().all(|pr| {
+            && task.unsettled_prs().all(|pr| {
                 !stale.contains(pr) && !self.moved.shifts(pr, checks.get(pr)) && same(pr)
             })
     }
@@ -808,7 +808,7 @@ impl Look<'_> {
     ) -> Fold {
         let mut at_merge = Vec::new();
         let mut turns = task.turns(recorder);
-        for pr in task.unsettled() {
+        for pr in task.unsettled_prs() {
             if let Ok(Some(turn)) = turns.turn(pr)
                 && let Ok(said) = turns.said(pr, turn.sha.as_ref(), listing.iter())
                 && turn.who == Who::Merge

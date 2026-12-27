@@ -59,9 +59,12 @@ use crate::cmd::daemon::copies::{
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
 
+/// git's credential helper that signs in as `gh` does.
+const GH_HELPER: &str = "!gh auth git-credential";
+
 /// Who signs in for the copies of the repositories that a company's daemon and commands keep.
 pub(crate) trait FetchesAs {
-    /// The App where it is installed, else whoever the home folder names.
+    /// The App where the company has one, else the login `gh` holds. git reads the home folder's `.netrc` before it asks.
     fn fetches_as(&self) -> FetchLogin;
 }
 
@@ -69,7 +72,7 @@ impl FetchesAs for Build {
     fn fetches_as(&self) -> FetchLogin {
         match AppConfig::named(self) {
             true => FetchLogin::Helper(GitValue::AppHelper.to_string()),
-            false => FetchLogin::Home,
+            false => FetchLogin::Helper(GH_HELPER.to_owned()),
         }
     }
 }

@@ -223,7 +223,7 @@ fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_i
     desk.write_as(
         "manager",
         PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         },
     )?;
@@ -318,7 +318,7 @@ fn a_refused_unassign_leaves_the_taken_cell() -> Outcome {
     desk.write_as(
         "dev-9",
         PrLinked {
-            url: pull(&twelve),
+            url: pull(&twelve).into(),
             author: String::new(),
         },
     )?;

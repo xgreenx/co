@@ -2,12 +2,10 @@
 
 use co_core::{
     Home,
-    MANAGER,
     Pid,
     Proc,
     Refusal,
     SessionRecords,
-    TEAM_LEAD,
 };
 use co_store::{
     roster::{
@@ -105,10 +103,7 @@ impl Company<'_> {
             },
             Err(error) => return Err(Refusal::of(error)),
         };
-        let roster = Roster::of(&**self.reader()?)?;
-        let member = roster.by_session(&session.id);
-        Ok(member
-            .is_some_and(|member| [MANAGER, TEAM_LEAD].contains(&member.role.as_str())))
+        Ok(Directory::leads(self.reader()?, &session)?)
     }
 
     /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody

@@ -13,6 +13,7 @@ mod costs;
 mod crowded;
 mod days;
 mod deploys;
+mod design_drafts;
 mod disk_space;
 mod follow_main;
 mod github_calls;
@@ -52,6 +53,7 @@ mod stuck;
 mod toolless;
 mod train;
 mod unbegun;
+mod unbuilt;
 mod unjudged;
 mod weekly;
 
@@ -155,6 +157,10 @@ const TIMED: &[Timed] = &[
         start: |starting| starting.gripes(),
     },
     Timed {
+        names: &["design-drafts"],
+        start: |starting| starting.design_drafts(),
+    },
+    Timed {
         names: &["last-merge"],
         start: |starting| starting.last_merge(),
     },
@@ -185,6 +191,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["lints"],
         start: |starting| starting.lints(),
+    },
+    Timed {
+        names: &["unbuilt"],
+        start: |starting| starting.unbuilt(),
     },
     Timed {
         names: &["lock-gaps"],

@@ -86,7 +86,10 @@ impl Joined {
             .map(Arc::as_ref)
             .filter(|one| one.id != task.id)
         {
-            for (pr, rows) in &other.joins {
+            for (name, rows) in &other.joins {
+                let Some(pr) = name.pull_request() else {
+                    continue;
+                };
                 let rows = rows.iter().map(|(row, mark)| (other, &**row, mark.at));
                 pieces.extend(rows.map(|piece| (pr, piece)));
             }
@@ -157,13 +160,16 @@ impl<'t> Carried<'t> {
             let link = links.remove(by);
             match &event.body {
                 Body::PrLinked(linked) => {
-                    links.insert(by, &linked.url);
+                    links.extend(linked.url.pull_request().map(|pr| (by, pr)));
                 }
                 Body::PrRow(named) => {
-                    let rows = carried.entry(&named.url).or_default();
-                    let links_it = link == Some(&named.url);
+                    let Some(pr) = named.url.pull_request() else {
+                        continue;
+                    };
+                    let rows = carried.entry(pr).or_default();
+                    let links_it = link == Some(pr);
                     if links_it {
-                        links.insert(by, &named.url);
+                        links.insert(by, pr);
                     }
                     let begins = links_it || rows.since.is_empty();
                     rows.now = named
@@ -182,7 +188,10 @@ impl<'t> Carried<'t> {
                     links.extend(link.map(|link| (by, link)))
                 }
                 Body::PrRowLeft(left) => {
-                    let rows = carried.entry(&left.url).or_default();
+                    let Some(pr) = left.url.pull_request() else {
+                        continue;
+                    };
+                    let rows = carried.entry(pr).or_default();
                     rows.now.retain(|row| *row != left.row);
                 }
                 _ => {}

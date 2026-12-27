@@ -116,7 +116,7 @@ fn a_no_ends_with_the_yes_of_its_own_reviewer() {
         at: At::from(minute(15)),
         session: "co-watch".to_owned(),
         body: Body::from(PrSettled {
-            url: pull(ONE),
+            url: pull(ONE).into(),
             state: PrState::Merged,
         }),
     };

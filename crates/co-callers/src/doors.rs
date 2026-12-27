@@ -1,14 +1,19 @@
 //! The entry points that a program shows by itself: what it hands to a server or starts beside itself, what an attribute
-//! or an `extern` opens to other programs, the methods of a remote interface, and a library's public functions.
+//! or an `extern` opens to other programs, the options that it builds, the methods of a remote interface, and a library's
+//! public functions.
 
 use crate::{
     Kind,
-    added::{
+    arguments::Arguments,
+    build::{
+        Items,
+        program,
+    },
+    known::Known,
+    lines::{
         indent,
         is_public,
     },
-    arguments::Arguments,
-    build::Items,
     scip::Occurrence,
     texts::Texts,
 };
@@ -16,11 +21,13 @@ use co_core::{
     pattern,
     regex::Regex,
 };
+use co_facts::Opened;
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     ops::RangeInclusive,
     sync::LazyLock,
 };
@@ -65,6 +72,41 @@ const REGISTERS: &[&str] = &[
     "register_method",
     "register_subscription",
 ];
+/// The words by which an entry point is known, each once.
+pub(crate) struct Words<'w>(Vec<&'w str>);
+
+impl<'w> Words<'w> {
+    /// How many of them are told; the others are counted.
+    const TOLD: usize = 3;
+
+    pub(crate) fn of(all: impl IntoIterator<Item = &'w str>) -> Words<'w> {
+        let mut words = Vec::new();
+        for word in all {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        Words(words)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Display for Words<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (told, more) = self.0.split_at(self.0.len().min(Words::TOLD));
+        f.write_str(&told.join(", "))?;
+        match more.len() {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
+/// The packages that hold clap's builder.
+const CLAP: [&str; 2] = ["clap", "clap_builder"];
 /// The traits by which a library hands on a message, an event or a request.
 const HANDLERS: [&str; 4] = ["EventHandler", "Handler", "MessageHandler", "Service"];
 /// Traits that nearly every type has. Whoever holds the type is told, and that says more than the library that calls them.
@@ -199,8 +241,15 @@ pub(crate) struct Doors<'d, 'c, 's> {
 impl<'s> Doors<'_, '_, 's> {
     /// Each of them; of two for one item the first holds.
     pub(crate) fn all(&self) -> Vec<Door> {
-        let mut doors = self.opened();
-        doors.extend(self.handed());
+        let mut doors = match self.items.code.known {
+            Some(known) => self.started(known),
+            None => {
+                let mut doors = self.opened();
+                doors.extend(self.handed());
+                doors.extend(self.built());
+                doors
+            }
+        };
         doors.extend(self.offered());
         doors
     }
@@ -229,18 +278,13 @@ impl<'s> Doors<'_, '_, 's> {
                 });
             }
             let read = self.items.symbol(number)?;
-            let of = read.implements().and_then(|(_, of)| of);
             let block = blocks.get(item.at.file.as_str()).into_iter().flatten();
             let block = block
                 .into_iter()
                 .find(|block| block.lines.contains(&item.at.line));
             let (kind, name) = if OPENED.is_match(&head) {
                 (Kind::Export, item.name.clone())
-            } else if of.is_some_and(|of| {
-                let there = HANDLERS.contains(&of)
-                    || item.callers.is_empty() && is_called_there(of);
-                there && !self.items.defines(of)
-            }) {
+            } else if self.is_handler(number) {
                 (Kind::Handler, item.name.clone())
             } else {
                 match block? {
@@ -261,6 +305,68 @@ impl<'s> Doors<'_, '_, 's> {
             })
         });
         opened.collect()
+    }
+
+    /// The functions that something starts by what the compiler tells of the code.
+    fn started(&self, known: &Known<'_>) -> Vec<Door> {
+        let mut doors = Vec::new();
+        let mut options: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+        for (symbols, opens) in &known.starts {
+            let function = symbols
+                .iter()
+                .find_map(|symbol| self.items.function(symbol));
+            let found = function.and_then(|number| {
+                let item = self.items.items.get(number as usize)?;
+                (!item.test).then_some((number, item))
+            });
+            let Some((number, item)) = found else {
+                continue;
+            };
+            let kind = match opens.to {
+                Opened::Route => Kind::Route,
+                Opened::Task => Kind::Task,
+                Opened::Export => Kind::Export,
+                Opened::Option => {
+                    let options = options.entry(number).or_default();
+                    options.extend(opens.path.as_deref());
+                    continue;
+                }
+            };
+            let path = opens.path.as_deref();
+            doors.push(Door {
+                item: number,
+                kind,
+                name: opens.name.clone().unwrap_or_else(|| item.name.clone()),
+                tested: path.is_some_and(|path| self.speaks(path))
+                    || self.items.is_tested(number),
+            });
+        }
+        let functions = self.items.functions().map(|(number, _)| number);
+        let handlers = functions.filter(|number| self.is_handler(*number));
+        doors.extend(handlers.filter_map(|number| {
+            let item = self.items.items.get(number as usize)?;
+            Some(Door {
+                item: number,
+                kind: Kind::Handler,
+                name: item.name.clone(),
+                tested: self.items.is_tested(number),
+            })
+        }));
+        doors.extend(self.with_options(options));
+        doors
+    }
+
+    /// Whether another repository's code calls the function `number` by its trait.
+    fn is_handler(&self, number: u32) -> bool {
+        let symbol = self.items.symbol(number);
+        let of = symbol.and_then(|symbol| symbol.implements()?.1);
+        let item = self.items.items.get(number as usize);
+        of.is_some_and(|of| {
+            let there = HANDLERS.contains(&of)
+                || item.is_some_and(|item| item.callers.is_empty())
+                    && is_called_there(of);
+            there && !self.items.defines(of)
+        })
     }
 
     /// The functions that the code hands to a server or starts beside itself. A closure or an `async` block handed there
@@ -332,18 +438,72 @@ impl<'s> Doors<'_, '_, 's> {
         doors
     }
 
+    /// The functions that build options with clap's `Arg::new`, each by its program and the first of its options.
+    fn built(&self) -> Vec<Door> {
+        let mut options: BTreeMap<u32, Vec<&str>> = BTreeMap::new();
+        for document in &self.items.code.documents {
+            let Some(text) = self.items.code.texts.get(document.file) else {
+                continue;
+            };
+            let arguments = Arguments::of(text);
+            for name in document.names.iter().filter(|name| name.defines.is_none()) {
+                let symbol = self.items.code.symbols.get(name.symbol);
+                let builds = symbol.is_some_and(|symbol| {
+                    CLAP.contains(&symbol.package)
+                        && symbol.name() == "new"
+                        && symbol.implements().is_some_and(|(of, _)| of == "Arg")
+                });
+                if !builds {
+                    continue;
+                }
+                let Some(item) = self.items.around(document.file, name.line) else {
+                    continue;
+                };
+                let told = arguments
+                    .named(name.line, name.column, "new")
+                    .into_iter()
+                    .filter_map(|at| {
+                        arguments.string(&arguments.after(at + "new".len())?)
+                    });
+                options.entry(item).or_default().extend(told);
+            }
+        }
+        self.with_options(options)
+    }
+
+    /// The functions that build `options`.
+    fn with_options(&self, options: BTreeMap<u32, Vec<&str>>) -> Vec<Door> {
+        let doors = options.into_iter().filter_map(|(number, options)| {
+            let item = self
+                .items
+                .items
+                .get(number as usize)
+                .filter(|item| !item.test)?;
+            let program = program(&item.at.file, self.items.symbol(number)?.package);
+            let words = Words::of(options.iter().copied());
+            Some(Door {
+                item: number,
+                kind: Kind::Command,
+                // A program may name each by a constant.
+                name: match words.is_empty() {
+                    true => format!("{program} with options"),
+                    false => format!("{program} with {words}"),
+                },
+                tested: self.items.is_tested(number)
+                    || options
+                        .iter()
+                        .any(|option| self.speaks(&format!("--{option}"))),
+            })
+        });
+        doors.collect()
+    }
+
     /// The public functions of the packages that no program of the repository uses: their callers are elsewhere.
     fn offered(&self) -> Vec<Door> {
         let used = self.items.used_packages();
         let offered = self.items.functions().filter_map(|(number, symbol)| {
             let package = self.items.symbol(number)?.package;
-            let public = self
-                .items
-                .code
-                .head(symbol)
-                .lines()
-                .last()
-                .is_some_and(is_public);
+            let public = self.items.code.is_public(symbol);
             let item = self.items.items.get(number as usize)?;
             (public && !used.contains(package)).then(|| Door {
                 item: number,

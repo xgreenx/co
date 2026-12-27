@@ -259,7 +259,8 @@ impl Command for RolesArgs {
         };
         let catalog =
             Catalog::load(&Build::at(root.join("build"))).map_err(Run::refuse)?;
-        let personality = Personality::new(&root, catalog.pin.clone(), None);
+        let personality =
+            Personality::new(&root, catalog.texts.clone(), None).map_err(Run::refuse)?;
         let run = Run {
             company: &ctx.company,
             merged: &merged,
@@ -418,7 +419,10 @@ impl Run<'_, '_> {
                 Ok(ExitCode::from(NO))
             }
             CatalogAction::Show { path, personality } => {
-                let other = personality.map(|commit| self.personality.at(commit));
+                let other = personality
+                    .map(|commit| self.personality.of_commit(commit))
+                    .transpose()
+                    .map_err(Run::refuse)?;
                 let at = other.as_ref().unwrap_or(self.personality);
                 at.sync().map_err(Run::refuse)?;
                 out.print(at.read(&path).map_err(Run::refuse)?)?;
@@ -496,7 +500,7 @@ impl Run<'_, '_> {
                     manager: &manager,
                     runs: session.runs,
                     pin: pin.commit.as_str(),
-                    personality: personality.as_str(),
+                    personality: personality.name.as_str(),
                 };
                 out.print(
                     self.compose()

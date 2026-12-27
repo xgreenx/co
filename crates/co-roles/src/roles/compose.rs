@@ -109,12 +109,12 @@ impl Compose<'_> {
         if !role.brief.is_empty() {
             return self.contractor(role);
         }
-        let pin = &personality.pin;
+        let (texts, version) = (&personality.texts, &personality.version);
         let rows: Vec<&Read> =
             self.catalog.common_read.iter().chain(&role.read).collect();
         Compose::check_cited(&rows, personality)?;
         let description = Compose::json(&role.description)?;
-        let start_names: Vec<String> = pin
+        let start_names: Vec<String> = texts
             .start
             .iter()
             .map(|s| format!("\"{}\"", s.heading.trim_start_matches(['#', ' '])))
@@ -134,8 +134,8 @@ impl Compose<'_> {
                 ("description", &description),
                 ("tools", &role.tools.join(", ")),
                 ("model", &role.model),
-                ("short", pin.short()),
-                ("commit", pin.commit.as_str()),
+                ("short", version.short()),
+                ("commit", version.name.as_str()),
                 ("title", &role.title),
                 ("position", &role.position.name),
                 ("cards_text", &role.position.cards_text),
@@ -160,7 +160,7 @@ impl Compose<'_> {
             }
             false => (self.own(role, &role.text)?, Vec::new()),
         };
-        for section in &pin.start {
+        for section in &texts.start {
             let name = format!(
                 "{}, \"{}\"",
                 section.file,
@@ -173,7 +173,7 @@ impl Compose<'_> {
             .map(|(name, text)| {
                 format!(
                     "\n---\n\n<!-- personality/{name} at {}, verbatim -->\n\n{}\n",
-                    pin.short(),
+                    version.short(),
                     text.trim()
                 )
             })
@@ -447,7 +447,7 @@ impl Compose<'_> {
         let missing: Vec<String> = missing.into_iter().collect();
         Err(PersonalityError::Pin(format!(
             "files named in build/roles.toml are not in {}: {}",
-            personality.pin.short(),
+            personality.version.short(),
             missing.join(", ")
         )))
     }

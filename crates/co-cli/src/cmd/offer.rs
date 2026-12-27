@@ -4,6 +4,7 @@ use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashMap,
     },
     fmt,
     mem,
@@ -15,6 +16,7 @@ use std::{
 };
 
 use co_core::{
+    Body,
     Build,
     CompanySession,
     Found,
@@ -53,6 +55,7 @@ use co_store::{
     task::Looker,
 };
 use co_watch::{
+    calls::KnowsSizes as _,
     duty::Tell,
     lastmerge::Looks,
     resolved::{
@@ -148,7 +151,7 @@ impl fmt::Display for Offered<'_> {
 
 /// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
 /// has open waits for somebody else. One whose session is down with a row
-/// to work on hears nothing, nor does one that has to begin an empty conversation first.
+/// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
 pub struct Idle<'m> {
     /// What those have in work who have some.
     in_work: BTreeMap<String, InWork>,
@@ -232,6 +235,7 @@ impl Offering for LiveOffers {
             ),
             turns,
             first: BTreeSet::new(),
+            sizes: HashMap::new(),
             heard: BTreeMap::new(),
             given: BTreeSet::new(),
             rest,
@@ -312,6 +316,8 @@ struct Round<'m> {
     turns: BTreeMap<String, Turn>,
     /// The sessions of the members whom an offer of this round names first.
     first: BTreeSet<String>,
+    /// How long the conversations are of those among whom an offer chose, by session; none for one that is not known.
+    sizes: HashMap<String, Option<u64>>,
     /// How many offers of this round reach each member, by session.
     heard: BTreeMap<String, usize>,
     /// The rows that went to a member beside another: its session, and the row behind the id of its task.
@@ -338,11 +344,27 @@ impl Round<'_> {
             .is_some_and(|rows| *rows >= AT_ONCE);
         !heard && !full && self.idle.hears(member)
     }
+
+    /// Reads by `machine` how long the conversations of `members` are, but for those known already.
+    fn measure(&mut self, members: &[&Member], machine: &Machine) {
+        let sessions = members.iter().map(|member| member.session.as_str());
+        let new: BTreeSet<&str> = sessions
+            .filter(|session| !self.sizes.contains_key(*session))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        let mut read = machine.sizes(&new);
+        let sizes = new
+            .into_iter()
+            .map(|session| (session.to_owned(), read.remove(session)));
+        self.sizes.extend(sizes);
+    }
 }
 
 impl LiveOffers {
-    /// The offers of `untaken` to the idle members who did not hear of them yet: those who came to rest since.
-    pub fn to_others(&self, untaken: &[Untaken]) -> Result<Vec<Tell>, Refusal> {
+    /// The offer of each of `untaken`, in their order, to the next idle members who did not hear of it yet.
+    pub fn to_others(&self, untaken: &[Untaken]) -> Result<Vec<Offer>, Refusal> {
         let rows: Vec<Vacancy<'_>> = untaken
             .iter()
             .map(|one| Vacancy {
@@ -355,18 +377,10 @@ impl LiveOffers {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
-        // A lead heard of a row that nobody can take when it came free.
-        let told = self
-            .offers(&rows)?
-            .into_iter()
-            .filter_map(|offer| match offer {
-                Offer::Told(tells) => Some(tells),
-                Offer::Nobody(_) => None,
-            });
-        Ok(told.flatten().collect())
+        self.offers(&rows)
     }
 
-    /// The offer of `one` to each of its takers in `round`.
+    /// The offer of `one` in `round` to the first of its takers, as many as the settings have hear of a row at a time.
     fn offer(&self, one: &Vacancy<'_>, freed: &Freed, round: &mut Round<'_>) -> Offer {
         let takers = match &freed.takers {
             Err(why) => {
@@ -393,6 +407,18 @@ impl LiveOffers {
             .map(|left| &left.name);
         let first = let_go.or_else(|| left?.handed_on.values().next());
         let lost = one.had.filter(|had| let_go.is_none_or(|name| name != had));
+        // Whoever had it last and lost it comes after the others.
+        let took = one
+            .task
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Taken(taken) if Row::id_of(&taken.row) == one.row.id() => {
+                    Some(&taken.member)
+                }
+                _ => None,
+            });
         let others: Vec<&Member> = takers
             .iter()
             .filter(|member| Some(member.name.as_str()) != lost)
@@ -405,11 +431,35 @@ impl LiveOffers {
             .into_iter()
             .filter(|member| round.hears(member, one))
             .collect();
+        let row = (one.task.id.clone(), one.row.id().to_owned());
+        let beside = round
+            .given
+            .iter()
+            .filter(|(_, given)| *given == row)
+            .count();
+        let at_once = self.looks.settings().config.routing.calls_at_once.get();
+        let places = at_once.saturating_sub(beside);
+        if places == 0 {
+            return Offer::Beside;
+        }
+        if hearers.len() > places {
+            round.measure(&hearers, &self.machine);
+        }
         hearers.sort_by_key(|member| {
             let named = round.first.contains(&member.session);
+            let heard = round.heard.get(&member.session).copied();
+            let size = round.sizes.get(&member.session).copied().flatten();
             let turn = round.turns.get(&member.session);
-            (Some(&member.name) != first, named, turn.copied())
+            (
+                Some(&member.name) != first,
+                Some(&member.session) == took,
+                named,
+                heard.unwrap_or_default(),
+                size.unwrap_or(u64::MAX),
+                turn.copied(),
+            )
         });
+        hearers.truncate(places);
         round
             .first
             .extend(hearers.first().map(|member| member.session.clone()));

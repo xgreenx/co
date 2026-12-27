@@ -242,7 +242,7 @@ impl Shop<'_> {
         let url = self.pr.to_string();
         let desk = Desk::open()?.with_second_repo()?;
         let linked = PrLinked {
-            url: pull(&url),
+            url: pull(&url).into(),
             author: String::new(),
         };
         desk.write_as("developer", linked)?;

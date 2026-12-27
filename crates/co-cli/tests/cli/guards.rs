@@ -1,5 +1,6 @@
 //! `co pr link` and the guards that a change adds to a contract: first the run that tries them, then the question.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     fs,
     path::Path,
@@ -14,7 +15,6 @@ use co_core::{
     Home,
     RunError,
     System,
-    company::APP_LOGIN,
     daemon::{
         Request,
         Route as _,
@@ -147,7 +147,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let head = clone.head();
     // The lints read no request from outside the company.
     let author = Author {
-        login: &APP_LOGIN,
+        login: APP_LOGIN,
         is_bot: true,
     };
     case.gh_by(&head, &base, &author);
@@ -194,6 +194,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             public: false,
             part: None,
             in_turn: Some(turn),
+            github: None,
         },
         added: at,
         process: None,

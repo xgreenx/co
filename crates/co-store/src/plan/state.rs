@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use co_core::PullRequestRef;
+use co_core::ChangeName;
 
 use super::{
     OwnerCell,
@@ -31,7 +31,7 @@ pub enum RowState<'r> {
         /// The member, who answers their reviewers.
         by: &'r str,
         /// The open requests.
-        prs: Vec<&'r PullRequestRef>,
+        prs: Vec<&'r ChangeName>,
     },
     /// This member took it.
     Taken(&'r str),
@@ -45,7 +45,7 @@ impl<'r> RowState<'r> {
     pub(crate) fn of(
         row: &'r Row,
         wait: Option<Wait>,
-        prs: Vec<&'r PullRequestRef>,
+        prs: Vec<&'r ChangeName>,
     ) -> RowState<'r> {
         if let Some(ended) = RowState::ended(row) {
             return ended;

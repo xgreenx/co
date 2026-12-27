@@ -3,6 +3,7 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
+pub mod compiler;
 pub mod contentseats;
 pub mod copies;
 pub mod deciding;
@@ -1165,13 +1166,14 @@ impl Daemon {
             looks: self.looks(room, &self.github(), Arc::clone(kept) as _),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
-            machine: Machine::of(
-                self.home.clone(),
-                Arc::clone(kept),
-                Arc::new(SystemClock),
-            ),
+            machine: self.machine(kept),
             co: self.home.co(),
         }
+    }
+
+    /// The sessions of this computer, for the members of `kept`.
+    pub(crate) fn machine(&self, kept: &Arc<KeptStaff>) -> Machine {
+        Machine::of(self.home.clone(), Arc::clone(kept), Arc::new(SystemClock))
     }
 
     /// The folders of the copies in the daemon's state.

@@ -180,7 +180,7 @@ impl LintCounts {
             if task.prs.is_empty() {
                 continue;
             }
-            let rows = AnswerLog::rows(tasks, &task.id, task.prs.keys())?;
+            let rows = AnswerLog::rows(tasks, &task.id, task.linked_prs())?;
             let mut by_request: HashMap<&PullRequestRef, Vec<&AnswerRow>> =
                 HashMap::new();
             for row in &rows {

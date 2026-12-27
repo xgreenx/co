@@ -455,7 +455,7 @@ fn told() -> Outcome<Told> {
 
     let url = "https://github.com/acme/site/pull/12";
     let link = PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     };
     company.log(
@@ -465,7 +465,7 @@ fn told() -> Outcome<Told> {
         link.into(),
     )?;
     let merged = PrSettled {
-        url: pull(url),
+        url: pull(url).into(),
         state: PrState::Merged,
     };
     company.log(

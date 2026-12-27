@@ -56,13 +56,9 @@ impl Limits for AtLimits {
             .all()
             .inspect_err(unread)
             .unwrap_or_default();
-        let live = records
-            .0
-            .iter()
-            .filter(|one| one.runs_for(&member.session) && one.alive());
-        let mut conversations =
-            live.filter_map(|one| one.session_id.as_deref()?.parse().ok());
-        conversations.any(|conversation| self.machine.limited(&conversation))
+        let conversations = records.conversations(&member.session);
+        let mut ids = conversations.filter_map(|one| one.parse().ok());
+        ids.any(|conversation| self.machine.limited(&conversation))
     }
 }
 

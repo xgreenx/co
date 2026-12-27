@@ -43,7 +43,6 @@ use co_fixtures::{
 };
 use co_messages::{
     envelope::{
-        COMPACT_WINDOW,
         HandedOver,
         HandoverAsk,
         HandoverRoute,
@@ -508,7 +507,7 @@ fn a_taken_over_wake_is_handed_over_as_python_s_watcher_does() {
 }
 
 /// The managers are told of a wake past the window, in digit groups, from `co-watch`; a count at the window itself, or
-/// a stranger, is refused. Break: `tokens < COMPACT_WINDOW` (the count at the window posted).
+/// a stranger, is refused. Break: `tokens < limit` (the count at the window posted).
 #[test]
 fn sized_tells_the_managers_of_a_wake_past_the_window() {
     let desk = Desk::new();
@@ -516,15 +515,16 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
         .wire::<SizedRoute>(&SizedAsk {
             member: session(ME),
             tokens: 1_234_567,
+            limit: 600_000,
         })
         .unwrap_or_else(|why| panic!("{why}"));
     assert_eq!(told.to, [recipient(BOSS, "manager")]);
     let notice = desk.room.logged(told.id);
     assert_eq!(
         notice.text,
-        "me (local_me)'s wake read 1,234,567 tokens of context in its last call, past \
-         CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000, so claude did not compact it, and each cold wake writes that history \
-         to the cache again. A claude release may have dropped the variable."
+        "me (local_me)'s wake read 1,234,567 tokens of context in its last call, past the 600,000 it is \
+         compacted at, so claude did not compact it, and each cold wake writes that history to the cache again. A \
+         claude release may have dropped the variable CLAUDE_CODE_AUTO_COMPACT_WINDOW."
     );
     assert_eq!(
         (
@@ -537,16 +537,19 @@ fn sized_tells_the_managers_of_a_wake_past_the_window() {
     assert!(matches!(
         desk.notices.sized(SizedAsk {
             member: session(ME),
-            tokens: COMPACT_WINDOW,
+            tokens: 600_000,
+            limit: 600_000,
         }),
         Err(NoticeError::Small {
-            tokens: COMPACT_WINDOW
+            tokens: 600_000,
+            limit: 600_000,
         })
     ));
     assert!(matches!(
         desk.notices.sized(SizedAsk {
             member: session(STRANGER),
             tokens: 1_234_567,
+            limit: 600_000,
         }),
         Err(NoticeError::NoMember(_))
     ));
@@ -673,6 +676,7 @@ fn a_refused_notice_reaches_the_peer_with_its_reason() {
     let refused = desk.wire::<SizedRoute>(&SizedAsk {
         member: session(ME),
         tokens: 5,
+        limit: 350_000,
     });
     assert_eq!(
         refused,

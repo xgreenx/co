@@ -421,7 +421,14 @@ impl Waker for Launch {
     fn context(&self, _member: &CompanySession) -> Option<u64> {
         self.sizes.lock().unwrap().pop_front().flatten()
     }
+
+    fn compacted_at(&self, _member: &CompanySession) -> Option<u64> {
+        Some(COMPACTED_AT)
+    }
 }
+
+/// The context every member's conversation is compacted at.
+pub(crate) const COMPACTED_AT: u64 = 350_000;
 
 /// The doorbell: each session rung, and the sessions nothing listens on.
 #[derive(Default)]

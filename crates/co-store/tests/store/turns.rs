@@ -262,7 +262,7 @@ impl Case {
 
     pub(crate) fn link(&mut self, who: &str, url: &str) -> &mut Case {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.by(who, linked)
@@ -270,7 +270,7 @@ impl Case {
 
     fn settle(&mut self, url: &str, state: PrState) -> &mut Case {
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         };
         self.by("manager", settled)

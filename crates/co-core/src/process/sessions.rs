@@ -190,6 +190,15 @@ impl SessionRecords {
 }
 
 impl Sessions {
+    /// The conversations that the running processes of `member` are in.
+    pub fn conversations<'s>(&'s self, member: &'s str) -> impl Iterator<Item = &'s str> {
+        let live = self
+            .0
+            .iter()
+            .filter(move |record| record.runs_for(member) && record.alive());
+        live.filter_map(|record| record.session_id.as_deref())
+    }
+
     /// A member's records, oldest first, and its current Claude conversation, which a wake continues: `resumed`,
     /// where its last wake or its live process last ran, else the newest record's, else `joined`, the one it joined
     /// with.

@@ -18,6 +18,8 @@ pub struct InWork {
     pub(crate) rows: Vec<FreeRow>,
     /// The points it should come to ([`Routing::allowance`](co_core::Routing::allowance)).
     pub(crate) allowance: u8,
+    /// Whether it has the last look at a row, which has no points.
+    pub(crate) look: bool,
 }
 
 impl InWork {
@@ -73,7 +75,7 @@ impl InWork {
 
     /// Whether it is nothing: only then does an offer reach the member.
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && !self.look
     }
 }
 
