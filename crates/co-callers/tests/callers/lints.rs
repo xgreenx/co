@@ -54,6 +54,7 @@ pub trait Heats {
 
 impl Heats for Oven {
     fn heat(&self, _: &Bun) -> bool {
+        coal::burns();
         Command::new(\"gas\").status().is_ok()
     }
 }
@@ -275,8 +276,24 @@ const BLOCK: &str = "    let mut sum = first + 1;
     sum -= second * 10;
 ";
 
-/// A library that no program calls, though it starts a thread itself.
-const TRAY: &str = "pub fn warm() {\n    std::thread::spawn(hold);\n}\nfn hold() {}\n";
+/// A library that the program uses through another.
+const COAL: &str = "pub fn burns() {}\n";
+
+/// A library that no program uses. It starts a thread itself, and stands in for a type of the program's.
+const TRAY: &str = "pub struct Stand;
+
+impl oven::Heats for Stand {
+    fn heat(&self, _: &oven::Bun) -> bool {
+        true
+    }
+}
+
+pub fn warm() {
+    std::thread::spawn(hold);
+}
+
+fn hold() {}
+";
 
 const MANIFEST: &str =
     "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
@@ -293,7 +310,7 @@ fn compiled() -> Outcome<[Index; 2]> {
     let program = Program::of(&[
         (
             "Cargo.toml",
-            "[workspace]\nmembers = [\"oven\", \"shop\", \"tray\", \"rack\"]\nexclude = [\"serde\", \"serde_derive\"]\nresolver = \"3\"\n",
+            "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\nmembers = [\"oven\", \"shop\", \"tray\", \"rack\", \"coal\"]\nexclude = [\"serde\", \"serde_derive\"]\nresolver = \"3\"\n",
         ),
         (
             "serde/Cargo.toml",
@@ -312,7 +329,7 @@ fn compiled() -> Outcome<[Index; 2]> {
             "oven/Cargo.toml",
             &package(
                 "oven",
-                "[features]\ndefault = [\"test-helpers\"]\ntest-helpers = []\n",
+                "[dependencies]\ncoal = { path = \"../coal\" }\n[features]\ndefault = [\"test-helpers\"]\ntest-helpers = []\n",
             ),
         ),
         ("oven/src/lib.rs", &[OVEN, COOLED].concat()),
@@ -323,7 +340,14 @@ fn compiled() -> Outcome<[Index; 2]> {
                 "[dependencies]\noven = { path = \"../oven\" }\nserde = { path = \"../serde\" }\n",
             ),
         ),
-        ("tray/Cargo.toml", &package("tray", "")),
+        ("coal/Cargo.toml", &package("coal", "")),
+        ("coal/src/lib.rs", COAL),
+        ("build.rs", "fn main() {}\n"),
+        ("src/lib.rs", "pub fn first() {}\n"),
+        (
+            "tray/Cargo.toml",
+            &package("tray", "[dependencies]\noven = { path = \"../oven\" }\n"),
+        ),
         ("tray/src/lib.rs", TRAY),
         (
             "rack/Cargo.toml",
@@ -346,6 +370,8 @@ fn compiled() -> Outcome<[Index; 2]> {
     program.write("shop/src/more.rs", &count("other"))?;
     program.write("oven/src/lib.rs", &[OVEN, COOLS].concat())?;
     program.write("tray/src/lib.rs", &format!("{TRAY}pub fn cool() {{}}\n"))?;
+    program.write("coal/src/lib.rs", &format!("{COAL}pub fn ash() {{}}\n"))?;
+    program.write("src/lib.rs", "pub fn first() {}\npub fn second() {}\n")?;
     Ok([before, program.indexed()?])
 }
 
@@ -421,7 +447,8 @@ fn a_block_that_the_change_copies_is_named_with_the_other_one() {
 /// `size` stands in a file that this names as left alone. Breaks: name `below`, whose caller nobody calls, or `given`, which the derive of a type inside a function calls; take a test or
 /// the function itself for a caller; name `idle`, which nobody called before either, though no program used its library
 /// then; read no attribute; name what a trait asks for; or name what stands in a library that no program calls, where that
-/// library starts a thread or another such library calls it.
+/// library starts a thread, stands in for a type of the program's or another such library calls it; or pass over `ash`, whose library the
+/// program uses through another.
 #[test]
 fn what_nothing_outside_tests_calls_is_named() {
     let [before, after] = &*TWO;
@@ -430,8 +457,11 @@ fn what_nothing_outside_tests_calls_is_named() {
     let uncalled = finds.filter(|find| find.lint == "no-caller");
     let (of_oven, others): (Vec<_>, Vec<_>) =
         uncalled.partition(|find| find.file == "oven/src/lib.rs");
-    let unserving = others.iter().filter(|find| !find.file.starts_with("shop/"));
-    assert_eq!(unserving.count(), 0);
+    let others = others.iter().filter(|find| !find.file.starts_with("shop/"));
+    assert_eq!(
+        others.map(|find| &*find.says).collect::<Vec<_>>(),
+        ["nothing outside tests calls the new `ash`"]
+    );
     assert_eq!(
         of_oven
             .into_iter()
