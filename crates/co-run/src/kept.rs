@@ -1,0 +1,391 @@
+//! The daemon's copies of each toolchain's cargo, which a session starts for the light commands while the lock refuses
+//! the toolchain's own: one folder for each toolchain, with the copy and the original's stamp at the time it was laid.
+
+use std::{
+    ffi::OsStr,
+    fmt,
+    fs,
+    io,
+    os::unix::ffi::OsStrExt as _,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    process::{
+        self,
+        Command,
+    },
+    str::FromStr,
+};
+
+use co_core::{
+    Env,
+    FileStamp,
+    Home,
+    IfThere as _,
+    Refuses,
+    daemon::Route,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
+use thiserror::Error;
+
+/// The program a toolchain builds with, in its folder `bin`.
+const CARGO: &str = "cargo";
+
+/// The words that have `cp` clone folders without copying their bytes, where the file system can.
+#[cfg(target_os = "macos")]
+const CLONE: [&str; 2] = ["-c", "-R"];
+#[cfg(not(target_os = "macos"))]
+const CLONE: [&str; 2] = ["--reflink=auto", "-R"];
+
+/// The file beside a copy that holds the original's stamp.
+const STAMP: &str = "stamp.json";
+
+/// A toolchain of rustup by its folder's name, such as `nightly-2026-08-10-aarch64-apple-darwin`: one part of a path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Toolchain(String);
+
+/// A text that names no toolchain's folder.
+#[derive(Debug, Error)]
+#[error(
+    "`{0}` is no toolchain of rustup: a folder's name without `/`, and neither `.` nor `..`"
+)]
+pub struct NoToolchain(String);
+
+impl FromStr for Toolchain {
+    type Err = NoToolchain;
+
+    fn from_str(name: &str) -> Result<Toolchain, NoToolchain> {
+        let part = !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.contains(['/', '\0']);
+        part.then(|| Toolchain(name.to_owned()))
+            .ok_or_else(|| NoToolchain(name.to_owned()))
+    }
+}
+
+impl TryFrom<String> for Toolchain {
+    type Error = NoToolchain;
+
+    fn try_from(name: String) -> Result<Toolchain, NoToolchain> {
+        name.parse()
+    }
+}
+
+impl From<Toolchain> for String {
+    fn from(toolchain: Toolchain) -> String {
+        toolchain.0
+    }
+}
+
+impl fmt::Display for Toolchain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// `cargo.lay`: the daemon lays the copy of a toolchain's cargo where the original changed or no copy stands, and
+/// answers where it lies.
+pub struct LayRoute;
+
+impl Route for LayRoute {
+    const NAME: &'static str = "cargo.lay";
+    type Ask = Toolchain;
+    type Answer = PathBuf;
+    const WRITES: bool = true;
+}
+
+/// Why no copy of a toolchain's cargo is laid or started.
+#[derive(Debug, Error)]
+pub enum KeptError {
+    /// The toolchain's folder is a link, or lies outside rustup's toolchains, as `rustup toolchain link` makes one.
+    #[error(
+        "the toolchain `{0}` lies outside {1}, or is a link: co starts cargo of rustup's own toolchains alone"
+    )]
+    Outside(Toolchain, PathBuf),
+    /// The toolchain is not installed.
+    #[error(
+        "the toolchain `{0}` is not installed: whoever runs this machine installs it"
+    )]
+    Missing(Toolchain),
+    /// The copy's bytes differ from the original's after the copy.
+    #[error(
+        "the copy of cargo of `{0}` differs from the original after the copy; nothing was laid"
+    )]
+    Differs(Toolchain),
+    /// The file system refused a read or a write.
+    #[error("{what} {path}: {source}")]
+    Io {
+        /// What was done.
+        what: &'static str,
+        /// The file it was done on.
+        path: PathBuf,
+        /// The file system's answer.
+        source: io::Error,
+    },
+    /// The stamp beside a copy is no stamp.
+    #[error("the stamp {0} is unreadable: {1}")]
+    Stamp(PathBuf, serde_json::Error),
+    /// rustup named no toolchain for the folder.
+    #[error("rustup names no toolchain here: {0}")]
+    Unnamed(String),
+    /// rustup named a toolchain by a path of its own, as `path =` of `rust-toolchain.toml` does.
+    #[error(
+        "rustup names {0} here, which is no toolchain of {1}: co starts cargo of rustup's own toolchains alone"
+    )]
+    Elsewhere(PathBuf, PathBuf),
+    /// The clone of the shared registry for sessions failed.
+    #[error("the clone of {0} for the sessions' own CARGO_HOME failed: {1}")]
+    Cloned(PathBuf, String),
+}
+
+impl Refuses for KeptError {}
+
+/// What an IO error happened on.
+trait Doing<T> {
+    fn doing(self, what: &'static str, path: &Path) -> Result<T, KeptError>;
+}
+
+impl<T> Doing<T> for io::Result<T> {
+    fn doing(self, what: &'static str, path: &Path) -> Result<T, KeptError> {
+        self.map_err(|source| KeptError::Io {
+            what,
+            path: path.to_owned(),
+            source,
+        })
+    }
+}
+
+/// The copies of cargo: rustup's folder of toolchains, and the daemon's folder of copies, which only it writes.
+#[derive(Clone, Debug)]
+pub struct KeptCargo {
+    /// rustup's folder of toolchains, `~/.rustup/toolchains`.
+    pub toolchains: PathBuf,
+    /// The daemon's folder of copies, one folder in it for each toolchain.
+    pub copies: PathBuf,
+}
+
+impl KeptCargo {
+    /// The copies in the daemon's folder `state`, of rustup's toolchains under `home`. `RUSTUP_HOME` is not read: a
+    /// session sets it.
+    pub fn of(home: &Home, state: &Path) -> KeptCargo {
+        KeptCargo {
+            toolchains: home.path().join(".rustup").join("toolchains"),
+            copies: state.join("cargo"),
+        }
+    }
+
+    /// The toolchain that `rustup which` names in `folder`, or for `named`, such as `nightly-2026-08-10`, with the
+    /// session's own settings of rustup, cargo and rustc left out and nothing installed.
+    pub fn toolchain(
+        &self,
+        rustup: &Path,
+        folder: &Path,
+        named: Option<&str>,
+    ) -> Result<Toolchain, KeptError> {
+        let mut which = Command::new(rustup);
+        which.arg("which");
+        if let Some(named) = named {
+            which.args(["--toolchain", named]);
+        }
+        let said = which
+            .arg(CARGO)
+            .current_dir(folder)
+            .env_clear()
+            .envs(Env::current().without_toolchain().0)
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .output()
+            .doing("start", rustup)?;
+        if !said.status.success() {
+            let why = String::from_utf8_lossy(&said.stderr).trim().to_owned();
+            return Err(KeptError::Unnamed(why));
+        }
+        let named = Path::new(OsStr::from_bytes(said.stdout.trim_ascii()));
+        let root = self
+            .toolchains
+            .canonicalize()
+            .doing("resolve", &self.toolchains)?;
+        let elsewhere =
+            || KeptError::Elsewhere(named.to_owned(), self.toolchains.clone());
+        let real = named.canonicalize().map_err(|_| elsewhere())?;
+        let mut inside = real
+            .strip_prefix(&root)
+            .map_err(|_| elsewhere())?
+            .components();
+        match (inside.next(), inside.next(), inside.next(), inside.next()) {
+            (Some(Component::Normal(name)), Some(bin), Some(cargo), None)
+                if bin.as_os_str() == "bin" && cargo.as_os_str() == CARGO =>
+            {
+                name.to_str()
+                    .and_then(|name| name.parse().ok())
+                    .ok_or_else(elsewhere)
+            }
+            _ => Err(elsewhere()),
+        }
+    }
+
+    /// The folder of `toolchain`'s own programs, rustc and rustfmt among them, once it is one of rustup's toolchains.
+    pub fn programs(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
+        let cargo = self.original(toolchain)?;
+        Ok(cargo.parent().map_or_else(PathBuf::new, Path::to_owned))
+    }
+
+    /// The copy of `toolchain`'s cargo, if it stands and the original is the file it was copied from: one stat of the
+    /// original and one read of the stamp. None asks the daemon to lay it.
+    pub fn ready(&self, toolchain: &Toolchain) -> Result<Option<PathBuf>, KeptError> {
+        let original = self.original(toolchain)?;
+        let folder = self.copies.join(&toolchain.0);
+        let stamp = folder.join(STAMP);
+        let Some(laid) = fs::read(&stamp).if_there().doing("read", &stamp)? else {
+            return Ok(None);
+        };
+        let laid: FileStamp = serde_json::from_slice(&laid)
+            .map_err(|error| KeptError::Stamp(stamp, error))?;
+        let now = FileStamp::of(&original).doing("stat", &original)?;
+        let copy = folder.join(CARGO);
+        Ok((now == Some(laid) && copy.is_file()).then_some(copy))
+    }
+
+    /// Lays the copy of `toolchain`'s cargo where it is not [`ready`](KeptCargo::ready): copied to a new file, then
+    /// the copy and the original hashed and compared, then moved in place with the original's stamp beside it. Where it
+    /// lies.
+    pub fn lay(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
+        if let Some(copy) = self.ready(toolchain)? {
+            return Ok(copy);
+        }
+        let original = self.original(toolchain)?;
+        let folder = self.copies.join(&toolchain.0);
+        fs::create_dir_all(&folder).doing("create", &folder)?;
+        let stamp = fs::metadata(&original)
+            .and_then(|meta| FileStamp::told_by(&meta))
+            .doing("stat", &original)?;
+        let fresh = folder.join(format!("{CARGO}.new"));
+        fs::copy(&original, &fresh).doing("copy", &original)?;
+        if fresh.sha256()? != original.sha256()? {
+            fs::remove_file(&fresh).doing("remove", &fresh)?;
+            return Err(KeptError::Differs(toolchain.clone()));
+        }
+        // The stamp of the time it was read: a change of the original during the copy makes the next start lay it again.
+        let written = serde_json::to_vec(&stamp)
+            .map_err(|error| KeptError::Stamp(folder.join(STAMP), error))?;
+        let stamped = folder.join(format!("{STAMP}.new"));
+        fs::write(&stamped, written).doing("write", &stamped)?;
+        let copy = folder.join(CARGO);
+        fs::rename(&fresh, &copy).doing("move", &fresh)?;
+        fs::rename(&stamped, folder.join(STAMP)).doing("move", &stamped)?;
+        Ok(copy)
+    }
+
+    /// The toolchain's own cargo, once its folder is a folder of rustup's toolchains and no link.
+    fn original(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
+        let folder = self.toolchains.join(&toolchain.0);
+        let outside = || KeptError::Outside(toolchain.clone(), self.toolchains.clone());
+        let meta = fs::symlink_metadata(&folder)
+            .if_there()
+            .doing("stat", &folder)?
+            .ok_or_else(|| KeptError::Missing(toolchain.clone()))?;
+        if !meta.is_dir() {
+            return Err(outside());
+        }
+        let root = self
+            .toolchains
+            .canonicalize()
+            .doing("resolve", &self.toolchains)?;
+        let real = folder.canonicalize().doing("resolve", &folder)?;
+        if real.parent() != Some(root.as_path()) {
+            return Err(outside());
+        }
+        let cargo = real.join("bin").join(CARGO);
+        if !cargo.is_file() {
+            return Err(KeptError::Missing(toolchain.clone()));
+        }
+        Ok(cargo)
+    }
+}
+
+/// A file's bytes, hashed.
+trait Hashed {
+    /// The sha256 of its bytes.
+    fn sha256(&self) -> Result<Vec<u8>, KeptError>;
+}
+
+impl Hashed for Path {
+    fn sha256(&self) -> Result<Vec<u8>, KeptError> {
+        let bytes = fs::read(self).doing("read", self)?;
+        Ok(Sha256::digest(bytes).to_vec())
+    }
+}
+
+/// The variables of the environment by which a caller would choose the toolchain, cargo's settings or the compiler.
+pub trait WithoutToolchain {
+    /// It without `RUSTUP_*`, `CARGO*` and `RUSTC*`.
+    fn without_toolchain(self) -> Env;
+}
+
+impl WithoutToolchain for Env {
+    fn without_toolchain(mut self) -> Env {
+        self.0.retain(|name, _| {
+            let name = name.as_bytes();
+            !(name.starts_with(b"RUSTUP_")
+                || name.starts_with(b"CARGO")
+                || name.starts_with(b"RUSTC"))
+        });
+        self
+    }
+}
+
+/// The CARGO_HOME that sessions' light commands write: a clone of the shared registry's index and downloads, made
+/// once, so that the shared one, which the queue's builds read outside the lock, takes no file of a session.
+#[derive(Clone, Debug)]
+pub struct SessionsCargo {
+    /// The shared CARGO_HOME, `~/.cargo`.
+    pub shared: PathBuf,
+    /// The sessions' own.
+    pub own: PathBuf,
+}
+
+impl SessionsCargo {
+    /// The sessions' own CARGO_HOME, cloned from the shared one where it is not there yet: APFS's clones take no room.
+    pub fn laid(&self) -> Result<&Path, KeptError> {
+        if self.own.is_dir() {
+            return Ok(&self.own);
+        }
+        let fresh = self.own.with_extension(format!("new-{}", process::id()));
+        let registry = fresh.join("registry");
+        fs::create_dir_all(&registry).doing("create", &registry)?;
+        let shared = self.shared.join("registry");
+        let parts: Vec<PathBuf> = ["index", "cache"]
+            .iter()
+            .map(|part| shared.join(part))
+            .filter(|part| part.is_dir())
+            .collect();
+        if !parts.is_empty() {
+            let cloned = Command::new("cp")
+                .args(CLONE)
+                .args(&parts)
+                .arg(&registry)
+                .output()
+                .doing("start", Path::new("cp"))?;
+            if !cloned.status.success() {
+                fs::remove_dir_all(&fresh).doing("remove", &fresh)?;
+                let why = String::from_utf8_lossy(&cloned.stderr).trim().to_owned();
+                return Err(KeptError::Cloned(shared, why));
+            }
+        }
+        // Another session that laid it first wins; this clone goes.
+        if fs::rename(&fresh, &self.own).is_err() {
+            fs::remove_dir_all(&fresh).doing("remove", &fresh)?;
+        }
+        Ok(&self.own)
+    }
+}

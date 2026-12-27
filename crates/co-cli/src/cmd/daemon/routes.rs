@@ -1,5 +1,6 @@
 //! The daemon's routes: each one's handler, all over one room, one read of the staff and one clock.
 
+mod cargo;
 mod company;
 mod docker;
 mod events;
@@ -231,6 +232,7 @@ impl Common<'_> {
             carry: self.carry.clone(),
         }));
         for group in [
+            self.cargo(),
             self.company(),
             self.docker_holds(),
             self.mail(),

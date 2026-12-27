@@ -16,6 +16,7 @@ mod cache;
 mod copies;
 mod entry;
 mod in_turn;
+mod kept;
 mod lanes;
 mod lent;
 mod package;
@@ -70,6 +71,15 @@ pub use entry::{
 pub use in_turn::{
     Heard,
     InTurn,
+};
+pub use kept::{
+    KeptCargo,
+    KeptError,
+    LayRoute,
+    NoToolchain,
+    SessionsCargo,
+    Toolchain,
+    WithoutToolchain,
 };
 pub use lanes::{
     Ci,

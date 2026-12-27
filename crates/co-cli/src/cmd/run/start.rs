@@ -4,15 +4,18 @@
 
 use std::{
     env,
+    ffi::OsStr,
     io::{
         self,
         Write as _,
     },
     iter,
+    path::Path,
     process::{
         self,
         ExitCode,
     },
+    time::Duration,
 };
 
 use clap::{
@@ -24,12 +27,17 @@ use co_core::{
     GitDir,
     Refusal,
     TaskId,
+    daemon::ask,
 };
 use co_messages::queue::QueueCheck;
 use co_run::{
     CommandLine as _,
+    KeptCargo,
     Lanes,
+    LayRoute,
     PastBuilds as _,
+    SessionsCargo,
+    WithoutToolchain as _,
 };
 
 use super::{
@@ -93,6 +101,9 @@ pub enum Program {
 
 /// The exit code of a stand-in's call whose run waits in the queue: `EX_TEMPFAIL`, so `cargo test && git push` stops.
 pub const QUEUED: u8 = 75;
+
+/// How long a light command waits for the daemon to lay the copy of its toolchain's cargo: a copy and two hashes.
+const LAY: Duration = Duration::from_secs(60);
 
 /// The words that ask a program for its help, wherever they stand, and start nothing heavy.
 const HELP: [&str; 2] = ["--help", "-h"];
@@ -271,25 +282,13 @@ impl Asked {
             .collect()
     }
 
-    /// The word that has rustup start the toolchain which formats this folder's repository, by `lanes`: for `cargo fmt`
-    /// that names none itself.
-    fn formatter(
-        &self,
-        program: Program,
-        lanes: &Lanes,
-    ) -> Result<Option<String>, Refusal> {
-        if program != Program::Cargo
-            || self.verb.as_deref() != Some("fmt")
-            || !self.toolchain.is_empty()
-        {
-            return Ok(None);
+    /// The toolchain which formats the repository of `folder`, by `lanes`, for `cargo fmt`.
+    fn formatter(&self, folder: &Path, lanes: &Lanes) -> Option<String> {
+        if self.verb.as_deref() != Some("fmt") {
+            return None;
         }
-        let folder = env::current_dir()
-            .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
-        let repo = GitDir::of(&folder).and_then(|git| git.origin());
-        Ok(repo
-            .and_then(|repo| lanes.formatter(&repo).map(str::to_owned))
-            .map(|toolchain| format!("+{toolchain}")))
+        let repo = GitDir::of(folder).and_then(|git| git.origin())?;
+        lanes.formatter(&repo).map(str::to_owned)
     }
 
     /// Whether it asks for help, or with no command for a version or a list.
@@ -369,8 +368,9 @@ impl CliCommand for StartCommand {
                 }
             }
             if light || asked.asks() || lanes.free(&judged) {
-                let formatter = asked.formatter(program, &lanes)?;
-                let words: Vec<String> = formatter.into_iter().chain(words).collect();
+                if program == Program::Cargo {
+                    return Self::copied(ctx, &asked, &lanes, &words);
+                }
                 return Ok(Self::now(program, &words));
             }
             let instead = asked
@@ -428,6 +428,53 @@ impl CliCommand for StartCommand {
 }
 
 impl StartCommand {
+    /// Starts cargo's light command `words` with the daemon's copy of this folder's toolchain, as the lock refuses the
+    /// toolchain's own cargo, and with the sessions' own CARGO_HOME: its exit code. `fmt` takes the toolchain that the
+    /// settings name for the repository; a `+toolchain` of the caller is refused.
+    fn copied(
+        ctx: &Context<'_>,
+        asked: &Asked,
+        lanes: &Lanes,
+        words: &[String],
+    ) -> Result<ExitCode, Refusal> {
+        if let Some(toolchain) = asked.toolchain.first() {
+            return Err(Refusal::new(format!(
+                "co starts cargo with this folder's toolchain, and `fmt` with the one the settings name, never \
+                 `{toolchain}`: leave it out"
+            )));
+        }
+        let home = ctx.company.home()?;
+        let kept = KeptCargo::of(home, &ctx.company.state_dir()?);
+        let folder = env::current_dir()
+            .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let rustup = home.path().join(".cargo").join("bin").join("rustup");
+        let named = asked.formatter(&folder, lanes);
+        let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
+        let copy = match kept.ready(&toolchain)? {
+            Some(copy) => copy,
+            None => ask::<LayRoute>(ctx.company.daemon()?, &toolchain, LAY)?,
+        };
+        let programs = kept.programs(&toolchain)?;
+        let sessions = SessionsCargo {
+            shared: home.path().join(".cargo"),
+            own: ctx.company.members_dir()?.join("cargo"),
+        };
+        let cargo_home = sessions.laid()?;
+        let Env(mut env) = Env::current().without_builds().without_toolchain();
+        // The toolchain's own programs first: cargo finds rustc, cargo-fmt and rustfmt there, and cargo-fmt reads the
+        // copy from CARGO, which cargo sets for it.
+        let path = env.get(OsStr::new("PATH")).cloned().unwrap_or_default();
+        let path =
+            env::join_paths(iter::once(programs.clone()).chain(env::split_paths(&path)))
+                .map_err(|error| Refusal::new(format!("co cargo: {error}")))?;
+        env.insert("PATH".into(), path);
+        env.insert("CARGO_HOME".into(), cargo_home.into());
+        env.insert("RUSTC".into(), programs.join("rustc").into());
+        Ok(process::Command::new(copy)
+            .args(words.iter().filter(|word| !word.starts_with('+')))
+            .started(Program::Cargo.name(), Env(env)))
+    }
+
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.
     fn now(program: Program, words: &[String]) -> ExitCode {
         let (first, before) = program.start();
@@ -442,12 +489,16 @@ impl StartCommand {
 /// A program that co starts here and now, past the stand-ins of `bin/builds`.
 pub(crate) trait HereAndNow {
     /// Starts it with the real programs on PATH and ends with its own exit code; `name` names it where it does not start.
-    fn here_and_now(&mut self, name: &str) -> ExitCode;
+    fn here_and_now(&mut self, name: &str) -> ExitCode {
+        self.started(name, Env::current().without_builds())
+    }
+
+    /// Starts it with `env` alone and ends with its own exit code; `name` names it where it does not start.
+    fn started(&mut self, name: &str, env: Env) -> ExitCode;
 }
 
 impl HereAndNow for process::Command {
-    fn here_and_now(&mut self, name: &str) -> ExitCode {
-        let Env(env) = Env::current().without_builds();
+    fn started(&mut self, name: &str, Env(env): Env) -> ExitCode {
         // `bin/co` set the variable for this call alone: a co the program runs from another checkout serves its own.
         let started = self.env_clear().envs(env).env_remove(CHECKOUT).status();
         match started {

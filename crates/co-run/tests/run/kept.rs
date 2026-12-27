@@ -1,0 +1,159 @@
+//! The daemon's copies of a toolchain's cargo: laid and checked, laid again once the original changes, refused for a
+//! toolchain outside rustup's own; the toolchain that rustup names; the sessions' own CARGO_HOME.
+
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
+
+use co_core::Home;
+use co_fixtures::Program as _;
+use co_run::{
+    KeptCargo,
+    KeptError,
+    SessionsCargo,
+    Toolchain,
+};
+use tempfile::TempDir;
+
+/// The toolchain every case installs.
+const NIGHTLY: &str = "nightly-2026-08-10-aarch64-apple-darwin";
+
+/// A home with rustup's toolchain [`NIGHTLY`], whose cargo is a script, and the daemon's folder.
+struct Machine {
+    home: TempDir,
+}
+
+impl Machine {
+    fn new() -> Machine {
+        let machine = Machine {
+            home: tempfile::tempdir().expect("a home"),
+        };
+        machine.put(&machine.cargo(NIGHTLY), "#!/bin/sh\necho first\n");
+        machine
+    }
+
+    /// The program `text` at `path`, in a folder made for it.
+    fn put(&self, path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().expect("a folder")).expect("its folder");
+        path.script(text).expect("a program");
+    }
+
+    /// The cargo of the toolchain `name`.
+    fn cargo(&self, name: &str) -> PathBuf {
+        self.home
+            .path()
+            .join(".rustup/toolchains")
+            .join(name)
+            .join("bin/cargo")
+    }
+
+    fn kept(&self) -> KeptCargo {
+        KeptCargo::of(&Home::at(self.home.path()), &self.home.path().join("state"))
+    }
+}
+
+fn nightly() -> Toolchain {
+    NIGHTLY.parse().expect("a toolchain")
+}
+
+/// A copy is laid with the original's bytes and is ready until the original is replaced, as a rustup update replaces
+/// it; then it is laid again from the new one. Breaks: start a copy whose original changed, or lay it from another file.
+#[test]
+fn a_copy_is_ready_until_its_original_is_replaced() {
+    let machine = Machine::new();
+    let kept = machine.kept();
+    assert_eq!(kept.ready(&nightly()).expect("a look"), None);
+    let copy = kept.lay(&nightly()).expect("laid");
+    assert_eq!(
+        fs::read(&copy).expect("the copy"),
+        fs::read(machine.cargo(NIGHTLY)).expect("the original")
+    );
+    assert_eq!(kept.ready(&nightly()).expect("a look"), Some(copy.clone()));
+    machine.put(&machine.cargo(NIGHTLY), "#!/bin/sh\necho second\n");
+    assert_eq!(kept.ready(&nightly()).expect("a look"), None);
+    let again = kept.lay(&nightly()).expect("laid again");
+    assert_eq!(again, copy);
+    assert_eq!(
+        fs::read_to_string(&again).expect("the copy"),
+        "#!/bin/sh\necho second\n"
+    );
+}
+
+/// A toolchain that is a link, as `rustup toolchain link` makes one, or that is not installed, has no copy; a name with
+/// a `/` or `..` is no toolchain. Breaks: lay a copy of a cargo outside rustup's toolchains.
+#[test]
+fn a_toolchain_outside_rustup_s_own_has_no_copy() {
+    let machine = Machine::new();
+    let elsewhere = machine.home.path().join("elsewhere");
+    machine.put(&elsewhere.join("bin/cargo"), "#!/bin/sh\n");
+    symlink(
+        &elsewhere,
+        machine.home.path().join(".rustup/toolchains/linked"),
+    )
+    .expect("a link");
+    let kept = machine.kept();
+    let linked = kept.lay(&"linked".parse().expect("a name"));
+    assert!(matches!(linked, Err(KeptError::Outside(..))), "{linked:?}");
+    let missing = kept.lay(&"stable-x".parse().expect("a name"));
+    assert!(
+        matches!(missing, Err(KeptError::Missing(..))),
+        "{missing:?}"
+    );
+    for name in ["../elsewhere", "a/b", "..", "."] {
+        assert!(name.parse::<Toolchain>().is_err(), "{name}");
+    }
+    assert!(!machine.home.path().join("state/cargo/linked").exists());
+}
+
+/// The toolchain is the one whose cargo `rustup which` names, once that lies in rustup's toolchains; a path of its own,
+/// as `path =` of `rust-toolchain.toml` names, is refused. Breaks: take a toolchain from outside rustup's folder.
+#[test]
+fn the_toolchain_is_the_one_rustup_names_in_its_folder() {
+    let machine = Machine::new();
+    let kept = machine.kept();
+    let rustup = machine.home.path().join("rustup");
+    let names = |path: &Path| {
+        machine.put(&rustup, &format!("#!/bin/sh\necho '{}'\n", path.display()));
+        kept.toolchain(&rustup, machine.home.path(), None)
+    };
+    let named = names(&machine.cargo(NIGHTLY)).expect("a toolchain");
+    assert_eq!(named, nightly());
+    let elsewhere = machine.home.path().join("elsewhere/bin/cargo");
+    machine.put(&elsewhere, "#!/bin/sh\n");
+    let refused = names(&elsewhere);
+    assert!(
+        matches!(refused, Err(KeptError::Elsewhere(..))),
+        "{refused:?}"
+    );
+}
+
+/// The sessions' CARGO_HOME begins as a clone of the shared index and downloads, made once. Breaks: give sessions the
+/// shared one, or clone it at each start.
+#[test]
+fn the_sessions_cargo_home_is_cloned_once_from_the_shared_one() {
+    let machine = Machine::new();
+    let shared = machine.home.path().join(".cargo");
+    fs::create_dir_all(shared.join("registry/index/crates")).expect("an index");
+    fs::write(shared.join("registry/index/crates/serde"), "1.0").expect("an entry");
+    fs::create_dir_all(shared.join("registry/cache")).expect("a cache");
+    let sessions = SessionsCargo {
+        shared: shared.clone(),
+        own: machine.home.path().join("members/cargo"),
+    };
+    let own = sessions.laid().expect("laid").to_owned();
+    assert_eq!(
+        fs::read_to_string(own.join("registry/index/crates/serde")).expect("the clone"),
+        "1.0"
+    );
+    fs::write(shared.join("registry/index/crates/serde"), "2.0").expect("a change");
+    assert_eq!(sessions.laid().expect("laid"), own);
+    assert_eq!(
+        fs::read_to_string(own.join("registry/index/crates/serde")).expect("the clone"),
+        "1.0"
+    );
+}

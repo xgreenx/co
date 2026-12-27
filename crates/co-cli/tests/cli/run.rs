@@ -32,6 +32,7 @@ use co_core::{
     PrOutside,
     RunRef,
     company::OWNER,
+    daemon::StoreId,
 };
 use co_fixtures::{
     Program as _,
@@ -52,6 +53,7 @@ use co_messages::{
         RunOrderRoute,
     },
 };
+use co_run::KeptCargo;
 use co_store::{
     log::LogRow as _,
     roster::{
@@ -87,6 +89,12 @@ struct Case {
     task: String,
 }
 
+/// The toolchain rustup names for each folder in these cases.
+const STABLE: &str = "stable";
+
+/// The toolchain that a repository's settings name for its format.
+const FORMAT: &str = "nightly-2026-08-10";
+
 impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
@@ -119,7 +127,43 @@ impl Case {
             case.path("journal").display()
         );
         case.path("bin/cargo").script(&cargo).expect("a program");
+        case.toolchains();
         case
+    }
+
+    /// rustup's toolchains [`STABLE`] and [`FORMAT`], whose cargo writes into the journal, the second with its name as
+    /// `+toolchain` would put it; a rustup that names `stable` for each folder, or the one `--toolchain` names; and the
+    /// daemon's copies of both, laid as the daemon lays them.
+    fn toolchains(&self) {
+        let journal = self.path("journal");
+        for (name, says) in [
+            (STABLE, "cargo".to_owned()),
+            (FORMAT, format!("cargo +{FORMAT}")),
+        ] {
+            let cargo = self.path(&format!(".rustup/toolchains/{name}/bin/cargo"));
+            fs::create_dir_all(cargo.parent().expect("a folder")).expect("its folder");
+            cargo
+                .script(&format!(
+                    "#!/bin/sh\necho \"{says} $*\" >> '{}'\n",
+                    journal.display()
+                ))
+                .expect("a cargo");
+        }
+        let rustup = self.path(".cargo/bin/rustup");
+        fs::create_dir_all(rustup.parent().expect("a folder")).expect("its folder");
+        rustup
+            .script(&format!(
+                "#!/bin/sh\n[ \"$2\" = --toolchain ] && t=$3 || t=${{RUSTUP_TOOLCHAIN:-{STABLE}}}\n\
+                 echo \"$HOME/.rustup/toolchains/$t/bin/cargo\"\n"
+            ))
+            .expect("a rustup");
+        let home = Home::at(self.home.path());
+        let store = StoreId::of(self.folder.root()).expect("a store");
+        let kept = KeptCargo::of(&home, &home.state_dir(&store));
+        for name in [STABLE, FORMAT] {
+            kept.lay(&name.parse().expect("a toolchain"))
+                .expect("a copy");
+        }
     }
 
     /// A company of its own whose settings give the clone's repository `setting`, the script of a lane.
@@ -1598,9 +1642,9 @@ fn a_run_brings_the_one_that_the_settings_put_beside_it() {
     );
 }
 
-/// `co cargo fmt` starts the toolchain that the repository's settings name for the format, a stand-in's call too; one that
-/// names a toolchain keeps it, and so does each other command. Breaks: leave the setting out; put it before a named
-/// toolchain; or put it before a command that does not format.
+/// `co cargo fmt` starts the copy of the toolchain that the repository's settings name for the format, a stand-in's call
+/// too; each other command the folder's toolchain, and one that names a toolchain is refused. Breaks: leave the setting
+/// out; start a named toolchain; or format with the folder's toolchain.
 #[test]
 fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
     let (company, case) = Case::scripted("format = \"nightly-2026-08-10\"");
@@ -1619,11 +1663,17 @@ fn co_cargo_formats_with_the_toolchain_that_the_settings_name() {
     };
     cargo(&["fmt", "--all"]);
     cargo(&["--stand-in", "fmt", "--check"]);
-    cargo(&["+stable", "fmt"]);
     cargo(&["tree"]);
+    let named = case
+        .co(&case.path("clone"), "ada")
+        .args(["cargo", "+stable", "fmt"])
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&named.stderr);
+    assert!(said.contains("never `+stable`"), "{said}");
     assert_eq!(
         case.journal(),
-        "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo +stable fmt\ncargo tree\n"
+        "cargo +nightly-2026-08-10 fmt --all\ncargo +nightly-2026-08-10 fmt --check\ncargo tree\n"
     );
 }
 
@@ -1892,6 +1942,34 @@ fn a_stand_in_and_co_cargo_start_the_same_light_commands() {
     assert_eq!(
         case.journal(),
         "cargo clean -p engine\ncargo update --dry-run\ncargo update --dry-run\n"
+    );
+}
+
+/// A light command starts the daemon's copy of the folder's toolchain with the session's own settings of rustup left
+/// out, so `RUSTUP_TOOLCHAIN` picks no other toolchain, and with the sessions' own CARGO_HOME. Breaks: pass the session's
+/// rustup settings to rustup or to the copy, or give the copy the shared CARGO_HOME.
+#[test]
+fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
+    let case = Case::new();
+    let ran = case
+        .co(&case.path("clone"), "ada")
+        .args(["cargo", "tree"])
+        .env("RUSTUP_TOOLCHAIN", FORMAT)
+        .env("CARGO_HOME", case.path(".cargo"))
+        .output()
+        .expect("co runs");
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert_eq!(case.journal(), "cargo tree\n");
+    let store = StoreId::of(case.folder.root()).expect("a store");
+    let own = Home::at(case.home.path()).members_dir(&store).join("cargo");
+    assert!(
+        own.is_dir(),
+        "the sessions' CARGO_HOME at {}",
+        own.display()
     );
 }
 
