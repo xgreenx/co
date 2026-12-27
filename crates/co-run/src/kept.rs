@@ -5,7 +5,10 @@ use std::{
     ffi::OsStr,
     fmt,
     fs,
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     os::unix::ffi::OsStrExt as _,
     path::{
         Component,
@@ -35,6 +38,7 @@ use sha2::{
     Digest as _,
     Sha256,
 };
+use tempfile::NamedTempFile;
 use thiserror::Error;
 
 /// The program a toolchain builds with, in its folder `bin`.
@@ -269,20 +273,27 @@ impl KeptCargo {
         let stamp = fs::metadata(&original)
             .and_then(|meta| FileStamp::told_by(&meta))
             .doing("stat", &original)?;
-        let fresh = folder.join(format!("{CARGO}.new"));
-        fs::copy(&original, &fresh).doing("copy", &original)?;
-        if fresh.sha256()? != original.sha256()? {
-            fs::remove_file(&fresh).doing("remove", &fresh)?;
+        // A file of its own for each lay, so that two at once never write into the one the other moves in place.
+        let fresh = NamedTempFile::new_in(&folder).doing("create", &folder)?;
+        fs::copy(&original, fresh.path()).doing("copy", &original)?;
+        if fresh.path().sha256()? != original.sha256()? {
             return Err(KeptError::Differs(toolchain.clone()));
         }
         // The stamp of the time it was read: a change of the original during the copy makes the next start lay it again.
         let written = serde_json::to_vec(&stamp)
             .map_err(|error| KeptError::Stamp(folder.join(STAMP), error))?;
-        let stamped = folder.join(format!("{STAMP}.new"));
-        fs::write(&stamped, written).doing("write", &stamped)?;
+        let mut stamped = NamedTempFile::new_in(&folder).doing("create", &folder)?;
+        stamped.write_all(&written).doing("write", stamped.path())?;
         let copy = folder.join(CARGO);
-        fs::rename(&fresh, &copy).doing("move", &fresh)?;
-        fs::rename(&stamped, folder.join(STAMP)).doing("move", &stamped)?;
+        fresh
+            .persist(&copy)
+            .map_err(|error| error.error)
+            .doing("move", &copy)?;
+        let stamp = folder.join(STAMP);
+        stamped
+            .persist(&stamp)
+            .map_err(|error| error.error)
+            .doing("move", &stamp)?;
         Ok(copy)
     }
 
