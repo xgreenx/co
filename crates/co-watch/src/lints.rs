@@ -66,6 +66,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    authors::Authors as _,
     callersindex::{
         Reviewed,
         UnderReview,
@@ -371,12 +372,7 @@ impl<G: GitHub + Send + Sync + 'static> Lints<G> {
         request: &UnderReview,
         refused: &str,
     ) -> Result<Option<Tell>, PassError> {
-        let author = self.staff.read(|index, _| {
-            let task = index
-                .open()
-                .find(|task| task.prs.contains_key(&request.pr))?;
-            Some(task.member_id(task.prs.get(&request.pr)?).to_owned())
-        })?;
+        let author = self.staff.author(&request.pr)?;
         let text = format!(
             "**{} has places that the lints refuse**, at {}:\n{refused}",
             request.pr, request.head
