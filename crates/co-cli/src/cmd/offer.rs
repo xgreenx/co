@@ -50,7 +50,10 @@ use co_store::{
         self,
         called,
     },
-    roster::Member,
+    roster::{
+        Member,
+        Roster,
+    },
     store::Store,
     task::Looker,
 };
@@ -149,7 +152,7 @@ impl fmt::Display for Offered<'_> {
     }
 }
 
-/// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
+/// The members that no person stopped, that nobody put to rest and that have no row to work on now, or rest between two turns: what such a member
 /// has open waits for somebody else. One whose session is down with a row
 /// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
 pub struct Idle<'m> {
@@ -157,6 +160,8 @@ pub struct Idle<'m> {
     in_work: BTreeMap<String, InWork>,
     /// The sessions of those at work, and of those that begin an empty conversation first.
     busy: BTreeSet<String>,
+    /// The staff, which tells who was put to rest.
+    staff: &'m Roster,
     cuts: Box<dyn Cuts + 'm>,
 }
 
@@ -168,6 +173,7 @@ impl<'m> Idle<'m> {
         in_work: BTreeMap<String, InWork>,
         fresh: impl Iterator<Item = String>,
         machine: &'m Machine,
+        staff: &'m Roster,
     ) -> Idle<'m> {
         let mut busy: BTreeSet<String> = in_work.keys().cloned().collect();
         if !busy.is_empty() {
@@ -185,6 +191,7 @@ impl<'m> Idle<'m> {
         Idle {
             in_work,
             busy,
+            staff,
             cuts: machine.cuts(),
         }
     }
@@ -196,7 +203,9 @@ impl<'m> Idle<'m> {
             .in_work
             .get(&member.session)
             .is_none_or(|in_work| in_work.is_empty());
-        fits && !self.busy.contains(&member.session)
+        let rests = self.staff.rest_of(&member.name).is_some();
+        fits && !rests
+            && !self.busy.contains(&member.session)
             && member.session.parse().is_ok_and(running)
     }
 }
@@ -232,6 +241,7 @@ impl Offering for LiveOffers {
                 busy,
                 company.awaiting_fresh(&roster, None)?.into_keys(),
                 &self.machine,
+                &roster,
             ),
             turns,
             first: BTreeSet::new(),
@@ -302,7 +312,7 @@ impl Looks for LiveOffers {
         let company = self.looks.company(&set);
         let busy = company.members_now(&roster)?.busy;
         let fresh = company.awaiting_fresh(&roster, None)?.into_keys();
-        let idle = Idle::of(busy, fresh, &self.machine);
+        let idle = Idle::of(busy, fresh, &self.machine, &roster);
         let members = roster.members().iter().filter(|one| idle.hears(one));
         Ok(members.cloned().collect())
     }

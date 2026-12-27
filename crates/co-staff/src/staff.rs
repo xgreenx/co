@@ -20,6 +20,7 @@ use co_store::{
     roster::{
         CLAUDE,
         Member,
+        Rest,
         RosterError,
     },
     settings::Settings,
@@ -97,7 +98,11 @@ impl Standings {
                     since,
                     unread: if off { 0 } else { unread },
                     woke: woke.map(|at| at.to_string()),
-                    limits: limits.of(&member.name).map(Limit::to_string).collect(),
+                    limits: limits
+                        .of(&member.name)
+                        .map(Limit::to_string)
+                        .chain(roster.rest_of(&member.name).map(Rest::to_string))
+                        .collect(),
                 }
             })
             .collect();
