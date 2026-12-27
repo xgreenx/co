@@ -313,19 +313,6 @@ impl fmt::Display for Untaken {
     }
 }
 
-/// The owner's whole line that `source` cites, where it quotes him; `words`, those a decision quotes, where it does not.
-fn said(
-    write: &Write<'_>,
-    source: &decisions::Source,
-    words: &str,
-) -> Result<String, Refusal> {
-    let Some(cited) = source.cited()? else {
-        return Ok(words.to_owned());
-    };
-    let line = source.said(&write.text_at(cited)?);
-    Ok(line.map_or_else(|| words.to_owned(), |saying| saying.words))
-}
-
 /// The features a decision names that no open row builds, a line each: the row that built it, or the command that gives
 /// it one.
 struct Unbuilt<'u>(DecisionId, &'u [Idle]);
@@ -503,7 +490,7 @@ impl DecisionAdd {
                 wanted: Some(features.into()),
                 word: given.word.clone(),
             };
-            let said = said(write, &given.source, &given.words)?;
+            let said = given.source.said(&*write, &given.words)?;
             let checked = draft.checked(&office.config.approvals, &*write)?.by(office.caller()?);
             let checked = checked.answering(&said, &self.asked)?;
             let ledger = Ledger::of(write)?;
@@ -642,7 +629,7 @@ impl DecisionWork {
             let recorded = ledger.recorded(self.id).ok_or_else(|| {
                 Refusal::new(format!("{} is no decision of the ledger", self.id))
             })?;
-            let said = said(write, &recorded.source, &recorded.words)?;
+            let said = recorded.source.said(&*write, &recorded.words)?;
             let wanted = (features.into(), self.asked.as_slice());
             let (decision, line) = ledger.want(self.id, wanted, &said, signature)?;
             let untaken = Untaken::of(&ledger, &decision, &said);

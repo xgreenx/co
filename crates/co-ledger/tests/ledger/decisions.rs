@@ -297,6 +297,13 @@ impl Records {
         Ok(decision)
     }
 
+    /// The points of decision `id`, as they print.
+    fn points(&self, id: DecisionId) -> Result<Vec<String>, Box<dyn Error>> {
+        let ledger = self.ledger()?;
+        let decision = ledger.recorded(id).ok_or("no such decision")?;
+        Ok(decision.points().iter().map(ToString::to_string).collect())
+    }
+
     /// The line by the lead that says what decision `id` asks to be built, appended to the log.
     fn want(&mut self, id: DecisionId, wanted: Wanted) -> Outcome {
         self.answer(id, wanted, &[], "")
@@ -2074,13 +2081,6 @@ fn features(names: &[&str]) -> Wanted {
     Wanted::Features(named.collect())
 }
 
-/// The points of decision `id`, as they print.
-fn points(records: &Records, id: DecisionId) -> Result<Vec<String>, Box<dyn Error>> {
-    let ledger = records.ledger()?;
-    let decision = ledger.recorded(id).ok_or("no such decision")?;
-    Ok(decision.points().iter().map(ToString::to_string).collect())
-}
-
 /// A point keeps its number while the features are written again, and a feature named anew gets the next one. Breaks:
 /// number the features by their place in the newest list; or number one that comes back anew.
 #[test]
@@ -2091,7 +2091,7 @@ fn a_point_keeps_its_number_when_the_features_are_written_again() -> Outcome {
     first.wanted = Some(features(&["Talk", "Files"]));
     let id = records.add(first)?.id;
     assert_eq!(
-        points(&records, id)?,
+        records.points(id)?,
         [
             format!("{id}.1 T-0001/Talk: no words of the owner named"),
             format!("{id}.2 T-0001/Files: no words of the owner named"),
@@ -2134,7 +2134,7 @@ fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
         said,
     )?;
     assert_eq!(
-        points(&records, id)?,
+        records.points(id)?,
         [
             format!("{id}.1 T-0001/Talk: \"Make it fast.\""),
             format!("{id}.2 T-0001/Files: \"keep it\n small\""),
