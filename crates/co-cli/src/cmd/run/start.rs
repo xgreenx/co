@@ -155,7 +155,7 @@ impl Program {
                 "version",
                 "help",
             ],
-            Program::Forge => &["config", "remappings", "tree", "help"],
+            Program::Forge => &["config", "remappings", "tree", "fmt", "help"],
             Program::Playwright => &["show-report", "show-trace", "help"],
         }
     }
@@ -169,7 +169,18 @@ impl Program {
             (Program::Cargo, "install") => {
                 Some("the queue builds a program by `co run add`, or ask the lead")
             }
+            (Program::Forge, "install") => {
+                Some("a new dependency goes into a pull request: ask the lead")
+            }
             _ => None,
+        }
+    }
+
+    /// The options that would point `verb`, a light command that writes files, past the clone it starts in.
+    fn past_clone(self, verb: &str) -> &'static [&'static str] {
+        match (self, verb) {
+            (Program::Forge, "fmt") => &["--root", "--config-path"],
+            _ => &[],
         }
     }
 
@@ -341,6 +352,22 @@ impl CliCommand for StartCommand {
                 .verb
                 .as_deref()
                 .is_none_or(|verb| program.light().contains(&verb));
+            if let Some(verb) = asked.verb.as_deref() {
+                let past = program.past_clone(verb);
+                let named = judged.iter().take_while(|word| *word != "--").find(|word| {
+                    past.iter().any(|option| {
+                        word.as_str() == *option
+                            || word
+                                .strip_prefix(option)
+                                .is_some_and(|rest| rest.starts_with('='))
+                    })
+                });
+                if let Some(option) = named {
+                    return Err(Refusal::new(format!(
+                        "`{name} {verb}` writes in the clone it starts in alone: leave out `{option}`"
+                    )));
+                }
+            }
             if light || asked.asks() || lanes.free(&judged) {
                 let formatter = asked.formatter(program, &lanes)?;
                 let words: Vec<String> = formatter.into_iter().chain(words).collect();

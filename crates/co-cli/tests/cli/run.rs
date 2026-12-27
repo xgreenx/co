@@ -1918,6 +1918,43 @@ fn a_stand_in_refuses_what_is_neither_light_nor_queued() {
     assert_eq!(case.journal(), "");
 }
 
+/// A stand-in's `forge fmt` starts at once in its clone, and one pointed past it, or `forge install`, is refused with the
+/// way on. Breaks: refuse `forge fmt`, start it with `--root` or `--config-path`, or start `forge install`.
+#[test]
+fn a_stand_in_formats_solidity_in_its_clone_alone() {
+    let case = Case::new();
+    let forge = format!(
+        "#!/bin/sh\necho \"forge $*\" >> '{}'\n",
+        case.path("journal").display()
+    );
+    case.path("bin/forge").script(&forge).expect("a program");
+    let formatted = case.stand_in("forge", &["fmt", "--check"]);
+    assert!(
+        formatted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&formatted.stderr)
+    );
+    let refused: [(&[&str], &str); 4] = [
+        (&["fmt", "--root", "/elsewhere"], "leave out `--root`"),
+        (
+            &["fmt", "--root=/elsewhere"],
+            "leave out `--root=/elsewhere`",
+        ),
+        (
+            &["--config-path", "/x.toml", "fmt"],
+            "leave out `--config-path`",
+        ),
+        (&["install", "a/b"], "ask the lead"),
+    ];
+    for (words, way) in refused {
+        let said = case.stand_in("forge", words);
+        assert!(!said.status.success(), "{words:?}");
+        let said = String::from_utf8_lossy(&said.stderr);
+        assert!(said.contains(way), "{words:?}: {said}");
+    }
+    assert_eq!(case.journal(), "forge fmt --check\n");
+}
+
 /// A stand-in's command that acts in the owner's name stays refused. Break: start a stand-in's `cargo publish`.
 #[test]
 fn a_stand_in_refuses_what_is_the_owner_s() {
