@@ -143,8 +143,8 @@ fn a_row_split_anew_answers_for_it() {
     );
 }
 
-/// Breaks: write a row of 13 points and ask nobody to design it; ask it of one of 8, or where no repository holds designs;
-/// or write the row before a role is refused.
+/// Breaks: write a row of 13 points and ask nobody to design it, or do so where the heading has a capital; ask it of one of
+/// 8, of one that somebody builds, or where no repository holds designs; or write the row before a role is refused.
 #[test]
 fn a_large_row_names_who_designs_it() {
     let desk = TwoRows::new();
@@ -161,9 +161,17 @@ fn a_large_row_names_who_designs_it() {
         "[[review.path]]\nrepo = \"acme/designs\"\nglobs = [\"designs/**\"]\nimportance = \"security\"\n\n[[review.path]]",
     );
     let before = desk.0.plan();
-    let why = desk.row("team-lead", "Page", &large).expect("a refusal");
-    assert!(why.contains("--role architect"), "{why}");
-    assert_eq!(desk.0.plan(), before);
+    for large in [large, ["--set", "Points=13"]] {
+        let why = desk.row("team-lead", "Page", &large).expect("a refusal");
+        assert!(why.contains("--role architect"), "{why}");
+        assert_eq!(desk.0.plan(), before);
+    }
     let small = ["--set", "points=8"];
     assert_eq!(desk.row("team-lead", "Page", &small), None);
+    let built = PAGE.replace(
+        "dry-developer",
+        "dry-developer (took; was free (developer))",
+    );
+    desk.0.plans(&[HEAD, FEE, &built, TAIL].concat());
+    assert_eq!(desk.row("team-lead", "Page", &large), None);
 }

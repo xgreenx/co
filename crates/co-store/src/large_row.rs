@@ -2,8 +2,6 @@
 
 use std::fmt;
 
-use co_core::ChangeName;
-
 use crate::{
     plan::Row,
     task::Task,
@@ -21,18 +19,17 @@ impl LargeRow<'_> {
     /// How far its design is, and what comes next.
     pub fn design(&self) -> String {
         let (id, row) = (&self.task.id, self.row.id());
-        let of_row =
-            |(_, rows): &(&ChangeName, &Vec<String>)| rows.iter().any(|one| one == row);
-        let designs = self.task.designs.iter().filter(of_row).map(|(pr, _)| pr);
-        let is_open = |pr: &ChangeName| !self.task.settled.contains_key(pr);
-        let furthest = designs
-            .filter(|pr| is_open(pr) || self.task.merged(*pr))
-            .max_by_key(|pr| self.task.merged(*pr));
-        match furthest {
-            Some(pr) if is_open(pr) => format!("{pr} is its design, and is open"),
-            Some(pr) => format!(
-                "{pr} is merged, and `co plan split {id}/{row}` writes its rows into the plan"
-            ),
+        if let Some(merged) = self.task.merged_design(row) {
+            return format!(
+                "{merged} is merged, and `co plan split {id}/{row}` writes its rows into the plan"
+            );
+        }
+        let mut designs = self.task.designs.iter();
+        let open = designs.find(|(pr, rows)| {
+            rows.iter().any(|one| one == row) && !self.task.settled.contains_key(*pr)
+        });
+        match open {
+            Some((pr, _)) => format!("{pr} is its design, and is open"),
             None => format!("`co pr design {id}/{row} --role <role>` opens its design"),
         }
     }
