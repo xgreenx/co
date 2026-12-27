@@ -107,6 +107,7 @@ impl Desk {
             merged: 1,
             requests: 1,
             moved: None,
+            waits: false,
         };
         let b = Subtask {
             task: self.id().clone(),

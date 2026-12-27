@@ -410,6 +410,14 @@ impl<'r> Board<'r> {
                 let stage = self
                     .standing(&open.task, row)
                     .map(|standing| standing.stage);
+                let first = share.waiting.iter().find(|(id, _)| id == row.id());
+                if stage != Some(Stage::Stopped)
+                    && let Some((_, Wait::For(needed))) = first
+                {
+                    let names: Vec<String> =
+                        needed.iter().map(ToString::to_string).collect();
+                    return (row.id().to_owned(), names.join(" and "));
+                }
                 let waits = match stage {
                     Some(Stage::Stopped) => "the end of the stop",
                     Some(Stage::Waiting | Stage::NotStarted) => "other work",
@@ -418,12 +426,10 @@ impl<'r> Board<'r> {
                     Some(Stage::Merged | Stage::Live) => "its last look",
                     Some(Stage::InReview) => "its review",
                     Some(Stage::Working) => "you to mark it ready",
-                    None if share.waiting.iter().any(|(id, _)| id == row.id()) => {
-                        "other work"
-                    }
+                    None if first.is_some() => "other work",
                     None => "its review",
                 };
-                (row.id().to_owned(), waits)
+                (row.id().to_owned(), waits.to_owned())
             });
             named.collect::<Vec<_>>()
         };
