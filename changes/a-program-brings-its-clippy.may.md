@@ -1,0 +1,1 @@
+- **`co callers make` needs no clippy beside it:** it lays the one that `co` carries, so a trial of a new version shows that its builds work.

@@ -352,7 +352,7 @@ fn a_look_that_waits_leaves_its_holder() -> Outcome {
     Ok(())
 }
 
-/// Breaks: give a look to a member with work; to the row's builder; or a second one.
+/// Breaks: give a look to a member with work; to the row's builder; to who was put to rest; or a second one.
 #[test]
 fn who_comes_to_rest_gets_a_look_that_it_did_not_build() -> Outcome {
     let desk = desk("free (developer)")?;
@@ -369,6 +369,13 @@ fn who_comes_to_rest_gets_a_look_that_it_did_not_build() -> Outcome {
     assert!(!gets("dev-9")?, "its builder");
     desk.co("rel-1").take(desk.id(), alone("C"))?;
     assert!(!gets("rel-1")?, "it has a row to work on");
+    let now = desk.store().now();
+    let rest =
+        Roster::of(desk.store())?.put_to_rest("dev-3", "local_lead", "a test", now)?;
+    desk.staff(rest)?;
+    assert!(!gets("dev-3")?, "it was put to rest");
+    let called = Roster::of(desk.store())?.call("dev-3", "local_lead", now)?;
+    desk.staff(called)?;
     assert!(gets("dev-3")?);
     assert!(!gets("dev-3")?, "it has one");
     let task = desk.store().load(&desk.task)?;

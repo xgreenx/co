@@ -1,1 +1,0 @@
-- **An open page reads the merge settings once for each commit of main,** and starts no git for the next looks. A page left open costs the daemon about a third less.

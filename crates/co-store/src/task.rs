@@ -1365,6 +1365,15 @@ impl Task {
             .is_some_and(|settled| settled.body.state == PrState::Merged)
     }
 
+    /// The design of `row` that is linked and open; none where none is.
+    pub fn open_design(&self, row: &str) -> Option<&ChangeName> {
+        let of_row = |pr: &&ChangeName| {
+            let rows = self.designs.get(*pr);
+            rows.is_some_and(|rows| rows.iter().any(|one| one == row))
+        };
+        self.unsettled_links().map(|(pr, _)| pr).find(of_row)
+    }
+
     /// The design of `row` that merged last; none where none did.
     pub fn merged_design(&self, row: &str) -> Option<&ChangeName> {
         let of_row = |(pr, rows): &(&ChangeName, &Vec<String>)| {

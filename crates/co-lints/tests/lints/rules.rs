@@ -36,7 +36,11 @@ fn each_lint_has_a_name_of_its_own() {
             "two lints are called {}",
             lint.name
         );
-        assert!(!lint.reads.is_empty(), "{} reads no file", lint.name);
+        assert!(
+            lint.in_rust || !lint.reads.is_empty(),
+            "{} reads no file",
+            lint.name
+        );
     }
 }
 
@@ -63,7 +67,12 @@ fn the_settings_say_what_a_lint_does() {
         .iter()
         .map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
     let off = rules(&off.collect::<String>()).expect("they read");
-    assert!(!off.ask() && off.by_text().is_empty() && !off.read("a.rs"));
+    assert!(
+        !off.ask()
+            && off.by_text().is_empty()
+            && !off.read("a.ts")
+            && off.in_rust().next().is_none()
+    );
 
     let nobody = rules("asked = false\n[lint.free-function]\nmode = \"ask\"\n");
     let nobody = nobody.expect("they read");
@@ -91,6 +100,7 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
         question: "Why?",
         starts: LintMode::Told,
         reads,
+        in_rust: false,
         finds: Finds::InFile(finds),
     };
     let lints = [
@@ -148,14 +158,15 @@ fn a_repository_is_read_for_the_lints_that_run_over_it() {
             .collect::<Vec<_>>()
     };
     let started = rules("").expect("they read");
-    assert_eq!(names(&started, "a.rs"), ["copied-block"]);
+    // The compiler reads Rust.
+    assert_eq!(names(&started, "a.rs"), [""; 0]);
     assert_eq!(
         names(&started, "a.sol"),
         ["copied-block", "untested-solidity"]
     );
     assert_eq!(names(&started, "a.md"), [""; 0]);
     let off = rules("[lint.copied-block]\nmode = \"off\"\n").expect("they read");
-    assert_eq!(names(&off, "a.rs"), [""; 0]);
+    assert_eq!(names(&off, "a.sol"), ["untested-solidity"]);
 }
 
 /// Breaks: hand a stranger's reviewer what is only told; or keep what refuses back.

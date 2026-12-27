@@ -13,6 +13,7 @@ use co_core::{
     PrTagged,
     PullRequestRef,
     ScopePlaces,
+    StaffLimits,
 };
 use co_fixtures::{
     github::FakeGitHub,
@@ -30,9 +31,17 @@ use co_github::{
 use co_review::{
     company::CompanyError,
     design::rows::Designed,
+    take::{
+        Taker,
+        Takes as _,
+    },
 };
 use co_store::{
     order::Subtask,
+    roster::{
+        Roster,
+        Session,
+    },
     task::{
         Task,
         Tasks as _,
@@ -328,10 +337,8 @@ fn a_later_request_adds_its_new_rows_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tag a design for the files of its own change alone; keep the tag once no row names such a file; take the path of
-/// another repository for it; or read the rows of a request that is no design.
-#[test]
-fn a_design_is_tagged_for_the_files_that_its_rows_name() -> Outcome {
+/// A desk whose plan is [`PLAN`], with the design of `Menu` open, where an auditor reads each change below `src/keys`.
+fn keys_audited() -> Outcome<Desk> {
     let desk = Desk::open()?
         .with_designs(DESIGNS)?
         .with_path((REPO, "src/keys/**"), "secrets")?
@@ -341,6 +348,15 @@ fn a_design_is_tagged_for_the_files_that_its_rows_name() -> Outcome {
     let mut lead = desk.co("team-lead");
     let design = lead.design(&menu, &[])?;
     lead.opens_design(&design, &pull(DESIGN))?;
+    drop(lead);
+    Ok(desk)
+}
+
+/// Breaks: tag a design for the files of its own change alone; keep the tag once no row names such a file; take the path of
+/// another repository for it; or read the rows of a request that is no design.
+#[test]
+fn a_design_is_tagged_for_the_files_that_its_rows_name() -> Outcome {
+    let desk = keys_audited()?;
     let mut github = FakeGitHub::new();
     let mut looked = |letters: &str, files: &str| -> Outcome<bool> {
         let head = commit_id(letters);
@@ -364,18 +380,77 @@ fn a_design_is_tagged_for_the_files_that_its_rows_name() -> Outcome {
     Ok(())
 }
 
+/// Breaks: give a row of 13 points to whoever is free; refuse one of 8, one that somebody took, or each where no repository
+/// holds designs; or leave out how far its design is.
+#[test]
+fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
+    let desk = Desk::open()?.with_designs(DESIGNS)?;
+    desk.hire("dev-a", "developer", "claude")?;
+    let took =
+        "| Roof. big | dev-b (took; was free (developer)) | d.rs | | 21 | open |\n";
+    fs::write(desk.path("plan.md"), format!("{HEAD}{PLAN}{took}"))?;
+    let roster = Roster::of(desk.store())?;
+    let member = roster.member("dev-a").ok_or("dev-a is hired")?;
+    let session = Session {
+        id: member.session.clone(),
+        claude: None,
+    };
+    let refused = |row: &str, designs_first: bool| -> Outcome<Option<String>> {
+        let limits = StaffLimits {
+            designs_first,
+            ..StaffLimits::default()
+        };
+        let taker = Taker {
+            member,
+            session: &session,
+            limits: &limits,
+            staff: None,
+        };
+        let task = desk.store().load(&desk.task)?;
+        let row = desk.store().plan(&desk.task)?.one_row(row)?;
+        let refusal = task.take_refusal(&taker, &row);
+        Ok(refusal.map(|why| why.reason().to_owned()))
+    };
+    let id = &desk.task;
+    let says = |then: &str| {
+        format!(
+            "row Menu of {id} has 13 points, so it is designed and split before anybody builds it: {then}"
+        )
+    };
+    let opens = says(&format!(
+        "`co pr design {id}/Menu --role <role>` opens its design"
+    ));
+    assert_eq!(refused("Menu", true)?, Some(opens.clone()));
+    assert_eq!(refused("Menu", false)?, None);
+    assert_eq!(refused("Fee", true)?, None);
+    let taken = refused("Roof", true)?.ok_or("it is dev-b's")?;
+    assert!(taken.contains("is not free"), "{taken}");
+
+    let mut lead = desk.co("team-lead");
+    let design = lead.design(&format!("{id}/Menu").parse()?, &[])?;
+    lead.opens_design(&design, &pull(DESIGN))?;
+    let open = says(&format!("{DESIGN} is its design, and is open"));
+    assert_eq!(refused("Menu", true)?, Some(open));
+    for (state, then) in [
+        (PrState::Closed, opens),
+        (
+            PrState::Merged,
+            says(&format!(
+                "{DESIGN} is merged, and `co plan split {id}/Menu` writes its rows into the plan"
+            )),
+        ),
+    ] {
+        let url = pull(DESIGN).into();
+        desk.write_as("manager", PrSettled { url, state })?;
+        assert_eq!(refused("Menu", true)?, Some(then), "{state:?}");
+    }
+    Ok(())
+}
+
 /// Break: count a person's tag as one that a design's rows called for, and take it back with them.
 #[test]
 fn a_person_s_tag_of_a_design_stands_whatever_its_rows_name() -> Outcome {
-    let desk = Desk::open()?
-        .with_designs(DESIGNS)?
-        .with_path((REPO, "src/keys/**"), "secrets")?
-        .reviewed_by("security-auditor", "secrets");
-    fs::write(desk.path("plan.md"), format!("{HEAD}{PLAN}"))?;
-    let menu: Subtask = format!("{}/Menu", desk.task).parse()?;
-    let mut lead = desk.co("team-lead");
-    let design = lead.design(&menu, &[])?;
-    lead.opens_design(&design, &pull(DESIGN))?;
+    let desk = keys_audited()?;
     let by_person = PrTagged {
         url: pull(DESIGN).into(),
         importance: "secrets".to_owned(),

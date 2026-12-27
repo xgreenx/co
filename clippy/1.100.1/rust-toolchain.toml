@@ -1,0 +1,4 @@
+[toolchain]
+# It links the compiler itself: `rustup component add rustc-dev llvm-tools`.
+channel = "1.100.1"
+profile = "minimal"

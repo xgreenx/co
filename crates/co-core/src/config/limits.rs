@@ -24,6 +24,9 @@ pub struct StaffLimits {
     /// The limits, in the file's order.
     #[serde(default, rename = "limit")]
     pub limits: Vec<Limit>,
+    /// Whether nobody takes a large row before its design: `routing.toml` says so, by naming where designs lie.
+    #[serde(skip)]
+    pub designs_first: bool,
 }
 
 /// One thing one member never takes.

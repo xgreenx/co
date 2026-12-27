@@ -71,6 +71,7 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    Designs,
     Env,
     Home,
     Pid,
@@ -79,9 +80,11 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     PullRequestRef,
     Refusal,
     ReposAdded,
+    ScopePlaces,
     SessionRecord,
     SystemClock,
     TaskId,
@@ -209,6 +212,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        Rest,
     },
     store::{
         Store,
@@ -235,6 +239,7 @@ use co_watch::{
         Tell,
     },
     event::ApprovedRoute,
+    lastmerge::Looks as _,
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -440,6 +445,12 @@ impl Offers {
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
         Offers::by_key(tells)
+    }
+
+    /// The names of the members at rest, whom a look may go to.
+    fn at_rest(&self) -> Vec<String> {
+        let members = self.duty.offers.at_rest().expect("who is at rest");
+        members.into_iter().map(|one| one.name).collect()
     }
 
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
@@ -1126,11 +1137,38 @@ impl Desk {
             row: row.to_owned(),
             beside: Vec::new(),
         };
-        let settled = PrSettled {
+        self.records([linked(url), of.into()]);
+        self.settled(url);
+    }
+
+    /// Records the open request `url` as the design of `row`, at that clock.
+    pub(crate) fn designed(&self, url: &str, row: &str) {
+        let of = PrRow {
+            url: pull(url).into(),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        let seat = PrTagged {
+            url: pull(url).into(),
+            importance: Designs::seat("architect"),
+            groups: vec![vec!["architect".to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        self.records([linked(url), of.into(), seat.into()]);
+    }
+
+    /// Records that the linked request `url` merged, at that clock.
+    pub(crate) fn settled(&self, url: &str) {
+        let merged = PrSettled {
             url: pull(url).into(),
             state: PrState::Merged,
         };
-        for body in [linked(url), of.into(), settled.into()] {
+        self.records([merged.into()]);
+    }
+
+    /// Records `events` by the developer.
+    fn records<const N: usize>(&self, events: [Body; N]) {
+        for body in events {
             let written = self.case.folder.append(
                 &self.case.task,
                 &session("local_developer"),

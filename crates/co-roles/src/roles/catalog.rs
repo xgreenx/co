@@ -283,10 +283,13 @@ struct RawCatalog {
     role: IndexMap<String, RawRole>,
 }
 
-/// The reads every role shares.
+/// What every role shares.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawCommon {
     read: Vec<Vec<String>>,
+    #[serde(rename = "compact_at")]
+    _compact_at: Option<u64>,
 }
 
 /// One role as written. A key it does not name is refused: a misspelt setting would leave the role at its default.
@@ -316,6 +319,8 @@ struct RawRole {
     _user_servers: Option<bool>,
     #[serde(rename = "records")]
     _records: Option<bool>,
+    #[serde(rename = "compact_at")]
+    _compact_at: Option<u64>,
 }
 
 impl RawRole {

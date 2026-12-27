@@ -25,6 +25,7 @@ use co_core::{
     PullRequestRef,
     QuestionId,
     RunRef,
+    SettingsStamp,
     WATCHER,
     Whole as _,
     WordId,
@@ -269,6 +270,19 @@ pub struct Outgoing {
     pub merge: Option<MergeAsk>,
 }
 
+impl Outgoing {
+    /// A notice of `text` to `address`, which rides with its reader's next message.
+    pub fn notice(address: &str, text: String) -> Outgoing {
+        Outgoing {
+            address: address.to_owned(),
+            text,
+            kind: Kind::Notice,
+            no_deadline: false,
+            merge: None,
+        }
+    }
+}
+
 /// What a merge line asks: the pull request to merge, the head its author names and the main commit that head was
 /// tested on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +352,14 @@ pub struct SentTo {
     /// The draft it names beside a word of a review: nobody reviews one. The sender alone reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<PullRequestRef>,
+}
+
+impl SentTo {
+    /// Who got it, with its id.
+    pub fn receipt(&self) -> String {
+        let names: Vec<&str> = self.to.iter().map(|to| to.name.as_str()).collect();
+        format!("{} with {}", names.join(", "), self.id)
+    }
 }
 
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.
@@ -551,6 +573,9 @@ pub struct PostAsk {
     /// The workflow runs the tool call started.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub runs: BTreeSet<RunRef>,
+    /// The stamp of the settings its session runs with; none where they have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsStamp>,
 }
 
 /// What `msg.post` answers: the messages it posted, and how far into its log and the decisions log the daemon read,
@@ -643,11 +668,6 @@ impl Route for EndedRoute {
 /// The most messages one `msg.handover` names as its wake's, so one call stays bounded.
 pub const WOKEN_LIMIT: usize = 200;
 
-/// The window in tokens a woken claude compacts within: a last call past it was not compacted, and the managers hear of
-/// it. A conversation often starts again with more than 100,000 tokens after a compaction, and claude ends a session
-/// that fills up again three times in quick succession.
-pub const COMPACT_WINDOW: u64 = 350_000;
-
 /// A `msg.handover` ask: `member`'s wake for `woken`, started at `since`, has ended while a session of the member ran
 /// beside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -701,13 +721,15 @@ impl Route for UnpublishedRoute {
     type Answer = SentTo;
 }
 
-/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than [`COMPACT_WINDOW`].
+/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than its `limit`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SizedAsk {
     /// The member whose wake read it.
     pub member: CompanySession,
     /// The context its last call read, in tokens.
     pub tokens: u64,
+    /// The context its conversation is compacted at.
+    pub limit: u64,
 }
 
 /// `msg.sized`: tells the managers that a member's wake read more context than a compacted wake does, in a notice from

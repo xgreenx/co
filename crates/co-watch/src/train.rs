@@ -73,6 +73,8 @@ pub enum End {
     Live,
     /// Nothing newer is out.
     Newest,
+    /// Somebody said what was done about what stopped the way, and it goes on with the next call.
+    Answered,
     /// It opened this request.
     Opened(Opened),
     /// The open request waits to merge.
@@ -256,7 +258,8 @@ impl<D: Drives> Duty for Train<D> {
         let new = last.filter(|last| told.read != Some(last.at));
         let first = !mem::replace(&mut self.started, true);
         let mut tells = Vec::new();
-        // Its own end brings a pass too, and only one that brought a version live is a reason to begin again.
+        // Its own end brings a pass too, and only one that brought a version live, or an answer to
+        // what stopped it, is a reason to begin again.
         let again = match &new {
             None => true,
             Some(LastCall { end, .. }) => {
@@ -274,13 +277,13 @@ impl<D: Drives> Duty for Train<D> {
                         told.told = Some(why.clone());
                     }
                     End::Stopped(_) | End::Missed(_) | End::Waits => {}
-                    End::Live | End::Newest => told.told = None,
+                    End::Live | End::Newest | End::Answered => told.told = None,
                 }
                 if matches!(end, End::Live | End::Stopped(_)) {
                     self.drives.looked();
                 }
                 told.missed = matches!(end, End::Missed(_));
-                matches!(end, End::Live)
+                matches!(end, End::Live | End::Answered)
             }
         };
         told.read = new.map(|last| last.at).or(told.read);

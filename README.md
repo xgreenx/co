@@ -268,11 +268,11 @@ Each file of the settings, those it leaves out too, is explained in its example,
    - **On the App's page:** the webhook address is the tunnel's, ending in `/github`. Its secret is 64 hex characters, such as `openssl rand -hex 32` prints.
    - **On your Mac:** the same 64 characters, with no line break after them, stand in `github-webhook-secret` in the folder `watcher` of your `work` folder, mode 600.
    - **Events:** pull requests, their reviews and review comments, issues, issue comments, pushes, check suites, check runs and workflow runs. For the last three the App also needs read access to checks and actions.
-7. **Sessions:** `co hook settings` prints what ties a Claude Code session to `co`: the hooks, and git's settings for the App in `env`. With a `.claude/settings.json` of your own there, add these keys to it in place of the command below. At each start of a session `co shims` names what is missing.
+7. **Sessions:** `co hook settings` prints what ties a Claude Code session to `co`: the hooks, and in `env` git's settings for the App and the size at which a session compacts itself, where `roles.toml` names one. With a `.claude/settings.json` of your own there, add these keys to it in place of the command below. At each start of a session `co shims` names what is missing.
    ```sh
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
-   Commit and push it, with the two programs of step 6 if you have an App: a member in another clone or worktree has no hooks without them. A session reads its hooks when it starts, so end the first one and go on in it with `claude --resume <its session id>`: it keeps its id, and with it the task.
+   Commit and push it, with the two programs of step 6 if you have an App: a member in another clone or worktree has no hooks without them. A session that `co` starts reads this file of the main checkout, and none starts while it is not there. A session reads its hooks when it starts, so end the first one and go on in it with `claude --resume <its session id>`: it keeps its id, and with it the task.
 
    Is your `bin/co` a script that starts `bin/co-current`, the program of `co update`? Then a hook may start that at once: `CO_CHECKOUT="$HOME/your-company" "$HOME/your-company/bin/co-current"` in place of `"$HOME/your-company/bin/co"`, and for `roles hook` the same with `CO_CHECKOUT="$CLAUDE_PROJECT_DIR"`. `co settings check` takes both.
 8. **A developer:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
@@ -351,8 +351,8 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 
 | What the project gets | Where it comes from |
 |---|---|
-| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left | nothing to set up |
-| **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the workflow makes an index at each ready pull request and each push to the main branch, on the project's own minutes of GitHub Actions, with a token that only reads; it runs `callers.yml` and builds `co-callers`, both from `co`'s `main` |
+| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the machine needs `rustup toolchain install 1.100.1 --profile minimal`, and the project nothing |
+| **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch and of each open pull request on its own machine, in a sandbox, once the project stands in `projects.toml`; a folder kept for each request makes the next commit compile only what it changed |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
@@ -362,8 +362,16 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 
 ```sh
 cargo +nightly-2026-08-10 fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
+clippy/check.sh 1.100.1 --locked --all-targets
 cargo test --locked
+```
+
+The second and some of the tests need our clippy, which `clippy/1.100.1` holds. It links the compiler itself and is built once for each change of it, in two to three minutes:
+
+```sh
+rustup component add --toolchain 1.100.1 rustc-dev llvm-tools
+clippy/fetch.sh 1.100.1
+(cd clippy/1.100.1 && cargo build --release --locked)
 ```
 
 The nightly is for the format alone, since `rustfmt.toml` has options that the stable one passes over: `rustup toolchain install nightly-2026-08-10 --profile minimal --component rustfmt` brings it. All else runs on the toolchain that `rust-toolchain.toml` names.
@@ -371,8 +379,6 @@ The nightly is for the format alone, since `rustfmt.toml` has options that the s
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` lets `git blame` pass over the commits that changed the format alone, as GitHub does by itself.
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
-
-`cargo run -p co-lints` fails for each free function whose first parameter is an object, an id included: make it a method of that type, or a trait's where the type is another crate's. It reads any repository that git knows, from its root. `free-functions.toml` names the functions that stood before the rule; `co-lints list` takes out those that are gone.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`). The build server runs a `cargo test` so in each project that has this file.
 

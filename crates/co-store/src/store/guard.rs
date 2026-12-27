@@ -116,14 +116,17 @@ impl ReadStore {
     }
 }
 
-/// The hook's text: in the state `prepared` it refuses an update of the store's branch unless `CO_STORE_REPAIR` names
+/// The variable that says why somebody writes the store past the daemon.
+pub const REPAIR: &str = "CO_STORE_REPAIR";
+
+/// The hook's text: in the state `prepared` it refuses an update of the store's branch unless [`REPAIR`] names
 /// why. Plain shell, so a fetch in the checkout starts no co.
 fn hook() -> String {
     format!(
         r#"#!/bin/sh
 {OURS}
 [ "$1" = prepared ] || exit 0
-[ -n "$CO_STORE_REPAIR" ] && exit 0
+[ -n "${REPAIR}" ] && exit 0
 while read -r old new ref; do
     [ "$ref" = "refs/heads/{BRANCH}" ] || continue
     now=$(git rev-parse -q --verify "$ref")
@@ -131,7 +134,7 @@ while read -r old new ref; do
     case $new in *[!0]*) ;; *) [ "$old" = "$now" ] && grep -qsx "$now $ref" "$(git rev-parse --git-common-dir)/packed-refs" && continue ;; esac
     echo "refused: refs/heads/{BRANCH} is the company's task store, which only co writes." >&2
     echo "If this folder is a copy of the store, its .git names the real one: make a copy with 'co task copy <folder>'." >&2
-    echo "The manager's repair runs with CO_STORE_REPAIR=<why> in its environment." >&2
+    echo "The manager's repair runs with {REPAIR}=<why> in its environment." >&2
     exit 1
 done
 exit 0

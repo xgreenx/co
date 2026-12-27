@@ -208,6 +208,11 @@ impl Row {
         Row::id_of(self.label.split_whitespace().next().unwrap_or("—"))
     }
 
+    /// Whether it is so large that it is designed and split before anybody builds it: one that somebody took is built.
+    pub fn is_designed_first(&self) -> bool {
+        self.points >= Some(Points::DESIGNED) && self.taker().is_none()
+    }
+
     /// Whether it changes a program, by the first of the marks `[build]` and `[no build]` in its label: a later one is a word
     /// of its text. None for a row that bears neither.
     pub fn builds(&self) -> Option<bool> {

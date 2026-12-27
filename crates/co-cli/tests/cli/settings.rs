@@ -552,6 +552,107 @@ fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
     Ok(())
 }
 
+/// Break: ask for the window alone, and the size of a role holds for nobody.
+#[test]
+fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook() -> Outcome
+{
+    let checkout = Checkout::open()?;
+    let (roles, settings) = (
+        checkout.0.path().join("build/roles.toml"),
+        checkout.0.path().join(".claude/settings.json"),
+    );
+    let named = fs::read_to_string(&roles)?
+        .replacen("[common]\n", "[common]\ncompact_at = 400000\n", 1)
+        .replacen(
+            "[role.manager]\n",
+            "[role.manager]\ncompact_at = 600000\n",
+            1,
+        );
+    fs::write(&roles, named)?;
+    let faults = checkout.faults()?.join("\n");
+    for told in [
+        "`env` lacks `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = \"400000\"",
+        "prints it: PreCompact for auto: ",
+    ] {
+        assert!(faults.contains(told), "{told}: {faults}");
+    }
+    let text = fs::read_to_string(&settings)?
+        .replacen(
+            "{",
+            r#"{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"},"#,
+            1,
+        )
+        .replacen(
+            r#""Stop": ["#,
+            r#""PreCompact": [{"matcher": "auto", "hooks": [{"type": "command", "timeout": 10,
+                "command": "\"$HOME/your-company/bin/co\" hook compact || true"}]}], "Stop": ["#,
+            1,
+        );
+    fs::write(&settings, text)?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert!(
+        said.contains("compacted at 400000 tokens, those of role manager at 600000"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// A session says by the stamp which settings it runs with, so a change of the file without a new stamp is refused. Breaks:
+/// sum the stamp too, and none ever fits; or write the file anew and lose how it is laid out.
+#[test]
+fn the_settings_hold_the_stamp_that_fits_them() -> Outcome {
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join(".claude/settings.json");
+    let stamp = |checkout: &Checkout| -> Result<Output, Box<dyn Error>> {
+        Ok(
+            Command::new(Installed::with(&settings("office"))?.program()?)
+                .args(["settings", "stamp"])
+                .current_dir(checkout.0.path())
+                .env("HOME", checkout.1.path())
+                .output()?,
+        )
+    };
+    let bare = fs::read_to_string(&file)?;
+    assert!(
+        checkout
+            .said()?
+            .contains("`env` has no `CO_SETTINGS_STAMP`")
+    );
+    let none = stamp(&checkout)?;
+    let said = String::from_utf8(none.stderr)?;
+    assert!(
+        said.contains("no place for the stamp"),
+        "{}: {said}",
+        none.status
+    );
+
+    let placed = bare.replacen('{', r#"{"env": {"CO_SETTINGS_STAMP": ""},"#, 1);
+    fs::write(&file, &placed)?;
+    let [fault] = checkout
+        .faults()?
+        .try_into()
+        .map_err(|all| format!("{all:?}"))?;
+    assert!(
+        fault.contains("`co settings stamp`, run in this checkout, writes it"),
+        "{fault}"
+    );
+    let printed = String::from_utf8(stamp(&checkout)?.stdout)?;
+    let stamped = fs::read_to_string(&file)?;
+    let entry = format!(r#""CO_SETTINGS_STAMP": "{}""#, printed.trim());
+    assert_eq!(
+        stamped,
+        placed.replacen(r#""CO_SETTINGS_STAMP": """#, &entry, 1)
+    );
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    stamp(&checkout)?;
+    assert_eq!(fs::read_to_string(&file)?, stamped);
+
+    fs::write(&file, stamped.replacen('{', "{ ", 1))?;
+    assert_eq!(checkout.faults()?.len(), 1);
+    Ok(())
+}
+
 /// What co asks of every company. Each is written wrong alone; the break is to leave its question out of `Found::at`.
 #[test]
 fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {

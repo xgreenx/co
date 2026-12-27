@@ -3,6 +3,7 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
+pub mod compiler;
 pub mod contentseats;
 pub mod copies;
 pub mod deciding;
@@ -131,7 +132,10 @@ use co_messages::{
         },
         room::Room,
     },
-    msg::notices::WatcherSends,
+    msg::{
+        notices::WatcherSends,
+        stamps::Stamps,
+    },
     queue::QueueCheck,
     server::{
         Limits,
@@ -267,6 +271,7 @@ use crate::{
     Context,
     cmd::{
         doers::FetchesAs as _,
+        hook::closed::SETTINGS as CLAUDE_SETTINGS,
         lints::FreeFunctionsArgs,
         msg::Print,
         update::Job,
@@ -614,6 +619,8 @@ pub struct Daemon {
     id: StoreId,
     /// The main checkout, whose `gh` the daemon reads GitHub through.
     main: PathBuf,
+    /// Which settings the members' sessions run with.
+    stamps: Arc<Stamps>,
     /// The accounts the App gave it no reading token for.
     refused: Refused,
     /// The calls its readers asked of GitHub.
@@ -751,6 +758,7 @@ impl Daemon {
             store,
             id,
             parts,
+            stamps: Arc::new(Stamps::of(main.join(CLAUDE_SETTINGS))),
             main,
             serves,
         })
@@ -1100,6 +1108,7 @@ impl Daemon {
             wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
             settings: self.settings.clone(),
+            stamps: Arc::clone(&self.stamps),
         }
     }
 

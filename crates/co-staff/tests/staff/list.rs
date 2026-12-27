@@ -19,6 +19,7 @@ use co_core::{
     RoleNames,
     SessionRecord,
     SessionRecords,
+    SettingsStamp,
     StaffLimits,
     StaffList,
     Wakes,
@@ -28,17 +29,20 @@ use co_fixtures::{
     member_name,
     settings::settings,
 };
-use co_messages::messages::{
-    mailroom::{
-        History,
-        Mailroom,
+use co_messages::{
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            MessageId,
+            Record,
+            Sent,
+        },
+        room::Room,
     },
-    record::{
-        MessageId,
-        Record,
-        Sent,
-    },
-    room::Room,
+    msg::stamps::Stamps,
 };
 use co_staff::{
     harness::Launchers,
@@ -49,9 +53,13 @@ use co_staff::{
 };
 use co_store::{
     log::LogRow as _,
-    roster::Change,
+    roster::{
+        Change,
+        Rest,
+    },
     store::Store,
 };
+use jiff::Timestamp;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -65,7 +73,7 @@ struct Staff {
 
 impl Staff {
     /// dev-1, down with two unread; rev-1, a reviewer the watcher woke; kimi-1, a developer in another harness whose
-    /// launcher never ran; lead-1, down.
+    /// launcher never ran; lead-1, down and put to rest.
     fn open() -> Result<Staff, Box<dyn Error>> {
         let suite = Suite::open()?;
         let store = Store::folder(suite.root().join("tasks"));
@@ -82,6 +90,12 @@ impl Staff {
             hire("rev-1", "reviewer", "claude"),
             hire("kimi-1", "developer", "kimi"),
             hire("lead-1", "team-lead", "claude"),
+            Change::Rest(Rest {
+                at,
+                name: "lead-1".into(),
+                by: "local_manager".into(),
+                why: "a pause".into(),
+            }),
         ];
         let lines = changes
             .iter()
@@ -117,6 +131,7 @@ impl Staff {
                 }],
                 ..StaffLimits::default()
             }),
+            stamps: Arc::new(Stamps::of(suite.root().join("settings.json"))),
         };
         Ok(Staff { standings, suite })
     }
@@ -168,13 +183,45 @@ fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
             r#"{{"session": "local_rev-1", "name": "rev-1", "role": "reviewer", "hired": "{at}", "#,
             r#""state": "headless", "unread": 0, "woke": "{woke}"}}, "#,
             r#"{{"session": "local_lead-1", "name": "lead-1", "role": "team-lead", "hired": "{at}", "#,
-            r#""state": "down", "unread": 0, "woke": null}}]}}"#
+            r#""state": "down", "unread": 0, "woke": null, "limits": ["at rest since {at} (a pause)"]}}]}}"#
         ),
         at = AT,
         woke = woke,
     );
     assert_eq!(json, expected);
     drop(staff.suite);
+    Ok(())
+}
+
+/// A member whose session said another stamp than the main checkout's settings have is marked, in the row and in the
+/// printed line. Break: mark one that said none yet.
+#[test]
+fn a_member_on_older_settings_is_marked() -> Outcome {
+    let staff = Staff::open()?;
+    let text = r#"{"env": {"CO_SETTINGS_STAMP": ""}}"#;
+    let now = SettingsStamp::of(text);
+    fs::write(
+        staff.suite.root().join("settings.json"),
+        now.put(text).ok_or("a place for the stamp")?,
+    )?;
+    let old = SettingsStamp::of("{}");
+    for (member, stamp) in [("dev-1", old), ("rev-1", now)] {
+        staff.standings.stamps.hear(
+            &member_name(member),
+            Some(stamp),
+            Timestamp::UNIX_EPOCH,
+        );
+    }
+    let list = staff.standings.list()?;
+    let marked: Vec<&str> = list
+        .staff
+        .iter()
+        .filter(|row| row.older_settings)
+        .map(|row| row.name.as_str())
+        .collect();
+    assert_eq!(marked, ["dev-1"]);
+    let table = list.table(&RoleNames::default());
+    assert_eq!(table.matches("older settings at its last call").count(), 1);
     Ok(())
 }
 
@@ -211,8 +258,8 @@ fn a_member_at_work_lists_since_when() -> Outcome {
     Ok(())
 }
 
-/// The table a member reads: name, role and state in columns, the unread count, a woken member's last wake, and what
-/// a member never takes.
+/// The table a member reads: name, role and state in columns, the unread count, a woken member's last wake, what a
+/// member never takes, and its rest.
 #[test]
 fn the_table_prints_a_member_a_line() -> Outcome {
     let staff = Staff::open()?;
@@ -225,7 +272,7 @@ fn the_table_prints_a_member_a_line() -> Outcome {
                 "dev-1                developer              down     2 unread, takes no reviews (a test)\n",
                 "kimi-1               developer              down     0 unread\n",
                 "rev-1                reviewer               headless 0 unread, woke {}\n",
-                "lead-1               team-lead              down     0 unread\n",
+                "lead-1               team-lead              down     0 unread, at rest since 2026-12-17T09:00:00+00:00 (a pause)\n",
             ),
             woke
         )
@@ -335,7 +382,7 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
         lines,
         [
             "dev-1                developer              off      0 unread, takes nothing (a test)",
-            "lead-1               team-lead              off      0 unread, takes nothing (a test)",
+            "lead-1               team-lead              off      0 unread, takes nothing (a test), at rest since 2026-12-17T09:00:00+00:00 (a pause)",
         ]
     );
     Ok(())

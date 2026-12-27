@@ -614,6 +614,23 @@ fn of_two_merged_designs_the_lead_hears_the_later_one() {
     assert!(text.contains(earlier_link), "{text}");
 }
 
+/// Break: name the design that ended last, merged or not.
+#[test]
+fn a_closed_design_is_not_told_for_the_merged_one() {
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    for (url, state) in [(URL, PrState::Merged), (OTHER, PrState::Closed)] {
+        case.links(url);
+        case.log(designs(url));
+        case.settles(url, state);
+    }
+    let told = case.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert!(text.contains(URL) && !text.contains(OTHER), "{text}");
+}
+
 /// The daemon was down at the merge. Break: open looks only for merges that the duty saw come.
 #[test]
 fn a_merge_that_the_daemon_did_not_see_has_its_look_after_the_next_start() {
@@ -952,6 +969,36 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
         (open(&case, "local_dev-2"), open(&case, "local_dev-3")),
         (0, 1)
     );
+}
+
+/// Breaks: remind a holder that was put to rest, which wakes it each hour; or wake it as another gets its look.
+#[test]
+fn who_was_put_to_rest_is_not_reminded_of_its_look() {
+    let mut case = Case::merged();
+    case.desk.tasks.clock().set(NOW.parse().unwrap());
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    assert_eq!(case.given().len(), 1);
+    case.desk.rests("dev-2");
+    case.rest(&[]);
+    case.desk.at("2026-12-17T11:05:00Z");
+    assert_eq!(case.told(), []);
+    let hour = "2026-12-17T12:05:00Z".parse().unwrap();
+    let next = case.duty.next("2026-12-17T11:05:00Z".parse().unwrap());
+    assert_eq!(next, Some(hour));
+
+    case.rest(&[("dev-3", "developer")]);
+    case.desk.at("2026-12-17T12:05:00Z");
+    let Passed::Told(ids) = case.desk.duties.turn(&mut case.duty) else {
+        panic!("the turn did not run")
+    };
+    let sent: Vec<_> = ids.iter().map(|id| case.desk.room.logged(*id)).collect();
+    let [left] = sent.as_slice() else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(left.to, ["local_dev-2"]);
+    assert!(left.text.contains("dev-3 has it now"), "{}", left.text);
+    assert_eq!(left.wake, Some(Wake::Ride));
 }
 
 /// Dev-2 lets the look go, and dev-3 takes it before the next pass. Break: leave dev-2's ask open.

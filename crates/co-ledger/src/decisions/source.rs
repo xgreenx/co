@@ -7,6 +7,7 @@ use co_core::{
 };
 use co_store::task::{
     Task,
+    TaskFile,
     Tasks,
 };
 use serde::{
@@ -22,6 +23,7 @@ use thiserror::Error;
 
 use super::{
     CheckError,
+    Saying,
     first,
 };
 use crate::text::Words;
@@ -35,7 +37,7 @@ const WORDS: &str = "words.jsonl";
 /// The line that quotes a decision's words, `path:line`: a file of the task store, `.tasks/T-0001/intake.md:3`, or a
 /// place outside it, cited as given. Its line counts from 1, and only the form co writes reads, no `0` or `07`, so each
 /// source writes back as it was read.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Source {
     path: String,
@@ -48,6 +50,14 @@ pub struct Source {
 pub struct SourceError(String);
 
 impl Source {
+    /// Line `number` of the intake of `task`, as a decision cites it: `.tasks/T-0001/intake.md:3`; none for line 0.
+    pub fn intake(task: &str, number: usize) -> Option<Source> {
+        Some(Source {
+            path: format!("{STORE}{task}/{}", TaskFile::Intake.name()),
+            line: NonZeroUsize::new(number)?,
+        })
+    }
+
     /// The path in the task store of the file it cites, `T-0001/intake.md`; none for a place outside the
     /// store. The gate reads the source in a git tree, so a task folder is cited as task folders are spelt: `t-0001` is
     /// refused.
@@ -76,6 +86,23 @@ impl Source {
         let lines: Vec<&str> = text.lines().collect();
         let line = lines.get(self.line.get() - 1).copied().unwrap_or_default();
         line.folded().contains(&first(words).folded())
+    }
+
+    /// The owner's whole words on the store line it cites, spelt as `tasks` lists it, where that line quotes him; `words`,
+    /// those a decision quotes, where it cites another place or a line that quotes nobody.
+    pub fn said(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        words: &str,
+    ) -> Result<String, Refusal> {
+        let Some(cited) = self.cited()? else {
+            return Ok(words.to_owned());
+        };
+        let sayings = Saying::all(&tasks.text_at(cited)?);
+        let line = sayings
+            .into_iter()
+            .find(|saying| saying.number == self.line.get());
+        Ok(line.map_or_else(|| words.to_owned(), |saying| saying.words))
     }
 
     /// Refused unless the store file it cites, spelt as `tasks` lists it, holds the first line of `words` on its line;

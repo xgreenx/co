@@ -116,7 +116,8 @@ impl NamedFiles {
             .repos
             .iter()
             .filter_map(|repo| reviewed.under_review(repo));
-        let unknown = requests.flatten().map(|request| request.pr);
+        let ready = requests.flatten().filter(|request| !request.draft);
+        let unknown = ready.map(|request| request.pr);
         for request in unknown.filter(|request| !self.known.contains(request)) {
             let Some(traces) = TraceShelf::of(state, &request).newest()? else {
                 continue;

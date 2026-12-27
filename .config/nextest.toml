@@ -1,3 +1,9 @@
 # A test that hangs is ended after three minutes, fails, and shows what it printed. The slowest takes about ten seconds.
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 3 }
+
+# It compiles this whole workspace anew in a sandbox, and tells the time, the memory and the size on standard error.
+[[profile.default.overrides]]
+filter = 'test(=fence::this_repository_compiles_in_the_fence)'
+slow-timeout = { period = "60s", terminate-after = 25 }
+success-output = "immediate"

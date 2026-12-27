@@ -166,6 +166,22 @@ fn a_member_that_takes_none_of_many_free_rows_goes_on_once() -> Outcome {
     Ok(())
 }
 
+/// Break: name the free row to who was put to rest.
+#[test]
+fn who_was_put_to_rest_is_named_no_piece() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    let now = desk.store().now();
+    let rest =
+        Roster::of(desk.store())?.put_to_rest("dev-row", "local_lead", "a test", now)?;
+    desk.staff(rest)?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    let called = Roster::of(desk.store())?.call("dev-row", "local_lead", now)?;
+    desk.staff(called)?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
+    Ok(())
+}
+
 /// Breaks: end the turn though the piece was taken up, or name a row whose pull request is open.
 #[test]
 fn a_piece_taken_up_makes_place_for_the_next_one() -> Outcome {

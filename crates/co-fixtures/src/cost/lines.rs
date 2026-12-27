@@ -167,6 +167,18 @@ const LINES: &[Line] = &[
         ],
     },
     Line {
+        of: "design-drafts",
+        first: &[
+            STAMP,
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+        ],
+        again: &[],
+    },
+    Line {
         of: "last-merge",
         first: &[
             STAMP,
@@ -463,6 +475,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "it grows with the notes, which the tests' company has none of",
     ),
     ("old-rehearsals", "it lists the folder of the rehearsals"),
+    (
+        "old-settings",
+        "it reads one file, and what the hooks told the daemon",
+    ),
     ("power", "it asks the machine for its battery"),
     ("safeguards", "it reads transcripts"),
     (
@@ -475,6 +491,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ),
     ("toolless", "it reads transcripts"),
     ("train", "it reads one file and starts a program"),
+    (
+        "unbuilt",
+        "it reads one small file for each open request, whatever tasks there are",
+    ),
     ("unmerged", "it reads nothing and turns one switch off"),
     (
         "weekly-pace",

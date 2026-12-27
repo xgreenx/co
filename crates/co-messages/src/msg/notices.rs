@@ -19,6 +19,7 @@ use std::{
 use co_core::{
     At,
     Clock,
+    Compaction,
     CompanyRoles,
     CompanySession,
     MANAGER,
@@ -54,7 +55,6 @@ use thiserror::Error;
 
 use crate::{
     envelope::{
-        COMPACT_WINDOW,
         HandedOver,
         HandoverAsk,
         HandoverRoute,
@@ -173,12 +173,12 @@ pub enum NoticeError {
     #[error("the task store did not read: {0}")]
     Store(#[from] StoreError),
     /// The context is no more than a compacted wake reads.
-    #[error(
-        "{tokens} tokens is no large context: the notice is for more than {COMPACT_WINDOW}"
-    )]
+    #[error("{tokens} tokens is no large context: the notice is for more than {limit}")]
     Small {
         /// The tokens asked.
         tokens: u64,
+        /// The context the conversation is compacted at.
+        limit: u64,
     },
     /// The staff could not be read, or names no manager.
     #[error(transparent)]
@@ -252,8 +252,11 @@ impl WakeNotices {
 
     /// Tells the managers that `ask.member`'s wake read `ask.tokens` of context in its last call.
     pub fn sized(&self, ask: SizedAsk) -> Result<SentTo, NoticeError> {
-        if ask.tokens <= COMPACT_WINDOW {
-            return Err(NoticeError::Small { tokens: ask.tokens });
+        if ask.tokens <= ask.limit {
+            return Err(NoticeError::Small {
+                tokens: ask.tokens,
+                limit: ask.limit,
+            });
         }
         let now: At = self.clock.now().into();
         let reach = self.member(&ask.member)?;
@@ -261,6 +264,7 @@ impl WakeNotices {
             name: reach.directory.label(ask.member.as_str()),
             member: &ask.member,
             tokens: ask.tokens,
+            limit: ask.limit,
         }
         .to_string();
         let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
@@ -521,9 +525,17 @@ impl WatcherSends {
             to => (address, to?),
         };
         let set = self.settings.now();
+        // By its name a notice reaches who rests; by a role that rests whole it would reach nobody.
+        let rests = |to: &[String]| {
+            reach.directory.is_role(address)
+                && !to.is_empty()
+                && to
+                    .iter()
+                    .all(|member| reach.directory.resting(member).is_some())
+        };
         let (address, to) = match reach.but_off(to, &set.limits) {
-            Ok(to) => (address, to),
-            Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
+            Ok(to) if !rests(&to) => (address, to),
+            _ => (MANAGER, reach.directory.resolve(MANAGER)?),
         };
         let staged = |mailroom: &Mailroom| {
             let notice = WatcherNotice {
@@ -633,18 +645,21 @@ struct Large<'a> {
     name: &'a str,
     member: &'a CompanySession,
     tokens: u64,
+    limit: u64,
 }
 
 impl fmt::Display for Large<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} ({})'s wake read {} tokens of context in its last call, past \
-             CLAUDE_CODE_AUTO_COMPACT_WINDOW={COMPACT_WINDOW}, so claude did not compact it, and each cold wake writes \
-             that history to the cache again. A claude release may have dropped the variable.",
+            "{} ({})'s wake read {} tokens of context in its last call, past the {} it is compacted at, so claude did not \
+             compact it, and each cold wake writes that history to the cache again. A claude release may have dropped \
+             the variable {}.",
             self.name,
             self.member,
             Grouped(self.tokens),
+            Grouped(self.limit),
+            Compaction::VARIABLE,
         )
     }
 }

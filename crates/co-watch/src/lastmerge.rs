@@ -279,6 +279,8 @@ struct Round {
     /// The asks that go out again with the same words.
     renewed: BTreeSet<String>,
     due: Option<Timestamp>,
+    /// The names of the members put to rest.
+    resting: BTreeSet<String>,
     /// Who is at rest, once a look asked.
     at_rest: Option<Vec<Member>>,
     /// The ripe looks that found nobody at rest.
@@ -429,7 +431,11 @@ impl Round {
                      have nothing to do there.",
                     member.name
                 );
-                self.tells.push(Tell::notice(&from.member, text, Wake::Now));
+                let wake = match self.resting.contains(&from.name) {
+                    true => Wake::Ride,
+                    false => Wake::Now,
+                };
+                self.tells.push(Tell::notice(&from.member, text, wake));
             }
             self.said.given.heard.insert(member.session, now.into());
             // The next pass finds it in the log and tells the member.
@@ -603,7 +609,7 @@ impl Merged<'_> {
         }
     }
 
-    /// Reminds `holder` of `look` each hour.
+    /// Reminds `holder` of `look` each hour, but while it was put to rest.
     fn reminds(
         &self,
         look: &LastLook,
@@ -616,7 +622,9 @@ impl Merged<'_> {
         let next = Timestamp::from(last.unwrap_or(holder.at)) + AGAIN;
         let mut said = before.unwrap_or_default();
         said.merged.clone_from(&self.requests);
-        if next <= self.now {
+        if round.resting.contains(&holder.name) {
+            round.wakes(self.now + AGAIN);
+        } else if next <= self.now {
             let text = self.yours(look, holder, false);
             round
                 .tells
@@ -652,16 +660,21 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         told: &mut LastMergeTold,
         now: Timestamp,
     ) -> Result<Vec<Tell>, PassError> {
-        let (tasks, hold, names, fired) = self.staff.read(|index, roster| {
+        let (tasks, hold, names, resting, fired) = self.staff.read(|index, roster| {
             let names = roster.members().iter().map(|one| one.name.clone());
+            let rests = |name: &String| roster.rest_of(name).is_some();
             (
                 index.shared(),
                 roster.hold.clone(),
-                names.collect::<BTreeSet<_>>(),
+                names.clone().collect::<BTreeSet<_>>(),
+                names.filter(rests).collect(),
                 roster.fired.clone(),
             )
         })?;
-        let mut round = Round::default();
+        let mut round = Round {
+            resting,
+            ..Round::default()
+        };
         let mut rows = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
             if !task.designs.keys().any(|pr| task.merged(pr)) {

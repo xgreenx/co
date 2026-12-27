@@ -15,6 +15,7 @@ use co_command::lock::{
 use co_core::{
     Build,
     Home,
+    MANAGER,
     Refusal,
     SessionRecords,
 };
@@ -49,7 +50,8 @@ pub struct LockedSessions {
 
 impl LockedSessions {
     /// The ids of each session of a member whom `who` holds, and of each one it leaves out: the app's, and each Claude
-    /// conversation the member runs, ran last or joined with. The table alone says who is free, a manager too.
+    /// conversation the member runs, ran last or joined with. The table alone says who is free, a manager too. Members are
+    /// the staff, each by its role there, and the managers whom an open task alone names.
     fn ids(&self, who: &LockedMembers) -> Result<[BTreeSet<String>; 2], Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions())
@@ -58,7 +60,13 @@ impl LockedSessions {
         let ringer =
             RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
         let [mut held, mut left] = [BTreeSet::new(), BTreeSet::new()];
-        for (member, role) in &directory.staff {
+        let staff = directory.staff.iter();
+        let staff = staff.map(|(member, role)| (member, role.as_str()));
+        let managers = directory.roles.get(MANAGER).into_iter().flatten();
+        let of_tasks = managers
+            .filter(|member| !directory.staff.contains_key(*member))
+            .map(|member| (member, MANAGER));
+        for (member, role) in staff.chain(of_tasks) {
             let name = directory.names.get(member).unwrap_or(member);
             let ids = if who.holds(name, role) {
                 &mut held

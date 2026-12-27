@@ -20,6 +20,7 @@ pub mod harness;
 pub mod judge;
 pub mod profile;
 pub mod servers;
+pub mod sources;
 pub mod staff;
 pub mod wake;
 pub mod wakes;

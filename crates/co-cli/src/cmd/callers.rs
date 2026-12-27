@@ -1,12 +1,16 @@
 //! `co callers`: who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
 
 use std::{
+    collections::BTreeMap,
     env,
     fmt::{
         self,
         Write as _,
     },
-    fs,
+    fs::{
+        self,
+        File,
+    },
     iter,
     path::{
         Path,
@@ -23,21 +27,29 @@ use clap::{
 use co_callers::{
     Answer,
     Asked,
+    Bounds,
+    Build as Compiling,
     Caller,
     Changed,
+    CompileError,
+    Compiler,
     Found,
     Index,
+    ORIGIN_HEAD,
     Reaches,
     Shelf,
     Source,
     Step,
     Trace,
     Way,
+    Whose,
+    Why,
 };
 use co_core::{
     Build,
     Command as Run,
     CommandRunner as _,
+    Env,
     GitDir,
     Globs,
     ORIGIN_MAIN,
@@ -60,6 +72,9 @@ use crate::{
     Command,
     Company,
     Context,
+    NO,
+    NOT_NOW,
+    cmd::daemon::compiler::Carried,
 };
 
 mod traces;
@@ -71,6 +86,10 @@ use uses::{
     UsesArgs,
 };
 
+/// The file in the folder of a build that is held while it goes on.
+pub(crate) const LOCK: &str = "lock";
+/// Why a commit has no index that nobody tried to build.
+const NOT_YET: &str = "it is not built: the head of an open request of ours is, within minutes of its push, a draft's too";
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
 
@@ -87,6 +106,9 @@ pub enum CallersArgs {
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it, for this session alone: it
     /// answers where the daemon has none.
     Keep(KeepArgs),
+    /// Compile a commit of the repository in this folder and write the index of who calls whom: the daemon starts it.
+    #[command(hide = true)]
+    Make(MakeArgs),
 }
 
 /// `co callers of [<head>] [--since <base>] [--most <n>]`
@@ -119,6 +141,20 @@ pub struct KeepArgs {
     scip: PathBuf,
     /// The commit it was made of.
     commit: Sha,
+}
+
+/// `co callers make <folder> <commit> <index>`
+#[derive(Debug, Args)]
+pub struct MakeArgs {
+    /// The folder that keeps the build for the next commit, and holds nothing else.
+    folder: PathBuf,
+    /// The commit.
+    commit: Sha,
+    /// The file the index goes into.
+    index: PathBuf,
+    /// Other people wrote the commit: nothing that its build says is told in their words, and their names are cut.
+    #[arg(long)]
+    others: bool,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -176,13 +212,14 @@ impl InClone {
         }
     }
 
-    fn follow(&self, head: &Sha) -> Result<Answer, Refusal> {
+    fn follow(&self, number: u64, head: &Sha) -> Result<Answer, Refusal> {
         let asked = Asked {
             clone: &self.here.clone,
             base: self.start(head)?,
             head: head.clone(),
         };
-        Ok(self.shelf.reaches(&asked, &System::default())?)
+        let shelf = self.shelf.clone().telling(number, head)?;
+        Ok(shelf.reaches(&asked, &System::default())?)
     }
 }
 
@@ -192,7 +229,7 @@ impl Callers for InClone {
         if pr.repo != self.here.repo {
             return None;
         }
-        self.follow(head)
+        self.follow(pr.number, head)
             .inspect_err(|error| tracing::warn!(%pr, %error, "co callers: the change is not followed"))
             .ok()
     }
@@ -205,7 +242,8 @@ impl Callers for InClone {
         let used = self.start(head).and_then(|base| {
             let neighbours =
                 Neighbours::of(self.state.clone(), &self.build, &self.here.repo)?;
-            neighbours.uses(&self.here.clone, (&base, head), past)
+            let shelf = self.shelf.clone().telling(pr.number, head)?;
+            neighbours.uses(&shelf, &self.here.clone, (&base, head), past)
         });
         used.inspect_err(|error| tracing::warn!(%pr, %error, "co callers: who uses its names is not looked for"))
             .ok()
@@ -251,9 +289,12 @@ impl Here {
         Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo).by_hand())
     }
 
-    /// Where the change that ends at `head` left origin's main.
+    /// Where the change that ends at `head` left origin's main branch: the one that the clone was told of, else `main`.
     fn base(&self, head: &Sha) -> Result<Sha, Refusal> {
-        self.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])
+        let told = self.commit(&["rev-parse", "--verify", "--quiet", ORIGIN_HEAD]);
+        let main =
+            told.or_else(|_| self.commit(&["rev-parse", "--verify", ORIGIN_MAIN]))?;
+        self.commit(&["merge-base", main.as_str(), head.as_str()])
     }
 
     /// The first and the last commit of the change that ends at `head`: from `since`, else from where it left origin's
@@ -271,12 +312,20 @@ impl Here {
         Ok((base, head))
     }
 
-    fn no_index(base: &Sha) -> Refusal {
-        Refusal::new(format!(
-            "co callers: there is no index of {} nor of a commit shortly before it, so nobody can say who calls what \
-             changed",
-            base.short_sha()
-        ))
+    /// Why nobody can say who calls what changed at `head`: the daemon's reason, where it knows one.
+    fn no_index(&self, head: &Sha, ctx: &Context<'_>) -> Result<Refusal, Refusal> {
+        let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
+        let why = match daemon.why(head)? {
+            Some(Why::NoCode) => {
+                return Ok(Refusal::new(format!("co callers: {}", Why::NoCode)));
+            }
+            Some(why) => why.to_string(),
+            None => NOT_YET.to_owned(),
+        };
+        Ok(Refusal::new(format!(
+            "co callers: no call paths at {}: {why}",
+            head.short_sha()
+        )))
     }
 
     /// The commit that git answers `args` with.
@@ -316,7 +365,7 @@ impl OfArgs {
             }
             .to_string());
         }
-        Err(Here::no_index(&asked.base))
+        Err(here.no_index(&asked.head, ctx)?)
     }
 }
 
@@ -328,11 +377,62 @@ impl KeepArgs {
         })?;
         let index =
             Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
-        here.own(ctx)?.keep(&index)?;
+        let own = here.own(ctx)?;
+        own.keep(&index, None)?;
+        own.keep_only(&[self.commit.clone()].into(), &BTreeMap::new())?;
         Ok(format!(
             "The index of {} is kept for you alone.\n",
             self.commit.short_sha()
         ))
+    }
+}
+
+impl MakeArgs {
+    /// Ends with [`NO`] where the commit itself gives no index, and prints why. Other people's code gives none whatever ends
+    /// its build, but for a network that this machine has not either: with that it ends with [`NOT_NOW`].
+    fn make(&self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        let refused = |path: &Path| {
+            let path = path.display().to_string();
+            move |error| Refusal::new(format!("co callers: {path}: {error}"))
+        };
+        // One that a daemon started before its end may still compile here.
+        let lock = self.folder.join(LOCK);
+        let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
+        let held = held.map_err(refused(&lock))?;
+        let program = env::current_exe().map_err(refused(Path::new("this program")))?;
+        let laid = tempfile::tempdir().map_err(refused(&env::temp_dir()))?;
+        let beside = laid.path().canonicalize().map_err(refused(laid.path()))?;
+        let clippy = Carried::OURS.serves(&Env::current(), &program, &beside)?;
+        let build = Compiling {
+            clone: Path::new("."),
+            folder: &self.folder.canonicalize().map_err(refused(&self.folder))?,
+            program: &program,
+            clippy: &clippy,
+            compiler: Compiler::SERVES,
+            whose: match self.others {
+                true => Whose::Others(Bounds::default()),
+                false => Whose::Fenced(Bounds::default()),
+            },
+        };
+        let index = match build.index(&self.commit, &System::default()) {
+            Ok(index) => index,
+            Err(error) if self.others || error.lies_in_commit() => {
+                writeln!(ctx.out, "{}", error.sentence())
+                    .map_err(|error| Refusal::new(format!("co callers: {error}")))?;
+                let code = match error {
+                    CompileError::NoNetwork => NOT_NOW,
+                    _ => NO,
+                };
+                return Ok(ExitCode::from(code));
+            }
+            Err(error) => return Err(Refusal::new(error.sentence())),
+        };
+        let index = index
+            .written()
+            .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;
+        fs::write(&self.index, index).map_err(refused(&self.index))?;
+        drop((held, laid));
+        Ok(ExitCode::SUCCESS)
     }
 }
 
@@ -353,6 +453,7 @@ impl Command for CallersArgs {
             }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
+            CallersArgs::Make(make) => return make.make(ctx),
         };
         ctx.out
             .write_all(text.as_bytes())
@@ -392,7 +493,6 @@ impl fmt::Display for Told<'_> {
         By {
             index: &self.reaches.index,
             source: self.reaches.source,
-            behind: self.reaches.behind,
             gaps: &self.reaches.gaps,
         }
         .fmt(f)
@@ -404,8 +504,6 @@ struct By<'i> {
     /// The commit whose index served.
     index: &'i Sha,
     source: Source,
-    /// How many commits before the change's base it is.
-    behind: u32,
     /// What is missing from it, a sentence each.
     gaps: &'i [String],
 }
@@ -418,17 +516,7 @@ impl fmt::Display for By<'_> {
                 format!("{} that a member made by hand", self.index.short_sha())
             }
         };
-        match self.behind {
-            0 => writeln!(f, "By the index of {index}."),
-            1 => writeln!(
-                f,
-                "By the index of {index}, one commit before its base: a call added since is missing."
-            ),
-            behind => writeln!(
-                f,
-                "By the index of {index}, {behind} commits before its base: calls added since are missing."
-            ),
-        }?;
+        writeln!(f, "By the index of {index}.")?;
         self.gaps.iter().try_for_each(|gap| writeln!(f, "{gap}"))
     }
 }
@@ -487,9 +575,6 @@ impl Told<'_> {
             .filter(|changed| changed.ways.is_empty());
         let (off, unreached): (Vec<&Changed>, Vec<&Changed>) =
             unreached.partition(|changed| changed.off);
-        let (open, unreached): (Vec<&Changed>, Vec<&Changed>) = unreached
-            .into_iter()
-            .partition(|changed| changed.open_end.is_some());
         for (what, changed) in [
             ("No entry point known for", unreached),
             (
@@ -504,9 +589,6 @@ impl Told<'_> {
             if !names.is_empty() {
                 writeln!(f, "{what} {}: {}.", names.len(), names.join(", "))?;
             }
-        }
-        for changed in open {
-            writeln!(f, "{}: {}.", changed.name, NoWay::of(changed))?;
         }
         Ok(())
     }
@@ -542,9 +624,6 @@ impl Told<'_> {
                 f,
                 "  not compiled where the index was made, so its callers are not known"
             );
-        }
-        if changed.ways.is_empty() && changed.open_end.is_some() {
-            return writeln!(f, "  {}", NoWay::of(changed));
         }
         if changed.ways.is_empty() {
             let what = if changed.callers.is_empty() {
@@ -596,38 +675,6 @@ impl Told<'_> {
         match changed.ways.len().saturating_sub(self.most) {
             0 => Ok(()),
             more => writeln!(f, "  and {more} longer ways"),
-        }
-    }
-}
-
-/// Why the changed name `name` has no trace.
-struct NoWay<'c> {
-    name: &'c str,
-    /// The name, itself or one above it, that the index does not hold and that nothing was found to call.
-    open_end: Option<&'c str>,
-}
-
-impl<'c> NoWay<'c> {
-    fn of(changed: &'c Changed) -> NoWay<'c> {
-        NoWay {
-            name: &changed.name,
-            open_end: changed.open_end.as_deref(),
-        }
-    }
-}
-
-impl fmt::Display for NoWay<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.open_end {
-            None => f.write_str("no entry point known"),
-            Some(name) if name == self.name => f.write_str(
-                "newer than the index, and no call of it was found in the changed files",
-            ),
-            Some(name) => write!(
-                f,
-                "no entry point known, since `{name}` above it is newer than the index and no call of that was found in \
-                 the changed files"
-            ),
         }
     }
 }
