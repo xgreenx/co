@@ -1191,7 +1191,7 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
 #[test]
 fn the_last_seat_that_nobody_takes_is_the_leads_once_until_a_take() {
     let mut seats = Seats::of(PASSED);
-    seats.second("dry-second", Presence::Working);
+    seats.second("dry-second", Presence::Idle);
     seats.verdict(LEAD, "team-lead", Decision::Approve);
     assert_eq!(seats.called(), [FIRST]);
     seats.desk.at("2026-12-17T10:08:00Z");
