@@ -1,7 +1,0 @@
-# A PR's base branch, and the commit of that branch GitHub last compared the PR with: it can lag behind the tip.
-# `co next`, `co queue` and `co verdict` ask it for the PRs whose earlier verdicts they count, one aliased `repository`
-# per PR.
-fragment Base on PullRequest {
-  baseRefName
-  baseRefOid
-}

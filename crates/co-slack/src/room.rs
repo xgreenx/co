@@ -1,14 +1,28 @@
 //! Who is in a place, as Slack says it at the moment of the asking. What cannot be read counts as an outsider.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
-use co_core::{SlackConversation, SlackPerson, SlackWorkspace};
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use co_core::{
+    SlackConversation,
+    SlackPerson,
+    SlackWorkspace,
+};
+use serde::{
+    Deserialize,
+    de::DeserializeOwned,
+};
 
-use crate::call::{Slack, SlackCallError};
-use crate::place::SlackPlace;
-use crate::settings::SlackStanding;
+use crate::{
+    call::{
+        Slack,
+        SlackCallError,
+    },
+    place::SlackPlace,
+    settings::SlackStanding,
+};
 
 /// How many people one page of Slack's lists holds, as Slack advises.
 pub(crate) const PAGE: &str = "200";
@@ -71,7 +85,10 @@ struct Conversation {
 impl Conversation {
     /// Whether another workspace reads along, or is about to.
     fn shared(&self) -> bool {
-        self.is_shared || self.is_ext_shared || self.is_org_shared || self.is_pending_ext_shared
+        self.is_shared
+            || self.is_ext_shared
+            || self.is_org_shared
+            || self.is_pending_ext_shared
     }
 }
 
@@ -149,7 +166,11 @@ impl User {
         match self.is_bot == Some(true) || self.is_workflow_bot == Some(true) {
             true => Kind::Program,
             // A full member's entry says that it is no guest's; one that says nothing is not read as one.
-            false if self.is_restricted.is_none() || self.is_ultra_restricted.is_none() => Kind::Outside,
+            false
+                if self.is_restricted.is_none() || self.is_ultra_restricted.is_none() =>
+            {
+                Kind::Outside
+            }
             false => Kind::Member,
         }
     }
@@ -188,26 +209,42 @@ impl Slack {
                     .map(BTreeSet::from_iter)
             }
         };
-        let known = |user: &String| matches!(people.get(user), Some(Kind::Member | Kind::Program));
+        let known = |user: &String| {
+            matches!(people.get(user), Some(Kind::Member | Kind::Program))
+        };
         let closed = channel.id == conversation.id()
             && channel.is_im == (place == SlackPlace::Direct)
             && !channel.shared()
             && !channel.is_archived
-            && present.is_some_and(|present| !present.is_empty() && present.iter().all(known));
-        Ok(Room { place, people, closed })
+            && present
+                .is_some_and(|present| !present.is_empty() && present.iter().all(known));
+        Ok(Room {
+            place,
+            people,
+            closed,
+        })
     }
 
     /// How Slack lists `person` now.
-    pub(crate) fn standing(&self, person: &SlackPerson) -> Result<SlackStanding, SlackCallError> {
+    pub(crate) fn standing(
+        &self,
+        person: &SlackPerson,
+    ) -> Result<SlackStanding, SlackCallError> {
         let people = self.people(person.workspace())?;
         Ok(Kind::standing(people.get(person.user())))
     }
 
     /// Everybody in `workspace`, by their ids. It is empty where the list has no end.
-    fn people(&self, workspace: &SlackWorkspace) -> Result<BTreeMap<String, Kind>, SlackCallError> {
+    fn people(
+        &self,
+        workspace: &SlackWorkspace,
+    ) -> Result<BTreeMap<String, Kind>, SlackCallError> {
         let workspace = workspace.to_string();
         let users = self.all::<Users>("users.list", &[("limit", PAGE)])?;
-        let people = users.into_iter().flatten().map(|user| (user.kind(&workspace), user.id));
+        let people = users
+            .into_iter()
+            .flatten()
+            .map(|user| (user.kind(&workspace), user.id));
         Ok(people.map(|(kind, id)| (id, kind)).collect())
     }
 

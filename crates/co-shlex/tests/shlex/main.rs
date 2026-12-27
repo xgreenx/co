@@ -5,7 +5,10 @@
 //! and `whitespace_split = True`; an error
 //! row is the `ValueError` Python raises. Regenerate by running those calls on each input.
 
-use co_shlex::{LexError, Lexer};
+use co_shlex::{
+    LexError,
+    Lexer,
+};
 
 const SPLIT: &[(&str, Result<&[&str], LexError>)] = &[
     ("a b c", Ok(&["a", "b", "c"])),
@@ -150,8 +153,11 @@ impl Table for [(&str, Result<&[&str], LexError>)] {
         self.iter()
             .filter_map(|(text, answer)| {
                 let read: Result<Vec<String>, LexError> = lex(text).collect();
-                let answer = answer.map(|words| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
-                (read != answer).then(|| format!("{text:?}: read {read:?}, not {answer:?}"))
+                let answer = answer.map(|words| {
+                    words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>()
+                });
+                (read != answer)
+                    .then(|| format!("{text:?}: read {read:?}, not {answer:?}"))
             })
             .collect()
     }
@@ -204,6 +210,10 @@ fn an_error_ends_the_words() {
             [Some(Ok("a".to_owned())), Some(Err(error)), None, None],
             "{text:?}"
         );
-        assert_eq!(Lexer::split(text).flatten().collect::<Vec<_>>(), ["a"], "{text:?}");
+        assert_eq!(
+            Lexer::split(text).flatten().collect::<Vec<_>>(),
+            ["a"],
+            "{text:?}"
+        );
     }
 }

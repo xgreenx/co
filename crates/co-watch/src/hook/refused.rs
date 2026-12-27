@@ -23,10 +23,18 @@ impl Status {
     /// The whole HTTP/1.1 answer.
     pub fn answer(self) -> &'static str {
         match self {
-            Status::Accepted => "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            Status::Unauthorized => "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            Status::NotFound => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-            Status::Unavailable => "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            Status::Accepted => {
+                "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            }
+            Status::Unauthorized => {
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            }
+            Status::NotFound => {
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            }
+            Status::Unavailable => {
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            }
         }
     }
 }
@@ -70,7 +78,9 @@ impl Refused {
     pub(crate) fn status(&self) -> Status {
         match self {
             Refused::Unsigned | Refused::Forged => Status::Unauthorized,
-            Refused::Unanswered(_) | Refused::Request(RequestError::Busy(_)) => Status::Unavailable,
+            Refused::Unanswered(_) | Refused::Request(RequestError::Busy(_)) => {
+                Status::Unavailable
+            }
             _ => Status::NotFound,
         }
     }
@@ -107,7 +117,9 @@ impl Refused {
     pub(crate) fn missed(&self) -> bool {
         match self {
             Refused::Unanswered(_) | Refused::Request(RequestError::Busy(_)) => true,
-            Refused::Request(RequestError::Read(e)) => matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
+            Refused::Request(RequestError::Read(e)) => {
+                matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock)
+            }
             _ => false,
         }
     }

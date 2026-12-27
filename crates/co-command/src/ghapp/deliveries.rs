@@ -2,19 +2,38 @@
 //! an event whose attempt failed comes again only when GitHub is asked for another: at the daemon's start, and once the
 //! listener took none for a while.
 
-use std::collections::HashSet;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::HashSet,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::mpsc::{
+        Receiver,
+        RecvTimeoutError,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::{Clock, IfThere as _};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Clock,
+    IfThere as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::Deserialize;
 
-use crate::ghapp::{API, App, AppError, Http};
+use crate::ghapp::{
+    API,
+    App,
+    AppError,
+    Http,
+};
 
 /// The most attempts GitHub lists on one page.
 const PAGE: usize = 100;
@@ -127,7 +146,10 @@ impl<H: Http, C: Clock> App<H, C> {
         loop {
             match self.redeliver(asked) {
                 Ok(events) => {
-                    tracing::info!(events, "asked GitHub for the events whose delivery failed");
+                    tracing::info!(
+                        events,
+                        "asked GitHub for the events whose delivery failed"
+                    );
                     return;
                 }
                 Err(error) => tracing::warn!(
@@ -169,24 +191,38 @@ impl<H: Http, C: Clock> App<H, C> {
     }
 
     /// The last attempt of each event GitHub tried to deliver since `since` and no attempt brought, oldest first.
-    fn missed(&self, since: Timestamp, headers: &[(&str, String)]) -> Result<Vec<Attempt>, AppError> {
+    fn missed(
+        &self,
+        since: Timestamp,
+        headers: &[(&str, String)],
+    ) -> Result<Vec<Attempt>, AppError> {
         let mut attempts: Vec<Attempt> = Vec::new();
         let mut next = Some(format!("{API}/app/hook/deliveries?per_page={PAGE}"));
         // GitHub lists the newest first.
-        while let Some(url) = next.filter(|_| attempts.last().is_none_or(|oldest| oldest.delivered_at >= since)) {
+        while let Some(url) = next.filter(|_| {
+            attempts
+                .last()
+                .is_none_or(|oldest| oldest.delivered_at >= since)
+        }) {
             let answer = self.http.call("GET", &url, headers, None)?;
-            let page: Vec<Attempt> = serde_json::from_str(&answer.body).map_err(|source| AppError::Answer {
-                method: "GET".to_owned(),
-                url,
-                expected: "list of deliveries",
-                source,
-            })?;
+            let page: Vec<Attempt> =
+                serde_json::from_str(&answer.body).map_err(|source| {
+                    AppError::Answer {
+                        method: "GET".to_owned(),
+                        url,
+                        expected: "list of deliveries",
+                        source,
+                    }
+                })?;
             attempts.extend(page);
             next = answer.next;
         }
         let taken = attempts.iter().filter(|attempt| attempt.taken());
-        let mut seen: HashSet<String> = taken.map(|attempt| attempt.guid.clone()).collect();
-        attempts.retain(|attempt| attempt.delivered_at >= since && seen.insert(attempt.guid.clone()));
+        let mut seen: HashSet<String> =
+            taken.map(|attempt| attempt.guid.clone()).collect();
+        attempts.retain(|attempt| {
+            attempt.delivered_at >= since && seen.insert(attempt.guid.clone())
+        });
         attempts.reverse();
         Ok(attempts)
     }

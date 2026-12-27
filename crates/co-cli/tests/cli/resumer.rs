@@ -1,33 +1,66 @@
 //! The ringer's waker: a down member's session resumed headless through co-staff's `Resume`, against a `claude`
 //! script on its `PATH`, its answers read as co-watch's ring port types them.
 
-use std::ffi::OsString;
-use std::fs;
-use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::LazyLock;
-use std::thread;
+use std::{
+    error::Error,
+    ffi::OsString,
+    fs,
+    io,
+    path::PathBuf,
+    sync::{
+        Arc,
+        LazyLock,
+    },
+    thread,
+};
 
 use co_cli::wake::Resumer;
-use co_core::{Build, CompanySession, Home};
-use co_fixtures::staff::hired;
-use co_fixtures::store::GitStore;
-use co_fixtures::{Program, Suite};
+use co_core::{
+    Build,
+    CompanySession,
+    Home,
+};
+use co_fixtures::{
+    Program,
+    Suite,
+    staff::hired,
+    store::GitStore,
+    tasks::TaskFolder,
+};
 use co_session::session::SessionId;
-use co_staff::servers::WakeServers;
-use co_staff::wake::{Resume, WAKE_DEADLINE};
-use co_store::roster::FOLDER;
-use co_store::store::{Store, StoreError};
-use co_watch::ring::{Wake, WakeEnd, Waker};
+use co_staff::{
+    servers::WakeServers,
+    wake::{
+        Resume,
+        WAKE_DEADLINE,
+    },
+};
+use co_store::{
+    roster::FOLDER,
+    store::{
+        Store,
+        StoreError,
+    },
+};
+use co_watch::ring::{
+    Wake,
+    WakeEnd,
+    Waker,
+};
 
 /// The conversation a wake resumes.
 const RESUMED: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
 /// The conversation a wake prints it continued in.
 const CONTINUED: &str = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37";
 
-static HIRED: LazyLock<String> =
-    LazyLock::new(|| hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"));
+static HIRED: LazyLock<String> = LazyLock::new(|| {
+    hired(
+        "2026-12-17T10:33:00+00:00",
+        "local_peer",
+        "dev-2",
+        "developer",
+    )
+});
 
 /// A folder with `bin/claude` in it, a resume whose wakes find that claude first, and a store whose staff holds
 /// `local_peer` as the developer dev-2.
@@ -47,7 +80,9 @@ impl Fake {
         let script = bin.join("claude");
         let out = dir.root().display();
         script
-            .script(&format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{out}/argv'\n{body}\n"))
+            .script(&format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{out}/argv'\n{body}\n"
+            ))
             .expect("the script");
         let path = format!("{}:/usr/bin:/bin", bin.display());
         let resume = Resume {
@@ -56,6 +91,7 @@ impl Fake {
             folder: dir.root().join("wakes"),
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
+            settings: None,
             servers: WakeServers::default(),
             env: vec![(OsString::from("PATH"), OsString::from(path))],
             deadline: WAKE_DEADLINE,
@@ -63,7 +99,9 @@ impl Fake {
         let git = GitStore::open();
         let store = git.store();
         store
-            .log(FOLDER, "hire", |_| Ok::<_, StoreError>(vec![HIRED.to_owned()]))
+            .log(FOLDER, "hire", |_| {
+                Ok::<_, StoreError>(vec![HIRED.to_owned()])
+            })
             .expect("a staff line");
         Fake {
             dir,
@@ -78,13 +116,17 @@ impl Fake {
         Wake {
             member: peer(),
             claude: RESUMED.parse().expect("a session id"),
+            empty: false,
             cwd: self.dir.root().to_owned(),
             unread: vec!["M-0001".parse().expect("a message id")],
         }
     }
 
     /// Wakes `local_peer`: its answer, and the pids it launched.
-    fn launch(&self, mut launched: impl FnMut(u32) -> io::Result<()>) -> Result<Option<SessionId>, WakeEnd> {
+    fn launch(
+        &self,
+        mut launched: impl FnMut(u32) -> io::Result<()>,
+    ) -> Result<Option<SessionId>, WakeEnd> {
         let waker: &dyn Waker = &self.waker();
         waker.launch(&self.wake(), &mut launched)
     }
@@ -128,13 +170,27 @@ fn a_wake_resumes_its_conversation_and_answers_the_one_it_printed() {
     let argv = fake.argv();
     assert_eq!(argv[..3], ["-p", "--resume", RESUMED]);
     assert!(
-        argv.last().is_some_and(|prompt| prompt.contains("(M-0001)")),
+        argv.last()
+            .is_some_and(|prompt| prompt.contains("(M-0001)")),
         "{argv:?}"
     );
     assert_eq!(
         fake.waker().ended(&peer()),
         Ok(Some(CONTINUED.parse().expect("a session id")))
     );
+}
+
+/// Break: name the conversation all the same, and a member that begins anew reads all of its last one again.
+#[test]
+fn a_wake_of_a_member_that_begins_anew_names_no_conversation() {
+    let fake = Fake::claude(&printing(&format!(r#"{{"session_id": "{CONTINUED}"}}"#)));
+    let wake = Wake {
+        empty: true,
+        ..fake.wake()
+    };
+    let answer = fake.waker().launch(&wake, &mut |_| Ok(()));
+    assert_eq!(answer, Ok(Some(CONTINUED.parse().expect("a session id"))));
+    assert_eq!(fake.argv()[..2], ["-p", "--model"]);
 }
 
 #[test]
@@ -202,4 +258,37 @@ fn a_wakes_context_is_its_last_calls() {
     fake.launch(|_| Ok(())).expect("the wake ran");
     assert_eq!(fake.waker().context(&peer()), Some(3210));
     assert_eq!(Fake::claude("exit 0").waker().context(&peer()), None);
+}
+
+/// Break: take the window every session starts with, and a role with a size of its own is told of as too large.
+#[test]
+fn a_member_s_conversation_is_compacted_at_its_role_s_size() -> Result<(), Box<dyn Error>>
+{
+    let mut fake = Fake::claude("exit 0");
+    assert_eq!(fake.waker().compacted_at(&peer()), Some(400_000));
+    let build = fake.dir.root().join("build");
+    fs::create_dir(&build)?;
+    let roles = |own: &str| {
+        format!(
+            "[common]\ncompact_at = 400000\n[role.manager]\n[role.developer]\n{own}\n"
+        )
+    };
+    fs::write(build.join("roles.toml"), roles("compact_at = 500000"))?;
+    fake.resume.build = Build::at(&build);
+    assert_eq!(fake.waker().compacted_at(&peer()), Some(500_000));
+    Ok(())
+}
+
+/// Break: ask the staff alone, and a manager whom only an open task names is told of as too large.
+#[test]
+fn a_manager_whom_only_a_task_names_is_compacted_at_the_manager_s_size()
+-> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    folder.staffed();
+    let store = folder.store();
+    assert!(store.roster()?.by_session("local_manager").is_none());
+    let fake = Fake::claude("exit 0");
+    let waker = Resumer::new(fake.resume, Arc::clone(store.reading()));
+    assert_eq!(waker.compacted_at(&"local_manager".parse()?), Some(600_000));
+    Ok(())
 }

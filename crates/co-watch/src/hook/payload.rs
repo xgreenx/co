@@ -2,10 +2,28 @@
 //! other field is skipped unread, but for who wrote a comment or a review, the branch a push went to, what a pull
 //! request merges into and the file of a run's workflow, so no title, body or login leaves the listener.
 
-use crate::event::{By, GitHubEvent, OutsidePost, PrChange};
-use crate::hook::delivery::{Delivery, Kind};
-use co_core::{Repo, Sha};
-use co_github::{Base, Conclusion, PostId, WrittenBy};
+use crate::{
+    event::{
+        By,
+        GitHubEvent,
+        OutsidePost,
+        PrChange,
+    },
+    hook::delivery::{
+        Delivery,
+        Kind,
+    },
+};
+use co_core::{
+    Repo,
+    Sha,
+};
+use co_github::{
+    Base,
+    Conclusion,
+    PostId,
+    WrittenBy,
+};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.
@@ -171,19 +189,33 @@ impl Payload {
         let ended = self.action == Some(Action::Completed);
         let going = match kind {
             Kind::CheckSuite | Kind::WorkflowRun => !ended,
-            Kind::CheckRun => !(ended && self.check_run.as_ref().is_some_and(Suite::failed)),
+            Kind::CheckRun => {
+                !(ended && self.check_run.as_ref().is_some_and(Suite::failed))
+            }
             _ => false,
         };
-        let change = self.action.filter(|_| kind == Kind::PullRequest).map(PrChange::from);
+        let change = self
+            .action
+            .filter(|_| kind == Kind::PullRequest)
+            .map(PrChange::from);
         let branch = self.moved.filter(|_| kind == Kind::Push);
-        let branch = branch.and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned));
+        let branch =
+            branch.and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned));
         let workflow = self.workflow_run.as_ref().and_then(Suite::file);
-        let base = self.pull_request.as_mut().and_then(|pr| pr.base.take()).map(Base::from);
+        let base = self
+            .pull_request
+            .as_mut()
+            .and_then(|pr| pr.base.take())
+            .map(Base::from);
         let (number, head) = match kind {
-            Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
-                self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
+            Kind::PullRequest
+            | Kind::PullRequestReview
+            | Kind::PullRequestReviewComment => self
+                .pull_request
+                .map(|pr| (Some(pr.number), Some(pr.head.sha)))?,
+            Kind::IssueComment | Kind::Issues => {
+                self.issue.map(|issue| (Some(issue.number), None))?
             }
-            Kind::IssueComment | Kind::Issues => self.issue.map(|issue| (Some(issue.number), None))?,
             Kind::CheckSuite => self.check_suite.map(Suite::named)?,
             Kind::CheckRun => self.check_run.map(Suite::named)?,
             Kind::WorkflowRun => self.workflow_run.map(Suite::named)?,

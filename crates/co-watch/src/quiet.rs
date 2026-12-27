@@ -1,19 +1,35 @@
 //! The slow build duty: keeps the file that slows this machine's builds as the staff log says, so the owner's press
 //! stands until it is taken back there.
 
-use std::fs::{self, OpenOptions};
-use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::IfThere as _;
-use co_store::roster::{FOLDER, Roster, RosterError};
-use co_store::store::{CURRENT, ReadStore};
+use co_store::{
+    roster::{
+        FOLDER,
+        RosterError,
+    },
+    store::{
+        CURRENT,
+        ReadStore,
+    },
+};
 use jiff::Timestamp;
 use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    Tell,
+};
 
 /// How long after a pass the next one looks, where no change of the log or the file brings it sooner.
 const EVERY: Duration = Duration::from_secs(60);
@@ -44,21 +60,21 @@ pub enum SlowBuildsError {
 
 impl Duty for SlowBuilds {
     const NAME: &'static str = "slow-builds";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = SlowBuildsError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
-
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.store.root().join(FOLDER).join(CURRENT), self.file.clone()]
+        vec![
+            self.store.root().join(FOLDER).join(CURRENT),
+            self.file.clone(),
+        ]
     }
 
     /// Writes the file while the log's last word is slow, and removes one that is no newer than a last word of full speed:
     /// a file somebody writes by hand after that stays theirs.
     fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, SlowBuildsError> {
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         if let Some(last) = roster.quiet.last() {
             let kept = match last.on {
                 true => self.write(last.at.into()),
@@ -77,7 +93,11 @@ impl SlowBuilds {
     /// Has the file stand, with the time of the word it follows, `said`: the time of the pass could be later than the next
     /// word, which would then take the file for one written by hand.
     fn write(&self, said: Timestamp) -> io::Result<()> {
-        match OpenOptions::new().write(true).create_new(true).open(&self.file) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&self.file)
+        {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             made => return made?.set_modified(said.into()),
         }

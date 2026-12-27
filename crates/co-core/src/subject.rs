@@ -1,25 +1,48 @@
 //! What a verdict judges: a PR, a release, a push, or the task's route.
 
-use std::fmt;
-use std::iter;
-use std::str::FromStr;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    fmt,
+    hash::{
+        Hash,
+        Hasher,
+    },
+    iter,
+    str::FromStr,
+    sync::LazyLock,
+    time::Duration,
+};
 
+use indexmap::Equivalent;
 use regex::Regex;
 
-use crate::company::{BOARD_ACCOUNTS, OWNER_LOGIN};
-use crate::pattern;
-use crate::process::{Command, CommandRunner, Env};
-use crate::refusal::{Refusal, Refuses};
-use crate::text::Fold;
+use crate::{
+    company::{
+        BOARD_ACCOUNTS,
+        OWNER_LOGIN,
+    },
+    pattern,
+    process::{
+        Command,
+        CommandRunner,
+        Env,
+    },
+    refusal::{
+        Refusal,
+        Refuses,
+    },
+    row_id::ChangeId,
+    text::Fold,
+};
 
-static PR_URL: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
+static PR_URL: LazyLock<Regex> =
+    pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
 /// A PR's link anywhere in a text.
-static PR_LINK: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
+static PR_LINK: LazyLock<Regex> =
+    pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
 /// A workflow run's link, that of one of its attempts or jobs too.
-static RUN_URL: LazyLock<Regex> =
-    pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/(?:attempts|job)/\d+)*$");
+static RUN_URL: LazyLock<Regex> = pattern!(
+    r"^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/(?:attempts|job)/\d+)*$"
+);
 static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
 static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
 static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
@@ -36,7 +59,17 @@ const REF_PREFIXES: [&str; 4] = ["refs/", "heads/", "tags/", "remotes/"];
 const GIT_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A GitHub repository, `owner/name`. GitHub matches it without case, so the company keeps it lowercase.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct Repo {
     text: String,
@@ -86,7 +119,10 @@ impl Repo {
         text.match_indices(self.as_str()).any(|(at, name)| {
             let mut after = text[at + name.len()..].chars();
             let longer = match after.next() {
-                Some('.') => after.next().is_some_and(part) && !text[at + name.len()..].starts_with(".git"),
+                Some('.') => {
+                    after.next().is_some_and(part)
+                        && !text[at + name.len()..].starts_with(".git")
+                }
                 next => next.is_some_and(part),
             };
             !longer && !text[..at].ends_with(|c| part(c) || c == '.')
@@ -104,8 +140,9 @@ impl FromStr for Repo {
     /// as a part, which leaves a folder.
     fn from_str(text: &str) -> Result<Repo, RepoError> {
         let name = text.to_lowercase();
-        let named =
-            REPO.is_match(text) && !name.ends_with(".git") && !name.split('/').any(|part| part == "." || part == "..");
+        let named = REPO.is_match(text)
+            && !name.ends_with(".git")
+            && !name.split('/').any(|part| part == "." || part == "..");
         match name.find('/') {
             Some(slash) if named => Ok(Repo { text: name, slash }),
             _ => Err(RepoError(text.to_owned())),
@@ -125,15 +162,22 @@ pub enum SubjectError {
     /// It is no PR's link, where only a PR is taken.
     #[error("not a PR link: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>")]
     PullRequest(String),
+    /// It names no change, where only a change is taken.
+    #[error(
+        "not a change: {0:?}; use its number, C-0001 or later, or https://github.com/<owner>/<repo>/pull/<n>"
+    )]
+    Change(String),
     /// It is no workflow run's link, where only a run is taken.
-    #[error("not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>")]
+    #[error(
+        "not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>"
+    )]
     Run(String),
     /// It is no release, where only a release is taken.
     #[error("not a release: {0:?}; use release:<owner>/<repo>@<tag>")]
     Release(String),
     /// It is nothing a verdict judges.
     #[error(
-        "not a PR link, a release, a push or a route: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>, \
+        "not a change, a release, a push or a route: {0:?}; use C-<n>, https://github.com/<owner>/<repo>/pull/<n>, \
          release:<owner>/<repo>@<tag>, push:<owner>/<repo>@<branch> or route"
     )]
     Subject(String),
@@ -142,7 +186,17 @@ pub enum SubjectError {
 impl Refuses for SubjectError {}
 
 /// A pull request. On the wire it is its link, `https://github.com/<owner>/<repo>/pull/<n>`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct PullRequestRef {
     /// Its repository.
@@ -154,7 +208,9 @@ pub struct PullRequestRef {
 impl PullRequestRef {
     /// Each pull request `text` links, in its order.
     pub fn linked(text: &str) -> impl Iterator<Item = PullRequestRef> {
-        PR_LINK.find_iter(text).filter_map(|link| link.as_str().parse().ok())
+        PR_LINK
+            .find_iter(text)
+            .filter_map(|link| link.as_str().parse().ok())
     }
 
     /// The one pull request `text` links; none when it links none, or more than one.
@@ -186,8 +242,123 @@ impl fmt::Display for PullRequestRef {
     }
 }
 
+/// What a change is called: its number in the task store, or the link of the pull request that shows it on GitHub.
+/// Only the second is known to GitHub.
+#[derive(
+    Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(try_from = "String", into = "String")]
+pub enum ChangeName {
+    /// Its number, `C-0001`.
+    Number(ChangeId),
+    /// Its pull request, by the link.
+    PullRequest(PullRequestRef),
+}
+
+impl ChangeName {
+    /// The pull request it names; none for a number.
+    pub fn pull_request(&self) -> Option<&PullRequestRef> {
+        match self {
+            ChangeName::Number(_) => None,
+            ChangeName::PullRequest(pr) => Some(pr),
+        }
+    }
+}
+
+crate::as_text!(ChangeName);
+
+/// As the name it holds, so that a map keyed by a change finds it by a pull request's link too.
+impl Hash for ChangeName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            ChangeName::Number(number) => number.hash(state),
+            ChangeName::PullRequest(pr) => pr.hash(state),
+        }
+    }
+}
+
+impl Equivalent<ChangeName> for PullRequestRef {
+    fn equivalent(&self, name: &ChangeName) -> bool {
+        name.pull_request() == Some(self)
+    }
+}
+
+/// Whatever names a change: its name, or the pull request that shows it.
+pub trait NamesChange: Hash + Equivalent<ChangeName> {
+    /// What a verdict on the change judges.
+    fn subject(&self) -> Subject;
+    /// The name as a record holds it.
+    fn name(&self) -> ChangeName;
+    /// Whether it is `name`.
+    fn is(&self, name: &ChangeName) -> bool {
+        self.equivalent(name)
+    }
+}
+
+impl NamesChange for ChangeName {
+    fn subject(&self) -> Subject {
+        self.into()
+    }
+
+    fn name(&self) -> ChangeName {
+        self.clone()
+    }
+}
+
+impl NamesChange for PullRequestRef {
+    fn subject(&self) -> Subject {
+        self.into()
+    }
+
+    fn name(&self) -> ChangeName {
+        self.clone().into()
+    }
+}
+
+impl From<ChangeId> for ChangeName {
+    fn from(number: ChangeId) -> ChangeName {
+        ChangeName::Number(number)
+    }
+}
+
+impl From<PullRequestRef> for ChangeName {
+    fn from(pr: PullRequestRef) -> ChangeName {
+        ChangeName::PullRequest(pr)
+    }
+}
+
+impl FromStr for ChangeName {
+    type Err = SubjectError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let number = text.parse().map(ChangeName::Number);
+        number
+            .or_else(|_| text.parse().map(ChangeName::PullRequest))
+            .map_err(|_| SubjectError::Change(text.to_owned()))
+    }
+}
+
+impl fmt::Display for ChangeName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ChangeName::Number(number) => number.fmt(f),
+            ChangeName::PullRequest(pr) => pr.fmt(f),
+        }
+    }
+}
+
 /// A run of a GitHub workflow. On the wire it is its link, `https://github.com/<owner>/<repo>/actions/runs/<id>`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct RunRef {
     /// Its repository.
@@ -213,12 +384,26 @@ crate::as_text!(RunRef);
 
 impl fmt::Display for RunRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "https://github.com/{}/actions/runs/{}", self.repo, self.id)
+        write!(
+            f,
+            "https://github.com/{}/actions/runs/{}",
+            self.repo, self.id
+        )
     }
 }
 
 /// A release, by its tag.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct ReleaseRef {
     /// Its repository.
@@ -250,7 +435,17 @@ impl fmt::Display for ReleaseRef {
 }
 
 /// A branch of a repository: where a reviewed push lands, or where a row's pushed work stands.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct PushRef {
     /// Its repository.
     pub repo: Repo,
@@ -262,16 +457,21 @@ impl PushRef {
     /// Why no push may be judged for this branch: a name git refuses as a branch, or one no reviewed push lands on.
     pub fn refusal(&self, runner: &impl CommandRunner) -> Result<(), Refusal> {
         let folded = self.branch.fold();
-        if UNPUSHED_BRANCHES.contains(&folded.as_str()) || REF_PREFIXES.iter().any(|p| folded.starts_with(p)) {
+        if UNPUSHED_BRANCHES.contains(&folded.as_str())
+            || REF_PREFIXES.iter().any(|p| folded.starts_with(p))
+        {
             return Err(Refusal::new(format!(
                 "a reviewed push never lands on {}; name the PR's own branch.",
                 self.branch
             )));
         }
-        let argv = ["git", "check-ref-format", "--branch", self.branch.as_str()].map(String::from);
-        let checked = runner.run(&Command::new(argv, GIT_DEADLINE).env(Env::current().real()));
-        let accepted = checked
-            .is_ok_and(|done| done.succeeded() && String::from_utf8_lossy(&done.stdout).trim() == self.branch.as_str());
+        let argv = ["check-ref-format", "--branch", self.branch.as_str()];
+        let checked =
+            runner.run(&Command::git(argv, GIT_DEADLINE).env(Env::current().real()));
+        let accepted = checked.is_ok_and(|done| {
+            done.succeeded()
+                && String::from_utf8_lossy(&done.stdout).trim() == self.branch.as_str()
+        });
         if accepted {
             return Ok(());
         }
@@ -289,9 +489,21 @@ impl fmt::Display for PushRef {
 }
 
 /// A verdict's subject. On the wire it is its text.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub enum Subject {
+    /// A change, by its number in the task store, `C-0001`.
+    Change(ChangeId),
     /// A PR, by its link.
     PullRequest(PullRequestRef),
     /// A release, `release:<owner/repo>@<tag>`.
@@ -305,13 +517,13 @@ pub enum Subject {
 impl Subject {
     const ROUTE: &str = "route";
 
-    /// The repository it is in; none for the route.
+    /// The repository it is in; none for the route, and for a change, whose own record names it.
     pub fn repo(&self) -> Option<&Repo> {
         match self {
             Subject::PullRequest(PullRequestRef { repo, .. })
             | Subject::Release(ReleaseRef { repo, .. })
             | Subject::Push(PushRef { repo, .. }) => Some(repo),
-            Subject::Route => None,
+            Subject::Change(_) | Subject::Route => None,
         }
     }
 
@@ -319,12 +531,24 @@ impl Subject {
     pub fn pull_request(&self) -> Option<&PullRequestRef> {
         match self {
             Subject::PullRequest(pr) => Some(pr),
-            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
+            Subject::Change(_)
+            | Subject::Release(_)
+            | Subject::Push(_)
+            | Subject::Route => None,
         }
     }
 }
 
 crate::as_text!(Subject);
+
+impl From<&ChangeName> for Subject {
+    fn from(name: &ChangeName) -> Subject {
+        match name {
+            ChangeName::Number(number) => Subject::Change(*number),
+            ChangeName::PullRequest(pr) => pr.into(),
+        }
+    }
+}
 
 impl From<&PullRequestRef> for Subject {
     fn from(pr: &PullRequestRef) -> Subject {
@@ -349,13 +573,15 @@ impl FromStr for Subject {
                 branch: found[2].to_owned(),
             }));
         }
-        text.parse().map(Subject::PullRequest).map_err(|_| error())
+        let name: ChangeName = text.parse().map_err(|_| error())?;
+        Ok(Subject::from(&name))
     }
 }
 
 impl fmt::Display for Subject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Subject::Change(number) => number.fmt(f),
             Subject::PullRequest(pr) => pr.fmt(f),
             Subject::Release(release) => release.fmt(f),
             Subject::Push(push) => push.fmt(f),

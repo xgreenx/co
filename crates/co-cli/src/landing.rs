@@ -2,9 +2,17 @@
 //! writes that line after the call it
 //! holds has started, so messages the model answered may still stand as unread when the step looks at its queue.
 
-use std::path::Path;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::{
+    path::Path,
+    sync::mpsc::{
+        self,
+        RecvTimeoutError,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::Refusal;
 use co_messages::queue::Item;
@@ -64,7 +72,9 @@ impl<'a> Landing<'a> {
             match heard.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 // One look answers every write heard by now.
                 Ok(_) => heard.try_iter().for_each(drop),
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break open,
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                    break open
+                }
             }
         };
         drop(kernel);

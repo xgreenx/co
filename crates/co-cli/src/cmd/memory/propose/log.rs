@@ -1,9 +1,14 @@
 //! The calls of `co memory propose`: how many notes come, and what is sent back.
 
-use std::io;
-use std::path::Path;
+use std::{
+    io,
+    path::Path,
+};
 
-use co_core::{At, NoteId};
+use co_core::{
+    At,
+    NoteId,
+};
 use co_sys::PlainFile as _;
 use serde::Serialize;
 

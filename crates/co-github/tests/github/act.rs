@@ -3,9 +3,18 @@
 use std::collections::BTreeMap;
 
 use co_core::Kind;
-use co_github::{Act, Before, MergeMethod, RunApproval, Seen};
+use co_github::{
+    Act,
+    Before,
+    MergeMethod,
+    RunApproval,
+    Seen,
+};
 
-use crate::{repo, sha};
+use crate::{
+    repo,
+    sha,
+};
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const RUN: &str = "https://github.com/acme/deployment/actions/runs/7";
@@ -82,7 +91,11 @@ fn an_act_has_a_kind_a_repository_and_a_page() {
         ),
     ];
     for (act, kind, page) in acts {
-        assert_eq!((act.kind(), act.repo()), (kind, &repo("acme/deployment")), "{act:?}");
+        assert_eq!(
+            (act.kind(), act.repo()),
+            (kind, &repo("acme/deployment")),
+            "{act:?}"
+        );
         assert_eq!(act.page(), page);
         assert_eq!(act.steps(), [act]);
     }
@@ -113,7 +126,8 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
         ),
         (&None, false, None, 0, &None, false, false)
     );
-    let newer: Before = serde_json::from_str(&format!(r#"{{{at},"later":1}}"#)).expect("a newer line");
+    let newer: Before =
+        serde_json::from_str(&format!(r#"{{{at},"later":1}}"#)).expect("a newer line");
     assert_eq!(newer, bare);
     let whole = Before {
         by: Some("ada".into()),
@@ -130,7 +144,10 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
         ..bare
     };
     let line = serde_json::to_string(&whole).expect("a line");
-    assert_eq!(serde_json::from_str::<Before>(&line).expect("the same"), whole);
+    assert_eq!(
+        serde_json::from_str::<Before>(&line).expect("the same"),
+        whole
+    );
 }
 
 /// What was seen is stored as it is. Break: rename a kind, or leave the wait for an approval out.
@@ -143,6 +160,12 @@ fn what_was_seen_is_one_line_of_json() {
     let line = format!(r#"{{"is":"runs","link":"{RUN}","waits":true}}"#);
     assert_eq!(serde_json::to_string(&runs).expect("a line"), line);
     assert_eq!(serde_json::from_str::<Seen>(&line).expect("the same"), runs);
-    let not_done: Seen = serde_json::from_str(r#"{"is":"not_done","why":"closed"}"#).expect("a line");
-    assert_eq!(not_done, Seen::NotDone { why: "closed".into() });
+    let not_done: Seen =
+        serde_json::from_str(r#"{"is":"not_done","why":"closed"}"#).expect("a line");
+    assert_eq!(
+        not_done,
+        Seen::NotDone {
+            why: "closed".into()
+        }
+    );
 }

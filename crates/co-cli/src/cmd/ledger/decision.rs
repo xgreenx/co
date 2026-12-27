@@ -3,41 +3,117 @@
 //! touches.
 
 mod asked;
+mod confirm;
 mod flags;
 mod listed;
+mod none;
 mod show;
 mod sort;
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    path::PathBuf,
+};
 
-use clap::{ArgGroup, Args, Subcommand};
-use co_core::company::OWNER;
-use co_core::daemon::{Daemon, ask};
-use co_core::{DecisionId, NoteId, OneLine as _, Refusal, TaskId, WordId};
+use clap::{
+    ArgGroup,
+    Args,
+    Subcommand,
+};
+use co_core::{
+    DecisionId,
+    NoteId,
+    OneLine as _,
+    Refusal,
+    TaskId,
+    WordId,
+    company::OWNER,
+    daemon::{
+        Daemon,
+        ask,
+    },
+};
 use co_github::Carry;
-use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken};
-use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
-use co_ledger::{Projects, Signature};
-use co_messages::envelope::{Kind, Outgoing, SendRoute};
-use co_messages::word::ShowRoute;
-use co_review::company::Company;
-use co_review::holds::Untold;
-use co_store::Plan;
-use co_store::log::LogRow as _;
-use co_store::store::Write;
-use co_store::task::{TaskFile, Tasks as _};
+use co_ledger::{
+    Projects,
+    Signature,
+    decisions::{
+        self,
+        Decision,
+        Draft,
+        Ledger,
+        Level,
+        OwnRows,
+        Part,
+        Said,
+        Settles as _,
+        Spoken,
+        Wanted,
+        Work,
+    },
+    notes::{
+        self,
+        Move,
+        Moving,
+        Notes,
+        Source,
+        State,
+    },
+};
+use co_messages::{
+    envelope::Outgoing,
+    word::ShowRoute,
+};
+use co_review::{
+    company::{
+        Company,
+        Pin,
+    },
+    holds::Untold,
+    new_features::{
+        Idle,
+        Named,
+        NewFeatures,
+        Stands,
+        Touches,
+    },
+    plan::Planned,
+    split::SplitAnswer,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::Roster,
+    store::Write,
+    task::Tasks as _,
+};
 
 pub use asked::Asked;
-pub use flags::{FlagError, ForRows, ReachFlags, Replaces, Until, Whom};
+pub use confirm::DecisionConfirm;
+pub use flags::{
+    FlagError,
+    ForRows,
+    ReachFlags,
+    Replaces,
+    Until,
+    Whom,
+};
 pub use listed::DecisionList;
+pub use none::DecisionNone;
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
 
 use show::Whole;
 
-use super::{Office, Pen, RECORDS};
-use crate::cmd::msg::{ANSWER, BodyFile};
+use super::{
+    Office,
+    Pen,
+    RECORDS,
+};
+use crate::cmd::msg::{
+    ANSWER,
+    BodyFile,
+};
 
 /// `co decision`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -47,6 +123,14 @@ pub enum DecisionCommand {
     Add(Box<DecisionAdd>),
     /// Correct when the owner said a recorded decision; its own row stays as written.
     Fix(DecisionFix),
+    /// Manager or the task's lead: say what a recorded decision asks to be built; the last word counts.
+    Work(DecisionWork),
+    /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
+    /// asks for nothing to be built.
+    Confirm(DecisionConfirm),
+    /// Manager: say why a line of the owner's words in a task's intake holds no decision: `question`, `confirms P-…` or
+    /// `rule <where>`. `co next` lists every other line that no decision holds.
+    None(DecisionNone),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
     /// Manager: end a decision whose event happened, or that fell away.
@@ -57,9 +141,8 @@ pub enum DecisionCommand {
     Show(DecisionShow),
 }
 
-/// `co decision add`. While one of `--for`, `--rows`, `--ends` and `--replaces` is
-/// missing it records nothing, and prints
-/// what each asks and the decisions nearest to it.
+/// `co decision add`. While one of `--for`, `--rows`, `--ends`, `--replaces` and what the words ask to be built is
+/// missing it records nothing, and prints what each asks and the decisions nearest to it.
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("words_from").required(true).args(["words", "words_file", "word"])))]
 pub struct DecisionAdd {
@@ -72,7 +155,7 @@ pub struct DecisionAdd {
     /// What was decided, in one line, in the words a re-ask would use.
     #[arg(long)]
     pub settles: String,
-    /// The task that records it.
+    /// The task that records it; without it, the one its --features open.
     #[arg(long)]
     pub task: Option<TaskId>,
     /// For whom it holds, and until when.
@@ -85,6 +168,22 @@ pub struct DecisionAdd {
     /// puts a question about it straight on the owner's list.
     #[arg(long)]
     pub keeps: Option<String>,
+    /// The features of a `spec.md` that the words touch and whose sentences stay: `Talk, T-0002/Files`; or none, where
+    /// they ask for nothing to be built.
+    #[arg(long)]
+    pub feature: Option<Touches>,
+    /// A TOML file of the features the words ask for, each with the task or subtask that builds it. Without it and
+    /// --feature the command prints what the file holds.
+    #[arg(long)]
+    pub features: Option<PathBuf>,
+    /// The part of the owner's words that a feature answers, `Talk=say it once`, as he said them on the line --source
+    /// cites; once for each feature.
+    #[arg(long, value_name = "FEATURE=WORDS")]
+    pub asked: Vec<Part>,
+    /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
+    /// the next write of that plan owes the answer.
+    #[arg(long, requires = "features")]
+    pub split_file: Option<BodyFile>,
     /// The owner's words, verbatim.
     #[arg(long)]
     pub words: Option<String>,
@@ -115,6 +214,30 @@ pub struct DecisionFix {
     pub said: Said,
 }
 
+/// `co decision work`.
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("work").required(true).multiple(true).args(["feature", "features"])))]
+pub struct DecisionWork {
+    /// P-….
+    pub id: DecisionId,
+    /// The features of a `spec.md` that its words touch and whose sentences stay: `Talk, T-0002/Files`; or none, where
+    /// they ask for nothing to be built.
+    #[arg(long)]
+    pub feature: Option<Touches>,
+    /// A TOML file of the features the words ask for, each with the task or subtask that builds it, as
+    /// `co decision add` prints it.
+    #[arg(long)]
+    pub features: Option<PathBuf>,
+    /// The part of the owner's words that a feature answers, `Talk=say it once`, as he said them on the line its
+    /// source cites; once for each feature.
+    #[arg(long, value_name = "FEATURE=WORDS")]
+    pub asked: Vec<Part>,
+    /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
+    /// the next write of that plan owes the answer.
+    #[arg(long, requires = "features")]
+    pub split_file: Option<BodyFile>,
+}
+
 /// `co decision end`.
 #[derive(Debug, Args)]
 pub struct DecisionEnd {
@@ -134,26 +257,137 @@ pub enum Added {
     Recorded(Box<Recorded>),
 }
 
+/// What `co decision work` wrote.
+#[derive(Debug)]
+pub struct Worked {
+    /// The decision, as it reads now.
+    pub decision: Decision,
+    /// The task its new features went to, with the files written there.
+    pub planned: Option<(TaskId, Vec<Planned>)>,
+    /// The features it names that stand and that no open row builds.
+    pub idle: Vec<Idle>,
+    /// The owner's sentences on its line that no point takes up.
+    pub untaken: Untaken,
+}
+
+impl fmt::Display for Worked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let id = self.decision.id;
+        writeln!(f, "{id}: recorded")?;
+        for point in self.decision.points() {
+            writeln!(f, "{point}")?;
+        }
+        self.untaken.fmt(f)?;
+        Unbuilt(id, &self.idle).fmt(f)
+    }
+}
+
+/// The owner's sentences on a decision's line that no point takes up, where it asks for features; none where it asks
+/// for nothing.
+#[derive(Debug, Default)]
+pub struct Untaken(Vec<String>);
+
+impl Untaken {
+    /// Those of `said`, the whole line `decision` cites, beside the points of the other decisions of `ledger` from it.
+    fn of(ledger: &Ledger, decision: &Decision, said: &str) -> Untaken {
+        match &decision.wanted {
+            Some(Wanted::Features(_)) => Untaken(
+                ledger
+                    .untaken(decision, said)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ),
+            Some(Wanted::Nothing | Wanted::Unsaid) | None => Untaken::default(),
+        }
+    }
+}
+
+impl fmt::Display for Untaken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Untaken(sentences) = self;
+        if sentences.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "No point takes up these words of {OWNER}: give each to a feature with --asked, or to a feature of its own."
+        )?;
+        for sentence in sentences {
+            writeln!(f, "> {sentence}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The features a decision names that no open row builds, a line each: the row that built it, or the command that gives
+/// it one.
+struct Unbuilt<'u>(DecisionId, &'u [Idle]);
+
+impl fmt::Display for Unbuilt<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unbuilt(id, idle) = self;
+        for Idle { feature, stands } in *idle {
+            match stands {
+                Stands::Missing => writeln!(
+                    f,
+                    "`{feature}`: no row builds it. `co decision work {id} --features <file>` gives it one."
+                ),
+                Stands::Done(None) => {
+                    writeln!(f, "`{feature}`: it stands since before the task's rows.")
+                }
+                Stands::Done(Some((row, None))) => {
+                    writeln!(f, "`{feature}`: {row} built it.")
+                }
+                Stands::Done(Some((row, Some(at)))) => {
+                    writeln!(f, "`{feature}`: {row} built it, done since {at}.")
+                }
+            }?;
+        }
+        Ok(())
+    }
+}
+
 /// A decision `co decision add` recorded, and what it did to the notes.
 #[derive(Debug)]
 pub struct Recorded {
     /// The decision.
     pub decision: Decision,
-    /// The members with an open row under the decision it replaces, by session, who are woken.
-    pub woken: Vec<String>,
+    /// The members, by session, with an open row under the decision it replaces and none that it holds for itself: no
+    /// list of new decisions tells them.
+    pub released: Vec<String>,
     /// The shown notes that rest on the decision it replaces, which went back to their reader.
     pub rechecked: Vec<NoteId>,
     /// The other shown notes nearest to it by their words, best first, each with its text on one line.
     pub near: Vec<(NoteId, String)>,
+    /// The task its new features went to, with the files written there.
+    pub planned: Option<(TaskId, Vec<Planned>)>,
+    /// The features it names that stand and that no open row builds.
+    pub idle: Vec<Idle>,
+    /// The session of its task's lead, who hears that it asks for nothing to be built; none where it asks for some, or
+    /// the lead recorded it.
+    pub lead: Option<String>,
+    /// The owner's sentences on its line that no point takes up.
+    pub untaken: Untaken,
 }
 
 impl fmt::Display for Recorded {
     /// The decision whole, so its words stand beside the line that sums them up, then a line for each note.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let decision = &self.decision;
-        write!(f, "{}", Whole { decision, hold: None })?;
+        write!(
+            f,
+            "{}",
+            Whole {
+                decision,
+                hold: None
+            }
+        )?;
         for id in &self.rechecked {
-            writeln!(f, "{id} rested on what this replaces: its reader judges it again")?;
+            writeln!(
+                f,
+                "{id} rested on what this replaces: its reader judges it again"
+            )?;
         }
         if !self.near.is_empty() {
             writeln!(
@@ -164,7 +398,8 @@ impl fmt::Display for Recorded {
         for (id, text) in &self.near {
             writeln!(f, "{id} {text}")?;
         }
-        Ok(())
+        self.untaken.fmt(f)?;
+        Unbuilt(decision.id, &self.idle).fmt(f)
     }
 }
 
@@ -187,7 +422,11 @@ impl DecisionAdd {
         let words = match (&self.words, &self.words_file) {
             (Some(words), _) => words.clone(),
             (None, Some(file)) => file.read()?,
-            (None, None) => return Err(Refusal::new("a decision needs --words, --words-file or --word")),
+            (None, None) => {
+                return Err(Refusal::new(
+                    "a decision needs --words, --words-file or --word",
+                ))
+            }
         };
         match (self.said, &self.source) {
             (Some(said), Some(source)) => Ok(Given {
@@ -196,42 +435,75 @@ impl DecisionAdd {
                 words,
                 word: None,
             }),
-            (None, _) | (_, None) => Err(Refusal::new("a decision needs --said and --source, or --word")),
+            (None, _) | (_, None) => Err(Refusal::new(
+                "a decision needs --said and --source, or --word",
+            )),
         }
     }
 
     /// Records the decision under the store lock, the caller checked as the manager first, and sends each shown note
     /// that rests on the decision it replaces back to its reader; the others nearest to it are named. A line of the
     /// notes log that does not read is logged and keeps no decision out. While an answer is missing it records nothing
-    /// and asks.
-    pub fn run(self, office: &Pen<'_>, daemon: &dyn Daemon) -> Result<Added, Refusal> {
+    /// and asks. The features it names are written with the work that builds them, in the same write; `pin` gives the
+    /// commit a task opened for them is pinned to.
+    pub fn run(
+        self,
+        office: &Pen<'_>,
+        daemon: &dyn Daemon,
+        pin: impl FnOnce() -> Result<Pin, Refusal>,
+    ) -> Result<Added, Refusal> {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
-        let reach = self.reach.reach(self.task.as_ref())?;
+        let new = self
+            .features
+            .as_deref()
+            .map(NewFeatures::read)
+            .transpose()?;
+        let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
+        let split = split
+            .as_deref()
+            .map_or(SplitAnswer::Owed, SplitAnswer::Given);
+        let opens = new.as_ref().is_some_and(NewFeatures::opens);
+        let reach = match opens && self.task.is_none() {
+            // The task that records it has no number yet.
+            true => None,
+            false => self.reach.reach(self.task.as_ref())?,
+        };
         let projects = Projects::of(office.build)?;
+        let pin = opens.then(pin).transpose()?;
+        let mut company = office.company();
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
-            if let Some(reach) = &reach {
-                reach.check(&*write, &projects)?;
+            let built = self.feature.is_some() || new.is_some();
+            if self.reach.lacks() || self.replaces.is_none() || !built {
+                return Ok(Added::Asked(self.asks(&given.words, &Ledger::of(write)?, office)?));
             }
-            let answered = reach.is_some() && self.replaces.is_some();
+            let stays = self.feature.as_ref().map_or(&[][..], |Touches(stays)| stays);
+            let added = new.as_ref().map(|new| (new, pin.as_ref()));
+            let Named { features, task, idle } = company.name_features(write, self.task.as_ref(), stays, added)?;
+            let own = self.task.as_ref().or(task.as_ref().filter(|_| opens));
+            let reach = match reach.clone() {
+                Some(reach) => Some(reach),
+                None => self.reach.reach(own)?,
+            };
             let draft = Draft {
                 said: given.said,
                 words: given.words.clone(),
                 settles: self.settles.clone(),
-                task: self.task.as_ref().map(ToString::to_string),
+                task: own.map(ToString::to_string),
                 source: given.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),
                 reach,
                 keeps: self.keeps.clone(),
+                wanted: Some(features.into()),
                 word: given.word.clone(),
             };
-            let checked = draft.checked(&office.config.approvals, &*write)?;
+            let said = given.source.said(&*write, &given.words)?;
+            let checked = draft.checked(&office.config.approvals, &*write)?.by(office.caller()?);
+            let checked = checked.answering(&said, &self.asked)?;
             let ledger = Ledger::of(write)?;
-            if !answered {
-                return Ok(Added::Asked(self.asks(&given.words, &ledger, office)?));
-            }
             let (decision, line) = ledger.add(checked, office.now)?;
+            let untaken = Untaken::of(&ledger, &decision, &said);
             write.add_rows(&[line], "decision")?;
             let (notes, unread) = Notes::readable(&notes::Line::log_text(write)?);
             for error in unread {
@@ -268,12 +540,33 @@ impl DecisionAdd {
                 .collect();
             let replaced = decision.supersedes.and_then(|old| ledger.recorded(old));
             office.print_pages(write, [Some(&decision), replaced].into_iter().flatten())?;
-            let woken = replaced.map(|old| office.owners_under(old)).transpose()?;
+            let planned = match (task, &new) {
+                (Some(task), Some(new)) => {
+                    let planned = company.write_features(write, &task, (new, split), Some(decision.id))?;
+                    Some((task, planned))
+                }
+                _ => None,
+            };
+            // Read last: it may name a task or a row that this write adds.
+            if let Some(reach) = &decision.reach {
+                reach.check(&*write, &projects)?;
+            }
+            let released = replaced
+                .map(|old| office.released(old, &decision, &projects))
+                .transpose()?;
+            let lead = match &decision.wanted {
+                Some(Wanted::Nothing) => office.other_lead(decision.task.as_deref())?,
+                _ => None,
+            };
             Ok(Added::Recorded(Box::new(Recorded {
-                woken: woken.unwrap_or_default(),
+                released: released.unwrap_or_default(),
                 decision,
                 rechecked,
                 near,
+                planned,
+                idle,
+                lead,
+                untaken,
             })))
         })
     }
@@ -290,6 +583,85 @@ impl DecisionFix {
             write.add_rows(&[line], "decision fixed")?;
             office.print_pages(write, [&decision])?;
             Ok(format!("{}\n", decision.line()))
+        })
+    }
+}
+
+impl DecisionWork {
+    /// Records under the store lock what the decision asks to be built, and writes its new features with their work in
+    /// the same write; `pin` gives the commit a task opened for them is pinned to. The caller is a manager, or leads the
+    /// task that recorded it.
+    pub fn run(
+        self,
+        office: &Pen<'_>,
+        pin: impl FnOnce() -> Result<Pin, Refusal>,
+    ) -> Result<Worked, Refusal> {
+        let new = self
+            .features
+            .as_deref()
+            .map(NewFeatures::read)
+            .transpose()?;
+        let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;
+        let split = split
+            .as_deref()
+            .map_or(SplitAnswer::Owed, SplitAnswer::Given);
+        let pin = new
+            .as_ref()
+            .filter(|new| new.opens())
+            .map(|_| pin())
+            .transpose()?;
+        let mut company = office.company();
+        office.store.write(|write| {
+            let ledger = Ledger::of(write)?;
+            let own = ledger
+                .recorded(self.id)
+                .and_then(|decision| decision.task.clone());
+            let own: Option<TaskId> = own
+                .map(|task| task.parse())
+                .transpose()
+                .map_err(Refusal::of)?;
+            office.leads(own.as_ref())?;
+            let stays = self
+                .feature
+                .as_ref()
+                .map_or(&[][..], |Touches(stays)| stays);
+            let added = new.as_ref().map(|new| (new, pin.as_ref()));
+            let Named {
+                features,
+                task,
+                idle,
+            } = company.name_features(write, own.as_ref(), stays, added)?;
+            let by = office.caller()?;
+            let signature = Signature {
+                by: &by,
+                at: office.now,
+            };
+            let recorded = ledger.recorded(self.id).ok_or_else(|| {
+                Refusal::new(format!("{} is no decision of the ledger", self.id))
+            })?;
+            let said = recorded.source.said(&*write, &recorded.words)?;
+            let wanted = (features.into(), self.asked.as_slice());
+            let (decision, line) = ledger.want(self.id, wanted, &said, signature)?;
+            let untaken = Untaken::of(&ledger, &decision, &said);
+            write.add_rows(&[line], "what a decision asks to be built")?;
+            let planned = match (task, &new) {
+                (Some(task), Some(new)) => {
+                    let planned = company.write_features(
+                        write,
+                        &task,
+                        (new, split),
+                        Some(self.id),
+                    )?;
+                    Some((task, planned))
+                }
+                _ => None,
+            };
+            Ok(Worked {
+                decision,
+                planned,
+                idle,
+                untaken,
+            })
         })
     }
 }
@@ -321,25 +693,47 @@ impl DecisionEnd {
 }
 
 impl Pen<'_> {
+    /// The company as its caller acts on the store.
+    fn company(&self) -> Company<'_> {
+        Company {
+            config: self.config,
+            build: self.build,
+            store: self.store,
+            session: self.session.clone(),
+            carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
+            questions: Box::new(Untold),
+            stages: Box::new(Untold),
+        }
+    }
+
+    /// Refuses a caller who is no manager and does not lead `task`, which recorded a decision.
+    fn leads(&self, task: Option<&TaskId>) -> Result<(), Refusal> {
+        if let Some(task) = task {
+            let task = self.store.load(task.as_str())?;
+            let roster = Roster::of(&**self.store)?;
+            if task.lead(&roster.fired).is_some()
+                && task.lead(&roster.fired) == task.member_of(self.session)
+            {
+                return Ok(());
+            }
+        }
+        self.managers("what a decision asks to be built belongs to its task's lead and")
+    }
+
     /// Prints the page of each task that recorded one of `decisions` or that one is for, as `write` leaves the ledger.
     fn print_pages<'d>(
         &self,
         write: &mut Write<'_>,
         decisions: impl IntoIterator<Item = &'d Decision>,
     ) -> Result<(), Refusal> {
-        let company = Company {
-            config: self.config,
-            build: self.build,
-            store: self.office.store,
-            session: self.session.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Untold),
-            questions: Box::new(Untold),
-        };
+        let company = self.company();
         let mut tasks = BTreeSet::new();
         for decision in decisions {
             tasks.extend(decision.task.as_deref());
-            if let Some(Level::Task { task, .. }) = decision.reach.as_ref().map(|reach| reach.level()) {
+            if let Some(Level::Task { task, .. }) =
+                decision.reach.as_ref().map(|reach| reach.level())
+            {
                 tasks.insert(task.as_str());
             }
         }
@@ -351,44 +745,95 @@ impl Pen<'_> {
 }
 
 impl Office<'_> {
-    /// The members with an open row under `decision`, but the caller. A decision wider than a task has none.
-    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, Refusal> {
-        let Some(Level::Task { task, rows }) = decision.reach.as_ref().map(|reach| reach.level()) else {
+    /// The session of the lead of `task`, where that is not the caller.
+    fn other_lead(&self, task: Option<&str>) -> Result<Option<String>, Refusal> {
+        let Some(task) = task else {
+            return Ok(None);
+        };
+        let task = self.store.load(task)?;
+        let roster = Roster::of(self.store)?;
+        let lead = task
+            .lead(&roster.fired)
+            .filter(|lead| Some(*lead) != task.member_of(self.session));
+        Ok(lead.map(str::to_owned))
+    }
+
+    /// The members with an open row under `old` for whom `new` does not hold, by all their open tasks, but the caller.
+    /// An `old` wider than a task has none.
+    fn released(
+        &self,
+        old: &Decision,
+        new: &Decision,
+        projects: &Projects,
+    ) -> Result<Vec<String>, Refusal> {
+        let level = |decision: &Decision| {
+            decision.reach.as_ref().map(|reach| reach.level().clone())
+        };
+        let Some(before @ Level::Task { task: id, .. }) = &level(old) else {
             return Ok(Vec::new());
         };
-        let plan = Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str());
-        let its: Vec<_> = plan
-            .rows()
-            .into_iter()
-            .filter(|row| row.open() && (rows.is_empty() || rows.iter().any(|name| name.names(row))))
-            .collect();
-        let task = self.store.load(task.as_str())?;
+        let plan = self.store.plan(id.as_str())?;
+        let task = self.store.load(id.as_str())?;
         let writer = task.member_of(self.session);
-        let owners = task
-            .names
-            .iter()
-            .filter(|(member, name)| Some(member.as_str()) != writer && its.iter().any(|row| row.owned_by(name)));
-        Ok(owners.map(|(member, _)| member.clone()).collect())
+        let under = task.names.iter().filter(|(member, name)| {
+            let mut own = OwnRows::default();
+            own.add(id, plan.every(), name);
+            Some(member.as_str()) != writer && own.under(before)
+        });
+        let mut under: Vec<String> = under.map(|(member, _)| member.clone()).collect();
+        let Some(now) = level(new).filter(|_| !under.is_empty()) else {
+            return Ok(under);
+        };
+        let listing = self.store.tasks()?;
+        let mut open = Vec::new();
+        for task in listing.iter().filter(|task| task.open()) {
+            if under.iter().any(|member| task.names.contains_key(member)) {
+                let id: TaskId = task.id.parse().map_err(Refusal::of)?;
+                open.push((id, task, self.store.plan(&task.id)?));
+            }
+        }
+        under.retain(|member| {
+            let on = || {
+                open.iter().filter_map(|(id, task, plan)| {
+                    Some((id, *task, plan, task.names.get(member)?))
+                })
+            };
+            let mut own = OwnRows::default();
+            on().for_each(|(id, _, plan, name)| own.add(id, plan.every(), name));
+            let work = Work::of(on().map(|(_, task, ..)| task), projects);
+            !own.under(&now) && !work.within(&now)
+        });
+        Ok(under)
     }
 }
 
 impl Recorded {
-    /// Sends `member`, a session, that a decision its row stood under is replaced, in the caller's name: it wakes the
-    /// member, whose next turn shows the new decision where that is for its rows. Answers the message and who got it.
-    pub fn wake(&self, member: &str, company: &crate::Company<'_>) -> Result<String, Refusal> {
+    /// What the caller tells beside the next message of each: the released members that the decision their row stood
+    /// under is over, and the lead that this one asks for nothing to be built, with the commands that confirm it and
+    /// that say otherwise.
+    pub fn notices(&self) -> Vec<Outgoing> {
         let Decision {
-            id: new, supersedes, ..
+            id,
+            settles,
+            supersedes,
+            ..
         } = &self.decision;
-        let old = supersedes.map_or_else(|| "a decision".to_owned(), |old| old.to_string());
-        let outgoing = Outgoing {
-            address: member.to_owned(),
-            text: format!("{OWNER} replaced {old}, which holds for your open row, by {new}: `co decision show {new}`."),
-            kind: Kind::Prompt,
-            no_deadline: false,
-            merge: None,
-        };
-        let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
-        Ok(format!("{} with {}", names.join(", "), sent.id))
+        let released = supersedes.iter().flat_map(|old| {
+            self.released.iter().map(move |member| {
+                let text = format!(
+                    "{old} held for your open row and is over: {OWNER} replaced it by {id}, which holds for others: \
+                     `co decision show {id}`."
+                );
+                Outgoing::notice(member, text)
+            })
+        });
+        let lead = self.lead.iter().map(|lead| {
+            let text = format!(
+                "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
+                 Where it asks for something: `co decision work {id} --features <file>`"
+            );
+            Outgoing::notice(lead, text)
+        });
+        released.chain(lead).collect()
     }
 }

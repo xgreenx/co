@@ -1,1 +1,0 @@
-- **A free row that only the member who lost it could take** is told to the task's lead. A member named on a row of a task that goes on hears it, also one who is not on that task.

@@ -1,35 +1,87 @@
-//! Asks nobody has begun: ten minutes after a member got one, a first read of a pull request moves to a free member of
-//! the same role. Any that stays is told once: a review to its reader, and each to its asker, with what the member
+//! Asks nobody has begun: ten minutes after a member got one, a first read of a pull request or an ask to a role moves to
+//! a free member of the same role. Any that stays is told once: a review to its reader, and each to its asker, with what the member
 //! does now. One that stood open when the daemon started, that is older than a day, or whose pull request merged or
 //! closed is no news.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::io;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    io,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{DecisionId, Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, Work};
-use co_github::NoCarry;
-use co_messages::envelope::{MessageId, Seq};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::{Sent, Wake};
-use co_messages::messages::room::Room;
-use co_messages::msg::begun::Begun;
-use co_messages::msg::moved::Move;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_store::index::Index;
-use co_store::roster::Directory;
-use co_store::task::{Cast, Task};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
+use co_core::{
+    DecisionId,
+    MANAGER,
+    Presence,
+    PullRequestRef,
+    Refusal,
+    StaffRow,
+    TEAM_LEAD,
+    WATCHER,
+    Work,
+};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::{
+        MessageId,
+        Seq,
+    },
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            Sent,
+            Wake,
+        },
+        room::Room,
+    },
+    msg::{
+        begun::Begun,
+        moved::{
+            Move,
+            MoveRoute,
+        },
+        notices::{
+            NoticeError,
+            WatcherSends,
+        },
+    },
+};
+use co_store::{
+    index::Index,
+    roster::Directory,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, News, Tell};
+use crate::{
+    alone::Alone as _,
+    duty::{
+        Duty,
+        News,
+        PassError,
+        Tell,
+        news::CountNews,
+    },
+};
 
 /// How long a member has to begin an ask.
 pub const BEGIN: SignedDuration = SignedDuration::from_mins(10);
-/// How long an ask, or the turn it waited for, is news.
+/// How long an ask is news.
 const FRESH: SignedDuration = SignedDuration::from_hours(24);
 /// The most asks one pass tells of. More that run out together are a fault of the count, not of their readers.
 const MOST: usize = 10;
@@ -113,52 +165,24 @@ impl Clocks {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UnbegunTold(BTreeSet<Held>);
 
-/// Why a pass stopped.
-#[derive(Debug, Error)]
-pub enum UnbegunError {
-    /// The tasks, the roster or the members' states did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// An ask's move was not logged.
-    #[error(transparent)]
-    Move(#[from] NoticeError),
-}
-
 /// A pull request as the task that links it tells of a review its author asks.
 struct Review {
     pr: PullRequestRef,
+    /// The session of the member that linked it.
+    author: String,
     /// The members with a verdict on it, its author's own included.
     judged: BTreeSet<String>,
-    /// When the reader's turn came; none where every reader's is there from the start.
-    turn: Option<Turn>,
-}
-
-/// The turn of a reader that reads last, after other reviewers' approves.
-enum Turn {
-    /// Some of those approves are missing.
-    Ahead,
-    /// The last verdict before it was given then.
-    Came(Timestamp),
-}
-
-impl Turn {
-    /// When a review of this turn became its reader's: at the turn, else when it was asked.
-    fn since(turn: Option<&Turn>, asked: Timestamp) -> Timestamp {
-        match turn {
-            Some(Turn::Came(at)) => asked.max(*at),
-            Some(Turn::Ahead) | None => asked,
-        }
-    }
 }
 
 impl Review {
-    /// The review `ask` asks of a member in the position `role`; none where it links no pull request, more than one,
-    /// or one whose author did not send it.
-    fn of(index: &Index, ask: &Sent, role: &str) -> Option<Review> {
+    /// The review `ask` asks; none where it links no pull request, more than one, or one that neither its author nor the
+    /// watcher asks about.
+    fn of(index: &Index, ask: &Sent) -> Option<Review> {
         let pr = PullRequestRef::sole_link(&ask.text)?;
         let subject = (&pr).into();
         let task = index.task_of(&subject).ok().flatten()?;
-        if task.prs.get(&pr)? != task.member_id(&ask.sender) {
+        let author = task.member_id(task.prs.get(&pr)?).to_owned();
+        if ask.sender != WATCHER && author != task.member_id(&ask.sender) {
             return None;
         }
         let judged = task
@@ -167,31 +191,14 @@ impl Review {
             .filter(|entry| entry.verdict().is_some())
             .map(|entry| task.member_id(&entry.event.session).to_owned())
             .collect();
-        let turn = Turn::of(task, &pr, role);
-        Some(Review { pr, judged, turn })
+        Some(Review { pr, author, judged })
     }
-}
 
-impl Turn {
-    /// The turn on `pr` of a member in the position `role`; none for a position that waits for no other.
-    fn of(task: &Task, pr: &PullRequestRef, role: &str) -> Option<Turn> {
-        let thread = task.thread(&pr.into());
-        let sha = Task::head(&thread);
-        let required = task.required_at(&pr.into(), &thread, sha);
-        let last = |cast: &Cast<'_>| {
-            cast.reads_last(&required)
-                .iter()
-                .any(|group| group.iter().any(|r| r == role))
-        };
-        if !last(&Cast::default()) {
-            return None;
-        }
-        let Ok(reviews) = task.turns(&mut NoCarry).reviews(pr, sha);
-        if last(&Cast(reviews.into_values().collect())) {
-            return Some(Turn::Ahead);
-        }
-        let given = thread.iter().filter(|entry| entry.counted().is_some());
-        given.map(|entry| entry.event.at.into()).max().map(Turn::Came)
+    /// Who gets the answer to the watcher's call of `reader`: the author. None where it asks the author itself, or one
+    /// whose seat no other member takes.
+    fn author_of_call(&self, reader: &StaffRow) -> Option<&str> {
+        let alone = [TEAM_LEAD, MANAGER].contains(&reader.role.as_str());
+        (!alone && reader.session != self.author).then_some(&self.author)
     }
 }
 
@@ -215,6 +222,8 @@ struct Over {
     ask: Sent,
     /// Whether the member parked it before: it said when it comes back to it.
     kept: bool,
+    /// Whether the member read it.
+    read: bool,
 }
 
 impl Over {
@@ -222,6 +231,23 @@ impl Over {
     fn settled(&self, index: &Index) -> bool {
         PullRequestRef::sole_link(&self.ask.text)
             .is_some_and(|pr| index.tasks().any(|task| task.settled.contains_key(&pr)))
+    }
+
+    /// Whether no move takes it from `reader`: it went to several, moved before or names a decision of the owner's, or the
+    /// reader parked it, judged the pull request it asks a review of, or read it and may be writing the
+    /// answer: it works, or a wake runs it.
+    fn stays(&self, review: Option<&Review>, reader: &StaffRow) -> bool {
+        self.kept
+            || self.ask.to.len() != 1
+            || self.ask.moved_from.is_some()
+            || DecisionId::named_in(&self.ask.text).next().is_some()
+            || match review {
+                Some(review) => review.judged.contains(&reader.session),
+                None => {
+                    self.read
+                        && matches!(reader.state, Presence::Working | Presence::Headless)
+                }
+            }
     }
 }
 
@@ -233,6 +259,75 @@ struct Staffed<'a> {
     directory: &'a Directory,
 }
 
+impl Staffed<'_> {
+    /// Who may take `over` in `reader`'s place: a free member of its role that may get it.
+    fn able(
+        &self,
+        sends: &WatcherSends,
+        over: &Over,
+        review: Option<&Review>,
+        reader: &StaffRow,
+    ) -> Vec<&str> {
+        let (ask, set) = (&over.ask, sends.settings.now());
+        let takes = |row: &&StaffRow| {
+            row.role == reader.role
+                && row.session != reader.session
+                && row.session != ask.sender
+                && review.is_none_or(|review| {
+                    row.session != review.author && !review.judged.contains(&row.session)
+                })
+                && !matches!(
+                    row.state,
+                    Presence::Working | Presence::Stuck | Presence::Off
+                )
+                && set
+                    .limits
+                    .over(&row.name, Work::Message(&ask.text))
+                    .is_none()
+                && self.directory.resting(&row.session).is_none()
+        };
+        self.rows
+            .iter()
+            .filter(takes)
+            .map(|row| row.session.as_str())
+            .collect()
+    }
+
+    /// To whom its asker may give `over`; nobody where it stays with `reader`.
+    fn by_hand(
+        &self,
+        sends: &WatcherSends,
+        over: &Over,
+        review: Option<&Review>,
+        reader: &StaffRow,
+    ) -> Vec<&str> {
+        match over.stays(review, reader)
+            || sends.settings.now().limits.alone(&over.ask.text)
+            || reader.role == MANAGER
+        {
+            true => Vec::new(),
+            false => self.able(sends, over, review, reader),
+        }
+    }
+
+    /// The move of `over` from `reader` to one of `able`.
+    fn moving<'m>(
+        &'m self,
+        over: &Over,
+        review: Option<&'m Review>,
+        reader: &'m StaffRow,
+        able: &'m [&'m str],
+    ) -> Move<'m> {
+        Move {
+            ask: over.ask.id,
+            pr: review.map(|review| &review.pr),
+            from: &reader.session,
+            able,
+            directory: self.directory,
+        }
+    }
+}
+
 /// The two members of an ask.
 struct Between<'a> {
     /// Who holds it.
@@ -241,14 +336,73 @@ struct Between<'a> {
     asker: &'a StaffRow,
 }
 
-impl<A: Attendance> Unbegun<A> {
+/// `msg.move`'s answer.
+pub struct MovesByHand<A> {
+    /// The room the asks stand in, the staff, and what no member takes.
+    pub sends: WatcherSends,
+    /// Which asks their members have begun.
+    pub begun: Arc<Begun>,
+    /// The members' names.
+    pub staff: Arc<KeptStaff>,
+    /// What each member does now.
+    pub attendance: A,
+}
+
+impl<A: Attendance + Sync> Answer<MoveRoute> for MovesByHand<A> {
+    /// Moves the caller's own ask in one write, so two members never answer it.
+    fn answer(&self, asking: &Asking, id: MessageId) -> Result<String, Refusal> {
+        let member = asking.member.as_str();
+        let holder = self.sends.room.read(|mailroom| {
+            let queues = mailroom.queues().into_iter();
+            let mut held = queues.flat_map(|(member, asks)| {
+                asks.into_iter().map(move |ask| (member.to_owned(), ask))
+            });
+            held.find(|(_, ask)| ask.id == id && ask.sender == member)
+                .map(|(holder, _)| holder)
+        });
+        let holder = holder
+            .ok_or_else(|| Refusal::new(format!("{id} is no open ask of yours")))?;
+        let held = (holder, id);
+        let begun = || {
+            Refusal::new(format!(
+                "{id} stays: its reader has begun it, or it waits for a merge"
+            ))
+        };
+        let over = Over::of(&self.sends, &self.begun, &held).ok_or_else(begun)?;
+        let (members, rows) = (self.staff.members()?, self.attendance.rows()?);
+        let staff = Staffed {
+            rows: &rows,
+            directory: &members.directory,
+        };
+        let stays = || {
+            Refusal::new(format!(
+                "{id} stays: its reader works on it, parked it or alone may have it, it moved before, or nobody else is free"
+            ))
+        };
+        let reader = rows
+            .iter()
+            .find(|row| row.session == held.0)
+            .ok_or_else(stays)?;
+        let review = self.staff.read(|index, _| Review::of(index, &over.ask))?;
+        let able = staff.by_hand(&self.sends, &over, review.as_ref(), reader);
+        let moving = staff.moving(&over, review.as_ref(), reader, &able);
+        let to = self
+            .sends
+            .move_on(&moving, &self.begun)
+            .map_err(Refusal::of)?;
+        to.map(|to| members.directory.label(&to).to_owned())
+            .ok_or_else(stays)
+    }
+}
+
+impl Over {
     /// The ask `held` names, while its member has neither begun nor answered it; none for a merge line, which waits on
     /// its merge.
-    fn over(&self, (member, id): &Held) -> Option<Over> {
-        if self.begun.holds(member, *id) {
+    fn of(sends: &WatcherSends, begun: &Begun, (member, id): &Held) -> Option<Over> {
+        if begun.holds(member, *id) {
             return None;
         }
-        self.sends.room.read(|mailroom| {
+        sends.room.read(|mailroom| {
             if mailroom.merge_line(*id).is_some() {
                 return None;
             }
@@ -256,47 +410,31 @@ impl<A: Attendance> Unbegun<A> {
             Some(Over {
                 ask: inbox.ask(*id)?.clone(),
                 kept: inbox.kept(*id),
+                read: inbox.read_at(*id).is_some(),
             })
         })
     }
+}
 
-    /// Whether `over` moved to a free one of `rows` in the reader's position: a first read asked of one member, which
-    /// moved from none before, that no decision gives to its reader and its reader did not park.
-    fn moved(&self, over: &Over, review: &Review, reader: &StaffRow, staff: &Staffed<'_>) -> Result<bool, NoticeError> {
-        let ask = &over.ask;
-        let stays = over.kept
-            || ask.to.len() != 1
-            || ask.moved_from.is_some()
-            // An ask that names a decision of the owner's is its reader's alone.
-            || DecisionId::named_in(&ask.text).next().is_some()
-            || review.judged.contains(&reader.session);
-        if stays {
+impl<A: Attendance> Unbegun<A> {
+    /// Whether `over`, an ask for a review or to a role, moved to a free member in `reader`'s place.
+    fn moved(
+        &self,
+        over: &Over,
+        review: Option<&Review>,
+        reader: &StaffRow,
+        staff: &Staffed<'_>,
+    ) -> Result<bool, NoticeError> {
+        let address = &over.ask.address;
+        let to_role = staff.directory.is_role(address) && address != MANAGER;
+        if over.stays(review, reader) || (review.is_none() && !to_role) {
             return Ok(false);
         }
-        let takes = |row: &&StaffRow| {
-            row.role == reader.role
-                && row.session != reader.session
-                && row.session != ask.sender
-                && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
-                && !review.judged.contains(&row.session)
-                && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
-        };
-        let able: Vec<&str> = staff
-            .rows
-            .iter()
-            .filter(takes)
-            .map(|row| row.session.as_str())
-            .collect();
+        let able = staff.able(&self.sends, over, review, reader);
         if able.is_empty() {
             return Ok(false);
         }
-        let moving = Move {
-            ask: ask.id,
-            pr: &review.pr,
-            from: &reader.session,
-            able: &able,
-            directory: staff.directory,
-        };
+        let moving = staff.moving(over, review, reader, &able);
         Ok(self.sends.move_on(&moving, &self.begun)?.is_some())
     }
 
@@ -306,23 +444,34 @@ impl<A: Attendance> Unbegun<A> {
         over: &Over,
         review: Option<&Review>,
         Between { reader, asker }: &Between<'_>,
-        now: Timestamp,
+        staff: &Staffed<'_>,
     ) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
         let Some(Review { pr, .. }) = review else {
-            let text = format!("{first} has not answered {asked} after ten minutes and is {doing}.");
+            let able = staff.by_hand(&self.sends, over, None, reader);
+            let moving = staff.moving(over, None, reader, &able);
+            let next = self.sends.next_for(&moving, &self.begun);
+            let way = next.map(|to| {
+                let name = staff.directory.label(&to);
+                format!(" {name} is free: `co msg move {asked}` gives it to them, where not {first} alone can answer.")
+            });
+            let text = format!(
+                "{first} has not answered {asked} after ten minutes and is {doing}.{}",
+                way.unwrap_or_default()
+            );
             return vec![Tell::notice(&asker.session, text, Wake::Ride)];
         };
         let load = self
             .sends
             .room
-            .read(|mailroom| mailroom.inbox(&asker.session).load(now.into()));
+            .read(|mailroom| mailroom.inbox(&asker.session).load());
         let blocked = match asker.state != Presence::Working && load == 0 {
             true => format!("; {} has nothing else to do", asker.name),
             false => String::new(),
         };
         let waits = format!("{asked} waits unbegun for ten minutes: {pr}{blocked}.");
-        let stands = format!("{first} has not begun {pr} after ten minutes and is {doing}.");
+        let stands =
+            format!("{first} has not begun {pr} after ten minutes and is {doing}.");
         vec![
             Tell::notice(&reader.session, waits, Wake::Now),
             Tell::notice(&asker.session, stands, Wake::Ride),
@@ -332,26 +481,36 @@ impl<A: Attendance> Unbegun<A> {
 
 impl<A: Attendance> Duty for Unbegun<A> {
     const NAME: &'static str = "unbegun";
+    const EVERY: Duration = IDLE;
     type Told = UnbegunTold;
-    type Error = UnbegunError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        let next = self.clocks.next(now);
-        next.map_or(IDLE, |next| now.duration_until(next).unsigned_abs())
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.clocks.next(now)
     }
 
+    /// A record the room logged, or a turn that ended: an ask came or left, or a member became free.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Moved {
-            room: Arc::clone(&self.sends.room),
-            seen: (Seq::default(), 0),
-        })))
+        let count = |room: &Room, mailroom: &Mailroom| (mailroom.seq(), room.served());
+        let first = Some((Seq::default(), 0));
+        Ok(Some(Box::new(CountNews::since(
+            first,
+            &self.sends.room,
+            count,
+        ))))
     }
 
-    fn pass(&mut self, told: &mut UnbegunTold, now: Timestamp) -> Result<Vec<Tell>, UnbegunError> {
+    fn pass(
+        &mut self,
+        told: &mut UnbegunTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let open: BTreeSet<Held> = self.sends.room.read(|mailroom| {
-            let queues = mailroom.queues(now.into()).into_iter();
+            let queues = mailroom.queues().into_iter();
             let open = queues
-                .flat_map(|(member, asks)| asks.into_iter().map(|ask| (member.to_owned(), ask.id)))
+                .flat_map(|(member, asks)| {
+                    asks.into_iter().map(|ask| (member.to_owned(), ask.id))
+                })
                 .collect();
             // Under the room's lock, as a call marks an ask: one that came since this look is not forgotten.
             self.begun.keep(&open);
@@ -363,7 +522,9 @@ impl<A: Attendance> Duty for Unbegun<A> {
         told.0.retain(|ask| open.contains(ask));
         let over = self.clocks.over(now).into_iter();
         let waiting: Vec<(Held, Over)> = over
-            .filter_map(|held| self.over(&held).map(|over| (held, over)))
+            .filter_map(|held| {
+                Over::of(&self.sends, &self.begun, &held).map(|over| (held, over))
+            })
             .collect();
         if waiting.is_empty() {
             return Ok(Vec::new());
@@ -374,30 +535,26 @@ impl<A: Attendance> Duty for Unbegun<A> {
             directory: &members.directory,
         };
         let row = |member: &str| rows.iter().find(|row| row.session == member);
-        let between = |(held, over): (Held, Over)| {
-            let (reader, asker) = (row(&held.0)?, row(&over.ask.sender)?);
-            Some((held, over, Between { reader, asker }))
-        };
-        let waiting: Vec<_> = waiting.into_iter().filter_map(between).collect();
-        let reviews: Vec<_> = self.staff.read(|index, _| {
-            let read = |(_, over, between): &(Held, Over, Between<'_>)| {
-                (over.settled(index), Review::of(index, &over.ask, &between.reader.role))
+        let read: Vec<_> = self.staff.read(|index, _| {
+            let read = |(held, over): (Held, Over)| {
+                let review = Review::of(index, &over.ask);
+                (over.settled(index), review, held, over)
             };
-            waiting.iter().map(read).collect()
+            waiting.into_iter().map(read).collect()
         })?;
         let (mut due, mut stale) = (Vec::new(), Vec::new());
-        for ((held, over, between), (settled, review)) in waiting.into_iter().zip(reviews) {
-            match review.as_ref().and_then(|review| review.turn.as_ref()) {
-                Some(Turn::Ahead) => continue,
-                Some(Turn::Came(at)) if *at + BEGIN > now => {
-                    self.clocks.began.insert(held, *at);
-                    continue;
-                }
-                Some(Turn::Came(_)) | None => {}
-            }
-            let turn = review.as_ref().and_then(|review| review.turn.as_ref());
-            if !settled && now.duration_since(Turn::since(turn, over.ask.at.into())) <= FRESH {
-                due.push((held, over, review, between));
+        for (settled, review, held, over) in read {
+            let asker = match over.ask.sender.as_str() {
+                WATCHER => review
+                    .as_ref()
+                    .and_then(|review| review.author_of_call(row(&held.0)?)),
+                sender => Some(sender),
+            };
+            let Some((reader, asker)) = row(&held.0).zip(asker.and_then(row)) else {
+                continue;
+            };
+            if !settled && now.duration_since(over.ask.at.into()) <= FRESH {
+                due.push((held, over, review, Between { reader, asker }));
             } else {
                 stale.push(held);
             }
@@ -419,36 +576,13 @@ impl<A: Attendance> Duty for Unbegun<A> {
         }
         let mut tells = Vec::new();
         for (held, over, review, between) in due {
-            if let Some(review) = &review
-                && self.moved(&over, review, between.reader, &staff)?
-            {
+            if self.moved(&over, review.as_ref(), between.reader, &staff)? {
                 continue;
             }
             if told.0.insert(held) {
-                tells.extend(self.tells(&over, review.as_ref(), &between, now));
+                tells.extend(self.tells(&over, review.as_ref(), &between, &staff));
             }
         }
         Ok(tells)
-    }
-}
-
-/// A record the room logged, or a turn that ended: an ask came or left, or a member became free.
-struct Moved {
-    room: Arc<Room>,
-    seen: (Seq, u64),
-}
-
-impl News for Moved {
-    fn wait(&mut self) -> io::Result<()> {
-        loop {
-            let (room, seen) = (&self.room, self.seen);
-            let now = room.wait(Instant::now() + IDLE, |mailroom| {
-                Some((mailroom.seq(), room.served())).filter(|now| *now != seen)
-            });
-            if let Some(now) = now {
-                self.seen = now;
-                return Ok(());
-            }
-        }
     }
 }

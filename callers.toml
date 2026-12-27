@@ -1,0 +1,31 @@
+# Where a person or a program comes into this code: `co callers` follows a change up to these. Of two rules that fit a
+# command, the one with the longer beginning holds.
+
+[[entry]]
+kind = "command"
+command = ""
+
+# A command that the change itself adds.
+[[entry]]
+kind = "command"
+trait = "Command"
+
+[[entry]]
+kind = "hook"
+command = "hook"
+
+[[entry]]
+kind = "duty"
+trait = "Duty"
+
+[[entry]]
+kind = "route"
+trait = "Serves"
+
+[[entry]]
+kind = "route"
+trait = "Handler"
+
+[[entry]]
+kind = "file-form"
+calls = "toml::from_str"

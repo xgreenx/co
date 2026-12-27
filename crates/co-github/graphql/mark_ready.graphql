@@ -1,4 +1,4 @@
-mutation($id: ID!) {
+mutation MarkReady($id: ID!) {
   markPullRequestReadyForReview(input: {pullRequestId: $id}) {
     pullRequest { isDraft }
   }

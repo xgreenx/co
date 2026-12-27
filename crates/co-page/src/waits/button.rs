@@ -2,10 +2,26 @@
 
 use std::slice;
 
-use co_core::{At, Repo};
-use co_messages::button::{Act, LastFailure, Mark, Ready, Shown, Stand};
-use co_shown::{Held, Line};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Repo,
+};
+use co_messages::button::{
+    Act,
+    LastFailure,
+    Mark,
+    Ready,
+    Shown,
+    Stand,
+};
+use co_shown::{
+    Held,
+    Line,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::reader::Reader;
 
@@ -132,7 +148,8 @@ pub struct WaitingFailure {
 }
 
 /// What the owner reads in place of a press of which a part may not leave.
-const HELD: &str = "Something is hidden here, so you can't press it here. Do it on GitHub.";
+const HELD: &str =
+    "Something is hidden here, so you can't press it here. Do it on GitHub.";
 /// What stands in place of a text that may not leave.
 const ELSEWHERE: &str = "Some text is hidden here. Read it on GitHub.";
 const GITHUB: &str = "https://github.com/";
@@ -140,10 +157,17 @@ const GITHUB: &str = "https://github.com/";
 impl Reader {
     /// Where the button of `act` stands as the page shows it, a bare `#7` being a pull request of one of `repos`. Held
     /// where a text names what the page never shows; any other text that may not leave has words in its place.
-    pub(crate) fn stand(&self, stand: &Stand, act: &Act, repos: &[Repo]) -> Result<WaitingStand, Held> {
+    pub(crate) fn stand(
+        &self,
+        stand: &Stand,
+        act: &Act,
+        repos: &[Repo],
+    ) -> Result<WaitingStand, Held> {
         let line = |text: &str| Line::of(text, &self.screen, repos);
         let page = |link: &str| match line(link) {
-            Err(held) if held != Held::Unnamed => line(&format!("{GITHUB}{}", act.repo())),
+            Err(held) if held != Held::Unnamed => {
+                line(&format!("{GITHUB}{}", act.repo()))
+            }
             shown => shown,
         };
         let link = |link: &Option<String>| link.as_deref().map(page).transpose();
@@ -162,14 +186,17 @@ impl Reader {
             Stand::Ready(ready) => match self.press(ready, repos) {
                 Ok(press) => WaitingStand::Ready(press),
                 Err(Held::Unnamed) => return Err(Held::Unnamed),
-                Err(_) => WaitingStand::Stopped { why: vec![line(HELD)?] },
+                Err(_) => WaitingStand::Stopped {
+                    why: vec![line(HELD)?],
+                },
             },
             Stand::Stopped { why } => WaitingStand::Stopped {
                 why: self.each(why, repos)?,
             },
             Stand::Held { by, why, failed } => {
                 let holds = by.iter().map(|hold| {
-                    let part = (act.pr() != Some(&hold.pr)).then(|| page(&hold.pr.to_string()));
+                    let part =
+                        (act.pr() != Some(&hold.pr)).then(|| page(&hold.pr.to_string()));
                     Ok(WaitingHolder {
                         part: part.transpose()?,
                         by: line(&hold.by)?,
@@ -184,7 +211,11 @@ impl Reader {
                 }
             }
             Stand::Listed { list } => WaitingStand::Listed { list: *list },
-            Stand::Pressed { at, link: page, waits } => WaitingStand::Pressed {
+            Stand::Pressed {
+                at,
+                link: page,
+                waits,
+            } => WaitingStand::Pressed {
                 at: *at,
                 link: link(page)?,
                 waits: waits.as_ref().map(|waits| line(waits)).transpose()?,
@@ -200,7 +231,11 @@ impl Reader {
                 next,
             } => {
                 let why = answered(why)?;
-                let (why, next) = match next.as_ref().map(|next| self.press(next, repos)).transpose() {
+                let (why, next) = match next
+                    .as_ref()
+                    .map(|next| self.press(next, repos))
+                    .transpose()
+                {
                     Ok(next) => (why, next),
                     Err(Held::Unnamed) => return Err(Held::Unnamed),
                     Err(_) => (line(&format!("{HELD} {why}"))?, None),

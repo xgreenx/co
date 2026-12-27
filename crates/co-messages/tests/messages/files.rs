@@ -1,10 +1,23 @@
 //! The files the owner sends, as they arrive: what each is by its bytes, how much fits, and what is left of one that
 //! stops.
 
-use std::fs;
-use std::io::{ErrorKind, Write as _};
+use std::{
+    fs,
+    io::{
+        ErrorKind,
+        Write as _,
+    },
+};
 
-use co_messages::files::{FileKind, FileName, Files, LARGEST, NotASum, Stored, Sum};
+use co_messages::files::{
+    FileKind,
+    FileName,
+    Files,
+    LARGEST,
+    NotASum,
+    Stored,
+    Sum,
+};
 use tempfile::TempDir;
 
 struct Desk {

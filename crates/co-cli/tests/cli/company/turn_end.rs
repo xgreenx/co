@@ -1,0 +1,152 @@
+//! The end of a turn: the next piece and the news it names. The hold on a compaction.
+
+use co_cli::cmd::hook::lines::Lines;
+
+use super::*;
+
+/// Breaks: let what a member left with nobody take the place of its next piece, which the turn's second end names to
+/// nobody that never had one; name another piece beside a row that the member began.
+#[test]
+fn a_turn_s_end_names_the_next_piece_behind_a_question_and_not_behind_a_row() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let ends = |rows: BTreeSet<(String, String)>| {
+        post.1.lock().expect("the queue").rest = Some(GivenRest {
+            member: "local_dev-9".to_owned(),
+            unheld: None,
+            rows,
+            line: "What you left".to_owned(),
+        });
+        let input = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+        let ran = case.co("dev-9", &["hook", "stop"], input);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out
+    };
+    let both = ends(BTreeSet::new());
+    assert!(
+        both.contains(&format!("What you left\\n\\n{PIECE}")),
+        "{both}"
+    );
+    let row = ends(BTreeSet::from([(case.task.clone(), "A".to_owned())]));
+    assert!(
+        row.contains("What you left") && !row.contains(PIECE),
+        "{row}"
+    );
+}
+
+/// Break: ask as one whose turn ended by itself, and a member that takes nothing goes on without end.
+#[test]
+fn a_turn_that_a_next_piece_kept_going_ends() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let named = |kept_going: bool| {
+        let input =
+            format!(r#"{{"hook_event_name": "Stop", "stop_hook_active": {kept_going}}}"#);
+        let ran = case.co("dev-9", &["hook", "stop"], &input);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        ran.out.contains(PIECE)
+    };
+    assert_eq!((named(false), named(true)), (true, false));
+}
+
+/// Break: name a piece of the member's own in front of it, and somebody else's request goes on waiting.
+#[test]
+fn a_turn_s_end_names_an_open_review_before_a_piece() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-9", "developer");
+    let review = "A request waits for a review";
+    post.1.lock().expect("the queue").review = Some(review.to_owned());
+    let input = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+    let ran = case.co("dev-9", &["hook", "stop"], input);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(
+        ran.out.contains(review) && !ran.out.contains(PIECE),
+        "{}",
+        ran.out
+    );
+}
+
+/// Break: leave the news out of the turn's end, and the lead ends it without telling the owner.
+#[test]
+fn a_turn_s_end_names_the_news_of_the_tasks_its_member_runs() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("team-lead", "team-lead");
+    post.1.lock().expect("the queue").news = Some(GivenNews {
+        member: "local_team-lead".to_owned(),
+        tasks: vec![case.task.clone()],
+        line: "News of the tasks you run".to_owned(),
+    });
+    let input = r#"{"hook_event_name": "Stop", "stop_hook_active": false}"#;
+    let ran = case.co("team-lead", &["hook", "stop"], input);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(
+        ran.out
+            .contains(&format!("{PIECE}\\n\\nNews of the tasks you run")),
+        "{}",
+        ran.out
+    );
+}
+
+/// Breaks: name the piece whatever the size, or count every role's nine tenths from the window that all start with.
+#[test]
+fn a_turn_s_end_names_no_piece_once_nine_tenths_of_the_role_s_size_are_full() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let transcript = case.home.path().join("turn.jsonl");
+    let named = |key: &str, role: &str, tokens: u64| {
+        let conversation = format!("claude-{key}");
+        Lines::of(&Home::at(case.home.path()))
+            .renew(&conversation, Some(role))
+            .expect("the conversation's role");
+        fs::write(
+            &transcript,
+            format!(
+                "{{\"type\":\"assistant\",\"message\":{{\"usage\":{{\"input_tokens\":{tokens}}}}}}}\n"
+            ),
+        )
+        .expect("a transcript");
+        let input = format!(
+            r#"{{"hook_event_name": "Stop", "session_id": "{conversation}", "transcript_path": {transcript:?}}}"#
+        );
+        let ran = case.co(key, &["hook", "stop"], &input);
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        ran.out.contains(PIECE)
+    };
+    for (key, role, nearly) in [
+        ("dev-9", "developer", 360_000),
+        ("manager", "manager", 540_000),
+    ] {
+        assert_eq!(
+            (named(key, role, nearly - 1), named(key, role, nearly)),
+            (true, false),
+            "{role}"
+        );
+    }
+}
+
+/// Break: read the role from the staff alone, and a manager whom only an open task names has the others' size.
+#[test]
+fn a_manager_whom_only_a_task_names_keeps_its_longer_conversation() {
+    let case = Case::new();
+    let _post = case.daemon();
+    let start = r#"{"hook_event_name": "SessionStart", "source": "resume", "session_id": "claude-manager"}"#;
+    let ran = case.co("manager", &["staff", "card", "--hook"], start);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let transcript = case.home.path().join("manager.jsonl");
+    fs::write(
+        &transcript,
+        "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":500000}}}\n",
+    )
+    .expect("a transcript");
+    let input = format!(
+        r#"{{"hook_event_name": "PreCompact", "trigger": "auto", "session_id": "claude-manager", "transcript_path": {transcript:?}}}"#
+    );
+    let ran = case.co("manager", &["hook", "compact"], &input);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(ran.out.contains("is compacted at 600000"), "{}", ran.out);
+}

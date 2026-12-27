@@ -1,29 +1,62 @@
-//! The store's files on disk: read and appended without following a link or waiting on a pipe, replaced whole.
+//! The store's files on disk: read and written through folders that are no links, without waiting on a pipe, replaced
+//! whole. A folder is held open while its file is reached, so one that a link takes the place of meanwhile leads nowhere.
 
-use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
-use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    ffi::OsStr,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Read,
+    },
+    path::Path,
+};
 
-use co_sys::PlainFile as _;
-use sha1::{Digest, Sha1};
+use co_sys::{
+    PlainFolder,
+    Used,
+};
+use sha1::{
+    Digest,
+    Sha1,
+};
 
-/// The mode of every file the store writes.
-const MODE: u32 = 0o644;
+/// How the name of a file begins that is to take a store file's place.
+const SPARE: &str = ".status-";
 
-/// Names each temporary file a replace writes, within this process.
-static TEMPORARY: AtomicU64 = AtomicU64::new(0);
-
-/// A file of the store, at its path on disk.
-pub(crate) struct OnDisk<'p>(pub(crate) &'p Path);
+/// A file of the store.
+pub(crate) struct OnDisk<'p> {
+    /// The store's folder, which may be reached through a link.
+    pub(crate) root: &'p Path,
+    /// The file's path below it.
+    pub(crate) path: &'p Path,
+}
 
 impl OnDisk<'_> {
-    /// The file opened to read; none when it is missing, a link, behind a file, or no regular file, as a named pipe
-    /// nobody writes to.
+    /// The folder of the file below the root, and the file's name.
+    fn parts(&self) -> io::Result<(&Path, &OsStr)> {
+        let name = self.path.file_name();
+        let parts = self.path.parent().zip(name);
+        parts.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "a file needs a name")
+        })
+    }
+
+    fn made(&self) -> io::Result<(PlainFolder, &OsStr)> {
+        let (folder, name) = self.parts()?;
+        fs::create_dir_all(self.root)?;
+        Ok((PlainFolder::made_below(self.root, folder)?, name))
+    }
+
+    /// The file opened to read; none when it is missing, a link, behind a file or a link, or no regular file, as a named
+    /// pipe nobody writes to.
     pub(crate) fn open(&self) -> io::Result<Option<File>> {
-        match self.0.open_plain() {
+        let (folder, name) = self.parts()?;
+        match PlainFolder::below(self.root, folder)
+            .and_then(|folder| folder.open_plain(name))
+        {
             Err(e)
                 if e.kind() == io::ErrorKind::NotFound
                     || matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) =>
@@ -42,56 +75,44 @@ impl OnDisk<'_> {
         };
         let mut data = Vec::new();
         file.read_to_end(&mut data)?;
+        Used::file(data.len());
         Ok(Some(data))
     }
 
     /// Appends `data` with one system call where the system takes it whole, so a reader without the lock sees all of it
     /// or nothing. A link is refused, and a named pipe nobody reads is refused rather than waited on.
     pub(crate) fn append(&self, data: &[u8]) -> io::Result<()> {
-        if let Some(folder) = self.0.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(MODE)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.0)?
-            .write_all(data)
+        let (folder, name) = self.made()?;
+        folder.append(name, data)
     }
 
-    /// Removes the file, then the folder and the folder above it that it was the last file of, below `root`.
-    pub(crate) fn remove(&self, root: &Path) -> io::Result<()> {
-        fs::remove_file(self.0)?;
-        for folder in self.0.ancestors().skip(1).take(2) {
-            if folder != root && folder.is_dir() && fs::read_dir(folder)?.next().is_none() {
-                fs::remove_dir(folder)?;
+    /// Cuts the file to `length` bytes.
+    pub(crate) fn cut(&self, length: u64) -> io::Result<()> {
+        let (folder, name) = self.parts()?;
+        PlainFolder::below(self.root, folder)?.cut(name, length)
+    }
+
+    /// Removes the file, then the folder and the folder above it that it was the last file of, below the root.
+    pub(crate) fn remove(&self) -> io::Result<()> {
+        let (folder, name) = self.parts()?;
+        PlainFolder::below(self.root, folder)?.remove(name)?;
+        for folder in folder.ancestors().take(2) {
+            let Some((above, name)) = folder.parent().zip(folder.file_name()) else {
+                break;
+            };
+            if !PlainFolder::below(self.root, above)?.remove_empty(name)? {
+                break;
             }
         }
         Ok(())
     }
 
     /// Writes `data` to a temporary file beside the file, named `.status-…`, then renames it over the file: a reader
-    /// sees the old content or the new, and a cut leaves at most the temporary file, which only co writes.
+    /// sees the old content or the new. One that fails takes its temporary file with it, and a kill leaves at most that
+    /// file, which only co writes.
     pub(crate) fn replace(&self, data: &[u8]) -> io::Result<()> {
-        let path = self.0;
-        let folder = path.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(folder)?;
-        let (temporary, mut file) = loop {
-            let name = folder.join(format!(
-                ".status-{}-{}",
-                process::id(),
-                TEMPORARY.fetch_add(1, Ordering::Relaxed)
-            ));
-            match OpenOptions::new().write(true).create_new(true).mode(MODE).open(&name) {
-                Ok(file) => break (name, file),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        };
-        file.write_all(data)?;
-        file.set_permissions(Permissions::from_mode(MODE))?;
-        fs::rename(&temporary, path)
+        let (folder, name) = self.made()?;
+        folder.replace(name, SPARE, data)
     }
 }
 

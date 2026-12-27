@@ -1,6 +1,12 @@
 //! Which build of co this program is, as `co --version` names it.
 
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{
+    self,
+    Display,
+    Formatter,
+};
+
+use jiff::Timestamp;
 
 /// What a program was built from. The commit is its short name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +43,22 @@ impl Provenance<'static> {
     }
 }
 
+impl<'a> Provenance<'a> {
+    /// The commit it was built at; none for a development build, or where git knew none.
+    pub fn commit(&self) -> Option<&'a str> {
+        match *self {
+            Self::Development { .. } => None,
+            Self::Version { commit, .. } => commit,
+            Self::Main { commit } => Some(commit),
+        }
+    }
+}
+
+/// The time of the commit this program was built from; none for a development build, or where git knew no commit.
+pub(crate) fn committed() -> Option<Timestamp> {
+    env!("CO_COMMIT_TIME").parse().ok()
+}
+
 impl Display for Provenance<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
@@ -45,7 +67,10 @@ impl Display for Provenance<'_> {
                 number,
                 commit: Some(commit),
             } => write!(f, "{number} ({commit})"),
-            Self::Version { number, commit: None } => f.write_str(number),
+            Self::Version {
+                number,
+                commit: None,
+            } => f.write_str(number),
             Self::Main { commit } => write!(f, "main at {commit}"),
         }
     }

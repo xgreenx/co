@@ -1,14 +1,26 @@
 //! `page.switches`: whether all work stands still, and whether this machine builds quietly.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, IfThere as _, Refusal};
+use co_core::{
+    At,
+    IfThere as _,
+    Refusal,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_messages::members::KeptStaff;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// `page.switches`: how the company's own switches stand.
 pub struct SwitchesRoute;
@@ -50,7 +62,9 @@ impl Serves for Switched {
 
     fn serve(&self, (): ()) -> Result<Switches, Refusal> {
         Ok(Switches {
-            stopped: self.staff.read(|_, roster| roster.hold.as_ref().map(|hold| hold.at))?,
+            stopped: self
+                .staff
+                .read(|_, roster| roster.hold.as_ref().map(|hold| hold.at))?,
             quiet: self.quiet()?,
         })
     }
@@ -65,12 +79,19 @@ impl Switched {
         let written = fs::metadata(file)
             .and_then(|file| file.modified())
             .if_there()
-            .map_err(|error| Refusal::new(format!("whether the builds go quietly is not read: {error}")))?;
+            .map_err(|error| {
+                Refusal::new(format!(
+                    "whether the builds go quietly is not read: {error}"
+                ))
+            })?;
         let Some(written) = written else {
             return Ok(Some(Quiet { since: None }));
         };
-        let since = Timestamp::try_from(written)
-            .map_err(|error| Refusal::new(format!("since when the builds go quietly is not read: {error}")))?;
+        let since = Timestamp::try_from(written).map_err(|error| {
+            Refusal::new(format!(
+                "since when the builds go quietly is not read: {error}"
+            ))
+        })?;
         Ok(Some(Quiet {
             since: Some(since.into()),
         }))

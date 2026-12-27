@@ -1,47 +1,180 @@
 //! A task: its log of events, its turns and who moves next.
 
 mod ahead;
+mod back;
+mod clock;
 mod file;
 mod judge;
 mod judged;
+mod last_look;
 mod missing;
+mod named;
 mod owners;
 mod pins;
 mod read;
+mod recall;
+mod shape;
 mod status;
 mod turn;
 
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    borrow::Cow,
+    cmp::Ordering,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    str::FromStr,
+    sync::Arc,
+};
 
-use crate::Row;
-use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
+use crate::{
+    Row,
+    steps::Mark,
+};
 use co_core::{
-    At, Blocker, Body, Chatted, Event, Group, Left, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told, Verdict,
+    At,
+    Blocker,
+    Body,
+    ChangeId,
+    ChangeName,
+    ChangeOpened,
+    Chatted,
+    Designs,
+    Event,
+    Group,
+    Left,
+    MANAGER,
+    Minute,
+    NamesChange,
+    NoteId,
+    Orbit,
+    PrHelped,
+    PrLook,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    PushCounts,
+    Refusal,
+    Refuses,
+    ReleaseRef,
+    Repo,
+    Resolved,
+    Route,
+    RouteName,
+    Routing,
+    RowsDesigned,
+    RunRef,
+    ScopePlaces,
+    Sha,
+    Subject,
+    TEAM_LEAD,
+    TaskId,
+    Told,
+    Verdict,
+    WATCHER,
     WordId,
+    company::{
+        OWNER,
+        OWNER_WORD,
+        PROGRAM_REPOSITORY,
+        REPOSITORY,
+    },
 };
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::roster::{Roster, Session};
+use crate::roster::{
+    Roster,
+    Session,
+};
 
 pub use ahead::Ahead;
-pub use co_github::{Carries, CarryError, MergeState, NoCarry};
+pub use back::BackFiles;
+pub use clock::{
+    Beside,
+    Clock,
+    Ended,
+    Goes,
+    Helped,
+    Stretch,
+    Turned,
+    Work,
+};
+pub use co_github::{
+    Carries,
+    CarryError,
+    MergeState,
+    NoCarry,
+};
 pub use file::TaskFile;
-pub use judge::{Judge, KeptFiles, Said};
+pub use judge::{
+    Approvals,
+    FilesAt,
+    Judge,
+    KeptFiles,
+    MergedAlready,
+    NoReviews,
+    Pin,
+    Proven,
+    Said,
+};
 pub(crate) use judged::Judged;
-pub use missing::{MissingError, OwnChecks};
-pub use owners::{Merger, Merges, Moves, Owners, Staffing};
-pub use read::{Listing, LoadError, Tasks};
-pub use turn::{Cast, Entry, Round, Seat, Seated, SinceSize, Turn, Turns, Who};
+pub use last_look::{
+    EndedLook,
+    LastLook,
+    Later,
+    LookWait,
+    Looker,
+    RowLook,
+};
+pub use missing::{
+    ChangedPaths,
+    MissingError,
+    OwnChecks,
+};
+pub use named::Named;
+pub use owners::{
+    Merger,
+    Merges,
+    Moves,
+    Owners,
+    Staffing,
+};
+pub use read::{
+    Listing,
+    LoadError,
+    LogFile,
+    Tasks,
+};
+pub use recall::{
+    Look,
+    Recall,
+};
+pub use shape::ShapeTold;
+pub use turn::{
+    Asking,
+    Cast,
+    Entry,
+    Round,
+    Seat,
+    Seated,
+    SinceSize,
+    Turn,
+    Turns,
+    Who,
+};
 
 /// A task's step in the company's flow (docs/flow.md).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub enum Step {
     /// Its intake.
@@ -241,6 +374,31 @@ pub struct Pause {
     pub word: WordId,
 }
 
+/// The owner's cancel of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cancelled {
+    /// Since when.
+    pub at: At,
+    /// The owner's word that said so.
+    pub word: WordId,
+}
+
+/// What is told of an importance's tag on a pull request beside the importance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TagNote {
+    /// It is there for what the change holds.
+    Holds(ScopePlaces),
+    /// It was taken back.
+    TakenBack {
+        /// The session that did.
+        by: String,
+        /// Why, in its words.
+        why: String,
+        /// The places it was there for.
+        places: ScopePlaces,
+    },
+}
+
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
@@ -261,8 +419,16 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
+    /// The last look at each plan row whose work merged, by row id.
+    pub row_looks: BTreeMap<String, RowLook>,
+    /// What an agent answered about the design of plan rows, the oldest first.
+    pub shapes: Vec<ShapeTold>,
+    /// What the builder of a plan row said is still to come there after its merges, by row id.
+    pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
+    /// Each member that ever took a plan row, by row id: one that gave it back stays.
+    pub row_holders: BTreeMap<String, BTreeSet<String>>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.
@@ -283,21 +449,50 @@ pub struct Task {
     pub learned_owed: Option<Vec<String>>,
     /// Each member that said what it learned, by session, with the notes it named.
     pub learned: BTreeMap<String, BTreeSet<NoteId>>,
-    /// Each linked PR, with the member that linked it.
-    pub prs: IndexMap<PullRequestRef, String>,
-    /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
-    pub outside: IndexMap<PullRequestRef, String>,
-    /// The plan row each linked PR is for, by its id, where its link names one.
-    pub pr_rows: IndexMap<PullRequestRef, String>,
-    /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
-    pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
+    /// Each numbered change that a member opened.
+    pub changes: BTreeMap<ChangeId, ChangeOpened>,
+    /// The number of each pull request that shows a numbered change.
+    pub shown: BTreeMap<PullRequestRef, ChangeId>,
+    /// Each linked PR and each numbered change, with the member that linked or opened it.
+    pub prs: IndexMap<ChangeName, String>,
+    /// The members that wrote a part of a linked PR and let another go on with it.
+    pub wrote: IndexMap<ChangeName, BTreeSet<String>>,
+    /// Each PR someone outside the company opened that the task links or a review row of its plan names, with the
+    /// opener's GitHub login: no member self-reviews it.
+    pub outside: IndexMap<ChangeName, String>,
+    /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
+    pub pr_rows: IndexMap<ChangeName, Vec<String>>,
+    /// The plan rows that each linked design is of, by their ids. None of a row's work is in it, so it is none of the
+    /// requests of [`Task::prs_of`] and [`Task::work_in`], also once no role of it is called any more.
+    pub designs: IndexMap<ChangeName, Vec<String>>,
+    /// The merged design that each row came from which one split off a larger row, by the row's id.
+    pub designed: IndexMap<String, RowsDesigned>,
+    /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
+    pub last_rows: IndexMap<ChangeName, Vec<String>>,
+    /// Each PR that a change of its rows went into, with when and by whom each row's did.
+    pub joins: IndexMap<ChangeName, IndexMap<String, Mark>>,
+    /// The merged PR that each linked PR mends.
+    pub mends: IndexMap<ChangeName, ChangeName>,
+    /// The push whose verdicts at one commit count on each linked PR.
+    pub pushed: BTreeMap<PullRequestRef, PushCounts>,
+    /// How to see each row live, by its id, where its builder said it with a linked PR.
+    pub looks: BTreeMap<String, PrLook>,
+    /// What members did for linked PRs of others beside a review, in the order told.
+    pub helps: Vec<Recorded<PrHelped>>,
+    /// Each PR it links or joined that GitHub reported merged or closed and not reopened since, with the event that
+    /// recorded it.
+    pub settled: IndexMap<ChangeName, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
     pub published: BTreeSet<ReleaseRef>,
-    /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
-    pub tags: IndexMap<PullRequestRef, Vec<String>>,
+    /// Each run of the machine's queue its plan names that is over, by its number.
+    pub runs_over: BTreeSet<u64>,
+    /// Each linked PR's importances it is tagged with, in order: their review groups join its paths'.
+    pub tags: IndexMap<ChangeName, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
     /// tags standing, since a write records the groups without them.
-    pub tagged: IndexMap<PullRequestRef, IndexMap<String, Vec<Group>>>,
+    pub tagged: IndexMap<ChangeName, IndexMap<String, Vec<Group>>>,
+    /// What is told of a linked PR's tag beside its importance, by importance.
+    pub tag_notes: IndexMap<ChangeName, IndexMap<String, TagNote>>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -311,6 +506,8 @@ pub struct Task {
     /// Where its last move placed each plan row, by row id; a row that the plan has no more, or as closed, stands there
     /// no longer.
     pub row_places: IndexMap<String, Place>,
+    /// The rows the owner cancelled, by their ids.
+    pub cancelled: IndexMap<String, Cancelled>,
     /// The owner's pause that stands; none while it goes on.
     pub paused: Option<Pause>,
     /// The last setting of whether its pull requests merge without the owner; none before the first.
@@ -325,6 +522,12 @@ pub struct Task {
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
     pub threads: HashMap<Subject, Vec<usize>>,
+    /// The linked PRs that are for each plan row, by its id: `pr_rows` from the other side.
+    pub row_prs: HashMap<String, Vec<ChangeName>>,
+    /// Where in `events` the takes, the returns and the ends of each plan row stand, by its id, in order.
+    pub row_events: HashMap<String, Vec<usize>>,
+    /// The repositories of the PRs it links or holds a verdict on.
+    pub pr_repos: BTreeSet<Repo>,
 }
 
 /// A note to the owner in a task's log.
@@ -343,8 +546,7 @@ pub struct Note<'t> {
 impl Task {
     /// Whether the log tells how `attempt` of `run` ended.
     pub fn ran(&self, run: &RunRef, attempt: u64) -> bool {
-        let tells =
-            |event: &Event| matches!(&event.body, Body::Deployed(told) if told.run == *run && told.attempt == attempt);
+        let tells = |event: &Event| matches!(&event.body, Body::Deployed(told) if told.run == *run && told.attempt == attempt);
         self.events.iter().any(tells)
     }
 
@@ -359,7 +561,8 @@ impl Task {
     /// The task `events` write, the first of them its creation.
     pub fn fold(id: &str, events: Vec<Event>) -> Result<Task, TaskError> {
         let Some(Event {
-            body: Body::Created(_), ..
+            body: Body::Created(_),
+            ..
         }) = events.first()
         else {
             return Err(TaskError::Uncreated);
@@ -370,7 +573,8 @@ impl Task {
             ..Task::default()
         };
         for (number, event) in (1..).zip(events) {
-            task.apply(event).map_err(|source| TaskError::Step { number, source })?;
+            task.apply(event)
+                .map_err(|source| TaskError::Step { number, source })?;
         }
         Ok(task)
     }
@@ -414,6 +618,11 @@ impl Task {
             }
             Body::Taken(taken) => {
                 let member = taken.member.clone();
+                let holders = self
+                    .row_holders
+                    .entry(Row::id_of(&taken.row).to_owned())
+                    .or_default();
+                holders.insert(member.clone());
                 if self.members.get(&member) == Some(&taken.role) {
                     // A further row of the role it holds widens its repos; a member with no scope already has every
                     // repo.
@@ -435,11 +644,19 @@ impl Task {
                     name: taken.name.clone(),
                     repos: taken.repos.clone(),
                 };
-                self.row_takes.insert(Row::id_of(&taken.row).to_owned(), take);
+                self.row_takes
+                    .insert(Row::id_of(&taken.row).to_owned(), take);
             }
             Body::Left(left) => {
                 let row = Row::id_of(&left.row).to_owned();
                 self.row_takes.shift_remove(&row);
+                let member = self.member_id(&session).to_owned();
+                for pr in left.handed_on.keys() {
+                    self.wrote
+                        .entry(pr.clone())
+                        .or_default()
+                        .insert(member.clone());
+                }
                 self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
@@ -477,50 +694,175 @@ impl Task {
                 let member = self.member_id(&session).to_owned();
                 self.learned.entry(member).or_default().extend(learned.note);
             }
+            Body::ChangeOpened(opened) => {
+                let author = self.member_id(&session).to_owned();
+                self.prs.insert(opened.change.into(), author);
+                if !self.pr_repos.contains(&opened.repo) {
+                    self.pr_repos.insert(opened.repo.clone());
+                }
+                self.changes.insert(opened.change, (**opened).clone());
+            }
+            Body::ChangeShown(shown) => {
+                self.shown.insert(shown.url.clone(), shown.change);
+                self.links_repo(Some(&shown.url));
+            }
             Body::PrLinked(linked) => {
                 let author = self.member_id(&session).to_owned();
                 if self.prs.insert(linked.url.clone(), author.clone()) != Some(author) {
-                    self.pr_rows.shift_remove(&linked.url);
+                    self.names_rows(&linked.url, None);
                 }
+                self.links_repo(linked.url.pull_request());
                 if !linked.author.is_empty() {
-                    self.outside.insert(linked.url.clone(), linked.author.clone());
+                    self.outside
+                        .insert(linked.url.clone(), linked.author.clone());
                 }
             }
+            Body::PrLook(look) => {
+                self.looks.insert(look.row.clone(), (**look).clone());
+            }
+            Body::PrHelped(helped) => self.helps.push(Recorded::of(&event, helped)),
             Body::PrOutside(outside) => {
-                self.outside.insert(outside.url.clone(), outside.author.clone());
+                self.outside
+                    .insert(outside.url.clone().into(), outside.author.clone());
             }
             Body::PrRow(named) => {
-                self.pr_rows.insert(named.url.clone(), named.row.clone());
+                let rows: Vec<String> =
+                    named.beside.iter().chain([&named.row]).cloned().collect();
+                match self.designs.get_mut(&named.url) {
+                    Some(held) => *held = rows,
+                    None => {
+                        self.last_rows.insert(named.url.clone(), rows.clone());
+                        self.names_rows(&named.url, Some(rows));
+                    }
+                }
+            }
+            Body::RowsDesigned(design) => {
+                for row in &design.rows {
+                    self.designed.insert(row.clone(), (**design).clone());
+                }
+            }
+            Body::PrRowLeft(left) => {
+                if let Some(mut rows) = self.pr_rows.get(&left.url).cloned() {
+                    rows.retain(|row| *row != left.row);
+                    self.names_rows(&left.url, Some(rows));
+                }
+                if let Some(rows) = self.last_rows.get_mut(&left.url) {
+                    rows.retain(|row| *row != left.row);
+                }
+            }
+            Body::PrJoined(joined) => {
+                let joins = self.joins.entry(joined.url.clone()).or_default();
+                for row in &joined.rows {
+                    joins.entry(row.clone()).or_insert_with(|| Mark {
+                        at: event.at,
+                        session: session.clone(),
+                    });
+                }
+                self.last_rows
+                    .insert(joined.url.clone(), joined.rows.clone());
+                self.names_rows(&joined.url, Some(joined.rows.clone()));
+            }
+            Body::PrMends(mend) => {
+                self.mends.insert(mend.url.clone(), mend.mends.clone());
+            }
+            Body::PushCounts(counts) => {
+                let subject = Subject::Push(counts.push.clone());
+                let given: Vec<usize> = self
+                    .threads
+                    .get(&subject)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&at| {
+                        self.events
+                            .get(at)
+                            .and_then(Entry::of)
+                            .is_some_and(|entry| {
+                                entry.verdict().is_some()
+                                    && entry.sha() == Some(&counts.sha)
+                                    && Some(self.member_id(&entry.event.session))
+                                        != self.requester(&subject)
+                            })
+                    })
+                    .collect();
+                let thread = self.threads.entry((&counts.url).into()).or_default();
+                // The last verdict of a member counts, and a second link of the PR brings them again.
+                thread.extend(given);
+                thread.sort_unstable();
+                thread.dedup();
+                self.pushed.insert(counts.url.clone(), (**counts).clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
             }
             Body::PrSettled(settled) => {
-                self.settled.insert(settled.url.clone(), Recorded::of(&event, settled));
+                self.settled
+                    .insert(settled.url.clone(), Recorded::of(&event, settled));
             }
             Body::Published(published) => {
                 self.published.insert(published.release.clone());
             }
+            Body::RunOver(over) => {
+                self.runs_over.insert(over.run);
+            }
             Body::PrTagged(tagged) => {
+                if Designs::is_seat(&tagged.importance)
+                    && !self.designs.contains_key(&tagged.url)
+                {
+                    let rows = self.rows_of(&tagged.url).to_vec();
+                    self.names_rows(&tagged.url, None);
+                    self.designs.insert(tagged.url.clone(), rows);
+                }
                 let tags = self.tags.entry(tagged.url.clone()).or_default();
                 if !tags.contains(&tagged.importance) {
                     tags.push(tagged.importance.clone());
                 }
                 let groups = self.tagged.entry(tagged.url.clone()).or_default();
                 groups.insert(tagged.importance.clone(), tagged.groups.clone());
+                let notes = self.tag_notes.entry(tagged.url.clone()).or_default();
+                match tagged.holds.is_empty() {
+                    true => drop(notes.shift_remove(&tagged.importance)),
+                    false => {
+                        let note = TagNote::Holds(tagged.holds.clone());
+                        notes.insert(tagged.importance.clone(), note);
+                    }
+                }
             }
             Body::PrUntagged(untagged) => {
                 let kept = self.tags.get(&untagged.url).into_iter().flatten();
-                let kept = kept.filter(|t| **t != untagged.importance).cloned().collect();
+                let kept = kept
+                    .filter(|t| **t != untagged.importance)
+                    .cloned()
+                    .collect();
                 self.tags.insert(untagged.url.clone(), kept);
                 if let Some(groups) = self.tagged.get_mut(&untagged.url) {
                     groups.shift_remove(&untagged.importance);
                 }
+                let notes = self.tag_notes.entry(untagged.url.clone()).or_default();
+                match &untagged.reason {
+                    Some(why) => {
+                        let places = match notes.get(&untagged.importance) {
+                            Some(TagNote::Holds(places)) => places.clone(),
+                            _ => ScopePlaces::default(),
+                        };
+                        let note = TagNote::TakenBack {
+                            places,
+                            by: event.session.clone(),
+                            why: why.clone(),
+                        };
+                        notes.insert(untagged.importance.clone(), note);
+                    }
+                    None => drop(notes.shift_remove(&untagged.importance)),
+                }
             }
-            Body::Verdict(_) => self.judged.push(self.events.len()),
+            Body::Verdict(verdict) => {
+                self.judged.push(self.events.len());
+                self.links_repo(verdict.subject.pull_request());
+            }
             Body::Told(_) => self.told.push(self.events.len()),
             Body::Blocker(blocker) => {
-                self.blockers.insert(blocker.id.clone(), Recorded::of(&event, blocker));
+                self.blockers
+                    .insert(blocker.id.clone(), Recorded::of(&event, blocker));
             }
             Body::Resolved(resolved) => {
                 self.resolutions
@@ -541,13 +883,35 @@ impl Task {
                 let row = Row::id_of(&moved.row).to_owned();
                 match moved.to {
                     Some(orbit) => {
-                        self.row_places.insert(row, Place { orbit, since: event.at });
+                        self.row_places.insert(
+                            row,
+                            Place {
+                                orbit,
+                                since: event.at,
+                            },
+                        );
                     }
                     None => {
                         self.row_places.shift_remove(&row);
                     }
                 }
             }
+            Body::RowCancelled(cancelled) => {
+                let row = Row::id_of(&cancelled.row).to_owned();
+                match cancelled.state {
+                    Some(_) => {
+                        let by = Cancelled {
+                            at: event.at,
+                            word: cancelled.word,
+                        };
+                        self.cancelled.insert(row, by);
+                    }
+                    None => {
+                        self.cancelled.shift_remove(&row);
+                    }
+                }
+            }
+            Body::Titled(titled) => self.title.clone_from(&titled.title),
             Body::Paused(paused) => {
                 self.paused.get_or_insert(Pause {
                     since: event.at,
@@ -564,12 +928,18 @@ impl Task {
                 self.telling = Some(Telling::KeptBack);
                 self.kept_by = kept.auditor.clone().or(self.kept_by.take());
             }
+            Body::ShapeAsked(asked) => self.shape_asked(asked, event.at),
+            Body::ShapeSettled(settled) => self.shape_settled(settled),
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
-            Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window, what they ran, what its leads or a member heard and an old landing order stay in `events`; the
+            Body::ReposRemoved(removed) => {
+                self.repos.retain(|r| !removed.repos.contains(r))
+            }
+            // A grant, a window, what they ran, what its leads or a member heard, whether it is still needed and an old landing
+            // order stay in `events`; the
             // task's state does not turn on them.
             Body::Granted(_)
+            | Body::Needed(_)
             | Body::Dispatched(_)
             | Body::Merged(_)
             | Body::RunGranted(_)
@@ -580,20 +950,92 @@ impl Task {
             | Body::ActGranted(_)
             | Body::PrHeld(_)
             | Body::Finished(_)
+            | Body::ReviewsJudged(_)
+            | Body::LookOpened(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookGiven(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::PushLetGo(_)
+            | Body::PlanSplit(_)
+            | Body::NewsNamed(_)
+            | Body::FeatureSaid(_)
             | Body::Message(_) => {}
         }
         if let Some(subject) = Entry::threaded(&event) {
             match self.threads.get_mut(&*subject) {
                 Some(thread) => thread.push(self.events.len()),
                 None => {
-                    self.threads.insert(subject.into_owned(), vec![self.events.len()]);
+                    self.threads
+                        .insert(subject.into_owned(), vec![self.events.len()]);
                 }
             }
         }
+        let member = self.member_id(&event.session).to_owned();
+        self.hears_of_look(&event, &member);
+        let row = match &event.body {
+            Body::Taken(taken) => Some(&taken.row),
+            Body::Left(left) => Some(&left.row),
+            Body::Finished(finished) => Some(&finished.row),
+            Body::LookEnded(ended) => Some(&ended.row),
+            _ => None,
+        };
+        if let Some(row) = row {
+            let row = Row::id_of(row).to_owned();
+            self.row_events
+                .entry(row)
+                .or_default()
+                .push(self.events.len());
+        }
         self.events.push(event);
         Ok(())
+    }
+
+    /// Notes the repository of `pr`, which it links or judges.
+    fn links_repo(&mut self, pr: Option<&PullRequestRef>) {
+        if let Some(pr) = pr.filter(|pr| !self.pr_repos.contains(&pr.repo)) {
+            self.pr_repos.insert(pr.repo.clone());
+        }
+    }
+
+    /// `pr` is for `rows` from now on; for none that its link names without them.
+    fn names_rows(&mut self, pr: &ChangeName, rows: Option<Vec<String>>) {
+        for row in self.rows_of(pr).to_vec() {
+            if let Some(prs) = self.row_prs.get_mut(&row) {
+                prs.retain(|one| one != pr);
+            }
+        }
+        let Some(rows) = rows else {
+            self.pr_rows.shift_remove(pr);
+            return;
+        };
+        self.pr_rows.insert(pr.clone(), rows.clone());
+        let place = |one: &ChangeName| self.pr_rows.get_index_of(one);
+        for row in rows {
+            let prs = self.row_prs.entry(row).or_default();
+            if !prs.contains(pr) {
+                let at = prs.partition_point(|one| place(one) < place(pr));
+                prs.insert(at, pr.clone());
+            }
+        }
+    }
+
+    /// The linked PRs that are for the plan row with the id `row`, in the order of `pr_rows`.
+    pub fn prs_of(&self, row: &str) -> &[ChangeName] {
+        self.row_prs.get(row).map_or(&[], Vec::as_slice)
+    }
+
+    /// The takes, the returns and the ends of the plan row with the id `row`, in order, each with its place among all
+    /// events.
+    pub(crate) fn events_of<'t>(
+        &'t self,
+        row: &str,
+    ) -> impl DoubleEndedIterator<Item = (usize, &'t Event)> + use<'t> {
+        let places = self.row_events.get(row).into_iter().flatten();
+        places.filter_map(|&at| Some((at, self.events.get(at)?)))
     }
 
     /// The step it is at; a task with no step yet is at its intake.
@@ -631,7 +1073,8 @@ impl Task {
 
     /// Whether it works in the company's own repositories alone.
     fn on_own_tools(&self) -> bool {
-        let own = |repo: &String| [&*REPOSITORY, &*PROGRAM_REPOSITORY].contains(&repo.as_str());
+        let own =
+            |repo: &String| [&*REPOSITORY, &*PROGRAM_REPOSITORY].contains(&repo.as_str());
         !self.repos.is_empty() && self.repos.iter().all(own)
     }
 
@@ -641,7 +1084,7 @@ impl Task {
     }
 
     /// Whether it links `pr` and asks the owner about each of its merges.
-    pub fn asks_owner(&self, pr: &PullRequestRef) -> bool {
+    pub fn asks_owner(&self, pr: &impl NamesChange) -> bool {
         !self.merges_without_owner() && self.prs.contains_key(pr)
     }
 
@@ -651,7 +1094,9 @@ impl Task {
             return None;
         }
         let mut last = self.events.iter().rev();
-        last.find_map(|event| matches!(event.body, Body::MergesWithoutOwner(_)).then_some(event.at))
+        last.find_map(|event| {
+            matches!(event.body, Body::MergesWithoutOwner(_)).then_some(event.at)
+        })
     }
 
     /// Why nothing new starts in it: the owner's pause that stands. What runs goes on to its end, its reviews and merges
@@ -669,12 +1114,17 @@ impl Task {
     /// a place, then the closed ones. Tasks that tie go by id.
     pub fn by_orbit(&self, other: &Task) -> Ordering {
         let key = |task: &Task| (!task.open(), task.place().is_none(), task.place());
-        key(self).cmp(&key(other)).then_with(|| self.id.cmp(&other.id))
+        key(self)
+            .cmp(&key(other))
+            .then_with(|| self.id.cmp(&other.id))
     }
 
     /// Where a move placed `row`; none where it stands as the plan has it, and none once it is closed.
     pub fn row_place(&self, row: &Row) -> Option<Place> {
-        self.row_places.get(row.id()).copied().filter(|_| row.unfinished())
+        self.row_places
+            .get(row.id())
+            .copied()
+            .filter(|_| row.unfinished())
     }
 
     /// The order in which its rows are taken: by orbit, on each the longest placed first. One that nobody placed comes
@@ -682,38 +1132,262 @@ impl Task {
     pub fn by_row_orbit(&self, one: &Row, other: &Row) -> Ordering {
         let key = |row: &Row| {
             let place = self.row_place(row);
-            (place.map_or(Orbit::Now, |place| place.orbit), place.is_none(), place)
+            (
+                place.map_or(Orbit::Now, |place| place.orbit),
+                place.is_none(),
+                place,
+            )
         };
         key(one).cmp(&key(other))
     }
 
     /// Each PR of it that neither merged nor closed.
-    pub fn unsettled(&self) -> impl Iterator<Item = &PullRequestRef> {
+    pub fn unsettled(&self) -> impl Iterator<Item = &ChangeName> {
         self.unsettled_links().map(|(pr, _)| pr)
     }
 
+    /// Each PR it links.
+    pub fn linked_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.prs.keys().filter_map(ChangeName::pull_request)
+    }
+
+    /// Those of [`Task::unsettled`] that GitHub shows.
+    pub fn unsettled_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.unsettled().filter_map(ChangeName::pull_request)
+    }
+
+    /// Those of [`Task::unsettled_links`] that GitHub shows.
+    pub fn unsettled_pr_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
+        let links = self.unsettled_links();
+        links.filter_map(|(name, by)| Some((name.pull_request()?, by)))
+    }
+
+    /// Those of [`Task::joined`] that GitHub shows.
+    pub fn joined_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.joined().filter_map(ChangeName::pull_request)
+    }
+
+    /// Those of [`Task::awaited`] that GitHub shows.
+    pub fn awaited_prs(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.awaited().filter_map(ChangeName::pull_request)
+    }
+
+    /// Each PR of another task that a change of its rows went into. Its author, its thread and its reviews are that
+    /// task's.
+    pub fn joined(&self) -> impl Iterator<Item = &ChangeName> {
+        self.joins
+            .keys()
+            .filter(|pr| !self.prs.contains_key(*pr) && !self.rows_of(*pr).is_empty())
+    }
+
+    /// Those of [`Task::joined`] that neither merged nor closed.
+    pub fn joined_open(&self) -> impl Iterator<Item = &ChangeName> {
+        self.joined().filter(|pr| !self.settled.contains_key(*pr))
+    }
+
+    /// Each PR whose merge or close it waits for: those it links, then those it joined.
+    pub fn awaited(&self) -> impl Iterator<Item = &ChangeName> {
+        self.unsettled().chain(self.joined_open())
+    }
+
+    /// When the change of the row with the id `row` went into `pr`, and by whom; none where it is no PR it joined.
+    pub fn join_of(&self, pr: &impl NamesChange, row: &str) -> Option<&Mark> {
+        self.joins.get(pr)?.get(row)
+    }
+
+    /// The requests for the row with the id `row` that have neither merged nor closed.
+    pub fn open_requests_of(&self, row: &str) -> impl Iterator<Item = &ChangeName> {
+        self.prs_of(row)
+            .iter()
+            .filter(|pr| !self.settled.contains_key(*pr))
+    }
+
+    /// The ids of the plan rows that `pr`, linked or joined, is for, as their work or as their design; none where its link
+    /// names no row.
+    pub fn rows_of(&self, pr: &impl NamesChange) -> &[String] {
+        let design = || self.designs.get(pr).map_or(&[][..], Vec::as_slice);
+        self.pr_rows.get(pr).map_or_else(design, Vec::as_slice)
+    }
+
+    /// The merged designs that the rows of `pr` came from, each once.
+    pub fn designs_behind(&self, pr: &impl NamesChange) -> Vec<&RowsDesigned> {
+        let mut behind: Vec<&RowsDesigned> = Vec::new();
+        for design in self
+            .work_in(pr)
+            .iter()
+            .filter_map(|row| self.designed.get(row))
+        {
+            if behind.iter().all(|one| one.url != design.url) {
+                behind.push(design);
+            }
+        }
+        behind
+    }
+
+    /// Those of [`Task::rows_of`] whose work is in `pr`: none for a design.
+    pub fn work_in(&self, pr: &impl NamesChange) -> &[String] {
+        self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
+    }
+
+    /// When `pr` was last linked to it.
+    pub fn linked_at(&self, pr: &impl NamesChange) -> Option<At> {
+        let thread = self.threads.get(&pr.subject())?;
+        let mut thread = thread.iter().rev().filter_map(|&at| self.events.get(at));
+        let linked = thread.find(
+            |event| matches!(&event.body, Body::PrLinked(linked) if pr.is(&linked.url)),
+        )?;
+        Some(linked.at)
+    }
+
+    /// Whether `co` calls the reviewers of `pr`: one linked since `routing` says so, and any of someone outside the
+    /// company, who asks nobody by hand.
+    pub fn calls_reviewers(&self, pr: &impl NamesChange, routing: &Routing) -> bool {
+        self.outside.contains_key(pr)
+            || self
+                .linked_at(pr)
+                .is_some_and(|at| routing.calls_reviewers(at))
+    }
+
+    /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with
+    /// those and when the merge was recorded; `coming` is a merge that no line records yet. An open repair keeps a row from
+    /// them only where the member that linked the merged request linked it too.
+    pub fn merged_rows(
+        &self,
+        coming: Option<(&ChangeName, At)>,
+    ) -> BTreeMap<&str, Vec<(&ChangeName, At)>> {
+        let mut merged: BTreeMap<&str, Vec<(&ChangeName, At)>> = BTreeMap::new();
+        let mut open = BTreeSet::new();
+        for (pr, row) in self
+            .pr_rows
+            .iter()
+            .flat_map(|(pr, rows)| rows.iter().map(move |row| (pr, row.as_str())))
+        {
+            let coming = coming
+                .filter(|(coming, _)| *coming == pr)
+                .map(|(_, at)| (PrState::Merged, at));
+            match coming.or_else(|| {
+                self.settled
+                    .get(pr)
+                    .map(|settled| (settled.body.state, settled.at))
+            }) {
+                Some((PrState::Merged, at))
+                    if self.row_takes.get(row).is_some_and(|take| at >= take.at) =>
+                {
+                    merged.entry(row).or_default().push((pr, at));
+                }
+                Some(_) => {}
+                None if self.mended_by_another(pr, row) => {}
+                None => {
+                    open.insert(row);
+                }
+            }
+        }
+        merged.retain(|row, _| !open.contains(row));
+        merged
+    }
+
+    /// What members did for `pr` beside a review, in the order told.
+    pub fn helps_of<'t>(
+        &'t self,
+        pr: &'t impl NamesChange,
+    ) -> impl Iterator<Item = &'t Recorded<PrHelped>> {
+        self.helps.iter().filter(move |help| pr.is(&help.body.url))
+    }
+
+    /// How to see `row` live, as its builder last said; none where that was with a PR that closed unmerged.
+    pub fn look_of(&self, row: &str) -> Option<&PrLook> {
+        let closed = |look: &&PrLook| {
+            let settled = self.settled.get(&look.url);
+            settled.is_some_and(|settled| settled.body.state == PrState::Closed)
+        };
+        self.looks.get(row).filter(|look| !closed(look))
+    }
+
+    /// Whether `pr` repairs a merged request for `row` that another member linked: that one's work on the row is over.
+    fn mended_by_another(&self, pr: &impl NamesChange, row: &str) -> bool {
+        self.mends.get(pr).is_some_and(|merged| {
+            self.prs.get(merged) != self.prs.get(pr)
+                && self.rows_of(merged).iter().any(|one| one == row)
+        })
+    }
+
     /// Each PR of it that neither merged nor closed, and the member who linked it.
-    pub fn unsettled_links(&self) -> impl Iterator<Item = (&PullRequestRef, &str)> {
-        let links = self.prs.iter().filter(|(pr, _)| !self.settled.contains_key(*pr));
+    pub fn unsettled_links(&self) -> impl Iterator<Item = (&ChangeName, &str)> {
+        let links = self
+            .prs
+            .iter()
+            .filter(|(pr, _)| !self.settled.contains_key(*pr));
         links.map(|(pr, by)| (pr, by.as_str()))
+    }
+
+    /// Whether the member `name` gave `row` back as the last who let it go.
+    pub fn gave_back(&self, row: &str, name: &str) -> bool {
+        let left = self.row_lefts.get(row);
+        left.is_some_and(|left| left.back.is_some() && left.name == name)
+    }
+
+    /// The open requests that go with `row` to whoever takes it: those that the last member to give it back handed on
+    /// with it and still holds.
+    pub fn goes_with(&self, row: &str) -> Vec<ChangeName> {
+        let Some(left) = self.row_lefts.get(row) else {
+            return Vec::new();
+        };
+        let open = self
+            .unsettled_links()
+            .filter(|(_, by)| self.names.get(*by) == Some(&left.name))
+            .filter(|(pr, _)| left.handed_on.contains_key(*pr));
+        open.map(|(pr, _)| pr.clone()).collect()
     }
 
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
     pub fn left_owing(&self, member: &str) -> bool {
         !self.open()
             && !self.learned.contains_key(member)
-            && self.learned_owed.iter().flatten().any(|owed| owed == member)
+            && self
+                .learned_owed
+                .iter()
+                .flatten()
+                .any(|owed| owed == member)
+    }
+
+    /// The ids of the rows for which a take said why nobody else can do a part of them.
+    pub fn kept_whole(&self) -> impl Iterator<Item = &str> {
+        self.events.iter().filter_map(|event| match &event.body {
+            Body::Taken(taken) => taken.said.whole.as_ref().map(|_| taken.row.as_str()),
+            _ => None,
+        })
     }
 
     /// Whether co's sync recorded `pr` merged: a state GitHub never changes, so no one need ask it again.
-    pub fn merged(&self, pr: &PullRequestRef) -> bool {
+    pub fn merged(&self, pr: &impl NamesChange) -> bool {
         self.settled
             .get(pr)
             .is_some_and(|settled| settled.body.state == PrState::Merged)
     }
 
+    /// The design of `row` that is linked and open; none where none is.
+    pub fn open_design(&self, row: &str) -> Option<&ChangeName> {
+        let of_row = |pr: &&ChangeName| {
+            let rows = self.designs.get(*pr);
+            rows.is_some_and(|rows| rows.iter().any(|one| one == row))
+        };
+        self.unsettled_links().map(|(pr, _)| pr).find(of_row)
+    }
+
+    /// The design of `row` that merged last; none where none did.
+    pub fn merged_design(&self, row: &str) -> Option<&ChangeName> {
+        let of_row = |(pr, rows): &(&ChangeName, &Vec<String>)| {
+            rows.iter().any(|one| one == row) && self.merged(*pr)
+        };
+        self.designs
+            .iter()
+            .filter(of_row)
+            .map(|(pr, _)| pr)
+            .max_by_key(|pr| self.settled.get(*pr).map(|settled| settled.at))
+    }
+
     /// The PRs linked after its last step.
-    pub fn linked_since_step(&self) -> Vec<&PullRequestRef> {
+    pub fn linked_since_step(&self) -> Vec<&ChangeName> {
         let last = self
             .events
             .iter()
@@ -733,24 +1407,84 @@ impl Task {
         if self.members.contains_key(session_id) {
             return session_id;
         }
-        self.aliases.get(session_id).map_or(session_id, String::as_str)
+        self.aliases
+            .get(session_id)
+            .map_or(session_id, String::as_str)
     }
 
     /// The notes to the owner, the oldest first.
     pub fn notes(&self) -> impl Iterator<Item = Note<'_>> {
-        self.told.iter().filter_map(|&line| match self.events.get(line) {
-            Some(Event {
-                at,
-                session,
-                body: Body::Told(told),
-            }) => Some(Note {
-                line,
-                at: *at,
-                by: self.member_id(session),
-                told,
-            }),
+        self.told
+            .iter()
+            .filter_map(|&line| match self.events.get(line) {
+                Some(Event {
+                    at,
+                    session,
+                    body: Body::Told(told),
+                }) => Some(Note {
+                    line,
+                    at: *at,
+                    by: self.member_id(session),
+                    told,
+                }),
+                _ => None,
+            })
+    }
+
+    /// The newest note by a member who took `row` that answers why it took longer than its time; another member's answer
+    /// is none.
+    pub fn late_answer(&self, row: &str) -> Option<Note<'_>> {
+        let answers = self.notes().filter(|note| {
+            self.held(row, note.by)
+                && note.told.late.as_ref().is_some_and(|late| late.row == row)
+        });
+        answers.last()
+    }
+
+    /// Whether `member`, called `name`, ever took the row of id `row`: by its id, or by its name where it was hired anew
+    /// since.
+    pub fn took(&self, row: &str, member: &str, name: Option<&str>) -> bool {
+        let named = |holder: &String| {
+            name.is_some_and(|name| self.names.get(holder).is_some_and(|is| is == name))
+        };
+        self.row_holders
+            .get(row)
+            .is_some_and(|holders| holders.contains(member) || holders.iter().any(named))
+    }
+
+    /// Its team leads but `writer`, else its managers, without those who have left the staff of `roster`.
+    pub fn above(&self, roster: &Roster, writer: &str) -> Vec<&str> {
+        let holding = |role: &str| -> Vec<&str> {
+            let members = self.members.iter().filter(|(member, held)| {
+                *held == role && *member != writer && roster.left(member).is_none()
+            });
+            members.map(|(member, _)| member.as_str()).collect()
+        };
+        let leads = holding(TEAM_LEAD);
+        match leads.is_empty() {
+            true => holding(MANAGER),
+            false => leads,
+        }
+    }
+
+    /// Whether `member` ever took the row of id `row`, under any session of its name, and so answers for its time.
+    pub fn held(&self, row: &str, member: &str) -> bool {
+        self.took(row, member, self.names.get(member).map(String::as_str))
+    }
+
+    /// The member whose work on the row of id `row` the event `end` is the end of: whoever took it last until then,
+    /// whoever writes that it is done. The writer, where nobody took it or whoever did let it go.
+    pub fn ended_for<'t>(&'t self, end: &'t Event, row: &str) -> &'t str {
+        let before = self.events.iter().rev().skip_while(|one| one.at > end.at);
+        let mut holders = before.filter_map(|one| match &one.body {
+            Body::Taken(taken) if Row::id_of(&taken.row) == row => {
+                Some(Some(taken.member.as_str()))
+            }
+            Body::Left(left) if Row::id_of(&left.row) == row => Some(None),
             _ => None,
-        })
+        });
+        let holder = holders.next().flatten();
+        holder.unwrap_or_else(|| self.member_id(&end.session))
     }
 
     /// The assigned session id `session` runs as.
@@ -759,18 +1493,24 @@ impl Task {
             return Some(member);
         }
         let member = self.aliases.get(session.claude.as_deref()?)?;
-        self.members.get_key_value(member).map(|(member, _)| member.as_str())
+        self.members
+            .get_key_value(member)
+            .map(|(member, _)| member.as_str())
     }
 
     /// The role `session` holds.
     pub fn role_of(&self, session: &Session) -> Option<&str> {
-        self.members.get(self.member_of(session)?).map(String::as_str)
+        self.members
+            .get(self.member_of(session)?)
+            .map(String::as_str)
     }
 
     /// The repos `session` works in on this task: every repo of the task when its assignment names none, else those
     /// its assignment or takes name that the task still has.
     pub fn repos_of(&self, session: &Session) -> Vec<&str> {
-        let scope = self.member_of(session).and_then(|member| self.scopes.get(member));
+        let scope = self
+            .member_of(session)
+            .and_then(|member| self.scopes.get(member));
         self.repos
             .iter()
             .filter(|repo| scope.is_none_or(|scope| scope.contains(repo)))
@@ -802,7 +1542,12 @@ impl Task {
     /// in it ([`Task::row_repos`]), else the rows whose files cell names only paths, narrowed to those naming the
     /// branch when any do; and whether they are the paths-only ones, which name no push of their own and so are read
     /// by their first owner alone.
-    pub fn author_rows<'r>(&self, rows: &'r [Row], repo: &str, branch: &str) -> (Vec<&'r Row>, bool) {
+    pub fn author_rows<'r>(
+        &self,
+        rows: &'r [Row],
+        repo: &str,
+        branch: &str,
+    ) -> (Vec<&'r Row>, bool) {
         let names: Vec<&str> = self
             .names
             .values()
@@ -825,7 +1570,11 @@ impl Task {
                 .filter(|row| !row.paths().is_empty() && self.row_repos(row).is_empty())
                 .collect();
         }
-        let named: Vec<&Row> = found.iter().copied().filter(|row| row.names_branch(branch)).collect();
+        let named: Vec<&Row> = found
+            .iter()
+            .copied()
+            .filter(|row| row.names_branch(branch))
+            .collect();
         (if named.is_empty() { found } else { named }, paths_only)
     }
 
@@ -834,11 +1583,15 @@ impl Task {
         self.members.get(member).is_some_and(|role| role == MANAGER)
     }
 
-    /// Who fixes a PR's findings: its author, else, when the author is among `gone`, the task's lead; none for a PR
-    /// the task does not link.
-    pub fn developer(&self, pr: &PullRequestRef, gone: &BTreeSet<String>) -> Option<&str> {
+    /// Who fixes a PR's findings: its author, else, when the author is among `gone` or is the watcher, the task's lead;
+    /// none for a PR the task does not link.
+    pub fn developer(
+        &self,
+        pr: &impl NamesChange,
+        gone: &BTreeSet<String>,
+    ) -> Option<&str> {
         let author = self.prs.get(pr)?;
-        if gone.contains(author) {
+        if gone.contains(author) || author == WATCHER {
             self.lead(gone)
         } else {
             Some(author)
@@ -846,10 +1599,12 @@ impl Task {
     }
 
     /// The members, not among `gone`, whose role is one of `roles`.
-    fn holding(&self, roles: &[&str], gone: &BTreeSet<String>) -> Vec<&str> {
+    pub fn holding(&self, roles: &[&str], gone: &BTreeSet<String>) -> Vec<&str> {
         self.members
             .iter()
-            .filter(|(member, role)| roles.contains(&role.as_str()) && !gone.contains(*member))
+            .filter(|(member, role)| {
+                roles.contains(&role.as_str()) && !gone.contains(*member)
+            })
             .map(|(member, _)| member.as_str())
             .collect()
     }
@@ -861,9 +1616,13 @@ impl Task {
             .find_map(|role| self.holding(&[role], gone).first().copied())
     }
 
-    /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id.
+    /// The name of the member `id`: as the task gave it, else as the staff knows it, else the id. An empty one is none.
     pub fn name_of<'a>(&'a self, id: &'a str, staff: &'a Roster) -> &'a str {
-        let given = self.names.get(id).map(String::as_str);
+        let given = self
+            .names
+            .get(id)
+            .map(String::as_str)
+            .filter(|name| !name.is_empty());
         given
             .or_else(|| staff.by_session(id).map(|member| member.name.as_str()))
             .unwrap_or(id)
@@ -879,17 +1638,61 @@ impl Task {
 
     /// Who runs the task among the members of `roster`: [`Task::lead`] with everyone else gone.
     pub fn standing_lead(&self, roster: &Roster) -> Option<&str> {
-        let gone = self.members.keys().filter(|member| roster.by_session(member).is_none());
+        let gone = self
+            .members
+            .keys()
+            .filter(|member| roster.by_session(member).is_none());
         self.lead(&gone.cloned().collect())
     }
 
     /// The member whose verdicts on a PR are its self-review: the one that linked it, none when someone outside the
     /// company opened it.
-    pub fn self_reviewer(&self, pr: &PullRequestRef) -> Option<&str> {
+    pub fn self_reviewer(&self, pr: &impl NamesChange) -> Option<&str> {
         if self.outside.contains_key(pr) {
             return None;
         }
         self.prs.get(pr).map(String::as_str)
+    }
+
+    /// The review groups that the tag `importance` of `pr` called for what the change holds; none for any other tag.
+    pub fn called_by_content(
+        &self,
+        pr: &impl NamesChange,
+        importance: &str,
+    ) -> Option<&[Group]> {
+        match self.tag_notes.get(pr)?.get(importance)? {
+            TagNote::Holds(_) => {
+                let groups = self.tagged.get(pr)?.get(importance)?;
+                Some(groups.as_slice())
+            }
+            TagNote::TakenBack { .. } => None,
+        }
+    }
+
+    /// Whether the work of `row` is the review of a request that someone outside the company opened.
+    pub fn reviews_outside(&self, row: &Row) -> bool {
+        row.review_of()
+            .is_some_and(|pr| self.outside.contains_key(&pr))
+    }
+
+    /// Whether `member` holds `row` or held it once.
+    pub fn has_held(&self, row: &Row, member: &str) -> bool {
+        self.names
+            .get(member)
+            .is_some_and(|name| row.owned_by(name))
+            || self
+                .row_holders
+                .get(row.id())
+                .is_some_and(|holders| holders.contains(member))
+    }
+
+    /// Whether `member` wrote a part of a PR: its author, or one that let another go on with it.
+    pub fn has_written(&self, pr: &impl NamesChange, member: &str) -> bool {
+        self.self_reviewer(pr) == Some(member)
+            || self
+                .wrote
+                .get(pr)
+                .is_some_and(|wrote| wrote.contains(member))
     }
 
     /// Every verdict, in the order given.
@@ -922,13 +1725,33 @@ impl Task {
 
     /// Each pull request the task links, then the one of each verdict on any.
     pub fn requests(&self) -> impl Iterator<Item = &PullRequestRef> {
-        let judged = self.verdicts().filter_map(|given| given.body.subject.pull_request());
-        self.prs.keys().chain(judged)
+        let judged = self
+            .verdicts()
+            .filter_map(|given| given.body.subject.pull_request());
+        self.linked_prs().chain(judged)
     }
 
-    /// Whether the task links `subject` or holds a verdict on it.
+    /// `subject` by its first name: the number of the change that a pull request shows.
+    pub fn first_name<'s>(&self, subject: &'s Subject) -> Cow<'s, Subject> {
+        let number = subject.pull_request().and_then(|pr| self.shown.get(pr));
+        number.map_or(Cow::Borrowed(subject), |number| {
+            Cow::Owned(Subject::Change(*number))
+        })
+    }
+
+    /// Whether the task links or opened `subject` or holds a verdict on it, by either name of a change.
     pub fn holds(&self, subject: &Subject) -> bool {
-        subject.pull_request().is_some_and(|pr| self.prs.contains_key(pr))
-            || self.thread(subject).iter().any(|entry| entry.verdict().is_some())
+        let named = self.first_name(subject);
+        let subject = named.as_ref();
+        let linked = match subject {
+            Subject::Change(number) => self.changes.contains_key(number),
+            Subject::PullRequest(pr) => self.prs.contains_key(pr),
+            Subject::Release(_) | Subject::Push(_) | Subject::Route => false,
+        };
+        linked
+            || self
+                .thread(subject)
+                .iter()
+                .any(|entry| entry.verdict().is_some())
     }
 }

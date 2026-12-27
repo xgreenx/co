@@ -1,12 +1,36 @@
 //! A PR as GitHub has it while a record on it is written: its head with the review groups, base and files there, or
 //! its commits for a record at another one.
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::{
+    collections::BTreeSet,
+    path::Path,
+};
 
-use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
-use co_github::{GitHub, GitHubError, PullRequest};
-use co_store::task::{Judge, Task};
+use co_core::{
+    Config,
+    Decision,
+    GateName,
+    Group,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Refuses,
+    Sha,
+    ShortSha as _,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+    PullRequest,
+};
+use co_store::task::{
+    Approvals,
+    Judge,
+    Task,
+};
+
+use crate::company::CompanyError;
 
 /// A PR as GitHub has it while a record on it is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +39,8 @@ pub struct Live {
     pub head: Sha,
     /// Open, merged or closed, read with the head.
     pub state: PrState,
+    /// Whether its author has yet to mark it ready.
+    pub draft: bool,
     /// What the record is held against.
     pub read: Read,
 }
@@ -26,6 +52,8 @@ pub enum Read {
     Head(AtHead),
     /// The PR's commits, for a record at another one than the head.
     Commits(BTreeSet<Sha>),
+    /// Why the files it changes do not read at its head, which the record names, though GitHub answered.
+    Unlisted(String),
 }
 
 /// A PR at its head.
@@ -41,27 +69,63 @@ pub struct AtHead {
     pub files: Vec<String>,
 }
 
+/// Why a verdict is refused whose reviewer has something to read first.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{why}")]
+pub struct ReadFirst {
+    /// The refusal, which names what that is.
+    pub(crate) why: Refusal,
+    /// The commit from which on the change is unread; none where all of it is to be read again.
+    pub since: Option<Sha>,
+}
+
+impl Refuses for ReadFirst {}
+
+/// What a [`Live`] is read from.
+pub struct Reads<'a, G> {
+    /// What answers for the PR.
+    pub github: &'a G,
+    /// The build's config, whose tables name the seats.
+    pub config: &'a Config,
+    /// What the company's reviews say of a merged request, for a pinned line's move.
+    pub approvals: &'a dyn Approvals,
+}
+
 impl Live {
-    /// The PR as `github` has it for a record at `sha`, else at its head: its commits when `sha` names another one;
+    /// The PR as `reads` has it for a record at `sha`, else at its head: its commits when `sha` names another one;
     /// none when GitHub does not answer.
-    pub fn read(github: &impl GitHub, config: &Config, pr: &PullRequestRef, sha: Option<&Sha>) -> Option<Live> {
+    pub fn read(
+        reads: &Reads<'_, impl GitHub>,
+        pr: &PullRequestRef,
+        sha: Option<&Sha>,
+    ) -> Option<Live> {
+        let Reads { github, config, .. } = *reads;
         let url = pr.to_string();
         let read = || {
             let got = github.pull_request(Some(&url), None, Path::new("."))?;
+            let draft = got.unready();
             let read = if sha.is_some_and(|sha| *sha != got.head_sha) {
                 Read::Commits(github.pr_commits(pr)?.into_iter().collect())
             } else {
-                let files = github.changed_files(&got)?;
-                let pinned = Live::pinned(github, config, &got, &files)?;
-                Read::Head(AtHead {
-                    required: pinned.unwrap_or_else(|| config.required(&pr.repo, &files, GateName::Merge, &[])),
-                    base_sha: got.base_sha,
-                    files,
-                })
+                let listed = github
+                    .changed_files(&got)
+                    .and_then(|files| Ok((reads.pinned(&got, &files)?, files)));
+                match listed {
+                    Ok((pinned, files)) => Read::Head(AtHead {
+                        required: pinned.unwrap_or_else(|| {
+                            config.required(&pr.repo, &files, GateName::Merge, &[])
+                        }),
+                        base_sha: got.base_sha,
+                        files,
+                    }),
+                    Err(error) if error.answered() => Read::Unlisted(error.to_string()),
+                    Err(error) => return Err(error),
+                }
             };
             Ok(Live {
                 head: got.head_sha,
                 state: got.state,
+                draft,
                 read,
             })
         };
@@ -71,41 +135,76 @@ impl Live {
             })
             .ok()
     }
+}
 
+impl<G: GitHub> Reads<'_, G> {
     /// The groups that `pr` needs in place of all others where `files` is one file whose pinned line alone moves.
     fn pinned(
-        github: &impl GitHub,
-        config: &Config,
+        &self,
         pr: &PullRequest,
         files: &[String],
     ) -> Result<Option<Vec<Group>>, GitHubError> {
+        let Reads {
+            github,
+            config,
+            approvals,
+        } = *self;
         let table = &config.approvals.merge;
         let repo = &pr.reference.repo;
         let ([path], Some(base)) = (files, &pr.base_sha) else {
             return Ok(None);
         };
-        if !table.pins.iter().any(|pin| pin.repo == *repo && pin.path == *path) {
+        if !table
+            .pins
+            .iter()
+            .any(|pin| pin.repo == *repo && pin.path == *path)
+        {
             return Ok(None);
         }
         // By its two commits: the PR's own list may be of a later head.
         let change = github.compare(repo, base.as_str(), pr.head_sha.as_str())?;
-        Judge { table, github }.pinned(repo, &change.files)
+        Ok(Judge { table, github }
+            .pin(repo, &change.files, approvals)?
+            .groups())
+    }
+}
+
+impl Live {
+    /// Its head, and its base where that is known.
+    pub fn commits(&self) -> Vec<&Sha> {
+        let base = match &self.read {
+            Read::Head(head) => head.base_sha.as_ref(),
+            Read::Commits(_) | Read::Unlisted(_) => None,
+        };
+        [&self.head].into_iter().chain(base).collect()
     }
 
-    /// The PR at its head, for a record at `sha`; none when that is another commit.
-    pub(crate) fn at(&self, sha: &Sha) -> Option<&AtHead> {
+    /// The PR at its head, for a record at `sha`; none when that is another commit, or when its files do not read.
+    pub fn at(&self, sha: &Sha) -> Option<&AtHead> {
         match &self.read {
             Read::Head(head) if self.head == *sha => Some(head),
-            Read::Head(_) | Read::Commits(_) => None,
+            Read::Head(_) | Read::Commits(_) | Read::Unlisted(_) => None,
+        }
+    }
+
+    /// Why the files that the PR changes at `sha`, its head, do not read.
+    fn unlisted(&self, sha: &Sha) -> Option<&str> {
+        match &self.read {
+            Read::Unlisted(why) if self.head == *sha => Some(why),
+            Read::Head(_) | Read::Commits(_) | Read::Unlisted(_) => None,
         }
     }
 
     /// The settle `task` lacks for `pr`: GitHub reports it merged or closed, and the task records it open
     /// or settled otherwise.
-    pub(crate) fn unrecorded_settle(&self, task: &Task, pr: &PullRequestRef) -> Option<PrSettled> {
+    pub(crate) fn unrecorded_settle(
+        &self,
+        task: &Task,
+        pr: &PullRequestRef,
+    ) -> Option<PrSettled> {
         let recorded = task.settled.get(pr).map(|settled| settled.body.state);
         (self.state != PrState::Open && recorded != Some(self.state)).then(|| PrSettled {
-            url: pr.clone(),
+            url: pr.clone().into(),
             state: self.state,
         })
     }
@@ -122,34 +221,52 @@ pub(crate) struct OnPr<'a> {
 
 impl<'a> OnPr<'a> {
     /// The PR as GitHub has it, when the record names its live head; refused for an approve or a typed review of any
-    /// other commit, or when GitHub did not answer.
-    pub(crate) fn at_head(&self, sha: &Sha, decision: Decision) -> Result<&'a AtHead, Refusal> {
+    /// other commit, or when GitHub did not answer or gave no list of its files that holds.
+    pub(crate) fn at_head(
+        &self,
+        sha: &Sha,
+        decision: Decision,
+    ) -> Result<&'a AtHead, CompanyError> {
         let Some(live) = self.live else {
             return Err(Refusal::new(format!(
                 "GitHub did not answer, so the live head of {} is unknown: the {decision} is not recorded. Run it \
                  again once GitHub answers.",
                 self.url
-            )));
+            ))
+            .into());
         };
+        if let Some(why) = live.unlisted(sha) {
+            return Err(Refusal::new(format!(
+                "the {decision} is not recorded: {} is at {sha}, but the files it changes do not read: {why}",
+                self.url
+            ))
+            .into());
+        }
         live.at(sha).ok_or_else(|| {
             let noun = match decision {
                 Decision::Approve => "an approve",
                 Decision::Changes => "a changes",
             };
-            Refusal::new(format!(
+            let why = Refusal::new(format!(
                 "{} is at {}, so {noun} at {sha} is not recorded: read {}..{} first, then {decision} with --sha {}",
                 self.url,
                 live.head,
                 sha.short_sha(),
                 live.head.short_sha(),
                 live.head
-            ))
+            ));
+            let since = Some(sha.clone());
+            ReadFirst { why, since }.into()
         })
     }
 
     /// The review groups a record at `sha` carries: those of the live head, none at another commit, which must be
     /// one of the PR's or one its thread holds an entry at (`in_thread`).
-    pub(crate) fn groups(&self, sha: &Sha, in_thread: bool) -> Result<Vec<Group>, Refusal> {
+    pub(crate) fn groups(
+        &self,
+        sha: &Sha,
+        in_thread: bool,
+    ) -> Result<Vec<Group>, Refusal> {
         if let Some(head) = self.live.and_then(|live| live.at(sha)) {
             return Ok(head.required.clone());
         }
@@ -159,7 +276,16 @@ impl<'a> OnPr<'a> {
         }
         let why = match self.live {
             None => "GitHub did not answer, and".to_owned(),
-            Some(live) => format!("it is no commit of {}, which is at {}, and", self.url, live.head),
+            Some(live) => match live.unlisted(sha) {
+                Some(why) => format!(
+                    "the files that {} changes do not read: {why}; and",
+                    self.url
+                ),
+                None => format!(
+                    "it is no commit of {}, which is at {}, and",
+                    self.url, live.head
+                ),
+            },
         };
         Err(Refusal::new(format!(
             "nothing is recorded at {sha}: {why} the PR's thread holds no entry there."

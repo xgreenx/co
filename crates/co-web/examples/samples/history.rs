@@ -1,19 +1,38 @@
 //! `page.history`: what was done in a task.
 
-use std::sync::Arc;
-
-use co_core::daemon::Serves as _;
-use co_core::details::Details;
-use co_core::{PrLinked, PrSettled, PrState};
+use co_core::{
+    PrLinked,
+    PrSettled,
+    PrState,
+    daemon::Serves as _,
+    details::Details,
+};
 use co_fixtures::tasks::pull;
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
-use co_page::history::{Ask, Past, TaskHistory};
+use co_messages::messages::record::{
+    Awaited,
+    AwaitedDone,
+    Ending,
+    Record,
+};
+use co_page::{
+    history::{
+        Ask,
+        Done,
+        TaskHistory,
+    },
+    place::PartOf,
+};
 
-use crate::{Company, MEMBERS, Outcome, TASKS};
+use crate::{
+    Company,
+    MEMBERS,
+    Outcome,
+    TASKS,
+};
 
 /// A pull request that merged, an item the owner approved and two decisions, one of which names a task the page never
 /// shows.
-pub(crate) fn sample() -> Outcome<Past> {
+pub(crate) fn sample() -> Outcome<PartOf<Done>> {
     let company = Company::of(&MEMBERS)?;
     company.set("page.toml", "unnamed = [\"T-0008\"]\n")?;
     company.open(&TASKS[0], 0)?;
@@ -21,15 +40,25 @@ pub(crate) fn sample() -> Outcome<Past> {
     company.decide("2026-05-04", "Seeds are sold by weight.")?;
     let url = "https://github.com/acme/site/pull/12";
     let link = PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     };
-    company.log("T-0001", "2026-05-03T09:00:00+00:00", "local_dev", link.into())?;
+    company.log(
+        "T-0001",
+        "2026-05-03T09:00:00+00:00",
+        "local_dev",
+        link.into(),
+    )?;
     let merged = PrSettled {
-        url: pull(url),
+        url: pull(url).into(),
         state: PrState::Merged,
     };
-    company.log("T-0001", "2026-05-04T07:40:00+00:00", "local_dev", merged.into())?;
+    company.log(
+        "T-0001",
+        "2026-05-04T07:40:00+00:00",
+        "local_dev",
+        merged.into(),
+    )?;
     let asked = Awaited {
         n: 4,
         by: "local_lead".into(),
@@ -59,7 +88,7 @@ pub(crate) fn sample() -> Outcome<Past> {
         ending: Ending::Approved("ada".into()),
     };
     let route = TaskHistory {
-        store: Arc::clone(company.store().reading()),
+        ledger: company.ledger(),
         room: company.room(vec![asked.into(), Record::AwaitedDone(approved)])?,
         staff: company.staff(),
         screens: company.screens(),

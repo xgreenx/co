@@ -1,17 +1,52 @@
 //! The plan rows of the notes a program could take the place of.
 
-use co_core::NoteId;
-use co_core::company::PROGRAM_REPOSITORY;
-use co_fixtures::tasks::AT;
-use co_ledger::Signature;
-use co_ledger::notes::{
-    End, Ending, Form, Line, Move, Moving, Needed, Notes, Place, Program, Source, State, Topic, Without,
+use std::slice;
+
+use co_core::{
+    NoteId,
+    company::PROGRAM_REPOSITORY,
 };
-use co_review::plan::HandFile;
-use co_review::program::{HEADING, SmallTask, built};
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::AT,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        End,
+        Ending,
+        Form,
+        Line,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        Place,
+        Program,
+        Source,
+        State,
+        Topic,
+        Without,
+    },
+};
+use co_review::{
+    finish::{
+        Done,
+        How,
+        Proof,
+    },
+    program::{
+        HEADING,
+        SmallTask,
+        built,
+    },
+};
 use co_store::Plan;
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 /// A plan with rows of its own and a section after them.
 const HELD: &str = "# plan\n\n| task | owner | files it owns | state |\n|---|---|---|---|\n\
@@ -50,10 +85,15 @@ fn a_note_gets_a_free_row_in_a_table_of_its_own_at_the_plans_end() -> Outcome {
         ..push("N-0008")?
     };
     let two = other.into_plan(&format!("{after}\nWords after the table.\n"));
-    let (first, second) = two.split_once(row.as_str()).expect("the first row stays as it was");
+    let (first, second) = two
+        .split_once(row.as_str())
+        .expect("the first row stays as it was");
     assert_eq!(first, format!("{HELD}\n{HEADING}\n\n{head}"));
     assert!(second.starts_with("| **N-0008.** `co plan`: "), "{second}");
-    assert!(second.ends_with("| open |\n\nWords after the table.\n"), "{second}");
+    assert!(
+        second.ends_with("| open |\n\nWords after the table.\n"),
+        "{second}"
+    );
     Ok(())
 }
 
@@ -63,7 +103,10 @@ fn a_note_gets_a_free_row_in_a_table_of_its_own_at_the_plans_end() -> Outcome {
 #[test]
 fn a_second_note_on_the_command_joins_the_open_row_and_none_is_asked_twice() -> Outcome {
     let one = push("N-0007")?.into_plan(HELD);
-    let taken = one.replace("Notes: N-0007.", "Notes: N-0007. https://github.com/o/r/pull/1");
+    let taken = one.replace(
+        "Notes: N-0007.",
+        "Notes: N-0007. https://github.com/o/r/pull/1",
+    );
     let taken = taken.replace("free (developer)", "dev-4 (took; was free (developer))");
     let spaced = SmallTask {
         command: "`git  push`",
@@ -76,7 +119,10 @@ fn a_second_note_on_the_command_joins_the_open_row_and_none_is_asked_twice() -> 
                   (fetch first)\" (N-0009). Notes: N-0007, N-0009. https://github.com/o/r/pull/1 | dev-4 (took;";
     assert!(two.contains(joined), "{two}");
     let same = push("N-0010")?.into_plan(&taken);
-    assert_eq!(same, taken.replace("Notes: N-0007.", "Notes: N-0007, N-0010."));
+    assert_eq!(
+        same,
+        taken.replace("Notes: N-0007.", "Notes: N-0007, N-0010.")
+    );
     let dropped = two.replace(
         &format!("{PROGRAM_REPOSITORY} | open"),
         &format!("{PROGRAM_REPOSITORY} | dropped"),
@@ -100,7 +146,9 @@ fn a_row_a_lead_wrote_into_is_still_its_note_s() -> Outcome {
         "**N-0007.** `[no build]` **Count first** (14 days). `git push`:",
     );
     let (before, _) = open.split_once("`git push`").ok_or("a row")?;
-    let anew = format!("{before}Count the refused pushes. | dev-4 | {PROGRAM_REPOSITORY} | open |\n");
+    let anew = format!(
+        "{before}Count the refused pushes. | dev-4 | {PROGRAM_REPOSITORY} | open |\n"
+    );
     for held in [&counted, &anew] {
         for state in ["open", "dropped"] {
             let held = held.replace(
@@ -116,9 +164,14 @@ fn a_row_a_lead_wrote_into_is_still_its_note_s() -> Outcome {
         assert_eq!(built(held, &done), ["N-0007".parse()?].into());
     }
     let joined = push("N-0010")?.into_plan(&counted);
-    assert_eq!(joined, counted.replace("Notes: N-0007.", "Notes: N-0007, N-0010."));
     assert_eq!(
-        Plan::from(push("N-0010")?.into_plan(&anew).as_str()).open_rows().len(),
+        joined,
+        counted.replace("Notes: N-0007.", "Notes: N-0007, N-0010.")
+    );
+    assert_eq!(
+        Plan::from(push("N-0010")?.into_plan(&anew).as_str())
+            .open_rows()
+            .len(),
         3
     );
     Ok(())
@@ -174,9 +227,9 @@ impl Desk {
         let now = "2026-12-22T14:00:00+00:00".parse()?;
         let co = self.co("manager");
         let approvals = &co.config.approvals;
-        let (added, line) = self
-            .notes()?
-            .add(form.checked(approvals)?, "dry-developer", None, now)?;
+        let (added, line) =
+            self.notes()?
+                .add(form.checked(approvals)?, "dry-developer", None, now)?;
         self.line(line)?;
         if live {
             let (_, line) = self.notes()?.move_to(
@@ -189,7 +242,10 @@ impl Desk {
                     },
                     because: "true today",
                 },
-                Signature { by: "reader", at: now },
+                Signature {
+                    by: "reader",
+                    at: now,
+                },
                 approvals,
             )?;
             self.line(line)?;
@@ -198,7 +254,9 @@ impl Desk {
     }
 
     fn line(&self, line: Line) -> Outcome {
-        Ok(self.store().write(|write| write.add_rows(&[line], "notes"))?)
+        Ok(self
+            .store()
+            .write(|write| write.add_rows(slice::from_ref(&line), "notes"))?)
     }
 
     fn notes(&self) -> Outcome<Notes> {
@@ -213,30 +271,54 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
     let desk = Desk::open()?;
     desk.note(Some("git push"), false)?;
     desk.note(None, true)?;
-    let (pushed, planned) = (desk.note(Some("git push"), true)?, desk.note(Some("co plan"), true)?);
+    let (pushed, planned) = (
+        desk.note(Some("git push"), true)?,
+        desk.note(Some("co plan"), true)?,
+    );
     let co = desk.co("developer");
     let written = co.note_tasks(&desk.task)?;
     assert_eq!(desk.file("plan.md"), written.after);
     let rows = Plan::from(written.after.as_str()).open_rows();
     let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
-    assert_eq!(ids[ids.len() - 2..], [pushed.to_string(), planned.to_string()]);
-    assert_eq!(co.note_tasks(&desk.task)?.diff(), "", "a second call writes nothing");
+    assert_eq!(
+        ids[ids.len() - 2..],
+        [pushed.to_string(), planned.to_string()]
+    );
+    assert_eq!(
+        co.note_tasks(&desk.task)?.diff(),
+        "",
+        "a second call writes nothing"
+    );
 
     let state = |id| -> Outcome<State> { Ok(desk.notes()?.note(id)?.state) };
-    let close = |id: NoteId, to: &str| -> Outcome {
-        let held = desk.file("plan.md");
-        let plan = Plan::from(held.as_str());
-        let [row] = plan.named(&[&id.to_string()]).try_into().expect("one row");
-        let text = held.replace(&row.line, &row.line.replace("| open |", &format!("| {to} |")));
-        desk.co("manager")
-            .plan(&desk.rewrite(HandFile::Plan, &text, Some(&held)))?;
+    let close = |id: NoteId, how: How<'_>| -> Outcome {
+        desk.co("manager").finish(
+            desk.id(),
+            &id.to_string(),
+            how,
+            None::<&FakeGitHub>,
+        )?;
         Ok(())
     };
-    close(planned, "dropped")?;
+    let results = [Proof::Link("https://example.org/program".to_owned())];
+    let seen = "the program on a saved session: it refuses".parse()?;
+    let parts = ["1-6=done".parse()?];
+    let program = Done {
+        results: &results,
+        seen: Some(&seen),
+        parts: &parts,
+        ..Done::default()
+    };
+    close(planned, How::Dropped("no program does it"))?;
     assert_eq!(state(planned)?, State::Live);
-    close(pushed, "done")?;
+    close(pushed, How::Done(program))?;
     assert_eq!(state(pushed)?, State::Ended(End::Moved(Ending::Built)));
-    let ended = desk.notes()?.note(pushed)?.moved.clone().ok_or("who ended it")?;
+    let ended = desk
+        .notes()?
+        .note(pushed)?
+        .moved
+        .clone()
+        .ok_or("who ended it")?;
     assert_eq!(ended.at, AT.parse()?, "the time its write's events record");
 
     let refused = desk.note(Some("gh pr"), true)?;
@@ -253,12 +335,18 @@ fn a_live_note_gets_its_row_and_the_row_closed_as_done_ends_it() -> Outcome {
                     to: why,
                     because: "a decision says otherwise",
                 },
-                Signature { by: "reader", at: now },
+                Signature {
+                    by: "reader",
+                    at: now,
+                },
                 &co.config.approvals,
             )?
             .1,
     )?;
-    close(refused, "done")?;
-    assert_eq!(state(refused)?, State::Ended(End::Moved(Ending::Overturned)));
+    close(refused, How::Done(program))?;
+    assert_eq!(
+        state(refused)?,
+        State::Ended(End::Moved(Ending::Overturned))
+    );
     Ok(())
 }

@@ -1,1 +1,0 @@
-- **"CI passed" comes only once every workflow of a head has ended,** also one that has listed no job yet. `co pr state`, `co pr merge` and the notice to a pull request's author read the same answer, and name such a workflow as `still running: workflow <name>`. A head without any workflow counts as passed a minute after its last check.

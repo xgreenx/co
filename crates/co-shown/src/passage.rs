@@ -1,10 +1,21 @@
 //! A longer text of the company's records as the owner's page shows it, with its lines.
 
-use co_core::{AsSeen, Repo};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    AsSeen,
+    Repo,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::line::{Held, Received};
-use crate::page::PageScreen;
+use crate::{
+    line::{
+        Held,
+        Received,
+    },
+    page::PageScreen,
+};
 
 /// A text the page may show whole, its line breaks and indents kept, with no mark in it that turns or hides text.
 /// [`Passage::of`] alone judges a text; over the socket a passage keeps its shape, and is not judged again. Markup
@@ -21,7 +32,12 @@ pub(crate) struct PassageError;
 impl Passage {
     /// `text` whole; held where the page may not show it. It is judged together with the headings it stands under,
     /// `above`, over all its lines at once: a name broken over two of them is a name.
-    pub fn of(text: &str, above: &[&str], screen: &PageScreen, repos: &[Repo]) -> Result<Passage, Held> {
+    pub fn of(
+        text: &str,
+        above: &[&str],
+        screen: &PageScreen,
+        repos: &[Repo],
+    ) -> Result<Passage, Held> {
         if screen.names(above.iter().copied().chain([text]), repos) {
             return Err(Held::Unnamed);
         }
@@ -41,7 +57,9 @@ impl TryFrom<Received> for Passage {
     type Error = PassageError;
 
     fn try_from(Received(text): Received) -> Result<Passage, PassageError> {
-        (text.shown() == text).then_some(Passage(text)).ok_or(PassageError)
+        (text.shown() == text)
+            .then_some(Passage(text))
+            .ok_or(PassageError)
     }
 }
 

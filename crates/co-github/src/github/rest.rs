@@ -1,15 +1,42 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Conclusion, PrState, Repo, Sha};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use co_core::{
+    Conclusion,
+    PrState,
+    PullRequestRef,
+    Repo,
+    Sha,
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
-use crate::github::actions::{ActionsRun, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
-use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Compare, FileDiff, GitHubReview, Note, WrittenBy};
-use crate::github::stamp::Stamp;
-use crate::github::state::ReviewState;
+use crate::github::{
+    actions::{
+        ActionsRun,
+        Issue,
+        JobAttempt,
+        RunEvent,
+        RunStand,
+        RunStatus,
+        WorkflowRun,
+    },
+    graphql::{
+        Author,
+        Post,
+    },
+    pull_request::{
+        Compare,
+        FileDiff,
+        GitHubReview,
+        Note,
+        WrittenBy,
+    },
+    stamp::Stamp,
+    state::ReviewState,
+};
 
 /// A commit by its sha: a parent, a PR's head, a line of a PR's commits.
 #[derive(Debug, Deserialize)]
@@ -23,16 +50,41 @@ pub(crate) struct GitCommit {
     pub(crate) parents: Vec<CommitName>,
 }
 
+/// A PR as GitHub's list of PRs names it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Listed {
+    pub(crate) html_url: PullRequestRef,
+}
+
 /// A repository.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Repository {
     pub(crate) default_branch: String,
 }
 
+/// A rule of a ruleset that applies to a branch.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BranchRule {
+    #[serde(rename = "type")]
+    pub(crate) _kind: String,
+}
+
+/// A branch, as far as its protection.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Branch {
+    pub(crate) protected: bool,
+}
+
 /// How a compare's head stands to its base.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Standing {
     pub(crate) status: Side,
+}
+
+/// How many commits a compare's head has that its base lacks.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Ahead {
+    pub(crate) ahead_by: u64,
 }
 
 /// A compare's `status`.
@@ -203,7 +255,10 @@ impl From<Review> for GitHubReview {
             state: review.state,
             bot,
             association: writer.association(),
-            author: writer.user.map(|user| user.login.to_string()).unwrap_or_default(),
+            author: writer
+                .user
+                .map(|user| user.login.to_string())
+                .unwrap_or_default(),
             id: review.id,
             at: review.submitted_at.map(|stamp| stamp.0),
         }
@@ -302,6 +357,7 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            head_repo: self.head_repo(),
             head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
@@ -338,6 +394,13 @@ pub(crate) enum ApprovalState {
 }
 
 impl Run {
+    /// The repo it came from, lowercase; empty once that is gone.
+    fn head_repo(&self) -> String {
+        let from = self.head_repository.as_ref();
+        from.map(|repo| repo.full_name.to_lowercase())
+            .unwrap_or_default()
+    }
+
     /// How it ended; none while its latest attempt goes on.
     pub(crate) fn ended(&self) -> Option<Conclusion> {
         (self.status == RunStatus::Completed).then(|| self.conclusion.clone())?
@@ -346,7 +409,11 @@ impl Run {
 
 impl RunStand {
     /// The run that `ended` so, and `waits` for an approval or not, with the `answers` given.
-    pub(crate) fn of(ended: Option<Conclusion>, waits: bool, answers: Vec<Approval>) -> RunStand {
+    pub(crate) fn of(
+        ended: Option<Conclusion>,
+        waits: bool,
+        answers: Vec<Approval>,
+    ) -> RunStand {
         let (mut approved, mut rejected) = (Vec::new(), Vec::new());
         for Approval { state, user, .. } in answers {
             let by = user.map(|user| user.login.to_string()).unwrap_or_default();
@@ -368,11 +435,8 @@ impl RunStand {
 impl From<Run> for ActionsRun {
     fn from(run: Run) -> Self {
         Self {
+            head_repo: run.head_repo(),
             path: run.path,
-            head_repo: run
-                .head_repository
-                .map(|repo| repo.full_name.to_lowercase())
-                .unwrap_or_default(),
             head_branch: run.head_branch.unwrap_or_default(),
             head_sha: run.head_sha,
             status: run.status,

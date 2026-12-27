@@ -2,25 +2,46 @@
 
 use std::sync::Arc;
 
-use co_core::{At, Clock as _};
-use co_core::{Build, Config, DecisionId, Refusal, SystemClock, WATCHER};
-use co_github::Carry;
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken};
-use co_messages::msg::question::{Decides, OwnersAnswer};
-use co_messages::question::About;
+use co_core::{
+    At,
+    Build,
+    Clock as _,
+    DecisionId,
+    Refusal,
+    SystemClock,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
+    Spoken,
+    Wanted,
+};
+use co_messages::{
+    msg::question::{
+        Decides,
+        OwnersAnswer,
+    },
+    question::About,
+};
 use co_review::company::Company;
-use co_review::holds::Untold;
-use co_store::Plan;
-use co_store::roster::Session;
-use co_store::store::{Store, Write};
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::{
+    settings::Settings,
+    store::{
+        Store,
+        Write,
+    },
+    task::Tasks as _,
+};
 
 /// The ledger of the daemon's store.
 pub struct LedgerDecides {
     /// The store.
     pub store: Arc<Store>,
     /// The build's tables: the credential patterns a decision is checked for.
-    pub config: Config,
+    pub settings: Settings,
     /// The build.
     pub build: Build,
 }
@@ -29,12 +50,11 @@ impl LedgerDecides {
     /// The reach of an answer to a question about `about`: its row, or the whole task where it names none or its row
     /// left the plan. It ends with the task at the latest.
     fn reach(about: &About, write: &Write<'_>) -> Result<Reach, Refusal> {
-        let plan = write.text(about.task.as_str(), TaskFile::Plan)?;
-        let plan = Plan::from(plan.as_str());
+        let plan = write.plan(about.task.as_str())?;
         let named = about
             .row
             .iter()
-            .filter(|name| plan.rows().iter().any(|row| name.names(row)));
+            .filter(|name| plan.every().iter().any(|row| name.names(row)));
         let level = Level::Task {
             task: about.task.clone(),
             rows: named.cloned().collect(),
@@ -72,23 +92,14 @@ impl Decides for LedgerDecides {
                     way: said.way,
                 }),
                 keeps: None,
+                wanted: Some(Wanted::Unsaid),
             };
-            let checked = draft.checked(&self.config.approvals, &*write)?;
+            let set = self.settings.now();
+            let checked = draft.checked(&set.config.approvals, &*write)?;
             let now: At = SystemClock.now().into();
             let (decision, line) = ledger.add(checked, now)?;
             write.add_rows(&[line], "decision")?;
-            let company = Company {
-                config: &self.config,
-                build: &self.build,
-                store: self.store.as_ref(),
-                session: Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                },
-                carry: Box::new(None::<Carry<'_>>),
-                holds: Box::new(Untold),
-                questions: Box::new(Untold),
-            };
+            let company = Company::watcher(&set.config, &set.build, self.store.as_ref());
             // The decision stands; its page is printed again with the task's next change.
             if let Err(error) = company.print_decisions(write, about.task.as_str()) {
                 tracing::warn!(%error, task = %about.task, "the page of a task's decisions stays as it was");

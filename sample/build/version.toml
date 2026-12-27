@@ -1,0 +1,3 @@
+# How `co version` tries a version and looks at it once it serves.
+trial = []
+look = []

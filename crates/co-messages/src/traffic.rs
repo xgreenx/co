@@ -2,11 +2,21 @@
 
 use std::time::Duration;
 
-use co_core::daemon::Route;
-use co_core::{At, MemberName, TaskId};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    MemberName,
+    TaskId,
+    daemon::Route,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::envelope::{Kind, MessageId};
+use crate::envelope::{
+    Kind,
+    MessageId,
+};
 
 /// `msg.traffic`: the open asks and the messages of the last two days.
 pub struct TrafficRoute;
@@ -31,20 +41,26 @@ impl Route for TrafficRoute {
 pub enum Start {
     /// With the first at this moment or later.
     Since(At),
-    /// With the first logged after this one, the last of the answer before; the whole [`TrafficRoute::WINDOW`] where
-    /// that one is out of it. The asks that are [`Waits::Old`] are counted alone, since they change seldom.
-    After(MessageId),
+    /// As [`Start::Since`], without the asks: for a caller that `page.stream` tells of each.
+    MessagesSince(At),
+}
+
+impl Start {
+    /// Whether the answer tells of the open asks.
+    pub(crate) fn asks(self) -> bool {
+        match self {
+            Start::Since(_) => true,
+            Start::MessagesSince(_) => false,
+        }
+    }
 }
 
 /// What `msg.traffic` answers. A message that names what the page never shows is left out, and so is each that answers
 /// it, follows it or hands it on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moves {
-    /// The open asks, however old, by the member that owes the answer: every one, but for those counted in `older`.
+    /// The open asks, however old, by the member that owes the answer; none for a caller that asks for the messages alone.
     pub asks: Vec<OpenAsk>,
-    /// How many that are [`Waits::Old`] an answer to [`Start::After`] leaves out; none where `asks` lists them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub older: Option<usize>,
     /// The messages, in the order logged, at most [`TrafficRoute::MOST`].
     pub messages: Vec<Moved>,
     /// Whether more are logged after the last of them.

@@ -2,25 +2,57 @@
 //! of that author: changes to answer, its self-review, a conflict, a failed check, or a draft to end. Who leads its task
 //! hears of it once, and decides whether another member goes on with it or it closes.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, StaffLimits};
-use co_github::github::GitHub;
-use co_github::{Carry, CarryError, Ci, GitHubError, Known, MergeState, MergeStatus, ReviewDecision};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_store::index::Index;
-use co_store::raised::TaskQuestions;
-use co_store::roster::Roster;
-use co_store::task::{Task, Who};
+use co_core::{
+    Decision,
+    MANAGER,
+    PrState,
+    PullRequestRef,
+    StaffLimits,
+};
+use co_github::{
+    Answers,
+    Carry,
+    CarryError,
+    Ci,
+    Known,
+    MergeState,
+    MergeStatus,
+    ReviewDecision,
+    github::GitHub,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
+use co_store::{
+    index::Index,
+    raised::TaskQuestions,
+    roster::Roster,
+    settings::Settings,
+    task::{
+        Task,
+        Who,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    PassError,
+    RETRY,
+    Tell,
+};
 
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -32,27 +64,18 @@ pub struct Authorless<G> {
     /// The log that holds the open questions.
     pub sends: WatcherSends,
     /// Who is off.
-    pub limits: StaffLimits,
+    pub settings: Settings,
     /// GitHub, which tells how each request stands.
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
     pub known: Known,
+    /// Whether the last pass left a request unread, as its account's limit was used up.
+    pub unread: bool,
 }
 
 /// The requests told of and still without their author, by link, each with that author's session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AuthorlessTold(BTreeMap<String, String>);
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum AuthorlessError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-}
 
 /// An open request whose author is off or has left.
 struct Orphan {
@@ -70,11 +93,16 @@ struct Orphan {
 
 impl Orphan {
     /// Those of `index`, each once, by the task it belongs to.
-    fn all(index: &Index, roster: &Roster, limits: &StaffLimits, questions: &TaskQuestions) -> Vec<Orphan> {
+    fn all(
+        index: &Index,
+        roster: &Roster,
+        limits: &StaffLimits,
+        questions: &TaskQuestions,
+    ) -> Vec<Orphan> {
         let gone = roster.gone(limits);
         let mut orphans = Vec::new();
         for task in index.open() {
-            for (pr, author) in task.unsettled_links() {
+            for (pr, author) in task.unsettled_pr_links() {
                 let author = task.member_id(author);
                 // A person outside the company wrote it, and its member only follows it.
                 if !gone.contains(author) || task.outside.contains_key(pr) {
@@ -115,7 +143,9 @@ impl Orphan {
         let mut turns = self.task.turns(carry);
         if let Some(turn) = turns.turn(&self.pr)?.filter(|turn| turn.who == Who::Author) {
             let reviews = turns.reviews(&self.pr, turn.sha.as_ref())?;
-            let changes = reviews.values().any(|verdict| verdict.decision == Decision::Changes);
+            let changes = reviews
+                .values()
+                .any(|verdict| verdict.decision == Decision::Changes);
             asks.push(match changes {
                 true => "its changes wait for an answer",
                 false => "its self-review is missing",
@@ -128,7 +158,10 @@ impl Orphan {
             MergeStatus::Draft => asks.push("it is a draft"),
             MergeStatus::Dirty => asks.push("it conflicts with its base"),
             MergeStatus::Behind => asks.push("its base has to be merged in"),
-            MergeStatus::Clean | MergeStatus::Unstable | MergeStatus::Blocked | MergeStatus::Unknown => {}
+            MergeStatus::Clean
+            | MergeStatus::Unstable
+            | MergeStatus::Blocked
+            | MergeStatus::Unknown => {}
         }
         if ci.is_some_and(Ci::red) {
             asks.push("a check failed");
@@ -139,32 +172,55 @@ impl Orphan {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
     const NAME: &'static str = "authorless";
+    const EVERY: Duration = PACE;
     type Told = AuthorlessTold;
-    type Error = AuthorlessError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.unread.then(|| now + RETRY)
     }
 
-    fn pass(&mut self, told: &mut AuthorlessTold, _: Timestamp) -> Result<Vec<Tell>, AuthorlessError> {
+    fn pass(
+        &mut self,
+        told: &mut AuthorlessTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        self.unread = false;
         let ids = self.staff.read(|index, _| index.ids())?;
-        let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
-        let mut orphans = self
-            .staff
-            .read(|index, roster| Orphan::all(index, roster, &self.limits, &questions))?;
+        let questions = self
+            .sends
+            .room
+            .read(|mailroom| mailroom.questions().of(&ids));
+        let mut orphans = self.staff.read(|index, roster| {
+            Orphan::all(index, roster, &self.settings.now().limits, &questions)
+        })?;
         told.0.retain(|link, author| {
-            let still = |orphan: &Orphan| orphan.author == *author && orphan.pr.to_string() == *link;
+            let still = |orphan: &Orphan| {
+                orphan.author == *author && orphan.pr.to_string() == *link
+            };
             orphans.iter().any(still)
         });
-        orphans.retain(|orphan| !orphan.rests && !told.0.contains_key(&orphan.pr.to_string()));
+        orphans.retain(|orphan| {
+            !orphan.rests && !told.0.contains_key(&orphan.pr.to_string())
+        });
         if orphans.is_empty() {
             return Ok(Vec::new());
         }
-        let prs: Vec<PullRequestRef> = orphans.iter().map(|orphan| orphan.pr.clone()).collect();
-        let (states, checks) = (self.github.merge_states(&prs)?, self.github.checks(&prs)?);
+        let prs: Vec<PullRequestRef> =
+            orphans.iter().map(|orphan| orphan.pr.clone()).collect();
+        let (states, unread) =
+            Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart();
+        let (checks, unchecked) =
+            Answers::past_limit(self.github.checks(&prs), &prs)?.apart();
+        self.unread = !(unread.is_empty() && unchecked.is_empty());
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        carry.expect(&prs.iter().collect::<Vec<_>>());
         let mut lines: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         for orphan in orphans {
+            if let Some(error) = unread.why(&orphan.pr).or(unchecked.why(&orphan.pr)) {
+                tracing::warn!(pr = %orphan.pr, %error, "authorless: the request was not read, so it stays untold");
+                continue;
+            }
             let Some(state) = states.get(&orphan.pr) else {
                 tracing::warn!(pr = %orphan.pr, "authorless: GitHub did not tell the request");
                 continue;
@@ -187,11 +243,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
                 lead,
                 ..
             } = orphan;
-            let row = task
-                .pr_rows
-                .get(&pr)
-                .map(|row| format!(" row `{row}`"))
-                .unwrap_or_default();
+            let row = match task.rows_of(&pr) {
+                [] => String::new(),
+                [row] => format!(" row `{row}`"),
+                rows => format!(" rows `{}`", rows.join("`, `")),
+            };
             let line = format!("- {}{row}, {pr}: {}.", task.id, asks.join(", "));
             lines.entry((lead, gone)).or_default().push(line);
             told.0.insert(pr.to_string(), author);

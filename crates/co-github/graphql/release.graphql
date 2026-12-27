@@ -1,5 +1,5 @@
 # The release of a tag: null where there is none. A draft has no tag yet, so GitHub names none for it.
-query($owner: String!, $name: String!, $tag: String!) {
+query Release($owner: String!, $name: String!, $tag: String!) {
   repository(owner: $owner, name: $name) {
     release(tagName: $tag) { isDraft }
   }

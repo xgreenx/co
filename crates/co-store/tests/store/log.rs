@@ -1,13 +1,24 @@
 //! A log as one commit of the tasks branch holds it: the message log's older files by number, then its current file,
 //! and nothing appended since.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::symlink;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write,
+    os::unix::fs::symlink,
+};
 
-use co_fixtures::github::Repo as _;
-use co_fixtures::store::GitStore;
-use co_store::store::{CURRENT, MESSAGES, StoreError};
+use co_fixtures::{
+    github::Repo as _,
+    store::GitStore,
+};
+use co_store::store::{
+    CURRENT,
+    MESSAGES,
+    StoreError,
+};
 
 #[test]
 fn a_log_at_a_commit_holds_the_lines_committed_by_then_older_files_first() {
@@ -33,7 +44,9 @@ fn a_log_at_a_commit_holds_the_lines_committed_by_then_older_files_first() {
     fs::write(folder.join("11.jsonl"), "{\"n\": 99}\n").expect("an older file since");
     let store = fixture.store();
     assert_eq!(
-        store.read_log_at(MESSAGES, &commit).expect("the log at the commit"),
+        store
+            .read_log_at(MESSAGES, &commit)
+            .expect("the log at the commit"),
         "{\"n\": 9}\n{\"n\": 10}\n{\"n\": 11}\n"
     );
     assert!(
@@ -50,12 +63,20 @@ fn a_commit_without_the_log_holds_an_empty_one_and_a_task_log_has_no_older_files
     let task = fixture.root().join("T-0001");
     fs::create_dir(&task).expect("a task's folder");
     fs::write(task.join(CURRENT), "{\"kind\": \"created\"}\n").expect("its log");
-    fs::write(task.join("1.jsonl"), "{\"kind\": \"older\"}\n").expect("a file named as an older log");
+    fs::write(task.join("1.jsonl"), "{\"kind\": \"older\"}\n")
+        .expect("a file named as an older log");
     fixture.root().commit_paths(&["."], "task");
     let (store, commit) = (fixture.store(), fixture.head());
-    assert_eq!(store.read_log_at(MESSAGES, &commit).expect("no message log"), "");
     assert_eq!(
-        store.read_log_at("T-0001", &commit).expect("the task's log"),
+        store
+            .read_log_at(MESSAGES, &commit)
+            .expect("no message log"),
+        ""
+    );
+    assert_eq!(
+        store
+            .read_log_at("T-0001", &commit)
+            .expect("the task's log"),
         "{\"kind\": \"created\"}\n"
     );
 }

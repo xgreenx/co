@@ -1,23 +1,48 @@
 //! `msg.taken`: a member has a message and says no more to it. It is one line of the mailroom's log and no message, and
 //! the sender finds it in `co next`.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
-use co_core::company::{OWNER, OWNER_WORD};
-use co_core::daemon::Route;
-use co_core::{At, QuestionId, Refusal, WATCHER};
+use co_core::{
+    At,
+    QuestionId,
+    Refusal,
+    WATCHER,
+    company::{
+        OWNER,
+        OWNER_WORD,
+    },
+    daemon::Route,
+};
 use co_store::called::called;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::answer::{Answer, Asking};
-use crate::envelope::MessageId;
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::Record;
-use crate::messages::taken::Taken;
-use crate::msg::notices::{NoticeError, WatcherSends};
-use crate::msg::reads::Reading;
-use crate::send::Sending;
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::MessageId,
+    messages::{
+        mailroom::Mailroom,
+        record::Record,
+        taken::Taken,
+    },
+    msg::{
+        notices::{
+            NoticeError,
+            WatcherSends,
+        },
+        reads::Reading,
+    },
+    send::Sending,
+};
 
 /// `msg.taken`: the caller has a message.
 pub struct TakenRoute;
@@ -68,7 +93,10 @@ impl Answer<TakenRoute> for Sending {
             at: self.now(),
         };
         self.room
-            .append(|_| Ok::<_, Refusal>((vec![Record::Taken(taken)], ())), |_, ()| ())
+            .append(
+                |_| Ok::<_, Refusal>((vec![Record::Taken(taken)], ())),
+                |_, ()| (),
+            )
             .map_err(|e| e.or(|e| Refusal::new(format!("the mark did not log: {e}"))))?;
         Ok(Marked {
             sender: reach.directory.label(to).to_owned(),
@@ -100,7 +128,10 @@ impl WatcherSends {
             return Ok(());
         }
         self.room
-            .append(|mailroom| Ok::<_, NoticeError>((records(mailroom), ())), |_, ()| ())
+            .append(
+                |mailroom| Ok::<_, NoticeError>((records(mailroom), ())),
+                |_, ()| (),
+            )
             .map_err(|e| e.or(NoticeError::from))
     }
 }

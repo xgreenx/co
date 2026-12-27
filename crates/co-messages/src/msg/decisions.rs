@@ -1,29 +1,84 @@
-//! `msg.decisions`: the owner's decisions that hold for a member's open rows. A new one reaches the member once, as a
-//! notice of the watcher's, and a line of the message log keeps how far it was told.
+//! `msg.decisions`: the owner's decisions that hold for a member's open rows, and new ones that hold wider than for one
+//! task. A new one reaches the member once, as a notice of the watcher's, and a line of the message log keeps how far it was told.
 
-use std::collections::{BTreeSet, HashMap};
-use std::fmt;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::Route;
-use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId, Whole as _};
-use co_ledger::decisions::{Held, Ledger, Level, Line, Moment, OwnRows, Since, WORDS_DECIDE};
-use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, ReadStore};
-use co_store::task::{TaskFile, Tasks};
-use co_store::{Plan, Row};
+use co_core::{
+    At,
+    Build,
+    Clock,
+    CompanySession,
+    FileStamp,
+    HookRoom,
+    Refusal,
+    TaskId,
+    Whole as _,
+    company::OWNER,
+    daemon::Route,
+};
+use co_ledger::{
+    Projects,
+    decisions::{
+        Heard,
+        Held,
+        KeptLedger,
+        Ledger,
+        Level,
+        Line,
+        Moment,
+        OwnRows,
+        ReadLedger,
+        Since,
+        WORDS_DECIDE,
+        Work,
+    },
+};
+use co_store::{
+    Plan,
+    log::LogRow as _,
+    stamp::UtcDay as _,
+    store::{
+        CURRENT,
+        ReadStore,
+    },
+    task::Tasks as _,
+};
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::answer::{Answer, Asking};
-use crate::members::KeptStaff;
-use crate::messages::WatcherNotice;
-use crate::messages::record::{Record, Wake};
-use crate::messages::room::Room;
-use crate::messages::shown::DecisionsShown;
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    members::{
+        KeptStaff,
+        Staff as _,
+    },
+    messages::{
+        WatcherNotice,
+        record::{
+            Record,
+            Wake,
+        },
+        room::Room,
+        shown::DecisionsShown,
+    },
+};
 
 /// `msg.decisions`: the text of the decisions that hold for the caller's open rows, which counts as shown; none when
 /// there is none, or for the new ones, which come as a message.
@@ -41,7 +96,8 @@ impl Route for DecisionsRoute {
 pub enum DecisionsAsk {
     /// Those the caller was not shown: all that hold, for one that nothing was ever shown to. They come as a message.
     New,
-    /// All that hold, for a session that starts without its earlier context, within the room of its text.
+    /// All that hold for the rows that go on, for a session that starts without its earlier context, within the room of
+    /// its text.
     InForce(HookRoom),
 }
 
@@ -59,8 +115,13 @@ pub trait Decisions: Send + Sync {
     /// Sends `member` a notice of those it was not shown, if there is any, recorded as shown with it; the decisions log
     /// as far as it was read, none while there is none.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal>;
-    /// The text of all that hold for `member`'s open rows, within `room`, recorded as shown; none when there is none.
-    fn in_force(&self, member: &CompanySession, room: HookRoom) -> Result<Option<String>, Refusal>;
+    /// The text of all that hold for those of `member`'s open rows that no stop of the owner's holds, within `room`,
+    /// recorded as shown, and the names of the stopped ones; none when there is neither.
+    fn in_force(
+        &self,
+        member: &CompanySession,
+        room: HookRoom,
+    ) -> Result<Option<String>, Refusal>;
 }
 
 /// The decisions of the company's store, their log and each plan read again only once it changed.
@@ -69,12 +130,12 @@ pub struct StoreDecisions {
     store: Arc<ReadStore>,
     /// The tasks each member is on.
     staff: Arc<KeptStaff>,
+    /// Which project each repository is part of.
+    build: Build,
     /// The daemon's mailroom, which keeps how far each member was shown them.
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
-    read: Mutex<Option<Read>>,
-    /// The plans of the open tasks as last read.
-    plans: Mutex<HashMap<TaskId, KeptPlan>>,
+    ledger: KeptLedger,
     /// Each member's last look for new ones.
     looked: Mutex<HashMap<CompanySession, Looked>>,
 }
@@ -86,20 +147,8 @@ struct Looked {
     log: Option<LogEnd>,
 }
 
-/// The log as one read found it.
-struct Read {
-    stamp: FileStamp,
-    ledger: Arc<Ledger>,
-}
-
-/// A plan as one read found it.
-struct KeptPlan {
-    stamp: FileStamp,
-    rows: Arc<[Row]>,
-}
-
-/// The plan rows of each open task a member is on.
-type Plans = Vec<(TaskId, Arc<[Row]>)>;
+/// The plan of each open task a member is on.
+type Plans = Vec<(TaskId, Arc<Plan>)>;
 
 /// What a member is shown now, and the line that records it.
 struct Look {
@@ -108,6 +157,8 @@ struct Look {
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
     shown: DecisionsShown,
+    /// Its open rows that a stop of the owner's holds, whose decisions wait.
+    stopped: OwnRows,
     plans: Plans,
 }
 
@@ -116,41 +167,27 @@ impl StoreDecisions {
     pub fn of(
         store: Arc<ReadStore>,
         staff: Arc<KeptStaff>,
+        build: Build,
         room: Arc<Room>,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> StoreDecisions {
         StoreDecisions {
+            ledger: KeptLedger::of(Arc::clone(&store)),
             store,
             staff,
+            build,
             room,
             clock,
-            read: Mutex::default(),
-            plans: Mutex::default(),
             looked: Mutex::default(),
         }
     }
 
-    /// The decisions as the log holds them now, and where it ends; empty without a log. The file is stamped before it
-    /// is read, so a line written meanwhile has the next look read it again.
+    /// The decisions as the log holds them now, and where it ends; empty without a log.
     fn ledger(&self) -> Result<(Arc<Ledger>, Option<LogEnd>), Refusal> {
-        let file = self.store.root().join(Line::FOLDER).join(CURRENT);
-        let stamp = match FileStamp::of(&file) {
-            Ok(Some(stamp)) => stamp,
-            Ok(None) => return Ok((Arc::default(), None)),
-            Err(error) => return Err(Refusal::new(format!("the decisions log does not read: {error}"))),
-        };
-        let end = Some(LogEnd {
-            file,
+        let ReadLedger { ledger, stamp } = self.ledger.read()?;
+        let end = stamp.map(|stamp| LogEnd {
+            file: self.store.root().join(Line::FOLDER).join(CURRENT),
             end: stamp.length,
-        });
-        let mut read = self.read.lock().whole();
-        if let Some(read) = read.as_ref().filter(|read| read.stamp == stamp) {
-            return Ok((Arc::clone(&read.ledger), end));
-        }
-        let ledger = Arc::new(Ledger::of(&*self.store)?);
-        *read = Some(Read {
-            stamp,
-            ledger: Arc::clone(&ledger),
         });
         Ok((ledger, end))
     }
@@ -160,49 +197,46 @@ impl StoreDecisions {
         let Some(file) = self.store.journal()? else {
             return Ok(None);
         };
-        FileStamp::of(&file).map_err(|error| Refusal::new(format!("the store's journal does not read: {error}")))
+        FileStamp::of(&file).map_err(|error| {
+            Refusal::new(format!("the store's journal does not read: {error}"))
+        })
     }
 
     /// The plan rows of each open task `member` is on, and the open ones it owns. A plan that does not read has none.
     fn rows(&self, member: &CompanySession) -> Result<(OwnRows, Plans), Refusal> {
         let named: Vec<(TaskId, String)> = self.staff.read(|index, _| {
-            let named = index
-                .open()
-                .filter_map(|task| Some((task.id.parse().ok()?, task.names.get(member.as_str())?.clone())));
+            let named = index.open().filter_map(|task| {
+                Some((
+                    task.id.parse().ok()?,
+                    task.names.get(member.as_str())?.clone(),
+                ))
+            });
             named.collect()
         })?;
-        let mut kept = self.plans.lock().whole();
         let (mut own, mut plans) = (OwnRows::default(), Vec::new());
         for (task, name) in named {
-            match self.plan(&mut kept, &task) {
-                Ok(rows) => {
-                    own.add(&task, &rows, &name);
-                    plans.push((task, rows));
+            match self.plan(&task) {
+                Ok(plan) => {
+                    own.add(&task, plan.every(), &name);
+                    plans.push((task, plan));
                 }
-                Err(error) => tracing::warn!(%task, %error, "co daemon: a plan does not read; its decisions wait"),
+                Err(error) => {
+                    tracing::warn!(%task, %error, "co daemon: a plan does not read; its decisions wait")
+                }
             }
         }
         Ok((own, plans))
     }
 
-    /// The rows of `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped
-    /// before it is read, so one written meanwhile is read again.
-    fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
-        let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
-        let stamp = FileStamp::of(&file)
-            .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?
-            .ok_or_else(|| Refusal::new(format!("{} is missing", file.display())))?;
-        if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
-            return Ok(Arc::clone(&kept.rows));
+    /// `task`'s plan; refused where its file is missing or empty.
+    fn plan(&self, task: &TaskId) -> Result<Arc<Plan>, Refusal> {
+        let plan = self.store.plan(task.as_str())?;
+        match plan.text().is_empty() {
+            true => Err(Refusal::new(format!(
+                "the plan of {task} is missing or empty"
+            ))),
+            false => Ok(plan),
         }
-        let plan = Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str());
-        let rows: Arc<[Row]> = plan.rows().into();
-        let kept = KeptPlan {
-            stamp,
-            rows: Arc::clone(&rows),
-        };
-        plans.insert(task.clone(), kept);
-        Ok(rows)
     }
 
     /// `member`'s look at `now`.
@@ -211,11 +245,19 @@ impl StoreDecisions {
         let last = self
             .room
             .read(|mailroom| mailroom.decisions_shown(member.as_str()).cloned());
-        let (rows, plans) = self.rows(member)?;
+        let (mut rows, plans) = self.rows(member)?;
+        let roster = self.store.roster()?;
+        let stopped = match &roster.hold {
+            Some(hold) => {
+                rows.take_held(|task, row| hold.holds(task.as_str(), &row.to_string()))
+            }
+            None => OwnRows::default(),
+        };
         let shown = DecisionsShown {
             member: member.as_str().to_owned(),
             up_to: ledger.lines(),
             rows,
+            wide: Some(ledger.lines()),
             at: At::exact(now),
         };
         Ok(Look {
@@ -223,25 +265,65 @@ impl StoreDecisions {
             log,
             last,
             shown,
+            stopped,
             plans,
         })
     }
 
     /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
-    fn held<'l>(&self, look: &'l Look, since: Option<Since<'_>>, now: Timestamp) -> Vec<Held<'l>> {
-        let moment = look.plans.iter().fold(
-            Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date()),
-            |moment, (task, rows)| moment.open(task, Arc::clone(rows)),
-        );
-        look.ledger.unseen(&look.shown.rows, since, &moment)
+    fn held<'l>(
+        &self,
+        look: &'l Look,
+        since: Option<Since<'_>>,
+        now: Timestamp,
+    ) -> Vec<Held<'l>> {
+        look.ledger
+            .unseen(&look.shown.rows, since, &self.moment(look, now))
     }
 
-    /// Logs `shown`, and with it a notice of `text`, unless another look recorded one since `last`; whether it did.
+    /// `now`, with the plans `look` read.
+    fn moment(&self, look: &Look, now: Timestamp) -> Moment<'_, ReadStore> {
+        look.plans.iter().fold(
+            Moment::at(&*self.store, now.utc_day()),
+            |moment, (task, plan)| moment.open(task, Arc::clone(plan)),
+        )
+    }
+
+    /// Of `look`'s decisions those that hold for `member` wider than for one task and came since it last heard of such
+    /// ones; none for a member that never did, whose start tells how many there are.
+    fn wide<'l>(
+        &self,
+        member: &CompanySession,
+        look: &'l Look,
+        now: Timestamp,
+    ) -> Result<Vec<Held<'l>>, Refusal> {
+        let last = look.last.as_ref().and_then(|last| last.wide);
+        let Some(up_to) = last.filter(|up_to| *up_to < look.ledger.lines()) else {
+            return Ok(Vec::new());
+        };
+        let projects = Projects::of(&self.build)?;
+        let work = self.staff.read(|index, _| {
+            Work::of(
+                index
+                    .open()
+                    .filter(|task| task.names.contains_key(member.as_str())),
+                &projects,
+            )
+        })?;
+        let directory = self.staff.reach()?.directory;
+        let heard = Heard {
+            name: directory.label(member.as_str()),
+            up_to,
+        };
+        Ok(look.ledger.unheard(&work, heard, &self.moment(look, now)))
+    }
+
+    /// Logs `shown`, and with it a notice of each of `texts`, unless another look recorded one since `last`; whether it did.
     fn record(
         &self,
         shown: DecisionsShown,
         last: Option<&DecisionsShown>,
-        text: Option<String>,
+        texts: Vec<String>,
     ) -> Result<bool, Refusal> {
         self.room
             .append(
@@ -249,11 +331,16 @@ impl StoreDecisions {
                     if mailroom.decisions_shown(&shown.member) != last {
                         return Ok::<_, Refusal>((Vec::new(), false));
                     }
-                    let notice = text.map(|text| WatcherNotice::to_member(&shown.member, text, shown.at, Wake::Ride));
-                    let mut records: Vec<Record> = notice
-                        .map(|notice| Record::Sent(notice.sent(mailroom.next_id())))
-                        .into_iter()
-                        .collect();
+                    let notice = |text| {
+                        WatcherNotice::to_member(
+                            &shown.member,
+                            text,
+                            shown.at,
+                            Wake::Ride,
+                        )
+                    };
+                    let mut records: Vec<Record> =
+                        mailroom.numbered(texts.into_iter().map(notice));
                     records.push(Record::DecisionsShown(shown));
                     Ok((records, true))
                 },
@@ -269,23 +356,30 @@ impl Decisions for StoreDecisions {
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
         let journal = self.journal()?;
         let looked = self.looked.lock().whole();
-        if let Some(looked) = looked.get(member).filter(|last| Some(last.journal) == journal) {
+        if let Some(looked) = looked
+            .get(member)
+            .filter(|last| Some(last.journal) == journal)
+        {
             return Ok(looked.log.clone());
         }
         drop(looked);
         let now = self.clock.now();
         let look = self.look(member, now)?;
         let held = self.held(&look, look.last.as_ref().map(DecisionsShown::since), now);
+        let wide = self.wide(member, &look, now)?;
+        let lists = [(Which::New, &held), (Which::Wide, &wide)]
+            .map(|(which, held)| List { which, held });
+        let texts = lists
+            .iter()
+            .filter_map(|list| list.within(HookRoom::hook().half()));
+        let texts: Vec<String> = texts.collect();
         // A row given up is no news, but a row that comes back to its owner is.
-        let list = List {
-            which: Which::New,
-            held: &held,
-        };
-        let text = list.within(HookRoom::hook().half());
-        let rows_kept = look.last.as_ref().is_some_and(|last| last.rows == look.shown.rows);
-        let news = text.is_some() || !rows_kept;
+        let last = look.last.as_ref();
+        let kept =
+            last.is_some_and(|last| last.rows == look.shown.rows && last.wide.is_some());
+        let news = !texts.is_empty() || !kept;
         // Where another look came first, which may have read less, the next post looks again.
-        let told = !news || self.record(look.shown, look.last.as_ref(), text)?;
+        let told = !news || self.record(look.shown, look.last.as_ref(), texts)?;
         if let Some(journal) = journal.filter(|_| told) {
             let looked = Looked {
                 journal,
@@ -296,24 +390,46 @@ impl Decisions for StoreDecisions {
         Ok(look.log)
     }
 
-    fn in_force(&self, member: &CompanySession, room: HookRoom) -> Result<Option<String>, Refusal> {
+    fn in_force(
+        &self,
+        member: &CompanySession,
+        mut room: HookRoom,
+    ) -> Result<Option<String>, Refusal> {
         let now = self.clock.now();
-        let look = self.look(member, now)?;
+        let mut look = self.look(member, now)?;
+        // This text has none of the wider ones, so those that came since still come as a message.
+        if let Some(last) = &look.last {
+            look.shown.wide = last.wide.or(look.shown.wide);
+        }
         let held = self.held(&look, None, now);
         let list = List {
             which: Which::InForce,
             held: &held,
         };
-        let text = list.within(room);
-        if text.is_some() {
-            self.record(look.shown, look.last.as_ref(), None)?;
+        let stopped = (!look.stopped.is_empty())
+            .then(|| format!("Stopped, so do no work on them: {}.", look.stopped))
+            .filter(|stopped| room.take(&format!("{}\n{stopped}", *WORDS_DECIDE)));
+        let decided = list.within(room);
+        // Decisions that found no room beside the stopped rows come as a message.
+        let all_told = held.is_empty() || decided.is_some();
+        let text = match (decided, stopped) {
+            (Some(decided), Some(stopped)) => Some(format!("{decided}\n{stopped}")),
+            (None, Some(stopped)) => Some(format!("{}\n{stopped}", *WORDS_DECIDE)),
+            (decided, None) => decided,
+        };
+        if text.is_some() && all_told {
+            self.record(look.shown, look.last.as_ref(), Vec::new())?;
         }
         Ok(text)
     }
 }
 
 impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
-    fn answer(&self, asking: &Asking, ask: DecisionsAsk) -> Result<Option<String>, Refusal> {
+    fn answer(
+        &self,
+        asking: &Asking,
+        ask: DecisionsAsk,
+    ) -> Result<Option<String>, Refusal> {
         match ask {
             DecisionsAsk::New => self.tell(&asking.member).map(|_| None),
             DecisionsAsk::InForce(room) => self.in_force(&asking.member, room),
@@ -325,6 +441,8 @@ impl<D: Decisions + ?Sized> Answer<DecisionsRoute> for Arc<D> {
 #[derive(Clone, Copy)]
 enum Which {
     New,
+    /// New ones for the company, a project or a repository.
+    Wide,
     InForce,
 }
 
@@ -365,37 +483,37 @@ impl List<'_> {
     }
 
     fn heading(&self) -> String {
-        let new = match self.which {
-            Which::New => ", not shown to you before",
-            Which::InForce => "",
+        let whom = match self.which {
+            Which::New => "your open rows, not shown to you before",
+            Which::Wide => {
+                "the company, or a project or a repository of yours, new since you last heard"
+            }
+            Which::InForce => "your open rows",
         };
         format!(
-            "{} of {OWNER}'s decisions that hold for your open rows{new}",
+            "{} of {OWNER}'s decisions that hold for {whom}",
             self.held.len()
         )
     }
 
-    /// The commands that print all that holds for the tasks of its decisions.
+    /// The commands that print all that holds for the tasks and the wider levels of its decisions.
     fn commands(&self) -> String {
-        let tasks: BTreeSet<&TaskId> = self
-            .held
-            .iter()
-            .filter_map(|held| match held.reach.level() {
-                Level::Task { task, .. } => Some(task),
-                Level::Repository(_) | Level::Project(_) | Level::Company => None,
-            })
-            .collect();
-        let commands: Vec<String> = tasks
-            .into_iter()
-            .map(|task| format!("`co decision list {task}`"))
-            .collect();
-        commands.join(", ")
+        let commands = self.held.iter().map(|held| match held.reach.level() {
+            Level::Task { task, .. } => format!("`co decision list {task}`"),
+            Level::Repository(repo) => format!("`co decision list --for {repo}`"),
+            Level::Project(project) => format!("`co decision list --for {project}`"),
+            Level::Company => "`co decision list --for company`".to_owned(),
+        });
+        let commands: BTreeSet<String> = commands.collect();
+        commands.into_iter().collect::<Vec<String>>().join(", ")
     }
 }
 
 impl fmt::Display for List<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}. {}", self.heading(), *WORDS_DECIDE)?;
-        self.held.iter().try_for_each(|held| write!(f, "\n- {}", held.line()))
+        self.held
+            .iter()
+            .try_for_each(|held| write!(f, "\n- {}", held.line()))
     }
 }

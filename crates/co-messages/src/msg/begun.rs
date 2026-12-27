@@ -1,13 +1,27 @@
 //! Which asks their members have begun: a tool call of a member's that names a pull request begins each open ask of
 //! its queue that links it. Kept in the daemon's memory alone.
 
-use std::collections::{BTreeSet, HashSet};
-use std::sync::{Mutex, MutexGuard};
+use std::{
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
+    sync::{
+        Mutex,
+        MutexGuard,
+    },
+};
 
-use co_core::{CompanySession, PullRequestRef, Whole as _};
+use co_core::{
+    CompanySession,
+    PullRequestRef,
+    Whole as _,
+};
 
-use crate::messages::inbox::Inbox;
-use crate::messages::record::MessageId;
+use crate::messages::{
+    inbox::Inbox,
+    record::MessageId,
+};
 
 /// The asks begun, each with the member that holds it.
 #[derive(Debug, Default)]
@@ -20,7 +34,9 @@ impl Begun {
         if requests.is_empty() {
             return;
         }
-        let named = |text: &str| PullRequestRef::linked(text).any(|pr| requests.contains(&pr.number));
+        let named = |text: &str| {
+            PullRequestRef::linked(text).any(|pr| requests.contains(&pr.number))
+        };
         let asks = inbox.open().filter(|ask| named(&ask.sent.text));
         self.asks()
             .extend(asks.map(|ask| (member.as_str().to_owned(), ask.sent.id)));

@@ -1,17 +1,41 @@
 //! A small agent's job, run against an `sh` script standing in for claude: the command it starts, the environment it
 //! signs in with, and the answer it reads back.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fs;
-use std::path::PathBuf;
-use std::slice;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    path::PathBuf,
+    slice,
+    time::Duration,
+};
 
-use co_core::company::CHECKOUT;
-use co_core::{Env, Home, System};
+use co_core::{
+    Env,
+    Home,
+    RunError,
+    System,
+    company::{
+        CHECKOUT,
+        WAKE_MODEL,
+    },
+};
 use co_fixtures::Program;
-use co_staff::agent::{AgentError, Answer, Folders, Job, Model};
-use co_usage::{JobSpend, Tokens};
+use co_staff::{
+    agent::{
+        AgentError,
+        Answer,
+        Cents,
+        Folders,
+        Job,
+        Model,
+    },
+    architect::Architect,
+};
+use co_usage::{
+    JobSpend,
+    Tokens,
+};
 use tempfile::TempDir;
 
 /// A claude that notes its arguments, environment, folder and standard input in its home, prints the home's
@@ -57,7 +81,11 @@ impl Desk {
     }
 
     fn folder(&self, name: &str) -> PathBuf {
-        self.root.path().join(name).canonicalize().expect("a folder")
+        self.root
+            .path()
+            .join(name)
+            .canonicalize()
+            .expect("a folder")
     }
 
     fn home(&self) -> Home {
@@ -95,7 +123,13 @@ impl Desk {
     }
 
     fn job(&self, text: &str) -> Job {
-        Job::of(text.to_owned(), Model::default(), false, self.folders(&["repo-a"])).expect("a job")
+        Job::of(
+            text.to_owned(),
+            Model::default(),
+            false,
+            self.folders(&["repo-a"]),
+        )
+        .expect("a job")
     }
 
     fn answer(&self, job: &Job) -> Result<Answer, AgentError> {
@@ -120,7 +154,8 @@ impl Desk {
 }
 
 #[test]
-fn a_job_runs_claude_on_sonnet_with_the_read_tools_and_none_of_the_company_s_context() {
+fn a_job_runs_claude_on_the_reading_model_with_the_read_tools_and_none_of_the_company_s_context()
+ {
     let desk = Desk::new();
 
     desk.answer(&desk.job("find the lock")).expect("an answer");
@@ -146,11 +181,11 @@ fn a_job_runs_claude_on_sonnet_with_the_read_tools_and_none_of_the_company_s_con
 }
 
 #[test]
-fn a_web_job_on_haiku_gets_the_web_tools_and_none_that_read_its_folders() {
+fn a_web_job_on_the_searching_model_gets_the_web_tools_and_none_that_read_its_folders() {
     let desk = Desk::new();
     let job = Job::of(
         "find the release notes".to_owned(),
-        Model::Haiku,
+        Model::Search,
         true,
         desk.folders(&["repo-a"]),
     )
@@ -161,13 +196,62 @@ fn a_web_job_on_haiku_gets_the_web_tools_and_none_that_read_its_folders() {
     let argv = desk.argv();
     let tools = "WebSearch";
     assert!(
-        argv.windows(2).any(|pair| pair == ["--model", "claude-haiku-5-5"]),
+        argv.windows(2)
+            .any(|pair| pair == ["--model", "claude-haiku-5-5"]),
         "{argv:?}"
     );
-    assert!(argv.windows(2).any(|pair| pair == ["--tools", tools]), "{argv:?}");
     assert!(
-        argv.windows(2).any(|pair| pair == ["--allowedTools", "WebSearch"]),
+        argv.windows(2).any(|pair| pair == ["--tools", tools]),
         "{argv:?}"
+    );
+    assert!(
+        argv.windows(2)
+            .any(|pair| pair == ["--allowedTools", "WebSearch"]),
+        "{argv:?}"
+    );
+}
+
+#[test]
+fn a_job_in_a_member_s_role_gets_its_card_the_member_s_model_and_the_limit_of_its_money()
+{
+    let desk = Desk::new();
+    let job = Job::of(
+        "which guard is missing?".to_owned(),
+        Model::Member,
+        false,
+        desk.folders(&["repo-a"]),
+    )
+    .expect("a job")
+    .system("You are the architect.".to_owned())
+    .at_most(Cents(105));
+
+    desk.answer(&job).expect("an answer");
+
+    let argv = desk.argv();
+    for pair in [
+        ["--model", &*WAKE_MODEL],
+        ["--system-prompt", "You are the architect."],
+        ["--max-budget-usd", "1.05"],
+    ] {
+        assert!(argv.windows(2).any(|had| had == pair), "{pair:?}: {argv:?}");
+    }
+}
+
+#[test]
+fn a_job_past_the_time_its_caller_set_is_ended() {
+    let desk = Desk::new();
+    let claude = desk.root.path().join("bin/claude");
+    claude
+        .script("#!/bin/sh\nexec sleep 60\n")
+        .expect("the claude script");
+    let within = Duration::from_millis(200);
+
+    let ended = desk.answer(&desk.job("find the lock").within(within));
+
+    let ended = ended.expect_err("no answer");
+    assert!(
+        matches!(&ended, AgentError::Run(RunError::Timeout { deadline, .. }) if *deadline == within),
+        "{ended:?}"
     );
 }
 
@@ -184,21 +268,26 @@ fn a_job_reads_its_text_on_stdin_in_its_first_folder_with_the_others_added() {
 
     desk.answer(&job).expect("an answer");
 
-    assert_eq!(desk.noted("stdin"), "compare the two locks\nand say which one waits");
+    assert_eq!(
+        desk.noted("stdin"),
+        "compare the two locks\nand say which one waits"
+    );
     assert_eq!(
         desk.noted("cwd").trim_end(),
         desk.folder("repo-a").display().to_string()
     );
     let added = desk.folder("repo-b").display().to_string();
     assert!(
-        desk.argv().windows(2).any(|pair| pair == ["--add-dir", added.as_str()]),
+        desk.argv()
+            .windows(2)
+            .any(|pair| pair == ["--add-dir", added.as_str()]),
         "{:?}",
         desk.argv()
     );
 }
 
 #[test]
-fn the_agent_gets_none_of_the_caller_s_tokens_or_proxy() {
+fn the_agent_gets_none_of_the_caller_s_tokens_and_the_settings_proxy() {
     let desk = Desk::new();
 
     desk.answer(&desk.job("find the lock")).expect("an answer");
@@ -210,6 +299,7 @@ fn the_agent_gets_none_of_the_caller_s_tokens_or_proxy() {
         ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1".to_owned()),
         ("CLAUDE_CODE_DISABLE_ATTACHMENTS", "1".to_owned()),
         ("LANG", "en_US.UTF-8".to_owned()),
+        ("HTTPS_PROXY", "http://127.0.0.1:8080".to_owned()),
     ] {
         assert_eq!(env.get(name), Some(&value), "{name}");
     }
@@ -217,7 +307,6 @@ fn the_agent_gets_none_of_the_caller_s_tokens_or_proxy() {
         "GH_TOKEN",
         "ANTHROPIC_API_KEY",
         "CLAUDE_CODE_OAUTH_TOKEN",
-        "HTTPS_PROXY",
         "CLAUDECODE",
         "CLAUDE_CODE_HOST_SESSION_ID",
     ] {
@@ -240,7 +329,7 @@ fn the_answer_carries_every_model_s_tokens_its_searches_and_claude_s_whole_cost(
 
     let answer = desk.answer(&desk.job("find the lock")).expect("an answer");
 
-    assert_eq!(answer.spent.model, Model::Sonnet);
+    assert_eq!(answer.spent.model, Model::Read);
     assert_eq!(
         answer.spent.tokens,
         Tokens {
@@ -259,7 +348,7 @@ fn what_a_job_spent_reads_as_one_line() {
 
     assert_eq!(
         answer.spent.to_string(),
-        "sonnet: 102 input, 762 cache write, 2638 cache read, 50 output tokens, 2 web searches, $0.0216 at list price"
+        "claude-sonnet-5-5: 102 input, 762 cache write, 2638 cache read, 50 output tokens, 2 web searches, $0.0216 at list price"
     );
 }
 
@@ -268,7 +357,8 @@ fn a_folder_that_does_not_exist_is_refused_by_its_name() {
     let desk = Desk::new();
     let gone = desk.root.path().join("gone");
 
-    let refused = Folders::of(slice::from_ref(&gone), &desk.home()).expect_err("a refusal");
+    let refused =
+        Folders::of(slice::from_ref(&gone), &desk.home()).expect_err("a refusal");
 
     assert!(
         matches!(&refused, AgentError::Folder { dir, .. } if *dir == gone),
@@ -286,7 +376,13 @@ fn a_folder_that_does_not_exist_is_refused_by_its_name() {
 fn an_empty_job_is_refused() {
     let desk = Desk::new();
 
-    let refused = Job::of(" \n".to_owned(), Model::default(), false, desk.folders(&["repo-a"])).expect_err("a refusal");
+    let refused = Job::of(
+        " \n".to_owned(),
+        Model::default(),
+        false,
+        desk.folders(&["repo-a"]),
+    )
+    .expect_err("a refusal");
 
     assert!(matches!(refused, AgentError::Empty), "{refused:?}");
 }
@@ -300,7 +396,9 @@ fn an_error_result_is_refused_with_claude_s_text() {
         1,
     );
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
 
     assert!(
         matches!(&refused, AgentError::Failed { said, .. } if said == "Failed to authenticate"),
@@ -311,9 +409,15 @@ fn an_error_result_is_refused_with_claude_s_text() {
 #[test]
 fn a_job_that_failed_says_what_it_spent_until_then() {
     let desk = Desk::new();
-    desk.prints(&ANSWERED.replace(r#""is_error":false"#, r#""is_error":true"#), "", 1);
+    desk.prints(
+        &ANSWERED.replace(r#""is_error":false"#, r#""is_error":true"#),
+        "",
+        1,
+    );
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
     let spent = refused.spent().expect("what it spent");
 
     assert_eq!((spent.tokens.usd, spent.searches), (0.0216, 2));
@@ -349,7 +453,9 @@ fn an_error_with_no_result_says_so() {
         1,
     );
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
 
     assert_eq!(refused.to_string(), "claude: an error with no result");
 }
@@ -359,7 +465,9 @@ fn a_claude_that_prints_no_result_is_refused_with_its_exit_and_what_it_said() {
     let desk = Desk::new();
     desk.prints("", "error: unknown option '--setting-sources'\n", 2);
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
 
     assert!(
         matches!(&refused, AgentError::Unanswered { code: Some(2), said, .. } if said == "error: unknown option '--setting-sources'"),
@@ -369,10 +477,15 @@ fn a_claude_that_prints_no_result_is_refused_with_its_exit_and_what_it_said() {
 
 #[test]
 fn a_model_reads_from_its_name() {
-    assert_eq!("sonnet".parse::<Model>(), Ok(Model::Sonnet));
-    assert_eq!("haiku".parse::<Model>(), Ok(Model::Haiku));
-    assert_eq!(Model::Haiku.to_string(), "haiku");
-    assert!("opus".parse::<Model>().is_err());
+    for (model, word, before) in [
+        (Model::Read, "read", "sonnet"),
+        (Model::Search, "search", "haiku"),
+    ] {
+        assert_eq!(model.to_string(), word);
+        assert_eq!(word.parse(), Ok(model));
+        assert_eq!(before.parse(), Ok(model));
+    }
+    assert!("judge".parse::<Model>().is_err());
 }
 
 #[test]
@@ -385,7 +498,8 @@ fn the_home_folder_a_folder_that_holds_it_and_its_hidden_folders_are_refused() {
         desk.root.path().to_owned(),
         desk.folder("home").join(".aws/sso"),
     ] {
-        let refused = Folders::of(slice::from_ref(&dir), &desk.home()).expect_err("a refusal");
+        let refused =
+            Folders::of(slice::from_ref(&dir), &desk.home()).expect_err("a refusal");
 
         assert!(
             matches!(&refused, AgentError::Private(private) if *private == dir.canonicalize().expect("a folder")),
@@ -403,4 +517,45 @@ fn a_folder_inside_the_home_folder_that_is_not_hidden_is_read() {
     let folders = Folders::of(&[clone], &desk.home());
 
     assert!(folders.is_ok(), "{folders:?}");
+}
+
+/// Breaks: start it without its limits; let it see the company's settings; or tell it anything but its card beside the
+/// question.
+#[test]
+fn an_architect_gets_its_card_one_question_and_its_limits() {
+    let desk = Desk::new();
+    let architect = Architect {
+        card: "You are an architect.".to_owned(),
+        text: "Which rule has somebody to know?".to_owned(),
+        folder: desk.folders(&["repo-a"]),
+        effort: "high".to_owned(),
+        dollars: 1.5,
+        within: Duration::from_secs(240),
+    };
+    architect
+        .answer(&System::default(), &desk.home(), &desk.parent())
+        .expect("an answer");
+    let argv = desk.argv();
+    let after = |flag: &str| {
+        let at = argv.iter().position(|word| word == flag)?;
+        argv.get(at + 1).map(String::as_str)
+    };
+    let set = [
+        "--system-prompt",
+        "--tools",
+        "--setting-sources",
+        "--effort",
+        "--max-budget-usd",
+    ];
+    assert_eq!(
+        set.map(after),
+        [
+            Some("You are an architect."),
+            Some("Read,Grep,Glob"),
+            Some(""),
+            Some("high"),
+            Some("1.5"),
+        ]
+    );
+    assert!(!desk.env().contains_key("GH_TOKEN"));
 }

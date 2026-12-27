@@ -2,37 +2,99 @@
 //! stops it after the last. It is no [`crate::duty::Duty`]: those stand still under the owner's hold, and the machine
 //! would run on.
 
-use std::collections::VecDeque;
-use std::fs;
-use std::io;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread;
-use std::time::Duration;
-
-use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TEAM_LEAD, TaskId, Whole as _};
-use co_docker::{
-    AskExtend, AskHold, Because, Container, Docker, DockerRules, DoneRoute, Due, ExtendRoute, Given, Held, Hold,
-    HoldRoute, Holder, Holds, KernelSeen, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
+use std::{
+    collections::VecDeque,
+    io,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread,
+    time::Duration,
 };
-use co_messages::answer::Answer;
-use co_messages::envelope::Asking;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::Part;
-use co_messages::msg::notices::WatcherSends;
-use co_messages::send::Secrets;
-use co_store::roster::Roster;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
 
-use crate::duty::News;
-use crate::kernel::Kernel;
-use crate::state::StateFile;
-use crate::watcher::Input;
+use co_core::{
+    Clock,
+    CommandRunner,
+    Home,
+    MANAGER,
+    MemberName,
+    Refusal,
+    TEAM_LEAD,
+    TaskId,
+    Whole as _,
+};
+use co_docker::{
+    AskExtend,
+    AskHold,
+    Because,
+    Container,
+    Docker,
+    DockerRules,
+    DoneRoute,
+    Due,
+    ExtendRoute,
+    Given,
+    Held,
+    Hold,
+    HoldRoute,
+    Holder,
+    Holds,
+    KernelSeen,
+    LookRoute,
+    Machine,
+    NotHeld,
+    OwnersMachine,
+    Power,
+    Stands,
+    Wish,
+};
+use co_messages::{
+    answer::Answer,
+    envelope::Asking,
+    messages::{
+        record::Wake,
+        room::Part,
+    },
+    msg::notices::WatcherSends,
+    send::Secrets,
+};
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use crate::{
+    duty::{
+        News,
+        news::{
+            Bell,
+            BellNews,
+        },
+    },
+    kernel::Kernel,
+    state::StateFile,
+    watcher::Input,
+};
 
 /// The file of the holds, in the daemon's state.
 pub const FILE: &str = "docker-holds.json";
@@ -49,38 +111,33 @@ const STOP: Input = Input::Stopped("docker");
 /// What tells the checks whether Docker answers.
 pub struct DockerNews {
     answers: Arc<AtomicBool>,
-    bell: SyncSender<()>,
+    bell: Bell,
 }
 
 /// What [`DockerNews`] last said, and its bell.
 #[derive(Clone)]
 pub struct DockerHeard {
     answers: Arc<AtomicBool>,
-    bell: Arc<Mutex<Option<Receiver<()>>>>,
+    rung: BellNews,
 }
 
 impl DockerNews {
     /// What tells, and what the checks take from it.
     pub fn of() -> (DockerNews, DockerHeard) {
         let answers = Arc::default();
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+        let (bell, rung) = Bell::hung();
         let news = DockerNews {
             answers: Arc::clone(&answers),
             bell,
         };
-        let heard = DockerHeard {
-            answers,
-            bell: Arc::new(Mutex::new(Some(rung))),
-        };
+        let heard = DockerHeard { answers, rung };
         (news, heard)
     }
 
     /// Docker has answered a hold.
     pub fn answered(&self) {
         self.answers.store(true, Ordering::Release);
-        // Full or closed: a look is due already, or nobody looks.
-        let _ = self.bell.try_send(());
+        self.bell.ring();
     }
 
     /// The machine goes off, or is off.
@@ -97,8 +154,7 @@ impl DockerHeard {
 
     /// The bell that rings as Docker answers a hold, for the first who asks.
     pub fn news(&self) -> Option<Box<dyn News>> {
-        let bell = self.bell.lock().whole().take();
-        bell.map(|bell| Box::new(bell) as Box<dyn News>)
+        self.rung.taken()
     }
 }
 
@@ -170,7 +226,9 @@ impl<T> Coming<T> {
     }
 
     fn gone() -> Refusal {
-        Refusal::new("the keeper of Docker's machine has ended; the daemon's log says why")
+        Refusal::new(
+            "the keeper of Docker's machine has ended; the daemon's log says why",
+        )
     }
 }
 
@@ -204,7 +262,10 @@ impl DockerDesk {
         self.put(|answer| Asked::Hold(name, ask, answer))
     }
 
-    fn put<T>(&self, asked: impl FnOnce(Sender<Result<T, NotHeld>>) -> Asked) -> Result<Coming<T>, Refusal> {
+    fn put<T>(
+        &self,
+        asked: impl FnOnce(Sender<Result<T, NotHeld>>) -> Asked,
+    ) -> Result<Coming<T>, Refusal> {
         let (answer, answered) = mpsc::channel();
         self.ring(asked(answer))?;
         Ok(Coming(answered))
@@ -212,7 +273,9 @@ impl DockerDesk {
 
     fn ring(&self, asked: Asked) -> Result<(), Refusal> {
         self.desk.asked().push_back(asked);
-        self.bell.send(Input::News).map_err(|_| Coming::<()>::gone())
+        self.bell
+            .send(Input::News)
+            .map_err(|_| Coming::<()>::gone())
     }
 }
 
@@ -275,13 +338,18 @@ impl DockerKeep {
         let kernel = Kernel::start(bell)?;
         let shared = Arc::clone(&desk.desk);
         let (news, heard_of) = DockerNews::of();
-        thread::Builder::new().name("co docker".to_owned()).spawn(move || {
-            Keeper::of(keeping, Arc::clone(&shared), news, kernel).run(&heard);
-            // First no more asks come, then those that wait end: their answers would never come.
-            drop(heard);
-            shared.asked().clear();
-        })?;
-        Ok(DockerKeep { desk, heard: heard_of })
+        thread::Builder::new()
+            .name("co docker".to_owned())
+            .spawn(move || {
+                Keeper::of(keeping, Arc::clone(&shared), news, kernel).run(&heard);
+                // First no more asks come, then those that wait end: their answers would never come.
+                drop(heard);
+                shared.asked().clear();
+            })?;
+        Ok(DockerKeep {
+            desk,
+            heard: heard_of,
+        })
     }
 
     /// What the checks hear of Docker.
@@ -338,23 +406,21 @@ impl Keeper {
     /// Reads the holds. A file that does not read is set aside and counts as no hold.
     fn open(&mut self) {
         let path = self.keeping.file.clone();
-        let opened = StateFile::<Kept>::open(path.clone()).or_else(|error| {
+        let opened = StateFile::<Kept>::open_or_set_aside(path, |error| {
             tracing::error!(%error, "docker: the holds do not read, so nobody holds the machine");
             self.tell(
                 MANAGER,
                 &format!("The holds of Docker's machine do not read, so it counts as held by nobody: {error}"),
             );
-            if let Err(error) = fs::rename(&path, path.with_extension("unread")) {
-                tracing::error!(%error, "docker: the file that does not read stands where it was");
-            }
-            StateFile::open(path)
         });
         match opened {
             Ok(file) => {
                 self.kept = file.state().clone();
                 self.file = Some(file);
             }
-            Err(error) => tracing::error!(%error, "docker: the holds are kept in memory alone"),
+            Err(error) => {
+                tracing::error!(%error, "docker: the holds are kept in memory alone")
+            }
         }
     }
 
@@ -490,7 +556,9 @@ impl Keeper {
 
     fn reminder(hold: &Hold, task: &TaskId, running: &[Container]) -> String {
         let until = hold.until.strftime("%H:%M UTC");
-        let since = running.iter().filter(|container| container.started >= hold.since);
+        let since = running
+            .iter()
+            .filter(|container| container.started >= hold.since);
         let names: Vec<&str> = since.map(|container| container.name.as_str()).collect();
         let started = match names.is_empty() {
             true => String::new(),
@@ -528,7 +596,10 @@ impl Keeper {
         };
         let now = self.now();
         let mut seen = KernelSeen::after(self.kept.kernel.take(), release, now);
-        if seen.untold(now).is_some_and(|old| self.tell(TEAM_LEAD, &old)) {
+        if seen
+            .untold(now)
+            .is_some_and(|old| self.tell(TEAM_LEAD, &old))
+        {
             seen.told();
         }
         self.kept.kernel = Some(seen);
@@ -562,10 +633,19 @@ impl Keeper {
         for asked in waiting {
             let answered = match asked {
                 Asked::Hold(name, ask, answer) => {
-                    let AskHold { task, because, span } = ask;
-                    let held = self
-                        .may_run()
-                        .and_then(|()| self.hold(Holder::Member { name, task }, Some(because), span, ready));
+                    let AskHold {
+                        task,
+                        because,
+                        span,
+                    } = ask;
+                    let held = self.may_run().and_then(|()| {
+                        self.hold(
+                            Holder::Member { name, task },
+                            Some(because),
+                            span,
+                            ready,
+                        )
+                    });
                     given |= held.is_ok();
                     answer.send(held).is_ok()
                 }
@@ -591,8 +671,8 @@ impl Keeper {
 
     /// Refused while the owner's stop of all work stands.
     fn may_run(&self) -> Result<(), NotHeld> {
-        match Roster::of(&*self.keeping.store) {
-            Ok(roster) if roster.hold.is_some() => Err(NotHeld::Stopped),
+        match self.keeping.store.roster() {
+            Ok(roster) if roster.full_hold().is_some() => Err(NotHeld::Stopped),
             Ok(_) => Ok(()),
             Err(error) => Err(NotHeld::Daemon(format!(
                 "the roster did not read, so nobody knows whether the owner stopped all work: {error}"
@@ -600,7 +680,11 @@ impl Keeper {
         }
     }
 
-    fn extend(&mut self, holder: &Holder, span: Option<SignedDuration>) -> Result<Timestamp, NotHeld> {
+    fn extend(
+        &mut self,
+        holder: &Holder,
+        span: Option<SignedDuration>,
+    ) -> Result<Timestamp, NotHeld> {
         self.may_run()?;
         let rules = &self.keeping.rules;
         let now = self.now();
@@ -634,8 +718,16 @@ impl Keeper {
         let now = self.now();
         let rules = &self.keeping.rules;
         let span = span.unwrap_or(rules.longest);
-        let had = self.kept.holds.all().iter().any(|hold| hold.holder == holder);
-        let until = self.kept.holds.hold(holder.clone(), because, span, (now, rules))?;
+        let had = self
+            .kept
+            .holds
+            .all()
+            .iter()
+            .any(|hold| hold.holder == holder);
+        let until = self
+            .kept
+            .holds
+            .hold(holder.clone(), because, span, (now, rules))?;
         // The last look may have failed, and a machine can go off without a word.
         self.look();
         if self.power == Power::Off {
@@ -657,7 +749,10 @@ impl Keeper {
                 let running = self.described(&ids);
                 Ok(Held {
                     until,
-                    running: running.into_iter().map(|container| container.name).collect(),
+                    running: running
+                        .into_iter()
+                        .map(|container| container.name)
+                        .collect(),
                     stopped: !ready,
                 })
             }
@@ -680,10 +775,14 @@ impl Keeper {
         let docker = Docker::of_machine(&self.machine());
         match docker.running().and_then(|ids| docker.stop(&ids)) {
             Ok(()) => {}
-            Err(error) => tracing::warn!(%error, "docker: the containers were not asked to end"),
+            Err(error) => {
+                tracing::warn!(%error, "docker: the containers were not asked to end")
+            }
         }
         match docker.give_back(GIVE_BACK) {
-            Ok(bytes) => tracing::info!(bytes, "docker: the freed disk went back to the machine"),
+            Ok(bytes) => {
+                tracing::info!(bytes, "docker: the freed disk went back to the machine")
+            }
             Err(error) => tracing::warn!(%error, "docker: the freed disk stays taken"),
         }
         drop(docker);
@@ -712,13 +811,19 @@ impl Keeper {
             match machine.running() {
                 Ok(names) => {
                     for name in &names {
-                        let stopped = if force { machine.force(name) } else { machine.stop(name) };
+                        let stopped = if force {
+                            machine.force(name)
+                        } else {
+                            machine.stop(name)
+                        };
                         if let Err(error) = stopped {
                             tracing::error!(%error, name, "docker: the machine did not stop");
                         }
                     }
                 }
-                Err(error) => tracing::error!(%error, "docker: which machines run is not known"),
+                Err(error) => {
+                    tracing::error!(%error, "docker: which machines run is not known")
+                }
             }
             self.look();
             if self.power == Power::Off {

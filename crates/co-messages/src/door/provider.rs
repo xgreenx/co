@@ -1,31 +1,67 @@
 //! Who vouches for the owner's accounts: where a browser goes to show one, and what the provider says when it is back.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::fs::File;
-use std::io::{self, Read as _};
-use std::net::IpAddr;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    fs::File,
+    io::{
+        self,
+        Read as _,
+    },
+    net::IpAddr,
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{
+        STANDARD,
+        URL_SAFE_NO_PAD,
+    },
+};
 use co_core::{
-    AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Lenient, ProviderId, Replace as _, RunError, UrlWord,
+    AccountNumber,
+    Clock,
+    Command,
+    CommandRunner,
+    EachWay,
+    Env,
+    Lenient,
+    ProviderId,
+    Replace as _,
+    RunError,
+    UrlWord,
     Way,
 };
-use co_shown::{Identity, Line, Provider, SiteName};
+use co_shown::{
+    Identity,
+    Line,
+    Provider,
+    SiteName,
+};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
-use crate::door::pass::Pass;
-use crate::door::turns::Turns;
+use crate::door::{
+    pass::Pass,
+    turns::Turns,
+};
 
 /// Where the page takes a browser back that comes from a provider, whose name follows. Nothing else stands below it, so
 /// no provider's name takes another address of the page.
@@ -102,7 +138,10 @@ pub struct Code(String);
 
 /// A text that is no code; it does not repeat the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("not a provider's code: 1 to {} visible ASCII characters", Code::LONGEST)]
+#[error(
+    "not a provider's code: 1 to {} visible ASCII characters",
+    Code::LONGEST
+)]
 pub struct NotACode;
 
 /// An account that its provider vouches for. [`Providers::account`] alone makes one.
@@ -144,7 +183,9 @@ pub enum ProviderError {
     #[error("the page has no address there")]
     Nowhere,
     /// The browser waits already, or too many others do.
-    #[error("too many sign-ins wait for an answer of their provider: try again in some seconds")]
+    #[error(
+        "too many sign-ins wait for an answer of their provider: try again in some seconds"
+    )]
     Busy,
     /// The system gave no random bytes.
     #[error("no random bytes: {0}")]
@@ -269,7 +310,9 @@ impl FromStr for PageSecret {
     /// Without the space around it, which a copy often brings.
     fn from_str(text: &str) -> Result<PageSecret, NotASecret> {
         let text = text.trim();
-        match (1..=LONGEST_SECRET).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
+        match (1..=LONGEST_SECRET).contains(&text.len())
+            && text.bytes().all(|byte| byte.is_ascii_graphic())
+        {
             true => Ok(PageSecret(text.to_owned())),
             false => Err(NotASecret),
         }
@@ -280,7 +323,9 @@ impl PageSecret {
     /// Keeps it in `folder` as the page's secret at `provider`, where this account alone reads it.
     pub fn keep(&self, folder: &Path, provider: &ProviderId) -> io::Result<()> {
         folder.make_own()?;
-        folder.join(provider.as_str()).replace_with(self.0.as_bytes())
+        folder
+            .join(provider.as_str())
+            .replace_with(self.0.as_bytes())
     }
 
     /// The one that [`PageSecret::keep`] left in `folder`.
@@ -295,8 +340,10 @@ impl PageSecret {
         }
         let mut text = String::new();
         // One byte more, so that a longer text is refused and not cut.
-        file.take(LONGEST_SECRET as u64 + 1).read_to_string(&mut text)?;
-        text.parse().map_err(|error: NotASecret| refused(error.to_string()))
+        file.take(LONGEST_SECRET as u64 + 1)
+            .read_to_string(&mut text)?;
+        text.parse()
+            .map_err(|error: NotASecret| refused(error.to_string()))
     }
 }
 
@@ -304,7 +351,9 @@ impl TryFrom<String> for Code {
     type Error = NotACode;
 
     fn try_from(text: String) -> Result<Code, NotACode> {
-        match (1..=Code::LONGEST).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
+        match (1..=Code::LONGEST).contains(&text.len())
+            && text.bytes().all(|byte| byte.is_ascii_graphic())
+        {
             true => Ok(Code(text)),
             false => Err(NotACode),
         }
@@ -343,7 +392,9 @@ impl fmt::Display for Fields<'_> {
 
 impl Providers {
     fn provider(&self, id: &ProviderId) -> Result<&Provider, ProviderError> {
-        self.all.get(id).ok_or_else(|| ProviderError::Unknown(id.clone()))
+        self.all
+            .get(id)
+            .ok_or_else(|| ProviderError::Unknown(id.clone()))
     }
 
     /// Where `provider` sends a browser back to that came by `way`, as it is written down there.
@@ -353,7 +404,12 @@ impl Providers {
     }
 
     /// Sends a browser that came by `way` to `provider`. Nothing is kept here of a browser that leaves.
-    pub fn leave(&self, way: Way, id: &ProviderId, errand: Errand) -> Result<Leaves, ProviderError> {
+    pub fn leave(
+        &self,
+        way: Way,
+        id: &ProviderId,
+        errand: Errand,
+    ) -> Result<Leaves, ProviderError> {
         let provider = self.provider(id)?;
         let draw = || Pass::draw().map_err(ProviderError::Undrawn);
         let trip = Trip {
@@ -367,7 +423,8 @@ impl Providers {
             (Errand::Join, Some(shows)) => format!("openid {}", shows.scope()),
             (Errand::Join, None) | (Errand::SignIn, _) => "openid".to_owned(),
         };
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(String::from(trip.verifier.clone())));
+        let challenge =
+            URL_SAFE_NO_PAD.encode(Sha256::digest(String::from(trip.verifier.clone())));
         let query = Fields(&[
             ("response_type", "code"),
             ("client_id", &provider.client),
@@ -387,16 +444,23 @@ impl Providers {
 
     /// The account that the browser at `address`, which came by `way`, showed at its provider. The answer comes from the
     /// provider's own address over TLS, which vouches for it as its signature would.
-    pub fn account(&self, way: Way, address: IpAddr, back: &Returns) -> Result<Vouched, ProviderError> {
+    pub fn account(
+        &self,
+        way: Way,
+        address: IpAddr,
+        back: &Returns,
+    ) -> Result<Vouched, ProviderError> {
         let Returns { trip, state, code } = back;
         let id = &trip.provider;
         let provider = self.provider(id)?;
         if trip.state != *state {
             return Err(ProviderError::State);
         }
-        let secret = PageSecret::kept(&self.secrets, id).map_err(|source| ProviderError::Secret {
-            provider: id.clone(),
-            source,
+        let secret = PageSecret::kept(&self.secrets, id).map_err(|source| {
+            ProviderError::Secret {
+                provider: id.clone(),
+                source,
+            }
         })?;
         let form = Fields(&[
             ("grant_type", "authorization_code"),
@@ -407,12 +471,12 @@ impl Providers {
         ])
         .to_string();
         let turn = self.turns.take(way, address).ok_or(ProviderError::Busy)?;
-        let answer = self
-            .asks(provider, &secret, &form)
-            .map_err(|source| ProviderError::Unreached {
+        let answer = self.asks(provider, &secret, &form).map_err(|source| {
+            ProviderError::Unreached {
                 provider: id.clone(),
                 source,
-            })?;
+            }
+        })?;
         drop(turn);
 
         let unread = || ProviderError::Unread(id.clone());
@@ -423,7 +487,8 @@ impl Providers {
                 why: why.chars().take(LONGEST_REASON).collect(),
             });
         }
-        let claims = Claims::of(&token.id_token.ok_or_else(unread)?).ok_or_else(unread)?;
+        let claims =
+            Claims::of(&token.id_token.ok_or_else(unread)?).ok_or_else(unread)?;
         if let Some(claim) = claims.wrong(provider, &trip.nonce, self.clock.now()) {
             return Err(ProviderError::Claim {
                 provider: id.clone(),
@@ -452,7 +517,12 @@ impl Providers {
     /// What `provider` answers to `form`. All of it but fixed words goes over standard input: every account of the
     /// machine reads a program's arguments. Each text in there is of letters, digits and marks that `curl` reads as they
     /// stand.
-    fn asks(&self, provider: &Provider, PageSecret(secret): &PageSecret, form: &str) -> Result<Vec<u8>, RunError> {
+    fn asks(
+        &self,
+        provider: &Provider,
+        PageSecret(secret): &PageSecret,
+        form: &str,
+    ) -> Result<Vec<u8>, RunError> {
         let client = UrlWord(&provider.client);
         let login = STANDARD.encode(format!("{client}:{}", UrlWord(secret)));
         let input = format!(
@@ -472,10 +542,13 @@ impl Providers {
             "*",
         ];
         let bounds = ["--max-time", &seconds, "--config", "-"];
-        let command = Command::new(curl.into_iter().chain(bounds).map(str::to_owned), DEADLINE + SLACK)
-            .env(Env::default())
-            .input(input)
-            .guest(LONGEST);
+        let command = Command::new(
+            curl.into_iter().chain(bounds).map(str::to_owned),
+            DEADLINE + SLACK,
+        )
+        .env(Env::default())
+        .input(input)
+        .guest(LONGEST);
         Ok(self.runner.run(&command)?.checked()?.stdout)
     }
 }
@@ -484,7 +557,9 @@ impl Claims {
     /// What `token` says; none for a text of another shape.
     fn of(token: &str) -> Option<Claims> {
         let mut parts = token.split('.');
-        let (Some(_), Some(claims), Some(_), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        let (Some(_), Some(claims), Some(_), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return None;
         };
         serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).ok()?).ok()
@@ -494,7 +569,9 @@ impl Claims {
     fn wrong(&self, provider: &Provider, nonce: &Pass, now: Timestamp) -> Option<Claim> {
         let ours = match &self.aud {
             Audience::One(client) => **client == *provider.client,
-            Audience::Many(clients) => matches!(clients.as_slice(), [client] if **client == *provider.client),
+            Audience::Many(clients) => {
+                matches!(clients.as_slice(), [client] if **client == *provider.client)
+            }
         };
         let same = match &self.nonce {
             Some(sent) => *sent == String::from(nonce.clone()),

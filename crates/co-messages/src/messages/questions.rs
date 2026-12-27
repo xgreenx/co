@@ -2,14 +2,37 @@
 
 use std::collections::BTreeMap;
 
-use co_core::company::OWNER_WORD;
-use co_core::details::{Choice, Say};
-use co_core::{At, DecisionId, Lenient, QuestionId, TaskId, WordId};
-use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions};
-use serde::{Deserialize, Deserializer, Serialize};
+use co_core::{
+    At,
+    DecisionId,
+    Lenient,
+    QuestionId,
+    TaskId,
+    WordId,
+    company::OWNER_WORD,
+    details::{
+        Choice,
+        Say,
+    },
+};
+use co_store::raised::{
+    Answer,
+    Raised,
+    RaisedId,
+    Stands,
+    TaskQuestions,
+};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 
 use super::record::MessageId;
-use crate::question::{About, Whom};
+use crate::question::{
+    About,
+    Whom,
+};
 
 /// A question of a task, as its asker put it. Its text never changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,10 +63,18 @@ pub struct Question {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocks: bool,
     /// Who else is blocked until the answer.
-    #[serde(default, deserialize_with = "Whom::known", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "Whom::known",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub needs: Vec<Whom>,
     /// Who else hears the answer.
-    #[serde(default, deserialize_with = "Whom::known", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "Whom::known",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub told: Vec<Whom>,
 }
 
@@ -65,10 +96,16 @@ impl Question {
             needs: _,
             told: _,
         } = self;
-        let said = choices.iter().flat_map(|choice| [choice.say.as_str(), &choice.then]);
+        let said = choices
+            .iter()
+            .flat_map(|choice| [choice.say.as_str(), &choice.then]);
         let written = [what.as_str(), why, because].into_iter().chain(said);
-        let written = written.chain(recommend.as_ref().map(Say::as_str)).map(str::to_owned);
-        written.chain(about.row.as_ref().map(ToString::to_string)).collect()
+        let written = written
+            .chain(recommend.as_ref().map(Say::as_str))
+            .map(str::to_owned);
+        written
+            .chain(about.row.as_ref().map(ToString::to_string))
+            .collect()
     }
 }
 
@@ -139,6 +176,9 @@ pub struct Ended {
     pub at: At,
     /// How.
     pub how: How,
+    /// The item of the owner's list that asks the same: what waits for the question waits for that item's end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u32>,
 }
 
 /// How a question ended.
@@ -150,7 +190,11 @@ pub enum How {
         /// The answer's words.
         words: String,
         /// Whom its asker named and the answer left out.
-        #[serde(default, deserialize_with = "Whom::known", skip_serializing_if = "Vec::is_empty")]
+        #[serde(
+            default,
+            deserialize_with = "Whom::known",
+            skip_serializing_if = "Vec::is_empty"
+        )]
         struck: Vec<Whom>,
     },
     /// Answered by the owner on the page.
@@ -200,7 +244,10 @@ impl Whom {
     /// The list as this co knows it: one of a kind a later co wrote is left out.
     fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Whom>, D::Error> {
         let listed: Vec<Lenient<Whom>> = Vec::deserialize(deserializer)?;
-        Ok(listed.into_iter().filter_map(Lenient::into_option).collect())
+        Ok(listed
+            .into_iter()
+            .filter_map(Lenient::into_option)
+            .collect())
     }
 }
 
@@ -281,13 +328,19 @@ struct Past {
 pub struct Questions {
     open: BTreeMap<QuestionId, Open>,
     past: BTreeMap<QuestionId, Past>,
+    /// The ended ones whose item is still on the owner's list, as they wait there.
+    on_items: BTreeMap<QuestionId, Raised>,
+    /// The question that each item asked which is off the list.
+    asked_on: BTreeMap<u32, QuestionId>,
     undecided: BTreeMap<QuestionId, Undecided>,
     last: Option<QuestionId>,
+    changes: u64,
 }
 
 impl Questions {
     pub(crate) fn asked(&mut self, asked: &Asked) {
         let Asked { question, to, ask } = asked;
+        self.changes += 1;
         self.last = self.last.max(Some(question.id));
         self.open.insert(
             question.id,
@@ -314,6 +367,7 @@ impl Questions {
             by: passed.by.clone(),
             words: passed.advice.clone(),
         });
+        self.changes += 1;
         Some(before)
     }
 
@@ -327,6 +381,7 @@ impl Questions {
             by: put.by.clone(),
             words: put.advice.clone(),
         });
+        self.changes += 1;
         Some(open.ask)
     }
 
@@ -348,10 +403,22 @@ impl Questions {
     /// Folds `ended` in; the ask that carried the question until then.
     pub(crate) fn end(&mut self, ended: &Ended) -> Option<MessageId> {
         let open = self.open.remove(&ended.id)?;
+        self.changes += 1;
         let raised = Raised {
             stands: Stands::Ended(ended.at),
             ..Raised::from(&open)
         };
+        if ended.item.is_some() {
+            let waiting = Raised {
+                to: OWNER_WORD.to_owned(),
+                since: ended.at,
+                ..Raised::from(&open)
+            };
+            self.on_items.insert(ended.id, waiting);
+        }
+        if let Some(n) = open.item {
+            self.asked_on.insert(n, ended.id);
+        }
         let past = Past {
             ended: ended.clone(),
             task: open.question.about.task.clone(),
@@ -378,6 +445,26 @@ impl Questions {
         Some(open.ask)
     }
 
+    /// Folds in that item `n` left the owner's list: what ended with it waits no more.
+    pub(crate) fn item_left(&mut self, n: u32) {
+        let Questions { on_items, past, .. } = self;
+        let before = on_items.len();
+        on_items
+            .retain(|id, _| past.get(id).is_none_or(|past| past.ended.item != Some(n)));
+        if on_items.len() != before {
+            self.changes += 1;
+        }
+    }
+
+    /// How `past` was answered: one that ended with an item, as the question of that item was.
+    fn answer(&self, past: &Past) -> Answer {
+        let Some(n) = past.ended.item else {
+            return past.ended.how.answer();
+        };
+        let asked = self.asked_on.get(&n).and_then(|id| self.past.get(id));
+        asked.map_or(Answer::Wordless, |asked| asked.ended.how.answer())
+    }
+
     /// The id the next question gets.
     pub fn next(&self) -> QuestionId {
         self.last.map_or(QuestionId::after(0), QuestionId::next)
@@ -393,28 +480,43 @@ impl Questions {
         self.past.get(&id).map(|past| &past.ended)
     }
 
-    /// How many questions ended, answered or taken back.
+    /// How many questions are over, answered or taken back: one that ended with an item once that left the owner's list.
+    /// Whoever waits for this to rise looks at what the answers let go on.
     pub fn ends(&self) -> usize {
-        self.past.len()
+        self.past.len() - self.on_items.len()
     }
 
-    /// The questions of `tasks`, the ended ones too, in the order asked.
+    /// How often what [`Questions::of`] tells of some task changed.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    /// The questions of `tasks`, the ended ones too, in the order asked. One that ended with an item is open while that
+    /// is on the owner's list.
     pub fn of(&self, tasks: &[TaskId]) -> TaskQuestions {
         let open = self
             .open
             .iter()
             .map(|(id, open)| (*id, &open.question.about.task, Raised::from(open)));
-        let past = self
-            .past
-            .iter()
-            .map(|(id, past)| (*id, &past.task, past.raised.clone()));
-        let mut asked: Vec<_> = open.chain(past).filter(|(_, task, _)| tasks.contains(task)).collect();
+        let past = self.past.iter().map(|(id, past)| {
+            (
+                *id,
+                &past.task,
+                self.on_items.get(id).unwrap_or(&past.raised).clone(),
+            )
+        });
+        let mut asked: Vec<_> = open
+            .chain(past)
+            .filter(|(_, task, _)| tasks.contains(task))
+            .collect();
         asked.sort_unstable_by_key(|(id, ..)| *id);
         let answers = self
             .past
             .iter()
-            .filter(|(_, past)| tasks.contains(&past.task))
-            .map(|(id, past)| (*id, past.ended.how.answer()));
+            .filter(|(id, past)| {
+                tasks.contains(&past.task) && !self.on_items.contains_key(id)
+            })
+            .map(|(id, past)| (*id, self.answer(past)));
         let told: TaskQuestions = asked
             .into_iter()
             .map(|(_, task, raised)| (task.clone(), raised))

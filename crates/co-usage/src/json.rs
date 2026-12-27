@@ -39,10 +39,16 @@ impl Raw for RawValue {
         match text.trim_start().as_bytes().first() {
             Some(b'n') => true,
             Some(b'f') => text.trim() == "false",
-            Some(b'"') => serde_json::from_str::<String>(text).is_ok_and(|text| text.is_empty()),
-            Some(b'[') => serde_json::from_str::<Vec<&RawValue>>(text).is_ok_and(|items| items.is_empty()),
-            Some(b'{') => serde_json::from_str::<HashMap<&str, &RawValue>>(text).is_ok_and(|fields| fields.is_empty()),
-            Some(_) => serde_json::from_str::<f64>(text).is_ok_and(|number| number == 0.0),
+            Some(b'"') => {
+                serde_json::from_str::<String>(text).is_ok_and(|text| text.is_empty())
+            }
+            Some(b'[') => serde_json::from_str::<Vec<&RawValue>>(text)
+                .is_ok_and(|items| items.is_empty()),
+            Some(b'{') => serde_json::from_str::<HashMap<&str, &RawValue>>(text)
+                .is_ok_and(|fields| fields.is_empty()),
+            Some(_) => {
+                serde_json::from_str::<f64>(text).is_ok_and(|number| number == 0.0)
+            }
             None => true,
         }
     }

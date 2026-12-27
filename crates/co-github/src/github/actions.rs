@@ -2,8 +2,16 @@
 
 use std::fmt;
 
-use co_core::{At, Conclusion, PullRequestRef, Sha};
-use serde::Deserialize;
+use co_core::{
+    At,
+    Conclusion,
+    PullRequestRef,
+    Sha,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::github::stamp::Stamp;
 
@@ -47,6 +55,12 @@ pub struct RunStand {
 }
 
 impl ActionsRun {
+    /// The file name of its workflow, without the ref GitHub writes behind a workflow that another one calls.
+    pub fn workflow(&self) -> &str {
+        let path = self.path.split('@').next().unwrap_or(&self.path);
+        path.rsplit('/').next().unwrap_or(path)
+    }
+
     /// Whether its latest attempt completed.
     pub fn completed(&self) -> bool {
         self.status == RunStatus::Completed
@@ -66,7 +80,10 @@ impl ActionsRun {
     pub fn moved(&self, attempt: u32, head: &Sha) -> Vec<String> {
         let mut stops = Vec::new();
         if self.attempt != u64::from(attempt) {
-            stops.push(format!("The run is at attempt {} now, not {attempt}.", self.attempt));
+            stops.push(format!(
+                "The run is at attempt {} now, not {attempt}.",
+                self.attempt
+            ));
         }
         if self.head_sha != *head {
             stops.push(format!("The run is of {}, not of {head}.", self.head_sha));
@@ -96,7 +113,7 @@ pub struct JobAttempt {
     pub machine: bool,
     /// How far it got.
     pub status: RunStatus,
-    /// Its conclusion once it ended.
+    /// Its conclusion once it ended: [`Conclusion::TimedOut`] where its time limit cut it off.
     pub conclusion: Option<Conclusion>,
     /// When it started; for one that waits, when it was queued.
     pub started: Option<At>,
@@ -113,6 +130,8 @@ pub struct WorkflowRun {
     pub workflow: String,
     /// Its commit.
     pub head: Sha,
+    /// The repo it ran from, lowercase; empty once that is gone.
+    pub head_repo: String,
     /// Its page.
     pub url: String,
     /// When its latest attempt started.
@@ -145,7 +164,7 @@ impl fmt::Display for Landed {
 }
 
 /// One annotation of a check run.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Annotation {
     /// How grave it is.
     #[serde(rename = "annotation_level")]
@@ -154,7 +173,15 @@ pub struct Annotation {
     pub message: String,
 }
 
+/// How GitHub notes on a job that its time limit cut it off. The job's conclusion says `cancelled` then too.
+const OVER_TIME: &str = "exceeded the maximum execution time";
+
 impl Annotation {
+    /// Whether it says that the time limit cut the job off.
+    pub(crate) fn over_time(&self) -> bool {
+        self.message.contains(OVER_TIME)
+    }
+
     /// Whether `message`, an annotation's, says GitHub did not start the job because of the account's billing.
     pub fn billing(message: &str) -> bool {
         BILLING.iter().any(|words| message.contains(words))
@@ -162,7 +189,7 @@ impl Annotation {
 }
 
 /// How grave an annotation is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnnotationLevel {
     /// `failure`.
@@ -232,12 +259,15 @@ pub enum RunEvent {
 impl RunEvent {
     /// Whether the run was given something that GitHub doesn't tell.
     pub fn hides_inputs(self) -> bool {
-        matches!(self, RunEvent::WorkflowDispatch | RunEvent::RepositoryDispatch)
+        matches!(
+            self,
+            RunEvent::WorkflowDispatch | RunEvent::RepositoryDispatch
+        )
     }
 }
 
 /// What stands in one issue, and since when.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct IssueText {
     /// When it was opened.
     #[serde(rename = "created_at", deserialize_with = "Stamp::at")]

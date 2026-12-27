@@ -1,2 +1,7 @@
 # The hints a session gets at a certain command or output: none yet.
 rule = []
+
+# The question after a command of a member's own that ran so long in the background:
+# [long_run]
+# after = "20m"
+# say = "What took so long, and can it be made faster?"

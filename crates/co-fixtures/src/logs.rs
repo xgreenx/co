@@ -1,12 +1,21 @@
 //! What a part of a test logs through `tracing`.
 
-use std::io;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::{
+    io,
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+    },
+};
 
 use co_core::Whole as _;
 
-use tracing::subscriber::NoSubscriber;
-use tracing::{Dispatch, Level};
+use tracing::{
+    Dispatch,
+    Level,
+    subscriber::NoSubscriber,
+};
 use tracing_subscriber::fmt::MakeWriter;
 
 /// A second subscriber beside each capture. While only one is alive, `tracing` keeps for good what the first thread to

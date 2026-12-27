@@ -5,16 +5,22 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::pattern;
-use crate::refusal::Refuses;
+use crate::{
+    pattern,
+    refusal::Refuses,
+};
 
 static TASK: LazyLock<Regex> = pattern!(r"^T-[0-9]{4,}$");
 /// A task's id anywhere in a text.
 static TASK_IN: LazyLock<Regex> = pattern!(r"\bT-[0-9]{4,}\b");
-static SESSION: LazyLock<Regex> =
-    pattern!(r"^(?:local_[a-z0-9][a-z0-9-]*|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$");
+static SESSION: LazyLock<Regex> = pattern!(
+    r"^(?:local_[a-z0-9][a-z0-9-]*|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$"
+);
 
 /// One part of a path: no separator, and no `.` or `-` first, so it is neither a hidden folder, a parent nor an option.
 static MEMBER: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$");
@@ -48,7 +54,9 @@ impl TaskId {
 
     /// The ids `text` names, in its order.
     pub fn named_in(text: &str) -> impl Iterator<Item = TaskId> {
-        TASK_IN.find_iter(text).map(|id| TaskId(id.as_str().to_owned()))
+        TASK_IN
+            .find_iter(text)
+            .map(|id| TaskId(id.as_str().to_owned()))
     }
 }
 
@@ -81,9 +89,8 @@ macro_rules! checked_id {
             }
         }
 
-        crate::checked_text!($id, |text| $pattern.is_match(text), IdError, |text| IdError {
-            what: $what,
-            text
+        crate::checked_text!($id, |text| $pattern.is_match(text), IdError, |text| {
+            IdError { what: $what, text }
         });
     };
 }

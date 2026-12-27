@@ -1,16 +1,36 @@
 //! A moment co records in its task and message logs, such as an event's `at`.
 
-use jiff::civil::DateTime;
-use jiff::fmt::strtime;
-use jiff::tz::{Offset, TimeZone};
-use jiff::{Error as TimeError, RoundMode, Timestamp, TimestampRound, Unit};
-use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
-use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::ops::{Add, Sub};
-use std::str::FromStr;
-use std::time::Duration;
+use jiff::{
+    Error as TimeError,
+    RoundMode,
+    Timestamp,
+    TimestampRound,
+    Unit,
+    civil::DateTime,
+    fmt::strtime,
+    tz::{
+        Offset,
+        TimeZone,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    cmp::Ordering,
+    fmt,
+    hash::{
+        Hash,
+        Hasher,
+    },
+    ops::{
+        Add,
+        Sub,
+    },
+    str::FromStr,
+    time::Duration,
+};
 use thiserror::Error;
 
 /// How co reads a moment: to the second, with or without a fraction, and its offset.
@@ -144,7 +164,9 @@ impl fmt::Display for At {
         write!(
             f,
             "{}",
-            self.instant.to_zoned(TimeZone::fixed(self.offset)).strftime(written)
+            self.instant
+                .to_zoned(TimeZone::fixed(self.offset))
+                .strftime(written)
         )
     }
 }
@@ -181,7 +203,10 @@ impl Add<Duration> for At {
     /// The moment `span` later, at the same offset and to the same unit; past the last moment `jiff` holds, that
     /// moment.
     fn add(self, span: Duration) -> Self {
-        self.at(self.instant.checked_add(span).unwrap_or(Timestamp::MAX), self.unit())
+        self.at(
+            self.instant.checked_add(span).unwrap_or(Timestamp::MAX),
+            self.unit(),
+        )
     }
 }
 
@@ -191,7 +216,10 @@ impl Sub<Duration> for At {
     /// The moment `span` earlier, at the same offset and to the same unit; before the first moment `jiff` holds,
     /// that moment.
     fn sub(self, span: Duration) -> Self {
-        self.at(self.instant.checked_sub(span).unwrap_or(Timestamp::MIN), self.unit())
+        self.at(
+            self.instant.checked_sub(span).unwrap_or(Timestamp::MIN),
+            self.unit(),
+        )
     }
 }
 

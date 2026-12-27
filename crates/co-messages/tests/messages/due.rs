@@ -1,8 +1,18 @@
 //! What `msg.due` answers the ringer.
 
-use co_core::daemon::{Reply, Route};
+use co_core::daemon::{
+    Reply,
+    Route,
+};
 use co_fixtures::member_name;
-use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, Prompting, Seq};
+use co_messages::envelope::{
+    Due,
+    DueAsk,
+    DueRoute,
+    DueSet,
+    Prompting,
+    Seq,
+};
 use jiff::Timestamp;
 
 use crate::messages::id;
@@ -39,14 +49,17 @@ fn a_due_ring_names_each_member_its_session_and_its_prompting_ids_alone() {
 #[test]
 fn a_due_ask_carries_the_append_it_saw_and_its_time() {
     let ask: <DueRoute as Route>::Ask =
-        serde_json::from_str(r#"{"after": 41, "until": "2025-12-17T23:25:00Z"}"#).unwrap_or_else(|e| panic!("{e}"));
+        serde_json::from_str(r#"{"after": 41, "until": "2025-12-17T23:25:00Z"}"#)
+            .unwrap_or_else(|e| panic!("{e}"));
     let typed = DueAsk {
         after: Seq(41),
         served: 0,
         until: Timestamp::constant(1_766_013_900, 0),
     };
     assert_eq!(ask, typed);
-    let again: DueAsk = serde_json::from_str(&serde_json::to_string(&typed).unwrap_or_else(|e| panic!("{e}")))
-        .unwrap_or_else(|e| panic!("{e}"));
+    let again: DueAsk = serde_json::from_str(
+        &serde_json::to_string(&typed).unwrap_or_else(|e| panic!("{e}")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(again, typed, "written as read");
 }

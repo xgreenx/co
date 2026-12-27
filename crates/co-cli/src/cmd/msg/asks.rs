@@ -1,16 +1,39 @@
 //! `co msg hand`, `park` and `gate`: what a member does with an ask but answer it, and the switch of the gate that
 //! holds its steps until then.
 
-use super::send::{BodyFile, Sent};
-use super::{ANSWER, Mail, Print as _};
+use super::{
+    ANSWER,
+    Mail,
+    Print as _,
+    send::{
+        BodyFile,
+        Sent,
+    },
+};
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{Refusal, Refuses};
-use co_messages::envelope::MessageId;
-use co_messages::messages::record::Until;
-use co_messages::queue::{Gate, GateRoute, Gating, QueueCheck, Resolve, ResolveRoute, Resolved, Stop};
-use std::fmt;
-use std::process::ExitCode;
+use co_core::{
+    Refusal,
+    Refuses,
+    daemon::ask,
+};
+use co_messages::{
+    envelope::MessageId,
+    messages::record::Until,
+    queue::{
+        Gate,
+        GateRoute,
+        Gating,
+        QueueCheck,
+        Resolve,
+        ResolveRoute,
+        Resolved,
+        Stop,
+    },
+};
+use std::{
+    fmt,
+    process::ExitCode,
+};
 
 /// `co msg hand`.
 #[derive(Debug, Args)]
@@ -53,9 +76,9 @@ impl Hand {
 pub struct Park {
     /// The ask of yours, `M-…`.
     pub item: MessageId,
-    /// What returns it: a message's id whose answer it waits for, a pull request's link, a moment such as
-    /// 2026-12-17T18:00:00+00:00, a day (2026-12-31), a row with its task (`T-0001 Menu`), a question (`Q-0001`, or
-    /// `Q-0001 yes` for that answer) or a release (`release:owner/name@tag`).
+    /// What returns it: a message's id whose answer it waits for, a pull request's link, a row with its task (`T-0001
+    /// Menu`), a question (`Q-0001`, or `Q-0001 yes` for that answer), a release (`release:owner/name@tag`) or a run of
+    /// the queue (`run 128`). A time is none.
     #[arg(long)]
     pub until: Until,
     /// Why it waits. The one who asked hears it.
@@ -77,8 +100,12 @@ impl Park {
             reason: self.reason,
         };
         match ask::<ResolveRoute>(mail.daemon, &park, ANSWER)? {
-            Resolved::Parked(until) => mail.out.print(format!("parked {} until {until}\n", self.item))?,
-            Resolved::Sent(sent) | Resolved::Plain(sent) => return Err(Unexpected::Sent(sent.id).into()),
+            Resolved::Parked(until) => mail
+                .out
+                .print(format!("parked {} until {until}\n", self.item))?,
+            Resolved::Sent(sent) | Resolved::Plain(sent) => {
+                return Err(Unexpected::Sent(sent.id).into())
+            }
         }
         Ok(ExitCode::SUCCESS)
     }

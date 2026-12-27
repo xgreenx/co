@@ -1,21 +1,53 @@
 //! The note sources duty: a shown note whose file is gone, or no longer holds the words the note quotes, goes back to
 //! its reader.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Approvals, At, NoteId, Refusal, Repo, WATCHER};
-use co_github::{GitHub, GitHubError};
-use co_ledger::notes::{Move, Moving, Notes, Quotation, Source};
-use co_ledger::{LogError, Signature};
-use co_store::store::{Store, StoreError};
+use co_core::{
+    At,
+    NoteId,
+    Repo,
+    WATCHER,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        Move,
+        Moving,
+        Notes,
+        Quotation,
+        Source,
+    },
+};
+use co_store::{
+    settings::Settings,
+    store::Store,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::day::DAY;
-use crate::duty::{Duty, Tell};
+use crate::{
+    day::DAY,
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+};
 
 /// The ref a file is read at: the tip of its repository's default branch.
 const DEFAULT_BRANCH: &str = "HEAD";
@@ -27,7 +59,7 @@ pub struct NoteSources<G> {
     /// Where the files are read.
     pub github: Arc<G>,
     /// The patterns no line of the notes log may hold.
-    pub approvals: Approvals,
+    pub settings: Settings,
 }
 
 /// What the note sources duty keeps between passes.
@@ -39,20 +71,6 @@ pub struct SourcesTold {
     pub lost: BTreeSet<NoteId>,
 }
 
-/// Why a pass moved no note.
-#[derive(Debug, Error)]
-pub enum SourcesError {
-    /// The store did not read or write.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The notes log does not read.
-    #[error(transparent)]
-    Log(#[from] LogError),
-    /// A note did not move.
-    #[error(transparent)]
-    Moved(#[from] Refusal),
-}
-
 /// A file a note rests on, and what a pass found there.
 struct Files<'g, G> {
     github: &'g G,
@@ -62,7 +80,12 @@ struct Files<'g, G> {
 impl<G: GitHub> Files<'_, G> {
     /// Why the words `quote` do not stand in the file `path` of `repository`, none when they do. An error says nothing
     /// of the file.
-    fn lacks(&mut self, repository: &Repo, path: &str, quote: &str) -> Result<Option<String>, &GitHubError> {
+    fn lacks(
+        &mut self,
+        repository: &Repo,
+        path: &str,
+        quote: &str,
+    ) -> Result<Option<String>, &GitHubError> {
         let github = self.github;
         let text = self
             .read
@@ -82,7 +105,10 @@ impl<G: GitHub> Files<'_, G> {
 impl<G: GitHub> NoteSources<G> {
     /// Each shown note whose file lacks its words, with why, once per loss; `told` counts it from then on. A file that
     /// does not read is logged and changes nothing.
-    fn lost(&self, told: &mut SourcesTold) -> Result<BTreeMap<NoteId, String>, SourcesError> {
+    fn lost(
+        &self,
+        told: &mut SourcesTold,
+    ) -> Result<BTreeMap<NoteId, String>, PassError> {
         let notes = Notes::of(&*self.store)?;
         let mut files = Files {
             github: &*self.github,
@@ -108,7 +134,9 @@ impl<G: GitHub> NoteSources<G> {
                         lost.insert(id, why);
                     }
                 }
-                Err(error) => tracing::warn!(%error, %id, %repository, %path, "a note's source did not read"),
+                Err(error) => {
+                    tracing::warn!(%error, %id, %repository, %path, "a note's source did not read")
+                }
             }
         }
         Ok(lost)
@@ -117,16 +145,17 @@ impl<G: GitHub> NoteSources<G> {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
     const NAME: &'static str = "note-sources";
+    const EVERY: Duration = DAY;
 
     type Told = SourcesTold;
-    type Error = SourcesError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        DAY
-    }
+    type Error = PassError;
 
     /// The files are read before the store is locked, so a note that moved meanwhile stays where it went.
-    fn pass(&mut self, told: &mut SourcesTold, now: Timestamp) -> Result<Vec<Tell>, SourcesError> {
+    fn pass(
+        &mut self,
+        told: &mut SourcesTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let lost = self.lost(told)?;
         if lost.is_empty() {
             return Ok(Vec::new());
@@ -145,7 +174,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for NoteSources<G> {
                         by: WATCHER,
                         at: At::from(now),
                     };
-                    let (_, line) = notes.move_to(id, moving, signature, &self.approvals)?;
+                    let (_, line) = notes.move_to(
+                        id,
+                        moving,
+                        signature,
+                        &self.settings.now().config.approvals,
+                    )?;
                     lines.push(line);
                 }
             }

@@ -2,15 +2,22 @@
 
 use std::fmt;
 
-use co_core::{AsSeen, LONGEST_TEXT, Repo};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    AsSeen,
+    LONGEST_TEXT,
+    Repo,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::page::PageScreen;
 
 /// One line that the page may show: at most [`LONGEST_TEXT`] characters, none of them a control or a mark that turns
 /// or hides text. [`Line::of`] alone judges a text; over the socket a line keeps its shape, and is not judged again.
 /// Markup stays in it as text, for the page to escape.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "Received", into = "String")]
 pub struct Line(String);
 
@@ -70,7 +77,11 @@ impl Line {
 
     /// All of `text`, a line for each of its own; one too long goes on in the next. None for an empty text. It is for
     /// words the owner answers for, which are never shortened.
-    pub fn whole(text: &str, screen: &PageScreen, repos: &[Repo]) -> Result<Vec<Line>, Held> {
+    pub fn whole(
+        text: &str,
+        screen: &PageScreen,
+        repos: &[Repo],
+    ) -> Result<Vec<Line>, Held> {
         if let Some(held) = screen.held(text, repos) {
             return Err(held);
         }
@@ -100,7 +111,9 @@ impl TryFrom<Received> for Line {
     type Error = LineError;
 
     fn try_from(Received(text): Received) -> Result<Line, LineError> {
-        let shaped = !text.is_empty() && text.chars().count() <= LONGEST_TEXT && text.plain() == text;
+        let shaped = !text.is_empty()
+            && text.chars().count() <= LONGEST_TEXT
+            && text.plain() == text;
         shaped.then_some(Line(text)).ok_or(LineError)
     }
 }

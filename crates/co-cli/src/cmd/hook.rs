@@ -6,54 +6,124 @@
 //! something and holds nobody, and of a row it took that no request, run or wait moves on. `hook prompt` adds the
 //! member's unread messages beside its next prompt, and `hook post` to its next tool result. `hook failed` says when a
 //! failed command's output lost its end.
-//! `hook write` puts a Bash line right that zsh would misread, and refuses a write into Claude Code's own memory
-//! folders. `hook triggers` prints where the plain trigger
-//! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
-//! them, and `hook clones` git's settings for the clones of the repositories strangers read.
+//! `hook compact` puts a compaction off until the conversation has the size of its member's role.
+//! `hook write` refuses a write into Claude Code's own memory folders, and a command that the settings close.
+//! `hook triggers` prints where the plain trigger rules of `build/triggers.toml` fire in a conversation's transcript.
+//! `hook settings` prints the settings that call them, and `hook clones` git's settings for the clones of the
+//! repositories strangers read.
 
 pub mod call;
 pub mod closed;
+pub mod compact;
 pub mod failed;
 pub mod heard;
 pub mod lines;
+pub mod longrun;
 pub mod mac;
-pub mod misread;
 pub mod notes;
+pub mod pastqueue;
 pub mod post;
 pub mod refused;
-pub mod repaired;
 pub mod settings;
+pub mod shelltoml;
 pub mod triggers;
 pub mod unlisted;
 pub mod workplace;
 pub mod write;
 
-use clap::{Args, Subcommand};
-use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Home, HookRoom, Pid, Refusal};
-use co_messages::envelope::{COMPACT_WINDOW, EndedRoute, PostAsk, PostRoute, StandsRoute};
-use co_messages::msg::shown::Shown;
-use co_messages::queue::{Item, OpenRoute, QueueCheck};
-use co_review::at_rest::RestRoute;
-use co_review::next_piece::{PieceAsk, PieceRoute};
-use co_session::transcript::Transcript;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use std::io::{self, Read as _, Write as _};
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::Duration;
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    Home,
+    HookRoom,
+    Pid,
+    Refusal,
+    SettingsStamp,
+    daemon::{
+        Daemon,
+        Unanswered,
+        ask,
+    },
+};
+use co_messages::{
+    envelope::{
+        EndedRoute,
+        PostAsk,
+        PostRoute,
+        StandsRoute,
+    },
+    msg::shown::Shown,
+    queue::{
+        Item,
+        OpenRoute,
+        QueueCheck,
+    },
+};
+use co_review::{
+    at_rest::RestRoute,
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+    },
+    news::NewsRoute,
+    next_piece::{
+        PieceAsk,
+        PieceRoute,
+    },
+};
+use co_watch::calls::HearRoute;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeSet,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 use thiserror::Error;
 
-use crate::cmd::hook::failed::FailedHook;
-use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::post::{Conversation, GAP, PostHook};
-use crate::cmd::hook::settings::{ClonesHook, SettingsHook};
-use crate::cmd::hook::triggers::{Table, TriggersHook};
-use crate::cmd::hook::unlisted::Unlisted;
-use crate::cmd::hook::write::WriteHook;
-use crate::cmd::msg::Desk;
-use crate::{Checked, Command, Context, Open};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    Open,
+    cmd::{
+        hook::{
+            compact::{
+                CompactHook,
+                Fullness,
+            },
+            failed::FailedHook,
+            lines::Lines,
+            post::{
+                Conversation,
+                GAP,
+                PostHook,
+            },
+            settings::{
+                ClonesHook,
+                SettingsHook,
+            },
+            triggers::{
+                Table,
+                TriggersHook,
+            },
+            unlisted::Unlisted,
+            write::WriteHook,
+        },
+        msg::Desk,
+    },
+};
 
 /// How long each ask of the daemon waits: they answer at once or not at all, so the hook, its judge included, ends in the
 /// 30 s `.claude/settings.json` gives it, and a headless wake's 4 h limit holds it many times over.
@@ -81,11 +151,13 @@ pub enum Hook {
     /// Claude Code's PostToolUseFailure hook: reads its input on standard input and, when a failed command's output
     /// lost its end to `BASH_MAX_OUTPUT_LENGTH`, says so beside it; else nothing.
     Failed(FailedHook),
+    /// Claude Code's PreCompact hook: reads its input on standard input and, while the conversation is under the size
+    /// that `build/roles.toml` names for its member's role, prints a block that puts the compaction off; else nothing.
+    Compact(CompactHook),
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
-    /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call whose line zsh would
-    /// misread, put right, for the members `build/shell.toml` serves. While `build/memory.toml` has `only_way = true`,
+    /// Claude Code's PreToolUse hook: reads its input on standard input. While `build/memory.toml` has `only_way = true`,
     /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
     /// a command that names a path `.claude/settings.json` closes. Else nothing.
     Write(WriteHook),
@@ -95,8 +167,9 @@ pub enum Hook {
     /// Prints what `.claude/settings.json` holds so that Claude Code calls co: each hook, and git's settings as
     /// variables.
     Settings(SettingsHook),
-    /// Prints git's settings for a clone of each repository strangers read, `build/git-hooks/public.config`: its commits'
-    /// address and its hooks, from `build/git-hooks/program/config`.
+    /// Prints `build/git-hooks/public.config`, git's settings for the company's checkout, from
+    /// `build/git-hooks/company/config`, and for a clone of each repository strangers read: its commits' address and its
+    /// hooks, from `build/git-hooks/program/config`.
     Clones(ClonesHook),
 }
 
@@ -105,11 +178,16 @@ impl Command for HookArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             HookArgs::Hook(Hook::Stop(stop)) => stop.run(ctx),
             HookArgs::Hook(Hook::Post(post) | Hook::Prompt(post)) => post.run(ctx),
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
+            HookArgs::Hook(Hook::Compact(compact)) => compact.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
             HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
             HookArgs::Hook(Hook::Settings(settings)) => settings.run(ctx),
@@ -140,14 +218,30 @@ pub struct StopInput {
     pub transcript_path: Option<PathBuf>,
 }
 
-/// A conversation with so many tokens gets no new piece: nine tenths of the window it is compacted in.
-const NEARLY_FULL: u64 = COMPACT_WINDOW / 10 * 9;
-
-/// The block Claude Code reads on standard output: the turn goes on, with `reason` as its next instruction.
+/// The block Claude Code reads on standard output: a turn that would end goes on, with `reason` as its next
+/// instruction, and a compaction does not happen.
 #[derive(Debug, Serialize)]
-struct Block {
+pub(crate) struct Block {
     decision: &'static str,
     reason: String,
+}
+
+impl Block {
+    /// The block for `reason`.
+    pub(crate) fn of(reason: String) -> Block {
+        Block {
+            decision: "block",
+            reason,
+        }
+    }
+
+    /// Prints it.
+    pub(crate) fn print(&self, ctx: &mut Context<'_>) -> Result<(), Refusal> {
+        let line = serde_json::to_string(self)
+            .map_err(|e| Refusal::new(format!("the block: {e}")))?;
+        writeln!(ctx.out, "{line}")
+            .map_err(|e| Refusal::new(format!("the block did not print: {e}")))
+    }
 }
 
 /// Why the hook let a turn end without the caller's queue.
@@ -160,7 +254,9 @@ pub enum Allowed {
     #[error("standard input is no Stop hook input: {0}")]
     Garbled(#[source] serde_json::Error),
     /// Standard input names another conversation than the one the process walk finds.
-    #[error("standard input names conversation {given}, but this process runs in {walked}")]
+    #[error(
+        "standard input names conversation {given}, but this process runs in {walked}"
+    )]
     Elsewhere {
         /// The conversation standard input names.
         given: String,
@@ -189,14 +285,7 @@ impl StopHook {
             });
         match decided {
             Ok(None) => {}
-            Ok(Some(reason)) => {
-                let block = Block {
-                    decision: "block",
-                    reason,
-                };
-                let line = serde_json::to_string(&block).map_err(|e| Refusal::new(format!("the block: {e}")))?;
-                writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the block did not print: {e}")))?;
-            }
+            Ok(Some(reason)) => Block::of(reason).print(ctx)?,
             Err(allowed) => {
                 writeln!(io::stderr(), "co hook stop: {allowed}; the turn ends").ok();
             }
@@ -214,7 +303,9 @@ impl StopHook {
             .session_id
             .as_deref()
             .and_then(|id| id.parse::<Conversation>().ok());
-        let (Some(conversation), Some(reply)) = (conversation, input.last_assistant_message) else {
+        let (Some(conversation), Some(reply)) =
+            (conversation, input.last_assistant_message)
+        else {
             return;
         };
         let kept = Home::of_env()
@@ -235,7 +326,7 @@ impl StopHook {
         if input.session_id.is_some() {
             let walked = crate::Company::user_records()
                 .ok()
-                .and_then(|records| records.conversation(&Pid::own().ancestors()));
+                .and_then(|records| records.conversation(&Pid::own().ancestors(), None));
             input.matches(walked.as_deref())?;
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
@@ -254,13 +345,25 @@ impl StopHook {
         }
         let asked = unlisted.and_then(|unlisted| unlisted.asked(ctx, &daemon));
         if input.stop_hook_active {
-            let parts: Vec<String> = asked.into_iter().chain(input.next_piece(&daemon)).collect();
+            let parts: Vec<String> = asked
+                .into_iter()
+                .chain(input.next_piece(ctx, &daemon))
+                .collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
-        let open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
+        let mut open =
+            ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
+        let due = input.due(&daemon);
+        if due.as_ref().is_some_and(Due::noted) {
+            // The empty conversation reads them.
+            open.retain(|item| !matches!(item, Item::Unread { .. }));
+        }
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
-            let parts: Vec<String> = asked.into_iter().chain(input.goes_on(&daemon)).collect();
+            let parts: Vec<String> = asked
+                .into_iter()
+                .chain(input.goes_on(ctx, &daemon, due.as_ref()))
+                .collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut room = HookRoom::hook();
@@ -269,13 +372,18 @@ impl StopHook {
         {
             true => {
                 let asked = PostAsk {
-                    conversation: input.session_id.as_deref().and_then(|id| id.parse().ok()),
+                    conversation: input
+                        .session_id
+                        .as_deref()
+                        .and_then(|id| id.parse().ok()),
                     room,
                     requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
+                    settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
-                ask::<PostRoute>(&daemon, &asked, DEADLINE).map_or_else(|_| Shown::default(), |posted| posted.shown)
+                ask::<PostRoute>(&daemon, &asked, DEADLINE)
+                    .map_or_else(|_| Shown::default(), |posted| posted.shown)
             }
             false => Shown::default(),
         };
@@ -289,7 +397,7 @@ impl StopHook {
             .into_iter()
             .chain(list)
             .chain(asked)
-            .chain(input.goes_on(&daemon))
+            .chain(input.goes_on(ctx, &daemon, due.as_ref()))
             .collect();
         Ok(Some(parts.join(GAP)))
     }
@@ -308,38 +416,93 @@ impl StopHook {
 
 impl StopInput {
     /// What a turn that ends goes on with: what the caller left with nobody, and its next piece, unless that names a
-    /// row, which comes first.
-    fn goes_on(&self, daemon: &impl Daemon) -> Vec<String> {
+    /// row, which comes first; then the news of the tasks it runs that the owner has not been told. A member that is
+    /// `due` an empty conversation gets no piece: it is asked for its note, once a turn.
+    fn goes_on(
+        &self,
+        ctx: &Context<'_>,
+        daemon: &impl Daemon,
+        due: Option<&Due>,
+    ) -> Vec<String> {
         let rest = ask::<RestRoute>(daemon, &(), DEADLINE)
             .inspect_err(|error| tracing::warn!(%error, "co hook stop: what the caller left with nobody was not read"))
             .ok()
             .flatten();
         let begun = rest.as_ref().is_some_and(|rest| !rest.rows.is_empty());
-        let piece = if begun { None } else { self.next_piece(daemon) };
-        rest.map(|rest| rest.line).into_iter().chain(piece).collect()
+        let piece = match due {
+            Some(due) => (!due.noted()).then(|| due.asks_note()),
+            None if begun => None,
+            None => self.next_piece(ctx, daemon),
+        };
+        let news = ask::<NewsRoute>(daemon, &(), DEADLINE)
+            .inspect_err(|error| tracing::warn!(%error, "co hook stop: the news of the caller's tasks was not read"))
+            .ok()
+            .flatten()
+            .map(|news| news.line);
+        rest.map(|rest| rest.line)
+            .into_iter()
+            .chain(piece)
+            .chain(news)
+            .collect()
     }
 
-    /// The caller's next piece of work, which the turn goes on with; none for a conversation that is nearly full, which
-    /// its own summary interrupts soon. It is named once, so it is asked for only where the block that names it follows.
-    fn next_piece(&self, daemon: &impl Daemon) -> Option<String> {
-        let read = self.transcript_path.clone().map(|path| Transcript::at(path).context());
-        match read {
-            Some(Ok(Some(tokens))) if tokens >= NEARLY_FULL => return None,
-            Some(Err(error)) => {
-                tracing::warn!(%error, "co hook stop: how full the conversation is was not read");
-                return None;
-            }
-            _ => {}
+    /// The row whose end leaves the caller's conversation to nobody; none where its memory is needed still.
+    fn due(&self, daemon: &impl Daemon) -> Option<Due> {
+        let asked = FreshAsk {
+            conversation: self.session_id.clone()?,
+            clears: false,
+        };
+        ask::<FreshRoute>(daemon, &asked, DEADLINE)
+            .inspect_err(|error| tracing::warn!(%error, "co hook stop: whether a new conversation is due was not read"))
+            .ok()
+            .flatten()
+    }
+
+    /// A review that is open to the caller, else its next piece of work, which the turn goes on with; none for a
+    /// conversation that is nearly full, which its own summary interrupts soon. It is named once, so it is asked for only
+    /// where the block that names it follows.
+    fn next_piece(&self, ctx: &Context<'_>, daemon: &impl Daemon) -> Option<String> {
+        let full = self.is_nearly_full(ctx).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook stop: how full the conversation is was not read");
+            true
+        });
+        if full {
+            return None;
+        }
+        // Someone else's request waits for the review: it goes before a piece of its own.
+        let review = ask::<HearRoute>(daemon, &(), DEADLINE)
+            // A daemon of a version before this route refuses it.
+            .inspect_err(|error| tracing::debug!(%error, "co hook stop: no open review was told"))
+            .ok()
+            .flatten();
+        if review.is_some() {
+            return review;
         }
         let when = match self.stop_hook_active {
             true => PieceAsk::KeptGoing,
             false => PieceAsk::Ended,
         };
         ask::<PieceRoute>(daemon, &when, DEADLINE)
-            .inspect_err(|error| tracing::warn!(%error, "co hook stop: no next piece was named"))
+            .inspect_err(
+                |error| tracing::warn!(%error, "co hook stop: no next piece was named"),
+            )
             .ok()
             .flatten()
             .map(|piece| piece.line)
+    }
+
+    /// Whether the conversation is compacted soon; not where nothing says at which size, or how large it is.
+    fn is_nearly_full(&self, ctx: &Context<'_>) -> Result<bool, Refusal> {
+        let conversation = self
+            .session_id
+            .as_deref()
+            .and_then(|id| id.parse::<Conversation>().ok());
+        let (Some(conversation), Some(path)) = (conversation, &self.transcript_path)
+        else {
+            return Ok(false);
+        };
+        let full = Fullness::of(ctx, &conversation, path.clone())?;
+        Ok(full.is_some_and(|full| full.compaction.is_near(full.tokens)))
     }
 
     /// Refused when it names another conversation than `walked`, the one the process walk finds. An input or a walk

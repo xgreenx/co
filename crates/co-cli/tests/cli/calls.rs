@@ -1,0 +1,225 @@
+//! The daemon's door to the other machine: for whom it starts a call, and which.
+
+use std::{
+    error::Error,
+    fs,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
+    },
+    path::Path,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::AtomicBool,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
+
+use co_cli::cmd::daemon::{
+    calls::{
+        Calls,
+        REFUSED,
+        Refusals,
+    },
+    installed::Installed,
+};
+use co_core::{
+    Clock as _,
+    Refusal,
+    StaffLimits,
+    daemon::Caller,
+};
+use co_fixtures::{
+    Program as _,
+    clock::Hands,
+    settings::settings,
+    tasks::TaskFolder,
+};
+use co_messages::{
+    answer::{
+        Asking,
+        Identify,
+    },
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+    msg::notices::WatcherSends,
+};
+use co_run::{
+    JOB,
+    Relayed,
+};
+use co_store::store::Store;
+use tempfile::TempDir;
+
+/// The longest a test waits for a message.
+const BOUND: Duration = Duration::from_secs(20);
+
+type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// A run's own process: no session stands above it.
+struct Nobody;
+
+impl Identify for Nobody {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        Err(Refusal::new("no session"))
+    }
+}
+
+/// Who tells a lead of a refused sign-in, the messages below `folder` it writes to, and its staff.
+fn refusals(folder: &Path) -> Outcome<(Refusals, Arc<Room>, TaskFolder)> {
+    let tasks = TaskFolder::open();
+    tasks.staffed();
+    let store = Arc::new(Store::folder(tasks.root().to_owned()));
+    let clock = Hands::at("2026-05-04T12:00:00Z".parse()?);
+    let history = History {
+        tasks: "9a8b7c".into(),
+        log: Vec::new(),
+    };
+    let mailroom =
+        Mailroom::start(&folder.join("messages"), &history, clock.now().into())?;
+    let room = Arc::new(Room::of(mailroom));
+    let refusals = Refusals {
+        sends: WatcherSends {
+            room: Arc::clone(&room),
+            staff: Arc::clone(store.reading()) as Arc<_>,
+            clock: Arc::new(clock),
+            settings: settings(StaffLimits::default()),
+        },
+        told: AtomicBool::new(false),
+    };
+    Ok((refusals, room, tasks))
+}
+
+/// The door of a daemon whose `co` says its words and what it hears.
+fn door() -> Outcome<TempDir> {
+    // Its input is the caller's connection, both ways.
+    let (folder, _) = door_of("read heard\necho \"$* $heard\" >&0\n")?;
+    Ok(folder)
+}
+
+/// The door of a daemon whose `co` is `script`, and the messages it writes to.
+fn door_of(script: &str) -> Outcome<(TempDir, Arc<Room>)> {
+    let folder = tempfile::tempdir()?;
+    let program = folder.path().join("co");
+    program.script(&format!("#!/bin/sh\n{script}"))?;
+    let listener = UnixListener::bind(folder.path().join("door"))?;
+    let (refusals, room, tasks) = refusals(folder.path())?;
+    let calls = Calls {
+        refusals,
+        installed: Installed {
+            identify: Arc::new(Nobody),
+        },
+        program,
+    };
+    thread::spawn(move || {
+        // The staff's folder stands as long as the door.
+        let _tasks = tasks;
+        calls.serve(&listener)
+    });
+    Ok((folder, room))
+}
+
+/// A folder with a door in it.
+trait Heard {
+    /// What comes back to one that says `word` at the door.
+    fn heard(&self, word: &[u8]) -> io::Result<String>;
+}
+
+impl Heard for TempDir {
+    fn heard(&self, word: &[u8]) -> io::Result<String> {
+        let mut stream = UnixStream::connect(self.path().join("door"))?;
+        // The door may have closed before it read all.
+        let _ = stream.write_all(&[word, b"the job\n"].concat());
+        let mut back = String::new();
+        match stream.read_to_string(&mut back) {
+            Err(error) if error.kind() != io::ErrorKind::ConnectionReset => Err(error),
+            _ => Ok(back),
+        }
+    }
+}
+
+/// Breaks: start another command; read past the word; start one for any word.
+#[test]
+fn a_run_s_own_process_gets_its_call_and_no_other() -> Outcome {
+    let door = door()?;
+    assert_eq!(door.heard(JOB)?, "run call the job\n");
+    assert_eq!(door.heard(b"any\n")?, "");
+    Ok(())
+}
+
+/// Break: start a call without a look at the caller's program.
+#[test]
+fn another_program_gets_no_call() -> Outcome {
+    let door = door()?;
+    let asks = "import socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[1])\ntry:\n s.sendall(b'job\\nthe \
+                job\\n')\n print(s.recv(100))\nexcept OSError: print(b'')";
+    let program = fs::canonicalize("/usr/bin/python3")?;
+    let out = Command::new(program)
+        .args(["-I", "-c", asks])
+        .arg(door.path().join("door"))
+        .output()?;
+    assert_eq!(
+        String::from_utf8(out.stdout)?,
+        "b''\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}
+
+/// Breaks: tell of each refused call; keep silent about the next refusal once a call went over; tell of a machine that is
+/// closed, or take its silence for a sign-in that works.
+#[test]
+fn a_lead_hears_once_of_a_refused_sign_in_until_a_call_goes_over() -> Outcome {
+    let folder = tempfile::tempdir()?;
+    let (refusals, room, _tasks) = refusals(folder.path())?;
+    let next = || room.read(|mailroom| mailroom.next_id());
+    for (relayed, tells) in [
+        (Relayed::Closed, false),
+        (Relayed::Refused, true),
+        (Relayed::Refused, false),
+        (Relayed::Closed, false),
+        (Relayed::Refused, false),
+        (Relayed::Answered, false),
+        (Relayed::Refused, true),
+    ] {
+        let id = next();
+        refusals.ended(Some(i32::from(relayed.code())));
+        assert_eq!(next() != id, tells, "{relayed:?}");
+        if tells {
+            assert_eq!(room.logged(id).text, REFUSED);
+        }
+    }
+    Ok(())
+}
+
+/// Break: leave the end of a call unread.
+#[test]
+fn the_door_tells_of_a_call_that_ends_refused() -> Outcome {
+    let (door, room) =
+        door_of(&format!("read heard\nexit {}\n", Relayed::Refused.code()))?;
+    let first = room.read(|mailroom| mailroom.next_id());
+    door.heard(JOB)?;
+    let logged = |mailroom: &Mailroom| (mailroom.next_id() != first).then_some(());
+    assert_eq!(
+        room.wait(Instant::now() + BOUND, logged),
+        Some(()),
+        "no lead heard"
+    );
+    Ok(())
+}

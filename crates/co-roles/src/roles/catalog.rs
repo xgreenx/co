@@ -1,13 +1,27 @@
 //! `build/roles.toml` and the positions table of `docs/org.md`, checked against each other at load.
 
-use std::path::Path;
-use std::sync::LazyLock;
+use std::{
+    path::Path,
+    sync::LazyLock,
+};
 
-use co_core::{Build, CompanyRoles, ConfigError, Effort, REVIEWER, Refuses, Sha, ShortSha as _, pattern};
+use co_core::{
+    Build,
+    CompanyRoles,
+    ConfigError,
+    Effort,
+    Globs,
+    REVIEWER,
+    Refuses,
+    Sha,
+    pattern,
+};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
+
+use super::compose::AGENTS;
 
 /// The models a role may run on.
 pub const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "inherit"];
@@ -42,23 +56,115 @@ pub struct Section {
     pub heading: String,
 }
 
-/// The personality commit the company's cards are built from, and what it exports.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+/// The commit of a repository that the texts of the company's cards are read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pin {
-    /// The personality repository, `owner/repo`.
+    /// The repository, `owner/repo`.
     pub repo: String,
     /// The full commit.
     pub commit: Sha,
+}
+
+/// The texts the company's cards are built from: which, and where they stand.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RawTexts")]
+pub struct Texts {
+    /// Where they are pinned; none where they are the company repository's own.
+    pub pin: Option<Pin>,
     /// The paths exported, each a file, a folder or a glob.
     pub paths: Vec<String>,
     /// The sections every session reads at start.
     pub start: Vec<Section>,
 }
 
-impl Pin {
-    /// The commit's first seven characters.
-    pub fn short(&self) -> &str {
-        self.commit.as_str().short_sha()
+/// `[personality]` as written.
+#[derive(Deserialize)]
+struct RawTexts {
+    repo: Option<String>,
+    commit: Option<Sha>,
+    paths: Vec<String>,
+    start: Vec<Section>,
+}
+
+/// Why a `[personality]` names no texts.
+#[derive(Clone, Copy, Debug, Error)]
+#[error(
+    "[personality] names both `repo` and `commit`, or neither for the texts of this repository"
+)]
+struct HalfAPin;
+
+impl Texts {
+    /// That the repository's own texts are none of its prompts: the name of the texts stands in each prompt, so it would
+    /// change with every prompt that is made.
+    fn name_no_prompt<'r>(
+        &self,
+        mut roles: impl Iterator<Item = &'r String>,
+    ) -> Result<(), CatalogError> {
+        let prompt = match self.pin {
+            Some(_) => None,
+            None => {
+                let paths = Paths::of(&self.paths).map_err(|e| {
+                    CatalogError::Invalid(format!("a path of [personality]: {e}"))
+                })?;
+                roles.find_map(|role| {
+                    let prompt = format!("{AGENTS}/{role}.md");
+                    paths.hold(&prompt).then_some(prompt)
+                })
+            }
+        };
+        match prompt {
+            None => Ok(()),
+            Some(prompt) => Err(CatalogError::Invalid(format!(
+                "`paths` of [personality] take in {prompt}, a prompt that is made from them: name the texts' own folders"
+            ))),
+        }
+    }
+}
+
+/// The paths of [`Texts`], as a file is looked for in them: a glob matches a whole path, its `*` within one folder.
+#[derive(Clone, Debug)]
+pub(crate) struct Paths {
+    globs: Globs,
+    /// Those that are no glob: each a file or a folder.
+    plain: Vec<String>,
+}
+
+impl Paths {
+    /// Those of `written`; the first glob that is none is the error.
+    pub(crate) fn of(written: &[String]) -> Result<Paths, globset::Error> {
+        let (globs, plain) = written.iter().cloned().partition(|p| p.contains('*'));
+        Ok(Paths {
+            globs: Globs::new(globs)?,
+            plain,
+        })
+    }
+
+    /// Whether they hold `path`: a glob that matches it whole, or a path it is or lies under.
+    pub(crate) fn hold(&self, path: &str) -> bool {
+        self.globs.holds(path)
+            || self.plain.iter().any(|p| {
+                path == p
+                    || path
+                        .strip_prefix(p.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+    }
+}
+
+impl TryFrom<RawTexts> for Texts {
+    type Error = HalfAPin;
+
+    fn try_from(raw: RawTexts) -> Result<Texts, HalfAPin> {
+        let pin = match (raw.repo, raw.commit) {
+            (Some(repo), Some(commit)) => Some(Pin { repo, commit }),
+            (None, None) => None,
+            _ => return Err(HalfAPin),
+        };
+        Ok(Texts {
+            pin,
+            paths: raw.paths,
+            start: raw.start,
+        })
     }
 }
 
@@ -84,7 +190,10 @@ impl Position {
     pub fn table(org: &str) -> IndexMap<String, Position> {
         let mut found = IndexMap::new();
         for row in org.lines().filter_map(|line| ROW.captures(line)) {
-            let cards: Vec<String> = CARD.captures_iter(&row["cards"]).map(|c| c[1].to_owned()).collect();
+            let cards: Vec<String> = CARD
+                .captures_iter(&row["cards"])
+                .map(|c| c[1].to_owned())
+                .collect();
             if cards.is_empty() {
                 continue;
             }
@@ -117,9 +226,13 @@ impl Read {
     fn rows(rows: Vec<Vec<String>>) -> Result<Vec<Read>, CatalogError> {
         let bad: Vec<&Vec<String>> = rows.iter().filter(|row| row.len() != 2).collect();
         if !bad.is_empty() {
-            return Err(CatalogError::Invalid(format!("each read row is [when, what]: {bad:?}")));
+            return Err(CatalogError::Invalid(format!(
+                "each read row is [when, what]: {bad:?}"
+            )));
         }
-        let pairs = rows.into_iter().filter_map(|row| <[String; 2]>::try_from(row).ok());
+        let pairs = rows
+            .into_iter()
+            .filter_map(|row| <[String; 2]>::try_from(row).ok());
         Ok(pairs.map(|[when, what]| Read { when, what }).collect())
     }
 }
@@ -157,22 +270,26 @@ impl Role {
     /// position with two cards reviews with the second: "`developer`, and `reviewer` when reviewing a peer".
     fn reviews(&self) -> bool {
         let cards = &self.position.cards;
-        REVIEW_STEP.is_match(&self.position.steps) && (cards.len() == 1 || cards.first() != Some(&self.card))
+        REVIEW_STEP.is_match(&self.position.steps)
+            && (cards.len() == 1 || cards.first() != Some(&self.card))
     }
 }
 
 /// `roles.toml` as written.
 #[derive(Deserialize)]
 struct RawCatalog {
-    personality: Pin,
+    personality: Texts,
     common: RawCommon,
     role: IndexMap<String, RawRole>,
 }
 
-/// The reads every role shares.
+/// What every role shares.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawCommon {
     read: Vec<Vec<String>>,
+    #[serde(rename = "compact_at")]
+    _compact_at: Option<u64>,
 }
 
 /// One role as written. A key it does not name is refused: a misspelt setting would leave the role at its default.
@@ -202,11 +319,17 @@ struct RawRole {
     _user_servers: Option<bool>,
     #[serde(rename = "records")]
     _records: Option<bool>,
+    #[serde(rename = "compact_at")]
+    _compact_at: Option<u64>,
 }
 
 impl RawRole {
     /// The role `key` as written, at the one row of `positions` that holds its card; or why it is none.
-    fn role(self, key: String, positions: &IndexMap<String, Position>) -> Result<Role, CatalogError> {
+    fn role(
+        self,
+        key: String,
+        positions: &IndexMap<String, Position>,
+    ) -> Result<Role, CatalogError> {
         let card = match (&self.card, &self.brief) {
             (Some(card), None) => card.clone(),
             (None, Some(brief)) => Path::new(brief)
@@ -219,7 +342,10 @@ impl RawRole {
                 )));
             }
         };
-        let rows: Vec<&Position> = positions.values().filter(|p| p.cards.contains(&card)).collect();
+        let rows: Vec<&Position> = positions
+            .values()
+            .filter(|p| p.cards.contains(&card))
+            .collect();
         let [position] = rows.as_slice() else {
             return Err(CatalogError::Invalid(format!(
                 "role {key}: card {card:?} is in {} rows of docs/org.md, not one",
@@ -250,11 +376,11 @@ impl RawRole {
     }
 }
 
-/// Every role, its card's position in `docs/org.md`, and the personality pin.
+/// Every role, its card's position in `docs/org.md`, and the texts of the cards.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Catalog {
-    /// The personality commit the cards come from.
-    pub pin: Pin,
+    /// The texts the cards come from.
+    pub texts: Texts,
     /// The files every role opens, and when.
     pub common_read: Vec<Read>,
     /// Each role by key, in `roles.toml`'s order.
@@ -271,8 +397,9 @@ impl Catalog {
     pub(crate) fn of(roles: &str, org: &str) -> Result<Catalog, CatalogError> {
         let raw: RawCatalog = Build::parse(Build::ROLES, roles)?;
         let positions = Position::table(org);
+        raw.personality.name_no_prompt(raw.role.keys())?;
         Ok(Catalog {
-            pin: raw.personality,
+            texts: raw.personality,
             common_read: Read::rows(raw.common.read)?,
             roles: Catalog::roles(raw.role, &positions)?,
         })
@@ -320,7 +447,8 @@ impl Catalog {
 
     /// The role whose card says how a review runs: the reviewer, or who has its duties here.
     pub fn peer(&self) -> &'static str {
-        CompanyRoles::of(self.roles.keys().map(|role| (role.as_str(), false))).holder(REVIEWER)
+        CompanyRoles::of(self.roles.keys().map(|role| (role.as_str(), false)))
+            .holder(REVIEWER)
     }
 
     /// The role `key` when it may review a PR: the one a review runs by, or one whose position works in flow step 8, with

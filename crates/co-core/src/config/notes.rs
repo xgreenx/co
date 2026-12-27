@@ -1,6 +1,9 @@
 //! `notes.toml`: where the notes' small tasks go, and the tasks whose texts stay with their members.
 
-use regex::{Error as RegexError, Regex};
+use regex::{
+    Error as RegexError,
+    Regex,
+};
 use serde::Deserialize;
 
 use crate::ids::TaskId;
@@ -22,7 +25,16 @@ impl ClosedTasks {
             let named = Regex::new(&format!(r"(?i)\bt-?0*{}(?:\D|$)", task.number()))?;
             Ok((task, named))
         };
-        tasks.into_iter().map(named).collect::<Result<_, _>>().map(ClosedTasks)
+        tasks
+            .into_iter()
+            .map(named)
+            .collect::<Result<_, _>>()
+            .map(ClosedTasks)
+    }
+
+    /// Each of them.
+    pub fn ids(&self) -> impl Iterator<Item = &TaskId> {
+        self.0.iter().map(|(task, _)| task)
     }
 
     /// The first of them `text` names: by its id, or as its folders and branches spell it, `t8`, `t8fix`.

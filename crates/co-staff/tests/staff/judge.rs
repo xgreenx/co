@@ -1,13 +1,24 @@
 //! The judge of a reply, run against an `sh` script standing in for claude: what it is given, what it can reach, and
 //! which of the sentences it names count.
 
-use std::collections::BTreeMap;
-use std::fs;
+use std::{
+    collections::BTreeMap,
+    fs,
+};
 
-use co_core::{Env, Home, System};
+use co_core::{
+    Env,
+    Home,
+    System,
+};
 use co_fixtures::Program;
-use co_staff::agent::AgentError;
-use co_staff::judge::{Judged, Verdict};
+use co_staff::{
+    agent::AgentError,
+    judge::{
+        Judged,
+        Verdict,
+    },
+};
 use tempfile::TempDir;
 
 /// The reply the judge reads.
@@ -90,6 +101,19 @@ fn only_a_sentence_of_the_reply_counts() {
     assert_eq!(verdict.spent.tokens.usd, 0.0108);
 }
 
+/// Breaks: take a number that no open item has, or a sentence that the reply does not hold.
+#[test]
+fn a_sentence_that_an_open_item_covers_is_given_with_its_number() {
+    let sentence = "Which of the two should deliver from Monday, the mill or the farm?";
+    let answer =
+        format!("ON 14: {sentence}\\nON 15: {sentence}\\nON 12: Should the shop close?");
+    let verdict = Room::answering(&answer, false)
+        .verdict()
+        .expect("a verdict");
+    assert_eq!(verdict.asked, Vec::<String>::new());
+    assert_eq!(verdict.listed, [("14".to_owned(), sentence.to_owned())]);
+}
+
 #[test]
 fn a_judge_that_fails_says_so_with_what_it_spent() {
     let failed = Room::answering("the limit is reached", true).verdict();
@@ -97,5 +121,8 @@ fn a_judge_that_fails_says_so_with_what_it_spent() {
     let Err(AgentError::Failed { said, spent }) = failed else {
         panic!("not a failed judge: {failed:?}");
     };
-    assert_eq!((said.as_str(), spent.tokens.usd), ("the limit is reached", 0.0108));
+    assert_eq!(
+        (said.as_str(), spent.tokens.usd),
+        ("the limit is reached", 0.0108)
+    );
 }

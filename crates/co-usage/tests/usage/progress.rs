@@ -1,9 +1,19 @@
 //! How long a task was in progress, per step.
 
-use co_store::board::{Listed, ListedStep};
-use co_store::task::Step;
-use co_usage::Ask;
-use co_usage::document::{Active, StepTime};
+use co_store::{
+    board::{
+        Listed,
+        ListedStep,
+    },
+    task::Step,
+};
+use co_usage::{
+    Ask,
+    document::{
+        Active,
+        StepTime,
+    },
+};
 use jiff::Timestamp;
 
 use crate::fixture::listed;
@@ -54,7 +64,10 @@ fn work_at_once_counts_once_and_splits_by_step_until_done() {
     ]);
     assert_eq!(
         Active::of(&spans, &entered, at("13:00")),
-        active(45 * 60, &[(Step::Intake, 15 * 60), (Step::Execution, 30 * 60)])
+        active(
+            45 * 60,
+            &[(Step::Intake, 15 * 60), (Step::Execution, 30 * 60)]
+        )
     );
 }
 
@@ -70,7 +83,11 @@ fn a_step_entered_twice_sums_and_the_last_runs_until_now() {
         Active::of(&[(at("10:40"), at("11:40"))], &entered, at("12:00")),
         active(
             60 * 60,
-            &[(Step::Intake, 0), (Step::Execution, 30 * 60), (Step::Triage, 30 * 60)]
+            &[
+                (Step::Intake, 0),
+                (Step::Execution, 30 * 60),
+                (Step::Triage, 30 * 60)
+            ]
         )
     );
 }

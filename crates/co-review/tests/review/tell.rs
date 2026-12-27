@@ -1,8 +1,15 @@
 //! Who lets a task be told of in a chat, and who keeps it back.
 
-use co_store::task::{Tasks as _, Telling};
+use co_store::task::{
+    Tasks as _,
+    Telling,
+};
 
-use crate::fixture::{Desk, Outcome, Refused as _};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused as _,
+};
 
 /// The last word counts. Break: keep the first one.
 #[test]
@@ -39,10 +46,17 @@ fn a_security_auditor_keeps_back_any_task() -> Outcome {
         desk.hire("aud-9", "security-auditor", "claude")?;
         desk.co("manager").tell(&desk.task, Telling::Released)?;
         desk.co(key).tell(&desk.task, Telling::KeptBack)?;
-        assert_eq!(desk.store().load(&desk.task)?.telling, Some(Telling::KeptBack), "{key}");
+        assert_eq!(
+            desk.store().load(&desk.task)?.telling,
+            Some(Telling::KeptBack),
+            "{key}"
+        );
     }
     let desk = Desk::open()?;
-    let refused = desk.co("developer").tell(&desk.task, Telling::KeptBack).refused();
+    let refused = desk
+        .co("developer")
+        .tell(&desk.task, Telling::KeptBack)
+        .refused();
     let whole = "its manager, its team lead or a security auditor keeps back";
     assert_eq!(refused, format!("{whole} {}.", desk.task));
     Ok(())
@@ -57,7 +71,10 @@ fn what_a_security_auditor_kept_back_the_manager_alone_releases() -> Outcome {
     desk.co("team-lead").tell(&desk.task, Telling::Released)?;
     desk.co("aud-9").tell(&desk.task, Telling::KeptBack)?;
     desk.co("team-lead").tell(&desk.task, Telling::KeptBack)?;
-    let refused = desk.co("team-lead").tell(&desk.task, Telling::Released).refused();
+    let refused = desk
+        .co("team-lead")
+        .tell(&desk.task, Telling::Released)
+        .refused();
     let whole = format!(
         "aud-9, a security auditor, keeps {} back: its manager releases it.",
         desk.task

@@ -1,36 +1,105 @@
 //! `co msg ring`'s ports over the company: the staff as the store's roster and tasks say it, the machine's
 //! transcripts and processes, and the one ringer a home runs.
 
-use std::fs;
-use std::io::{BufRead as _, BufReader, Read, Write as _};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::LazyLock;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    fs,
+    io::{
+        BufRead as _,
+        BufReader,
+        Read,
+        Write as _,
+    },
+    os::unix::{
+        fs::PermissionsExt,
+        process::{
+            CommandExt,
+            ExitStatusExt,
+        },
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        mpsc::{
+            self,
+            Receiver,
+            RecvTimeoutError,
+        },
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_cli::cmd::msg::ring::{Company, Machine};
-use co_core::{Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
-use co_fixtures::logs::Warnings;
-use co_fixtures::staff::{held, hired};
-use co_fixtures::store::GitStore;
-use co_fixtures::{Suite, company_session, member_name};
+use co_cli::cmd::msg::ring::{
+    Company,
+    Machine,
+};
+use co_core::{
+    Every,
+    ForWhom,
+    Home,
+    Limit,
+    Never,
+    SessionRecord,
+    StaffLimits,
+    SystemClock,
+};
+use co_fixtures::{
+    Suite,
+    company_session,
+    logs::Warnings,
+    member_name,
+    staff::{
+        held,
+        hired,
+    },
+    store::GitStore,
+};
 use co_messages::members::KeptStaff;
+use co_review::holds::Untold;
 use co_session::session::SessionId;
-use co_store::roster::{Directory, FOLDER, Roster};
-use co_store::store::StoreError;
-use co_watch::ring::{Processes, Staff};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Began,
+        Change,
+        Directory,
+        FOLDER,
+        Roster,
+    },
+    store::StoreError,
+};
+use co_watch::ring::{
+    Processes,
+    Staff,
+};
 
-static HIRED: LazyLock<String> =
-    LazyLock::new(|| hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"));
-static HELD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:00+00:00", "u-1", "stop all"));
+static HIRED: LazyLock<String> = LazyLock::new(|| {
+    hired(
+        "2026-12-17T10:33:00+00:00",
+        "local_peer",
+        "dev-2",
+        "developer",
+    )
+});
+static HELD: LazyLock<String> =
+    LazyLock::new(|| held("2026-12-17T10:40:00+00:00", "u-1", "stop all"));
 
 /// A conversation a transcript records.
 const CONVERSATION: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
+/// The one after it.
+const NEXT: &str = "1a7e4b63-9b6f-4d4a-8b22-7e2a3c8d5f12";
 /// What a ringer logs once it holds its lock and rings.
 const RINGING: &str = "co msg ring: ringing for the store's daemon";
 /// How long a child may take to start: a loaded machine starts the debug binary in seconds.
@@ -47,11 +116,22 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
     let store = git.store();
     let lines: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines.clone()))
         .expect("the staff lines");
     let store = Arc::new(store);
     let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
-    (git, Company::of(Arc::clone(store.reading()), kept, limits))
+    let company = Company {
+        store: Arc::clone(store.reading()),
+        kept,
+        limits,
+        fresh_start: ForWhom::Every(Every::All),
+        fresh_reviews: None,
+        allowance: 5,
+        work: PathBuf::new(),
+        questions: Box::new(Untold),
+        stages: Box::new(Untold),
+    };
+    (git, company)
 }
 
 /// A standing member's session is a member; a session the tasks and the roster never named is none.
@@ -71,11 +151,39 @@ fn a_member_the_limits_keep_off_reads_as_off() {
             never: Never::Anything,
             reason: "a test".into(),
         }],
+        ..StaffLimits::default()
     };
     let (_git, off) = limited(&[&HIRED], limits);
     assert!(off.read().off(&company_session("local_peer")));
     let (_git, on) = company(&[&HIRED]);
     assert!(!on.read().off(&company_session("local_peer")));
+}
+
+/// A member whose conversation the staff log names goes on in it once it left the one it was seen in; any other goes on
+/// where it was seen. Break: ask nobody what it left, and a wake resumes the conversation from before.
+#[test]
+fn a_member_goes_on_in_the_conversation_it_left_the_last_one_for() {
+    let began = |conversation: &str, empty: bool| {
+        let began = Began {
+            at: "2026-12-17T10:40:00+00:00".parse().expect("a moment"),
+            session: "local_peer".to_owned(),
+            conversation: conversation.to_owned(),
+            empty,
+        };
+        Change::Began(began).line().expect("a line")
+    };
+    let (heard, cleared) = (began(CONVERSATION, false), began(NEXT, true));
+    let last: SessionId = CONVERSATION.parse().expect("a session id");
+    let goes_on = |lines: &[&str]| {
+        let (_git, company) = company(lines);
+        let current = company
+            .read()
+            .current(&company_session("local_peer"), Some(&last));
+        current.map(|conversation| conversation.to_string())
+    };
+    assert_eq!(goes_on(&[&HIRED]).as_deref(), Some(CONVERSATION));
+    assert_eq!(goes_on(&[&HIRED, &heard]).as_deref(), Some(CONVERSATION));
+    assert_eq!(goes_on(&[&HIRED, &heard, &cleared]).as_deref(), Some(NEXT));
 }
 
 /// A read answers every question from one look at the store, so a tick over every member reads
@@ -100,12 +208,15 @@ fn one_read_answers_from_one_look_at_the_store() {
 fn tasks_that_do_not_read_still_tell_the_owners_hold() {
     let (git, company) = company(&[&HIRED, &HELD]);
     git.store()
-        .log("T-0001", "task", |_| Ok::<_, StoreError>(vec![HIRED.to_owned()]))
+        .log("T-0001", "task", |_| {
+            Ok::<_, StoreError>(vec![HIRED.to_owned()])
+        })
         .expect("a task log");
     let log = git.root().join("T-0001").join("events.jsonl");
     fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).expect("the log shut");
     let read = company.read();
-    fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).expect("the log open again");
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o600))
+        .expect("the log open again");
     assert!(!read.is_member(&company_session("local_peer")));
     assert_eq!(read.held(), Some(true));
 }
@@ -113,7 +224,10 @@ fn tasks_that_do_not_read_still_tell_the_owners_hold() {
 /// A roster with a line that does not parse, as a torn append leaves, reads as neither held nor free.
 #[test]
 fn a_roster_that_does_not_read_tells_no_hold() {
-    let (_git, torn) = company(&[&HIRED, r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#]);
+    let (_git, torn) = company(&[
+        &HIRED,
+        r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#,
+    ]);
     assert_eq!(torn.read().held(), None);
     assert!(
         !torn.read().is_claude(&company_session("local_peer")),
@@ -135,7 +249,7 @@ fn cuts_that_do_not_read_count_every_member_cut() {
         r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#.to_owned(),
     ];
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(torn))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(torn.clone()))
         .expect("the staff lines");
     let machine = Machine::of(
         Home::at(dir.root()),
@@ -180,7 +294,8 @@ fn a_member_whose_newest_record_names_no_conversation_is_judged_in_none() {
         staff: [("local_peer".to_owned(), "developer".to_owned())].into(),
         ..Directory::default()
     };
-    let staff = Machine::staff(&Home::at(dir.root()), &directory, &Roster::default()).expect("the cuts");
+    let staff = Machine::staff(&Home::at(dir.root()), &directory, &Roster::default())
+        .expect("the cuts");
     assert_eq!(staff.sessions.get("local_peer"), None);
 }
 
@@ -193,7 +308,11 @@ fn transcript(root: &Path, lines: &[String]) {
 fn transcript_in(root: &Path, project: &str, lines: &[String]) {
     let project = root.join(".claude").join("projects").join(project);
     fs::create_dir_all(&project).expect("a projects folder");
-    fs::write(project.join(format!("{CONVERSATION}.jsonl")), lines.join("\n")).expect("a transcript");
+    fs::write(
+        project.join(format!("{CONVERSATION}.jsonl")),
+        lines.join("\n"),
+    )
+    .expect("a transcript");
 }
 
 #[test]
@@ -223,21 +342,40 @@ fn a_conversation_is_limited_while_its_last_assistant_entry_is_the_usage_limit()
     let (dir, _git, machine) = machine();
     let conversation: SessionId = CONVERSATION.parse().expect("a session id");
     let answered = r#"{"type": "assistant", "message": {"content": "done"}}"#.to_owned();
-    let other_error = r#"{"type": "assistant", "isApiErrorMessage": true, "error": "overloaded"}"#.to_owned();
+    let other_error =
+        r#"{"type": "assistant", "isApiErrorMessage": true, "error": "overloaded"}"#
+            .to_owned();
     // An earlier transcript line longer than the tail the read takes: the limit after it still reads.
-    let long = format!(r#"{{"type": "user", "message": "{}"}}"#, "x".repeat(300 * 1024));
+    let long = format!(
+        r#"{{"type": "user", "message": "{}"}}"#,
+        "x".repeat(300 * 1024)
+    );
     let after = r#"{"type": "system", "subtype": "stop_hook_summary"}"#.to_owned();
 
-    transcript(dir.root(), &[answered.clone(), long, LIMITED.to_owned(), after.clone()]);
-    assert!(machine.limited(&conversation), "the limit ended its last turn");
+    transcript(
+        dir.root(),
+        &[answered.clone(), long, LIMITED.to_owned(), after.clone()],
+    );
+    assert!(
+        machine.limited(&conversation),
+        "the limit ended its last turn"
+    );
 
     transcript(dir.root(), &[LIMITED.to_owned(), answered, after.clone()]);
-    assert!(!machine.limited(&conversation), "a later turn ended with an answer");
+    assert!(
+        !machine.limited(&conversation),
+        "a later turn ended with an answer"
+    );
 
     transcript(dir.root(), &[LIMITED.to_owned(), other_error, after]);
-    assert!(!machine.limited(&conversation), "another API error is no usage limit");
+    assert!(
+        !machine.limited(&conversation),
+        "another API error is no usage limit"
+    );
 
-    let unknown: SessionId = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37".parse().expect("a session id");
+    let unknown: SessionId = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37"
+        .parse()
+        .expect("a session id");
     assert!(!machine.limited(&unknown), "no transcript");
 }
 
@@ -250,7 +388,9 @@ fn a_conversation_whose_first_cwd_is_gone_has_no_folder() {
     );
     let conversation: SessionId = CONVERSATION.parse().expect("a session id");
     assert_eq!(machine.folder(&conversation), None);
-    let unknown: SessionId = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37".parse().expect("a session id");
+    let unknown: SessionId = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37"
+        .parse()
+        .expect("a session id");
     assert_eq!(machine.folder(&unknown), None);
 }
 
@@ -267,7 +407,10 @@ fn a_conversation_in_two_projects_takes_the_cwd_that_is_a_folder() {
     transcript_in(
         dir.root(),
         "-kept",
-        &[format!(r#"{{"type": "user", "cwd": "{}"}}"#, kept.display())],
+        &[format!(
+            r#"{{"type": "user", "cwd": "{}"}}"#,
+            kept.display()
+        )],
     );
     let conversation: SessionId = CONVERSATION.parse().expect("a session id");
     assert_eq!(machine.folder(&conversation), Some(kept));
@@ -285,11 +428,13 @@ fn a_wake_is_ended_with_every_process_of_its_group() {
         .spawn()
         .expect("a group leader");
     let said = Said::of(leader.stdout.take().expect("its output"));
-    said.until("started", STARTS_WITHIN).expect("the child starts");
+    said.until("started", STARTS_WITHIN)
+        .expect("the child starts");
     machine.end(leader.id(), false).expect("the group ends");
     let status = leader.wait().expect("the leader's status");
     assert_eq!(status.signal(), Some(15), "the leader got SIGTERM");
-    said.rest(STARTS_WITHIN).expect("the group's child ends with it");
+    said.rest(STARTS_WITHIN)
+        .expect("the group's child ends with it");
 }
 
 /// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped.
@@ -323,7 +468,10 @@ fn a_second_ringer_in_one_home_is_refused() {
     said_first
         .until(RINGING, STARTS_WITHIN)
         .expect("the first ringer rings");
-    let mut second = ring().stderr(Stdio::piped()).spawn().expect("the second ringer");
+    let mut second = ring()
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the second ringer");
     let refused = Said::of(second.stderr.take().expect("its errors")).rest(STARTS_WITHIN);
     if refused.is_none() {
         second.kill().expect("the second ringer stops");
@@ -333,7 +481,10 @@ fn a_second_ringer_in_one_home_is_refused() {
     first.wait().expect("its status");
     let refused = refused.expect("the second ringer runs beside the first");
     assert!(!status.success());
-    assert!(refused.contains("another `co msg ring` holds it"), "{refused}");
+    assert!(
+        refused.contains("another `co msg ring` holds it"),
+        "{refused}"
+    );
 }
 
 /// `co msg ring` follows the staff log, where the owner's hold is appended: one written after its start is followed
@@ -346,24 +497,58 @@ fn a_ringer_follows_the_staff_log() {
         .expect("a temporary folder");
     let staff = dir.path().join("tasks").join(FOLDER);
     fs::create_dir_all(&staff).expect("the staff folder");
-    let mut ringer = Command::new(env!("CARGO_BIN_EXE_co"))
-        .args(["msg", "ring", "--tasks"])
-        .arg(dir.path().join("tasks"))
-        .env("HOME", dir.path())
-        .env("RUST_LOG", "info")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the ringer");
-    let said = Said::of(ringer.stderr.take().expect("its errors"));
-    let rings = said.until(RINGING, STARTS_WITHIN);
+    let ringer = Ringer::start(dir.path());
+    let rings = ringer.said.until(RINGING, STARTS_WITHIN);
     fs::write(staff.join("events.jsonl"), "").expect("the staff log");
-    let follows = said.until("followed again", STARTS_WITHIN);
-    ringer.kill().expect("the ringer stops");
-    ringer.wait().expect("its status");
+    let follows = ringer.said.until("followed again", STARTS_WITHIN);
+    ringer.stop();
     rings.expect("the ringer rings");
     follows.expect("it follows the staff log");
+}
+
+/// The sessions a ringer starts are given the main checkout's settings file, which its first line names. Break: hand
+/// none over, and each session runs without that file's hooks and rules, and nothing says so.
+#[test]
+fn a_ringer_names_the_settings_file_its_sessions_are_given() {
+    let dir = tempfile::Builder::new()
+        .prefix("ring")
+        .tempdir_in("/tmp")
+        .expect("a temporary folder");
+    fs::create_dir_all(dir.path().join("tasks")).expect("a store folder");
+    let ringer = Ringer::start(dir.path());
+    let named = ringer.said.until("/.claude/settings.json", STARTS_WITHIN);
+    ringer.stop();
+    named.expect("the ringer names the file");
+}
+
+/// A running `co msg ring` over the store in its home's `tasks`, and what it says.
+struct Ringer {
+    child: Child,
+    said: Said,
+}
+
+impl Ringer {
+    /// Starts it in `home`.
+    fn start(home: &Path) -> Ringer {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["msg", "ring", "--tasks"])
+            .arg(home.join("tasks"))
+            .env("HOME", home)
+            .env("RUST_LOG", "info")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the ringer");
+        let said = Said::of(child.stderr.take().expect("its errors"));
+        Ringer { child, said }
+    }
+
+    /// Stops it and waits for its end.
+    fn stop(mut self) {
+        self.child.kill().expect("the ringer stops");
+        self.child.wait().expect("its status");
+    }
 }
 
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.
@@ -386,7 +571,10 @@ impl Said {
     fn until(&self, words: &str, within: Duration) -> Result<(), String> {
         let deadline = Instant::now() + within;
         let mut said = String::new();
-        while let Ok(line) = self.0.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        while let Ok(line) = self
+            .0
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
             if line.contains(words) {
                 return Ok(());
             }
@@ -401,7 +589,10 @@ impl Said {
         let deadline = Instant::now() + within;
         let mut said = String::new();
         loop {
-            match self.0.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            match self
+                .0
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
                 Ok(line) => {
                     said += &line;
                     said.push('\n');
@@ -420,7 +611,11 @@ fn transcripts_that_do_not_list_are_told() {
     let (dir, _git, machine) = machine();
     let conversation: SessionId = CONVERSATION.parse().expect("a session id");
     let (folder, log) = Warnings::during(|| machine.folder(&conversation));
-    assert_eq!((folder, log), (None, String::new()), "no folder of transcripts yet");
+    assert_eq!(
+        (folder, log),
+        (None, String::new()),
+        "no folder of transcripts yet"
+    );
     let projects = dir.root().join(".claude/projects");
     fs::create_dir_all(dir.root().join(".claude")).expect("a folder");
     fs::write(&projects, "").expect("a file in the folder's place");

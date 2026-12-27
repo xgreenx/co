@@ -1,31 +1,100 @@
 //! A run's own process: it waits for its turn, runs its command and records how that ended.
 
-use std::collections::BTreeSet;
-use std::fs::File;
-use std::io;
-use std::mem;
-use std::os::fd::AsFd;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    env,
+    ffi::OsStr,
+    fs,
+    fs::File,
+    io::{
+        self,
+        Write as _,
+    },
+    mem,
+    num::NonZeroUsize,
+    os::fd::AsFd,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    sync::mpsc::{
+        self,
+        Receiver,
+        Sender,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Clock, Exited, Pid, Refusal, Refuses};
-use rustix::process::{Signal, getpgrp, kill_process_group};
-use signal_hook::consts::SIGTERM;
-use signal_hook::iterator::Signals;
+use co_core::{
+    Clock,
+    Env,
+    Exited,
+    Pid,
+    Refusal,
+    Refuses,
+};
 
-use crate::entry::{End, Entry};
-use crate::lanes::{Lane, Places};
-use crate::runs::{GRACE, Over, Runs, RunsError, Standing};
-use crate::tree::Files;
+use crate::builds::PastBuilds as _;
+use jiff::SignedDuration;
+use rustix::process::{
+    Signal,
+    getpgrp,
+    kill_process_group,
+};
+use signal_hook::{
+    consts::SIGTERM,
+    iterator::Signals,
+};
+
+use crate::{
+    away::{
+        Host,
+        Sends,
+        Stays,
+    },
+    cache::{
+        CachePort,
+        PORT,
+    },
+    copies::Copies,
+    entry::{
+        End,
+        Entry,
+        Out,
+    },
+    lanes::{
+        Lane,
+        Places,
+    },
+    programs::NAMED,
+    quiet::Quiet,
+    runs::{
+        GRACE,
+        Over,
+        Runs,
+        RunsError,
+        Standing,
+    },
+    tree::Files,
+};
 
 /// The exit code by which a repository's script says that it ran nothing: sysexits' `EX_TEMPFAIL`.
 pub(crate) const NOT_NOW: i32 = 75;
 
 /// The exit code by which the script of another machine says that this run may never go there: sysexits' `EX_NOPERM`.
 pub(crate) const NEVER: i32 = 77;
+
+/// How often a run's output is looked at in the time it may say nothing.
+const LOOKS: u32 = 10;
 
 /// The variable that tells a repository's script which of its lane's places the run has.
 const PLACE: &str = "CO_RUN_PLACE";
@@ -39,12 +108,18 @@ pub trait Stop {
     fn holds(&self) -> bool;
     /// Waits until it may have been lifted.
     fn lifted(&self) -> Result<(), Refusal>;
+    /// Who takes the run out at its turn, and why: a stop that holds the run's row but not every turn.
+    fn takes_out(&self) -> Option<Out>;
 }
 
 /// Hears of the changes in a folder.
 pub trait Follow {
     /// Waits until `come` holds, asked once `folder` is followed and again after each change in it.
-    fn until(&self, folder: &Path, come: impl Fn() -> Result<bool, RunsError>) -> Result<(), Refusal>;
+    fn until(
+        &self,
+        folder: &Path,
+        come: impl Fn() -> Result<bool, RunsError>,
+    ) -> Result<(), Refusal>;
 }
 
 /// The ends of the runs a waiting one is behind. Each is waited for in a thread of its own, which ends with the process.
@@ -107,6 +182,18 @@ pub enum TurnError {
 
 impl Refuses for TurnError {}
 
+/// Where a run's command starts.
+pub enum Starts<'a> {
+    /// In the folder of the clone it was asked in, while the files there are those of the run.
+    Folder,
+    /// Where this script of its repository has it start.
+    Script(PathBuf),
+    /// Over a copy of the files.
+    Copy(Box<Copies>),
+    /// On another machine.
+    There(Box<Sends<'a>>),
+}
+
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
 #[derive(Debug)]
 pub struct Turn {
@@ -116,12 +203,20 @@ pub struct Turn {
     /// Held from its turn on, then by what it starts. Never unlocked: that would free the place under what the command
     /// left behind.
     build: Option<File>,
+    quiet: Quiet,
+    /// How long its command may say nothing.
+    silence: Option<SignedDuration>,
 }
 
 impl Turn {
     /// Takes the place that [`Place::hand_to`](crate::Place::hand_to) gave this process: `place` is its lock.
     pub fn take(runs: Runs, entry: Entry, place: impl AsFd) -> Result<Turn, TurnError> {
-        let lock = File::from(place.as_fd().try_clone_to_owned().map_err(TurnError::Lock)?);
+        let lock = File::from(
+            place
+                .as_fd()
+                .try_clone_to_owned()
+                .map_err(TurnError::Lock)?,
+        );
         if !runs.is_place(entry.id, &lock)? || lock.try_lock().is_err() {
             return Err(TurnError::NoPlace(entry.id));
         }
@@ -131,9 +226,21 @@ impl Turn {
             entry: Entry { process, ..entry },
             lock,
             build: None,
+            quiet: Quiet::default(),
+            silence: None,
         };
         turn.runs.write(&turn.entry)?;
         Ok(turn)
+    }
+
+    /// The same, going quietly where `quiet` holds when its turn comes.
+    pub fn heeding(self, quiet: Quiet) -> Turn {
+        Turn { quiet, ..self }
+    }
+
+    /// The same, ended once its command says nothing for `silence`. A quiet run is not: it works slowly.
+    pub fn ended_after(self, silence: Option<SignedDuration>) -> Turn {
+        Turn { silence, ..self }
     }
 
     /// The lane it takes its turn in.
@@ -163,7 +270,7 @@ impl Turn {
             if self.runs.taken_out(self.entry.id)?.is_some() {
                 return Ok(false);
             }
-            if let Standing::Behind(ahead) = self.runs.standing(&self.entry, places, &mut over)? {
+            if let Standing::Behind(ahead) = self.standing(places, &mut over)? {
                 ends.next(&ahead)?;
                 continue;
             }
@@ -172,13 +279,19 @@ impl Turn {
                 continue;
             }
             let order = self.runs.order()?;
-            if let Standing::First(place) = self.runs.standing(&self.entry, places, &mut over)?
-                && !stop.holds()
-                && self.runs.taken_out(self.entry.id)?.is_none()
-            {
+            let place = match self.standing(places, &mut over)? {
+                Standing::Behind(_) => continue,
+                Standing::First(place) => Some(place),
+                Standing::Aside => None,
+            };
+            if !stop.holds() && self.runs.taken_out(self.entry.id)?.is_none() {
+                if let Some(out) = stop.takes_out() {
+                    self.runs.put_out(self.entry.id, &out)?;
+                    return Ok(false);
+                }
                 self.build = Some(self.runs.build(self.entry.id)?);
                 self.entry.started = Some(clock.now().into());
-                self.entry.place = Some(place);
+                self.entry.place = place;
                 self.runs.write(&self.entry)?;
                 return Ok(true);
             }
@@ -186,10 +299,24 @@ impl Turn {
         }
     }
 
-    /// Runs the command, through `script` where its repository has one for the lane, and records how it ended. Gives
+    /// Where the run stands now. What holds at its turn decides whether it goes quietly, not what held when it was added.
+    fn standing(
+        &mut self,
+        places: NonZeroUsize,
+        over: &mut Over,
+    ) -> Result<Standing, RunsError> {
+        self.entry.quiet = self.lane() != Lane::Away && self.quiet.holds();
+        self.runs.standing(&self.entry, places, over)
+    }
+
+    /// Runs the command, where `starts` says, and records how it ended. Gives
     /// back a run that the other machine did not take, with its number: it waits in its lane here next, or for that
     /// machine where it goes nowhere else.
-    pub fn run(mut self, script: Option<PathBuf>, clock: &impl Clock) -> Result<Option<Turn>, TurnError> {
+    pub fn run(
+        mut self,
+        starts: Starts<'_>,
+        clock: &impl Clock,
+    ) -> Result<Option<Turn>, TurnError> {
         let away = self.lane() == Lane::Away;
         // Looked up before the script asks: what ends there meanwhile is news already.
         let tried = match away && self.entry.what.server.is_some() {
@@ -198,26 +325,42 @@ impl Turn {
         };
         let end = if self.entry.what.command.is_empty() {
             self.hold()
-        } else if away && script.is_none() {
+        } else if let Starts::There(sends) = &starts {
+            self.there(sends)
+        } else if away && !matches!(starts, Starts::Script(_)) {
             End::Unstarted("its repository has no script for another machine".to_owned())
         } else {
-            self.command(script)
+            self.command(starts)
         };
         match end {
+            End::Refused | End::Unstarted(_)
+                if self.entry.what.github == Some(Host::Linux) =>
+            {
+                self.entry.what.github = None;
+                return self.anew().map(Some);
+            }
             End::Refused if let Some(tried) = tried => {
                 self.entry.shut = Some(self.runs.refused(tried, clock.now().into())?);
                 return self.anew().map(Some);
             }
-            End::Refused | End::Unstarted(_) if away && self.entry.what.server.is_none() => {
+            End::Refused | End::Unstarted(_)
+                if away && self.entry.what.server.is_none() =>
+            {
                 return self.back().map(Some);
             }
             _ => {}
         }
-        let forced = matches!(end, End::Over(_)) && !self.cut();
+        // Whoever took it out tells its whole group to end, and its command may hear that before this process does. An end
+        // written here would free its place under what the command left behind.
+        if self.runs.taken_out(self.entry.id)?.is_some() {
+            return Ok(None);
+        }
+        let forced = matches!(end, End::Over(_) | End::Silent(_)) && !self.cut();
         self.end(end, clock)?;
         if forced {
             // It ends this process too, so nothing comes after it.
-            kill_process_group(getpgrp(), Signal::KILL).map_err(|error| TurnError::Left(error.into()))?;
+            kill_process_group(getpgrp(), Signal::KILL)
+                .map_err(|error| TurnError::Left(error.into()))?;
         }
         Ok(None)
     }
@@ -270,6 +413,40 @@ impl Turn {
         Some(part.try_into().unwrap_or_default())
     }
 
+    /// Waits for `child`, and says why it has to end before it does by itself: its part is over, or it says nothing for
+    /// too long. None once it is gone, or where nothing limits it.
+    fn outlasted(&self, child: &Child) -> Option<End> {
+        let silence = self.silence.filter(|_| !self.entry.quiet);
+        let (part, still) = (
+            self.part(),
+            silence.map(|time| time.try_into().unwrap_or_default()),
+        );
+        let (log, waits) = (self.runs.log(self.entry.id), self.runs.waits(self.entry.id));
+        // One that does not read has said nothing new.
+        let said = || fs::metadata(&log).map_or(0, |log| log.len());
+        let mut exit = Exited::watch(child);
+        let (mut begun, mut spoke, mut known) = (Instant::now(), Instant::now(), said());
+        loop {
+            let left = part.map(|part: Duration| part.saturating_sub(begun.elapsed()));
+            let look = still.map(|still: Duration| still / LOOKS);
+            exit = exit.within(left.into_iter().chain(look).min()?).err()?;
+            // A script that still waits for a lock of its own has run nothing yet: its time begins anew.
+            if waits.exists() {
+                (begun, spoke) = (Instant::now(), Instant::now());
+                continue;
+            }
+            if part.is_some_and(|part| begun.elapsed() >= part) {
+                return self.entry.what.part.map(End::Over);
+            }
+            let now = said();
+            if now != known {
+                (known, spoke) = (now, Instant::now());
+            } else if still.is_some_and(|still| spoke.elapsed() >= still) {
+                return silence.map(End::Silent);
+            }
+        }
+    }
+
     /// Ends all that the run started. False when some of it lives on after [`GRACE`].
     fn cut(&self) -> bool {
         // This process is of the group that is told to end, and stays to write how the run ended.
@@ -283,22 +460,113 @@ impl Turn {
         matches!(gone.recv_timeout(GRACE), Ok(Ok(())))
     }
 
-    fn command(&mut self, script: Option<PathBuf>) -> End {
+    /// Ends the output with the path of each program that a build which passed made; of any other none stays.
+    fn name_programs(&self, passed: bool) {
+        let id = self.entry.id;
+        let named = match passed {
+            true => self.runs.programs(id).map(|programs| {
+                for program in programs {
+                    let _ = writeln!(io::stdout(), "built: {}", program.display());
+                }
+            }),
+            false => self.runs.drop_programs(id),
+        };
+        if let Err(error) = named {
+            tracing::warn!(id, %error, "co run: the programs that were built are not named");
+        }
+    }
+
+    /// Runs the command on another machine. The call is of this process's group: whoever ends the run ends it too.
+    fn there(&self, sends: &Sends<'_>) -> End {
+        let (what, began) = (&self.entry.what, Instant::now());
+        let mut log = io::stdout();
+        let why = match sends.run(
+            (self.entry.id, what),
+            self.entry.added,
+            &self.runs.waits(self.entry.id),
+            &mut log,
+        ) {
+            Ok(0) => return End::Passed,
+            Ok(code) => return End::Failed(Some(code)),
+            Err(why) => why,
+        };
+        let ends = match what.server {
+            Some(_) => "not run",
+            None if what.github.is_some() => "at the other machine",
+            None => "here",
+        };
+        if let Err(error) = writeln!(
+            log,
+            "away: {ends}, since {why} ({} s)",
+            began.elapsed().as_secs()
+        ) {
+            tracing::warn!(%error, "co run: a line of the log is not written");
+        }
+        match why {
+            Stays::Shut(_) => End::Refused,
+            Stays::Here(_) | Stays::Amiss(_) => End::Unstarted(
+                "the other machine does not take it, and its output says why".to_owned(),
+            ),
+        }
+    }
+
+    fn command(&mut self, starts: Starts<'_>) -> End {
+        let cache = match &starts {
+            // A quiet run has a server of its own, in the class it is meant for.
+            Starts::Copy(copies) if !self.entry.quiet => {
+                copies.cache_port().map(CachePort::here)
+            }
+            _ => None,
+        };
+        if let Some(slow) = cache.and_then(|cache| cache.slow) {
+            self.entry.slow_server = Some(slow);
+            if let Err(error) = self.runs.write(&self.entry) {
+                tracing::warn!(%error, "co run: nobody is told of a compiler's cache on the slow cores");
+            }
+        }
         let what = &self.entry.what;
-        let scripted = script.is_some();
+        let scripted = matches!(starts, Starts::Script(_));
         let away = what.lane == Lane::Away;
-        let mut command = match (script, &what.tree) {
-            (Some(script), Some(tree)) => {
+        let mut words = what.command.clone();
+        // One that asks for cargo's messages itself reads them itself.
+        let builds = what.builds()
+            && !away
+            && !words
+                .iter()
+                .any(|word| word.starts_with("--message-format"));
+        if builds {
+            words.insert(2, NAMED.to_owned());
+        }
+        // A repository's script sees to it itself.
+        let quiet = self.entry.quiet && !scripted;
+        if quiet {
+            words = self.quiet.words(words);
+        }
+        let mut output = None;
+        let mut command = match (starts, &what.tree) {
+            (Starts::Script(script), Some(tree)) => {
                 let mut command = Command::new(script);
                 command
                     .arg("--tree")
                     .arg(tree.as_str())
                     .arg(&what.clone)
                     .arg("--")
-                    .args(&what.command)
+                    .args(&words)
+                    .envs(Env::current().without_builds().0)
                     .env(PLACE, self.entry.place.unwrap_or(1).to_string())
-                    .env(WAITS, self.runs.waits(self.entry.id));
+                    .env(WAITS, self.runs.waits(self.entry.id))
+                    .current_dir(&what.clone);
                 command
+            }
+            (Starts::Copy(copies), Some(tree)) => {
+                let copy = copies.at(what.lane, self.entry.place.unwrap_or(1));
+                match copy.command(what, tree, &words) {
+                    Ok(command) => {
+                        output = Some(copy.into_output());
+                        command
+                    }
+                    Err(error) => return End::Unstarted(error.to_string()),
+                }
             }
             _ => {
                 match Files::of(&what.clone) {
@@ -306,43 +574,86 @@ impl Turn {
                     Ok(_) => return End::Moved,
                     Err(error) => return End::Unstarted(error.to_string()),
                 }
-                let mut command = Command::new(&what.command[0]);
-                command.args(&what.command[1..]);
+                let mut command = Command::new(&words[0]);
+                command
+                    .args(&words[1..])
+                    .envs(Env::current().without_builds().0)
+                    .current_dir(what.clone.join(&what.folder));
                 command
             }
         };
+        if quiet {
+            command.envs(self.quiet.env());
+        }
+        if let Some(cache) = cache {
+            command.env(PORT, cache.port.to_string());
+        }
         // What the command starts holds this lock too, so the queue waits for it should this process be killed. As the
         // standard input it goes with a server the command leaves behind, which closes its own.
         let build = self.build.take().map_or_else(Stdio::null, Stdio::from);
-        let folder = if scripted {
-            what.clone.clone()
-        } else {
-            what.clone.join(&what.folder)
-        };
-        let started = command.current_dir(folder).stdin(build).spawn();
+        if builds {
+            command.stdout(Stdio::piped());
+        }
+        let started = command.stdin(build).spawn();
+        let program = command.get_program().to_string_lossy().into_owned();
+        // The PATH the program was looked for on: the one the command sets, or the daemon's own.
+        let path = command
+            .get_envs()
+            .find_map(|(key, value)| {
+                (key == "PATH")
+                    .then_some(value)
+                    .flatten()
+                    .map(OsStr::to_os_string)
+            })
+            .or_else(|| env::var_os("PATH"))
+            .unwrap_or_default();
+        let folder = command.get_current_dir().map(Path::to_path_buf);
         // It holds the build lock as its standard input.
         drop(command);
         let mut child = match started {
             Ok(child) => child,
-            Err(error) => return End::Unstarted(error.to_string()),
-        };
-        if let (Some(part), Some(longest)) = (what.part, self.part()) {
-            let waits = self.runs.waits(self.entry.id);
-            let mut exit = Exited::watch(&child);
-            // A script that still waits for a lock of its own has run nothing yet: its part begins anew.
-            while let Err(goes) = exit.within(longest) {
-                if !waits.exists() {
-                    return End::Over(part);
-                }
-                exit = goes;
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return End::Unstarted(match folder {
+                    Some(folder) if !folder.is_dir() => {
+                        format!(
+                            "the folder it runs in, {}, is not there",
+                            folder.display()
+                        )
+                    }
+                    _ if program.contains('/') => format!("`{program}` is not there"),
+                    _ => format!(
+                        "`{program}` is not on the daemon's PATH, {}",
+                        path.to_string_lossy()
+                    ),
+                });
             }
+            Err(error) => {
+                return End::Unstarted(format!("`{program}` did not start: {error}"))
+            }
+        };
+        let said = child.stdout.take().map(|said| {
+            let (runs, entry) = (self.runs.clone(), self.entry.clone());
+            // Read while it builds: cargo waits once nobody takes its words.
+            thread::spawn(move || runs.keep_programs(&entry, said))
+        });
+        if let Some(cut) = self.outlasted(&child) {
+            return cut;
         }
-        match child.wait() {
+        let ended = child.wait();
+        if let Some(said) = said {
+            let read = said.join().is_ok();
+            let passed = read && ended.as_ref().is_ok_and(|status| status.success());
+            self.name_programs(passed);
+        }
+        if let Some(output) = output {
+            output.give_back();
+        }
+        match ended {
             Ok(status) if status.success() => End::Passed,
             Ok(status) if scripted && status.code() == Some(NOT_NOW) => End::Refused,
-            Ok(status) if away && status.code() == Some(NEVER) => {
-                End::Unstarted("the other machine does not take it, and its output says why".to_owned())
-            }
+            Ok(status) if away && status.code() == Some(NEVER) => End::Unstarted(
+                "the other machine does not take it, and its output says why".to_owned(),
+            ),
             Ok(status) => End::Failed(status.code()),
             Err(error) => End::Unstarted(error.to_string()),
         }

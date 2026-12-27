@@ -1,0 +1,12 @@
+=== RUN   TestHeats
+=== RUN   TestHeats/slowly
+=== RUN   TestHeats/at_once
+--- PASS: TestHeats (0.00s)
+    --- PASS: TestHeats/slowly (0.00s)
+    --- PASS: TestHeats/at_once (0.00s)
+=== RUN   TestCools
+    oven_test.go:10: still warm
+--- FAIL: TestCools (0.00s)
+FAIL
+FAIL	example.com/oven	0.631s
+FAIL

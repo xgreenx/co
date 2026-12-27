@@ -1,18 +1,36 @@
 //! A push: the reviewers it left behind, the commits of a person, and what it adds that needs a yes.
 
-use crate::hook::linked::Linked;
-use crate::hook::logged::Untold;
-use crate::hook::notices::Teller;
-use crate::hook::notices::told::Told;
-use crate::hook::pushed::Pushed;
-use co_core::{PrState, PullRequestRef, Sha};
-use co_github::{Activity, GitHub, GitHubError};
-use co_ledger::{Consent, ConsentError};
+use crate::hook::{
+    linked::Linked,
+    logged::Untold,
+    notices::{
+        Teller,
+        told::Told,
+    },
+    pushed::Pushed,
+};
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Sha,
+};
+use co_github::{
+    Activity,
+    Answers,
+    GitHub,
+    GitHubError,
+};
+use co_ledger::{
+    Consent,
+    ConsentError,
+};
 use co_messages::messages::record::Wake;
 use co_store::task::Task;
 use jiff::SignedDuration;
-use std::collections::BTreeSet;
-use std::slice;
+use std::{
+    collections::BTreeSet,
+    slice,
+};
 
 /// How long after a push its head has a check at the latest, where its repository runs any.
 const FIRST_CHECK: SignedDuration = SignedDuration::from_mins(1);
@@ -21,7 +39,11 @@ impl<G: GitHub> Teller<G> {
     /// Tells what a push of `pr` leaves to tell: the member `linked` names of a person's commit. The reviewers it left
     /// behind hear once the CI of its head passed; where somebody judged it before, whether it runs any is looked at
     /// after [`FIRST_CHECK`].
-    pub(crate) fn pushed_to(&mut self, pr: &PullRequestRef, linked: Option<&Linked>) -> Result<(), Untold> {
+    pub(crate) fn pushed_to(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: Option<&Linked>,
+    ) -> Result<(), Untold> {
         self.await_check(pr, &self.linking(pr), None)?;
         match linked {
             Some(linked) => {
@@ -34,7 +56,12 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells the member `linked` names of each entry `pr` adds that needs a yes, once for the same ones.
     fn unagreed(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
-        let questions = match Consent::questions(&self.reads.build, &*self.github, pr, &linked.task) {
+        let questions = match Consent::questions(
+            &self.reads.build,
+            &*self.github,
+            pr,
+            &linked.task,
+        ) {
             Ok(questions) => questions,
             Err(error) => {
                 tracing::warn!(url = %pr, %error, "co watch.github: what needs a yes was not read");
@@ -75,7 +102,12 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Whether a reviewer who would hear of a push gave a verdict on `pr` in a task of `linking`, and none at `head`.
-    fn judged(&self, pr: &PullRequestRef, linking: &[Task], head: Option<&Sha>) -> Result<bool, Untold> {
+    fn judged(
+        &self,
+        pr: &PullRequestRef,
+        linking: &[Task],
+        head: Option<&Sha>,
+    ) -> Result<bool, Untold> {
         let gone = self.gone()?;
         Ok(linking
             .iter()
@@ -83,7 +115,11 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Tells the member `linked` names of the newest commit a person of the repo made on `pr`, open and the company's.
-    pub(crate) fn committed(&mut self, pr: &PullRequestRef, linked: &Linked) -> Result<(), Untold> {
+    pub(crate) fn committed(
+        &mut self,
+        pr: &PullRequestRef,
+        linked: &Linked,
+    ) -> Result<(), Untold> {
         let activity = self.activity(pr).map_err(|e| {
             tracing::warn!(url = %pr, error = %e, "co watch.github: the commits on it were not read");
             Untold
@@ -106,8 +142,16 @@ impl<G: GitHub> Teller<G> {
             tracing::warn!(url = %pr, error = %e, "co watch.github: a pushed PR was not read");
             Untold
         };
-        let checks = self.reads.checks.read(slice::from_ref(pr), self.reads.clock.now());
-        if checks.map_err(unread)?.values().any(|ci| ci.state.is_some()) {
+        let checks = self
+            .reads
+            .checks
+            .read(slice::from_ref(pr), self.reads.clock.now())
+            .and_then(Answers::whole);
+        if checks
+            .map_err(unread)?
+            .values()
+            .any(|ci| ci.state.is_some())
+        {
             return Ok(());
         }
         let head = match self.settlement(pr).map_err(unread)? {
@@ -131,10 +175,18 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells each reviewer the open PR `pr` left behind that CI passed at `head`, in every open task
     /// linking it. The notice rides, but wakes one who was asked for that PR's review: it can be given now.
-    pub(crate) fn passed(&mut self, pr: &PullRequestRef, head: &Sha) -> Result<(), Untold> {
+    pub(crate) fn passed(
+        &mut self,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<(), Untold> {
         let gone = self.gone()?;
         for task in &self.linking(pr) {
-            let pushed = Pushed { task, url: pr, head };
+            let pushed = Pushed {
+                task,
+                url: pr,
+                head,
+            };
             if pushed.over() {
                 continue;
             }
@@ -159,6 +211,11 @@ impl<G: GitHub> Teller<G> {
         text: &str,
     ) -> Result<BTreeSet<&'p str>, Untold> {
         let mut reviewers = BTreeSet::new();
+        // Where the reviewers are called, a call tells them.
+        let set = self.reads.settings.now();
+        if pushed.task.calls_reviewers(pushed.url, &set.config.routing) {
+            return Ok(reviewers);
+        }
         for member in pushed.reviewers(gone) {
             if !self.log.holds(member, text)? {
                 reviewers.insert(member);

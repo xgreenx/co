@@ -2,7 +2,13 @@
 
 use std::path::PathBuf;
 
-use co_core::{Build, CommandRunner, ConfigError, Refusal, Repo};
+use co_core::{
+    Build,
+    CommandRunner,
+    ConfigError,
+    Refusal,
+    Repo,
+};
 use serde::Deserialize;
 
 /// The file's name in the build folder.
@@ -37,7 +43,10 @@ impl DiskRules {
     }
 
     /// The rules as origin's main last held them: a line of the working tree alone lets nothing go.
-    pub fn on_main(build: &Build, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
+    pub fn on_main(
+        build: &Build,
+        runner: &dyn CommandRunner,
+    ) -> Result<DiskRules, Refusal> {
         build.read_on_main(FILE, runner)
     }
 }

@@ -1,21 +1,41 @@
 //! A decision record: one cited statement, at a key, in a repository's or a project's folder.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    sync::LazyLock,
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::{RoleSettings, pattern};
+use co_core::{
+    RoleSettings,
+    company::OWNER_WORD,
+    pattern,
+};
 use jiff::civil::Date;
 use regex::Regex;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use thiserror::Error;
 
-use super::checkout::FileText;
-use super::citation::{CONTROL, Citation, CitationError, RawCitation};
-use super::scope::{NoLayer, Scope};
-use super::words::Words;
+use super::{
+    checkout::FileText,
+    citation::{
+        CONTROL,
+        Citation,
+        CitationError,
+        RawCitation,
+    },
+    scope::{
+        NoLayer,
+        Scope,
+    },
+    words::Words,
+};
 
 /// The record format this checker reads.
 const FORMAT_VERSION: u64 = 1;
@@ -133,7 +153,10 @@ pub struct Record {
 impl Record {
     /// The record `file` holds, its path relative to the knowledge root; or why it is none. A role writes one where
     /// `roles` lets it.
-    pub(crate) fn of(file: FileText<'_>, roles: &BTreeMap<String, RoleSettings>) -> Result<Record, RecordError> {
+    pub(crate) fn of(
+        file: FileText<'_>,
+        roles: &BTreeMap<String, RoleSettings>,
+    ) -> Result<Record, RecordError> {
         let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", file.path));
         let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
         let scope = Scope::of(&parts)?;
@@ -144,7 +167,9 @@ impl Record {
         let raw: RawRecord = serde_json::from_str(file.text)?;
         let mut problems = Vec::new();
         if raw.key.chars().count() > KEY_CHARS || !KEY.is_match(&raw.key) {
-            problems.push(FieldError::Key(raw.key.chars().take(QUOTED_CHARS).collect()));
+            problems.push(FieldError::Key(
+                raw.key.chars().take(QUOTED_CHARS).collect(),
+            ));
         }
         if CONTROL.is_match(&raw.statement) {
             problems.push(FieldError::Control);

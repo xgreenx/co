@@ -1,29 +1,91 @@
 //! `co wait`: the owner's list, asked of the store's daemon. A manager puts an item on it, writes it anew and takes it
 //! off, every member reads it, and a manager's session follows it.
 
-use std::env;
-use std::fmt;
-use std::io::Write;
-use std::os::unix::process::CommandExt as _;
-use std::process::{self, ExitCode};
-
-use clap::{Args, Subcommand};
-use co_command::ghapp::AppConfig;
-use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{Build, MANAGER, PullRequestRef, Refusal, Repo, RunRef};
-use co_messages::awaited::{
-    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link,
-    ListRoute, NotListed, OwnersBlocker,
+use std::{
+    fmt,
+    io::Write,
+    process::ExitCode,
+    str::FromStr,
 };
-use co_messages::queue::QueueCheck;
 
-use self::button::{Acts, ButtonArgs, Now};
-use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
-use crate::{Checked, Command, Context, NO};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_command::ghapp::AppConfig;
+use co_core::{
+    Build,
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    RunRef,
+    daemon::{
+        Daemon,
+        ask,
+    },
+    details::{
+        Belongs,
+        Choice,
+        Details,
+        Draft,
+        His,
+        Hold,
+        Say,
+    },
+};
+use co_ledger::decisions::RowName;
+use co_messages::{
+    awaited::{
+        Add,
+        AddRoute,
+        BlockersRoute,
+        DoneRoute,
+        Edit,
+        EditRoute,
+        Item,
+        Join,
+        JoinRoute,
+        Line,
+        Link,
+        ListRoute,
+        NotListed,
+        OwnersBlocker,
+    },
+    question::{
+        About,
+        AboutError,
+    },
+    queue::QueueCheck,
+};
+
+use self::{
+    button::{
+        Acts,
+        ButtonArgs,
+        Now,
+    },
+    hint::Hint,
+};
+use super::{
+    msg::{
+        ANSWER,
+        Print as _,
+    },
+    question::{
+        AlikeArgs,
+        Joined,
+    },
+};
+use crate::{
+    Checked,
+    Command,
+    Context,
+};
 use co_store::called::called;
 
 pub mod button;
+pub mod hint;
 
 /// `co wait`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -51,9 +113,9 @@ pub struct WaitAdd {
     /// it and says `done`.
     #[arg(long, required_unless_present = "act")]
     pub recommend: Option<Say>,
-    /// The task it belongs to, or `none`.
-    #[arg(long)]
-    pub task: Option<Belongs>,
+    /// The subtask it belongs to, `T-0001/Menu`, or `none`. A task alone is taken while it has no open subtask.
+    #[arg(long, value_name = "TASK/ROW")]
+    pub task: Option<Under>,
     /// What the owner needs to decide on it: each option of it but `--holds`.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -67,6 +129,10 @@ pub struct WaitAdd {
     /// The button it gets on the owner's page.
     #[command(flatten)]
     pub button: ButtonArgs,
+    /// What you say of the open items that may ask the same. `--holds` doesn't go with `--same-as`: `co wait edit` writes
+    /// it on that item.
+    #[command(flatten)]
+    pub alike: AlikeArgs,
 }
 
 /// `co wait done`.
@@ -82,10 +148,6 @@ pub struct WaitList {
     /// The list as one JSON line.
     #[arg(long)]
     pub json: bool,
-    /// The JSON line now and again at each change, until stopped; in a session that is no manager's, exit code 3 and no
-    /// line.
-    #[arg(long)]
-    pub follow: bool,
 }
 
 /// `co wait edit`.
@@ -99,9 +161,9 @@ pub struct WaitEdit {
     /// The answer you recommend, one of the choices.
     #[arg(long)]
     pub recommend: Option<Say>,
-    /// The task it belongs to, or `none`.
-    #[arg(long)]
-    pub task: Option<Belongs>,
+    /// The subtask it belongs to, `T-0001/Menu`, or `none`. A task alone is taken while it has no open subtask.
+    #[arg(long, value_name = "TASK/ROW")]
+    pub task: Option<Under>,
     /// What the owner needs to decide on it.
     #[command(flatten)]
     pub details: DetailsArgs,
@@ -156,6 +218,36 @@ pub struct DetailsArgs {
     pub holds: Vec<Hold>,
 }
 
+/// What an item belongs to: a task or a row of it, or `none`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Under {
+    /// To this one.
+    Task(About),
+    /// To none.
+    None,
+}
+
+impl FromStr for Under {
+    type Err = AboutError;
+
+    fn from_str(text: &str) -> Result<Under, AboutError> {
+        match text {
+            "none" => Ok(Under::None),
+            about => about.parse().map(Under::Task),
+        }
+    }
+}
+
+impl Under {
+    /// The task, and the row where it names one.
+    fn parts(self) -> (Belongs, Option<RowName>) {
+        match self {
+            Under::Task(About { task, row }) => (Belongs::Task(task), row),
+            Under::None => (Belongs::None, None),
+        }
+    }
+}
+
 impl DetailsArgs {
     /// The details given, of `task`.
     pub fn draft(self, task: Option<Belongs>) -> Draft {
@@ -177,13 +269,24 @@ impl DetailsArgs {
 impl Command for WaitCommand {
     fn queue(&self) -> QueueCheck {
         match self {
-            WaitCommand::Add(_) | WaitCommand::Edit(_) | WaitCommand::Done(_) => QueueCheck::Resolve,
+            WaitCommand::Add(_) | WaitCommand::Edit(_) | WaitCommand::Done(_) => {
+                QueueCheck::Resolve
+            }
             WaitCommand::List(_) | WaitCommand::Show(_) => QueueCheck::Read,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        self.answer(ctx.company.daemon()?, ctx.company.build(), &ctx.company, ctx.out)
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        self.answer(
+            ctx.company.daemon()?,
+            ctx.company.build(),
+            &ctx.company,
+            ctx.out,
+        )
     }
 }
 
@@ -223,15 +326,14 @@ impl WaitCommand {
                 let item = ask::<DoneRoute>(daemon, &n, ANSWER)?;
                 out.print(format_args!("off the owner's list: {}\n", Shown(&item)))?;
             }
-            WaitCommand::List(WaitList { follow: true, .. }) => {
-                return daemon.follow(|line| out.print(line.to_json()?));
-            }
-            WaitCommand::List(WaitList { json: as_json, .. }) => {
+            WaitCommand::List(WaitList { json: as_json }) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
                 let blockers = ask::<BlockersRoute>(daemon, &(), ANSWER)?;
                 match as_json {
                     true => out.print(Line::of(items, blockers).to_json()?)?,
-                    false if items.is_empty() && blockers.is_empty() => out.print("the owner's list is empty\n")?,
+                    false if items.is_empty() && blockers.is_empty() => {
+                        out.print("the owner's list is empty\n")?
+                    }
                     false => {
                         out.print(Listed(Some(&items)))?;
                         for blocker in &blockers {
@@ -248,24 +350,45 @@ impl WaitCommand {
 impl WaitAdd {
     /// The item `daemon` added, and what ends it. No event of a repository whose account `build` names no installation of
     /// the GitHub App for reaches the daemon.
-    fn run(self, daemon: &dyn Daemon, build: &Build, acts: &impl Acts) -> Result<String, Refusal> {
+    fn run(
+        self,
+        daemon: &dyn Daemon,
+        build: &Build,
+        acts: &impl Acts,
+    ) -> Result<String, Refusal> {
+        if let Some(n) = self.alike.same_as {
+            if !self.details.holds.is_empty() {
+                return Err(Refusal::new(format!(
+                    "nothing is added with --same-as: write who else waits on that item, `co wait edit {n} --holds …`"
+                )));
+            }
+            let item = ask::<JoinRoute>(daemon, &Join { n, others: None }, ANSWER)?;
+            return Ok(Joined(&item).to_string());
+        }
         let link = self.pr.map(Link::PullRequest).or(self.run.map(Link::Run));
         let wanted = self.button.wanted(link.as_ref())?;
-        let mut details = self.details.draft(self.task);
+        let (task, row) = self.task.map(Under::parts).unzip();
+        let mut details = self.details.draft(task);
         let recommend = match self.recommend {
             Some(recommend) => recommend,
             None if details.choices.is_none() => {
                 details.choices = Some(vec![Choice::done()]);
                 Say::done()
             }
-            None => return Err(Refusal::new("say which of the choices you recommend: add --recommend")),
+            None => {
+                return Err(Refusal::new(
+                    "say which of the choices you recommend: add --recommend",
+                ))
+            }
         };
         let add = Add {
             what: self.what,
             recommend,
             link,
             details,
+            row: row.flatten(),
             button: wanted.map(|wanted| acts.act(&wanted)).transpose()?,
+            unlike: self.alike.unlike,
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
         let heard = |repo: &Repo| {
@@ -307,13 +430,17 @@ impl WaitEdit {
         let button = match self.button.button {
             Some(_) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
-                let item = items.iter().find(|item| item.n == self.n).ok_or(NotListed(self.n))?;
+                let item = items
+                    .iter()
+                    .find(|item| item.n == self.n)
+                    .ok_or(NotListed(self.n))?;
                 let wanted = self.button.wanted(item.link.as_ref())?;
                 wanted.map(|wanted| acts.act(&wanted)).transpose()?
             }
             None => None,
         };
-        let mut details = self.details.draft(self.task);
+        let (task, row) = self.task.map(Under::parts).unzip();
+        let mut details = self.details.draft(task);
         if self.holds_nothing {
             details.holds = Some(Vec::new());
         }
@@ -322,63 +449,10 @@ impl WaitEdit {
             what: self.what,
             recommend: self.recommend,
             details,
+            row: row.flatten(),
             button,
             no_button: self.no_button,
         })
-    }
-}
-
-/// The owner's list, followed.
-trait Follows {
-    /// Hands `print` the owner's list as its JSON line now and at each change, one poll of the daemon after another. It
-    /// ends only when the session is no manager's, or the daemon or `print` refuses. A poll answered late is asked
-    /// again: it changes nothing. One refused after an update started another daemon runs the binary that update built,
-    /// in this one's place.
-    fn follow(&self, print: impl FnMut(Line) -> Result<(), Refusal>) -> Result<ExitCode, Refusal>;
-}
-
-impl Follows for dyn Daemon + '_ {
-    fn follow(&self, mut print: impl FnMut(Line) -> Result<(), Refusal>) -> Result<ExitCode, Refusal> {
-        let mut known = None;
-        let mut held = Vec::new();
-        loop {
-            let poll = FollowRoute::POLL;
-            let follow = Follow {
-                known,
-                blockers: Some(held.clone()),
-                poll,
-            };
-            match ask::<FollowRoute>(self, &follow, poll + ANSWER_MARGIN) {
-                Ok(Followed::List {
-                    changes,
-                    items,
-                    blockers,
-                }) => {
-                    known = Some(changes);
-                    held = blockers.iter().map(|blocker| blocker.blocker.clone()).collect();
-                    print(Line::of(items, blockers))?;
-                }
-                Ok(Followed::Unchanged) => {}
-                Ok(Followed::NotManager) => return Ok(ExitCode::from(NO)),
-                Err(Unanswered::Late(after)) => {
-                    tracing::warn!(
-                        ?after,
-                        "co wait list: the daemon answered no poll in time; asking again"
-                    );
-                }
-                Err(Unanswered::Refused(reason)) => {
-                    let Some(current) = Wait::rebuilt() else {
-                        return Err(Refusal::new(reason));
-                    };
-                    let failed = process::Command::new(&current).args(env::args_os().skip(1)).exec();
-                    return Err(Refusal::new(format!(
-                        "{reason}; and {} did not start: {failed}",
-                        current.display()
-                    )));
-                }
-                Err(unanswered) => return Err(unanswered.into()),
-            }
-        }
     }
 }
 
@@ -432,7 +506,10 @@ impl fmt::Display for Blocking<'_> {
         if !recommend.is_empty() {
             write!(f, " Recommended: {recommend}.")?;
         }
-        write!(f, " Since {since}. `co resolve {blocker} \"<answer>\"` ends it.")
+        write!(
+            f,
+            " Since {since}. `co resolve {blocker} \"<answer>\"` ends it."
+        )
     }
 }
 
@@ -459,8 +536,10 @@ pub(crate) struct Hinted<'a>(pub(crate) Option<&'a Details>);
 
 impl fmt::Display for Hinted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hints = self.0.map(Details::hints).unwrap_or_default();
-        hints.iter().try_for_each(|hint| writeln!(f, "hint: {hint}"))
+        let hints = self.0.map(Hint::of).unwrap_or_default();
+        hints
+            .iter()
+            .try_for_each(|hint| writeln!(f, "hint: {hint}"))
     }
 }
 
@@ -536,6 +615,8 @@ impl fmt::Display for Listed<'_> {
             return Ok(());
         }
         writeln!(f, "Waits now")?;
-        items.iter().try_for_each(|item| writeln!(f, "{}", Shown(item)))
+        items
+            .iter()
+            .try_for_each(|item| writeln!(f, "{}", Shown(item)))
     }
 }

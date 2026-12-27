@@ -3,35 +3,118 @@
 //! with an RSA key that `openssl genrsa` writes into the test's own temporary folder; the App's real key is never
 //! read.
 
-use std::cell::RefCell;
-use std::ffi::OsString;
-use std::fmt;
-use std::fs::{self, DirBuilder, File};
-use std::io::{self, BufRead, BufReader, Write};
-use std::net::TcpListener;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt, symlink};
-use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
-use std::process::{Command as Process, Output, Stdio};
-use std::sync::mpsc::SyncSender;
-use std::sync::{Arc, LazyLock, Mutex, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
-
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use co_command::ghapp::{
-    Age, Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Http, InstallationToken, JwtHead, LEFT,
-    Mint, Operation, Permissions, Scoped, Signals, TokenAsk, Waits,
+use std::{
+    cell::{
+        Cell,
+        RefCell,
+    },
+    ffi::OsString,
+    fmt,
+    fs::{
+        self,
+        DirBuilder,
+        File,
+    },
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Write,
+    },
+    net::TcpListener,
+    os::unix::{
+        fs::{
+            DirBuilderExt,
+            FileTypeExt,
+            PermissionsExt,
+            symlink,
+        },
+        net::UnixListener,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command as Process,
+        Output,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+        mpsc,
+        mpsc::SyncSender,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
 };
-use co_command::git::GitSettings;
-use co_core::company::{CHECKOUT, OWNER};
-use co_core::{Acts, ActsError, Build, Command, CommandRunner, Env, System};
-use co_fixtures::Program;
-use co_fixtures::clock::StoppedAt;
-use jiff::{SignedDuration, Timestamp};
-use nix::fcntl::{Flock, FlockArg};
-use nix::unistd::{Uid, getuid};
+
+use base64::{
+    Engine,
+    engine::general_purpose::URL_SAFE_NO_PAD,
+};
+use co_command::{
+    ghapp::{
+        Age,
+        Answer,
+        App,
+        AppConfig,
+        AppError,
+        AppKey,
+        Asked,
+        Claims,
+        Curl,
+        Http,
+        InstallationToken,
+        JwtHead,
+        LEFT,
+        Mint,
+        Operation,
+        Permissions,
+        Scope,
+        Scoped,
+        Signals,
+        TokenAsk,
+        Waits,
+    },
+    git::GitSettings,
+};
+use co_core::{
+    Acts,
+    ActsError,
+    Build,
+    Command,
+    CommandRunner,
+    Env,
+    System,
+    company::{
+        CHECKOUT,
+        OWNER,
+    },
+};
+use co_fixtures::{
+    Program,
+    clock::StoppedAt,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use nix::{
+    fcntl::{
+        Flock,
+        FlockArg,
+    },
+    unistd::{
+        Uid,
+        getuid,
+    },
+};
 use serde::Serialize;
 use tempfile::TempDir;
 
@@ -56,18 +139,20 @@ type Call = (String, String, Option<TokenAsk>);
 struct FakeGitHub {
     calls: RefCell<Vec<Call>>,
     scoped: Option<Vec<String>>,
-    granted: RefCell<Permissions>,
+    /// What it grants; none for just what each request asks.
+    granted: Option<Permissions>,
     valid_s: i64,
     now: Timestamp,
 }
 
 impl FakeGitHub {
     fn new() -> FakeGitHub {
-        let now = Timestamp::from_second(Timestamp::now().as_second()).expect("now is a time");
+        let now =
+            Timestamp::from_second(Timestamp::now().as_second()).expect("now is a time");
         FakeGitHub {
             calls: RefCell::default(),
             scoped: None,
-            granted: RefCell::new(Permissions::granted()),
+            granted: None,
             valid_s: 3600,
             now,
         }
@@ -82,7 +167,7 @@ impl FakeGitHub {
 
     fn granted(self, granted: Permissions) -> FakeGitHub {
         FakeGitHub {
-            granted: RefCell::new(granted),
+            granted: Some(granted),
             ..self
         }
     }
@@ -104,14 +189,16 @@ impl Http for &FakeGitHub {
         headers: &[(&str, String)],
         body: Option<&str>,
     ) -> Result<Answer, AppError> {
-        let asked: Option<TokenAsk> = body.map(|body| serde_json::from_str(body).expect("a token request"));
+        let asked: Option<TokenAsk> =
+            body.map(|body| serde_json::from_str(body).expect("a token request"));
         self.calls
             .borrow_mut()
             .push((method.to_owned(), url.to_owned(), asked.clone()));
         assert!(
             headers
                 .iter()
-                .any(|(name, value)| *name == "Authorization" && value.starts_with("Bearer ")),
+                .any(|(name, value)| *name == "Authorization"
+                    && value.starts_with("Bearer ")),
             "a bearer token"
         );
         let (owner, _) = CONFIG
@@ -119,16 +206,26 @@ impl Http for &FakeGitHub {
             .iter()
             .find(|(_, installation)| url.contains(&format!("/{installation}/")))
             .expect("an installation of the App");
-        let names = asked.expect("a token request").repositories.unwrap_or_default();
-        let scoped = self
-            .scoped
-            .clone()
-            .unwrap_or_else(|| names.iter().map(|name| format!("{owner}/{name}")).collect());
-        let ends = Timestamp::from_second(self.now.as_second() + self.valid_s).expect("an end in range");
+        let TokenAsk {
+            repositories,
+            permissions,
+        } = asked.expect("a token request");
+        let names = repositories.unwrap_or_default();
+        let scoped = self.scoped.clone().unwrap_or_else(|| {
+            names.iter().map(|name| format!("{owner}/{name}")).collect()
+        });
+        let ends = Timestamp::from_second(self.now.as_second() + self.valid_s)
+            .expect("an end in range");
         let granted = InstallationToken {
             token: token(self.calls.borrow().len()),
-            repositories: scoped.into_iter().map(|full_name| Scoped { full_name }).collect(),
-            permissions: self.granted.borrow().clone(),
+            repositories: scoped
+                .into_iter()
+                .map(|full_name| Scoped { full_name })
+                .collect(),
+            permissions: self
+                .granted
+                .clone()
+                .unwrap_or_else(|| permissions.granted()),
             expires_at: Some(ends),
         };
         let body = serde_json::to_string(&granted).expect("an answer");
@@ -151,7 +248,8 @@ impl Warned {
             .without_time()
             .finish();
         let out = tracing::subscriber::with_default(subscriber, run);
-        let text = String::from_utf8_lossy(&warned.0.lock().expect("the log")).into_owned();
+        let text =
+            String::from_utf8_lossy(&warned.0.lock().expect("the log")).into_owned();
         (out, text)
     }
 }
@@ -190,8 +288,13 @@ impl Key {
             .arg("2048")
             .output()
             .expect("openssl runs");
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-        fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).expect("the key's mode is set");
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        fs::set_permissions(&key, fs::Permissions::from_mode(0o600))
+            .expect("the key's mode is set");
         let config = AppConfig {
             key: key.clone(),
             ..CONFIG.clone()
@@ -206,7 +309,7 @@ impl Key {
 
     /// A token for `repo` from another process's App: what it keeps is in the cache.
     fn minted(&self, github: &FakeGitHub, repo: &str) -> Result<String, AppError> {
-        self.app(github).token(repo)
+        self.app(github).token(repo, Scope::Everything)
     }
 
     fn socket(&self) -> PathBuf {
@@ -221,7 +324,8 @@ impl Key {
             "exit",
         ];
         let system = Env([(OsString::from("PATH"), OsString::from(SYSTEM_PATH))].into());
-        let command = Command::new(argv.map(str::to_owned), Duration::from_secs(10)).env(system);
+        let command =
+            Command::new(argv.map(str::to_owned), Duration::from_secs(10)).env(system);
         // A cache that never started has nothing to end.
         let _ended = System::default().run(&command);
     }
@@ -279,7 +383,11 @@ fn a_token_is_requested_for_the_one_repository_and_refused_when_scoped_wider() {
             "https://api.github.com/app/installations/11/access_tokens".to_owned(),
             Some(TokenAsk {
                 repositories: Some(vec!["company".to_owned()]),
-                permissions: Permissions::of(&[("contents", "write"), ("issues", "write"), ("pull_requests", "write")]),
+                permissions: Permissions::of(&[
+                    ("contents", "write"),
+                    ("issues", "write"),
+                    ("pull_requests", "write")
+                ]),
             }),
         )]
     );
@@ -292,7 +400,9 @@ fn a_token_is_requested_for_the_one_repository_and_refused_when_scoped_wider() {
     for scope in [&[][..], &[REPO, "ada/personality"][..]] {
         let github = FakeGitHub::new().scoped(scope);
         assert!(
-            key.minted(&github, "ada/other").refusal().ends_with("refusing it"),
+            key.minted(&github, "ada/other")
+                .refusal()
+                .ends_with("refusing it"),
             "{scope:?}"
         );
     }
@@ -300,12 +410,10 @@ fn a_token_is_requested_for_the_one_repository_and_refused_when_scoped_wider() {
 
 /// TestToken.test_a_token_asks_for_code_pull_requests_and_issues_and_is_refused_with_any_other_permissions
 #[test]
-fn a_token_asks_for_code_pull_requests_and_issues_and_is_refused_with_any_other_permissions() {
+fn a_token_asks_for_code_pull_requests_and_issues_and_is_refused_with_any_other_permissions()
+ {
     let key = Key::new();
-    let mut asked = Permissions::asked();
-    asked.0.insert("metadata".to_owned(), "read".to_owned());
-    assert_eq!(Permissions::granted(), asked);
-    let granted = Permissions::granted();
+    let granted = Scope::Everything.asks().granted();
     let mut wider = granted.clone();
     wider.0.insert("actions".to_owned(), "read".to_owned());
     let mut narrower = granted.clone();
@@ -322,7 +430,10 @@ fn a_token_asks_for_code_pull_requests_and_issues_and_is_refused_with_any_other_
     }
     let reversed = Permissions(granted.0.into_iter().rev().collect());
     let github = FakeGitHub::new().granted(reversed);
-    assert_eq!(key.minted(&github, REPO).expect("a grant in any order"), token(1));
+    assert_eq!(
+        key.minted(&github, REPO).expect("a grant in any order"),
+        token(1)
+    );
 }
 
 /// A reading token: every repository of the account, and no right to write. Break: ask with the rights of a write, or
@@ -332,10 +443,17 @@ fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
     let key = Key::new();
     let github = FakeGitHub::new().granted(Permissions::reading());
     assert_eq!(
-        key.app(&github).reading("Acme-Labs", Age::Kept).expect("a token"),
+        key.app(&github)
+            .reading("Acme-Labs", Age::Kept)
+            .expect("a token"),
         token(1)
     );
-    assert!(Permissions::reading().0.values().all(|access| access == "read"));
+    assert!(
+        Permissions::reading()
+            .0
+            .values()
+            .all(|access| access == "read")
+    );
     assert_eq!(
         github.calls(),
         vec![(
@@ -351,7 +469,7 @@ fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
     writes.0.insert("contents".to_owned(), "write".to_owned());
     let mut narrower = Permissions::reading();
     narrower.0.shift_remove("checks");
-    for granted in [writes, narrower, Permissions::granted()] {
+    for granted in [writes, narrower, Scope::Everything.asks().granted()] {
         let github = FakeGitHub::new().granted(granted.clone());
         let refused = key.app(&github).reading("ada", Age::Kept).refusal();
         assert!(refused.ends_with("; refusing it"), "{granted:?}: {refused}");
@@ -362,6 +480,47 @@ fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
     assert_eq!(github.calls(), []);
 }
 
+/// Each token may do what its call needs and no more, and one that may do less never answers a call that needs more.
+/// Break: keep all of a repository's under its name, and a push goes out with a token that may not write code.
+#[test]
+fn a_token_may_do_what_its_call_needs_alone() {
+    let key = Key::new();
+    let github = FakeGitHub::new();
+    let app = key.app(&github);
+    let minted = |scope: Scope| app.token(REPO, scope).expect("a token");
+    assert_eq!(Scope::ALL.map(minted), [token(1), token(2), token(3)]);
+    assert_eq!(
+        Scope::ALL.map(minted),
+        [token(1), token(2), token(3)],
+        "each is kept"
+    );
+    let asked = github
+        .calls()
+        .into_iter()
+        .map(|(_, _, ask)| ask.expect("an ask").permissions);
+    assert_eq!(
+        asked.collect::<Vec<_>>(),
+        [
+            Permissions::of(&[("contents", "write")]),
+            Permissions::of(&[
+                ("contents", "read"),
+                ("issues", "write"),
+                ("pull_requests", "write")
+            ]),
+            Permissions::of(&[
+                ("contents", "write"),
+                ("issues", "write"),
+                ("pull_requests", "write")
+            ]),
+        ]
+    );
+    let request = "protocol=https\nhost=github.com\npath=ada/company\n";
+    let login = app.credential(&pushes(""), request).expect("a login");
+    assert!(login.contains(&token(1)), "git's is the one that pushes");
+    app.forget(REPO, &token(1)).expect("it is forgotten");
+    assert_eq!(Scope::ALL.map(minted), [token(4), token(2), token(3)]);
+}
+
 /// The reading token and the writing one stand apart in the cache. Break: keep the reading one under a repository's
 /// name, and a push goes out with a token that may not write.
 #[test]
@@ -369,7 +528,10 @@ fn a_kept_reading_token_answers_no_write() {
     let key = Key::new();
     let reads = FakeGitHub::new().granted(Permissions::reading());
     for _ in 0..2 {
-        assert_eq!(key.app(&reads).reading("ada", Age::Kept).expect("a token"), token(1));
+        assert_eq!(
+            key.app(&reads).reading("ada", Age::Kept).expect("a token"),
+            token(1)
+        );
     }
     assert_eq!(reads.calls().len(), 1);
     // The kept one may have ten minutes left. Break: answer it here too.
@@ -386,7 +548,8 @@ fn a_kept_reading_token_answers_no_write() {
 
 /// TestToken.test_a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_any_request
 #[test]
-fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_any_request() {
+fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_any_request()
+ {
     let key = Key::new();
     let github = FakeGitHub::new();
     let with_key = |path: PathBuf| {
@@ -399,7 +562,9 @@ fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_
             StoppedAt(github.now),
         )
     };
-    let missing = with_key(key.dir.path().join("missing.pem")).token(REPO).refusal();
+    let missing = with_key(key.dir.path().join("missing.pem"))
+        .token(REPO, Scope::Everything)
+        .refusal();
     assert!(
         missing.starts_with("no App key at ")
             && missing.contains(&format!(
@@ -409,16 +574,23 @@ fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_
     );
     let link = key.dir.path().join("link.pem");
     symlink(&key.key, &link).expect("a link");
-    assert!(with_key(link).token(REPO).refusal().contains("is not a regular file"));
+    assert!(
+        with_key(link)
+            .token(REPO, Scope::Everything)
+            .refusal()
+            .contains("is not a regular file")
+    );
     for mode in [0o644, 0o400, 0o640] {
-        fs::set_permissions(&key.key, fs::Permissions::from_mode(mode)).expect("the key's mode is set");
+        fs::set_permissions(&key.key, fs::Permissions::from_mode(mode))
+            .expect("the key's mode is set");
         let refused = key.minted(&github, REPO).refusal();
         assert!(
             refused.ends_with(&format!("has mode {mode:o}; chmod 600 it")),
             "{refused}"
         );
     }
-    fs::set_permissions(&key.key, fs::Permissions::from_mode(0o600)).expect("the key's mode is set");
+    fs::set_permissions(&key.key, fs::Permissions::from_mode(0o600))
+        .expect("the key's mode is set");
     let another = Uid::from_raw(getuid().as_raw() + 1);
     assert!(
         AppKey(&key.key)
@@ -432,7 +604,8 @@ fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_
 /// Break: a field of the build's `app.toml` renamed.
 #[test]
 fn this_checkout_s_app_toml_loads() {
-    let config = AppConfig::load(&Build::compiled()).expect("this checkout's app.toml loads");
+    let config =
+        AppConfig::load(&Build::compiled()).expect("this checkout's app.toml loads");
     assert!(!config.installations.is_empty());
 }
 
@@ -462,12 +635,16 @@ fn no_token_reaches_any_output_but_the_one_it_was_asked_for() {
     let github = FakeGitHub::new().scoped(&[REPO, "ada/personality"]);
     let app = key.app(&github);
     let mut out = Vec::new();
-    let answered =
-        |call: GhApp, input: &str, out: &mut Vec<u8>| call.answer(&app, &pushes(""), &mut input.as_bytes(), out);
-    let refused = answered(GhApp::Token(REPO.to_owned()), "", &mut out).refusal();
+    let mut answered =
+        |call: Operation, input: &str| call.answer(&app, &pushes(""), input, &mut out);
+    let refused = answered(
+        Operation::Get,
+        "protocol=https\nhost=github.com\npath=ada/company\n",
+    )
+    .refusal();
     let stored = format!("password={}\n", token(1));
-    answered(GhApp::Credential(Operation::Store), &stored, &mut out).expect("store answers");
-    answered(GhApp::Credential(Operation::Erase), &stored, &mut out).expect("erase answers");
+    answered(Operation::Store, &stored).expect("store answers");
+    answered(Operation::Erase, &stored).expect("erase answers");
     assert!(!format!("{}{refused}", String::from_utf8_lossy(&out)).contains("ghs_"));
     assert!(refused.contains("refusing it"));
 }
@@ -482,12 +659,18 @@ fn the_jwt_is_signed_by_the_key_for_the_app_and_lives_nine_minutes() {
         &github,
         StoppedAt(Timestamp::from_second(1_000_000).expect("a time")),
     );
-    let jwt = app.jwt(app.key().expect("a usable key")).expect("a signed JWT");
+    let jwt = app
+        .jwt(app.key().expect("a usable key"))
+        .expect("a signed JWT");
     let [head, claims, signature] = jwt.split('.').collect::<Vec<_>>()[..] else {
         panic!("three parts: {jwt}");
     };
     let decode = |part: &str| URL_SAFE_NO_PAD.decode(part).expect("URL-safe base64");
-    assert_eq!(decode(head), br#"{"alg":"RS256","typ":"JWT"}"#, "Python's compact JSON");
+    assert_eq!(
+        decode(head),
+        br#"{"alg":"RS256","typ":"JWT"}"#,
+        "Python's compact JSON"
+    );
     assert_eq!(
         serde_json::from_slice::<JwtHead>(&decode(head)).expect("the head"),
         JwtHead {
@@ -545,9 +728,14 @@ fn the_jwt_is_signed_by_the_key_for_the_app_and_lives_nine_minutes() {
 fn a_token_is_minted_once_while_it_is_valid() {
     let key = Key::new();
     let github = FakeGitHub::new();
-    let minted: Vec<String> = (0..3).map(|_| key.minted(&github, REPO).expect("a token")).collect();
+    let minted: Vec<String> = (0..3)
+        .map(|_| key.minted(&github, REPO).expect("a token"))
+        .collect();
     assert_eq!(minted, vec![token(1); 3]);
-    assert_eq!(key.minted(&github, "Ada/Company").expect("a token"), token(1));
+    assert_eq!(
+        key.minted(&github, "Ada/Company").expect("a token"),
+        token(1)
+    );
     assert_eq!(github.calls().len(), 1);
 }
 
@@ -563,7 +751,11 @@ fn a_kept_token_answers_for_its_own_repository_alone() {
             token(github.calls().len()),
             "{repo}"
         );
-        let asked = github.calls().last().and_then(|call| call.2.clone()).expect("a body");
+        let asked = github
+            .calls()
+            .last()
+            .and_then(|call| call.2.clone())
+            .expect("a body");
         let name = repo.split('/').nth(1).expect("a name");
         assert_eq!(asked.repositories, Some(vec![name.to_owned()]), "{repo}");
     }
@@ -580,8 +772,11 @@ fn a_token_is_kept_until_ten_minutes_before_it_ends() {
     let ends = |valid_s: i64| InstallationToken {
         token: token(1),
         repositories: Vec::new(),
-        permissions: Permissions::granted(),
-        expires_at: Some(Timestamp::from_second(github.now.as_second() + valid_s).expect("an end in range")),
+        permissions: Scope::Everything.asks().granted(),
+        expires_at: Some(
+            Timestamp::from_second(github.now.as_second() + valid_s)
+                .expect("an end in range"),
+        ),
     };
     let kept_for = |valid_s: i64| ends(valid_s).kept_for(github.now).expect("an end");
     assert_eq!(kept_for(LEFT.as_secs() + 2), Duration::from_secs(2));
@@ -595,9 +790,16 @@ fn a_token_is_kept_until_ten_minutes_before_it_ends() {
         expires_at: None,
         ..ends(0)
     };
-    assert!(no_end.kept_for(github.now).refusal().contains("no expires_at"));
+    assert!(
+        no_end
+            .kept_for(github.now)
+            .refusal()
+            .contains("no expires_at")
+    );
     let key = Key::new();
-    let minted: Vec<String> = (0..2).map(|_| key.minted(&github, REPO).expect("a token")).collect();
+    let minted: Vec<String> = (0..2)
+        .map(|_| key.minted(&github, REPO).expect("a token"))
+        .collect();
     assert_eq!(minted, vec![token(1); 2]);
     let github = FakeGitHub::new().valid_s(LEFT.as_secs());
     let minted: Vec<String> = (0..2)
@@ -613,8 +815,34 @@ fn a_token_the_cache_no_longer_holds_is_minted_again() {
     let github = FakeGitHub::new();
     key.minted(&github, REPO).expect("a token");
     key.end_cache();
-    let minted: Vec<String> = (0..2).map(|_| key.minted(&github, REPO).expect("a token")).collect();
+    let minted: Vec<String> = (0..2)
+        .map(|_| key.minted(&github, REPO).expect("a token"))
+        .collect();
     assert_eq!(minted, vec![token(2); 2]);
+}
+
+thread_local! {
+    /// The programs this test started that have ended.
+    static ENDED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Break: start git for each question to the cache, of which a daemon asks several a second.
+#[test]
+fn a_kept_token_is_read_and_dropped_without_a_program() {
+    System::tell_ended(|_| ENDED.set(ENDED.get() + 1));
+    let key = Key::new();
+    let github = FakeGitHub::new();
+    let minted = key.minted(&github, REPO).expect("a token");
+    let programs = ENDED.get();
+    assert!(
+        programs > 0,
+        "the mint starts openssl, and git to keep the token"
+    );
+    let app = key.app(&github);
+    assert_eq!(app.cache.get(REPO), Some(minted.clone()));
+    app.cache.forget(REPO, &minted);
+    assert_eq!(app.cache.get(REPO), None);
+    assert_eq!(ENDED.get(), programs);
 }
 
 /// TestKept.test_a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays
@@ -628,13 +856,17 @@ fn a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays() {
         let request = format!(
             "protocol=https\nhost={host}\npath=ada/company.git\nusername=x-access-token\npassword={password}\n"
         );
-        GhApp::Credential(Operation::Erase)
-            .answer(&app, &pushes(""), &mut request.as_bytes(), &mut Vec::new())
+        Operation::Erase
+            .answer(&app, &pushes(""), &request, &mut Vec::new())
             .expect("erase answers");
     };
     for (host, password) in [("gitlab.com", token(1)), ("github.com", token(9))] {
         erase(host, &password);
-        assert_eq!(key.minted(&github, REPO).expect("a token"), token(1), "{host}");
+        assert_eq!(
+            key.minted(&github, REPO).expect("a token"),
+            token(1),
+            "{host}"
+        );
     }
     erase("github.com", &token(1));
     assert_eq!(key.minted(&github, REPO).expect("a token"), token(2));
@@ -644,7 +876,7 @@ fn a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays() {
 #[test]
 fn a_token_github_scoped_or_granted_wider_is_not_kept() {
     let key = Key::new();
-    let mut wider = Permissions::granted();
+    let mut wider = Scope::Everything.asks().granted();
     wider.0.insert("actions".to_owned(), "read".to_owned());
     for github in [
         FakeGitHub::new().scoped(&[REPO, "ada/other"]),
@@ -661,14 +893,19 @@ fn a_kept_token_is_refused_once_the_key_is_gone_or_no_longer_private() {
     let key = Key::new();
     let github = FakeGitHub::new();
     key.minted(&github, REPO).expect("a token");
-    fs::set_permissions(&key.key, fs::Permissions::from_mode(0o644)).expect("the key's mode is set");
+    fs::set_permissions(&key.key, fs::Permissions::from_mode(0o644))
+        .expect("the key's mode is set");
     assert!(
         key.minted(&github, REPO)
             .refusal()
             .ends_with("has mode 644; chmod 600 it")
     );
     fs::remove_file(&key.key).expect("the key is removed");
-    assert!(key.minted(&github, REPO).refusal().starts_with("no App key at"));
+    assert!(
+        key.minted(&github, REPO)
+            .refusal()
+            .starts_with("no App key at")
+    );
 }
 
 /// TestKept.test_a_kept_token_is_in_no_file_and_its_socket_answers_this_user_alone
@@ -698,8 +935,10 @@ fn only_the_systems_programs_get_a_token_whatever_the_environment_names() {
             .expect("a program");
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let path =
-        std::env::join_paths(std::iter::once(programs.clone()).chain(std::env::split_paths(&path))).expect("a PATH");
+    let path = std::env::join_paths(
+        std::iter::once(programs.clone()).chain(std::env::split_paths(&path)),
+    )
+    .expect("a PATH");
     let run = Process::new(std::env::current_exe().expect("this test binary"))
         .args([
             "--exact",
@@ -712,7 +951,10 @@ fn only_the_systems_programs_get_a_token_whatever_the_environment_names() {
         .output()
         .expect("the test binary runs");
     let stdout = String::from_utf8_lossy(&run.stdout);
-    assert!(run.status.success() && stdout.contains("1 passed"), "{stdout}");
+    assert!(
+        run.status.success() && stdout.contains("1 passed"),
+        "{stdout}"
+    );
     assert!(!taken.exists());
 }
 
@@ -723,9 +965,13 @@ fn only_the_systems_programs_get_a_token_whatever_the_environment_names() {
 fn systems_programs_mint_under_a_named_environment() {
     let key = Key::new();
     let github = FakeGitHub::new();
-    let minted: Vec<String> = (0..2).map(|_| key.minted(&github, REPO).expect("a token")).collect();
+    let minted: Vec<String> = (0..2)
+        .map(|_| key.minted(&github, REPO).expect("a token"))
+        .collect();
     assert_eq!(minted, vec![token(1); 2]);
-    let refused = Curl::new().call("GET", "none://github.com", &[], None).refusal();
+    let refused = Curl::new()
+        .call("GET", "none://github.com", &[], None)
+        .refusal();
     assert!(refused.contains("curl: "), "{refused}");
 }
 
@@ -742,7 +988,9 @@ fn one_command_at_a_time_keeps_a_token_and_no_other_waits() {
         assert_eq!(key.minted(&github, REPO).expect("a token"), token(1));
         assert!(!key.socket().exists());
         drop(locked);
-        let minted: Vec<String> = (0..2).map(|_| key.minted(&github, REPO).expect("a token")).collect();
+        let minted: Vec<String> = (0..2)
+            .map(|_| key.minted(&github, REPO).expect("a token"))
+            .collect();
         assert_eq!(minted, vec![token(2); 2]);
     });
     assert_eq!(warned, "");
@@ -757,7 +1005,10 @@ fn a_cache_git_refuses_to_start_costs_a_mint_and_says_so_without_the_token() {
         .parent()
         .map(Path::to_path_buf)
         .expect("the socket's folder");
-    DirBuilder::new().mode(0o755).create(tokens).expect("an open folder");
+    DirBuilder::new()
+        .mode(0o755)
+        .create(tokens)
+        .expect("an open folder");
     let github = FakeGitHub::new();
     let (minted, warned) = Warned::during(|| {
         (0..2)
@@ -782,7 +1033,10 @@ fn a_cache_that_never_answers_costs_a_mint_and_says_so_without_the_token() {
         .parent()
         .map(Path::to_path_buf)
         .expect("the socket's folder");
-    DirBuilder::new().mode(0o700).create(tokens).expect("a private folder");
+    DirBuilder::new()
+        .mode(0o700)
+        .create(tokens)
+        .expect("a private folder");
     let silent = UnixListener::bind(key.socket()).expect("a socket that never answers");
     let github = FakeGitHub::new();
     let (minted, warned) = Warned::during(|| {
@@ -790,12 +1044,15 @@ fn a_cache_that_never_answers_costs_a_mint_and_says_so_without_the_token() {
             .map(|_| {
                 let mut app = key.app(&github);
                 app.cache.deadline = Duration::from_millis(200);
-                app.token(REPO).expect("a token")
+                app.token(REPO, Scope::Everything).expect("a token")
             })
             .collect::<Vec<String>>()
     });
     assert_eq!(minted, vec![token(1), token(2)]);
-    assert!(warned.contains("gh-app: the token is not kept"), "{warned}");
+    assert!(
+        warned.contains("gh-app: the token cache does not answer"),
+        "{warned}"
+    );
     assert!(!warned.contains("ghs_"), "{warned}");
     drop(silent);
 }
@@ -807,7 +1064,9 @@ fn git_gets_the_bot_token_for_the_repository_it_names() {
     let github = FakeGitHub::new();
     let request = "protocol=https\nhost=github.com\npath=ada/company.git\n";
     assert_eq!(
-        key.app(&github).credential(&pushes(""), request).expect("an answer"),
+        key.app(&github)
+            .credential(&pushes(""), request)
+            .expect("an answer"),
         format!("username=x-access-token\npassword={}\n", token(1))
     );
 }
@@ -843,13 +1102,17 @@ fn git_is_refused_where_the_table_does_not_read() {
     let app = key.app(&github);
     let acts = pushes("[act]\npsuh = 'owner'\n");
     let refused = app
-        .credential(&acts, "protocol=https\nhost=github.com\npath=ada/company.git\n")
+        .credential(
+            &acts,
+            "protocol=https\nhost=github.com\npath=ada/company.git\n",
+        )
         .refusal();
     for part in ["acts.toml", "psuh", "co update"] {
         assert!(refused.contains(part), "{part}: {refused}");
     }
     assert_eq!(github.calls().len(), 0);
-    let elsewhere = app.credential(&acts, "protocol=https\nhost=gitlab.com\npath=a/b.git\n");
+    let elsewhere =
+        app.credential(&acts, "protocol=https\nhost=gitlab.com\npath=a/b.git\n");
     assert_eq!(elsewhere.expect("another host"), "");
 }
 
@@ -885,13 +1148,13 @@ fn the_cli_answers_get_and_ignores_store() {
     let app = key.app(&github);
     let mut out = Vec::new();
     let request = "protocol=https\nhost=github.com\npath=ada/company\n";
-    GhApp::Credential(Operation::Get)
-        .answer(&app, &pushes(""), &mut request.as_bytes(), &mut out)
+    Operation::Get
+        .answer(&app, &pushes(""), request, &mut out)
         .expect("get answers");
     assert!(String::from_utf8_lossy(&out).contains(&format!("password={}", token(1))));
     let mut out = Vec::new();
-    GhApp::Credential(Operation::Store)
-        .answer(&app, &pushes(""), &mut "password=x\n".as_bytes(), &mut out)
+    Operation::Store
+        .answer(&app, &pushes(""), "password=x\n", &mut out)
         .expect("store answers");
     assert_eq!(out, b"");
     for (name, operation) in [
@@ -904,8 +1167,8 @@ fn the_cli_answers_get_and_ignores_store() {
     let added = "capability".parse::<Operation>().expect("any name");
     assert_eq!(added, Operation::Other("capability".to_owned()));
     let mut out = Vec::new();
-    GhApp::Credential(added)
-        .answer(&app, &pushes(""), &mut request.as_bytes(), &mut out)
+    added
+        .answer(&app, &pushes(""), request, &mut out)
         .expect("an operation git adds is ignored, as gitcredentials(7) asks");
     assert_eq!(out, b"");
 }
@@ -971,12 +1234,17 @@ impl SessionGit {
 
 /// TestSessionGit.test_github_credentials_come_from_the_app_helper_for_the_named_repository_never_from_the_owner_s
 #[test]
-fn github_credentials_come_from_the_app_helper_for_the_named_repository_never_from_the_owner_s() {
+fn github_credentials_come_from_the_app_helper_for_the_named_repository_never_from_the_owner_s()
+ {
     let session = SessionGit::new();
     let request = "protocol=https\nhost=github.com\npath=ada/company.git\n\n";
     let done = session.git(&["credential", "fill"], request);
     let stdout = String::from_utf8_lossy(&done.stdout);
-    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    assert!(
+        done.status.success(),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
     assert!(
         stdout.contains("password=app-token") && !stdout.contains("ada-own"),
         "{stdout}"
@@ -1012,7 +1280,10 @@ fn commits_are_authored_and_committed_by_the_owner_from_git_config() {
 #[test]
 fn ssh_remotes_turn_into_https_and_ssh_itself_is_refused() {
     let session = SessionGit::new();
-    for remote in ["git@github.com:ada/company.git", "ssh://git@github.com/ada/company.git"] {
+    for remote in [
+        "git@github.com:ada/company.git",
+        "ssh://git@github.com/ada/company.git",
+    ] {
         let done = session.git(&["ls-remote", "--get-url", remote], "");
         assert_eq!(
             String::from_utf8_lossy(&done.stdout).trim(),
@@ -1022,7 +1293,9 @@ fn ssh_remotes_turn_into_https_and_ssh_itself_is_refused() {
     }
     let done = session.git(&["ls-remote", "ssh://git@example.com/a/b.git"], "");
     assert!(!done.status.success());
-    assert!(String::from_utf8_lossy(&done.stderr).contains("transport 'ssh' not allowed"));
+    assert!(
+        String::from_utf8_lossy(&done.stderr).contains("transport 'ssh' not allowed")
+    );
 }
 
 /// One attempt to deliver an event, as GitHub lists it.
@@ -1087,7 +1360,10 @@ impl Deliveries {
             "it only starts the time"
         );
         assert_eq!(*self.pages.borrow(), 0, "and reads nothing");
-        (App::with(key.config.clone(), self, StoppedAt(self.now)), asked)
+        (
+            App::with(key.config.clone(), self, StoppedAt(self.now)),
+            asked,
+        )
     }
 }
 
@@ -1148,7 +1424,8 @@ impl Http for &Deliveries {
         let end = self.listed.len().min(start + 2);
         Ok(Answer {
             body: serde_json::to_string(&self.listed[start..end]).expect("a page"),
-            next: (end < self.listed.len()).then(|| format!("{DELIVERIES}?per_page=100&cursor={end}")),
+            next: (end < self.listed.len())
+                .then(|| format!("{DELIVERIES}?per_page=100&cursor={end}")),
         })
     }
 }
@@ -1188,7 +1465,11 @@ fn an_event_no_attempt_brought_is_asked_for_once_oldest_first() {
 #[test]
 fn a_refused_attempt_holds_up_no_newer_one_and_the_next_ask_covers_it() {
     let key = Key::new();
-    let listed = [(3, "third", 1, 503), (2, "second", 2, 503), (1, "first", 3, 503)];
+    let listed = [
+        (3, "third", 1, 503),
+        (2, "second", 2, 503),
+        (1, "first", 3, 503),
+    ];
     let mut github = Deliveries::of(&listed);
     github.refuses = Some(2);
     let (app, asked) = github.app(&key, 10);
@@ -1199,7 +1480,11 @@ fn a_refused_attempt_holds_up_no_newer_one_and_the_next_ask_covers_it() {
     let github = Deliveries::of(&[(4, "third", 0, 202), listed[0], listed[1], listed[2]]);
     let app = App::with(key.config.clone(), &github, StoppedAt(github.now));
     assert_eq!(app.redeliver(&asked).expect("the next ask"), 1);
-    assert_eq!(*github.asked.borrow(), [2], "nothing older than the refused one");
+    assert_eq!(
+        *github.asked.borrow(),
+        [2],
+        "nothing older than the refused one"
+    );
 }
 
 #[test]
@@ -1223,7 +1508,11 @@ fn an_ask_that_reached_no_github_runs_again_at_each_event_until_one_ends() {
     *github.down.borrow_mut() = 1;
     drop(arriving);
     app.bring(&asked, &arrived);
-    assert_eq!(*github.down.borrow(), 0, "it asked once, and no event can come");
+    assert_eq!(
+        *github.down.borrow(),
+        0,
+        "it asked once, and no event can come"
+    );
 }
 
 /// Break: ask at each word of missed events, and a hundred of them are a hundred asks; ask once for good, and the event
@@ -1271,7 +1560,10 @@ fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
     let waited = asks.windows(2).map(|pair| pair[1] - pair[0]);
     let least = [10, 20, 40, 40].map(Duration::from_millis);
     assert_eq!(asks.len(), least.len() + 1);
-    assert!(waited.zip(least).all(|(wait, least)| wait >= least), "{asks:?}");
+    assert!(
+        waited.zip(least).all(|(wait, least)| wait >= least),
+        "{asks:?}"
+    );
 }
 
 /// Break: move the time kept to the ask itself, and an attempt GitHub still waits for then is never asked for.
@@ -1300,29 +1592,46 @@ fn a_server_that_answers_no_refuses_and_one_that_is_not_there_is_unreached() {
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("curl connects");
         let mut head = BufReader::new(stream.try_clone().expect("the stream")).lines();
-        while head.next().is_some_and(|line| !line.expect("a header").is_empty()) {}
+        while head
+            .next()
+            .is_some_and(|line| !line.expect("a header").is_empty())
+        {}
         let answer = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
-        stream.write_all(answer.as_bytes()).expect("the answer is sent");
+        stream
+            .write_all(answer.as_bytes())
+            .expect("the answer is sent");
     });
     let curl = Curl::with(Env::default());
     let refused = curl.call("POST", &url, &[], None).expect_err("a 502");
     assert!(matches!(refused, AppError::Refused { .. }), "{refused}");
     // Its listener closed with the thread.
     server.join().expect("the server");
-    let unreached = curl.call("POST", &url, &[], None).expect_err("nobody listens");
-    assert!(matches!(unreached, AppError::Unreached { .. }), "{unreached}");
+    let unreached = curl
+        .call("POST", &url, &[], None)
+        .expect_err("nobody listens");
+    assert!(
+        matches!(unreached, AppError::Unreached { .. }),
+        "{unreached}"
+    );
 }
 
 /// The answer curl reads off a server that sends `link` as its `Link` header.
 fn linked(link: &str) -> Answer {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
     let url = format!("http://{}/", listener.local_addr().expect("its address"));
-    let answer = format!("HTTP/1.1 200 OK\r\nLink: {link}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]");
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nLink: {link}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"
+    );
     let server = thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("curl connects");
         let mut head = BufReader::new(stream.try_clone().expect("the stream")).lines();
-        while head.next().is_some_and(|line| !line.expect("a header").is_empty()) {}
-        stream.write_all(answer.as_bytes()).expect("the answer is sent");
+        while head
+            .next()
+            .is_some_and(|line| !line.expect("a header").is_empty())
+        {}
+        stream
+            .write_all(answer.as_bytes())
+            .expect("the answer is sent");
     });
     let read = Curl::with(Env::default())
         .call("GET", &url, &[], None)
@@ -1344,8 +1653,14 @@ fn a_lists_next_page_is_read_from_its_link_and_only_on_githubs_api() {
             next: Some(next)
         }
     );
-    for elsewhere in ["https://api.github.com.example.org/app", "https://example.org/app"] {
+    for elsewhere in [
+        "https://api.github.com.example.org/app",
+        "https://example.org/app",
+    ] {
         assert_eq!(linked(&format!("<{elsewhere}>; rel=\"next\"")).next, None);
     }
-    assert_eq!(linked(&format!("<{DELIVERIES}?cursor=v1_9>; rel=\"prev\"")).next, None);
+    assert_eq!(
+        linked(&format!("<{DELIVERIES}?cursor=v1_9>; rel=\"prev\"")).next,
+        None
+    );
 }

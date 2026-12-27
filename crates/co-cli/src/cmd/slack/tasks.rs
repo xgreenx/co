@@ -1,25 +1,69 @@
 //! Tasks from the chat: what is handed in at the application's door, and the messages that bring it to the team.
 
-use std::sync::Arc;
-use std::time::Instant;
+use std::{
+    sync::Arc,
+    time::Instant,
+};
 
-use co_core::daemon::Serves;
-use co_core::{Approvals, At, ChatPerson, ChatTaskId, Clock, MANAGER, Refusal, TaskId};
-use co_messages::members::{KeptStaff, Staff as _};
-use co_messages::messages::WatcherNotice;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Record, Sent, Wake};
-use co_messages::messages::room::Part;
-use co_messages::word::Company as _;
+use co_core::{
+    At,
+    ChatPerson,
+    ChatTaskId,
+    Clock,
+    MANAGER,
+    Refusal,
+    TaskId,
+    daemon::Serves,
+};
+use co_messages::{
+    members::{
+        KeptStaff,
+        Staff as _,
+    },
+    messages::{
+        WatcherNotice,
+        mailroom::Mailroom,
+        record::{
+            Record,
+            Sent,
+            Wake,
+        },
+        room::Part,
+    },
+    word::Company as _,
+};
 use co_slack::{
-    CancelRoute, Cancelled, Cancels, ChatTask, ChatWords, HandRoute, Handover, NEWS_WAIT, News, NewsId, NewsRoute,
+    CancelRoute,
+    Cancelled,
+    Cancels,
+    ChatTask,
+    ChatWords,
+    HandRoute,
+    Handover,
+    NEWS_WAIT,
+    News,
+    NewsId,
+    NewsRoute,
     SlackSettings,
 };
-use co_store::task::Telling;
+use co_store::{
+    settings::Settings,
+    task::Telling,
+};
 
-use super::handed::{Cancel, Given, Handed, HandedError, HandedFile, Opened, Terms};
-use super::merged::Merged;
-use super::news::Happened;
+use super::{
+    handed::{
+        Cancel,
+        Given,
+        Handed,
+        HandedError,
+        HandedFile,
+        Opened,
+        Terms,
+    },
+    merged::Merged,
+    news::Happened,
+};
 use crate::cmd::daemon::now::Now;
 
 /// The name a message from the chat goes by.
@@ -33,8 +77,8 @@ pub struct ChatTasks {
     pub file: HandedFile,
     /// Who may give tasks.
     pub settings: Arc<Merged<SlackSettings>>,
-    /// The patterns of a credential, which no task may hold.
-    pub approvals: Approvals,
+    /// The company's tables, whose approvals hold the patterns of a credential, which no task may hold.
+    pub tables: Settings,
     /// The company's members and tasks, and its messages.
     pub now: Now,
     /// The time.
@@ -55,9 +99,10 @@ impl ChatTasks {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
         let now = self.clock.now().into();
+        let set = self.tables.now();
         let terms = Terms {
             settings: &settings,
-            approvals: &self.approvals,
+            approvals: &set.config.approvals,
         };
         let answer = self.change(|handed| handed.take(task, terms, &opened, now))?;
         self.tend();
@@ -70,13 +115,18 @@ impl ChatTasks {
         let settings = self.settings.now()?.value;
         let opened = Self::opened(&self.now.staff)?;
         let now = self.clock.now().into();
-        let cancelled = self.change(|handed| handed.cancel(cancels, &settings, &opened, now))?;
+        let cancelled =
+            self.change(|handed| handed.cancel(cancels, &settings, &opened, now))?;
         self.tend();
         Ok(cancelled)
     }
 
     /// The news after `after`; it waits for some until `deadline`.
-    pub fn news(&self, after: Option<NewsId>, deadline: Instant) -> Result<Vec<News>, Refusal> {
+    pub fn news(
+        &self,
+        after: Option<NewsId>,
+        deadline: Instant,
+    ) -> Result<Vec<News>, Refusal> {
         self.tend();
         let room = &self.now.room;
         loop {
@@ -142,7 +192,8 @@ impl ChatTasks {
     pub fn deliver(&self) -> Result<(), Refusal> {
         let handed = self.file.read()?;
         let opened = Self::opened(&self.now.staff)?;
-        let waits = |id: ChatTaskId| self.now.room.read(|mailroom| !mailroom.sent_chat(id));
+        let waits =
+            |id: ChatTaskId| self.now.room.read(|mailroom| !mailroom.sent_chat(id));
         for given in handed.given().iter().filter(|given| waits(given.id)) {
             let letters = self.of_given(given, &handed);
             self.try_send(given.id, letters);
@@ -156,7 +207,10 @@ impl ChatTasks {
         self.file.change(|handed| {
             let last = handed.clone();
             let sent = |id| {
-                let is_silent = last.given().iter().any(|given| given.id == id && given.words.is_none())
+                let is_silent = last
+                    .given()
+                    .iter()
+                    .any(|given| given.id == id && given.words.is_none())
                     || last
                         .cancelled()
                         .iter()
@@ -172,7 +226,9 @@ impl ChatTasks {
     fn name(&self, person: &ChatPerson) -> Result<String, Refusal> {
         let ChatPerson::Slack { person } = person;
         let settings = self.settings.now()?.value;
-        Ok(settings.name(person).map_or_else(|| person.to_string(), str::to_owned))
+        Ok(settings
+            .name(person)
+            .map_or_else(|| person.to_string(), str::to_owned))
     }
 
     /// The messages of `given`; none where it was refused, but for the first of a day that was one task too many.
@@ -183,12 +239,16 @@ impl ChatTasks {
         }
         let from = self.name(&given.from)?;
         let id = given.id;
-        let words = given.words.as_ref().map(ChatWords::to_string).unwrap_or_default();
+        let words = given
+            .words
+            .as_ref()
+            .map(ChatWords::to_string)
+            .unwrap_or_default();
         Ok(match &given.answer {
             Handover::Taken => vec![self.to_managers(
                 format!(
                     "{from} gives a task, {id}:\n{words}\n{NO_RIGHT} Open it with `co task new \"<title>\" --repo \
-                     <owner/name> --slack {id}`."
+                     <owner/name> --goal \"<what it is for>\" --slack {id}`."
                 ),
                 true,
             )?],
@@ -222,13 +282,24 @@ impl ChatTasks {
     }
 
     /// The messages of `cancel`: whoever leads the open task closes it, and one that is not open yet has ended.
-    fn of_cancel(&self, cancel: &Cancel, handed: &Handed, opened: &[Opened]) -> Result<Vec<Letter>, Refusal> {
+    fn of_cancel(
+        &self,
+        cancel: &Cancel,
+        handed: &Handed,
+        opened: &[Opened],
+    ) -> Result<Vec<Letter>, Refusal> {
         let Some(by) = &cancel.by else {
             return Ok(Vec::new());
         };
         let by = self.name(by)?;
-        let Some(there) = opened.iter().find(|opened| opened.chatted.message == cancel.task) else {
-            let given = handed.given().iter().find(|given| given.message == cancel.task);
+        let Some(there) = opened
+            .iter()
+            .find(|opened| opened.chatted.message == cancel.task)
+        else {
+            let given = handed
+                .given()
+                .iter()
+                .find(|given| given.message == cancel.task);
             let task = given.map_or_else(String::new, |given| format!(" {}", given.id));
             return Ok(vec![self.to_managers(
                 format!("{by} cancels{task} over Slack. It is not open yet, and `co task new` refuses it from now on."),
@@ -236,7 +307,9 @@ impl ChatTasks {
             )?]);
         };
         let id = &there.id;
-        let text = format!("{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`.");
+        let text = format!(
+            "{by} cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
+        );
         Ok(match self.to_lead(id, &text)? {
             Some(letter) => vec![letter, self.to_managers(text, false)?],
             None => vec![self.to_managers(text, true)?],
@@ -259,7 +332,7 @@ impl ChatTasks {
         };
         let reach = self.now.staff.reach()?;
         let named = reach.directory.resolve(&lead);
-        let to = named.and_then(|to| reach.but_off(to, &self.now.limits));
+        let to = named.and_then(|to| reach.but_off(to, &self.now.settings.now().limits));
         Ok(to.ok().map(|to| Letter {
             address: reach.directory.label(&lead).to_owned(),
             to,
@@ -311,10 +384,9 @@ impl ChatTasks {
             }
             Ok::<_, Refusal>((records, ()))
         };
-        self.now
-            .room
-            .append(staged, |_, ()| ())
-            .map_err(|e| e.or(|e| Refusal::new(format!("{id} did not go as a message: {e}"))))
+        self.now.room.append(staged, |_, ()| ()).map_err(|e| {
+            e.or(|e| Refusal::new(format!("{id} did not go as a message: {e}")))
+        })
     }
 }
 

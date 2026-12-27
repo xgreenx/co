@@ -1,17 +1,35 @@
 //! The members the safeguard stops duty reads: each standing member and manager by name, in its current Claude
 //! session as the hearing finds it, and the open rows each owns in the open tasks' plans.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::{Home, MANAGER, SessionRecords};
+use co_core::{
+    Build,
+    Home,
+    MANAGER,
+    SessionRecords,
+};
 use co_messages::members::KeptStaff;
 use co_session::transcript::Transcript;
-use co_store::Plan;
-use co_store::store::ReadStore;
-use co_watch::ring::RingState;
-use co_watch::safeguards::{Row, Staffed};
+use co_staff::servers::WakeServers;
+use co_store::{
+    Plan,
+    store::ReadStore,
+};
+use co_watch::{
+    ring::RingState,
+    safeguards::{
+        Row,
+        Staffed,
+    },
+    toolless::Given,
+};
+
+use crate::cmd::counted::Counted;
 
 /// The company's members over its store, Claude Code's session records and transcripts, and the ringer's state.
 pub struct StoreStaffed {
@@ -43,7 +61,9 @@ impl Staffed for StoreStaffed {
         let members = match self.staff.members() {
             Ok(members) => members,
             Err(why) => {
-                tracing::warn!("co daemon: safeguard stops are not read: the store does not read: {why}");
+                tracing::warn!(
+                    "co daemon: safeguard stops are not read: the store does not read: {why}"
+                );
                 return Vec::new();
             }
         };
@@ -62,21 +82,18 @@ impl Staffed for StoreStaffed {
             }
         };
         let directory = &members.directory;
-        let counted: BTreeSet<&String> = directory
-            .staff
-            .keys()
-            .chain(directory.roles.get(MANAGER).into_iter().flatten())
-            .collect();
+        let counted = Counted::of(&state, &records, directory, &[]);
         counted
-            .into_iter()
+            .members
+            .iter()
             .filter_map(|member| {
-                let session = state.current(&records, directory, member)?;
+                let session = counted.sessions.get(member)?;
                 let name = directory
                     .names
                     .get(member)
                     .filter(|name| !name.is_empty())
                     .unwrap_or(member);
-                match Transcript::of_session(&self.projects, &session) {
+                match Transcript::of_session(&self.projects, session) {
                     Ok(transcript) => Some((name.clone(), transcript?)),
                     Err(error) => {
                         tracing::warn!(%error, %member, "co daemon: a member's transcript is not found");
@@ -138,5 +155,18 @@ impl Staffed for StoreStaffed {
             );
         }
         rows
+    }
+}
+
+/// The servers `wake.toml` in this build folder gives each member.
+pub struct WakeGiven(pub Build);
+
+impl Given for WakeGiven {
+    fn servers(&self) -> BTreeSet<String> {
+        let servers = WakeServers::of(&self.0).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co daemon: the servers each member is given do not read");
+            WakeServers::default()
+        });
+        servers.names().map(str::to_owned).collect()
     }
 }

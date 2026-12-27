@@ -3,8 +3,14 @@
 //! long its caller waits for the answer, so the daemon names an answer that came after it.
 
 use super::Request;
-use crate::company::{self, LAUNCHD_PREFIX};
-use serde::{Deserialize, Serialize};
+use crate::company::{
+    self,
+    LAUNCHD_PREFIX,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::time::Duration;
 
 /// The name of the sources and settings of this program, which `co update` installed as `co-<name>`; none for a build of

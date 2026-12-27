@@ -1,13 +1,26 @@
 //! All the owner needs to decide on what waits for them: the task and its step, the situation, what to do and what
 //! follows, what it takes, how it is undone, and what stands still until then.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 
-use crate::{DecisionId, Fold as _, Lenient, MemberName, OneLine as _, PullRequestRef, Refuses, TaskId, TooLong};
+use crate::{
+    DecisionId,
+    Lenient,
+    MemberName,
+    OneLine as _,
+    Refuses,
+    TaskId,
+    TooLong,
+};
 
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,7 +50,11 @@ pub struct Details {
     pub holds: Vec<Hold>,
     /// What makes it the owner's to decide; none where a manager put it to the owner, or where a later co wrote what this
     /// one does not know.
-    #[serde(default, deserialize_with = "His::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "His::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub his: Option<His>,
 }
 
@@ -54,23 +71,11 @@ pub enum His {
 }
 
 impl His {
-    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<His>, D::Error> {
+    fn known<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<His>, D::Error> {
         Lenient::deserialize(deserializer).map(Lenient::into_option)
     }
-}
-
-/// What may make the owner ask back about whole details.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Hint {
-    /// The step of this place, from 1, asks to read, open or approve, and no step has given a link by then.
-    #[error("step {0} says to read, open or approve something: give its link there")]
-    Unlinked(usize),
-    /// The steps link this many pull requests, and one answer is for all of them.
-    #[error("the steps link {0} pull requests: one answer is for all of them, so give each its own item")]
-    Several(usize),
-    /// A text sends the owner to the chat for a reason.
-    #[error("a text points to the chat: say it here in full")]
-    Elsewhere,
 }
 
 impl Details {
@@ -94,7 +99,10 @@ impl Details {
             His::Topic(text) | His::Act(text) => Some(text.as_str()),
             His::Decision(_) => None,
         });
-        let written = [step, why, because, takes, undo].into_iter().chain(by).chain(act);
+        let written = [step, why, because, takes, undo]
+            .into_iter()
+            .chain(by)
+            .chain(act);
         let choices = choices.iter();
         task.iter()
             .map(TaskId::as_str)
@@ -102,30 +110,6 @@ impl Details {
             .chain(choices.flat_map(|choice| [choice.say.as_str(), &choice.then]))
             .chain(holds.iter().flat_map(Hold::texts))
             .chain(topic)
-    }
-
-    /// What may make the owner ask back.
-    pub fn hints(&self) -> Vec<Hint> {
-        let asks = |step: &str| {
-            let step = step.fold();
-            let mut words = step.split(|c: char| !c.is_alphanumeric());
-            words.any(|word| ["read", "open", "approve"].contains(&word))
-        };
-        let steps = (1..).zip(&self.act).take_while(|(_, step)| !step.contains("https://"));
-        let unlinked = steps.filter(|(_, step)| asks(step)).map(|(n, _)| Hint::Unlinked(n));
-        let linked: BTreeSet<String> = self
-            .act
-            .iter()
-            .flat_map(|step| PullRequestRef::linked(step))
-            .map(|pr| pr.to_string())
-            .collect();
-        let said = [&self.step, &self.why, &self.because].into_iter();
-        let mut said = said.chain(self.choices.iter().map(|choice| &choice.then));
-        let elsewhere = said.any(|text| text.fold().contains("in the chat"));
-        unlinked
-            .chain((linked.len() > 1).then_some(Hint::Several(linked.len())))
-            .chain(elsewhere.then_some(Hint::Elsewhere))
-            .collect()
     }
 }
 
@@ -156,12 +140,8 @@ impl Say {
     /// Whether `text`, as somebody typed it, gives this answer: a phone's capital and a full stop make no other one.
     pub fn is_given_by(&self, text: &str) -> bool {
         let text = text.trim();
-        self.0 == text || self.0.to_lowercase() == text.trim_end_matches('.').to_lowercase()
-    }
-
-    /// Whether it is a plain `yes` or `no`.
-    pub fn is_yes_or_no(&self) -> bool {
-        matches!(self.as_str(), "yes" | "no")
+        self.0 == text
+            || self.0.to_lowercase() == text.trim_end_matches('.').to_lowercase()
     }
 }
 
@@ -209,13 +189,17 @@ pub struct Choice {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ChoiceError {
     /// No colon, or nothing after it.
-    #[error("{0:?} does not say what follows the answer: write it as `yes: the menu goes live`")]
+    #[error(
+        "{0:?} does not say what follows the answer: write it as `yes: the menu goes live`"
+    )]
     Then(String),
     /// The answer before the colon is none.
     #[error(transparent)]
     Say(#[from] SayError),
     /// Something else than a decision's id where one goes.
-    #[error("{0:?} is no decision to replace: write it as `yes (replaces P-0001): the menu goes live`")]
+    #[error(
+        "{0:?} is no decision to replace: write it as `yes (replaces P-0001): the menu goes live`"
+    )]
     Replaces(String),
 }
 
@@ -234,7 +218,10 @@ impl FromStr for Choice {
             .and_then(|say| say.rsplit_once("(replaces "));
         let (say, replaces) = match replaced {
             Some((say, id)) => {
-                let id = id.trim().parse().map_err(|_| ChoiceError::Replaces(id.to_owned()))?;
+                let id = id
+                    .trim()
+                    .parse()
+                    .map_err(|_| ChoiceError::Replaces(id.to_owned()))?;
                 (say, Some(id))
             }
             None => (say, None),
@@ -260,7 +247,8 @@ impl Choice {
     /// Refused unless `choices` are [`Choice::done`] alone, or two answers or more, each given once, `recommended` among
     /// them.
     pub fn offered(choices: &[Choice], recommended: &Say) -> Result<(), DraftError> {
-        let mut said: Vec<&str> = choices.iter().map(|choice| choice.say.as_str()).collect();
+        let mut said: Vec<&str> =
+            choices.iter().map(|choice| choice.say.as_str()).collect();
         said.sort_unstable();
         let given = said.len();
         said.dedup();
@@ -270,7 +258,10 @@ impl Choice {
         }
         match said.contains(&recommended.as_str()) {
             true => Ok(()),
-            false => Err(DraftError::Recommended(recommended.to_string(), said.join(", "))),
+            false => Err(DraftError::Recommended(
+                recommended.to_string(),
+                said.join(", "),
+            )),
         }
     }
 }
@@ -304,7 +295,9 @@ pub enum Hold {
 
 /// A text that names none of what can stand still.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is no member, such as `ada`, no task's row, such as `T-0001/Menu`, and no item's number")]
+#[error(
+    "{0:?} is no member, such as `ada`, no task's row, such as `T-0001/Menu`, and no item's number"
+)]
 pub struct HoldError(String);
 
 impl FromStr for Hold {
@@ -316,11 +309,17 @@ impl FromStr for Hold {
             return Ok(Hold::Wait(n));
         }
         match text.split_once('/') {
-            Some((task, row)) if !row.is_empty() && !row.contains(char::is_whitespace) => Ok(Hold::Row {
-                task: task.parse().map_err(|_| refused())?,
-                row: row.to_owned(),
-            }),
-            None if text.parse::<TaskId>().is_err() => text.parse().map(Hold::Member).map_err(|_| refused()),
+            Some((task, row))
+                if !row.is_empty() && !row.contains(char::is_whitespace) =>
+            {
+                Ok(Hold::Row {
+                    task: task.parse().map_err(|_| refused())?,
+                    row: row.to_owned(),
+                })
+            }
+            None if text.parse::<TaskId>().is_err() => {
+                text.parse().map(Hold::Member).map_err(|_| refused())
+            }
             _ => Err(refused()),
         }
     }
@@ -354,17 +353,6 @@ pub enum Belongs {
     Task(TaskId),
     /// To none.
     None,
-}
-
-impl FromStr for Belongs {
-    type Err = <TaskId as FromStr>::Err;
-
-    fn from_str(text: &str) -> Result<Belongs, Self::Err> {
-        match text {
-            "none" => Ok(Belongs::None),
-            id => id.parse().map(Belongs::Task),
-        }
-    }
 }
 
 impl From<Belongs> for Option<TaskId> {
@@ -409,19 +397,25 @@ pub enum DraftError {
     #[error("the owner needs more to decide, and nothing was recorded; add {}", .0.join(", "))]
     Missing(Vec<&'static str>),
     /// A text of more than one line.
-    #[error("each text of an item is one line: say it in a sentence or two, and give `--act` once a click")]
+    #[error(
+        "each text of an item is one line: say it in a sentence or two, and give `--act` once a click"
+    )]
     Lines,
     /// A text longer than the owner reads at once.
     #[error(transparent)]
     Long(#[from] TooLong),
     /// Fewer than two answers, or one given twice.
-    #[error("the owner chooses between two answers or more, each given once: `--choice \"yes: …\" --choice \"no: …\"`")]
+    #[error(
+        "the owner chooses between two answers or more, each given once: `--choice \"yes: …\" --choice \"no: …\"`"
+    )]
     Choices,
     /// The recommended answer is none of them.
     #[error("the recommended answer {0:?} is none of the choices: {1}")]
     Recommended(String, String),
     /// A choice replaces a decision where the answer becomes none.
-    #[error("a choice replaces {0}, and only the answer to a question becomes a decision: ask it with `co ask`")]
+    #[error(
+        "a choice replaces {0}, and only the answer to a question becomes a decision: ask it with `co ask`"
+    )]
     Replaces(DecisionId),
 }
 
@@ -441,63 +435,52 @@ impl Missing {
     }
 
     /// The text given, else the held one; a blank one is missing.
-    fn text(&mut self, option: &'static str, given: Option<String>, held: Option<&String>) -> Option<String> {
-        let text = given.map_or_else(|| held.cloned(), |given| Some(given.trim().to_owned()));
+    fn text(
+        &mut self,
+        option: &'static str,
+        given: Option<String>,
+        held: Option<&String>,
+    ) -> Option<String> {
+        let text =
+            given.map_or_else(|| held.cloned(), |given| Some(given.trim().to_owned()));
         self.unless(option, text.filter(|text| !text.is_empty()))
     }
 }
 
 impl Draft {
-    /// Refused where one of its choices replaces a decision and none of `held` does: only the answer to a question is
-    /// recorded as a decision.
-    pub fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError> {
-        let known = held.into_iter().flat_map(|held| &held.choices);
-        let known: Vec<DecisionId> = known.filter_map(|choice| choice.replaces).collect();
-        let mut replaced = self.choices.iter().flatten().filter_map(|choice| choice.replaces);
-        match replaced.find(|id| !known.contains(id)) {
-            Some(id) => Err(DraftError::Replaces(id)),
-            None => Ok(()),
-        }
-    }
-
     /// Each text it gives.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
-        [&self.step, &self.why, &self.because, &self.takes, &self.by, &self.undo]
-            .into_iter()
-            .flatten()
-            .chain(self.act.iter().flatten())
-            .map(String::as_str)
-            .chain(
-                self.choices
-                    .iter()
-                    .flatten()
-                    .flat_map(|choice| [choice.say.as_str(), &choice.then]),
-            )
-            .chain(self.holds.iter().flatten().filter_map(|hold| match hold {
-                Hold::Row { row, .. } => Some(row.as_str()),
-                Hold::Member(_) | Hold::Wait(_) => None,
-            }))
-    }
-
-    /// The number of each other item it says stands still.
-    pub fn held_items(&self) -> impl Iterator<Item = u32> {
-        self.holds.iter().flatten().filter_map(|hold| match hold {
-            Hold::Wait(n) => Some(*n),
-            Hold::Member(_) | Hold::Row { .. } => None,
-        })
-    }
-
-    /// Each member it says stands still.
-    pub fn held_members(&self) -> impl Iterator<Item = &MemberName> {
-        self.holds.iter().flatten().filter_map(|hold| match hold {
-            Hold::Member(name) => Some(name),
-            Hold::Row { .. } | Hold::Wait(_) => None,
-        })
+        [
+            &self.step,
+            &self.why,
+            &self.because,
+            &self.takes,
+            &self.by,
+            &self.undo,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.act.iter().flatten())
+        .map(String::as_str)
+        .chain(
+            self.choices
+                .iter()
+                .flatten()
+                .flat_map(|choice| [choice.say.as_str(), &choice.then]),
+        )
+        .chain(self.holds.iter().flatten().filter_map(|hold| match hold {
+            Hold::Row { row, .. } => Some(row.as_str()),
+            Hold::Member(_) | Hold::Wait(_) => None,
+        }))
     }
 
     /// The details it gives, and `held`'s where it gives none; refused unless they are whole, with every one still
     /// missing, unless each text is one line and not too long, and unless `recommended` is one of the choices.
-    pub fn over(self, held: Option<&Details>, recommended: &Say) -> Result<Details, DraftError> {
+    pub fn over(
+        self,
+        held: Option<&Details>,
+        recommended: &Say,
+    ) -> Result<Details, DraftError> {
         if self.texts().any(|text| !text.trim().is_one_line()) {
             return Err(DraftError::Lines);
         }
@@ -511,12 +494,22 @@ impl Draft {
         let step = missing.text("--step", self.step, held.map(|held| &held.step));
         let why = missing.text("--why", self.why, held.map(|held| &held.why));
         let act = self.act.or_else(|| held.map(|held| held.act.clone()));
-        let act = act.map(|act| act.iter().map(|click| click.trim().to_owned()).collect::<Vec<_>>());
-        let whole = |act: &Vec<String>| !act.is_empty() && act.iter().all(|click| !click.is_empty());
+        let act = act.map(|act| {
+            act.iter()
+                .map(|click| click.trim().to_owned())
+                .collect::<Vec<_>>()
+        });
+        let whole = |act: &Vec<String>| {
+            !act.is_empty() && act.iter().all(|click| !click.is_empty())
+        };
         let act = missing.unless("--act", act.filter(whole));
-        let because = missing.text("--because", self.because, held.map(|held| &held.because));
-        let choices = self.choices.or_else(|| held.map(|held| held.choices.clone()));
-        let choices = missing.unless("--choice", choices.filter(|choices| !choices.is_empty()));
+        let because =
+            missing.text("--because", self.because, held.map(|held| &held.because));
+        let choices = self
+            .choices
+            .or_else(|| held.map(|held| held.choices.clone()));
+        let choices =
+            missing.unless("--choice", choices.filter(|choices| !choices.is_empty()));
         let takes = missing.text("--takes", self.takes, held.map(|held| &held.takes));
         let by = missing.text("--by", self.by, held.and_then(|held| held.by.as_ref()));
         let undo = missing.text("--undo", self.undo, held.map(|held| &held.undo));

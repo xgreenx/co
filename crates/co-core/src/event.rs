@@ -4,37 +4,74 @@
 //! character outside the control range written as itself. Writers at newer commits share the log, so a reader skips a
 //! kind it does not know and fields it does not know, and a field a line predates takes its default.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::ops::Not;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    mem,
+    ops::Not,
+    str::FromStr,
+    sync::Arc,
+};
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    Serializer,
+};
 
-use crate::at::{At, AtError};
-use crate::attached::Attached;
-use crate::blank;
-use crate::chat::{ChatMessage, ChatPerson};
-use crate::company::read_role_or_owner;
-use crate::conclusion::Conclusion;
-use crate::config::Group;
-use crate::details::Details;
-use crate::named;
-use crate::orbit::Orbit;
-use crate::pr_state::PrState;
-use crate::role::RoleKey;
-use crate::row_id::{DecisionId, NoteId, WordId};
-use crate::sha::Sha;
-use crate::subject::{PullRequestRef, PushRef, ReleaseRef, RunRef, Subject};
+use crate::{
+    at::{
+        At,
+        AtError,
+    },
+    attached::Attached,
+    blank,
+    chat::{
+        ChatMessage,
+        ChatPerson,
+    },
+    company::read_role_or_owner,
+    conclusion::Conclusion,
+    config::Group,
+    details::Details,
+    named,
+    orbit::Orbit,
+    pr_state::PrState,
+    role::RoleKey,
+    row_id::{
+        ChangeId,
+        DecisionId,
+        NoteId,
+        RowId,
+        WordId,
+    },
+    scope::ScopePlaces,
+    sha::Sha,
+    subject::{
+        ChangeName,
+        PullRequestRef,
+        PushRef,
+        ReleaseRef,
+        Repo,
+        RunRef,
+        Subject,
+    },
+};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
     }
-    text.strip_suffix('\n').unwrap_or(text).split('\n').collect()
+    text.strip_suffix('\n')
+        .unwrap_or(text)
+        .split('\n')
+        .collect()
 }
 
 /// Why a line reads as no event.
@@ -63,6 +100,12 @@ pub enum EventError {
     /// A decision other than `approve` and `changes`.
     #[error("no decision {found:?}: approve or changes")]
     Decision {
+        /// The text given.
+        found: String,
+    },
+    /// A text that names no part of a row's time.
+    #[error("`{found}` is no part of a row's time: work, reviews or queues")]
+    TimePart {
         /// The text given.
         found: String,
     },
@@ -95,7 +138,9 @@ impl FromStr for Decision {
     type Err = EventError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        named(text).ok_or_else(|| EventError::Decision { found: text.to_owned() })
+        named(text).ok_or_else(|| EventError::Decision {
+            found: text.to_owned(),
+        })
     }
 }
 
@@ -168,6 +213,9 @@ pub struct Created {
     pub title: String,
     /// The repos it works in, `owner/name`.
     pub repos: Vec<String>,
+    /// What differs from the open tasks and rows that its goal is near to; none where none was near.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub differs: Option<String>,
 }
 
 /// A member bound to a role on the task.
@@ -213,6 +261,26 @@ pub struct Taken {
     /// The owner's word that put the member there; none for a take of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
+    /// What the member said with the take, where it was asked.
+    #[serde(flatten)]
+    pub said: TakeSaid,
+}
+
+/// Why a member takes the rows it takes, each where a take asks for it.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TakeSaid {
+    /// Why it takes these alone, though others would fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alone: Option<String>,
+    /// Why it takes several that go past the aim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
+    /// Why nobody else can do a part of a big one now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole: Option<String>,
+    /// What of its own broke live, which it mends before the piece it has in work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mend: Option<String>,
 }
 
 /// A row of the task's plan ended.
@@ -227,6 +295,193 @@ pub struct Finished {
     /// Why it was given up; none for a row that is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dropped: Option<String>,
+    /// What was run or looked at live, where, and what it showed; none of a row that changes no program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
+    /// The sentences of its text, and which of them another row has now; none of a row that was given up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartEnd>,
+    /// What went wrong in its work, by the company's records, with what its owner said of each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub met: Vec<MetEnd>,
+}
+
+/// The work on a plan row is merged and its builder is done with it: somebody else looks whether it works.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookOpened {
+    /// The row's id.
+    pub row: String,
+    /// Its merged requests. The same ones open no second look.
+    pub requests: BTreeSet<ChangeName>,
+}
+
+/// The builder of a plan row says that more is to come there, so nobody looks at what is merged yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookLater {
+    /// The row's id.
+    pub row: String,
+    /// Its merged requests then.
+    pub requests: BTreeSet<ChangeName>,
+    /// What comes.
+    pub comes: String,
+}
+
+/// The member that wrote the line takes the look at a plan row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookTaken {
+    /// The row's id.
+    pub row: String,
+    /// The member's session name.
+    pub name: String,
+}
+
+/// The watcher gives the look at a plan row to a member at rest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookGiven {
+    /// The row's id.
+    pub row: String,
+    /// The member's id.
+    pub member: String,
+    /// The member's session name.
+    pub name: String,
+}
+
+/// What a look at a plan row has to see has not happened yet: whoever has the look is free of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookWaits {
+    /// The row's id.
+    pub row: String,
+    /// What it waits for.
+    pub on: String,
+    /// When it can be seen; none where a line of an earlier version does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<SeenOnce>,
+}
+
+/// When something can be seen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SeenOnce {
+    /// At this moment.
+    At(At),
+    /// Once this happened.
+    Event(String),
+}
+
+impl fmt::Display for SeenOnce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SeenOnce::At(at) => write!(f, "at {at}"),
+            SeenOnce::Event(event) => write!(f, "once this happened: {event}"),
+        }
+    }
+}
+
+/// The look at a plan row ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookEnded {
+    /// The row's id.
+    pub row: String,
+    /// What was seen.
+    pub found: Found,
+}
+
+/// An agent with an architect's card and nothing else in mind was asked one question about the design of a plan row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeAsked {
+    /// The row's id.
+    pub row: String,
+    /// The request whose code it read; none where it read a shape in words, before the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<ChangeName>,
+    /// Its answer; none where none came in time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// How long it took.
+    pub seconds: u64,
+}
+
+impl ShapeAsked {
+    /// How the last line of an answer begins.
+    const OBJECT: &str = "Another main object:";
+
+    /// Another main object that the answer proposes for the row, with what falls away and what it costs. None where it has
+    /// none to propose, or does not end with the line that says so.
+    pub fn proposes(&self) -> Option<&str> {
+        let marks = ['`', '*', ' '];
+        let last = self.answer.as_deref()?.trim_end().lines().last()?;
+        let object = last.trim_matches(marks).strip_prefix(ShapeAsked::OBJECT)?;
+        let object = object.trim_matches(marks);
+        (!object.trim_end_matches('.').eq_ignore_ascii_case("none")).then_some(object)
+    }
+}
+
+/// Whoever has a plan row says what became of the answer about its design.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeSettled {
+    /// The row's id.
+    pub row: String,
+    /// The request whose code was read; none for the shape in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<ChangeName>,
+    /// Why it is not taken; none where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
+}
+
+/// What a look at something live found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Found {
+    /// It works, and this was seen.
+    Works(String),
+    /// It does not: the finding.
+    Fails(String),
+}
+
+impl Found {
+    /// Whether it does not work.
+    pub fn fails(&self) -> bool {
+        matches!(self, Found::Fails(_))
+    }
+}
+
+/// One thing that went wrong in a member's work, and what the member said of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetEnd {
+    /// What it was, as the member read it.
+    pub what: String,
+    /// What the member said.
+    pub said: MetSaid,
+}
+
+/// What a member says of a thing that went wrong.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MetSaid {
+    /// It wrote this note for others.
+    Note(NoteId),
+    /// It is a fault, on the list of gripes by this id.
+    Fault(RowId<'G'>),
+    /// It was a single case, for this reason.
+    Once(String),
+}
+
+/// A member said of its own reviews what keeps the next one from what they missed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewsJudged {
+    /// Each thing they missed.
+    pub met: Vec<MetEnd>,
+}
+
+/// How a sentence of a row's text stood when the row ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartEnd {
+    /// The sentence.
+    pub says: String,
+    /// The row that has it now, one of another task as `T-0001/Menu`; none where it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
 }
 
 /// A member let go of a row it had taken, with how far it came, for the member who goes on with it.
@@ -254,6 +509,13 @@ pub struct Left {
     /// Why `co` gave the row back, its member's name before it; none where the member let go of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub because: Option<String>,
+    /// Why its member gave the row back as it is; none for one that waits for an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
+    /// That member's open requests for the row, each with the name of the member asked first to go on with it; they go
+    /// with the row to whoever takes it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub handed_on: BTreeMap<ChangeName, String>,
 }
 
 /// The task's leads heard that a member has no row to start after these.
@@ -272,6 +534,62 @@ pub struct PieceNamed {
     pub member: String,
     /// The row's id.
     pub row: String,
+    /// Why it leaves the row to others, in its words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// How the work of a task's plan is split: rows that a write opened or split anew, and why no other split delivers them
+/// sooner in solid quality.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanSplit {
+    /// The rows' ids.
+    pub rows: Vec<String>,
+    /// What the planner answered; none where a decision of the owner's opened them, whose planner still owes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<SplitWhy>,
+}
+
+/// Rows that came into the plan from the merged design of a larger one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowsDesigned {
+    /// The rows' ids.
+    pub rows: Vec<String>,
+    /// The id of the row that was designed.
+    pub of: String,
+    /// The request of the design.
+    pub url: PullRequestRef,
+    /// The commit that its merge made.
+    pub commit: Sha,
+}
+
+/// Why no other split of a plan delivers sooner in solid quality.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitWhy {
+    /// The shared part that comes first.
+    pub first: String,
+    /// What then runs side by side.
+    pub beside: String,
+    /// Who tests while others write.
+    pub tests: String,
+    /// Which open row that is near a new one is extended, or what differs; none where no row was near.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<String>,
+}
+
+/// A member heard of the task's news up to this line's time, which it is to tell the owner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewsNamed {
+    /// The member's session.
+    pub member: String,
+}
+
+/// The sentences of features in the task's `spec.md` changed in what they ask for: what was built before is no longer all
+/// of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FeatureSaid {
+    /// The features, by their names there.
+    pub names: BTreeSet<String>,
 }
 
 /// The task was placed on an orbit, last of those there.
@@ -302,6 +620,25 @@ pub struct RowMoved {
     /// The owner's word that says so; none from a command.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<WordId>,
+}
+
+/// The task got another title.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Titled {
+    /// The title.
+    pub title: String,
+}
+
+/// The owner cancelled a row of the task's plan, or took that back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowCancelled {
+    /// The row's id.
+    pub row: String,
+    /// What its state cell read before, which the word that takes it back writes again; none where that word is this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// The owner's word that says so.
+    pub word: WordId,
 }
 
 /// The owner paused the task: nothing new starts in it.
@@ -341,6 +678,14 @@ pub struct KeptBack {
     /// The security auditor who says so, by name; none where the task's manager or its team lead does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auditor: Option<String>,
+}
+
+/// Whether an open task that nothing moves is still needed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needed {
+    /// Why it is, in the words of whoever says so; none where nobody of its leads can say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
 }
 
 /// The task was given in a chat.
@@ -397,13 +742,6 @@ pub struct StepTaken {
     pub note: String,
 }
 
-impl StepTaken {
-    /// The note of a step co takes because the task's events already decided it.
-    pub const AUTO: &str = "auto:";
-    /// The closing note of a task whose work merged before its steps caught up.
-    pub const FINISHED: &str = "finished:";
-}
-
 /// What a member that works on a task tells the owner, in the task's talk on the page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
@@ -412,6 +750,44 @@ pub struct Told {
     /// The files it carries, as the machine of the page holds them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<Attached>,
+    /// The row whose time ran out that it answers for, and the part of that time it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<Late>,
+}
+
+/// A note's answer to why a row of the plan took longer than its time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Late {
+    /// The row's short name.
+    pub row: String,
+    /// The part of its time that the note is about.
+    pub part: TimePart,
+}
+
+/// A part of a row's time.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum TimePart {
+    /// Its member's own work.
+    Work,
+    /// The wait for the reviews.
+    Reviews,
+    /// The wait for a run's turn and for the merge.
+    Queues,
+}
+
+crate::named!(TimePart);
+
+impl FromStr for TimePart {
+    type Err = EventError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        named(text).ok_or_else(|| EventError::TimePart {
+            found: text.to_owned(),
+        })
+    }
 }
 
 /// The members a task's close left owing their answer on what they learned, by session: each one's queue holds the
@@ -465,23 +841,135 @@ impl fmt::Display for Learned {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrLinked {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// Its GitHub login when someone outside the company opened it, else empty.
     #[serde(default)]
     pub author: String,
 }
 
-/// The plan row a linked PR is for.
+/// A change that a member opened in the task store: a branch of a repository, from a base to a head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeOpened {
+    /// Its number.
+    pub change: ChangeId,
+    /// Its repository.
+    pub repo: Repo,
+    /// Its branch.
+    pub branch: String,
+    /// The commit that it goes from.
+    pub base: Sha,
+    /// Its newest commit.
+    pub head: Sha,
+}
+
+/// A numbered change has a pull request, whose link is its second name from now on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeShown {
+    /// Its number.
+    pub change: ChangeId,
+    /// The PR's link.
+    pub url: PullRequestRef,
+}
+
+/// A reviewed push that nothing stopped any more, written ahead of it: the change that its reviews let go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushLetGo {
+    /// The branch it lands on.
+    pub push: PushRef,
+    /// The commit it lands.
+    pub sha: Sha,
+    /// The commit the change was shown from.
+    pub base: Sha,
+}
+
+/// The verdicts on a push at one commit count on the PR opened from its branch at that commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushCounts {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The push.
+    pub push: PushRef,
+    /// The commit.
+    pub sha: Sha,
+    /// The commit its reviewers read the change from.
+    pub base: Sha,
+}
+
+/// The plan rows a linked PR is for, in place of those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
+    /// The row's id.
+    pub row: String,
+    /// The ids of its other rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
+}
+
+/// A plan row that leaves a linked PR, which goes on for its other rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrRowLeft {
+    /// The PR's link.
+    pub url: ChangeName,
     /// The row's id.
     pub row: String,
 }
 
-/// The GitHub login of someone outside the company who opened a linked PR, read from GitHub for a link that recorded
-/// no author: the member who linked it stays its linker.
+/// Rows of this task whose change went into a PR that another task links: that one keeps its thread and its reviews.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrJoined {
+    /// The PR's link.
+    pub url: ChangeName,
+    /// The ids of the rows, in place of those named before.
+    pub rows: Vec<String>,
+}
+
+/// A linked PR that repairs a merged one, for whose rows it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrMends {
+    /// The PR's link.
+    pub url: ChangeName,
+    /// The link of the merged one.
+    pub mends: ChangeName,
+}
+
+/// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
+/// reviewed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrLook {
+    /// The PR's link.
+    pub url: ChangeName,
+    /// The row's id.
+    pub row: String,
+    /// The command to run, or where to look.
+    pub how: String,
+    /// What it has to show.
+    pub shows: String,
+}
+
+/// What a member did for a PR of somebody else beside a review, such as a mend or a merge of main, as they said after it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrHelped {
+    /// The PR's link.
+    pub url: ChangeName,
+    /// The helper's name.
+    pub name: String,
+    /// What they did, in one line.
+    pub what: String,
+    /// How many minutes it took them.
+    pub minutes: u32,
+}
+
+impl fmt::Display for PrHelped {
+    /// `dry-peer, 10 min: merged main in`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}, {} min: {}", self.name, self.minutes, self.what)
+    }
+}
+
+/// The GitHub login of someone outside the company who opened a PR, read from GitHub for a link that recorded no author,
+/// whose linker the member who linked it stays, or for a row of the plan whose work is the PR's review.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrOutside {
     /// The PR's link.
@@ -490,12 +978,12 @@ pub struct PrOutside {
     pub author: String,
 }
 
-/// A linked PR's state on GitHub once it settles or reopens: merged or closed is no one's turn after it; open is a
-/// closed PR reopened, whose turns start again.
+/// The state on GitHub of a PR, linked or joined, once it settles or reopens: merged or closed is no one's turn after
+/// it; open is a closed PR reopened, whose turns start again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSettled {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// Merged or closed, or open again.
     pub state: PrState,
 }
@@ -507,6 +995,13 @@ pub struct Published {
     pub release: ReleaseRef,
 }
 
+/// A run of the machine's queue that a row of the plan names is over, or the queue has none of its number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunOver {
+    /// The run's number.
+    pub run: u64,
+}
+
 /// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
@@ -516,26 +1011,33 @@ pub struct PrHeld {
     pub until: PullRequestRef,
 }
 
-/// A linked PR its team lead tagged with an importance of routing.toml: that importance's review groups join the
-/// ones its paths name.
+/// A linked PR that carries an importance of routing.toml by a tag, of its team lead or for what its change holds: that
+/// importance's review groups join the ones its paths name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrTagged {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The importance.
     pub importance: String,
     /// The importance's review groups when it was tagged.
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// Where its change is in the scopes that call for the importance; nowhere for a tag of a person.
+    #[serde(default, skip_serializing_if = "ScopePlaces::is_empty")]
+    pub holds: ScopePlaces,
 }
 
-/// A tag its team lead took back from a linked PR: that importance's review groups leave it.
+/// A tag taken back from a linked PR: that importance's review groups leave it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrUntagged {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The importance.
     pub importance: String,
+    /// Why, in the words of whoever took it back. With it, no later push brings the tag again for the places it was there
+    /// for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A message in a PR's review thread; its text is in the task's `threads/` file.
@@ -608,38 +1110,30 @@ pub struct Verdict {
     /// merge. None for a verdict that counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// The members whose `changes` in its role it lifts, each finding of theirs judged, with when each was given.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lifts: BTreeMap<String, At>,
+    /// The globs of the files whose change after this approve brings the request back to its reviewer; none for one that
+    /// names none, which any change brings back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub back: Vec<String>,
+    /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<At>,
 }
 
 impl Verdict {
     /// The check by which an approve names the owner's decision that covers its change: this and the decision's id.
     pub const COVERS: &str = "covers:";
 
-    /// The `covers:` checks among `checks` that name no decision id, in their order: `covers:P-42`, `covers:the drop`.
-    pub fn misnamed_covers(checks: &[String]) -> Vec<&str> {
-        checks
-            .iter()
-            .filter(|c| {
-                c.strip_prefix(Self::COVERS)
-                    .is_some_and(|id| id.parse::<DecisionId>().is_err())
-            })
-            .map(String::as_str)
-            .collect()
-    }
-
-    /// Whether it names any decision as covering its change, even where it names several.
-    pub fn claims_cover(&self) -> bool {
-        self.checks.iter().any(|c| c.starts_with(Self::COVERS))
-    }
-
-    /// The one decision an approve says covers the change; none for none, for several, or for a text that is no id.
-    pub fn covers(&self) -> Option<DecisionId> {
-        let mut named = self
-            .checks
+    /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
+    pub fn covers(checks: &[String]) -> Option<DecisionId> {
+        let mut named = checks
             .iter()
             .filter_map(|check| check.strip_prefix(Self::COVERS))
             .map(|id| id.parse::<DecisionId>().ok());
         let one = named.next()??;
-        (self.decision == Decision::Approve && named.all(|id| id == Some(one))).then_some(one)
+        named.all(|id| id == Some(one)).then_some(one)
     }
 
     /// The checks it claims as they stand behind its decision wherever that is shown, on one line: nothing without any.
@@ -647,7 +1141,10 @@ impl Verdict {
         if checks.is_empty() {
             return String::new();
         }
-        format!(", checks {}", checks.join(", ").replace(|c: char| c.is_control(), " "))
+        format!(
+            ", checks {}",
+            checks.join(", ").replace(|c: char| c.is_control(), " ")
+        )
     }
 
     /// What stands behind its decision wherever that is shown: nothing for a verdict that counts.
@@ -655,6 +1152,14 @@ impl Verdict {
         match self.beside {
             Some(_) => ", beside the seats",
             None => "",
+        }
+    }
+
+    /// What stands behind it among the verdicts on a PR: the push it was given on, where it was not given on the PR.
+    pub fn given_on(&self) -> String {
+        match &self.subject {
+            Subject::Push(push) => format!(", given on {push}"),
+            _ => String::new(),
         }
     }
 
@@ -911,26 +1416,24 @@ struct Head {
 /// What a line is on and the commits it names, as their texts.
 #[derive(Deserialize)]
 struct Named {
-    #[serde(default)]
+    change: Option<String>,
     url: Option<String>,
-    #[serde(default)]
     until: Option<String>,
-    #[serde(default)]
+    mends: Option<String>,
     subject: Option<String>,
-    #[serde(default)]
     sha: Option<String>,
-    #[serde(default)]
     base_sha: Option<String>,
-    #[serde(default)]
+    base: Option<String>,
     since_base: Option<String>,
-    #[serde(default)]
     since: Option<String>,
-    #[serde(default)]
     commit: Option<String>,
-    #[serde(default)]
     head: Option<String>,
-    #[serde(default)]
     release: Option<String>,
+    pr: Option<String>,
+    #[serde(default)]
+    requests: Vec<String>,
+    #[serde(default)]
+    handed_on: BTreeMap<String, String>,
 }
 
 impl Named {
@@ -940,15 +1443,45 @@ impl Named {
         fn names_no<T: FromStr>(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| text.parse::<T>().is_err())
         }
+        fn is_no_change(text: &str) -> bool {
+            text.parse::<ChangeName>().is_err()
+        }
         fn names_no_commit(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
-            "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
+            "pr" | "pr-row" | "pr-row-left" | "pr-joined" | "pr-look" | "pr-helped"
+            | "settled" | "tagged" | "untagged" => names_no::<ChangeName>(&named.url),
+            "shape-asked" | "shape-settled" => names_no::<ChangeName>(&named.pr),
+            "look-opened" | "look-later" => {
+                named.requests.iter().any(|name| is_no_change(name))
+            }
+            "left" => named.handed_on.keys().any(|name| is_no_change(name)),
+            "outside" => names_no::<PullRequestRef>(&named.url),
+            "change-opened" => {
+                names_no::<ChangeId>(&named.change)
+                    || [&named.base, &named.head].into_iter().any(names_no::<Sha>)
+            }
+            "change-shown" => {
+                names_no::<ChangeId>(&named.change)
+                    || names_no::<PullRequestRef>(&named.url)
+            }
+            "held" => {
+                names_no::<PullRequestRef>(&named.url)
+                    || names_no::<PullRequestRef>(&named.until)
+            }
+            "pr-mends" => {
+                names_no::<ChangeName>(&named.url) || names_no::<ChangeName>(&named.mends)
+            }
+            "push-let-go" | "push-counts" => {
+                names_no::<PullRequestRef>(&named.url)
+                    || [&named.sha, &named.base].into_iter().any(names_no::<Sha>)
+            }
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
-            "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
+            "merged" => {
+                names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha)
+            }
             "message" | "verdict" => {
                 let commits = [&named.sha, &named.since_base, &named.since];
                 names_no::<Subject>(&named.subject)
@@ -1029,11 +1562,21 @@ bodies! {
     StepTaken => "step",
     LearnedOwed => "learned-owed",
     Learned => "learned",
+    ChangeOpened => "change-opened",
+    ChangeShown => "change-shown",
     PrLinked => "pr",
     PrRow => "pr-row",
+    PrRowLeft => "pr-row-left",
+    PrJoined => "pr-joined",
+    PrMends => "pr-mends",
+    PushLetGo => "push-let-go",
+    PushCounts => "push-counts",
+    PrLook => "pr-look",
+    PrHelped => "pr-helped",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",
+    RunOver => "run-over",
     PrHeld => "held",
     PrTagged => "tagged",
     PrUntagged => "untagged",
@@ -1056,17 +1599,33 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     Finished => "finished",
+    ReviewsJudged => "reviews-judged",
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    RowsDesigned => "designed",
+    PlanSplit => "plan-split",
+    NewsNamed => "news-named",
+    FeatureSaid => "feature-said",
     Moved => "moved",
     Paused => "paused",
     Resumed => "resumed",
     Unplaced => "unplaced",
     RowMoved => "row-moved",
+    RowCancelled => "row-cancelled",
+    LookOpened => "look-opened",
+    LookLater => "look-later",
+    LookTaken => "look-taken",
+    LookGiven => "look-given",
+    LookWaits => "look-waits",
+    LookEnded => "look-ended",
+    ShapeAsked => "shape-asked",
+    ShapeSettled => "shape-settled",
+    Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",
     KeptBack => "kept-back",
+    Needed => "needed",
     Chatted => "chatted",
     Told => "told",
 }
@@ -1080,6 +1639,64 @@ pub struct Event {
     pub session: String,
     /// What it records.
     pub body: Body,
+}
+
+impl Body {
+    /// It, with each change named by its first name: a link that `number_of` gives a number becomes that number.
+    #[must_use]
+    pub fn by_first_name(
+        mut self,
+        number_of: impl Fn(&PullRequestRef) -> Option<ChangeId>,
+    ) -> Body {
+        let first = |name: &mut ChangeName| {
+            if let Some(number) = name.pull_request().and_then(&number_of) {
+                *name = number.into();
+            }
+        };
+        let judged = |subject: &mut Subject| {
+            if let Some(number) = subject.pull_request().and_then(&number_of) {
+                *subject = Subject::Change(number);
+            }
+        };
+        let all = |names: &mut BTreeSet<ChangeName>| {
+            let named = mem::take(names).into_iter().map(|mut name| {
+                first(&mut name);
+                name
+            });
+            *names = named.collect();
+        };
+        match &mut self {
+            Body::PrLinked(body) => first(&mut body.url),
+            Body::PrRow(body) => first(&mut body.url),
+            Body::PrRowLeft(body) => first(&mut body.url),
+            Body::PrJoined(body) => first(&mut body.url),
+            Body::PrMends(body) => {
+                first(&mut body.url);
+                first(&mut body.mends);
+            }
+            Body::PrLook(body) => first(&mut body.url),
+            Body::PrHelped(body) => first(&mut body.url),
+            Body::PrSettled(body) => first(&mut body.url),
+            Body::PrTagged(body) => first(&mut body.url),
+            Body::PrUntagged(body) => first(&mut body.url),
+            Body::Message(body) => judged(&mut body.subject),
+            Body::Verdict(body) => judged(&mut body.subject),
+            Body::ShapeAsked(body) => body.pr.iter_mut().for_each(first),
+            Body::ShapeSettled(body) => body.pr.iter_mut().for_each(first),
+            Body::LookOpened(body) => all(&mut body.requests),
+            Body::LookLater(body) => all(&mut body.requests),
+            Body::Left(body) => {
+                let handed_on = mem::take(&mut body.handed_on).into_iter();
+                let handed_on = handed_on.map(|(mut name, to)| {
+                    first(&mut name);
+                    (name, to)
+                });
+                body.handed_on = handed_on.collect();
+            }
+            _ => {}
+        }
+        self
+    }
 }
 
 impl Event {

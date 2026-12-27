@@ -1,154 +1,375 @@
-//! Every open task's plan given the columns `after`, `points` and `feature` at once: `after` filled from what the
-//! rows said of their order, with the cells their leads gave by hand, the other two empty.
+//! The orders by which work is offered, as members read them and the manager writes them: the tasks on the board among
+//! each other, and the rows inside each.
 
-use std::cell::RefCell;
+use std::{
+    collections::HashMap,
+    fmt,
+    num::NonZeroUsize,
+    sync::Arc,
+};
 
-use co_core::{MANAGER, Refusal, TEAM_LEAD};
-use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Given, Ordered, Plan, Typed, Ungiven, Untyped};
-use jiff::tz::TimeZone;
-
-use crate::company::{Company, CompanyError};
-use crate::plan::{HandFile, Planned};
-
-/// One plan given the column `after`: its texts and what each of its rows became.
-#[derive(Debug)]
-pub struct Order {
-    /// The plan's task.
-    pub task: String,
-    /// Its texts before and after.
-    pub planned: Planned,
-    /// Its rows.
-    pub rows: Vec<Ordered>,
-}
-
-/// What a run over the open plans did.
-#[derive(Debug, Default)]
-pub struct Orders {
-    /// The plans it gave the column, or would give it in a trial.
-    pub ordered: Vec<Order>,
-    /// The plans it left as they are, and why.
-    pub left: Vec<Left>,
-}
-
-/// Why a run leaves a plan as it is.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum Left {
-    /// A row given by hand that the plan lacks.
-    #[error("{0}: its plan is left as it is")]
-    Lacked(#[from] Ungiven),
-    /// Rows whose new lines say what only `co` may, as a hand write of the plan is refused for.
-    #[error(
-        "{task}: its plan is left as it is, since a row says what only `co` may.\n{}",
-        .typed.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n")
-    )]
-    Typed {
-        /// The plan's task.
-        task: String,
-        /// Each such row.
-        typed: Vec<Typed>,
+use co_core::{
+    MANAGER,
+    Refusal,
+    TaskId,
+};
+use co_store::{
+    Label,
+    Plan,
+    Row,
+    called::called,
+    order::{
+        Base,
+        Change,
+        End,
+        Listed,
+        Orders,
+        Placed,
+        Put,
+        Stamp,
+        Subtask,
+        Work,
     },
+    roster::Directory,
+    store::{
+        ReadStore,
+        Write,
+    },
+    task::{
+        Task,
+        Tasks,
+    },
+};
+
+use crate::company::{
+    Company,
+    CompanyError,
+};
+
+/// One order as it stands: its base, then a line for each thing in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sequence {
+    /// Which one it is.
+    pub base: Base,
+    /// Its lines: the key, how it came to its place, and what it is.
+    pub lines: Vec<(String, By, String)>,
 }
 
-impl Company<'_> {
-    /// Gives each open task's plan the columns `after`, `points` and `feature`, as [`Plan::ordered`] makes it from the
-    /// plan as it stands, with the rows of `given`; with `write`, all of them in one write under the store lock, so no
-    /// plan moves between its read and its write; else nothing is written. A plan whose rows given by hand
-    /// [`Plan::typed`] refuses, as it refuses a hand write, is left as it stands. For the manager and the team leads.
-    pub fn order(&self, given: &[Given], write: bool) -> Result<Orders, CompanyError> {
-        let staff = self.staff()?;
-        let member = self.standing(&staff)?;
-        if ![MANAGER, TEAM_LEAD].contains(&member.role.as_str()) {
+/// How a thing came to its place in an order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    /// The orders name it.
+    Named,
+    /// No order names it yet, so it stands last.
+    New,
+    /// It was set to this place among all rows.
+    Set,
+}
+
+impl From<bool> for By {
+    /// Whether it is new.
+    fn from(new: bool) -> By {
+        if new { By::New } else { By::Named }
+    }
+}
+
+impl fmt::Display for By {
+    /// The mark behind its key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            By::Named => "",
+            By::New => " new",
+            By::Set => " set",
+        })
+    }
+}
+
+impl Sequence {
+    /// What a row is: its points, its owner cell and its sentence.
+    fn about(row: &Row) -> String {
+        let points = match row.points {
+            Some(points) => format!("{points} points"),
+            None => "no points".to_owned(),
+        };
+        format!(
+            "{points}, {}: {}",
+            row.owner,
+            Label::from(row.label.as_str()).name
+        )
+    }
+}
+
+impl fmt::Display for Sequence {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "base {}", self.base)?;
+        for (key, by, about) in &self.lines {
+            writeln!(f, "{key}{by}  {about}")?;
+        }
+        Ok(())
+    }
+}
+
+/// An order written: which one stands now, and what the list did not name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Set {
+    /// Which one it is.
+    pub base: Base,
+    /// What the list left out, which keeps its place behind the named.
+    pub left_out: Vec<String>,
+    /// What is new and stands last.
+    pub new: Vec<String>,
+}
+
+impl fmt::Display for Set {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "base {}", self.base)?;
+        for (what, keys) in [
+            ("left out, behind the named ones", &self.left_out),
+            ("new, at the end", &self.new),
+        ] {
+            if !keys.is_empty() {
+                writeln!(f, "{what}: {}", keys.join(", "))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<K: ToString> From<(Base, Listed<K>)> for Set {
+    fn from((base, listed): (Base, Listed<K>)) -> Set {
+        let texts = |keys: Vec<K>| keys.iter().map(K::to_string).collect();
+        Set {
+            base,
+            left_out: texts(listed.left_out),
+            new: texts(listed.new),
+        }
+    }
+}
+
+/// The open task `id` with its plan; refused for a closed one.
+struct Epic {
+    task: Task,
+    plan: Arc<Plan>,
+}
+
+impl Epic {
+    fn of(tasks: &impl Tasks, id: &TaskId) -> Result<Epic, CompanyError> {
+        let task = tasks.load(id.as_str())?;
+        if !task.open() {
             return Err(Refusal::new(format!(
-                "the plans of all open tasks are the manager's and the team leads'; {} is {}.",
-                member.name, member.role
+                "{id} is closed; only an open task has an order"
             ))
             .into());
         }
-        let today = self.store.now().to_zoned(TimeZone::UTC).date();
-        let tasks = self.store.tasks()?.tasks;
-        let open: Vec<String> = tasks
-            .iter()
-            .filter(|task| task.open())
-            .map(|task| task.id.clone())
-            .collect();
-        let orders = RefCell::new(Orders::default());
-        // A missing plan reads as an empty text, so each fault here is one of the store.
-        let others = |id: &str| {
-            let text = self.store.as_ref().text(id, TaskFile::Plan)?;
-            Ok::<_, CompanyError>(Plan::from(text.as_str()))
-        };
-        // The text a plan gets; the plan as it stands where it gets none.
-        let order = |task: &str, held: &str| -> Result<String, CompanyError> {
-            let mine: Vec<Given> = given.iter().filter(|one| one.task == task).cloned().collect();
-            let mut orders = orders.borrow_mut();
-            Ok(match Plan::from(held).ordered(today, &mine) {
-                Ok(Some((text, rows))) => {
-                    // The plan as `co` orders it alone differs only in the rows given: only those are checked.
-                    let alone = match mine.is_empty() {
-                        true => text.clone(),
-                        false => Plan::from(held)
-                            .ordered(today, &[])
-                            .ok()
-                            .flatten()
-                            .map_or_else(|| held.to_owned(), |(alone, _)| alone),
-                    };
-                    let typed = Plan::from(text.as_str()).typed(&Plan::from(alone.as_str()), task, others)?;
-                    // The order writes no owner cell: a take or an owner cell it finds stood so before.
-                    let typed: Vec<Typed> = typed
-                        .into_iter()
-                        .filter_map(|mut one| {
-                            one.why.retain(|why| !matches!(why, Untyped::Owner | Untyped::Took));
-                            (!one.why.is_empty()).then_some(one)
-                        })
-                        .collect();
-                    if !typed.is_empty() {
-                        orders.left.push(Left::Typed {
-                            task: task.to_owned(),
-                            typed,
-                        });
-                        return Ok(held.to_owned());
-                    }
-                    let planned = Planned {
-                        file: HandFile::Plan,
-                        before: held.to_owned(),
-                        after: text.clone(),
-                    };
-                    orders.ordered.push(Order {
-                        task: task.to_owned(),
-                        planned,
-                        rows,
-                    });
-                    text
-                }
-                Ok(None) => held.to_owned(),
-                Err(lacked) => {
-                    orders.left.push(lacked.into());
-                    held.to_owned()
-                }
-            })
-        };
-        match write {
-            true => self.store.write(|write| {
-                for task in &open {
-                    write.replace(task, TaskFile::Plan, |held| order(task, held), "after")?;
-                }
-                Ok::<_, CompanyError>(())
-            })?,
-            false => {
-                for task in &open {
-                    order(task, &self.store.text(task, TaskFile::Plan)?)?;
-                }
+        let plan = tasks.plan(id.as_str())?;
+        Ok(Epic { task, plan })
+    }
+
+    fn placed(&self, orders: &Orders, id: &TaskId) -> Vec<Placed<Subtask>> {
+        orders.placed_rows(&self.task, id, self.plan.rows())
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The board: every open task in its order, with its title.
+    pub fn board_order(&self) -> Result<Sequence, CompanyError> {
+        let store = self.store.as_ref();
+        let (orders, listing) = (Orders::of(store)?, store.tasks()?);
+        let placed = orders.placed_tasks(listing.iter());
+        let lines = placed.into_iter().map(|Placed { key, new }| {
+            let title = listing.iter().find(|task| task.id == key.as_str());
+            let title = title.map(|task| task.title.clone()).unwrap_or_default();
+            (key.to_string(), new.into(), title)
+        });
+        Ok(Sequence {
+            base: orders.tasks.base,
+            lines: lines.collect(),
+        })
+    }
+
+    /// The open rows of `task` in their order, each with its points and its sentence.
+    pub fn row_order(&self, task: &TaskId) -> Result<Sequence, CompanyError> {
+        let store = self.store.as_ref();
+        let (orders, epic) = (Orders::of(store)?, Epic::of(store, task)?);
+        let rows = epic.plan.rows();
+        let lines = epic
+            .placed(&orders, task)
+            .into_iter()
+            .map(|Placed { key, new }| {
+                let row = rows
+                    .iter()
+                    .find(|row| row.unfinished() && row.id() == key.row);
+                (
+                    key.to_string(),
+                    new.into(),
+                    row.map(Sequence::about).unwrap_or_default(),
+                )
+            });
+        Ok(Sequence {
+            base: orders.of_task(task).base,
+            lines: lines.collect(),
+        })
+    }
+
+    /// The open rows of all tasks in the one order they are offered in, each with its place, its points and its sentence.
+    pub fn whole_order(&self) -> Result<Sequence, CompanyError> {
+        let store = self.store.as_ref();
+        let (orders, work) = (Orders::of(store)?, Work::of(store)?);
+        let mut abouts: HashMap<String, String> = HashMap::new();
+        for (task, rows) in &work.0 {
+            for row in rows.iter().filter(|row| row.unfinished()) {
+                let key = format!("{}/{}", task.id, row.id());
+                abouts.entry(key).or_insert_with(|| Sequence::about(row));
             }
         }
-        let mut orders = orders.into_inner();
-        let elsewhere = given.iter().filter(|one| !open.contains(&one.task));
-        orders.left.extend(elsewhere.map(|one| {
-            Left::from(Ungiven::Unopen {
-                task: one.task.clone(),
-                row: one.row.clone(),
+        let lines = work
+            .placed(&orders)
+            .into_iter()
+            .zip(1..)
+            .map(|(one, place)| {
+                let by = match orders.set.holds(&one.key) {
+                    true => By::Set,
+                    false => one.new.into(),
+                };
+                let key = one.key.to_string();
+                let about = abouts.remove(&key).unwrap_or_default();
+                (key, by, format!("{place}. {about}"))
+            });
+        Ok(Sequence {
+            base: orders.set.base,
+            lines: lines.collect(),
+        })
+    }
+}
+
+impl Company<'_> {
+    /// Writes the whole order of the board, made from `base`; refused for a caller who is no manager.
+    pub fn order_board(&mut self, list: &str, base: Base) -> Result<Set, CompanyError> {
+        self.manages()?;
+        let store = self.store;
+        store.write(|write| {
+            let (orders, listing) = (Orders::of(write)?, write.tasks()?);
+            let listed =
+                orders
+                    .tasks
+                    .listed(list, base, &orders.placed_tasks(listing.iter()))?;
+            self.write_board(write, base, listed.keys.clone())?;
+            Ok(Set::from((Orders::of(write)?.tasks.base, listed)))
+        })
+    }
+
+    /// Writes the whole order of the rows of `task`, made from `base`; refused for a caller who is no manager.
+    pub fn order_rows(
+        &mut self,
+        task: &TaskId,
+        list: &str,
+        base: Base,
+    ) -> Result<Set, CompanyError> {
+        self.manages()?;
+        let store = self.store;
+        store.write(|write| {
+            let (orders, epic) = (Orders::of(write)?, Epic::of(write, task)?);
+            let listed =
+                orders
+                    .of_task(task)
+                    .listed(list, base, &epic.placed(&orders, task))?;
+            self.write_rows(write, task, base, listed.keys.clone())?;
+            Ok(Set::from((Orders::of(write)?.of_task(task).base, listed)))
+        })
+    }
+
+    /// Puts an open task first or last on the board; refused for a caller who is no manager.
+    pub fn place(&mut self, task: &TaskId, to: End) -> Result<(), CompanyError> {
+        let (task, at) = (task.clone(), to.place());
+        self.puts(Put::Task { task, at }, None).map(drop)
+    }
+
+    /// Puts an open row first or last in its task; refused for a caller who is no manager, and for a row that the plan has
+    /// not open.
+    pub fn place_row(&mut self, row: &Subtask, to: End) -> Result<(), CompanyError> {
+        let (row, at) = (row.clone(), to.place());
+        self.puts(Put::Row { row, at }, None).map(drop)
+    }
+
+    /// Sets an open row to `place` among all open rows, the first one being 1, whatever the place of its task, made from
+    /// `base`; past their end, it is the last. The row set later to a place stands before one set there earlier. Refused for
+    /// a caller who is no manager, for another base and for a row that is not open.
+    pub fn set_place(
+        &mut self,
+        key: &Subtask,
+        place: NonZeroUsize,
+        base: Base,
+    ) -> Result<Set, CompanyError> {
+        let (row, at) = (key.clone(), place.get() - 1);
+        self.puts(Put::Set { row, at }, Some(base))
+    }
+
+    /// Takes the place of its own back from an open row, which goes where the other orders put it; refused as
+    /// [`Company::set_place`] is, and for a row that has none.
+    pub fn unset_place(
+        &mut self,
+        key: &Subtask,
+        base: Base,
+    ) -> Result<Set, CompanyError> {
+        self.puts(Put::Unset { row: key.clone() }, Some(base))
+    }
+
+    /// Writes the order that `put` makes of `base`; of the one that stands, without it.
+    fn puts(&mut self, put: Put, base: Option<Base>) -> Result<Set, CompanyError> {
+        self.manages()?;
+        let store = self.store;
+        store.write(|write| {
+            let orders = Orders::of(write)?;
+            let written = self.stamp(write, base.unwrap_or_else(|| put.stands(&orders)));
+            let change = put.clone().change(write, &orders, written)?;
+            write.add_rows(&[change], "order")?;
+            Ok(Set {
+                base: put.stands(&Orders::of(write)?),
+                left_out: Vec::new(),
+                new: Vec::new(),
             })
-        }));
-        Ok(orders)
+        })
+    }
+
+    fn manages(&self) -> Result<(), CompanyError> {
+        match Directory::managed_by(self.store.as_ref(), &self.session)? {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
+                "the {} orders the work",
+                called(MANAGER)
+            ))
+            .into()),
+        }
+    }
+
+    fn stamp(&self, write: &Write<'_>, base: Base) -> Stamp {
+        Stamp {
+            at: write.now().into(),
+            by: self.session.id.clone(),
+            base,
+            word: None,
+        }
+    }
+
+    fn write_board(
+        &self,
+        write: &mut Write<'_>,
+        base: Base,
+        keys: Vec<TaskId>,
+    ) -> Result<(), CompanyError> {
+        let written = self.stamp(write, base);
+        Ok(write.add_rows(&[Change::Tasks { written, keys }], "order")?)
+    }
+
+    fn write_rows(
+        &self,
+        write: &mut Write<'_>,
+        of: &TaskId,
+        base: Base,
+        keys: Vec<Subtask>,
+    ) -> Result<(), CompanyError> {
+        let written = self.stamp(write, base);
+        let of = of.clone();
+        Ok(write.add_rows(&[Change::Subtasks { written, of, keys }], "order")?)
     }
 }

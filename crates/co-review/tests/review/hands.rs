@@ -1,0 +1,722 @@
+//! Which member may hand in which line, whatever the command that made it says.
+
+use std::fs;
+
+use co_core::{
+    At,
+    Body,
+    Event,
+    InScope,
+    LookOpened,
+    LookTaken,
+    PANEL,
+    PrTagged,
+    PrUntagged,
+    PushLetGo,
+    PushRef,
+    ScopePlaces,
+    Verdict,
+    WATCHER,
+    company::{
+        OWNER,
+        OWNER_LOGIN,
+        OWNER_NAME_WORD,
+        OWNER_WORD,
+    },
+};
+use co_fixtures::tasks::{
+    AT,
+    URL,
+    assigned,
+    blocker,
+    commit_id,
+    pull,
+    verdict_of,
+};
+use co_messages::answer::Asking;
+use co_review::hands::{
+    Giver,
+    NotHanded,
+};
+use co_store::{
+    roster::Directory,
+    store::Handed,
+    task::Tasks as _,
+};
+use serde_json::to_string;
+
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
+
+/// The members of a staffed task.
+struct Case {
+    desk: Desk,
+    directory: Directory,
+}
+
+impl Case {
+    fn open() -> Outcome<Case> {
+        let desk = Desk::open()?;
+        desk.hire("aud-9", "security-auditor", "claude")?;
+        desk.hire("arch-9", "architect", "claude")?;
+        let directory = Directory::load(desk.store().reading())?;
+        Ok(Case { desk, directory })
+    }
+
+    /// Whether `key` may hand in `text` for the end of `path`.
+    fn adds(&self, key: &str, path: &str, text: &str) -> Outcome<Result<(), NotHanded>> {
+        let added = to_string(&[(path, format!("{text}\n"))])?;
+        self.hands(key, &added, "[]")
+    }
+
+    /// Whether `key` may write the task's `name` whole.
+    fn writes(&self, key: &str, name: &str) -> Outcome<Result<(), NotHanded>> {
+        let path = format!("{}/{name}", self.desk.task);
+        self.hands(key, "[]", &to_string(&[(path, "new")])?)
+    }
+
+    fn hands(
+        &self,
+        key: &str,
+        added: &str,
+        replaced: &str,
+    ) -> Outcome<Result<(), NotHanded>> {
+        let handed: Handed = serde_json::from_str(&format!(
+            "{{\"read\":{{}},\"names\":null,\"added\":{added},\"replaced\":{replaced},\"kinds\":[]}}"
+        ))?;
+        let member = format!("local_{key}");
+        let asking = Asking {
+            name: self.directory.name_of(&member.parse()?),
+            member: member.parse()?,
+            session: member.parse()?,
+        };
+        let giver = Giver {
+            asking: &asking,
+            directory: &self.directory,
+            store: self.desk.store().reading(),
+        };
+        Ok(giver.may(&handed))
+    }
+
+    /// The line of `body` in the task's log, by `key`.
+    fn event(&self, key: &str, body: impl Into<Body>) -> Outcome<String> {
+        let event = Event {
+            at: AT.parse::<At>()?,
+            session: format!("local_{key}"),
+            body: body.into(),
+        };
+        Ok(event.to_json()?)
+    }
+
+    fn log(&self) -> String {
+        format!("{}/events.jsonl", self.desk.task)
+    }
+}
+
+fn verdict(role: &str) -> Verdict {
+    verdict_of(role, co_core::Decision::Approve)
+}
+
+/// Break: go by the line's session alone, or by the role that it names.
+#[test]
+fn a_verdict_is_handed_in_by_its_giver_in_a_role_it_holds() -> Outcome {
+    let case = Case::open()?;
+    let own = case.event("developer", verdict("developer"))?;
+    assert_eq!(case.adds("developer", &case.log(), &own)?, Ok(()));
+    let posing = case.event("developer", verdict("security-auditor"))?;
+    let refused = case.adds("developer", &case.log(), &posing)?;
+    assert!(
+        matches!(refused, Err(NotHanded::Role { .. })),
+        "{refused:?}"
+    );
+    let theirs = case.event("aud-9", verdict("security-auditor"))?;
+    let refused = case.adds("developer", &case.log(), &theirs)?;
+    assert!(
+        matches!(refused, Err(NotHanded::Another { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(case.adds("aud-9", &case.log(), &theirs)?, Ok(()));
+    Ok(())
+}
+
+/// Breaks: let every member hand in each kind; or let a manager hand in what the daemon alone writes.
+#[test]
+fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
+    let case = Case::open()?;
+    let cancelled = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"unplaced","session":"local_manager"}"#;
+    for (key, may) in [
+        ("developer", false),
+        ("team-lead", false),
+        ("manager", true),
+    ] {
+        let assigned = case.event(key, assigned("developer", "local_x", "dev-x"))?;
+        // Its reviews count on the request of the branch, so nobody else says that a push may go.
+        let gone = PushLetGo {
+            push: PushRef {
+                repo: "o/r".parse()?,
+                branch: "fix".to_owned(),
+            },
+            sha: commit_id("a"),
+            base: commit_id("b"),
+        };
+        for line in [assigned, case.event(key, gone)?] {
+            let taken = case.adds(key, &case.log(), &line)?;
+            assert_eq!(taken.is_ok(), may, "{key}: {taken:?}");
+        }
+    }
+    let refused = case.adds("manager", &case.log(), cancelled)?;
+    assert!(refused.is_err(), "{refused:?}");
+    Ok(())
+}
+
+/// Breaks: read no line outside the tasks; take a member's name for a program's; or let the owner's name pass.
+#[test]
+fn a_line_of_another_log_names_nobody_else() -> Outcome {
+    let case = Case::open()?;
+    let moved = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"moved","id":"N-0001","at":"{AT}","by":"{by}","to":{{"kind":"ended","why":"refused"}},"because":"It is over."}}"#
+        )
+    };
+    let again = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"again","id":"G-0001","opens":false,"at":"{AT}","by":"{by}","text":"The queue is long."}}"#
+        )
+    };
+    let over = format!(
+        r#"{{"v":1,"kind":"ended","id":"G-0001","at":"{AT}","by":"manager","how":"no","reason":"It is over."}}"#
+    );
+    let confirmed = |by: &str| {
+        format!(r#"{{"v":1,"kind":"confirmed","id":"P-0001","by":"{by}","at":"{AT}"}}"#)
+    };
+    let corrected = format!(
+        r#"{{"v":1,"kind":"corrected","id":"P-0001","at":"{AT}","said":"2026-12-17T10:00Z"}}"#
+    );
+    let hired = format!(
+        r#"{{"v":1,"kind":"hired","at":"{AT}","session":"local_new","name":"x","role":"developer","harness":"claude"}}"#
+    );
+    let began = |key: &str| {
+        format!(
+            r#"{{"v":1,"kind":"began","at":"{AT}","session":"local_{key}","conversation":"0b2f4c1e-0000-4000-8000-000000000001","empty":true}}"#
+        )
+    };
+    let lines = [
+        ("developer", "notes", moved("local_developer"), true),
+        ("developer", "notes", moved("aud-9"), false),
+        ("developer", "notes", moved("reader"), true),
+        ("developer", "gripes", again("local_developer"), true),
+        ("developer", "gripes", again("owner"), false),
+        ("manager", "gripes", over.clone(), true),
+        ("developer", "gripes", over, false),
+        ("developer", "decisions", confirmed("manager"), false),
+        ("developer", "decisions", confirmed("developer"), false),
+        ("team-lead", "decisions", confirmed("team-lead"), true),
+        ("team-lead", "decisions", corrected.clone(), false),
+        ("manager", "decisions", corrected, true),
+        ("developer", "staff", hired.clone(), false),
+        ("manager", "staff", hired, true),
+        ("developer", "staff", began("developer"), true),
+        ("developer", "staff", began("manager"), false),
+        ("manager", "messages", again("manager"), false),
+        ("developer", "notes", "no line".to_owned(), false),
+    ];
+    for (key, folder, line, may) in lines {
+        let taken = case.adds(key, &format!("{folder}/events.jsonl"), &line)?;
+        assert_eq!(taken.is_ok(), may, "{key}, {folder}, {line}: {taken:?}");
+    }
+    let names: [&str; 6] = [
+        OWNER_WORD,
+        &OWNER,
+        &OWNER_NAME_WORD,
+        &OWNER_LOGIN,
+        &PANEL,
+        WATCHER,
+    ];
+    for by in names {
+        let taken = case.adds("developer", "gripes/events.jsonl", &again(by))?;
+        assert!(
+            matches!(taken, Err(NotHanded::Another { .. })),
+            "{by}: {taken:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: ask the table for the lines of a task's current log alone; take a kind that no version writes; or let a member
+/// answer in a role that it does not hold.
+#[test]
+fn each_log_of_a_task_has_its_own_kinds() -> Outcome {
+    let case = Case::open()?;
+    let step = |key: &str, body: &str| {
+        format!(r#"{{"at":"{AT}","session":"local_{key}","row":"One",{body}}}"#)
+    };
+    let done = r#""kind":"done","step":"Build it""#;
+    let sha = "a".repeat(40);
+    let answer = |key: &str, body: &str| {
+        format!(
+            r#"{{"at":"{AT}","session":"local_{key}","url":"https://github.com/o/r/pull/7","sha":"{sha}",{body}}}"#
+        )
+    };
+    let refused = r#""kind":"stricter","functions":[]"#;
+    let asked = r#""kind":"review-asked","role":"security-auditor","questions":[]"#;
+    let later = r#""kind":"of-later""#;
+    for (key, name, line, may) in [
+        ("developer", "steps.jsonl", step("developer", done), true),
+        ("developer", "steps.jsonl", step("manager", done), false),
+        ("developer", "steps.jsonl", step("developer", later), false),
+        (
+            "developer",
+            "answers/o-r-7.jsonl",
+            answer("developer", refused),
+            true,
+        ),
+        (
+            "developer",
+            "answers/o-r-7.jsonl",
+            answer("manager", refused),
+            false,
+        ),
+        (
+            "developer",
+            "answers/o-r-7.jsonl",
+            answer("developer", later),
+            false,
+        ),
+        (
+            "developer",
+            "answers/o-r-7.jsonl",
+            answer("developer", asked),
+            false,
+        ),
+        ("aud-9", "answers/o-r-7.jsonl", answer("aud-9", asked), true),
+        (
+            "manager",
+            "answers/o-r-7.jsonl",
+            answer("manager", asked),
+            true,
+        ),
+        ("manager", "api-history.jsonl", "{}".to_owned(), false),
+        (
+            "developer",
+            "threads/o-r-7.md",
+            "A message.".to_owned(),
+            true,
+        ),
+    ] {
+        let path = format!("{}/{name}", case.desk.task);
+        let taken = case.adds(key, &path, &line)?;
+        assert_eq!(taken.is_ok(), may, "{key}, {name}, {line}: {taken:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: refuse a line that a write only takes along, a mark of a row under its new name or an answer from the task's
+/// older file; or take one that nobody wrote.
+#[test]
+fn a_line_of_another_member_goes_along_as_it_stands() -> Outcome {
+    let case = Case::open()?;
+    let task = &case.desk.task;
+    let mark = |row: &str, at: &str| {
+        format!(
+            r#"{{"at":"{at}","session":"local_aud-9","row":"{row}","kind":"done","step":"Build it"}}"#
+        )
+    };
+    let taken_over = |from: &str| {
+        format!(
+            r#"{{"at":"{AT}","session":"local_developer","row":"New","kind":"written","steps":["Build it"],"was":["{task}/{from}"]}}"#
+        )
+    };
+    fs::write(case.desk.path("steps.jsonl"), mark("Old", AT) + "\n")?;
+    for (from, at, may) in [
+        ("Old", AT, true),
+        ("Old", "2026-12-01T10:00:00+00:00", false),
+        ("Other", AT, false),
+    ] {
+        let lines = format!("{}\n{}", taken_over(from), mark("New", at));
+        let taken = case.adds("developer", &format!("{task}/steps.jsonl"), &lines)?;
+        assert_eq!(taken.is_ok(), may, "{from}, {at}: {taken:?}");
+    }
+
+    let answer = |sha: &str| {
+        format!(
+            r#"{{"at":"{AT}","session":"local_aud-9","url":"https://github.com/o/r/pull/7","sha":"{}","kind":"stricter","functions":[]}}"#,
+            sha.repeat(40)
+        )
+    };
+    fs::write(case.desk.path("answers.jsonl"), answer("a") + "\n")?;
+    for (sha, may) in [("a", true), ("b", false)] {
+        let path = format!("{task}/answers/o-r-7.jsonl");
+        let taken = case.adds("developer", &path, &answer(sha))?;
+        assert_eq!(taken.is_ok(), may, "{sha}: {taken:?}");
+    }
+    Ok(())
+}
+
+/// Break: let every member have the company merge without the owner, or say that his word did.
+#[test]
+fn only_a_manager_has_the_company_merge_without_the_owner() -> Outcome {
+    let case = Case::open()?;
+    let line = |key: &str, more: &str| {
+        format!(
+            r#"{{"v":1,"at":"{AT}","kind":"merges-without-owner","session":"local_{key}",{more}}}"#
+        )
+    };
+    for (key, more, may) in [
+        ("developer", r#""on":false"#, true),
+        ("developer", r#""on":true"#, false),
+        ("team-lead", r#""on":true"#, false),
+        ("manager", r#""on":true"#, true),
+        ("manager", r#""on":true,"word":"W-0001""#, false),
+    ] {
+        let taken = case.adds(key, &case.log(), &line(key, more))?;
+        let kind = matches!(taken, Err(NotHanded::Kind { .. }));
+        assert_eq!(
+            (taken.is_ok(), kind),
+            (may, !may),
+            "{key}, {more}: {taken:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: take a line by its kind and its writer alone; the log then reads for nobody any more.
+#[test]
+fn a_line_that_its_log_cannot_read_is_taken_from_nobody() -> Outcome {
+    let case = Case::open()?;
+    for (key, folder, line) in [
+        (
+            "developer",
+            "staff",
+            r#"{"kind":"began","session":"local_developer"}"#,
+        ),
+        ("manager", "staff", r#"{"v":1,"kind":"of-later"}"#),
+        ("manager", "order", r#"{"v":1,"kind":"of-later"}"#),
+        (
+            "developer",
+            "notes",
+            r#"{"v":1,"kind":"moved","by":"reader"}"#,
+        ),
+        (
+            "developer",
+            "gripes",
+            r#"{"v":1,"kind":"again","by":"developer"}"#,
+        ),
+        ("developer", "reminders", r#"{"v":1,"kind":"done"}"#),
+        ("team-lead", "decisions", r#"{"v":1,"kind":"confirmed"}"#),
+    ] {
+        let taken = case.adds(key, &format!("{folder}/events.jsonl"), line)?;
+        assert!(
+            matches!(taken, Err(NotHanded::Unread { .. })),
+            "{folder}, {line}: {taken:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: let a member hand in a tag for what a change holds; let its author, or a role it did not call, take such a tag
+/// back, or a reviewer one of a team lead; or refuse the reviewer it called.
+#[test]
+fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_back()
+-> Outcome {
+    let case = Case::open()?;
+    let tag = |importance: &str, role: &str, holds: ScopePlaces| PrTagged {
+        url: pull(URL).into(),
+        importance: importance.to_owned(),
+        groups: vec![vec![role.to_owned()]],
+        holds,
+    };
+    let untag = |importance: &str| PrUntagged {
+        url: pull(URL).into(),
+        importance: importance.to_owned(),
+        reason: Some("a test's own row".to_owned()),
+    };
+    let places = ScopePlaces(vec![InScope {
+        scope: "stored-shape".parse()?,
+        file: "src/net.rs".to_owned(),
+        line: Some(1),
+        lines: 1,
+        texts: None,
+    }]);
+    let held = tag("guarded", "security-auditor", places.clone());
+    for key in ["developer", "team-lead", "manager"] {
+        let line = case.event(key, held.clone())?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            matches!(handed, Err(NotHanded::Kind { .. })),
+            "{key}: {handed:?}"
+        );
+    }
+    case.desk.write_as("manager", held)?;
+    case.desk
+        .write_as("manager", tag("peer", "developer", places))?;
+    let of_lead = tag("security", "security-auditor", ScopePlaces::default());
+    case.desk.write_as("manager", of_lead)?;
+    for (key, importance, may) in [
+        ("aud-9", "guarded", true),
+        ("team-lead", "guarded", true),
+        ("developer", "guarded", false),
+        ("peer", "guarded", false),
+        // Its author, though of the role.
+        ("developer", "peer", false),
+        ("aud-9", "security", false),
+        ("team-lead", "security", true),
+    ] {
+        let line = case.event(key, untag(importance))?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            match may {
+                true => handed.is_ok(),
+                false => matches!(handed, Err(NotHanded::Theirs { .. })),
+            },
+            "{key}, {importance}: {handed:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: let a member of a lead's role hand in what takes a role off a design.
+#[test]
+fn a_role_that_a_design_calls_goes_by_the_manager_s_hand_alone() -> Outcome {
+    let case = Case::open()?;
+    let seat = "design:security-auditor";
+    let tagged = PrTagged {
+        url: pull(URL).into(),
+        importance: seat.to_owned(),
+        groups: vec![vec!["security-auditor".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    case.desk.write_as("manager", tagged)?;
+    for reason in [None, Some("no key is near it".to_owned())] {
+        let untagged = PrUntagged {
+            url: pull(URL).into(),
+            importance: seat.to_owned(),
+            reason,
+        };
+        for key in ["manager", "team-lead", "aud-9", "developer"] {
+            let line = case.event(key, untagged.clone())?;
+            let handed = case.adds(key, &case.log(), &line)?;
+            assert_eq!(handed.is_ok(), key == "manager", "{key}: {handed:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: let a lead write the tag of a design's role anew with no role, another one or one more, and the named one is
+/// gone or need not come; or refuse the tag that names its own.
+#[test]
+fn the_tag_of_a_design_s_role_calls_that_role_and_no_other() -> Outcome {
+    let case = Case::open()?;
+    let group = |roles: &[&str]| -> Vec<String> {
+        roles.iter().map(|&role| role.to_owned()).collect()
+    };
+    let (own, other) = ("security-auditor", "developer");
+    for (groups, may) in [
+        (vec![group(&[own])], true),
+        (vec![], false),
+        (vec![group(&[other])], false),
+        (vec![group(&[own, other])], false),
+        (vec![group(&[own]), group(&[other])], false),
+    ] {
+        let tagged = PrTagged {
+            url: pull(URL).into(),
+            importance: format!("design:{own}"),
+            groups,
+            holds: ScopePlaces::default(),
+        };
+        let line = case.event("team-lead", tagged.clone())?;
+        let handed = case.adds("team-lead", &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{:?}: {handed:?}", tagged.groups);
+    }
+    Ok(())
+}
+
+/// Breaks: let a member end or let go another's row, or settle what an architect said of it; end a blocker that is another
+/// role's; or refuse the row's own member.
+#[test]
+fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
+    let case = Case::open()?;
+    fs::write(
+        case.desk.path("plan.md"),
+        "| row | owner | files | after | state |\n|---|---|---|---|---|\n\
+         | One: a row | local_developer | o/r | | open |\n",
+    )?;
+    case.desk.write_as("manager", blocker("B1", "a key"))?;
+    let to = case.desk.store().load(&case.desk.task)?;
+    let to = to.blockers["B1"].body.to.clone();
+    let finished = r#""kind":"finished","row":"One","results":[]"#;
+    let left = r#""kind":"left","name":"x","row":"One","waits":[],"done":"","left":"","tried":"","known":"","changes":"""#;
+    let resolved = r#""kind":"resolved","blocker":"B1","decision":"Go.""#;
+    let unknown = r#""kind":"resolved","blocker":"B9","decision":"Go.""#;
+    let shape = r#""kind":"shape-settled","row":"One""#;
+    for (key, rest, may) in [
+        ("aud-9", shape, false),
+        ("arch-9", shape, true),
+        ("arch-9", finished, false),
+        ("aud-9", finished, false),
+        ("team-lead", finished, true),
+        ("aud-9", left, false),
+        ("aud-9", resolved, to == "security-auditor"),
+        ("manager", resolved, true),
+        ("manager", unknown, false),
+    ] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{key}, {rest}: {handed:?}");
+        assert!(
+            may || matches!(handed, Err(NotHanded::Theirs { .. })),
+            "{key}, {rest}: {handed:?}"
+        );
+    }
+    let look = LookOpened {
+        row: "One".to_owned(),
+        requests: ["https://github.com/o/r/pull/7".parse()?].into(),
+    };
+    case.desk.write_as("manager", look)?;
+    let look = LookTaken {
+        row: "One".to_owned(),
+        name: "aud-9".to_owned(),
+    };
+    case.desk.write_as("aud-9", look)?;
+    for rest in [finished, left] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_aud-9",{rest}}}"#);
+        assert_eq!(case.adds("aud-9", &case.log(), &line)?, Ok(()), "{rest}");
+    }
+    let owner = case.directory.name_of(&"local_developer".parse()?);
+    let plan = case
+        .desk
+        .file("plan.md")
+        .replace("local_developer", &owner.to_string());
+    fs::write(case.desk.path("plan.md"), plan)?;
+    for rest in [finished, left] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_developer",{rest}}}"#);
+        assert_eq!(
+            case.adds("developer", &case.log(), &line)?,
+            Ok(()),
+            "{rest}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: let a line make its giver a task's manager, or somebody else; put a member off its task; take a step that a lead
+/// takes; or take a line that no command writes.
+#[test]
+fn no_line_gives_its_giver_a_role() -> Outcome {
+    let case = Case::open()?;
+    let created = r#""kind":"created","title":"Mine","repos":["o/r"]"#;
+    let unassigned = r#""kind":"unassigned","member":"local_team-lead""#;
+    let taken = |role: &str, member: &str| {
+        format!(
+            r#""kind":"taken","role":"{role}","member":"local_{member}","name":"{member}","row":"One""#
+        )
+    };
+    let step = |step: &str, note: &str| {
+        format!(r#""kind":"step","step":"{step}","note":"{note}""#)
+    };
+    let feature = r#""kind":"feature-said","names":[]"#;
+    let offered = |member: &str| {
+        format!(r#""kind":"piece-named","member":"local_{member}","row":"One""#)
+    };
+    let helped = |name: &str| {
+        format!(
+            r#""kind":"pr-helped","url":"https://github.com/o/r/pull/7","name":"{name}","what":"merged main in","minutes":10"#
+        )
+    };
+    let kept = |auditor: &str| format!(r#""kind":"kept-back","auditor":"{auditor}""#);
+    for (key, rest, may) in [
+        ("developer", created.to_owned(), false),
+        ("manager", created.to_owned(), true),
+        ("team-lead", unassigned.to_owned(), false),
+        ("manager", unassigned.to_owned(), true),
+        ("developer", taken("developer", "developer"), true),
+        ("developer", taken("manager", "developer"), false),
+        ("developer", taken("developer", "aud-9"), false),
+        ("aud-9", taken("security-auditor", "aud-9"), true),
+        ("developer", step("execution", "auto: linked"), true),
+        ("developer", step("execution", "go"), false),
+        ("team-lead", step("execution", "go"), true),
+        ("team-lead", step("done", "over"), false),
+        ("manager", step("done", "over"), true),
+        ("developer", kept("aud-9"), false),
+        ("aud-9", kept("aud-9"), true),
+        ("team-lead", kept("aud-9"), false),
+        ("manager", r#""kind":"standing""#.to_owned(), false),
+        ("developer", offered("developer"), true),
+        (
+            "developer",
+            r#""kind":"learned-owed","members":[]"#.to_owned(),
+            true,
+        ),
+        ("developer", feature.to_owned(), false),
+        ("team-lead", feature.to_owned(), true),
+        ("developer", offered("aud-9"), false),
+        ("aud-9", helped("aud-9"), true),
+        ("developer", helped("aud-9"), false),
+    ] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{key}, {rest}: {handed:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: refuse the conversations that a handover keeps for the manager before; or let another member write them.
+#[test]
+fn a_manager_alone_keeps_a_conversation_of_another() -> Outcome {
+    let case = Case::open()?;
+    let line = |by: &str| {
+        format!(
+            r#"{{"v":1,"at":"{AT}","session":"local_{by}","kind":"joined","claude_session":"0b2f4c1e-0000-4000-8000-000000000001"}}"#
+        )
+    };
+    for (key, by, may) in [
+        ("manager", "aud-9", true),
+        ("manager", "manager", true),
+        ("developer", "developer", false),
+        ("developer", "manager", false),
+    ] {
+        let handed = case.adds(key, &case.log(), &line(by))?;
+        assert_eq!(handed.is_ok(), may, "{key}, {by}: {handed:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: refuse a company its first task; or give a new task's texts to every member.
+#[test]
+fn a_task_and_its_texts_are_a_manager_s_but_in_a_new_company() -> Outcome {
+    let mut case = Case::open()?;
+    let text = |case: &Case, key: &str| case.adds(key, "T-0009/intake.md", "His words.");
+    assert!(text(&case, "developer")?.is_err());
+    assert_eq!(text(&case, "manager")?, Ok(()));
+    let line = format!(
+        r#"{{"v":1,"at":"{AT}","session":"local_new","kind":"created","title":"First","repos":["o/r"]}}"#
+    );
+    let first = |case: &Case| case.adds("new", "T-0001/events.jsonl", &line);
+    case.directory = Directory::default();
+    assert!(first(&case)?.is_err(), "a task stands, whoever manages it");
+    case.desk = Desk::empty()?;
+    assert_eq!(first(&case)?, Ok(()));
+    assert_eq!(text(&case, "new")?, Ok(()));
+    Ok(())
+}
+
+/// Break: let every member write a task's files whole.
+#[test]
+fn the_intake_is_the_manager_s_and_the_spec_a_lead_s() -> Outcome {
+    let case = Case::open()?;
+    for (key, name, may) in [
+        ("developer", "plan.md", true),
+        ("developer", "spec.md", false),
+        ("team-lead", "spec.md", true),
+        ("team-lead", "intake.md", false),
+        ("manager", "intake.md", true),
+        ("developer", "decisions.md", true),
+        ("manager", "questions.md", false),
+    ] {
+        let taken = case.writes(key, name)?;
+        assert_eq!(taken.is_ok(), may, "{key}, {name}: {taken:?}");
+    }
+    Ok(())
+}

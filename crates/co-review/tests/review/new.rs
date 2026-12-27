@@ -3,26 +3,73 @@
 
 use std::path::Path;
 
-use co_core::{Assigned, Body, ChatMessage, ChatPerson, Chatted, MANAGER, Sha};
+use co_core::{
+    Assigned,
+    Body,
+    ChatMessage,
+    ChatPerson,
+    Chatted,
+    MANAGER,
+    Sha,
+};
 use co_fixtures::github::FakeGitHub;
-use co_review::company::{CompanyError, NewTask, Pin};
-use co_review::plan::{HandFile, Rewrite};
-use co_store::task::{Task, TaskFile, Tasks};
+use co_review::{
+    company::{
+        CompanyError,
+        NewTask,
+        Pin,
+    },
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+    split::SplitAnswer,
+};
+use co_store::{
+    goal::Goal,
+    task::{
+        Task,
+        TaskFile,
+        Tasks,
+    },
+};
 
-use crate::fixture::{Desk, HOLDS_TOKEN, Outcome, Refused, SECOND_REPO, member, token};
-use crate::repos::repos;
+use crate::{
+    fixture::{
+        Desk,
+        HOLDS_TOKEN,
+        Outcome,
+        Refused,
+        SECOND_REPO,
+        member,
+        token,
+    },
+    repos::repos,
+};
 
 /// A commit on origin's main.
 pub(crate) const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
 /// A commit of the clone that origin's main lacks: a branch head.
 const BRANCH: &str = "89abcdef0123456789abcdef0123456789abcdef";
+/// What a refusal for a missing answer names the opener's command by.
+const AGAIN: &str = "`co task new … --differs \"<…>\"`";
+/// What the tasks of this suite are for.
+const GOAL: &str = "Postcards for the shop.";
+
+/// [`GOAL`] as a task's intake holds it.
+fn goal() -> Goal {
+    Goal::said(GOAL).expect("a goal")
+}
+
 /// A full sha the clone does not hold.
 const UNKNOWN: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
 /// A clone whose origin's main holds `PIN`, and that holds `BRANCH` off main.
 fn github() -> FakeGitHub {
     FakeGitHub {
-        commits: [PIN, BRANCH].map(|sha| (sha.to_owned(), sha.to_owned())).into(),
+        commits: [PIN, BRANCH]
+            .map(|sha| (sha.to_owned(), sha.to_owned()))
+            .into(),
         main: [PIN.to_owned()].into(),
         ..FakeGitHub::default()
     }
@@ -36,6 +83,10 @@ impl Desk {
             repos: &repos(&["Acme/Infra"]),
             pin: &pin.parse::<Pin>()?,
             chatted: None,
+            goal: &goal(),
+            differs: None,
+            into: None,
+            again: AGAIN,
         };
         self.co(key).new_task(&new, &github(), Path::new("main"))
     }
@@ -46,18 +97,33 @@ impl Desk {
     }
 }
 
-/// A title that holds a credential opens no task. Break: drop the check of the title.
+/// A title, a goal or what differs that holds a credential opens no task. Break: drop the check of any one of them.
 #[test]
-fn a_title_that_holds_a_credential_opens_no_task() -> Outcome {
+fn words_that_hold_a_credential_open_no_task() -> Outcome {
     let desk = Desk::open()?;
-    let new = NewTask {
-        title: &format!("Postcards {}", token()),
-        repos: &repos(&["Acme/Infra"]),
-        pin: &PIN.parse::<Pin>()?,
-        chatted: None,
-    };
-    let opened = desk.co("manager").new_task(&new, &github(), Path::new("main"));
-    assert_eq!(opened.refused(), HOLDS_TOKEN);
+    let held = format!("Postcards {}", token());
+    let held_goal = Goal::said(&held).expect("a goal");
+    let cases = [
+        (held.as_str(), goal(), None),
+        ("Postcards", held_goal, None),
+        ("Postcards", goal(), Some(held.as_str())),
+    ];
+    for (title, said, differs) in cases {
+        let new = NewTask {
+            title,
+            repos: &repos(&["Acme/Infra"]),
+            pin: &PIN.parse::<Pin>()?,
+            chatted: None,
+            goal: &said,
+            differs,
+            into: None,
+            again: AGAIN,
+        };
+        let opened = desk
+            .co("manager")
+            .new_task(&new, &github(), Path::new("main"));
+        assert_eq!(opened.refused(), HOLDS_TOKEN, "{title}, {differs:?}");
+    }
     assert_eq!(desk.count()?, 1);
     Ok(())
 }
@@ -72,8 +138,15 @@ fn the_manager_of_an_open_task_opens_one_pinned_and_managing_it() -> Outcome {
     assert_eq!(task.repos, [SECOND_REPO]);
     assert_eq!(task.pin.as_ref().map(Sha::as_str), Some(PIN));
     assert_eq!(task.role_of(&member("manager")), Some(MANAGER));
-    assert!(desk.store().text(&task.id, TaskFile::Intake)?.contains("Postcards"));
-    assert_eq!(desk.store().load(&task.id)?.pin.as_ref().map(Sha::as_str), Some(PIN));
+    assert!(
+        desk.store()
+            .text(&task.id, TaskFile::Intake)?
+            .contains("Postcards")
+    );
+    assert_eq!(
+        desk.store().load(&task.id)?.pin.as_ref().map(Sha::as_str),
+        Some(PIN)
+    );
     Ok(())
 }
 
@@ -111,11 +184,15 @@ fn a_pin_short_off_main_or_unknown_is_refused() -> Outcome {
     );
     assert_eq!(
         desk.opens("manager", BRANCH).refused(),
-        format!("{BRANCH} is not on origin's main; a pin is a merged commit, main's head at intake")
+        format!(
+            "{BRANCH} is not on origin's main; a pin is a merged commit, main's head at intake"
+        )
     );
     assert_eq!(
         desk.opens("manager", UNKNOWN).refused(),
-        format!("{UNKNOWN} is not a commit of this repository; a pin is a company commit on main")
+        format!(
+            "{UNKNOWN} is not a commit of this repository; a pin is a company commit on main"
+        )
     );
     assert_eq!(desk.count()?, 1);
     Ok(())
@@ -134,6 +211,9 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
         file: HandFile::Intake,
         text,
         base: None,
+        same: &[],
+        split: SplitAnswer::Missing,
+        steps: &[],
     };
     let lead = Assigned {
         role: "team-lead".into(),
@@ -144,8 +224,13 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
     };
     desk.write_to(&task.id, "manager", lead)?;
     assert_eq!(
-        desk.co("team-lead").plan(&rewrite("# Intake\n\nmine")).refused(),
-        format!("this belongs to manager; this session is team-lead in {}.", task.id)
+        desk.co("team-lead")
+            .plan(&rewrite("# Intake\n\nmine"))
+            .refused(),
+        format!(
+            "this belongs to manager; this session is team-lead in {}.",
+            task.id
+        )
     );
     desk.co("manager").plan(&rewrite(intake))?;
     assert_eq!(desk.store().text(&task.id, TaskFile::Intake)?, intake);
@@ -157,40 +242,175 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
 #[test]
 fn a_message_of_a_chat_opens_one_task() -> Outcome {
     let desk = Desk::open()?;
-    let message = |time: &str| -> Outcome<ChatMessage> {
-        Ok(ChatMessage::Slack {
-            conversation: "T0EXAMPLE/C0TEAM".parse()?,
-            time: time.parse()?,
-        })
-    };
-    let chatted = Chatted {
-        message: message("1766000002.000100")?,
-        thread: message("1766000001.000100")?,
-        from: ChatPerson::Slack {
-            person: "T0EXAMPLE/U0ADA".parse()?,
-        },
-    };
+    let chatted = chatted("1766000002.000100")?;
     let new = NewTask {
         title: "Postcards",
         repos: &repos(&["Acme/Infra"]),
         pin: &PIN.parse::<Pin>()?,
         chatted: Some(&chatted),
+        goal: &goal(),
+        differs: None,
+        into: None,
+        again: AGAIN,
     };
-    let opened = desk.co("manager").new_task(&new, &github(), Path::new("main"))?;
+    let opened = desk
+        .co("manager")
+        .new_task(&new, &github(), Path::new("main"))?;
     let read = desk.store().load(&opened.id)?;
     assert_eq!(read.chatted.as_ref(), Some(&chatted));
     let bodies: Vec<&Body> = read.events.iter().map(|event| &event.body).collect();
     assert!(
         matches!(
             bodies[..],
-            [Body::Created(_), Body::Joined(_), Body::Chatted(_), Body::Pinned(_)]
+            [
+                Body::Created(_),
+                Body::Joined(_),
+                Body::Chatted(_),
+                Body::Pinned(_)
+            ]
         ),
         "{bodies:?}"
     );
-    let again = desk.co("manager").new_task(&new, &github(), Path::new("main"));
+    let again = desk
+        .co("manager")
+        .new_task(&new, &github(), Path::new("main"));
     assert_eq!(
         again.refused(),
         format!("{} is open for that message already.", opened.id)
     );
+    Ok(())
+}
+
+/// The Slack message at `time`, in a thread, that gives a task.
+fn chatted(time: &str) -> Outcome<Chatted> {
+    let message = |time: &str| -> Outcome<ChatMessage> {
+        Ok(ChatMessage::Slack {
+            conversation: "T0EXAMPLE/C0TEAM".parse()?,
+            time: time.parse()?,
+        })
+    };
+    Ok(Chatted {
+        message: message(time)?,
+        thread: message("1766000001.000100")?,
+        from: ChatPerson::Slack {
+            person: "T0EXAMPLE/U0ADA".parse()?,
+        },
+    })
+}
+
+/// What two tasks below are for, much the same.
+const QUESTIONS: &str = "Every member reads the open questions of a task on its page, each with who asked it and since \
+                         when, and answers them there.";
+const ASKED: &str = "Every member reads the open questions of a task on its page, each with who asked it and since \
+                     when, and answers them from the page too.";
+
+impl Desk {
+    /// The manager's new task for `said`, with `differs`, or into the task `into` with `chatted`.
+    fn opened(
+        &self,
+        said: &str,
+        differs: Option<&str>,
+        into: Option<&str>,
+        chatted: Option<&Chatted>,
+    ) -> Result<Task, CompanyError> {
+        let goal = Goal::said(said).expect("a goal");
+        let new = NewTask {
+            title: "Questions",
+            repos: &repos(&["Acme/Infra"]),
+            pin: &PIN.parse::<Pin>()?,
+            chatted,
+            goal: &goal,
+            differs,
+            into,
+            again: AGAIN,
+        };
+        self.co("manager")
+            .new_task(&new, &github(), Path::new("main"))
+    }
+}
+
+/// A task's goal is written as its intake's `Goal`, so intake asks for it no second time. Break: leave `$goal` unfilled.
+#[test]
+fn a_new_task_s_goal_stands_in_its_intake() -> Outcome {
+    let desk = Desk::open()?;
+    let task = desk.opened(QUESTIONS, None, None, None)?;
+    let intake = desk.store().text(&task.id, TaskFile::Intake)?;
+    assert_eq!(
+        Goal::of(&intake).map(|goal| goal.whole),
+        Some(QUESTIONS.to_owned())
+    );
+    Ok(())
+}
+
+/// A goal near an open task's is refused, naming it and the command again, until the opener says what differs, which
+/// the task's creation keeps. Breaks: hold no goal against the open tasks; or keep no answer.
+#[test]
+fn a_goal_near_an_open_task_is_asked_what_differs() -> Outcome {
+    let desk = Desk::open()?;
+    let first = desk.opened(QUESTIONS, None, None, None)?;
+    let count = desk.count()?;
+
+    let refused = desk.opened(ASKED, None, None, None).refused();
+    assert!(
+        refused.contains(&format!("- {}: Questions\n", first.id)),
+        "{refused}"
+    );
+    assert!(refused.ends_with(AGAIN), "{refused}");
+    assert_eq!(desk.count()?, count);
+
+    let differs = "It is answered on the phone.";
+    let second = desk.opened(ASKED, Some(differs), None, None)?;
+    let Some(Body::Created(created)) = second.events.first().map(|event| &event.body)
+    else {
+        panic!("a task begins with its creation");
+    };
+    assert_eq!(created.differs.as_deref(), Some(differs));
+    assert!(
+        desk.opened("Postcards for the shop, printed weekly.", None, None, None)
+            .is_ok()
+    );
+    Ok(())
+}
+
+/// `--into` gives the chat's message to the open task and opens none; without a message there is nothing to give.
+/// Breaks: open a task all the same; or let `--into` pass without a message.
+#[test]
+fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
+    let desk = Desk::open()?;
+    let first = desk.opened(QUESTIONS, None, None, None)?;
+    let count = desk.count()?;
+    let message = chatted("1766000003.000100")?;
+
+    let into = desk.opened(ASKED, None, Some(&first.id), Some(&message))?;
+    assert_eq!(into.id, first.id);
+    assert_eq!(into.chatted.as_ref(), Some(&message));
+    assert_eq!(desk.count()?, count);
+    let refused = desk.opened(ASKED, None, Some(&first.id), None).refused();
+    assert!(
+        refused.starts_with("--into carries the chat's message"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// A task that one message of the chat gave takes no second, whose thread would hear nothing of it and take the news
+/// from the first. Break: let `--into` pass for it.
+#[test]
+fn a_task_one_message_gave_takes_no_second_message() -> Outcome {
+    let desk = Desk::open()?;
+    let first = chatted("1766000003.000100")?;
+    let task = desk.opened(QUESTIONS, None, None, Some(&first))?;
+    let second = chatted("1766000004.000100")?;
+    let refused = desk
+        .opened(ASKED, None, Some(&task.id), Some(&second))
+        .refused();
+    assert!(
+        refused.starts_with(&format!(
+            "{} came from another message of the chat",
+            task.id
+        )),
+        "{refused}"
+    );
+    assert_eq!(desk.store().load(&task.id)?.chatted, Some(first));
     Ok(())
 }

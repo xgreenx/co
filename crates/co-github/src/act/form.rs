@@ -1,11 +1,17 @@
 //! What a workflow asks of whoever starts it by hand: the inputs its file names under `workflow_dispatch`.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    str::FromStr,
+};
 
 use co_core::Repo;
-use yaml_rust2::{ScanError, Yaml, YamlLoader};
+use yaml_rust2::{
+    ScanError,
+    Yaml,
+    YamlLoader,
+};
 
 use crate::act::WorkflowFile;
 
@@ -24,7 +30,9 @@ pub struct WorkflowRef {
 
 /// A text that is no link to a workflow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not a workflow's link: https://github.com/<owner>/<repo>/actions/workflows/<file>")]
+#[error(
+    "not a workflow's link: https://github.com/<owner>/<repo>/actions/workflows/<file>"
+)]
 pub struct NotAWorkflow;
 
 impl WorkflowRef {
@@ -145,14 +153,22 @@ impl StartForm {
             Yaml::Array(events) => events.iter().any(by_hand).then_some(&Yaml::BadValue),
             event => by_hand(event).then_some(&Yaml::BadValue),
         };
-        let fields = inputs.ok_or(FormError::NotByHand)?.as_hash().into_iter().flatten();
-        let fields = fields.filter_map(|(name, field)| Some((Field::text(name)?, Field::of(field))));
+        let fields = inputs
+            .ok_or(FormError::NotByHand)?
+            .as_hash()
+            .into_iter()
+            .flatten();
+        let fields = fields
+            .filter_map(|(name, field)| Some((Field::text(name)?, Field::of(field))));
         Ok(StartForm(fields.collect()))
     }
 
     /// All the workflow starts with where it is given `inputs`: the defaults of the others are among them, so that
     /// nothing that decides what it does goes unsaid. An empty value counts as none.
-    pub fn filled(&self, mut inputs: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, FormError> {
+    pub fn filled(
+        &self,
+        mut inputs: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, FormError> {
         if let Some(name) = inputs.keys().find(|name| !self.0.contains_key(*name)) {
             let has: Vec<&str> = self.0.keys().map(String::as_str).collect();
             return Err(FormError::Unknown {

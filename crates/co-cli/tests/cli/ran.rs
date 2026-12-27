@@ -1,7 +1,17 @@
 //! `co` run as a program, and a home to run it under.
 
-use std::io::Write as _;
-use std::process::{Command, Output, Stdio};
+use std::{
+    io::{
+        self,
+        ErrorKind,
+        Write,
+    },
+    process::{
+        Command,
+        Output,
+        Stdio,
+    },
+};
 
 use tempfile::TempDir;
 
@@ -11,6 +21,19 @@ pub(crate) fn short_home() -> TempDir {
         .prefix("co")
         .tempdir_in("/tmp")
         .expect("a short home")
+}
+
+/// An output whose reader is gone.
+pub(crate) struct Closed;
+
+impl Write for Closed {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Err(ErrorKind::BrokenPipe.into())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// How a run of `co` ended.
@@ -34,7 +57,9 @@ impl Ran {
             .stderr(Stdio::piped());
         let mut child = piped.spawn().expect("co starts");
         let mut stdin = child.stdin.take().expect("its input");
-        stdin.write_all(input.as_bytes()).expect("the input is written");
+        stdin
+            .write_all(input.as_bytes())
+            .expect("the input is written");
         drop(stdin);
         child.wait_with_output().expect("co ends").into()
     }

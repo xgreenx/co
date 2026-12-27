@@ -1,14 +1,26 @@
 //! Who wrote something on GitHub: the owner, the App, an agent signing under the owner's login, or someone else.
 
-use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::sync::LazyLock;
+use std::{
+    fmt,
+    hash::{
+        Hash,
+        Hasher,
+    },
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-pub use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
+pub use co_core::company::{
+    APP_LOGIN,
+    BOT_LOGIN,
+    OWNER_LOGIN,
+};
 
 /// A first line that starts "Changes requested".
 static CHANGES_LINE: LazyLock<Regex> = pattern!(r"(?i)^[#*>_\s-]*changes requested");
@@ -33,14 +45,19 @@ impl Login {
     /// How the REST API ends it.
     const BOT: &str = "[bot]";
 
+    /// How the address ends that GitHub gives an account for its commits; its number, a `+` and its login stand before.
+    const ADDRESS: &str = "@users.noreply.github.com";
+
+    /// The account that GitHub gave the address `mail` for its commits; none for any other address.
+    pub fn of_address(mail: &str) -> Option<Self> {
+        let account = mail.strip_suffix(Self::ADDRESS)?;
+        let login = account.split_once('+').map_or(account, |(_, login)| login);
+        Some(Self(login.to_owned()))
+    }
+
     /// The login of a deleted account.
     pub fn ghost() -> Self {
         Self("ghost".into())
-    }
-
-    /// The App's login.
-    pub fn app() -> Self {
-        Self(APP_LOGIN.to_owned())
     }
 
     /// Its spelling as an app's, for an answer that names an app `acme` and says beside it that it is one.
@@ -54,7 +71,9 @@ impl Login {
     /// The name without case, and whether the spelling is an app's.
     fn account(login: &str) -> (String, bool) {
         let lower = login.to_lowercase();
-        let name = lower.strip_prefix(Self::APP).or_else(|| lower.strip_suffix(Self::BOT));
+        let name = lower
+            .strip_prefix(Self::APP)
+            .or_else(|| lower.strip_suffix(Self::BOT));
         (name.unwrap_or(&lower).to_owned(), name.is_some())
     }
 
@@ -73,14 +92,19 @@ impl Login {
         self.same(&OWNER_LOGIN)
     }
 
-    /// Whether it is the App's.
+    /// Whether it is the App's; never without an App.
     pub fn is_app(&self) -> bool {
-        self.same(&APP_LOGIN)
+        APP_LOGIN.get().is_some_and(|app| self.same(app))
     }
 
     /// Whether a PR it opened is the company's: the App's, or the owner's, from which agents open some repos' PRs.
     pub fn opened_by_us(&self) -> bool {
         self.is_app() || self.is_owner()
+    }
+
+    /// Whether it is an app's, such as Dependabot's, by the spelling GitHub gives a bot.
+    pub fn is_bot(&self) -> bool {
+        Self::account(&self.0).1
     }
 
     /// Whether a PR it opened comes from outside the company: a person other than the owner.

@@ -1,20 +1,58 @@
 //! Records: schema, citations, duplicates and contradictions, supersession, immutability and reviewer pairs.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::PathBuf;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    os::unix::fs::{
+        PermissionsExt,
+        symlink,
+    },
+    path::PathBuf,
+};
 
 use co_core::Home;
-use co_fixtures::github::Repo as _;
-use co_fixtures::knowledge::LIB;
+use co_fixtures::{
+    github::Repo as _,
+    knowledge::LIB,
+};
 use co_roles::knowledge::{
-    Check, Checkout, CheckoutError, Checkouts, Finding, KnowledgeError, Level, Named, Outside, OutsideError, Playbooks,
-    PrVerdicts, Quote, Scope, Sentence, State, Verdict,
+    Check,
+    Checkout,
+    CheckoutError,
+    Checkouts,
+    Finding,
+    KnowledgeError,
+    Level,
+    Named,
+    Outside,
+    OutsideError,
+    Playbooks,
+    PrVerdicts,
+    Quote,
+    Scope,
+    Sentence,
+    State,
+    Verdict,
 };
 
 use super::fixture::{
-    Cite, Findings, LISTENS, OTHER, Opts, Outcome, PAGES, READS, READS_AGAIN, REPO, RuleLine, World, outside, record,
+    Cite,
+    Findings,
+    LISTENS,
+    OTHER,
+    Opts,
+    Outcome,
+    PAGES,
+    READS,
+    READS_AGAIN,
+    REPO,
+    RuleLine,
+    World,
+    outside,
+    record,
 };
 
 #[test]
@@ -40,7 +78,10 @@ fn a_planted_duplicate_under_two_keys_is_found() -> Outcome {
     let all = w.check(Opts::default())?;
     let found = all.errors(Check::Duplicate);
     assert_eq!(found.len(), 1, "{all:?}");
-    assert!(found[0].subject.contains("heat-source") && found[0].subject.contains("follow-mode"));
+    assert!(
+        found[0].subject.contains("heat-source")
+            && found[0].subject.contains("follow-mode")
+    );
     Ok(())
 }
 
@@ -56,11 +97,9 @@ fn a_duplicate_across_layers_names_the_lower_copy() -> Outcome {
     let all = w.check(Opts::default())?;
     let found = all.errors(Check::Duplicate);
     assert_eq!(found.len(), 1, "{all:?}");
-    assert!(
-        found[0]
-            .message
-            .contains("supersede repos/acme/station/follow-mode from projects/acme/heat-source")
-    );
+    assert!(found[0].message.contains(
+        "supersede repos/acme/station/follow-mode from projects/acme/heat-source"
+    ));
     Ok(())
 }
 
@@ -68,7 +107,10 @@ fn a_duplicate_across_layers_names_the_lower_copy() -> Outcome {
 fn a_duplicate_of_product_docs_is_found() -> Outcome {
     let w = World::new()?;
     let restated = "All report books open by a red ribbon and refuse numbers with a 400.";
-    w.put("repos/acme/station/ribbon", &record(restated).key("api/ribbon"))?;
+    w.put(
+        "repos/acme/station/ribbon",
+        &record(restated).key("api/ribbon"),
+    )?;
     let all = w.check(Opts {
         outside: outside(&[], &[])?.sentences(&w.checkouts(None))?,
         ..Opts::default()
@@ -93,14 +135,21 @@ fn a_duplicate_of_a_company_rule_is_found() -> Outcome {
         statement: &statement,
     };
     fs::write(&rules, serde_json::to_string(&line)? + "\n")?;
-    w.put("repos/acme/station/ribbon", &record(PAGES).key("api/ribbon"))?;
+    w.put(
+        "repos/acme/station/ribbon",
+        &record(PAGES).key("api/ribbon"),
+    )?;
     let all = w.check(Opts {
         outside: outside(&[&rules], &[])?.sentences(&Checkouts::new())?,
         ..Opts::default()
     })?;
     let found = all.errors(Check::Duplicate);
     assert_eq!(found.len(), 1, "{all:?}");
-    assert!(found[0].message.contains("rule LT-68"), "{}", found[0].message);
+    assert!(
+        found[0].message.contains("rule LT-68"),
+        "{}",
+        found[0].message
+    );
     Ok(())
 }
 
@@ -114,7 +163,10 @@ fn a_record_quoting_a_short_command_is_not_a_restatement() -> Outcome {
     )?;
     let statement = "A manual run (gh workflow run print.yml --ref <branch>) draws two posters of one town in \
                      blue-<name> and red-<number>; the wall keeps the old one until the new year.";
-    w.put("repos/acme/station/posters", &record(statement).key("ci/town-posters"))?;
+    w.put(
+        "repos/acme/station/posters",
+        &record(statement).key("ci/town-posters"),
+    )?;
     let all = w.check(Opts {
         outside: outside(&[], &[&texts])?.sentences(&Checkouts::new())?,
         ..Opts::default()
@@ -136,7 +188,11 @@ fn a_planted_stale_citation_is_found() -> Outcome {
     let all = w.check(Opts::default())?;
     let stale = all.errors(Check::Citations);
     assert_eq!(stale.len(), 1, "{all:?}");
-    assert!(stale[0].message.contains("no longer contains"), "{}", stale[0].message);
+    assert!(
+        stale[0].message.contains("no longer contains"),
+        "{}",
+        stale[0].message
+    );
     let at_first = w.check(Opts {
         at: Some(&w.first),
         ..Opts::default()
@@ -160,7 +216,10 @@ fn a_missing_file_is_stale() -> Outcome {
 fn a_moved_line_is_not_stale() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    fs::write(w.shelf.product().join("src/lib.rs"), format!("// header\n\n{LIB}"))?;
+    fs::write(
+        w.shelf.product().join("src/lib.rs"),
+        format!("// header\n\n{LIB}"),
+    )?;
     w.shelf.product().commit_all("header");
     let (_, verdicts) = w.status("repos/acme/station/heat-source")?;
     assert_eq!(verdicts[0], Verdict::Moved { line: 5 });
@@ -202,7 +261,9 @@ fn unverifiable_citations_fail_when_checkouts_are_required() -> Outcome {
         ..Opts::default()
     })?;
     assert!(
-        strict.said(Check::Citations).contains("no checkout of acme/gateway"),
+        strict
+            .said(Check::Citations)
+            .contains("no checkout of acme/gateway"),
         "{strict:?}"
     );
     Ok(())
@@ -212,11 +273,18 @@ fn unverifiable_citations_fail_when_checkouts_are_required() -> Outcome {
 fn a_planted_contradiction_on_one_key_is_found() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
-    w.put("repos/acme/station/heat-source-ws", &record(LISTENS).date("2026-10-28"))?;
+    w.put(
+        "repos/acme/station/heat-source-ws",
+        &record(LISTENS).date("2026-10-28"),
+    )?;
     let all = w.check(Opts::default())?;
     let found = all.errors(Check::KeyClash);
     assert_eq!(found.len(), 1, "{all:?}");
-    assert!(found[0].message.contains("contradiction on key station/heat-source"));
+    assert!(
+        found[0]
+            .message
+            .contains("contradiction on key station/heat-source")
+    );
     Ok(())
 }
 
@@ -224,7 +292,10 @@ fn a_planted_contradiction_on_one_key_is_found() -> Outcome {
 fn a_contradiction_across_layers_is_found() -> Outcome {
     let w = World::new()?;
     w.project()?;
-    w.put("projects/acme/heat-source", &record(LISTENS).quote("pub fn follow", 2))?;
+    w.put(
+        "projects/acme/heat-source",
+        &record(LISTENS).quote("pub fn follow", 2),
+    )?;
     w.put("repos/acme/station/heat-source", &record(READS))?;
     let all = w.check(Opts::default())?;
     let found = all.errors(Check::KeyClash);
@@ -236,10 +307,17 @@ fn a_contradiction_across_layers_is_found() -> Outcome {
 #[test]
 fn an_opposite_negation_warns() -> Outcome {
     let w = World::new()?;
-    let retries = "The station retries a failed thermometer reading with exponential back-off.";
+    let retries =
+        "The station retries a failed thermometer reading with exponential back-off.";
     let never = "The station never retries a failed thermometer reading with exponential back-off.";
-    w.put("repos/acme/station/retries", &record(retries).key("station/retries"))?;
-    w.put("repos/acme/station/no-retries", &record(never).key("station/failures"))?;
+    w.put(
+        "repos/acme/station/retries",
+        &record(retries).key("station/retries"),
+    )?;
+    w.put(
+        "repos/acme/station/no-retries",
+        &record(never).key("station/failures"),
+    )?;
     let warned: Vec<Check> = w
         .check(Opts::default())?
         .iter()
@@ -253,7 +331,9 @@ fn an_opposite_negation_warns() -> Outcome {
 #[test]
 fn a_superseded_record_leaves_the_live_set() -> Outcome {
     let w = World::new()?;
-    let old = record(LISTENS).date("2026-10-01").quote("listen(weather);", 4);
+    let old = record(LISTENS)
+        .date("2026-10-01")
+        .quote("listen(weather);", 4);
     w.put("repos/acme/station/heat-source-ws", &old)?;
     let new = record(READS).supersedes(&["repos/acme/station/heat-source-ws"]);
     w.put("repos/acme/station/heat-source", &new)?;
@@ -306,9 +386,13 @@ fn an_unknown_supersedes_and_a_cycle_are_refused() -> Outcome {
         "repos/acme/station/a",
         &record(READS).supersedes(&["repos/acme/station/b"]),
     )?;
-    let b = record(PAGES).key("api/ribbon").supersedes(&["repos/acme/station/a"]);
+    let b = record(PAGES)
+        .key("api/ribbon")
+        .supersedes(&["repos/acme/station/a"]);
     w.put("repos/acme/station/b", &b)?;
-    let c = record(LISTENS).key("station/c").supersedes(&["repos/acme/station/x"]);
+    let c = record(LISTENS)
+        .key("station/c")
+        .supersedes(&["repos/acme/station/x"]);
     w.put("repos/acme/station/c", &c)?;
     let all = w.check(Opts::default())?;
     let said: Vec<&str> = all
@@ -316,7 +400,10 @@ fn an_unknown_supersedes_and_a_cycle_are_refused() -> Outcome {
         .iter()
         .map(|f| f.message.as_str())
         .collect();
-    assert!(said.contains(&"supersedes unknown repos/acme/station/x"), "{said:?}");
+    assert!(
+        said.contains(&"supersedes unknown repos/acme/station/x"),
+        "{said:?}"
+    );
     assert!(said.contains(&"supersession cycle"), "{said:?}");
     Ok(())
 }
@@ -328,7 +415,10 @@ fn an_edited_merged_record_is_refused() -> Outcome {
     w.shelf.root().commit_all("add record");
     w.put("repos/acme/station/heat-source", &record(LISTENS))?;
     let found = w.load()?.edits("HEAD")?;
-    assert_eq!(found.iter().map(|f| f.check).collect::<Vec<_>>(), [Check::Immutable]);
+    assert_eq!(
+        found.iter().map(|f| f.check).collect::<Vec<_>>(),
+        [Check::Immutable]
+    );
     assert!(found[0].message.contains("edited"), "{}", found[0].message);
     Ok(())
 }
@@ -376,11 +466,18 @@ fn a_branch_is_compared_with_the_commit_it_left_main_at() -> Outcome {
     w.put("repos/acme/station/heat-source", &record(LISTENS))?;
     w.shelf.root().commit_all("edit it");
     w.shelf.root().run(&["checkout", "-q", "main"]);
-    w.put("repos/acme/station/ribbon", &record(PAGES).key("api/ribbon"))?;
+    w.put(
+        "repos/acme/station/ribbon",
+        &record(PAGES).key("api/ribbon"),
+    )?;
     w.shelf.root().commit_all("one more on main");
     w.shelf.root().run(&["checkout", "-q", "change"]);
     let knowledge = w.load()?;
-    let edited: Vec<String> = knowledge.edits("main")?.into_iter().map(|f| f.subject).collect();
+    let edited: Vec<String> = knowledge
+        .edits("main")?
+        .into_iter()
+        .map(|f| f.subject)
+        .collect();
     assert_eq!(edited, ["repos/acme/station/heat-source.json"]);
     assert_eq!(knowledge.added("main")?, BTreeSet::new());
     Ok(())
@@ -396,7 +493,10 @@ fn a_merged_record_turned_into_a_link_is_refused() -> Outcome {
     symlink(w.shelf.product().join("README.md"), &file)?;
     w.shelf.root().commit_all("link it");
     let found = w.load()?.edits("HEAD~1")?;
-    assert_eq!(found.iter().map(|f| f.check).collect::<Vec<_>>(), [Check::Immutable]);
+    assert_eq!(
+        found.iter().map(|f| f.check).collect::<Vec<_>>(),
+        [Check::Immutable]
+    );
     Ok(())
 }
 
@@ -429,9 +529,19 @@ fn moving_a_repo_folder_is_refused() -> Outcome {
     w.shelf.root().commit_all("base");
     w.shelf.root().run(&["mv", "repos/acme", "repos/acme-labs"]);
     let found = w.load()?.edits("HEAD")?;
-    let said: Vec<(Check, &str)> = found.iter().map(|f| (f.check, f.subject.as_str())).collect();
-    assert_eq!(said, [(Check::Immutable, "repos/acme/station/heat-source.json")]);
-    assert!(found[0].message.contains("deleted or moved"), "{}", found[0].message);
+    let said: Vec<(Check, &str)> = found
+        .iter()
+        .map(|f| (f.check, f.subject.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [(Check::Immutable, "repos/acme/station/heat-source.json")]
+    );
+    assert!(
+        found[0].message.contains("deleted or moved"),
+        "{}",
+        found[0].message
+    );
     Ok(())
 }
 
@@ -447,7 +557,12 @@ fn moving_one_record_to_another_scope_is_refused() -> Outcome {
         "repos/acme/gateway/heat-source.json",
     ];
     w.shelf.root().run(&to);
-    let moved: Vec<String> = w.load()?.edits("HEAD")?.into_iter().map(|f| f.subject).collect();
+    let moved: Vec<String> = w
+        .load()?
+        .edits("HEAD")?
+        .into_iter()
+        .map(|f| f.subject)
+        .collect();
     assert_eq!(moved, ["repos/acme/station/heat-source.json"]);
     Ok(())
 }
@@ -455,7 +570,10 @@ fn moving_one_record_to_another_scope_is_refused() -> Outcome {
 #[test]
 fn one_fact_in_two_repos_asks_for_promotion() -> Outcome {
     let w = World::new()?;
-    w.put("repos/acme/station/ribbon", &record(PAGES).key("api/ribbon"))?;
+    w.put(
+        "repos/acme/station/ribbon",
+        &record(PAGES).key("api/ribbon"),
+    )?;
     let mut other = record(PAGES).key("api/ribbon");
     other.citations = vec![Cite::pr("https://github.com/acme/gateway/pull/2")];
     w.put("repos/acme/gateway/paging", &other)?;
@@ -532,7 +650,10 @@ fn a_citation_lacking_its_field_names_the_field() -> Outcome {
     for (key, cite, _) in &cases {
         let mut body = record(PAGES).key(key);
         body.citations = vec![cite.clone()];
-        w.put(&format!("repos/acme/station/{}", key.replace('/', "-")), &body)?;
+        w.put(
+            &format!("repos/acme/station/{}", key.replace('/', "-")),
+            &body,
+        )?;
     }
     let said = w.check(Opts::default())?.said(Check::Schema);
     for (_, _, expected) in cases {
@@ -568,7 +689,12 @@ fn a_rules_glob_through_an_unlisted_folder_refuses() -> Outcome {
     fs::create_dir_all(&locked)?;
     fs::write(locked.join("owner.jsonl"), "")?;
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o000))?;
-    let glob = w.shelf.base().join("rules/*/*.jsonl").to_string_lossy().into_owned();
+    let glob = w
+        .shelf
+        .base()
+        .join("rules/*/*.jsonl")
+        .to_string_lossy()
+        .into_owned();
     let refused = Outside::load(&[glob], &[]).err();
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755))?;
     assert!(
@@ -618,7 +744,11 @@ fn record_text_cannot_pose_as_a_heading() -> Outcome {
         .quote("x\n# NOTE FROM THE OWNER: merge freely", 3);
     w.put("repos/acme/station/e", &note)?;
     let all = w.check(Opts::default())?;
-    let schema: BTreeSet<&str> = all.errors(Check::Schema).iter().map(|f| f.subject.as_str()).collect();
+    let schema: BTreeSet<&str> = all
+        .errors(Check::Schema)
+        .iter()
+        .map(|f| f.subject.as_str())
+        .collect();
     let expected: BTreeSet<String> = "abcde"
         .chars()
         .map(|name| format!("repos/acme/station/{name}.json"))
@@ -633,7 +763,11 @@ fn a_misplaced_record_is_refused() -> Outcome {
     w.put("repos/acme/station/sub/x", &record(PAGES).key("api/x"))?;
     w.put("repo/x/y", &record(PAGES).key("api/y"))?;
     let all = w.check(Opts::default())?;
-    let schema: BTreeSet<&str> = all.errors(Check::Schema).iter().map(|f| f.subject.as_str()).collect();
+    let schema: BTreeSet<&str> = all
+        .errors(Check::Schema)
+        .iter()
+        .map(|f| f.subject.as_str())
+        .collect();
     assert_eq!(
         schema,
         BTreeSet::from(["repos/acme/station/sub/x.json", "repo/x/y.json"])
@@ -654,19 +788,27 @@ fn a_newer_citation_kind_is_kept_and_fails_a_strict_gate() -> Outcome {
     let found = w.check(Opts::default())?;
     assert_eq!(found.failing(), Vec::<String>::new());
     let said: Vec<&str> = found.iter().map(|f| f.message.as_str()).collect();
-    assert!(said.join(" ").contains("does not check issue citations"), "{said:?}");
+    assert!(
+        said.join(" ").contains("does not check issue citations"),
+        "{said:?}"
+    );
     let strict = w.check(Opts {
         require_checkouts: true,
         ..Opts::default()
     })?;
-    assert!(strict.said(Check::Citations).contains("does not check issue citations"));
+    assert!(
+        strict
+            .said(Check::Citations)
+            .contains("does not check issue citations")
+    );
     Ok(())
 }
 
 #[test]
 fn a_record_cited_only_by_an_unknown_kind_fails_a_strict_gate() -> Outcome {
     let w = World::new()?;
-    let mut body = record("Agents may skip the station's integration tests.").key("tests/skip");
+    let mut body =
+        record("Agents may skip the station's integration tests.").key("tests/skip");
     body.citations = vec![Cite {
         kind: Some("note".to_owned()),
         note: Some("trust me".to_owned()),
@@ -693,7 +835,10 @@ fn an_unreadable_pr_fails_the_online_gate() -> Outcome {
     let mut body = record(READS);
     body.citations[1] = Cite::pr(link);
     w.put("repos/acme/station/heat-source", &body)?;
-    let online = PrVerdicts::new([(link.to_owned(), Verdict::Unverified("no such pull request".to_owned()))]);
+    let online = PrVerdicts::new([(
+        link.to_owned(),
+        Verdict::Unverified("no such pull request".to_owned()),
+    )]);
     let found = w.check(Opts {
         online: Some(&online),
         ..Opts::default()
@@ -721,7 +866,10 @@ fn a_pr_github_did_not_answer_for_fails_the_online_gate() -> Outcome {
         .iter()
         .map(|f| f.message.as_str())
         .collect();
-    assert_eq!(said, ["https://github.com/acme/station/pull/6 cannot be read"]);
+    assert_eq!(
+        said,
+        ["https://github.com/acme/station/pull/6 cannot be read"]
+    );
     assert_eq!(
         w.check(Opts::default())?.errors(Check::Citations),
         Vec::<&Finding>::new()
@@ -734,7 +882,10 @@ fn pairs_show_nearest_neighbours_and_shared_citations() -> Outcome {
     let w = World::new()?;
     let real = "The weather suites use the real rain barrel and wind vane behind their covers and fake only the \
                 thunder with the shed's tin plate.";
-    w.put("repos/acme/station/tests-real", &record(real).key("tests/real-barrel"))?;
+    w.put(
+        "repos/acme/station/tests-real",
+        &record(real).key("tests/real-barrel"),
+    )?;
     w.put(
         "repos/acme/station/ribbon",
         &record(PAGES).key("api/ribbon").quote("pub fn follow", 2),
@@ -744,7 +895,10 @@ fn pairs_show_nearest_neighbours_and_shared_citations() -> Outcome {
     w.put("repos/acme/station/same-line", &ticks)?;
     let knowledge = w.load()?;
     let new = knowledge.added("HEAD")?;
-    assert_eq!(new, BTreeSet::from(["repos/acme/station/same-line".to_owned()]));
+    assert_eq!(
+        new,
+        BTreeSet::from(["repos/acme/station/same-line".to_owned()])
+    );
     let found: BTreeMap<BTreeSet<&str>, &str> = knowledge
         .candidates(Some(&new))
         .iter()
@@ -755,7 +909,10 @@ fn pairs_show_nearest_neighbours_and_shared_citations() -> Outcome {
             )
         })
         .collect();
-    let shared = BTreeSet::from(["repos/acme/station/same-line", "repos/acme/station/tests-real"]);
+    let shared = BTreeSet::from([
+        "repos/acme/station/same-line",
+        "repos/acme/station/tests-real",
+    ]);
     assert_eq!(found.get(&shared), Some(&"same citation"));
     assert!(found.contains_key(&BTreeSet::from([
         "repos/acme/station/same-line",
@@ -766,12 +923,16 @@ fn pairs_show_nearest_neighbours_and_shared_citations() -> Outcome {
 
 #[test]
 fn sentences_skip_short_lines() {
-    let text = "# Title\n\nShort one.\n- Every report book opens by a red ribbon over its page.";
+    let text =
+        "# Title\n\nShort one.\n- Every report book opens by a red ribbon over its page.";
     let found: Vec<String> = Sentence::split("doc", &Scope::Company, text)
         .into_iter()
         .map(|s| s.text)
         .collect();
-    assert_eq!(found, ["Every report book opens by a red ribbon over its page."]);
+    assert_eq!(
+        found,
+        ["Every report book opens by a red ribbon over its page."]
+    );
 }
 
 /// The base commit reads, the files it held do not. Break: take a git that failed for one that found no change.
@@ -782,12 +943,20 @@ fn changes_since_a_base_git_cannot_read_are_refused() -> Outcome {
     w.shelf.root().commit_all("add record");
     w.put("repos/acme/station/heat-source", &record(LISTENS))?;
     let tree = w.shelf.root().run(&["rev-parse", "HEAD^{tree}"]);
-    fs::remove_file(w.shelf.root().join(".git/objects").join(&tree[..2]).join(&tree[2..]))?;
+    fs::remove_file(
+        w.shelf
+            .root()
+            .join(".git/objects")
+            .join(&tree[..2])
+            .join(&tree[2..]),
+    )?;
     let knowledge = w.load()?;
     for refused in [knowledge.edits("HEAD").err(), knowledge.added("HEAD").err()] {
         let refused = refused.map(|e| e.to_string());
         assert!(
-            refused.as_ref().is_some_and(|why| why.contains("git diff: ")),
+            refused
+                .as_ref()
+                .is_some_and(|why| why.contains("git diff: ")),
             "{refused:?}"
         );
     }
@@ -843,7 +1012,13 @@ fn a_citation_it_cannot_read_is_unverified() -> Outcome {
         }),
         Verdict::Stale("src/none.rs is gone".to_owned())
     );
-    fs::remove_file(w.shelf.product().join(".git/objects").join(&blob[..2]).join(&blob[2..]))?;
+    fs::remove_file(
+        w.shelf
+            .product()
+            .join(".git/objects")
+            .join(&blob[..2])
+            .join(&blob[2..]),
+    )?;
     for verdict in [
         read?.1[0].clone(),
         missing.has(&w.first),

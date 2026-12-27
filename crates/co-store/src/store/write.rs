@@ -1,18 +1,35 @@
 //! One write of a store: what it adds stays in memory, where its own reads see it, until the write ends; then all of
 //! it lands in one commit, or none of it does.
 
-use std::cell::RefCell;
-use std::collections::BTreeSet;
-use std::fs;
+use std::{
+    cell::{
+        OnceCell,
+        RefCell,
+    },
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::Arc,
+};
 
 use co_core::StoreJson;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
-use super::files::OnDisk;
-use super::{CURRENT, MESSAGES, Store, StoreError};
-use crate::log::{LogRow, TaskRow};
-use crate::task::TaskFile;
+use super::{
+    CURRENT,
+    Store,
+    StoreError,
+};
+use crate::{
+    index::Index,
+    log::{
+        LogRow,
+        TaskRow,
+    },
+    task::TaskFile,
+};
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
@@ -20,6 +37,8 @@ pub struct Write<'s> {
     pub(crate) store: &'s Store,
     /// Each file only co writes, as the write first read it; none when it was missing.
     base: RefCell<Vec<(String, Option<Vec<u8>>)>>,
+    /// The task index at this write's first look: nobody else writes while the lock holds.
+    pub(crate) index: OnceCell<Arc<Index>>,
     /// What the write appends to each file, in the order it first added to it.
     added: Vec<(String, Vec<u8>)>,
     /// Each hand file written whole: its content as the write read it, and the new one.
@@ -38,6 +57,7 @@ impl<'s> Write<'s> {
         Write {
             store,
             base: RefCell::default(),
+            index: OnceCell::new(),
             added: Vec::new(),
             replaced: Vec::new(),
             status: IndexMap::new(),
@@ -58,7 +78,9 @@ impl<'s> Write<'s> {
         let before = self.before(path)?;
         Ok(match (before, self.added(path)) {
             (before, None) => before,
-            (before, Some(added)) => Some([before.unwrap_or_default().as_slice(), added].concat()),
+            (before, Some(added)) => {
+                Some([before.unwrap_or_default().as_slice(), added].concat())
+            }
         })
     }
 
@@ -68,7 +90,11 @@ impl<'s> Write<'s> {
     }
 
     /// Appends `rows` to their log; `kind` names the part in the commit. No row, no part.
-    pub fn add_rows<R: LogRow>(&mut self, rows: &[R], kind: &str) -> Result<(), StoreError> {
+    pub fn add_rows<R: LogRow>(
+        &mut self,
+        rows: &[R],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         let lines = rows.iter().map(R::line).collect::<Result<Vec<_>, _>>();
         let lines = lines.map_err(|source| StoreError::Unwritten {
             folder: R::FOLDER,
@@ -79,7 +105,12 @@ impl<'s> Write<'s> {
 
     /// Appends `rows` to their file in the folder of `task_id`, whose log must exist; `kind` names the part in the
     /// commit. No row, no part.
-    pub fn add_task_rows<R: TaskRow>(&mut self, task_id: &str, rows: &[R], kind: &str) -> Result<(), StoreError> {
+    pub fn add_task_rows<R: TaskRow>(
+        &mut self,
+        task_id: &str,
+        rows: &[R],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         self.task_exists(task_id)?;
         for row in rows {
             let line = StoreJson { ascii: false }.write(row);
@@ -87,7 +118,7 @@ impl<'s> Write<'s> {
                 folder: R::FILE.name(),
                 source,
             })?;
-            self.add(&format!("{task_id}/{}", R::FILE), &format!("{line}\n"))?;
+            self.add(&format!("{task_id}/{}", row.file()), &format!("{line}\n"))?;
         }
         if !rows.is_empty() {
             self.kinds.push(format!("{task_id}: {kind}"));
@@ -97,13 +128,23 @@ impl<'s> Write<'s> {
 
     /// Appends `lines` to `folder`'s log, damaged ones too.
     #[cfg(feature = "test-helpers")]
-    pub fn add_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+    pub fn add_lines(
+        &mut self,
+        folder: &str,
+        lines: &[String],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         self.append_lines(folder, lines, kind)
     }
 
     /// Appends `lines` to `folder`'s log outside every task, each line ended; `kind` names the part in the commit.
     /// No line, no part.
-    fn append_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+    fn append_lines(
+        &mut self,
+        folder: &str,
+        lines: &[String],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         if lines.is_empty() {
             return Ok(());
         }
@@ -165,7 +206,7 @@ impl<'s> Write<'s> {
             new.extend_from_slice(text.as_bytes());
             return Ok(());
         }
-        self.before(path)?;
+        self.store.aside(|| self.before(path))?;
         match self.added.iter_mut().find(|(p, _)| p == path) {
             Some((_, added)) => added.extend_from_slice(text.as_bytes()),
             None => self.added.push((path.to_owned(), text.as_bytes().to_vec())),
@@ -175,10 +216,8 @@ impl<'s> Write<'s> {
 
     /// Refuses `task_id` unless it is spelt as a task's id and its log exists, on disk or in this write.
     fn task_exists(&self, task_id: &str) -> Result<(), StoreError> {
-        if self
-            .read(&format!("{}/{CURRENT}", self.store.spelt(task_id)?))?
-            .is_none()
-        {
+        let log = format!("{}/{CURRENT}", self.store.spelt(task_id)?);
+        if self.store.aside(|| self.read(&log))?.is_none() {
             return Err(StoreError::NoTask {
                 task: task_id.to_owned(),
                 root: self.store.root.clone(),
@@ -187,9 +226,34 @@ impl<'s> Write<'s> {
         Ok(())
     }
 
+    /// Writes `path` whole as `text`, over what the disk holds.
+    pub(crate) fn write_whole(
+        &mut self,
+        path: &str,
+        text: &str,
+    ) -> Result<(), StoreError> {
+        let old = self.store.disk(path)?;
+        self.replaced
+            .push((path.to_owned(), old, text.as_bytes().to_vec()));
+        Ok(())
+    }
+
+    /// Each file this write writes whole, with its new content.
+    pub(crate) fn replaced(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        self.replaced
+            .iter()
+            .map(|(path, _, new)| (path.as_str(), new.as_slice()))
+    }
+
     /// Each file this write appends to, in the order it first added to it.
     pub(crate) fn added_paths(&self) -> impl Iterator<Item = &str> {
         self.added.iter().map(|(path, _)| path.as_str())
+    }
+
+    /// Each file whose text is another for this write than on the disk: it appends to it or writes it whole.
+    pub(crate) fn changed_paths(&self) -> impl Iterator<Item = &str> {
+        self.added_paths()
+            .chain(self.replaced.iter().map(|(path, ..)| path.as_str()))
     }
 
     /// What this write added to `path`.
@@ -205,6 +269,8 @@ impl<'s> Write<'s> {
         if !Store::owned(path) {
             return self.store.disk(path);
         }
+        // What was read before without counting may be decided from now.
+        self.store.see(path)?;
         if let Some((_, data)) = self.base.borrow().iter().find(|(p, _)| p == path) {
             return Ok(data.clone());
         }
@@ -225,144 +291,173 @@ impl<'s> Write<'s> {
             .collect()
     }
 
-    /// The message log's current file as this write has it, which the rotation after the write reads.
-    pub(crate) fn message_log(&self) -> Result<Option<Vec<u8>>, StoreError> {
-        self.read(&format!("{MESSAGES}/{CURRENT}"))
+    /// Checks that no hand file replaced whole changed since the write read it, then appends the files only co writes,
+    /// writes each `status.md`, then the hand files, then the hand files replaced whole; [`Laid::commit`] commits them. A
+    /// cut before the commit leaves nothing of the first, which the next write restores; what was written to a hand file
+    /// stays there. On an error all of it is taken back.
+    pub(crate) fn lay(self) -> Result<Laid, StoreError> {
+        let mut laid = Laid {
+            kinds: self.kinds.clone(),
+            folders: self.folders(),
+            ..Laid::default()
+        };
+        match self.put(&mut laid) {
+            Ok(()) => Ok(laid),
+            Err(error) => {
+                laid.take_back(self.store);
+                Err(error)
+            }
+        }
     }
 
-    /// Checks that no hand file replaced whole changed since the write read it, then appends the files only co writes,
-    /// writes each `status.md`, then the hand files, then the hand files replaced whole, and commits them. A cut before
-    /// the commit leaves nothing of the first, which the next write restores; what was written to a hand file stays
-    /// there. On an error all of it is taken back, unless git committed it before it failed.
-    pub(crate) fn land(self) -> Result<(), StoreError> {
+    /// Puts on the disk what this write changes, and notes in `laid` each file before it is touched.
+    fn put(&self, laid: &mut Laid) -> Result<(), StoreError> {
         let store = self.store;
         for (path, old, _) in &self.replaced {
-            if store.disk(path)? != *old {
-                return Err(StoreError::EditedWhileDeciding {
-                    path: store.root.join(path),
-                });
-            }
+            self.stands(path, old.as_ref())?;
         }
-        let mut before: Vec<(String, Option<Vec<u8>>)> = Vec::new();
-        let mut after: Vec<(String, Vec<u8>)> = Vec::new();
-        let mut owned: Vec<(String, Vec<u8>)> = Vec::new();
-        let landed = (|| {
-            for (path, data) in &self.added {
-                if Store::owned(path) {
-                    let base = self.before(path)?;
-                    after.push((
-                        path.clone(),
-                        [base.clone().unwrap_or_default().as_slice(), data].concat(),
-                    ));
-                    before.push((path.clone(), base));
-                    store.append_bytes(path, data)?;
+        for (path, data) in &self.added {
+            if Store::owned(path) {
+                let base = self.before(path)?;
+                let held = base.clone().unwrap_or_default();
+                if let Some(part) = store.closes(path, &held)? {
+                    // The part comes first: a reader, or a writer cut here, still finds each line.
+                    laid.note(&part, store.disk(&part)?, held.clone());
+                    store.replace(&part, &held)?;
+                    laid.note(path, base, data.clone());
+                    store.replace(path, data)?;
+                    continue;
                 }
-            }
-            for (task_id, text) in &self.status {
-                let path = format!("{task_id}/{}", TaskFile::Status);
-                let old = store.disk(&path)?;
-                if old.as_ref() != Some(text) {
-                    before.push((path.clone(), old));
-                    after.push((path.clone(), text.clone()));
-                    store.replace(&path, text)?;
-                }
-            }
-            owned.clone_from(&after);
-            let hand: Vec<String> = self
-                .added
-                .iter()
-                .map(|(path, _)| path.clone())
-                .filter(|path| !owned.iter().any(|(p, _)| p == path))
-                .collect();
-            for path in &hand {
-                let old = store.disk(path)?;
-                let data = self.added(path).unwrap_or_default();
-                after.push((
-                    path.clone(),
-                    [old.clone().unwrap_or_default().as_slice(), data].concat(),
-                ));
-                before.push((path.clone(), old));
+                laid.note(path, base, [held.as_slice(), data].concat());
                 store.append_bytes(path, data)?;
             }
-            for (path, old, new) in &self.replaced {
-                if store.disk(path)? != *old {
-                    return Err(StoreError::EditedWhileDeciding {
-                        path: store.root.join(path),
-                    });
-                }
-                before.push((path.clone(), old.clone()));
-                after.push((path.clone(), new.clone()));
-                store.replace(path, new)?;
-            }
-            if after.is_empty() {
-                return Ok(());
-            }
-            let changes: Vec<Change> = owned
-                .iter()
-                .map(|(path, data)| {
-                    let old = before.iter().find(|(p, _)| p == path).and_then(|(_, old)| old.clone());
-                    (path.clone(), old, Some(data.clone()))
-                })
-                .collect();
-            let hand: Vec<String> = hand
-                .into_iter()
-                .chain(self.replaced.iter().map(|(path, ..)| path.clone()))
-                .collect();
-            store.commit(&changes, &hand, &self.kinds.join("; "))
-        })();
-        let Err(error) = landed else {
-            return Ok(());
-        };
-        // git may fail, or be given up on, after it moved the branch. Where that can't be told, the files stay as
-        // written, since taking them back could leave HEAD ahead of the disk, and the caller hears that the write may
-        // stand.
-        match store.committed(if owned.is_empty() { &after } else { &owned }) {
-            Ok(true) => {
-                tracing::warn!(%error, "git failed after it committed the write, which stands");
-                return Ok(());
-            }
-            Ok(false) => {}
-            Err(unread) => {
-                return Err(StoreError::MayStand {
-                    failed: Box::new(error),
-                    unread: Box::new(unread),
-                });
+        }
+        for (task_id, text) in &self.status {
+            let path = format!("{task_id}/{}", TaskFile::Status);
+            let old = store.disk(&path)?;
+            if old.as_ref() != Some(text) {
+                laid.note(&path, old, text.clone());
+                store.replace(&path, text)?;
             }
         }
-        if let Err(undo) = self.undo(&before, &after) {
+        laid.owned = laid.changes.len();
+        for (path, data) in self.added.iter().filter(|(path, _)| !Store::owned(path)) {
+            let old = store.disk(path)?;
+            let new = [old.as_deref().unwrap_or_default(), data].concat();
+            laid.note(path, old, new);
+            store.append_bytes(path, data)?;
+        }
+        for (path, old, new) in &self.replaced {
+            self.stands(path, old.as_ref())?;
+            laid.note(path, old.clone(), new.clone());
+            store.replace(path, new)?;
+        }
+        Ok(())
+    }
+
+    /// Refused where the disk holds `path` otherwise than `old`, as this write read it.
+    fn stands(&self, path: &str, old: Option<&Vec<u8>>) -> Result<(), StoreError> {
+        match self.store.disk(path)?.as_ref() == old {
+            true => Ok(()),
+            false => Err(StoreError::EditedWhileDeciding {
+                path: self.store.root.join(path),
+            }),
+        }
+    }
+}
+
+/// What a write put on the disk, no commit's yet.
+#[derive(Debug, Default)]
+pub(crate) struct Laid {
+    /// Each file with its content before and after, in the order they were written.
+    changes: Vec<(String, Option<Vec<u8>>, Vec<u8>)>,
+    /// How many of them, the first ones, are files only co writes.
+    owned: usize,
+    /// What each part of the write did, for the commit's subject.
+    kinds: Vec<String>,
+    /// The store's folders in which it changed a file.
+    pub(crate) folders: BTreeSet<String>,
+}
+
+impl Laid {
+    fn note(&mut self, path: &str, old: Option<Vec<u8>>, new: Vec<u8>) {
+        self.changes.push((path.to_owned(), old, new));
+    }
+
+    /// Each file that it changed.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = String> {
+        self.changes.iter().map(|(path, ..)| path.clone())
+    }
+
+    /// Commits `laid`, the writes on the disk in the order they were laid, by one commit onto `tip`; its id. A file that
+    /// several of them changed goes from before the first to after the last.
+    pub(crate) fn commit(
+        store: &Store,
+        laid: &[Laid],
+        tip: &str,
+    ) -> Result<String, StoreError> {
+        let mut changes: IndexMap<&str, Change> = IndexMap::new();
+        for (path, old, new) in laid.iter().flat_map(|one| &one.changes) {
+            changes
+                .entry(path)
+                .or_insert_with(|| (path.clone(), old.clone(), None))
+                .2 = Some(new.clone());
+        }
+        let kinds: Vec<&str> = laid
+            .iter()
+            .flat_map(|one| one.kinds.iter().map(String::as_str))
+            .collect();
+        store.commit(tip, changes.into_values().collect(), &kinds.join("; "))
+    }
+
+    /// Whether the last commit holds what `laid` left in the files only co writes, or in all where they wrote none of
+    /// those; an error where git can't say.
+    pub(crate) fn stand(store: &Store, laid: &[Laid]) -> Result<bool, StoreError> {
+        let owned = laid.iter().any(|one| one.owned > 0);
+        let mut left: BTreeMap<&str, &[u8]> = BTreeMap::new();
+        for one in laid {
+            let held = if owned { one.owned } else { one.changes.len() };
+            left.extend(
+                one.changes[..held]
+                    .iter()
+                    .map(|(path, _, new)| (path.as_str(), new.as_slice())),
+            );
+        }
+        store.committed(&left)
+    }
+
+    /// Takes this write off the disk, after each one laid later.
+    pub(crate) fn take_back(&self, store: &Store) {
+        if let Err(undo) = self.undo(store) {
             tracing::warn!(%undo, "taking back a failed write left part of it on disk; the next write restores it");
         }
         // Whoever read the store meanwhile has the lines that are gone again.
-        store.journal_folders(&self.folders());
-        Err(error)
+        store.journal_folders(&self.folders);
     }
 
     /// Puts each file back as it was before the write, but a hand file somebody added to since, which is theirs.
-    fn undo(&self, before: &[(String, Option<Vec<u8>>)], after: &[(String, Vec<u8>)]) -> Result<(), StoreError> {
-        let store = self.store;
-        for (path, old) in before.iter().rev() {
+    fn undo(&self, store: &Store) -> Result<(), StoreError> {
+        for (path, old, wrote) in self.changes.iter().rev() {
             let Some(now) = store.disk(path)? else {
                 continue;
             };
-            let wrote = after
-                .iter()
-                .find(|(p, _)| p == path)
-                .map_or(&[][..], |(_, data)| data.as_slice());
+            // The file at which the write failed may take no change now either, and would keep the others from theirs.
+            if old.as_ref() == Some(&now) {
+                continue;
+            }
             if !Store::owned(path) && !wrote.starts_with(&now) {
                 continue;
             }
             let file = store.writable(path)?;
             let undone = match old {
-                None => OnDisk(&file).remove(&store.root),
-                Some(old) if now.starts_with(old) => fs::OpenOptions::new()
-                    .write(true)
-                    .open(&file)
-                    .and_then(|f| f.set_len(old.len() as u64)),
-                Some(old) => OnDisk(&file).replace(old),
+                None => store.on_disk(path).remove(),
+                Some(old) if now.starts_with(old) => {
+                    store.on_disk(path).cut(old.len() as u64)
+                }
+                Some(old) => store.on_disk(path).replace(old),
             };
             undone.map_err(|source| StoreError::Io { path: file, source })?;
         }
-        store.unstage();
         Ok(())
     }
 }

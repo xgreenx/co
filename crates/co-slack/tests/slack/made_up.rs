@@ -1,21 +1,49 @@
 //! A stand-in for Slack on a port of this machine: it answers each method with what a test laid down, and hands the
 //! other end of a connection to the test.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{
+        BufRead as _,
+        BufReader,
+        Read as _,
+        Write as _,
+    },
+    net::{
+        TcpListener,
+        TcpStream,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use co_slack::{APP_TOKEN, BOT_TOKEN, Slack, SlackHost, SlackSelf};
+use co_slack::{
+    APP_TOKEN,
+    BOT_TOKEN,
+    Slack,
+    SlackHost,
+    SlackSelf,
+};
 use tempfile::TempDir;
-use tungstenite::WebSocket;
-use tungstenite::handshake::derive_accept_key;
-use tungstenite::protocol::Role;
+use tungstenite::{
+    WebSocket,
+    handshake::derive_accept_key,
+    protocol::Role,
+};
 
 /// The stand-in.
 pub(crate) struct MadeUp {
@@ -71,8 +99,12 @@ impl Server {
             match header.split_once(": ") {
                 None => break,
                 Some(("Authorization", value)) => value.clone_into(&mut bearer),
-                Some(("Content-Length", value)) => length = value.parse().expect("a length"),
-                Some(("Sec-WebSocket-Key", value)) => key = Some(derive_accept_key(value.as_bytes())),
+                Some(("Content-Length", value)) => {
+                    length = value.parse().expect("a length")
+                }
+                Some(("Sec-WebSocket-Key", value)) => {
+                    key = Some(derive_accept_key(value.as_bytes()))
+                }
                 Some(_) => {}
             }
         }
@@ -93,12 +125,15 @@ impl Server {
         let asked = line.split_once("/api/").expect("a method").1.to_owned();
         let reply = {
             let mut replies = self.replies.lock().expect("the replies");
-            replies.get_mut(asked.as_str()).map(|left| match left.len() {
-                1 => left[0],
-                _ => left.remove(0),
-            })
+            replies
+                .get_mut(asked.as_str())
+                .map(|left| match left.len() {
+                    1 => left[0],
+                    _ => left.remove(0),
+                })
         };
-        let Reply(status, header, body) = reply.unwrap_or_else(|| panic!("no reply for {asked}"));
+        let Reply(status, header, body) =
+            reply.unwrap_or_else(|| panic!("no reply for {asked}"));
         self.hears
             .send(Request {
                 line,
@@ -124,7 +159,9 @@ impl MadeUp {
         fs::write(folder.path().join(BOT_TOKEN), "xoxb-made-up\n").expect("a token");
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("a port");
         let port = listener.local_addr().expect("its address").port();
-        let replies = replies.iter().map(|(asked, answers)| (*asked, answers.to_vec()));
+        let replies = replies
+            .iter()
+            .map(|(asked, answers)| (*asked, answers.to_vec()));
         let (hears, heard) = mpsc::channel();
         let (opens, sockets) = mpsc::channel();
         let server = Server {
@@ -155,7 +192,8 @@ impl MadeUp {
     /// The calls to it.
     pub(crate) fn slack(&self) -> Slack {
         let curl = PathBuf::from("/usr/bin/curl");
-        Slack::open(SlackHost::Loopback(self.port), self.folder(), &curl).expect("the tokens")
+        Slack::open(SlackHost::Loopback(self.port), self.folder(), &curl)
+            .expect("the tokens")
     }
 
     /// The call that came next.

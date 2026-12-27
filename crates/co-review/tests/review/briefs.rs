@@ -1,17 +1,45 @@
 //! What `co plan` tells the members a written row names, and to whom a row it frees goes.
 
-use std::collections::BTreeSet;
-use std::{fs, slice};
+use std::{
+    fs,
+    slice,
+};
 
-use co_core::{Limit, Never, ReposAdded, StaffLimits};
+use co_core::{
+    Limit,
+    Never,
+    ReposAdded,
+    StaffLimits,
+};
 use co_fixtures::member_name;
-use co_review::plan::{Freed, HandFile, Planned};
-use co_review::take::{Taker, Takes};
-use co_store::Plan;
-use co_store::roster::{Roster, Session};
-use co_store::task::{Task, Tasks};
+use co_review::{
+    plan::{
+        Freed,
+        HandFile,
+        Planned,
+    },
+    take::{
+        Taker,
+        Takes,
+    },
+};
+use co_store::{
+    Plan,
+    roster::{
+        Roster,
+        Session,
+    },
+    task::{
+        Task,
+        Tasks,
+    },
+};
 
-use crate::fixture::{Desk, Outcome, SECOND_REPO};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    SECOND_REPO,
+};
 
 /// A plan whose row A the developer owns.
 const OWNED: &str = "| task | owner | files it owns |\n|---|---|---|\n\
@@ -23,20 +51,33 @@ fn planned(before: &str, after: &str) -> Planned {
         file: HandFile::Plan,
         before: before.to_owned(),
         after: after.to_owned(),
+        owes: Vec::new(),
+        lost: Vec::new(),
     }
 }
 
 /// The offer of a task's free row.
 trait Frees {
     /// The offer of the row `line` of its plan to `roster`.
-    fn free(&self, line: &str, roster: &Roster, limits: &StaffLimits) -> Result<Freed, String>;
+    fn free(
+        &self,
+        line: &str,
+        roster: &Roster,
+        limits: &StaffLimits,
+    ) -> Result<Freed, String>;
 }
 
 impl Frees for Task {
-    fn free(&self, line: &str, roster: &Roster, limits: &StaffLimits) -> Result<Freed, String> {
+    fn free(
+        &self,
+        line: &str,
+        roster: &Roster,
+        limits: &StaffLimits,
+    ) -> Result<Freed, String> {
         let rows = Plan::from(format!("{OWNED}{line}\n").as_str()).open_rows();
         let row = rows.into_iter().next_back().ok_or("no row")?;
-        Freed::of(row, self, roster, &BTreeSet::new(), limits).ok_or_else(|| "the row is not free".to_owned())
+        Freed::of(row, self, roster, limits)
+            .ok_or_else(|| "the row is not free".to_owned())
     }
 }
 
@@ -49,32 +90,45 @@ fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Ou
     desk.hire("dev-ring", "developer", "claude")?;
     desk.hire_as("developer", "dry-developer", "developer", "claude")?;
     let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
-    let head = "| task | owner | state |\n|---|---|---|\n| A. one | dry-developer | open |\n";
+    let head =
+        "| task | owner | state |\n|---|---|---|\n| A. one | dry-developer | open |\n";
     let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
-    let row = |owner: &str, state: &str| format!("{head}| B. two | {owner} | {state} |\n");
-    let open = |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
-    let stays = "B stays open: write its state as `done` or `dropped` alone, and the rest into its text";
-    for state in [
-        "done (https://github.com/o/r/pull/1)",
-        "Done: merged",
-        "dropped, by P-1",
-    ] {
-        assert_eq!(open(state), [stays], "{state}");
-    }
-    for state in ["done", "dropped", "Done", "in review", "done-ish"] {
+    let row =
+        |owner: &str, state: &str| format!("{head}| B. two | {owner} | {state} |\n");
+    let open =
+        |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
+    let stays =
+        "B stays open: write its state as `dropped` alone, and the rest into its text";
+    assert_eq!(open("dropped, by P-1"), [stays]);
+    for state in ["done", "dropped", "Done", "in review"] {
         assert_eq!(open(state), Vec::<String>::new(), "{state}");
     }
-    let kept = row("dry-developer", "done: merged");
-    assert_eq!(said(&kept, &kept.replace("two", "two, edited")), Vec::<String>::new());
+    assert!(!open("dropped-ish").contains(&stays.to_owned()));
+    let kept = row("dry-developer", "dropped: merged");
+    assert_eq!(
+        said(&kept, &kept.replace("two", "two, edited")),
+        Vec::<String>::new()
+    );
 
     let off = "B names dev-ring, who is not on the task, so no brief reaches them: write `free (<role>)` for a take, or \
                ask the manager to `co assign` them";
     let named = row("dev-ring (its area)", "open");
     assert_eq!(said(head, &named), [off]);
     assert_eq!(said(&row("dry-developer", "open"), &named), [off]);
-    assert_eq!(said(&named, &named.replace("two", "two, edited")), Vec::<String>::new());
-    for owner in ["dry-developer", "free (developer)", "dry-developer; dev-ring reviews"] {
-        assert_eq!(said(head, &row(owner, "open")), Vec::<String>::new(), "{owner}");
+    assert_eq!(
+        said(&named, &named.replace("two", "two, edited")),
+        Vec::<String>::new()
+    );
+    for owner in [
+        "dry-developer",
+        "free (developer)",
+        "dry-developer; dev-ring reviews",
+    ] {
+        assert_eq!(
+            said(head, &row(owner, "open")),
+            Vec::<String>::new(),
+            "{owner}"
+        );
     }
     assert_eq!(said(head, &row("dev-ring", "done")), Vec::<String>::new());
     let discovery = Planned {
@@ -121,7 +175,8 @@ fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome 
 /// ones it changes. Breaks: drop the line, and nobody says that its taker works in every repo; compare no row before,
 /// and each later write says it again.
 #[test]
-fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offered() -> Outcome {
+fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offered()
+-> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
     desk.hire("dev-9", "developer", "claude")?;
     let task = desk.store().load(&desk.task)?;
@@ -130,7 +185,10 @@ fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offe
     let written = format!("{OWNED}{row}\n");
     let one = task.free(row, &roster, &StaffLimits::default())?;
     let takers = one.takers.as_ref().map_err(ToString::to_string)?;
-    assert!(takers.iter().any(|member| member.name == "dev-9"), "{takers:?}");
+    assert!(
+        takers.iter().any(|member| member.name == "dev-9"),
+        "{takers:?}"
+    );
 
     let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
     let nowhere = format!(
@@ -201,7 +259,12 @@ fn a_freed_row_goes_to_the_members_co_take_accepts() -> Outcome {
     let roster = Roster::of(desk.store())?;
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     let one = task.free(row, &roster, &StaffLimits::default())?;
-    let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
+    let takers: Vec<&str> = one
+        .takers
+        .iter()
+        .flatten()
+        .map(|m| m.name.as_str())
+        .collect();
     assert_eq!(takers, ["dev-a", "dev-b"]);
     Ok(())
 }
@@ -215,9 +278,16 @@ fn a_row_closed_as_done_asks_its_owner_once() -> Outcome {
     desk.hire("arch-a", "architect", "claude")?;
     let roster = Roster::of(desk.store())?;
     let head = "| Part | Owner | State |\n|---|---|---|\n";
-    let plan = |a: &str, b: &str| format!("{head}| A. lock | dev-a | {a} |\n| B. shape | arch-a | {b} |\n");
+    let plan = |a: &str, b: &str| {
+        format!("{head}| A. lock | dev-a | {a} |\n| B. shape | arch-a | {b} |\n")
+    };
     let ended = |before: &str, after: &str| planned(before, after).ended(&roster);
-    let texts = |before: &str, after: &str| ended(before, after).iter().map(ToString::to_string).collect::<Vec<_>>();
+    let texts = |before: &str, after: &str| {
+        ended(before, after)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
     let asked = |row: &str| {
         format!(
             "row {row} done. Did you learn what the next one needs? `co memory propose`; nothing is a good answer. Clean \
@@ -225,18 +295,35 @@ fn a_row_closed_as_done_asks_its_owner_once() -> Outcome {
         )
     };
     let open = plan("open", "open");
-    assert_eq!(texts(&open, &plan("done", "done")), [asked("A"), asked("B")]);
-    assert_eq!(texts(&open, &plan("done: merged", "open")), [asked("A")], "with a note");
+    assert_eq!(
+        texts(&open, &plan("done", "done")),
+        [asked("A"), asked("B")]
+    );
+    assert_eq!(
+        texts(&open, &plan("done: merged", "open")),
+        [asked("A")],
+        "with a note"
+    );
     assert_eq!(
         ended(&plan("done: merged", "open"), &plan("done", "open")),
         [],
         "the note goes, and it was done before"
     );
     for state in ["done", "dropped", "open, PR up"] {
-        let (before, after) = (plan("done", "open"), plan("done", state).replace("lock", "the lock"));
-        assert_eq!(ended(&before, &after).len(), usize::from(state == "done"), "{state}");
+        let (before, after) = (
+            plan("done", "open"),
+            plan("done", state).replace("lock", "the lock"),
+        );
+        assert_eq!(
+            ended(&before, &after).len(),
+            usize::from(state == "done"),
+            "{state}"
+        );
     }
-    let shared = format!("{}| A. a later lock | dev-a | open |\n", plan("done", "open"));
+    let shared = format!(
+        "{}| A. a later lock | dev-a | open |\n",
+        plan("done", "open")
+    );
     assert_eq!(
         ended(&shared, &shared),
         [],
@@ -264,7 +351,10 @@ fn a_write_names_both_lines_of_the_rows_that_share_a_name() -> Outcome {
         said(&both, &both.replace("longest", "ten longest")),
         Vec::<String>::new()
     );
-    assert_eq!(said(head, &both.replace("open", "done")), Vec::<String>::new());
+    assert_eq!(
+        said(head, &both.replace("open", "done")),
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -273,7 +363,8 @@ fn a_write_names_both_lines_of_the_rows_that_share_a_name() -> Outcome {
 ///
 /// Break: leave the limits out of `take_refusal`, and the row is offered to the limited member.
 #[test]
-fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -> Outcome {
+fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -> Outcome
+{
     let desk = Desk::open()?;
     desk.hire("dev-a", "developer", "claude")?;
     desk.hire("dev-b", "developer", "claude")?;
@@ -285,14 +376,23 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
             never: Never::Repos(vec![task.repos[0].parse()?]),
             reason: "a test".into(),
         }],
+        ..StaffLimits::default()
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
     let one = task.free(line, &roster, &limits)?;
-    let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
+    let takers: Vec<&str> = one
+        .takers
+        .iter()
+        .flatten()
+        .map(|m| m.name.as_str())
+        .collect();
     let words = format!("dev-b takes nothing on {} (a test)", task.repos[0]);
     assert_eq!(takers, ["dev-a"]);
     assert_eq!(
-        one.passed_over.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        one.passed_over
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
         [words.as_str()]
     );
     let member = roster.member("dev-b").ok_or("dev-b is hired")?;
@@ -308,6 +408,44 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
     };
     let refused = task.take_refusal(&taker, &one.row).ok_or("a refusal")?;
     assert!(refused.to_string().contains(&words), "{refused}");
+    Ok(())
+}
+
+/// A row whose whole work is a review goes to nobody who takes no reviews, and names them as passed over; any other row does.
+///
+/// Break: ask the limits about the row's repositories alone, or take each row that links a request for its review.
+#[test]
+fn a_row_that_is_a_review_passes_over_who_takes_no_reviews() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-a", "developer", "claude")?;
+    desk.hire("dev-b", "developer", "claude")?;
+    let task = desk.store().load(&desk.task)?;
+    let roster = Roster::of(desk.store())?;
+    let limits = StaffLimits {
+        limits: vec![Limit {
+            member: member_name("dev-b"),
+            never: Never::Reviews,
+            reason: "a test".into(),
+        }],
+        ..StaffLimits::default()
+    };
+    for (files, takers, over) in [
+        (
+            "none, a review",
+            vec!["dev-a"],
+            vec!["dev-b takes no reviews (a test)"],
+        ),
+        ("`docs/review.md`", vec!["dev-a", "dev-b"], Vec::new()),
+    ] {
+        let line = format!(
+            "| C. ring, https://github.com/ada/company/pull/9 | free (developer) | {files} |"
+        );
+        let one = task.free(&line, &roster, &limits)?;
+        let names = one.takers.iter().flatten().map(|m| m.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), takers, "{files}");
+        let passed = one.passed_over.iter().map(ToString::to_string);
+        assert_eq!(passed.collect::<Vec<_>>(), over, "{files}");
+    }
     Ok(())
 }
 
@@ -328,10 +466,16 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
             never: Never::Anything,
             reason: "a test".into(),
         }],
+        ..StaffLimits::default()
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
     let one = task.free(line, &roster, &limits)?;
-    let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
+    let takers: Vec<&str> = one
+        .takers
+        .iter()
+        .flatten()
+        .map(|m| m.name.as_str())
+        .collect();
     assert_eq!((takers, one.passed_over.len()), (vec!["dev-a"], 0));
     let member = roster.member("dev-b").ok_or("dev-b is hired")?;
     let session = Session {

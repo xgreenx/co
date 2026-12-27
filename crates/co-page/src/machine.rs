@@ -1,9 +1,22 @@
 //! The machine that Docker runs in, as the page shows it beside the disk.
 
-use co_core::{At, MemberName, TaskId};
-use co_docker::{Given, Hold, Holder, Power, Stands};
+use co_core::{
+    At,
+    MemberName,
+    TaskId,
+};
+use co_docker::{
+    Given,
+    Hold,
+    Holder,
+    Power,
+    Stands,
+};
 use co_shown::PageScreen;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// How the machine stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,15 +100,22 @@ impl ShownMachine {
     /// Itself without each holder's name and task that `screen` keeps from the page.
     pub(crate) fn screened(mut self, screen: &PageScreen) -> ShownMachine {
         for holder in self.holds.iter_mut().filter_map(|hold| hold.by.as_mut()) {
-            holder.name.take_if(|name| screen.names([name.as_str()], &[]));
-            holder.task.take_if(|task| screen.names([task.as_str()], &[]));
+            holder
+                .name
+                .take_if(|name| screen.names([name.as_str()], &[]));
+            holder
+                .task
+                .take_if(|task| screen.names([task.as_str()], &[]));
         }
         self
     }
 
     /// The texts that a member or a program wrote.
     pub(crate) fn texts(&mut self) -> impl Iterator<Item = &mut String> {
-        let reasons = self.holds.iter_mut().filter_map(|hold| hold.because.as_mut());
+        let reasons = self
+            .holds
+            .iter_mut()
+            .filter_map(|hold| hold.because.as_mut());
         reasons.chain(&mut self.refused)
     }
 }

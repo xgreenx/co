@@ -1,30 +1,62 @@
 //! `co msg wait`: ends when a message comes, one wait per session.
 
-use super::{Mail, Print as _};
-use crate::NO;
-use crate::cmd::update::CURRENT;
+use super::{
+    Mail,
+    Print as _,
+};
+use crate::{
+    NO,
+    cmd::update::CURRENT,
+};
 use clap::Args;
-use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{HoldError, Own, Pid, Refusal};
-use co_messages::envelope::{Arrived, MessageId, WaitAsk, WaitRoute};
-use co_messages::queue::QueueCheck;
-use co_staff::doorbell::INBOX;
-use co_staff::wake::WAKE;
+use co_core::{
+    HoldError,
+    Own,
+    Pid,
+    Refusal,
+    daemon::{
+        Daemon,
+        Unanswered,
+        ask,
+    },
+};
+use co_messages::{
+    envelope::{
+        Arrived,
+        MessageId,
+        WaitAsk,
+        WaitRoute,
+    },
+    queue::QueueCheck,
+};
+use co_staff::{
+    doorbell::INBOX,
+    wake::WAKE,
+};
 use co_sys::Process;
 use jiff::SignedDuration;
-use std::env;
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    env,
+    os::unix::{
+        fs::MetadataExt,
+        process::CommandExt,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        self,
+        ExitCode,
+    },
+    str::FromStr,
+    time::Duration,
+};
 use thiserror::Error;
 
 /// What a wait run by the watcher's wake answers: claude lives until its background commands end, so a wait would
 /// keep the wake, and the app's session off its mail, for the rest of the wake's limit.
-const WAKE_ENDS: &str =
-    "This run is a wake: it ends once its inbox is answered, and the watcher wakes you for the next message.\n";
+const WAKE_ENDS: &str = "This run is a wake: it ends once its inbox is answered, and the watcher wakes you for the next message.\n";
 
 /// How long `co msg wait` waits, from `8h`, `30m` or `90s`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,7 +79,7 @@ impl FromStr for Timeout {
 
 /// How much longer than its poll one wait may take to answer. The daemon answers none when the poll ends, so only a
 /// daemon that stopped answering runs this out.
-pub(crate) const ANSWER_MARGIN: Duration = Duration::from_secs(10);
+const ANSWER_MARGIN: Duration = Duration::from_secs(10);
 
 /// `co msg wait`.
 #[derive(Debug, Args)]
@@ -73,9 +105,9 @@ impl Wait {
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let own = Wait::own(mail);
         if self.stop {
-            let stopped = own
-                .stop()
-                .map_err(|e| Refusal::new(format!("cannot stop your message wait: {e}")))?;
+            let stopped = own.stop().map_err(|e| {
+                Refusal::new(format!("cannot stop your message wait: {e}"))
+            })?;
             let line = match stopped {
                 Some(pid) => format!("stopped your message wait (pid {})\n", pid.0),
                 None => "no message wait of yours is running\n".to_owned(),
@@ -87,20 +119,30 @@ impl Wait {
             mail.out.print(WAKE_ENDS)?;
             return Ok(ExitCode::SUCCESS);
         }
-        let held = own.hold().map_err(|e| match e {
-            HoldError::Held(pid) => Refusal::new(format!(
-                "your message wait already runs (pid {}): keep it, or end it with co msg wait --stop",
-                pid.0
-            )),
-            HoldError::Io(e) => Refusal::new(format!("cannot record your message wait: {e}")),
-        })?;
+        let held = match own.hold() {
+            Ok(held) => held,
+            Err(HoldError::Held(pid)) => {
+                mail.out.print(format!(
+                    "your message wait already runs (pid {}): keep it, or end it with co msg wait --stop\n",
+                    pid.0
+                ))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Err(HoldError::Io(e)) => {
+                return Err(Refusal::new(format!(
+                    "cannot record your message wait: {e}"
+                )))
+            }
+        };
         let arrived = self.arrived(mail.daemon);
         if let Err(Unanswered::Refused(reason)) = &arrived
             && let Some(current) = Wait::rebuilt()
         {
             // The record names this pid, which the exec keeps, so `--stop` finds the wait the new binary runs. A
             // script's `--timeout` starts again there.
-            let failed = process::Command::new(&current).args(env::args_os().skip(1)).exec();
+            let failed = process::Command::new(&current)
+                .args(env::args_os().skip(1))
+                .exec();
             drop(held);
             return Err(Refusal::new(format!(
                 "{reason}; and {} did not start: {failed}",
@@ -148,7 +190,8 @@ impl Wait {
         let mut first = true;
         loop {
             let poll = left.map_or(WaitRoute::POLL, |left| left.min(WaitRoute::POLL));
-            match ask::<WaitRoute>(daemon, &WaitAsk { poll, first }, poll + ANSWER_MARGIN) {
+            match ask::<WaitRoute>(daemon, &WaitAsk { poll, first }, poll + ANSWER_MARGIN)
+            {
                 Ok(Some(arrived)) => return Ok(Some(arrived)),
                 Ok(None) => first = false,
                 Err(Unanswered::Late(after)) => {
@@ -172,15 +215,20 @@ impl Wait {
     /// of the binaries and turns `co-current` there to it, so a wait the daemon refuses as the build before it runs
     /// that one in its place. None while the link names this binary, or with no link beside it. The two are compared
     /// as files, so a running binary the update has since removed is not the current one.
-    pub(crate) fn rebuilt() -> Option<PathBuf> {
+    fn rebuilt() -> Option<PathBuf> {
         let running = Process(Pid::own().0).file()?;
         let current = running.parent()?.join(CURRENT).canonicalize().ok()?;
-        let file = |path: &Path| path.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
+        let file =
+            |path: &Path| path.metadata().ok().map(|meta| (meta.dev(), meta.ino()));
         (file(&running) != file(&current)).then_some(current)
     }
 
     /// The record of the caller's message wait, which `--stop` finds.
     fn own(mail: &Mail<'_>) -> Own {
-        Own::new(mail.home.cache(INBOX).join(format!("{}.msg-wait.json", mail.session)))
+        Own::new(
+            mail.home
+                .cache(INBOX)
+                .join(format!("{}.msg-wait.json", mail.session)),
+        )
     }
 }

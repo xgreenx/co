@@ -1,46 +1,139 @@
-//! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it.
+//! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it, and
+//! `settings check`: what they and the company's texts must say.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fmt;
-use std::io::{self, Write as _};
-use std::path::PathBuf;
-use std::process::ExitCode;
+pub mod check;
+mod checkout;
+mod commands;
+mod expected;
+pub mod follow;
+pub mod head;
+pub mod kept;
+mod project;
+pub mod staff;
 
-use clap::{Args, Subcommand};
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fmt,
+    fs,
+    io::{
+        self,
+        Write as _,
+    },
+    path::PathBuf,
+    process::ExitCode,
+};
+
+use clap::{
+    Args,
+    Subcommand,
+};
 use co_adapters::config::HarnessToml;
-use co_command::ghapp::AppConfig;
-use co_core::{Acts, Build, Config, MainRow, Refusal};
+use co_command::{
+    aws::AwsAccounts,
+    ghapp::AppConfig,
+    laid::{
+        Installed,
+        Laid,
+        Places,
+        Unlike,
+    },
+    lock::LockFolder,
+    names::NamesFile,
+};
+use co_core::{
+    Acts,
+    Approvals,
+    Build,
+    Config,
+    Refusal,
+    Replace as _,
+    SettingsReader,
+    SettingsStamp,
+    System,
+    company::claude_env,
+};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
-use co_github::Runnable as _;
-use co_ledger::{Consent, Guide, Projects};
+use co_github::{
+    Runnable as _,
+    SecondLook,
+};
+use co_ledger::{
+    Consent,
+    Guide,
+    Projects,
+    times::Times,
+};
+use co_lints::LintRules;
 use co_memory::config::MemoryToml;
-use co_messages::button::Buttons;
-use co_messages::queue::QueueCheck;
+use co_messages::{
+    button::Buttons,
+    queue::QueueCheck,
+};
 use co_reader::ReaderToml;
-use co_review::outside::OutsideCalls;
-use co_review::scope::Scopes;
-use co_review::sets::Questions;
+use co_research::ResearchToml;
+use co_review::{
+    fresh_reviews::FreshReviews,
+    outside::OutsideCalls,
+    scope::Scopes,
+    sets::Questions,
+    shape::ShapeToml,
+};
 use co_run::Lanes;
-use co_shown::{PageList, PageLook};
+use co_shown::{
+    PageList,
+    PageLook,
+};
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
-use co_watch::alertwatch::AlertSource;
-use co_watch::checks::Check;
-use co_watch::deploys::DeployRow;
-use co_watch::hook::IssueWatch;
-use co_watch::pace::Budget;
-use co_watch::runwatch::Watched;
-use co_watch::weekly::WeeklyRuns;
-use co_web::{WebPage, sample};
+use co_store::hooks::{
+    HookFolder,
+    Laying,
+};
+use co_watch::{
+    alertwatch::AlertSource,
+    checks::Check,
+    deploys::DeployRow,
+    hook::IssueWatch,
+    pace::Budget,
+    runners::Runners,
+    watched::WatchedRows,
+    weekly::WeeklyRuns,
+};
+use co_web::{
+    WebPage,
+    sample,
+};
 use serde::de::IgnoredAny;
+use thiserror::Error;
 
-use crate::cmd::hook::repaired::ShellToml;
-use crate::cmd::hook::triggers::Table;
-use crate::cmd::hook::unlisted::AsksToml;
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use self::{
+    check::Found,
+    project::RustProject,
+    staff::StaffRoll,
+};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    NO,
+    cmd::{
+        daemon::copies::{
+            CopyUse,
+            StateCopies,
+        },
+        hook::{
+            closed::SETTINGS,
+            shelltoml::ShellToml,
+            triggers::Table,
+            unlisted::AsksToml,
+        },
+        lock::Gaps,
+        msg::Print,
+        update::version::Trials,
+    },
+};
 
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
 /// `co update` asks for them.
@@ -59,6 +152,39 @@ enum Alone {
         /// The folder of `acts.toml`.
         folder: PathBuf,
     },
+    /// Read a checkout's settings and texts, ask them each line of `build/expected.toml`, and list all that is wrong.
+    Check {
+        /// The checkout; without it the main one.
+        folder: Option<PathBuf>,
+    },
+    /// Lay the launcher, the git shim, git's hooks and their settings, and the sandbox of Slack in a checkout where
+    /// another text stands or none, each by a rename over the old file; print each it laid.
+    Lay {
+        /// The checkout; without it the main one.
+        folder: Option<PathBuf>,
+        /// Lay the hooks that git runs in the checkout's repository instead, as `co update` does once the program
+        /// serves; somebody's own hook stays, and is told.
+        #[arg(long)]
+        hooks: bool,
+        /// Lay the lock that `[lock]` of the checkout's `shell.toml` describes in the home of this user instead; it ends
+        /// with 1 where something that the table closes can still be read, and names it.
+        #[arg(long, conflicts_with = "hooks")]
+        lock: bool,
+    },
+    /// Set up a Rust repository for co: lay the workflow that makes its index of who calls whom, and say what it has of the
+    /// checks, the traces and the questions; it ends with 3 where something is missing.
+    Project {
+        /// A clone of the repository; without it the one it is run in.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Write into a checkout's `.claude/settings.json` the stamp by which a session says which settings it runs with; its
+    /// `env` has the place, `"CO_SETTINGS_STAMP": ""`.
+    Stamp {
+        /// The checkout; without it the folder it is run in.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+    },
     /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
     /// for with this program's.
     Web {
@@ -74,14 +200,156 @@ impl Command for SettingsArgs {
     }
 
     /// Reads each file from the main checkout, then prints its name where a change of it restarts the services; the
-    /// first that does not read is the refusal. A switch that a file leaves out is told on standard error: `co update`
+    /// first that does not read is the refusal. A switch that a file leaves out, and a key that waits for a later version, is told on standard error: `co update`
     /// reads the names.
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        if let Some(Alone::Check { folder }) = self.alone {
+            let mut found = Found::at(
+                &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
+                ctx.company.home()?,
+                ctx.company.env(),
+                &StaffRoll::of_place(&ctx.company),
+            )?;
+            // Outside a company no daemon keeps copies.
+            if let Ok(state) = ctx.company.state_dir() {
+                found.paths(&StateCopies::of(state).at(CopyUse::Names));
+            }
+            ctx.out.print(&found)?;
+            return Ok(match found.wrong().is_empty() {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::from(NO),
+            });
+        }
+        if let Some(Alone::Stamp { folder }) = self.alone {
+            let file = folder.join(SETTINGS);
+            let refused = |why: &dyn fmt::Display| {
+                Refusal::new(format!("co settings stamp: {}: {why}", file.display()))
+            };
+            let text = fs::read_to_string(&file).map_err(|e| refused(&e))?;
+            let stamp = SettingsStamp::of(&text);
+            let stamped = stamp.put(&text).ok_or_else(|| {
+                refused(&format!(
+                    "its `env` has no place for the stamp: add `\"{}\": \"\"`",
+                    SettingsStamp::VARIABLE
+                ))
+            })?;
+            if stamped != text {
+                file.replace_with(stamped.as_bytes())
+                    .map_err(|e| refused(&e))?;
+            }
+            ctx.out.print(format_args!("{stamp}\n"))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        if let Some(Alone::Lay {
+            folder,
+            hooks,
+            lock,
+        }) = self.alone
+        {
+            let root = folder.map_or_else(|| ctx.company.main_checkout(), Ok)?;
+            let refused = |e: &dyn Error| Refusal::new(format!("co settings lay: {e}"));
+            if lock {
+                let shell = ShellToml::of(&Build::at(root.join("build")))
+                    .map_err(|e| refused(&e))?;
+                let Some(lock) = shell.lock else {
+                    return Err(Refusal::new(
+                        "co settings lay: build/shell.toml has no `[lock]`",
+                    ));
+                };
+                let parts =
+                    LockFolder::of(ctx.company.home()?).map_err(|e| refused(&e))?;
+                let (standing, said) = lock
+                    .clone()
+                    .standing(parts.home())
+                    .map_err(|e| refused(&e))?;
+                parts.lay(&standing).map_err(|e| refused(&e))?;
+                ctx.out
+                    .print(format_args!("{}\n", parts.script().display()))?;
+                for remark in &said {
+                    writeln!(io::stderr(), "co settings lay: {remark}").ok();
+                }
+                if let Some(idle) = parts.idle(&lock).map_err(|e| refused(&e))? {
+                    writeln!(io::stderr(), "co settings lay: {idle}").ok();
+                }
+                let gone = parts.gone(&lock).map_err(|e| refused(&e))?;
+                for gone in &gone {
+                    writeln!(io::stderr(), "co settings lay: {gone}").ok();
+                }
+                let gaps = Gaps::of(ctx, Some(&lock), &parts)?;
+                for line in gaps.lines() {
+                    writeln!(io::stderr(), "co settings lay: {line}").ok();
+                }
+                return Ok(match gaps.is_empty() && gone.is_empty() {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::FAILURE,
+                });
+            }
+            let places = Places::at(&root).map_err(|e| refused(&e))?;
+            if !hooks {
+                for laid in Laid::ALL {
+                    if let Some(wanting) = laid.wants(&places) {
+                        writeln!(io::stderr(), "co settings lay: {laid}: {wanting}").ok();
+                        continue;
+                    }
+                    match laid.lay(&root, &places).map_err(|e| refused(&e))? {
+                        Laying::Stood => {}
+                        Laying::Laid => ctx.out.print(format_args!("{laid}\n"))?,
+                        Laying::Someone(_) => {
+                            writeln!(
+                                io::stderr(),
+                                "co settings lay: {laid}: {}",
+                                Unlike::Program
+                            )
+                            .ok();
+                        }
+                    }
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            let folder =
+                HookFolder::at(&root, ctx.company.env()).map_err(|e| refused(&e))?;
+            for hook in Installed::of(&root).map_err(|e| refused(&e))? {
+                match hook.lay(&folder, &places).map_err(|e| refused(&e))? {
+                    Laying::Stood => {}
+                    Laying::Laid => ctx.out.print(format_args!(
+                        "{}\n",
+                        folder.path(hook.name()).display()
+                    ))?,
+                    Laying::Someone(path) => {
+                        writeln!(
+                            io::stderr(),
+                            "co settings lay: {} is somebody's own hook, so co lays none there",
+                            path.display()
+                        )
+                        .ok();
+                    }
+                }
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         match self.alone {
+            Some(Alone::Project { folder }) => {
+                let refused =
+                    |e: &dyn Error| Refusal::new(format!("co settings project: {e}"));
+                let set_up = RustProject::at(&folder, &System::default())
+                    .map_err(|e| refused(&e))?
+                    .set_up(&build)
+                    .map_err(|e| refused(&e))?;
+                ctx.out.print(&set_up)?;
+                return Ok(match set_up.whole() {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::from(NO),
+                });
+            }
             Some(Alone::Acts { folder }) => {
-                let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
+                let refused =
+                    |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
                 let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
                 for program in acts.programs() {
                     program.ready(&folder).map_err(|e| refused(&e))?;
@@ -89,7 +357,8 @@ impl Command for SettingsArgs {
                 return Ok(ExitCode::SUCCESS);
             }
             Some(Alone::Web { folder }) => {
-                let refused = |e: &dyn Error| Refusal::new(format!("co settings web: {e}"));
+                let refused =
+                    |e: &dyn Error| Refusal::new(format!("co settings web: {e}"));
                 WebPage::read(&folder).map_err(|e| refused(&e))?;
                 match sample::compared(&folder).map_err(|e| refused(&e))? {
                     0 => ctx
@@ -101,15 +370,16 @@ impl Command for SettingsArgs {
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            None => {}
+            Some(Alone::Check { .. } | Alone::Lay { .. } | Alone::Stamp { .. })
+            | None => {}
         }
         for setting in Setting::ALL {
-            setting
-                .read(&build)
-                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
-            let unsaid = setting
-                .unsaid(&build)
-                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            setting.read(&build).map_err(|e| {
+                Refusal::new(format!("co settings: build/{setting}: {e}"))
+            })?;
+            let unsaid = setting.unsaid(&build).map_err(|e| {
+                Refusal::new(format!("co settings: build/{setting}: {e}"))
+            })?;
             for switch in unsaid {
                 writeln!(
                     io::stderr(),
@@ -117,11 +387,52 @@ impl Command for SettingsArgs {
                 )
                 .ok();
             }
-            if setting.at_start() {
+            let waiting = build
+                .waiting(setting.file(), SettingsReader::here())
+                .map_err(|e| {
+                    Refusal::new(format!("co settings: build/{setting}: {e}"))
+                })?;
+            for key in waiting.passed {
+                writeln!(
+                    io::stderr(),
+                    "co settings: build/{setting}: passed over {key}"
+                )
+                .ok();
+            }
+            for key in waiting.over {
+                writeln!(
+                    io::stderr(),
+                    "co settings: build/{setting}: this version knows {key}, so its line under [newer] can go"
+                )
+                .ok();
+            }
+            if setting.when_read() != Read::AtEachUse {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
         }
+        let refused =
+            |e: &dyn Error| Refusal::new(format!("co settings: build/company.toml: {e}"));
+        let approvals = Config::load(&build).map_err(|e| refused(&e))?.approvals;
+        SecretValue::none_in(claude_env(), &approvals).map_err(|e| refused(&e))?;
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// A variable of `[claude] env` whose value has the shape of a credential, by its name alone.
+#[derive(Debug, Error)]
+#[error("the value of {0} in `env` under `[claude]` looks like a credential")]
+struct SecretValue(String);
+
+impl SecretValue {
+    /// Refuses the first variable of `env` with such a value.
+    fn none_in(
+        env: &BTreeMap<String, String>,
+        approvals: &Approvals,
+    ) -> Result<(), SecretValue> {
+        let secret = env
+            .iter()
+            .find(|(_, value)| approvals.note_secret(value).is_some());
+        secret.map_or(Ok(()), |(name, _)| Err(SecretValue(name.clone())))
     }
 }
 
@@ -138,6 +449,8 @@ pub enum Setting {
     Approvals,
     /// Whose replies to the owner a judge reads.
     Asks,
+    /// The AWS accounts a member gets sessions of.
+    Aws,
     /// Where the weekly budget's use is read.
     Budget,
     /// What the acts behind the page's buttons do.
@@ -152,6 +465,8 @@ pub enum Setting {
     Disk,
     /// The virtual machine Docker runs in.
     Docker,
+    /// After how many reviews a member begins an empty conversation.
+    Fresh,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
@@ -160,8 +475,12 @@ pub enum Setting {
     Lanes,
     /// What the members never take.
     Limits,
+    /// What each lint does with what it finds.
+    Lints,
     /// Whether a note goes through `co memory propose` alone.
     Memory,
+    /// The files whose own words are no names of the company, and what to write in place of a word.
+    Names,
     /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
     Notes,
     /// The questions about calls to other services.
@@ -176,8 +495,12 @@ pub enum Setting {
     Reader,
     /// The company's own texts that `co recall` searches.
     Recall,
+    /// Where `co research` keeps its researches, and what they may cost.
+    Research,
     /// The task that takes the review requests.
     Reviews,
+    /// Who reads a request again after a push.
+    SecondLook,
     /// The roles, for their weekly runs.
     Roles,
     /// The task routes, read with the approvals.
@@ -186,24 +509,44 @@ pub enum Setting {
     Runs,
     /// What a change touches, by its lines.
     Scopes,
-    /// The members whose Bash lines are put right where zsh would misread them.
+    /// The question about the design of a new feature.
+    Shape,
+    /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
     Shell,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
     Slack,
+    /// How the runners of tests print how many ran.
+    Tests,
+    /// How long a row may take, by its points.
+    Times,
     /// The hints a session gets at a certain command or output.
     Triggers,
+    /// How a version of `co` is tried, and looked at once it serves.
+    Version,
     /// The tool servers of a woken member.
     Wake,
 }
 
+/// When a service reads a change of a setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Read {
+    /// It reads the file at each use.
+    AtEachUse,
+    /// `co daemon` takes it with the others of this kind, as one set, once `co update` asks. Another service starts anew.
+    AsItRuns,
+    /// It reads the file at its start alone, so a change takes a new start.
+    AtTheStart,
+}
+
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 33] = [
+    pub const ALL: [Setting; 43] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Asks,
+        Setting::Aws,
         Setting::Budget,
         Setting::Buttons,
         Setting::Checks,
@@ -211,11 +554,14 @@ impl Setting {
         Setting::Deploys,
         Setting::Disk,
         Setting::Docker,
+        Setting::Fresh,
         Setting::Harness,
         Setting::Issues,
         Setting::Lanes,
         Setting::Limits,
+        Setting::Lints,
         Setting::Memory,
+        Setting::Names,
         Setting::Notes,
         Setting::Outside,
         Setting::Page,
@@ -223,14 +569,20 @@ impl Setting {
         Setting::Questions,
         Setting::Reader,
         Setting::Recall,
+        Setting::Research,
         Setting::Reviews,
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
         Setting::Scopes,
+        Setting::SecondLook,
+        Setting::Shape,
         Setting::Shell,
         Setting::Slack,
+        Setting::Tests,
+        Setting::Times,
         Setting::Triggers,
+        Setting::Version,
         Setting::Wake,
     ];
 
@@ -242,6 +594,7 @@ impl Setting {
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
             Setting::Asks => "asks.toml",
+            Setting::Aws => "aws.toml",
             Setting::Budget => "budget.toml",
             Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
@@ -249,11 +602,14 @@ impl Setting {
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
             Setting::Docker => "docker.toml",
+            Setting::Fresh => "fresh.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Lanes => "lanes.toml",
             Setting::Limits => "limits.toml",
+            Setting::Lints => "lints.toml",
             Setting::Memory => "memory.toml",
+            Setting::Names => "names.toml",
             Setting::Notes => "notes.toml",
             Setting::Outside => "outside.toml",
             Setting::Page => "page.toml",
@@ -261,40 +617,70 @@ impl Setting {
             Setting::Questions => "questions.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
+            Setting::Research => ResearchToml::FILE,
             Setting::Reviews => "reviews.toml",
+            Setting::SecondLook => SecondLook::FILE,
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
+            Setting::Shape => "shape.toml",
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
+            Setting::Tests => "tests.toml",
+            Setting::Times => "times.toml",
             Setting::Triggers => "triggers.toml",
+            Setting::Version => "version.toml",
             Setting::Wake => "wake.toml",
         }
     }
 
-    /// Whether `co daemon`, `co msg ring` or `co page` reads a part of it at its start and never again, so a change of it takes
-    /// a restart. The others are read at each use.
-    pub fn at_start(self) -> bool {
-        !matches!(
-            self,
+    /// When a service reads a change of it.
+    pub fn when_read(self) -> Read {
+        match self {
             Setting::Asks
-                | Setting::Buttons
-                | Setting::Consents
-                | Setting::Disk
-                | Setting::Harness
-                | Setting::Lanes
-                | Setting::Memory
-                | Setting::Notes
-                | Setting::Outside
-                | Setting::Projects
-                | Setting::Questions
-                | Setting::Recall
-                | Setting::Scopes
-                | Setting::Shell
-                | Setting::Slack
-                | Setting::Triggers
-        )
+            | Setting::Aws
+            | Setting::Buttons
+            | Setting::Consents
+            | Setting::Disk
+            | Setting::Harness
+            | Setting::Lanes
+            | Setting::Lints
+            | Setting::Memory
+            | Setting::Names
+            | Setting::Notes
+            | Setting::Outside
+            | Setting::Projects
+            | Setting::Questions
+            | Setting::Recall
+            | Setting::Research
+            | Setting::Scopes
+            | Setting::Shape
+            | Setting::Shell
+            | Setting::Slack
+            | Setting::Tests
+            | Setting::Times
+            | Setting::Triggers => Read::AtEachUse,
+            Setting::Approvals | Setting::Limits | Setting::Routing | Setting::Runs => {
+                Read::AsItRuns
+            }
+            Setting::Acts
+            | Setting::Alerts
+            | Setting::App
+            | Setting::Budget
+            | Setting::Checks
+            | Setting::Deploys
+            | Setting::Docker
+            | Setting::Fresh
+            | Setting::Issues
+            | Setting::Page
+            | Setting::Reader
+            | Setting::Reviews
+            | Setting::Roles
+            | Setting::SecondLook
+            | Setting::Version
+            | Setting::Wake => Read::AtTheStart,
+        }
     }
 
     /// Whether the services start only with the file there, or a command refuses without it; without another one, its
@@ -306,6 +692,7 @@ impl Setting {
                 | Setting::Harness
                 | Setting::Lanes
                 | Setting::Limits
+                | Setting::Lints
                 | Setting::Memory
                 | Setting::Notes
                 | Setting::Projects
@@ -317,8 +704,8 @@ impl Setting {
     /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
     fn switches(self) -> &'static [&'static str] {
         match self {
-            Setting::Routing => &["ask_waits", "next_piece"],
-            Setting::Shell => &["on", "closed"],
+            Setting::Routing => &["asks_split", "asks_steps", "next_piece"],
+            Setting::Shell => &["closed"],
             _ => &[],
         }
     }
@@ -328,9 +715,12 @@ impl Setting {
         if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
             return Ok(Vec::new());
         }
-        let said: BTreeMap<String, IgnoredAny> = toml::from_str(&build.text(self.file())?)?;
+        let said: BTreeMap<String, IgnoredAny> =
+            toml::from_str(&build.text(self.file())?)?;
         let switches = self.switches().iter().copied();
-        Ok(switches.filter(|switch| !said.contains_key(*switch)).collect())
+        Ok(switches
+            .filter(|switch| !said.contains_key(*switch))
+            .collect())
     }
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
@@ -342,8 +732,12 @@ impl Setting {
             Setting::Acts => drop(Acts::of(&build.path().join("acts"), build)?),
             Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
-            Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
+            Setting::Approvals => drop(Config::load(build)?),
+            Setting::Routing | Setting::Scopes => {
+                Scopes::check(build, &Config::load(build)?.routing)?
+            }
             Setting::Asks => drop(AsksToml::of(build)?),
+            Setting::Aws => drop(AwsAccounts::of(build)?),
             Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::all(build)?),
@@ -351,14 +745,16 @@ impl Setting {
             Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
+            Setting::Fresh => drop(FreshReviews::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
+            Setting::Lints => drop(LintRules::of(build)?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
+            Setting::Names => drop(NamesFile::of(build)?),
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
-            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Page => {
                 PageList::of(build)?;
                 PageLook::of(build)?;
@@ -367,12 +763,18 @@ impl Setting {
             Setting::Questions => drop(Questions::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
+            Setting::Research => drop(ResearchToml::of(build)?),
             Setting::Reviews => drop(build.review_task()?),
+            Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
-            Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
+            Setting::Runs => drop(WatchedRows::of(build)?),
+            Setting::Shape => drop(ShapeToml::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
+            Setting::Tests => drop(Runners::of(build)?),
+            Setting::Times => drop(Times::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
+            Setting::Version => drop(Trials::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }
         Ok(())

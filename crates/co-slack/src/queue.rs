@@ -1,7 +1,15 @@
 //! The messages that wait for somebody to settle them, each from the moment it is due.
 
-use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Condvar,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::Whole as _;
 

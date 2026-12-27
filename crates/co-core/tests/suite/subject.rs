@@ -1,7 +1,14 @@
 //! A repository's name parses only as `owner/name` and prints lowercase; a text links one pull request, or none that
 //! can be told; a subject is a PR, a release, a push or the route.
 
-use co_core::{PullRequestRef, Repo, Sha, Subject};
+use co_core::{
+    ChangeName,
+    PullRequestRef,
+    Repo,
+    Sha,
+    Subject,
+};
+use indexmap::IndexMap;
 
 /// `owner/name` in any case reads, and prints lowercase.
 #[test]
@@ -18,7 +25,14 @@ fn a_sha_is_forty_hex_digits() {
     let sha: Sha = "ABCDEF0123".repeat(4).parse().expect("a sha");
     assert_eq!(sha.as_str(), "abcdef0123".repeat(4));
     let forty = format!("../{}", "a".repeat(37));
-    for text in ["", "abc", "../../../escaped", &forty, &"a".repeat(41), &"g".repeat(40)] {
+    for text in [
+        "",
+        "abc",
+        "../../../escaped",
+        &forty,
+        &"a".repeat(41),
+        &"g".repeat(40),
+    ] {
         assert!(text.parse::<Sha>().is_err(), "{text:?}");
     }
 }
@@ -72,6 +86,7 @@ fn a_text_that_links_one_pull_request_names_it() {
 #[test]
 fn each_subject_reads_and_prints_as_written() {
     for text in [
+        "C-0001",
         "https://github.com/acme/site/pull/12",
         "release:acme/site@v1.2.0",
         "push:acme/site@dev-1/fix",
@@ -82,12 +97,40 @@ fn each_subject_reads_and_prints_as_written() {
     }
 }
 
+/// Breaks: take a number without its four digits, or a link of anything but a pull request, for a change; or hash the name
+/// otherwise than the link that it holds, and a map keyed by names finds nothing by a link.
+#[test]
+fn a_change_is_named_by_its_number_or_its_pull_request() {
+    let link = "https://github.com/acme/site/pull/12";
+    let pr: PullRequestRef = link.parse().expect("a link");
+    let names = ["C-0001", link].map(|text| {
+        let name: ChangeName = text.parse().expect("a change");
+        assert_eq!(name.to_string(), text);
+        name
+    });
+    assert_eq!(
+        names.each_ref().map(ChangeName::pull_request),
+        [None, Some(&pr)]
+    );
+    let places: IndexMap<ChangeName, usize> = names.into_iter().zip(0..).collect();
+    assert_eq!(places.get(&pr), Some(&1));
+    for text in [
+        "C-1",
+        "N-0001",
+        "12",
+        "https://github.com/acme/site/issues/12",
+    ] {
+        assert!(text.parse::<ChangeName>().is_err(), "{text:?}");
+    }
+}
+
 /// Break: name the PR link alone, and a release without its tag is told to be a PR's link.
 #[test]
 fn a_text_that_is_no_subject_is_refused_with_each_form() {
     for text in ["release:acme/site", "push:acme/site.git@x", "12", ""] {
         let refused = text.parse::<Subject>().expect_err(text).to_string();
         for form in [
+            "C-<n>",
             "/pull/<n>",
             "release:<owner>/<repo>@<tag>",
             "push:<owner>/<repo>@<branch>",

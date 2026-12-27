@@ -1,16 +1,36 @@
 //! A push to a repository strangers read: git gets a login for it only in a clone whose hook searches what it sends.
 
-use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Build, Command, CommandRunner as _, Env, Refuses, Repo, RepoError, RunError, System};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner as _,
+    Env,
+    Refuses,
+    Repo,
+    RepoError,
+    RunError,
+    System,
+};
 use thiserror::Error;
 
-use crate::ghapp::{AppError, Fields};
-use crate::shim::Public;
+use crate::{
+    ghapp::{
+        AppError,
+        Fields,
+    },
+    shim::Public,
+};
 
 /// How long git has to tell a setting.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -18,8 +38,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// The hooks that a clone of a repository strangers read runs before a push.
 #[derive(Clone, Debug)]
 pub struct PushSearch {
-    /// Those repositories; none where the company has none.
-    public: Option<Public>,
+    /// Those repositories.
+    public: Vec<Repo>,
     /// The folder of the hooks.
     hooks: PathBuf,
 }
@@ -31,7 +51,9 @@ pub enum Unsearched {
     #[error(transparent)]
     Request(#[from] AppError),
     /// git doesn't say which hooks it runs.
-    #[error("a push to {repo} needs its search, and git does not say which hooks it runs: {source}")]
+    #[error(
+        "a push to {repo} needs its search, and git does not say which hooks it runs: {source}"
+    )]
     Unasked {
         /// The repository.
         repo: Repo,
@@ -56,7 +78,7 @@ impl Refuses for Unsearched {}
 
 impl PushSearch {
     /// `public`, whose clones run the hooks in `hooks`.
-    pub fn new(public: Option<Public>, hooks: impl Into<PathBuf>) -> PushSearch {
+    pub fn new(public: Vec<Repo>, hooks: impl Into<PathBuf>) -> PushSearch {
         PushSearch {
             public,
             hooks: hooks.into(),
@@ -66,7 +88,7 @@ impl PushSearch {
     /// The company's, with the hooks in `build`.
     pub fn of(build: &Build) -> Result<PushSearch, RepoError> {
         Ok(PushSearch::new(
-            Public::of(build)?,
+            Public::repos()?,
             build.path().join("git-hooks/program"),
         ))
     }
@@ -78,11 +100,11 @@ impl PushSearch {
             return Ok(());
         };
         let repo: Repo = name.parse().map_err(|_| AppError::NoPath)?;
-        if !self.public.as_ref().is_some_and(|public| public.holds(&repo)) {
+        if !self.public.contains(&repo) {
             return Ok(());
         }
-        let asks = ["git", "config", "--type=path", "--get", "core.hooksPath"].map(str::to_owned);
-        let command = Command::new(asks, TIMEOUT).cwd(cwd).env(env.clone().real());
+        let asks = ["config", "--type=path", "--get", "core.hooksPath"];
+        let command = Command::git(asks, TIMEOUT).cwd(cwd).env(env.clone().real());
         let told = match System::default().run(&command) {
             Ok(done) => String::from_utf8_lossy(&done.stdout).trim_end().to_owned(),
             Err(source) => return Err(Unsearched::Unasked { repo, source }),

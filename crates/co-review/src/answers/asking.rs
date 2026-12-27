@@ -1,27 +1,104 @@
 //! The questions of a change put to its author by `co pr link`, and to the one reviewer that judges the answers by
-//! `co verdict`.
+//! `co verdict`, with the questions of each reviewer's role.
 
-use std::collections::HashMap;
-use std::fmt;
-use std::path::Path;
+use std::{
+    borrow::Cow,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    rc::Rc,
+    slice,
+};
 
-use co_core::{At, DEVELOPER, Decision, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};
-use co_github::GitHub;
-use co_store::called::called;
-use co_store::store::{ReadStore, Store};
-use co_store::task::Tasks as _;
+use co_callers::{
+    Answer,
+    Reaches,
+    Why,
+};
+use co_core::{
+    At,
+    DEVELOPER,
+    Decision,
+    Group,
+    PullRequestRef,
+    Refusal,
+    SECURITY_AUDITOR,
+    Sha,
+};
+use co_github::{
+    Answers,
+    FileDiff,
+    GitHub,
+};
+use co_lints::{
+    Lint,
+    Linted,
+};
+use co_store::{
+    called::called,
+    store::{
+        ReadStore,
+        Store,
+    },
+    task::Tasks as _,
+};
 use indexmap::IndexSet;
 use serde::Serialize;
 
-use super::given::Says;
 use super::{
-    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Given, GivenAnswers, GivenGrounds, Grounds, Half,
-    Judged, Judgement, Question, RowBody, SetName, Standing, Waiting,
+    AddAnswers,
+    AnswerLog,
+    AnswerRow,
+    Answered,
+    AskedHead,
+    AskedHere,
+    AskedPoint,
+    Callers,
+    Followed,
+    GivenAnswers,
+    GivenGrounds,
+    Grounds,
+    Judged,
+    Judgement,
+    NoCallers,
+    Question,
+    RowBody,
+    SetName,
+    Standing,
+    ToldUses,
+    Waiting,
+    bonded::Sides,
+    given::Says,
+    traces::Reached,
 };
-use crate::company::{Company, CompanyError};
-use crate::outside::{CallId, ChangedFile, OutsideCalls, QuestionName};
-use crate::sets::Questions;
-use crate::verdict::Judgment;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    findings::Line,
+    layout::Patch,
+    outside::{
+        CallId,
+        ChangedFile,
+        QuestionName,
+    },
+    scope::Touched,
+    sets::Questions,
+    verdict::Judgment,
+};
+
+mod by_bond;
+mod by_content;
+mod by_trace;
+mod early;
+mod pick;
+mod reviewing;
+
+pub use by_content::ByContent;
+pub use early::AskedTask;
 
 /// A pull request at the head its change is asked about, on the task that links it.
 #[derive(Clone, Copy, Debug)]
@@ -32,13 +109,80 @@ pub struct AskedAt<'a> {
     pub pr: &'a PullRequestRef,
     /// Its head.
     pub sha: &'a Sha,
+    /// Tells what its change reaches.
+    pub callers: &'a dyn Callers,
+    /// What the lints say of the change; none where nobody asked them.
+    pub linted: Option<&'a Linted>,
 }
 
-/// The files of a pull request at its head, each read from GitHub once.
-struct HeadTexts<'a, G> {
+/// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
+/// auditor where one group is the auditor's alone, else a developer.
+fn judge_of(groups: &[Group]) -> &'static str {
+    let auditors = |group: &Group| {
+        !group.is_empty() && group.iter().all(|role| role == SECURITY_AUDITOR)
+    };
+    match groups.iter().any(auditors) {
+        true => SECURITY_AUDITOR,
+        false => DEVELOPER,
+    }
+}
+
+/// A file of a change with its text at the head.
+struct ReadFile<'f> {
+    path: &'f str,
+    patch: Cow<'f, str>,
+    text: String,
+}
+
+impl ReadFile<'_> {
+    fn as_changed(&self) -> ChangedFile<'_> {
+        ChangedFile {
+            path: self.path,
+            patch: &self.patch,
+            text: &self.text,
+        }
+    }
+}
+
+/// The files of a change that somebody reads.
+#[derive(Default)]
+struct Changed<'f> {
+    read: Vec<ReadFile<'f>>,
+    /// Those that GitHub gives no patch or text of.
+    unread: Vec<String>,
+}
+
+/// A commit whose code has no index of who calls whom.
+struct Unindexed {
+    head: Sha,
+    /// Why, where the daemon knows it.
+    why: Option<Why>,
+}
+
+impl fmt::Display for Unindexed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.why {
+            Some(why) => write!(f, "no call paths: {why}"),
+            None => write!(
+                f,
+                "who calls what you changed is not asked: the code has no index at {} yet. Run this again later.",
+                self.head
+            ),
+        }
+    }
+}
+
+/// The files of a pull request at its head, their list and the text of each read from GitHub once.
+pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
     at: AskedAt<'a>,
+    /// What the change does to each file, once it is read; none inside where GitHub cuts the list.
+    files: Option<Option<Rc<[FileDiff]>>>,
     read: HashMap<String, Option<String>>,
+    /// What has no index, where the change can't be followed for want of one.
+    unindexed: Option<Unindexed>,
+    /// What the change reaches, once it is followed.
+    followed: Option<Option<Reaches>>,
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
@@ -46,34 +190,94 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         HeadTexts {
             github,
             at,
+            files: None,
             read: HashMap::new(),
+            unindexed: None,
+            followed: None,
         }
     }
 
-    /// The text of `file`; none where the head has no such file.
-    fn text(&mut self, file: &str) -> Result<Option<&str>, CompanyError> {
-        if !self.read.contains_key(file) {
-            let text = self.github.file_text(&self.at.pr.repo, file, self.at.sha.as_str())?;
-            self.read.insert(file.to_owned(), text);
+    /// What the change does to each file; none where GitHub cuts the list. A file that `reads` leaves out may lack its
+    /// patch.
+    fn files(
+        &mut self,
+        reads: impl Fn(&str) -> bool,
+    ) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
+        if let Some(files) = &self.files {
+            return Ok(files.clone());
         }
-        Ok(self.read.get(file).and_then(Option::as_deref))
+        let mut files = self.github.whole_files(self.at.pr)?;
+        // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes, as of a picture.
+        let lacks = |file: &FileDiff| {
+            file.patch.is_none() && file.moved().is_none() && reads(&file.filename)
+        };
+        match &mut files {
+            None => files = self.compared(),
+            Some(listed) if listed.iter().any(lacks) => {
+                let compared = self.compared().unwrap_or_default().into_iter();
+                let mut patches: HashMap<String, Option<String>> =
+                    compared.map(|file| (file.filename, file.patch)).collect();
+                for file in listed.iter_mut().filter(|file| lacks(file)) {
+                    file.patch = patches.remove(&file.filename).flatten();
+                }
+            }
+            Some(_) => {}
+        }
+        Ok(self.files.insert(files.map(Rc::from)).clone())
     }
 
-    /// What the change asks at the head, with the answers of `log` that end there.
-    fn asked(&mut self, questions: &Questions, log: &AnswerLog) -> Result<AskedHere, CompanyError> {
-        let mut asked = AskedHere {
-            half: self.half(questions, log)?,
-            ..AskedHere::default()
-        };
-        let Some(files) = self.github.whole_files(self.at.pr)? else {
-            asked.unread.push("the files past the end of GitHub's list".to_owned());
-            return Ok(asked);
-        };
-        let mut read = Vec::new();
-        for file in files
+    /// What the change does to each file as a copy of the repository tells it; none where that can't be asked, and the
+    /// log says why.
+    fn compared(&self) -> Option<Vec<FileDiff>> {
+        let AskedAt { pr, sha, .. } = self.at;
+        let tips = self.github.tips(slice::from_ref(pr));
+        let compared = tips.and_then(Answers::whole).and_then(|tips| {
+            let Some(tips) = tips.get(pr).filter(|tips| tips.head == *sha) else {
+                return Ok(None);
+            };
+            let compare = self.github.whole_compare(&pr.repo, &tips.base.tip, sha)?;
+            Ok(Some(compare.files))
+        });
+        compared
+            .inspect_err(|error| {
+                tracing::warn!(%pr, %error, "co: the patches that GitHub leaves out are not read");
+            })
+            .ok()
+            .flatten()
+    }
+
+    /// Reads the text of each of `files` that is not read yet, in one call.
+    fn fetch<'f>(
+        &mut self,
+        files: impl IntoIterator<Item = &'f str>,
+    ) -> Result<(), CompanyError> {
+        let new = files
+            .into_iter()
+            .filter(|file| !self.read.contains_key(*file));
+        let new: Vec<&str> = new.collect::<BTreeSet<&str>>().into_iter().collect();
+        if !new.is_empty() {
+            let AskedAt { pr, sha, .. } = self.at;
+            self.read
+                .extend(self.github.file_texts(&pr.repo, &new, sha.as_str())?);
+        }
+        Ok(())
+    }
+
+    /// Those of `files` that `reads` names, but for a move alone, with their texts at the head, which are read together
+    /// with `beside`.
+    fn changed<'f>(
+        &mut self,
+        files: &'f [FileDiff],
+        reads: impl Fn(&str) -> bool,
+        beside: impl Iterator<Item = &'f str>,
+    ) -> Result<Changed<'f>, CompanyError> {
+        let changed = files
             .iter()
-            .filter(|file| file.moved().is_none() && questions.reads(&file.filename))
-        {
+            .filter(|file| file.moved().is_none() && reads(&file.filename));
+        let held = changed.clone().filter(|file| file.status != "removed");
+        self.fetch(held.map(|file| file.filename.as_str()).chain(beside))?;
+        let mut found = Changed::default();
+        for file in changed {
             let path = file.filename.as_str();
             // A file that the change removes has no text at the head.
             let removed = file.status == "removed";
@@ -82,27 +286,115 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
                 false => self.text(path)?.map(str::to_owned),
             };
             match (file.patch.as_deref(), text) {
-                (Some(patch), Some(text)) => read.push((path, patch, text)),
+                (Some(patch), Some(text)) => {
+                    let patch = Patch {
+                        path,
+                        text: patch,
+                        head: &text,
+                    }
+                    .beside_layout();
+                    if !patch.is_empty() {
+                        found.read.push(ReadFile { path, patch, text });
+                    }
+                }
                 _ if removed => {}
-                _ => asked.unread.push(path.to_owned()),
+                _ => found.unread.push(path.to_owned()),
             }
         }
-        let read: Vec<ChangedFile<'_>> = read
-            .iter()
-            .map(|(path, patch, text)| ChangedFile { path, patch, text })
-            .collect();
-        asked.points = questions.points(&read, asked.half);
+        Ok(found)
+    }
+
+    /// The text of `file`; none where the head has no such file.
+    fn text(&mut self, file: &str) -> Result<Option<&str>, CompanyError> {
+        self.fetch([file])?;
+        Ok(self.read.get(file).and_then(Option::as_deref))
+    }
+
+    /// What the change reaches, where its author or a reviewer is asked about that.
+    fn reaches(&mut self, questions: &Questions) -> Option<&Reaches> {
+        questions.ways().or(questions.traces())?;
+        if self.followed.is_none() {
+            let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
+                Some(Answer::Reaches(reaches)) => Some(reaches),
+                Some(Answer::NoIndex {
+                    why: Some(Why::NoCode),
+                    ..
+                }) => None,
+                Some(Answer::NoIndex { head, why }) => {
+                    self.unindexed = Some(Unindexed { head, why });
+                    None
+                }
+                None => None,
+            };
+            self.followed = Some(reaches);
+        }
+        self.followed.as_ref()?.as_ref()
+    }
+
+    /// Who uses the names of the change outside the code; none where the settings tell nobody or nobody can look here.
+    fn uses(&self, questions: &Questions) -> Option<ToldUses> {
+        let told = questions.uses()?;
+        let found = self.at.callers.uses(self.at.pr, self.at.sha, &told.past)?;
+        Some(ToldUses {
+            found,
+            most: told.most,
+        })
+    }
+
+    /// What the change asks at the head, with the answers of `log` that end there; `reaches` is what it reaches.
+    fn asked(
+        &mut self,
+        questions: &Questions,
+        log: &AnswerLog,
+        reaches: Option<&Reaches>,
+    ) -> Result<AskedHere, CompanyError> {
+        let mut asked = AskedHere::default();
+        if !questions.by_files() {
+            asked.scopes = Some(Vec::new());
+            return Ok(asked);
+        }
+        let Some(files) = self.files(|path| questions.reads(path))? else {
+            asked
+                .unread
+                .push("the files past the end of GitHub's list".to_owned());
+            asked.scopes = Some(Vec::new());
+            return Ok(asked);
+        };
+        let answers = log.answers(self.at.sha);
+        // What an answer given before points to is read with what the change holds.
+        let shown = answers.values().filter_map(|(grounds, _)| match grounds {
+            Grounds::Shown { at, .. } => Some(at.file.as_str()),
+            Grounds::Cannot(_) => None,
+        });
+        let telling = questions.telling(files.iter().map(|file| file.filename.as_str()));
+        let beside = shown.chain(telling.iter().map(String::as_str));
+        let changed = self.changed(&files, |path| questions.reads(path), beside)?;
+        asked.unread.extend(changed.unread);
+        let read: Vec<ChangedFile<'_>> =
+            changed.read.iter().map(ReadFile::as_changed).collect();
+        let touched = questions.touched(&read, &self.read);
+        asked.points = questions.points(&read, &touched);
+        if let Some(reaches) = reaches {
+            let (points, followed) = Followed::of(reaches, questions.ways());
+            asked.points.extend(points);
+            asked.followed = Some(followed);
+        }
+        asked.scopes = Some(Touched::scopes(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
             place.keep_new(&log.touched(set));
         }
         asked.limit = questions.at_once(files.iter().map(|file| file.changes).sum());
-        for (question, (grounds, _)) in log.answers(self.at.sha) {
-            let same = |point: &&AskedPoint| point.set == question.set && point.place.id() == question.place;
+        for (question, (grounds, _)) in answers {
+            let same = |point: &&AskedPoint| {
+                point.set == question.set && point.place.id() == question.place
+            };
             let Some(point) = asked.points.iter().find(same) else {
                 continue;
             };
             let gone = match grounds {
-                Grounds::Shown { at, .. } => !self.text(&at.file)?.is_some_and(|text| at.stands_in(text)),
+                Grounds::Shown { at, .. } => {
+                    !self.text(&at.file)?.is_some_and(|text| at.stands_in(text))
+                }
                 Grounds::Cannot(_) => false,
             };
             if gone || !point.place.touched().is_empty() {
@@ -112,26 +404,18 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         Ok(asked)
     }
 
-    /// The half of the lot the pull request is in: the one it was first asked in, else the one its branch draws.
-    fn half(&self, questions: &Questions, log: &AnswerLog) -> Result<Option<Half>, CompanyError> {
-        if questions.by_lot().is_none() {
-            return Ok(None);
-        }
-        if let Some(first) = log.first() {
-            return Ok(first.half);
-        }
-        let pr = self
-            .github
-            .pull_request(Some(&self.at.pr.to_string()), None, Path::new("."))?;
-        Ok(Some(Half::of(&pr.head_branch)))
-    }
-
     /// The grounds `given` names, its shown line found at the head.
-    fn grounds(&mut self, given: &Given, grounds: &GivenGrounds) -> Result<Grounds, CompanyError> {
+    fn grounds(
+        &mut self,
+        given: &impl fmt::Display,
+        grounds: &GivenGrounds,
+    ) -> Result<Grounds, CompanyError> {
         match grounds {
             GivenGrounds::Cannot(why) => Ok(Grounds::Cannot(why.to_string())),
             GivenGrounds::Shown { file, line } => {
-                let at = self.text(file)?.and_then(|text| CallId::of(file, text, *line));
+                let at = self
+                    .text(file)?
+                    .and_then(|text| CallId::of(file, text, *line));
                 let at = at.ok_or_else(|| {
                     Refusal::new(format!(
                         "{given}: shown {file}:{line} is no line with text at {}",
@@ -155,24 +439,70 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(Questions::of(self.build)?)
     }
 
-    /// The answers' log of the pull request, and what its head asks where no line of it says so yet.
+    /// The answers' log of the pull request, and what its head asks where no line of it says so yet, or where the change
+    /// was not followed up its callers or not read by the lints there and now is, or the other side of a bond, read as
+    /// `sides` says, is another.
     fn asked_at<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
+        sides: Sides,
     ) -> Result<(AnswerLog, Option<AskedHere>), CompanyError> {
-        let AskedAt { task_id, pr, sha } = texts.at;
+        let AskedAt {
+            task_id, pr, sha, ..
+        } = texts.at;
         let log = AnswerLog::of(self.store.as_ref(), task_id, pr)?;
-        let asked = match log.at(sha) {
-            Some(_) => None,
-            None => Some(texts.asked(questions, &log)?),
+        let here = log.here(sha);
+        let followed = here.is_some_and(|here| here.followed.is_some());
+        let reaches = if followed {
+            None
+        } else {
+            texts.reaches(questions).cloned()
         };
+        let asked = match (here, &reaches) {
+            (Some(_), None) => None,
+            _ => Some(texts.asked(questions, &log, reaches.as_ref())?),
+        };
+        let asked = AskedHere::linted(asked, here, texts.at.linted, &questions.lints);
+        let (sides, bonds) = match questions.bonds().filter(|_| sides != Sides::Unread) {
+            Some(asked) => (sides, self.sides_of(texts.github, pr, &asked.name)?),
+            None => (Sides::Unread, Vec::new()),
+        };
+        let asked = AskedHere::bonded(asked, here, bonds, sides);
         Ok((log, asked))
     }
 
+    /// How each question stands at the head of `texts`, one that was not asked there yet worked out and not recorded.
+    fn head_now<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        questions: &Questions,
+        sides: Sides,
+    ) -> Result<Option<AskedHead>, CompanyError> {
+        let at = texts.at;
+        let (mut log, asked) = self.asked_at(texts, questions, sides)?;
+        log.0
+            .extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
+        Ok(log.at(at.sha))
+    }
+
+    /// Whether nobody of the staff wrote the pull request at `at`: its author reads no question of `co`, so none is put.
+    pub(crate) fn by_outsider(&self, at: AskedAt<'_>) -> Result<bool, CompanyError> {
+        Ok(self
+            .store
+            .as_ref()
+            .load(at.task_id)?
+            .outside
+            .contains_key(at.pr))
+    }
+
     /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
-    /// approves back.
-    pub(crate) fn unjudged(&self, github: &impl GitHub, at: AskedAt<'_>) -> Result<Option<String>, CompanyError> {
+    /// approves back, and none for a change from outside the staff.
+    pub(crate) fn unjudged(
+        &self,
+        github: &impl GitHub,
+        at: AskedAt<'_>,
+    ) -> Result<Option<String>, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         if let Some(why) = unread {
             tracing::warn!(%why, "the sets of questions do not read; a merge waits for none of them");
@@ -180,18 +510,38 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(questions) = questions.filter(Questions::held) else {
             return Ok(None);
         };
-        let (mut log, asked) = self.asked_at(&mut HeadTexts::new(github, at), &questions)?;
-        log.0.extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
-        let waits = log.at(at.sha).and_then(|head| head.waits());
+        if self.by_outsider(at)? {
+            return Ok(None);
+        }
+        let mut texts = HeadTexts::new(github, at);
+        let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
+        // GitHub is asked for the files only where a lint that asks has not looked.
+        let unlooked = head
+            .as_ref()
+            .map_or_else(Vec::new, |head| questions.lints.unlooked(&head.lints));
+        if !unlooked.is_empty()
+            && let Some(files) = texts.files(|path| questions.reads(path))?
+        {
+            let files = files.iter().map(|file| file.filename.as_str());
+            if let Some(names) = Lint::over(&unlooked, files) {
+                return Ok(Some(format!(
+                    "these lints did not look at its newest version: {names}: co pr link {} {}",
+                    at.task_id, at.pr
+                )));
+            }
+        }
+        let holds =
+            |question: &Question| questions.holds(&question.set, &question.question);
+        let waits = head.and_then(|head| head.waits(holds));
         Ok(waits.map(|waits| match waits {
             Waiting::Unanswered(open) => format!(
-                "{} question(s) on its calls to other services wait for the author's answers: co pr link {} {}",
+                "{} question(s) on what it calls or what the lints find wait for the author's answers: co pr link {} {}",
                 open.len(),
                 at.task_id,
                 at.pr
             ),
             Waiting::Unjudged(open) => format!(
-                "{} answer(s) on its calls to other services wait for the reviewer's judgement",
+                "{} answer(s) on what it calls or what the lints find wait for the reviewer's judgement",
                 open.len()
             ),
         }))
@@ -210,13 +560,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
 impl Company<'_, Store> {
     /// What the change at `at` is asked, from its log or from GitHub, and then in its log.
-    fn ask<G: GitHub>(&self, texts: &mut HeadTexts<'_, G>, questions: &Questions) -> Result<AskedHead, CompanyError> {
+    fn ask<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        questions: &Questions,
+        sides: Sides,
+    ) -> Result<AskedHead, CompanyError> {
         let at = texts.at;
-        if let (_, Some(asked)) = self.asked_at(texts, questions)? {
+        if let (_, Some(asked)) = self.asked_at(texts, questions, sides)? {
             self.store.write(|write| {
                 // Another command may have asked at this head since.
-                if AnswerLog::of(&*write, at.task_id, at.pr)?.at(at.sha).is_none() {
-                    write.add_task_rows(at.task_id, &[self.row(at, RowBody::Asked(asked))], "asked")?;
+                let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
+                let more = |here: &AskedHere| {
+                    here.followed.is_none() && asked.followed.is_some()
+                        || !asked.lints.is_subset(&here.lints)
+                        || sides != Sides::Unread && !asked.bonds().eq(here.bonds())
+                };
+                if log.here(at.sha).is_none_or(more) {
+                    write.add_answers(
+                        at.task_id,
+                        &[self.row(at, RowBody::Asked(asked.clone()))],
+                        "asked",
+                    )?;
                 }
                 Ok::<_, CompanyError>(())
             })?;
@@ -225,22 +590,32 @@ impl Company<'_, Store> {
     }
 
     /// What the log holds asked at `at`, with `more` after its lines.
-    fn head(&self, at: AskedAt<'_>, more: &[AnswerRow]) -> Result<AskedHead, CompanyError> {
+    fn head(
+        &self,
+        at: AskedAt<'_>,
+        more: &[AnswerRow],
+    ) -> Result<AskedHead, CompanyError> {
         let mut log = AnswerLog::of(self.store.as_ref(), at.task_id, at.pr)?;
         log.0.extend_from_slice(more);
-        log.at(at.sha)
-            .ok_or_else(|| Refusal::new(format!("nothing is asked of {} at {}", at.pr, at.sha)).into())
+        log.at(at.sha).ok_or_else(|| {
+            Refusal::new(format!("nothing is asked of {} at {}", at.pr, at.sha)).into()
+        })
     }
 
-    fn log(&self, at: AskedAt<'_>, body: RowBody, kind: &str) -> Result<(), CompanyError> {
+    fn log(
+        &self,
+        at: AskedAt<'_>,
+        body: RowBody,
+        kind: &str,
+    ) -> Result<(), CompanyError> {
         let row = self.row(at, body);
         self.store
-            .write(|write| Ok(write.add_task_rows(at.task_id, &[row], kind)?))
+            .write(|write| write.add_answers(at.task_id, slice::from_ref(&row), kind))
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
-    /// where no questions are on. The questions past the limit come with `all`. In `told` a head that can't be asked is
-    /// a line of it, unless `given` would be lost.
+    /// where no questions are on, or nobody of the staff wrote it. The questions past the limit come with `all`. In
+    /// `told` a head that can't be asked is a line of it, unless `given` would be lost.
     pub fn ask_author(
         &self,
         github: &impl GitHub,
@@ -250,20 +625,51 @@ impl Company<'_, Store> {
     ) -> Result<String, CompanyError> {
         let Some(questions) = self.questions_asked()? else {
             return match given {
-                Some(_) => Err(Refusal::new("no questions are on, so no answer is recorded.").into()),
+                Some(_) => Err(Refusal::new(
+                    "no questions are on, so no answer is recorded.",
+                )
+                .into()),
                 None => Ok(String::new()),
             };
         };
+        if self.by_outsider(at)? {
+            return match given {
+                Some(_) => Err(Refusal::new(format!(
+                    "nobody of the staff wrote {}, so its author is asked nothing and no answer is recorded.",
+                    at.pr
+                ))
+                .into()),
+                None => Ok(String::new()),
+            };
+        }
         let mut texts = HeadTexts::new(github, at);
-        let mut head = match self.ask(&mut texts, &questions) {
-            Err(why) if !questions.held() && given.is_none() => return Ok(NotAsked(&why).to_string()),
+        // An answer speaks of the commit that its author was shown.
+        let sides = match given {
+            Some(_) => Sides::AsPut,
+            None => Sides::Newest,
+        };
+        let mut head = match self.ask(&mut texts, &questions, sides) {
+            Err(why) if !questions.held() && given.is_none() => {
+                return Ok(NotAsked(&why).to_string())
+            }
             asked => asked?,
         };
         if let Some(given) = given {
             let task = self.store.load(at.task_id)?;
-            if task.prs.get(at.pr).map(String::as_str) != Some(task.member_id(&self.session.id)) {
-                return Err(Refusal::new(format!("only the author of {} answers for it.", at.pr)).into());
+            if task.prs.get(at.pr).map(String::as_str)
+                != Some(task.member_id(&self.session.id))
+            {
+                return Err(Refusal::new(format!(
+                    "only the author of {} answers for it.",
+                    at.pr
+                ))
+                .into());
             }
+            let grounds = given.answers.iter().filter_map(|given| match &given.says {
+                Says::Answer(GivenGrounds::Shown { file, .. }) => Some(file.as_str()),
+                _ => None,
+            });
+            texts.fetch(grounds)?;
             let mut answers: Vec<Answered> = Vec::new();
             for given in &given.answers {
                 let Says::Answer(grounds) = &given.says else {
@@ -273,21 +679,41 @@ impl Company<'_, Store> {
                     .into());
                 };
                 let (to, _) = head.named(given).map_err(Refusal::new)?;
+                if to.set == SetName::lints()
+                    && matches!(grounds, GivenGrounds::Shown { .. })
+                {
+                    return Err(Refusal::new(format!(
+                        "{given}: what a lint finds is mended, or `cannot` says why the code stays"
+                    ))
+                    .into());
+                }
                 if answers.iter().any(|answer| answer.to == *to) {
                     return Err(Refusal::new(format!("{given}: answered twice")).into());
                 }
                 let grounds = texts.grounds(given, grounds)?;
                 self.clean(&grounds.to_string())?;
                 answers.push(Answered {
+                    compared: head.side_of(to).cloned(),
                     to: to.clone(),
                     grounds,
-                    mended: given.mended.clone(),
+                    mended: given
+                        .mended
+                        .as_ref()
+                        .map(|named| named.of(github, at.pr))
+                        .transpose()?,
                 });
             }
-            self.log(at, RowBody::Answered { answers }, "answered")?;
+            if let Some(named) = &given.stricter {
+                self.log(at, head.stricter(named)?, "stricter")?;
+            }
+            if !answers.is_empty() {
+                self.log(at, RowBody::Answered { answers }, "answered")?;
+            }
             head = self.head(at, &[])?;
         }
         let asked = AskedOfAuthor {
+            unindexed: texts.unindexed.as_ref(),
+            uses: given.is_none().then(|| texts.uses(&questions)).flatten(),
             task_id: at.task_id,
             pr: at.pr,
             questions: &questions,
@@ -299,15 +725,32 @@ impl Company<'_, Store> {
 
     /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
     /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
-    /// judgements. Nothing for any other verdict, and for one that does not stand at the live head.
-    pub fn weigh(&self, github: &impl GitHub, asked: &Judgment<'_>) -> Result<Weighed, CompanyError> {
+    /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
+    /// live head; `linted` gives what the lints say of it, asked for the one that judges alone.
+    pub fn weigh(
+        &self,
+        github: &impl GitHub,
+        asked: &Judgment<'_>,
+        linted: impl FnOnce() -> Option<Linted>,
+    ) -> Result<Weighed, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         let mut weighed = match questions {
-            Some(questions) => self.weigh_by(github, asked, &questions)?,
+            Some(questions) => {
+                let mut weighed = self.weigh_by(github, asked, linted, &questions)?;
+                if weighed.refused.is_none() {
+                    let owned = self.weigh_reviewer(github, asked, &questions);
+                    weighed.said.push_str(&owned.said);
+                    weighed.judged.extend(owned.rows);
+                    weighed.refused = owned.refused;
+                }
+                weighed
+            }
             None => Weighed::default(),
         };
         if let Some(why) = unread {
-            weighed.said.push_str(&format!("no set of questions is read: {why}\n"));
+            weighed
+                .said
+                .push_str(&format!("no set of questions is read: {why}\n"));
         }
         Ok(weighed)
     }
@@ -317,11 +760,12 @@ impl Company<'_, Store> {
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
+        linted: impl FnOnce() -> Option<Linted>,
         questions: &Questions,
     ) -> Result<Weighed, CompanyError> {
-        let Some(calls) = &questions.calls else {
+        if questions.calls.is_none() && !questions.lints.ask() {
             return Ok(Weighed::default());
-        };
+        }
         let (Some(pr), Some(sha)) = (asked.subject.pull_request(), asked.sha) else {
             return Ok(Weighed::default());
         };
@@ -335,41 +779,64 @@ impl Company<'_, Store> {
         }
         let reviewer = self.reviewer(pr, asked.on_behalf)?;
         let task = &reviewer.task;
-        let auditors = |group: &Vec<String>| !group.is_empty() && group.iter().all(|role| role == SECURITY_AUDITOR);
-        let judge = match live.required.iter().any(auditors) {
-            true => SECURITY_AUDITOR,
-            false => DEVELOPER,
-        };
-        let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
-        if reviewer.role.as_str() != judge || author.is_none_or(|author| *author == reviewer.member) {
+        if task.outside.contains_key(pr) {
             return match given {
                 [] => Ok(Weighed::default()),
-                _ => Err(Refusal::new(format!("answers: the {} judges the author's answers", called(judge))).into()),
+                _ => Err(Refusal::new(format!(
+                    "answers: nobody of the staff wrote {pr}, so its author gave none to judge; give what you found as a \
+                     finding"
+                ))
+                .into()),
             };
         }
+        let judge = judge_of(&live.required);
+        let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
+        if reviewer.role.as_str() != judge
+            || author.is_none_or(|author| *author == reviewer.member)
+        {
+            return match given {
+                [] => Ok(Weighed::default()),
+                _ => Err(Refusal::new(format!(
+                    "answers: the {} judges the author's answers",
+                    called(judge)
+                ))
+                .into()),
+            };
+        }
+        let linted = linted();
+        let linted = linted.as_ref();
         let at = AskedAt {
             task_id: asked.task_id,
             pr,
             sha,
+            callers: &NoCallers,
+            linted,
         };
-        let mut head = match self.ask(&mut HeadTexts::new(github, at), questions) {
-            Err(why) if !questions.held() => {
-                return Ok(Weighed {
-                    said: NotAsked(&why).to_string(),
-                    ..Weighed::default()
-                });
-            }
-            asked => asked?,
-        };
+        let mut head =
+            match self.ask(&mut HeadTexts::new(github, at), questions, Sides::Unread) {
+                Err(why) if !questions.held() => {
+                    return Ok(Weighed {
+                        said: NotAsked(&why).to_string(),
+                        ..Weighed::default()
+                    });
+                }
+                asked => asked?,
+            };
         let mut judgements: Vec<Judged> = Vec::new();
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         for given in given {
             let Says::Judgement(judgement) = given.says else {
-                return Err(Refusal::new(format!("{given}: the author answers; you give held or finding")).into());
+                return Err(Refusal::new(format!(
+                    "{given}: the author answers; you give held or finding"
+                ))
+                .into());
             };
             let (of, standing) = head.named(given).map_err(Refusal::new)?;
             if *standing == Standing::Open {
-                return Err(Refusal::new(format!("{given}: the author has not answered it")).into());
+                return Err(Refusal::new(format!(
+                    "{given}: the author has not answered it"
+                ))
+                .into());
             }
             if judgements.iter().any(|judged| judged.of == *of) {
                 return Err(Refusal::new(format!("{given}: judged twice")).into());
@@ -377,7 +844,10 @@ impl Company<'_, Store> {
             if let Judgement::Finding(number) = judgement
                 && !(1..=findings).contains(&number)
             {
-                return Err(Refusal::new(format!("{given}: this review has no finding {number}")).into());
+                return Err(Refusal::new(format!(
+                    "{given}: this review has no finding {number}"
+                ))
+                .into());
             }
             judgements.push(Judged {
                 of: of.clone(),
@@ -390,23 +860,42 @@ impl Company<'_, Store> {
             head = self.head(at, &judged)?;
         }
         let mut weighed = Weighed {
-            said: head.unread().to_string(),
+            said: format!(
+                "{}{}",
+                head.unread(),
+                linted.and_then(Linted::unread).unwrap_or_default()
+            ),
             judged,
             ..Weighed::default()
         };
         if decision != Some(Decision::Approve) {
             return Ok(weighed);
         }
+        let files = live.files.iter().map(String::as_str);
+        let unlooked = questions.lints.unlooked(&head.lints);
+        if let Some(names) = Lint::over(&unlooked, files) {
+            weighed.refused = Some(Refusal::new(format!(
+                "approve refused: an approve waits for what these lints find, and they did not look at {sha}: {names}. Record \
+                 it again in a minute, or have the author run `co pr link {} {pr}`.",
+                asked.task_id
+            )));
+            return Ok(weighed);
+        }
         let unasked = head.unasked();
         if !unasked.is_empty() {
-            let names: Vec<String> = unasked.iter().map(QuestionName::to_string).collect();
+            let names: Vec<String> =
+                unasked.iter().map(QuestionName::to_string).collect();
             weighed.said.push_str(&format!(
                 "approved without {} question(s) about calls past the limit: {}\n",
                 names.len(),
                 names.join(", ")
             ));
         }
-        let Some(waits) = head.waits() else {
+        let holds =
+            |question: &Question| questions.holds(&question.set, &question.question);
+        let held = head.waits(holds);
+        let is_held = held.is_some();
+        let Some(waits) = held.or_else(|| head.waits(Question::is_judged)) else {
             return Ok(weighed);
         };
         let author = author.map(String::as_str).unwrap_or_default();
@@ -414,10 +903,9 @@ impl Company<'_, Store> {
         let lists = Lists {
             head: &head,
             waits: &waits,
-            calls,
             questions,
         };
-        if !questions.held() {
+        if !is_held {
             weighed.said = format!("{}not held up: {lists}", weighed.said);
             return Ok(weighed);
         }
@@ -444,7 +932,7 @@ impl Company<'_, Store> {
 pub struct Weighed {
     /// What the reviewer reads beside its verdict; empty for nothing.
     pub said: String,
-    /// Why the approve is not recorded.
+    /// Why the verdict is not recorded.
     pub refused: Option<Refusal>,
     /// Whom the refusal waits for, and what it is told.
     pub rings: Option<Ring>,
@@ -479,9 +967,12 @@ struct Unread<'h>(&'h [String]);
 
 impl fmt::Display for Unread<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0
-            .iter()
-            .try_for_each(|file| writeln!(f, "not read for the questions: {file}, GitHub gives no patch"))
+        self.0.iter().try_for_each(|file| {
+            writeln!(
+                f,
+                "not read for the questions: {file}, GitHub gives no patch"
+            )
+        })
     }
 }
 
@@ -489,30 +980,72 @@ impl AskedHead {
     fn unread(&self) -> Unread<'_> {
         Unread(&self.unread)
     }
+
+    /// The author's word that the functions `named` got stricter; refused for one that is none of those it was shown.
+    fn stricter(&self, named: &[Line]) -> Result<RowBody, Refusal> {
+        let functions: Vec<String> = named.iter().map(Line::to_string).collect();
+        let reached = self
+            .followed
+            .as_ref()
+            .map_or(&[][..], |followed| &followed.reached);
+        let known = |name: &&String| reached.iter().any(|reached| reached.name == **name);
+        match functions.iter().find(|name| !known(name)) {
+            Some(unknown) => Err(Refusal::new(format!(
+                "stricter: {unknown} is no changed function that callers reach"
+            ))),
+            None => Ok(RowBody::Stricter { functions }),
+        }
+    }
 }
 
 /// What a reviewer reads of an approve that waits.
 struct Lists<'h> {
     head: &'h AskedHead,
     waits: &'h Waiting,
-    calls: &'h OutsideCalls,
     questions: &'h Questions,
 }
 
 impl fmt::Display for Lists<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let waiting = |question: &Question| match self.waits {
-            Waiting::Unanswered(open) | Waiting::Unjudged(open) => open.contains(question),
+            Waiting::Unanswered(open) | Waiting::Unjudged(open) => {
+                open.contains(question)
+            }
         };
+        let (Waiting::Unanswered(open) | Waiting::Unjudged(open)) = self.waits;
+        let of = |set: SetName| open.iter().any(|question| question.set == set);
+        let (calls, lints) = (of(SetName::calls()), of(SetName::lints()));
         match self.waits {
             Waiting::Unanswered(_) => {
-                writeln!(f, "calls to other services wait for their author's answers.")?;
+                if calls {
+                    writeln!(
+                        f,
+                        "calls to other services wait for their author's answers."
+                    )?;
+                }
+                if lints {
+                    writeln!(
+                        f,
+                        "what the lints find waits for its author: a mend, or why the code stays."
+                    )?;
+                }
             }
-            Waiting::Unjudged(_) => writeln!(
-                f,
-                "judge each answer with \"answers\" in the findings file: held, or the number of a finding.\n{}\n",
-                self.calls.reviewer.trim()
-            )?,
+            Waiting::Unjudged(_) => {
+                writeln!(
+                    f,
+                    "judge each answer with \"answers\" in the findings file: held, or the number of a finding."
+                )?;
+                if let Some(settings) = self.questions.calls.as_ref().filter(|_| calls) {
+                    writeln!(f, "{}", settings.reviewer.trim())?;
+                }
+                if lints {
+                    writeln!(
+                        f,
+                        "Of what a lint finds: open the place. Does the reason hold in this code?"
+                    )?;
+                }
+                writeln!(f)?;
+            }
         }
         if let Waiting::Unjudged(open) = self.waits {
             Texts {
@@ -523,20 +1056,29 @@ impl fmt::Display for Lists<'_> {
         }
         let mut shape = None;
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
-            let mut open = questions.iter().filter(|(question, _)| waiting(question)).peekable();
+            let mut open = questions
+                .iter()
+                .filter(|(question, _)| waiting(question))
+                .peekable();
             if open.peek().is_none() {
                 continue;
             }
             match self.waits {
                 Waiting::Unanswered(_) => {
-                    let names: Vec<String> = open.map(|(question, _)| question.question.to_string()).collect();
+                    let names: Vec<String> = open
+                        .map(|(question, _)| question.question.to_string())
+                        .collect();
                     writeln!(f, "{number}. {place}: {}", names.join(", "))?;
                 }
                 Waiting::Unjudged(_) => {
                     writeln!(f, "{number}. {place}")?;
                     for (question, standing) in open {
                         if let Standing::Answered(grounds) = standing {
-                            writeln!(f, "   {} of {}: {grounds}", question.question, question.set)?;
+                            writeln!(
+                                f,
+                                "   {} of {}: {grounds}",
+                                question.question, question.set
+                            )?;
                             shape.get_or_insert(Held {
                                 set: &question.set,
                                 place: number,
@@ -558,6 +1100,44 @@ impl fmt::Display for Lists<'_> {
     }
 }
 
+/// The calls of a change whose author is asked nothing, for the reviewer that would judge the answers; empty for none.
+struct ToRead<'h> {
+    head: &'h AskedHead,
+    questions: &'h Questions,
+}
+
+impl fmt::Display for ToRead<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.head.unread().fmt(f)?;
+        let of_calls = |question: &Question| question.set == SetName::calls();
+        let mut asked = self.head.questions(|_| true);
+        asked.retain(of_calls);
+        if asked.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "This change calls other services, and its author, who is not of the staff, is asked nothing about them. Look \
+             at each call yourself, and give what you find as a finding:"
+        )?;
+        Texts {
+            questions: self.questions,
+            open: &asked,
+        }
+        .fmt(f)?;
+        for (place, questions) in &self.head.points {
+            let names = questions.iter().filter(|(question, _)| of_calls(question));
+            let names: Vec<String> = names
+                .map(|(question, _)| question.question.to_string())
+                .collect();
+            if !names.is_empty() {
+                writeln!(f, "- {place}: {}", names.join(", "))?;
+            }
+        }
+        writeln!(f)
+    }
+}
+
 /// The text of each question in `open`, a line each.
 struct Texts<'h> {
     questions: &'h Questions,
@@ -566,9 +1146,17 @@ struct Texts<'h> {
 
 impl fmt::Display for Texts<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: IndexSet<&QuestionName> = self.open.iter().map(|question| &question.question).collect();
-        for name in names {
-            if let Some(text) = self.questions.text(name) {
+        let names: IndexSet<(bool, &QuestionName)> = self
+            .open
+            .iter()
+            .map(|question| (question.set == SetName::lints(), &question.question))
+            .collect();
+        for (of_lint, name) in names {
+            let text = match of_lint {
+                true => self.questions.lints.question(name.as_str()),
+                false => self.questions.text(name),
+            };
+            if let Some(text) = text {
                 writeln!(f, "{name}: {text}")?;
             }
         }
@@ -591,7 +1179,27 @@ struct Blank<'h> {
     set: &'h SetName,
     place: Vec<usize>,
     question: &'h QuestionName,
-    shown: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shown: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cannot: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared: Option<&'static str>,
+}
+
+impl<'h> Blank<'h> {
+    /// That of `question` about the place `number`, with the one field that its set's answers hold.
+    fn of(set: &'h SetName, number: usize, question: &'h QuestionName) -> Blank<'h> {
+        let (lint, bond) = (*set == SetName::lints(), *set == SetName::bonds());
+        Blank {
+            set,
+            place: vec![number],
+            question,
+            shown: (!lint && !bond).then_some(""),
+            cannot: lint.then_some(""),
+            compared: bond.then_some(""),
+        }
+    }
 }
 
 /// What `co pr link` prints of a change's questions: those still open, with the text of each, and the list to fill.
@@ -602,11 +1210,28 @@ struct AskedOfAuthor<'h> {
     head: &'h AskedHead,
     /// Whether the questions past the limit are printed too.
     all: bool,
+    /// What has no index, for want of which the change is not followed.
+    unindexed: Option<&'h Unindexed>,
+    /// Who uses its names; none beside answers, whose author was told.
+    uses: Option<ToldUses>,
 }
 
 impl fmt::Display for AskedOfAuthor<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.head.unread().fmt(f)?;
+        if let Some(unindexed) = self.unindexed {
+            writeln!(f, "{unindexed}")?;
+        }
+        if let Some(followed) = &self.head.followed {
+            followed.fmt(f)?;
+        }
+        if let Some(uses) = &self.uses {
+            uses.fmt(f)?;
+        }
+        if self.questions.traces().is_some() {
+            Unmarked(self).fmt(f)?;
+        }
+        MovedOn(self).fmt(f)?;
         let open = self.head.questions(|standing| *standing == Standing::Open);
         let (later, open): (Vec<_>, Vec<_>) = open
             .into_iter()
@@ -623,7 +1248,13 @@ impl fmt::Display for AskedOfAuthor<'_> {
             return later.fmt(f);
         }
         let of_calls = |question: &Question| question.set == SetName::calls();
-        if let Some(calls) = self.questions.calls.as_ref().filter(|_| open.iter().any(of_calls)) {
+        let of_lints = |question: &Question| question.set == SetName::lints();
+        if let Some(calls) = self
+            .questions
+            .calls
+            .as_ref()
+            .filter(|_| open.iter().any(of_calls))
+        {
             let example = &calls.example;
             writeln!(
                 f,
@@ -636,8 +1267,20 @@ impl fmt::Display for AskedOfAuthor<'_> {
                 example.why
             )?;
         }
-        if let Some(sets) = self.questions.sets.as_ref().filter(|_| !open.iter().all(of_calls)) {
+        if let Some(sets) = self
+            .questions
+            .sets
+            .as_ref()
+            .filter(|_| !open.iter().all(|one| of_calls(one) || of_lints(one)))
+        {
             writeln!(f, "{}\n", sets.author.trim())?;
+        }
+        if open.iter().any(of_lints) {
+            writeln!(
+                f,
+                "A lint names places of this change. Mend each: at the next head it is gone, and nobody asks again. Where \
+                 the code is right as it stands, `cannot` says why.\n"
+            )?;
         }
         Texts {
             questions: self.questions,
@@ -647,19 +1290,18 @@ impl fmt::Display for AskedOfAuthor<'_> {
         let mut blanks: Vec<Blank<'_>> = Vec::new();
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut names = Vec::new();
-            for (question, _) in questions.iter().filter(|(question, _)| open.contains(question)) {
+            for (question, _) in questions
+                .iter()
+                .filter(|(question, _)| open.contains(question))
+            {
                 names.push(question.question.to_string());
-                match blanks
-                    .iter_mut()
-                    .find(|blank| *blank.set == question.set && *blank.question == question.question)
-                {
+                match blanks.iter_mut().find(|blank| {
+                    *blank.set == question.set && *blank.question == question.question
+                }) {
                     Some(blank) => blank.place.push(number),
-                    None => blanks.push(Blank {
-                        set: &question.set,
-                        place: vec![number],
-                        question: &question.question,
-                        shown: "",
-                    }),
+                    None => {
+                        blanks.push(Blank::of(&question.set, number, &question.question))
+                    }
                 }
             }
             if names.is_empty() {
@@ -682,6 +1324,61 @@ impl fmt::Display for AskedOfAuthor<'_> {
             blanks.join(",\n")
         )?;
         later.fmt(f)
+    }
+}
+
+/// The answers about bonds whose other side moved since, each with the entry of a new one; nothing for none.
+struct MovedOn<'a, 'h>(&'a AskedOfAuthor<'h>);
+
+impl fmt::Display for MovedOn<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let MovedOn(AskedOfAuthor {
+            task_id, pr, head, ..
+        }) = self;
+        if head.moved.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "What you compared with has moved since. Where your answer no longer holds, `co pr link {task_id} {pr} \
+             --answers -` takes a new one:"
+        )?;
+        let bonds = SetName::bonds();
+        for moved in &head.moved {
+            let blank = Blank::of(&bonds, moved.place, &moved.question);
+            let blank = serde_json::to_string(&blank).map_err(|_| fmt::Error)?;
+            writeln!(f, "{moved}: {blank}")?;
+        }
+        writeln!(f)
+    }
+}
+
+/// The changed functions that callers reach, for their author to name those that got stricter; nothing once it did.
+struct Unmarked<'a, 'h>(&'a AskedOfAuthor<'h>);
+
+impl fmt::Display for Unmarked<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unmarked(AskedOfAuthor {
+            task_id, pr, head, ..
+        }) = self;
+        let reached = head
+            .followed
+            .as_ref()
+            .map_or(&[][..], |followed| &followed.reached);
+        if head.marked || reached.is_empty() {
+            return Ok(());
+        }
+        let reached: Vec<String> = reached
+            .iter()
+            .map(|Reached { name, entries }| format!("`{name}` ({entries})"))
+            .collect();
+        writeln!(
+            f,
+            "Which of these functions refuses more than before, or answers otherwise? The reviewers follow its callers. In \
+             brackets: how many entry points lead to it.\n{}\n`co pr link {task_id} {pr} --answers -` takes \
+             {{\"stricter\": [\"<name>\"]}}, with an empty list for none of them.\n",
+            reached.join(", ")
+        )
     }
 }
 

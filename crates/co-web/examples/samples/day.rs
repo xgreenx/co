@@ -1,11 +1,30 @@
 //! `page.day`: what happened in one morning.
 
-use co_core::daemon::Serves as _;
-use co_core::{Blocker, Created, Moved, Orbit, PrLinked, PrSettled, PrState, Taken};
+use co_core::{
+    Blocker,
+    Created,
+    Moved,
+    Orbit,
+    PrLinked,
+    PrSettled,
+    PrState,
+    TakeSaid,
+    Taken,
+    daemon::Serves as _,
+};
 use co_fixtures::tasks::pull;
-use co_page::day::{Ask, Day, Days};
+use co_page::day::{
+    Ask,
+    Day,
+    Days,
+};
 
-use crate::{Company, LEAD, MEMBERS, Outcome};
+use crate::{
+    Company,
+    LEAD,
+    MEMBERS,
+    Outcome,
+};
 
 /// A session the staff no longer knows.
 const GONE: &str = "local_gone";
@@ -18,20 +37,26 @@ pub(crate) fn sample() -> Outcome<Day> {
     let created = |title: &str| Created {
         title: title.into(),
         repos: vec!["acme/shop".into()],
+        differs: None,
     };
     for (task, title) in [
         ("T-0001", "Garden shop"),
         ("T-0003", "Recipe book for cook@example.com"),
         ("T-0009", "Town map"),
     ] {
-        company.log(task, "2026-05-01T07:00:00+00:00", LEAD, created(title).into())?;
+        company.log(
+            task,
+            "2026-05-01T07:00:00+00:00",
+            LEAD,
+            created(title).into(),
+        )?;
     }
     let link = PrLinked {
-        url: pull(PULL),
+        url: pull(PULL).into(),
         author: String::new(),
     };
     let merged = PrSettled {
-        url: pull(PULL),
+        url: pull(PULL).into(),
         state: PrState::Merged,
     };
     let next = Moved {
@@ -54,6 +79,7 @@ pub(crate) fn sample() -> Outcome<Day> {
         row: "Map".into(),
         repos: Vec::new(),
         word: None,
+        said: TakeSaid::default(),
     };
     for (task, minute, session, body) in [
         ("T-0001", "00", DEV, link.into()),
@@ -63,7 +89,12 @@ pub(crate) fn sample() -> Outcome<Day> {
         ("T-0003", "30", DEV, question.into()),
         ("T-0009", "40", DEV, map.into()),
     ] {
-        company.log(task, &format!("2026-05-04T07:{minute}:00+00:00"), session, body)?;
+        company.log(
+            task,
+            &format!("2026-05-04T07:{minute}:00+00:00"),
+            session,
+            body,
+        )?;
     }
     let route = Days {
         staff: company.staff(),

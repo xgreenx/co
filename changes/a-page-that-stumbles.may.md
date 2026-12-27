@@ -1,1 +1,0 @@
-- **The owner's page may tell of its own faults:** a signed-in browser sends an error, a failed promise, a lost drawing of the space or a slow answer to a press to `/stumble`, as names, places and numbers alone. Each is a line in the log of `co page`. `stumbles` in `page.toml`, if set, names the member or the role that is told once of each new place.

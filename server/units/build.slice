@@ -1,0 +1,7 @@
+[Unit]
+Description=All machines of the build server together
+
+[Slice]
+# The server has 125 GB; the rest is for itself. At the limit the kernel ends a machine, never sshd or door.py.
+MemoryMax=110G
+MemorySwapMax=0

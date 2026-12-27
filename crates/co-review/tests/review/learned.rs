@@ -1,9 +1,16 @@
 //! `co memory learned`: a member of a task says what it learned on it, a note of its own or nothing.
 
-use co_core::{Learned, NoteId};
+use co_core::{
+    Learned,
+    NoteId,
+};
 use co_store::task::Tasks;
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+};
 
 impl Desk {
     /// `key` naming the note `id` on the staffed task: how many events the task's log holds after it.
@@ -29,7 +36,9 @@ fn a_member_names_a_note_it_wrote() -> Outcome {
         .learned(&desk.task, Learned { note: Some(id) })
         .refused();
     assert!(taken.contains("dry-developer's note"), "{taken}");
-    let task = desk.co("developer").learned(&desk.task, Learned { note: Some(id) })?;
+    let task = desk
+        .co("developer")
+        .learned(&desk.task, Learned { note: Some(id) })?;
     let notes: Vec<NoteId> = task
         .learned
         .get("local_developer")

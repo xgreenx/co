@@ -1,11 +1,24 @@
 //! A task's open pull requests.
 
-use co_core::{At, MemberName, Repo};
-use co_store::task::{NoCarry, Task, Who};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    MemberName,
+    Repo,
+};
+use co_store::task::{
+    NoCarry,
+    Task,
+    Who,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::link::PrLink;
-use crate::reader::Reader;
+use crate::{
+    link::PrLink,
+    reader::Reader,
+};
 
 /// A pull request a task links that is neither merged nor closed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,8 +34,11 @@ pub struct OpenPr {
     /// Whose move it is.
     #[serde(rename = "move")]
     pub next: Next,
-    /// Since when.
-    pub since: At,
+    /// Always none: a time that moves with each event of the request would send the task's whole entry in `page.stream`
+    /// again. The field stays while a page's samples hold it, since `co` serves no page that reads what it doesn't answer.
+    pub since: Option<At>,
+    /// The plan rows it is for, by their ids, in the order named.
+    pub rows: Vec<String>,
 }
 
 /// Who acts next on an open pull request, as the task's log tells: an approval that a merge of the base carries over
@@ -56,7 +72,10 @@ impl Reader {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let mut open = Vec::new();
-        for (pr, session) in &task.prs {
+        for (name, session) in &task.prs {
+            let Some(pr) = name.pull_request() else {
+                continue;
+            };
             let Ok(turn) = turns.turn(pr);
             let Some(turn) = turn else {
                 continue;
@@ -67,17 +86,27 @@ impl Reader {
             let registered_by = self.member(session);
             let by = registered_by.as_ref().map(MemberName::as_str);
             let url = pr.to_string();
-            if self.screen.names([task.id.as_str(), &url].into_iter().chain(by), repos) {
+            if self
+                .screen
+                .names([task.id.as_str(), &url].into_iter().chain(by), repos)
+            {
                 continue;
             }
-            let PrLink { owner, repo, number } = PrLink::from(pr.clone());
+            let PrLink {
+                owner,
+                repo,
+                number,
+            } = PrLink::from(pr.clone());
+            let rows = task.rows_of(pr).iter();
+            let rows = rows.filter(|row| !self.screen.names([row.as_str()], repos));
             open.push(OpenPr {
                 owner,
                 repo,
                 number,
                 registered_by,
                 next,
-                since: turn.since,
+                since: None,
+                rows: rows.cloned().collect(),
             });
         }
         open

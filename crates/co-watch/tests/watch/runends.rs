@@ -1,19 +1,57 @@
 //! Each member hears once that its hold of the machine's queue began and how its run there ended.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::At;
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::Part;
-use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, What};
-use co_watch::duty::Passed;
-use co_watch::runends::RunEnds;
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    At,
+    Build,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        record::{
+            Sent,
+            Wake,
+        },
+        room::Part,
+    },
+};
+use co_run::{
+    End,
+    Entry,
+    GRACE,
+    InTurn,
+    Lane,
+    Out,
+    Place,
+    Runs,
+    SlowServer,
+    USUAL_BACK,
+    What,
+};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    runends::RunEnds,
+    runners::Runners,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
-use crate::duties::Desk;
+use crate::{
+    duties::Desk,
+    places::Leaves as _,
+};
 
 const NOW: &str = "2026-12-18T00:00:00+00:00";
 const ADA: &str = "dry-ada";
@@ -40,13 +78,16 @@ impl Case {
     }
 
     fn add_command(&self, owner: &str, command: &[&str]) -> Place {
-        self.runs.add(Case::what(owner, command), now()).expect("a place")
+        self.runs
+            .add(Case::what(owner, command), now())
+            .expect("a place")
     }
 
     fn what(owner: &str, command: &[&str]) -> What {
         What {
             owner: owner.to_owned(),
             task: None,
+            row: None,
             repo: None,
             clone: PathBuf::from("/work/engine"),
             folder: PathBuf::new(),
@@ -58,32 +99,61 @@ impl Case {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
+            in_turn: None,
+            github: None,
         }
     }
 
-    /// Ends a run as its process does: its file says how, then its lock goes.
+    /// Ends a run a minute ago, which nothing else joins any more.
     fn end(&self, place: Place, end: End) {
+        self.end_at("2026-12-17T23:59:00+00:00", place, end);
+    }
+
+    /// Ends a run at `when` as its process does: its file says how, then its lock goes.
+    fn end_at(&self, when: &str, place: Place, end: End) {
         let mut entry: Entry = place.entry().clone();
-        entry.ended = Some(now());
+        entry.ended = Some(when.parse().expect("a moment"));
         entry.end = Some(end);
         let file = self.folder.path().join(format!("{}.json", entry.id));
-        fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
-        drop(place);
+        fs::write(file, serde_json::to_string(&entry).expect("a document"))
+            .expect("its file");
+        self.runs.leaves(place);
     }
 
     /// Whom a pass told, and what.
     fn told(&self) -> Vec<(String, String)> {
+        let sent = self.sent().into_iter();
+        sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
+    }
+
+    /// The messages of a pass.
+    fn sent(&self) -> Vec<Sent> {
+        self.pass().0
+    }
+
+    /// The messages of a pass, and the duty after it.
+    fn pass(&self) -> (Vec<Sent>, RunEnds) {
         let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
         let runs = self.runs.clone();
         let room = Arc::clone(&self.desk.room);
-        let Passed::Told(ids) = self.desk.duties.turn(&mut RunEnds { runs, staff, room }) else {
+        let due = None;
+        let mut duty = RunEnds {
+            runs,
+            build: Build::compiled(),
+            staff,
+            room,
+            due,
+        };
+        let Passed::Told(ids) = self.desk.duties.turn(&mut duty) else {
             panic!("the pass did not run")
         };
-        ids.into_iter()
+        let sent = ids
+            .into_iter()
             .map(|id| self.desk.room.logged(id))
-            .map(|sent| (sent.to.join(" "), sent.text))
-            .collect()
+            .collect();
+        (sent, duty)
     }
 
     /// The text of the one notice after a run of `command` with this output ended.
@@ -99,13 +169,113 @@ impl Case {
     /// The notice of run `id`, which stands as `state`.
     fn notice(&self, id: u64, state: &str) -> Vec<(String, String)> {
         let log = self.runs.log(id);
-        let text = format!("**Run {id} {state}:** `cargo test`; its output: {}", log.display());
+        let text = format!(
+            "**Run {id} {state}:** `cargo test`; its output: {}",
+            log.display()
+        );
         vec![("local_ada".to_owned(), text)]
     }
 }
 
+/// How a run of `cargo test` ended that printed nothing.
+const UNCOUNTED: &str = "passed, its output does not tell how many tests ran";
+
 fn now() -> At {
     NOW.parse().expect("a moment")
+}
+
+/// Breaks: tell each end by itself; count the minute anew at each end, or let the next pass come after it; or keep an end
+/// though nothing else of its member is open.
+#[test]
+fn ends_within_a_minute_are_one_message_while_others_are_open() {
+    let case = Case::new();
+    let [first, second, third, last] = [ADA; 4].map(|owner| case.add(owner));
+    let texts = |notices: &[(u64, &str)]| -> Vec<String> {
+        let each = notices
+            .iter()
+            .flat_map(|(id, state)| case.notice(*id, state));
+        vec![each.map(|(_, text)| text).collect::<Vec<_>>().join("\n\n")]
+    };
+    let pass = |at: &str| -> (Vec<String>, Duration) {
+        case.desk.at(at);
+        let (sent, duty) = case.pass();
+        let every = duty.every(at.parse().expect("a moment"));
+        (sent.into_iter().map(|sent| sent.text).collect(), every)
+    };
+    let failed = "failed, exit code 101";
+    pass("2026-12-18T00:00:00+00:00");
+    case.end_at("2026-12-18T00:00:00+00:00", first, End::Failed(Some(101)));
+    let within = |seconds| (Vec::<String>::new(), Duration::from_secs(seconds));
+    assert_eq!(pass("2026-12-18T00:00:10+00:00"), within(50));
+    case.end_at("2026-12-18T00:00:40+00:00", second, End::Failed(Some(101)));
+    assert_eq!(pass("2026-12-18T00:00:40+00:00"), within(20));
+    assert_eq!(
+        pass("2026-12-18T00:01:00+00:00").0,
+        texts(&[(1, failed), (2, failed)])
+    );
+
+    case.end_at("2026-12-18T00:02:00+00:00", third, End::Failed(Some(101)));
+    assert_eq!(pass("2026-12-18T00:02:00+00:00"), within(60));
+    case.end_at("2026-12-18T00:02:05+00:00", last, End::Passed);
+    assert_eq!(
+        pass("2026-12-18T00:02:05+00:00").0,
+        texts(&[(3, failed), (4, UNCOUNTED)])
+    );
+}
+
+/// Breaks: tell each passed run by itself; keep it past a failed one, past the last one, or for a run of another member;
+/// or forget it as the next pass comes.
+#[test]
+fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() {
+    let case = Case::new();
+    let [first, second, third, fourth, other] =
+        [ADA, ADA, ADA, ADA, "dev"].map(|owner| case.add(owner));
+    let texts = |notices: &[(u64, &str)]| -> Vec<(String, String)> {
+        let each = notices
+            .iter()
+            .flat_map(|(id, state)| case.notice(*id, state));
+        let text: Vec<String> = each.map(|(_, text)| text).collect();
+        vec![("local_ada".to_owned(), text.join("\n\n"))]
+    };
+    assert_eq!(case.told(), []);
+    case.end(first, End::Passed);
+    assert_eq!(case.told(), []);
+    assert_eq!(case.told(), []);
+    case.end(second, End::Failed(Some(101)));
+    assert_eq!(
+        case.told(),
+        texts(&[(1, UNCOUNTED), (2, "failed, exit code 101")])
+    );
+    case.end(third, End::Passed);
+    assert_eq!(case.told(), []);
+    case.end(fourth, End::Passed);
+    assert_eq!(case.told(), texts(&[(3, UNCOUNTED), (4, UNCOUNTED)]));
+    assert_eq!(case.told(), []);
+    drop(other);
+}
+
+/// Breaks: wake a member at each passed run while it waits for one in another clone; or let a failed one, the last one or
+/// one beside a hold of the queue ride too, and the member rests with its answer in.
+#[test]
+fn a_passed_run_wakes_its_owner_once_none_of_its_others_is_open() {
+    let case = Case::new();
+    let [second, third] = [ADA, ADA].map(|owner| case.add(owner));
+    let elsewhere = What {
+        clone: PathBuf::from("/work/pages"),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    let first = case.runs.add(elsewhere, now()).expect("a place");
+    let other = case.add("dev");
+    let wakes = || -> Vec<Wake> { case.sent().iter().map(Sent::wakes).collect() };
+    wakes();
+    case.end(first, End::Passed);
+    assert_eq!(wakes(), [Wake::Ride]);
+    case.end(second, End::Failed(Some(101)));
+    assert_eq!(wakes(), [Wake::Now]);
+    let hold = case.add_command(ADA, &[]);
+    case.end(third, End::Passed);
+    assert_eq!(wakes(), [Wake::Now]);
+    drop((hold, other));
 }
 
 /// Break: send each run's end as a message of its own.
@@ -114,11 +284,18 @@ fn the_runs_of_a_member_that_ended_by_one_pass_are_one_message() {
     let case = Case::new();
     let places = [case.add(ADA), case.add(ADA)];
     assert_eq!(case.told(), []);
-    for (place, end) in places.into_iter().zip([End::Passed, End::Failed(Some(101))]) {
+    for (place, end) in places
+        .into_iter()
+        .zip([End::Passed, End::Failed(Some(101))])
+    {
         case.end(place, end);
     }
     let [(ada, text)] = case.told().try_into().expect("one message");
-    let each = [case.notice(1, "passed"), case.notice(2, "failed, exit code 101")].concat();
+    let each = [
+        case.notice(1, UNCOUNTED),
+        case.notice(2, "failed, exit code 101"),
+    ]
+    .concat();
     let each: Vec<String> = each.into_iter().map(|(_, text)| text).collect();
     assert_eq!((ada.as_str(), text), ("local_ada", each.join("\n\n")));
 }
@@ -141,7 +318,7 @@ fn a_member_hears_once_how_its_run_ended() {
     // One that came and went between two passes.
     let quick = case.add(ADA);
     case.end(quick, End::Passed);
-    assert_eq!(case.told(), case.notice(3, "passed"));
+    assert_eq!(case.told(), case.notice(3, UNCOUNTED));
 }
 
 #[test]
@@ -149,7 +326,7 @@ fn a_member_hears_that_its_run_died() {
     let case = Case::new();
     let place = case.add(ADA);
     assert_eq!(case.told(), []);
-    drop(place);
+    case.runs.leaves(place);
     assert_eq!(case.told(), case.notice(1, "died"));
 }
 
@@ -164,10 +341,15 @@ fn a_run_taken_out_is_told_unless_its_owner_did_it() {
             why: "answered".to_owned(),
             at: now(),
         };
-        case.runs.take_out(place.id(), &out, GRACE).expect("it is out");
-        drop(place);
+        case.runs
+            .take_out(place.id(), &out, GRACE)
+            .expect("it is out");
+        case.runs.leaves(place);
     }
-    assert_eq!(case.told(), case.notice(2, "taken out by dry-manager: answered"));
+    assert_eq!(
+        case.told(),
+        case.notice(2, "taken out by dry-manager: answered")
+    );
 }
 
 /// Breaks: tell it at each pass; or tell it before the hold's turn came.
@@ -180,14 +362,159 @@ fn a_member_hears_once_that_its_hold_began() {
     entry.started = Some(now());
     entry.what.part = Some(SignedDuration::from_mins(20));
     let file = case.folder.path().join("1.json");
-    fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
+    fs::write(file, serde_json::to_string(&entry).expect("a document"))
+        .expect("its file");
     let end = At::from(Timestamp::from(now()) + SignedDuration::from_mins(20));
-    let text = format!("**Your hold 1 of the queue has begun:** nothing starts here until {end}.");
+    let text = format!(
+        "**Your hold 1 of the queue has begun:** nothing starts here until {end}."
+    );
     assert_eq!(case.told(), [("local_ada".to_owned(), text)]);
     assert_eq!(case.told(), []);
 }
 
 /// Break: write the command and the log for each run, and a hold's owner reads two empty marks and an empty log's path.
+/// Breaks: tell of it at each pass, before it is long, or of a run in the main lane; or give a quiet run no more time.
+#[test]
+fn a_member_hears_once_that_its_run_keeps_the_short_lane() {
+    for (lane, quiet, minutes, told) in [
+        (Lane::Short, false, 4, false),
+        (Lane::Short, false, 5, true),
+        (Lane::Short, true, 19, false),
+        (Lane::Short, true, 20, true),
+        (Lane::Main, false, 60, false),
+    ] {
+        let case = Case::new();
+        let of = |owner| What {
+            lane,
+            ..Case::what(owner, &["cargo", "test"])
+        };
+        let [run, _behind] =
+            [ADA, "dev"].map(|owner| case.runs.add(of(owner), now()).expect("a place"));
+        let mut entry: Entry = run.entry().clone();
+        entry.quiet = quiet;
+        entry.started =
+            Some((Timestamp::from(now()) - SignedDuration::from_mins(minutes)).into());
+        let file = case.folder.path().join(format!("{}.json", entry.id));
+        fs::write(file, serde_json::to_string(&entry).expect("a document"))
+            .expect("its file");
+        let text = format!(
+            "**Run 1 may hang:** it has had the short lane for {minutes} minutes, and 1 run waits behind it. Look at its \
+             output, and end it if it hangs: `co run out 1 --because …`."
+        );
+        let expected = if told {
+            vec![("local_ada".to_owned(), text)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(
+            case.told(),
+            expected,
+            "{lane}, quiet {quiet}, {minutes} minutes"
+        );
+        assert_eq!(case.told(), []);
+    }
+}
+
+/// Breaks: tell a run under ten minutes; take another command's time for its own; count a quiet run; look back at every
+/// run that is kept; or tell it at each pass.
+#[test]
+fn a_member_hears_once_that_its_run_takes_far_longer_than_usual() {
+    for (before, usual, quiet, minutes, since, told) in [
+        (5, 4, false, 12, 0, true),
+        (5, 4, false, 11, 0, false),
+        (5, 1, false, 9, 0, false),
+        (5, 4, true, 60, 0, false),
+        (4, 4, false, 60, 0, false),
+        (5, 4, false, 60, USUAL_BACK, false),
+    ] {
+        let case = Case::new();
+        let went = |place: &Place, minutes: i64| {
+            let mut entry: Entry = place.entry().clone();
+            entry.started = Some(
+                (Timestamp::from(now()) - SignedDuration::from_mins(minutes)).into(),
+            );
+            entry.quiet = quiet;
+            entry
+        };
+        let write = |entry: &Entry| {
+            let file = case.folder.path().join(format!("{}.json", entry.id));
+            fs::write(file, serde_json::to_string(entry).expect("a document"))
+                .expect("its file");
+        };
+        for (command, minutes) in [("test", usual), ("bench", 60)]
+            .into_iter()
+            .flat_map(|one| vec![one; before])
+        {
+            let place = case.add_command(ADA, &["cargo", command]);
+            write(&Entry {
+                ended: Some(now()),
+                end: Some(End::Passed),
+                ..went(&place, minutes)
+            });
+            case.runs.leaves(place);
+        }
+        if since > 0 {
+            // The queue gives the number after the one in this file.
+            fs::write(case.folder.path().join("order"), since.to_string())
+                .expect("the last number");
+        }
+        let run = case.add(ADA);
+        write(&went(&run, minutes));
+        let texts: Vec<String> = case.told().into_iter().map(|(_, text)| text).collect();
+        let slow = format!(
+            "**Run {} is slow:** it has gone for {minutes} minutes, and the same command usually takes {usual} minutes here.",
+            run.id()
+        );
+        let of = format!(
+            "{before} of {usual} minutes {since} runs before, quiet {quiet}, {minutes} minutes: {texts:?}"
+        );
+        assert_eq!(
+            texts.iter().any(|text| text.starts_with(&slow)),
+            told,
+            "{of}"
+        );
+        assert_eq!(texts.len(), usize::from(told), "{of}");
+        assert_eq!(case.told(), [], "{of}");
+    }
+}
+
+/// Breaks: tell of the same server at each run; or of a second one never.
+#[test]
+fn a_lead_hears_once_of_each_cache_on_the_slow_cores() {
+    let case = Case::new();
+    case.desk.hire("local_lead", "dry-lead", "team-lead");
+    let passes_by = |pid| {
+        let run = case.add(ADA);
+        let mut entry: Entry = run.entry().clone();
+        entry.slow_server = Some(SlowServer {
+            port: 4228,
+            pid,
+            since: Some(now()),
+            taken: 4229,
+        });
+        let file = case.folder.path().join(format!("{}.json", entry.id));
+        fs::write(file, serde_json::to_string(&entry).expect("a document"))
+            .expect("its file");
+        let told = case.told();
+        (run, told)
+    };
+    let (_first, told) = passes_by(71);
+    let text = format!(
+        "**The compiler's cache on port 4228 is in the background class,** so all it compiles goes on the slow cores: \
+         process 71, started at {}. Run 1 took port 4229 in its place, as each run does while it stands. Whoever started it \
+         ends it.",
+        now()
+    );
+    let [(_, said)] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert_eq!(*said, text);
+    let (_second, told) = passes_by(71);
+    assert_eq!(told, []);
+    let (_third, told) = passes_by(72);
+    assert_eq!(told.len(), 1, "{told:?}");
+}
+
 #[test]
 fn a_hold_somebody_else_ended_is_told_without_a_command() {
     let case = Case::new();
@@ -198,9 +525,12 @@ fn a_hold_somebody_else_ended_is_told_without_a_command() {
         why: "enough".to_owned(),
         at: now(),
     };
-    case.runs.take_out(hold.id(), &out, GRACE).expect("it is out");
-    drop(hold);
-    let text = "**Run 1 taken out by dry-manager: enough.** It was your hold of the queue.";
+    case.runs
+        .take_out(hold.id(), &out, GRACE)
+        .expect("it is out");
+    case.runs.leaves(hold);
+    let text =
+        "**Run 1 taken out by dry-manager: enough.** It was your hold of the queue.";
     assert_eq!(case.told(), [("local_ada".to_owned(), text.to_owned())]);
 }
 
@@ -227,13 +557,31 @@ fn a_run_of_nobody_on_the_staff_is_told_to_nobody() {
     assert_eq!(case.told(), []);
 }
 
+/// Break: tell the staff alone, and a session that a task names and nobody hired, as the first one of a new company,
+/// never hears how its runs ended.
+#[test]
+fn a_run_of_a_task_s_member_whom_nobody_hired_is_told_to_its_session() {
+    let case = Case::new();
+    for owner in ["dry-security-auditor", "local_security-auditor"] {
+        let place = case.add(owner);
+        case.told();
+        case.end(place, End::Passed);
+        let told = case.told();
+        assert_eq!(told.len(), 1, "{owner}: {told:?}");
+        assert_eq!(told[0].0, "local_security-auditor", "{owner}");
+    }
+}
+
 /// Breaks: name every test; leave out how many ran; or name a page's test by its file alone.
 #[test]
 fn a_failed_run_names_its_tests() {
     let case = Case::new();
-    let failed: String = (1..=6).map(|n| format!("test turns::t{n} ... FAILED\n")).collect();
-    let cargo =
-        format!("test turns::stops ... ok\n{failed}\ntest result: FAILED. 1 passed; 6 failed; 0 ignored; 0 measured\n");
+    let failed: String = (1..=6)
+        .map(|n| format!("test turns::t{n} ... FAILED\n"))
+        .collect();
+    let cargo = format!(
+        "test turns::stops ... ok\n{failed}\ntest result: FAILED. 1 passed; 6 failed; 0 ignored; 0 measured\n"
+    );
     let command = Case::what(ADA, &["cargo", "test"]);
     assert_eq!(
         case.told_of(command, &cargo, End::Failed(Some(101))),
@@ -256,12 +604,41 @@ fn a_failed_run_names_its_tests() {
     );
 }
 
+/// Breaks: leave the last line out, and its owner looks for where it hung; or quote one whose output may be private.
+#[test]
+fn a_run_that_fell_silent_is_told_with_its_last_line() {
+    let case = Case::new();
+    let output = "running 1 test\n\u{1b}[1mtest turns::waits\u{1b}[0m has been running for over 60 seconds\n\n";
+    let silent = || End::Silent(SignedDuration::from_mins(10));
+    let command = Case::what(ADA, &["cargo", "test"]);
+    assert_eq!(
+        case.told_of(command, output, silent()),
+        format!(
+            "**Run 1 ended: it said nothing for 10m:** `cargo test`; its last line: test turns::waits has been running for \
+             over 60 seconds; its output: {}",
+            case.runs.log(1).display()
+        )
+    );
+    let private = What {
+        front: Some("logs".to_owned()),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    assert!(
+        !case
+            .told_of(private, output, silent())
+            .contains("turns::waits")
+    );
+}
+
 /// Break: leave out a count of nothing, and a name that no test has reads as a pass.
 #[test]
 fn a_passed_run_says_how_many_tests_ran() {
     let case = Case::new();
-    let result =
-        |passed: u8| format!("test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n");
+    let result = |passed: u8| {
+        format!(
+            "test result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n"
+        )
+    };
     for (output, ran) in [
         (result(0) + &result(0), ", no test ran"),
         (result(1) + &result(0), ", 1 test ran"),
@@ -270,10 +647,17 @@ fn a_passed_run_says_how_many_tests_ran() {
             "     Summary [   0.018s] 5 tests run: 5 passed, 0 skipped\n".to_owned(),
             ", 5 tests ran",
         ),
-        ("  1 flaky\n  49 passed (52.9s)\n".to_owned(), ", 50 tests ran"),
-        ("    Finished `dev` profile\n".to_owned(), ""),
+        (
+            "  1 flaky\n  49 passed (52.9s)\n".to_owned(),
+            ", 50 tests ran",
+        ),
+        (
+            "    Finished `dev` profile\n".to_owned(),
+            ", its output does not tell how many tests ran",
+        ),
     ] {
-        let text = case.told_of(Case::what(ADA, &["cargo", "test"]), &output, End::Passed);
+        let text =
+            case.told_of(Case::what(ADA, &["cargo", "test"]), &output, End::Passed);
         let (_, end) = text.split_once(" passed").expect("it passed");
         assert!(
             end.starts_with(&format!("{ran}:** `cargo test`; its output: ")),
@@ -282,17 +666,180 @@ fn a_passed_run_says_how_many_tests_ran() {
     }
 }
 
+/// The logs are what each program printed over a few small tests, or over none. Breaks: count a skipped test or a test's own
+/// parts; read a run of none as one that tells nothing; or let a run pass without a word that its tests are not counted.
+#[test]
+fn the_settings_tell_how_other_runners_count() {
+    let case = Case::new();
+    let untold = ", its output does not tell how many tests ran";
+    for (command, output, ran) in [
+        ("pytest", include_str!("logs/pytest.log"), ", 2 tests ran"),
+        (
+            "pytest -q",
+            include_str!("logs/pytest-q.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "pytest -k nothing",
+            include_str!("logs/pytest-none.log"),
+            ", no test ran",
+        ),
+        (
+            "pytest",
+            include_str!("logs/pytest-empty.log"),
+            ", no test ran",
+        ),
+        (
+            "python3 -m unittest",
+            include_str!("logs/unittest.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "python3 -m unittest",
+            include_str!("logs/unittest-none.log"),
+            ", no test ran",
+        ),
+        ("npm test", include_str!("logs/jest.log"), ", 2 tests ran"),
+        (
+            "npx jest nothing",
+            include_str!("logs/jest-none.log"),
+            ", no test ran",
+        ),
+        (
+            "go test -v ./...",
+            include_str!("logs/go.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "pnpm test",
+            include_str!("logs/vitest.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "vitest run lid --passWithNoTests",
+            include_str!("logs/vitest-none.log"),
+            ", no test ran",
+        ),
+        (
+            "pnpm -r test",
+            "packages/door test:       Tests  26 passed (26)\n\
+             packages/oven test:       Tests  1 failed | 15 passed | 6 skipped (22)\n",
+            ", 42 tests ran",
+        ),
+        (
+            "forge test",
+            include_str!("logs/forge.log"),
+            ", 3 tests ran",
+        ),
+        (
+            "forge test --match-contract Lid",
+            include_str!("logs/forge-none.log"),
+            ", no test ran",
+        ),
+        ("go test ./...", "ok  \texample.com/oven\t0.671s\n", untold),
+        ("node_modules/.bin/jest", "", untold),
+        ("cargo test --no-run", "", ""),
+        ("cargo check", "", ""),
+    ] {
+        let words: Vec<&str> = command.split(' ').collect();
+        let text = case.told_of(Case::what(ADA, &words), output, End::Passed);
+        let (_, end) = text.split_once(" passed").expect("it passed");
+        assert!(
+            end.starts_with(&format!("{ran}:** `{command}`; ")),
+            "{text}"
+        );
+    }
+    let failed = End::Failed(Some(1));
+    let text = case.told_of(Case::what(ADA, &["go", "test"]), "", failed);
+    assert!(text.contains("failed, exit code 1:**"), "{text}");
+}
+
+/// Break: take a row that says both ways or neither, or a `number` that holds none.
+#[test]
+fn a_runner_says_one_way_in_which_it_counts() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert!(Runners::of(&build).is_ok(), "no file");
+    for (row, why) in [
+        ("", "needs either"),
+        ("summary = 'a'", "needs either"),
+        ("summary = 'a'\nnumber = '(b)'\neach = 'c'", "needs either"),
+        ("summary = 'a'\nnumber = 'b'", "has no group"),
+        ("each = '('", "regex parse error"),
+    ] {
+        let text = format!("[[runner]]\nname = \"oven\"\n{row}\n");
+        fs::write(folder.path().join("tests.toml"), text).expect("the settings");
+        let error = Runners::of(&build).expect_err(row).to_string();
+        assert!(error.contains(why), "{row}: {error}");
+    }
+}
+
+/// Breaks: leave the program out; name one of a build that did not pass.
+#[test]
+fn a_build_s_owner_hears_where_its_program_is() {
+    let case = Case::new();
+    let run = case.add_command(ADA, &["cargo", "build"]);
+    case.told();
+    let folder = case.folder.path().join("1.programs");
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(folder.join("engine"), "").expect("a program");
+    case.end(run, End::Passed);
+    let [(_, text)] = case.told().try_into().expect("one notice");
+    let built = format!(
+        "**Run 1 passed:** `cargo build`; it built `{}`; its output: ",
+        folder.join("engine").display()
+    );
+    assert!(text.starts_with(&built), "{text}");
+
+    let cut = case.add_command(ADA, &["cargo", "build"]);
+    case.told();
+    fs::rename(&folder, case.folder.path().join("2.programs")).expect("its programs");
+    case.end(cut, End::Failed(Some(101)));
+    let [(_, text)] = case.told().try_into().expect("one notice");
+    assert!(!text.contains("it built"), "{text}");
+}
+
+/// Break: say nothing of what the run found, or count the guards that a test noticed.
+#[test]
+fn a_run_that_switched_guards_off_tells_how_many_no_test_missed() {
+    let case = Case::new();
+    let what = What {
+        in_turn: Some(InTurn {
+            tree: "a".repeat(40).parse().expect("a tree"),
+            option: "--word".to_owned(),
+            first: "0".to_owned(),
+            words: ["1", "2", "3"].map(str::to_owned).into(),
+        }),
+        ..Case::what(ADA, &["forge", "test"])
+    };
+    let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 missed\n3 unsure\n";
+    let text = case.told_of(what.clone(), log, End::Passed);
+    let says =
+        "no test misses 1 of the 3 guards that it switched off, and 1 were not tried";
+    assert!(text.contains(says), "{text}");
+    let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 noticed\n3 noticed\n";
+    let text = case.told_of(what, log, End::Passed);
+    assert!(
+        text.contains("a test misses each of the 3 guards"),
+        "{text}"
+    );
+}
+
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run
 /// over what is private.
 #[test]
-fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_private() {
+fn a_run_that_does_not_compile_tells_its_first_error_unless_it_may_read_what_is_private()
+{
     let case = Case::new();
     let output = "\u{1b}[1m\u{1b}[91merror[E0063]\u{1b}[0m: missing\u{7} field `lid`\n  --> crates/box/src/lib.rs:64:5\n   |\n\
                   error[E0004]: not covered\nerror: could not compile `box` (lib) due to 2 previous errors\n";
     let told = |what: What, output: &str| {
         let text = case.told_of(what, output, End::Failed(Some(101)));
         let (_, end) = text.split_once("`cargo check`; ").expect("its command");
-        end.split_once("; its output: ").expect("its output").0.to_owned()
+        end.split_once("; its output: ")
+            .expect("its output")
+            .0
+            .to_owned()
     };
     let what = || Case::what(ADA, &["cargo", "check"]);
     assert_eq!(

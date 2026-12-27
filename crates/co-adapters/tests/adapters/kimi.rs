@@ -1,16 +1,40 @@
 //! The Kimi Code CLI as a company member: one `kimi -p` per summon, heard through what Kimi 2.10.0 printed
 //! (`tests/kimi/RECORDING.md`).
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
-use co_core::company::OWNER;
-use co_core::{LimitWindow, PlanLimit};
-use co_fixtures::{Program, member_name};
+use co_adapters::{
+    Adapter,
+    AdapterError,
+    Card,
+    Conversation,
+    Ended,
+    Install,
+    Output,
+    Vendor,
+    Written,
+};
+use co_core::{
+    LimitWindow,
+    PlanLimit,
+    company::OWNER,
+};
+use co_fixtures::{
+    Program,
+    member_name,
+};
 use tempfile::TempDir;
 
-use crate::heard::{Got, Recorded};
+use crate::heard::{
+    Got,
+    Recorded,
+};
 
 const MODEL: &str = "kimi-code/k3.1-pro";
 const CARD: &str = "You are ruby-1.\nYour loop: \"read\", then act.";
@@ -76,7 +100,8 @@ impl Installed {
 
     /// The owner's `kimi login`, leaving `settings` as Kimi's settings.
     fn sign_in(&self, settings: &str) {
-        fs::write(self.home().join(".kimi-code/config.toml"), settings).expect("the settings");
+        fs::write(self.home().join(".kimi-code/config.toml"), settings)
+            .expect("the settings");
     }
 }
 
@@ -86,7 +111,9 @@ fn a_new_session_runs_on_the_card_and_is_kept_at_the_turns_end() {
     installed.sign_in(SIGNED_IN);
     let mut adapter = installed.adapter();
 
-    let written = adapter.setup(&card(), &installed.home()).expect("the setup");
+    let written = adapter
+        .setup(&card(), &installed.home())
+        .expect("the setup");
     let turn = adapter.turn(&card(), None, PROMPT).expect("the turn");
 
     assert_eq!(
@@ -167,7 +194,10 @@ fn a_session_kimi_no_longer_has_is_heard_lost() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    assert_eq!(adapter.hear(&[(Output::Stderr, "lost.stderr")]), [Got::Lost]);
+    assert_eq!(
+        adapter.hear(&[(Output::Stderr, "lost.stderr")]),
+        [Got::Lost]
+    );
 }
 
 #[test]
@@ -175,7 +205,10 @@ fn a_turn_the_usage_limit_refused_after_kimis_retries_ends_limited() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let got = adapter.hear(&[(Output::Stdout, "limit.stdout"), (Output::Stderr, "limit.stderr")]);
+    let got = adapter.hear(&[
+        (Output::Stdout, "limit.stdout"),
+        (Output::Stderr, "limit.stderr"),
+    ]);
 
     assert_eq!(
         got,
@@ -191,7 +224,10 @@ fn a_turn_failed_by_another_cause_fails() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let got = adapter.hear(&[(Output::Stdout, "failed.stdout"), (Output::Stderr, "failed.stderr")]);
+    let got = adapter.hear(&[
+        (Output::Stdout, "failed.stdout"),
+        (Output::Stderr, "failed.stderr"),
+    ]);
 
     assert_eq!(
         got,
@@ -238,7 +274,9 @@ fn a_member_kimi_has_not_signed_in_halts_on_the_owners_step() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
 
-    let error = adapter.setup(&card(), &installed.home()).expect_err("no sign-in");
+    let error = adapter
+        .setup(&card(), &installed.home())
+        .expect_err("no sign-in");
 
     let home = installed.home().display().to_string();
     assert!(
@@ -265,7 +303,9 @@ fn a_sign_in_that_lists_no_such_model_halts_naming_those_it_lists() {
     installed.sign_in(&SIGNED_IN.replace("kimi-code/k3.1-pro", "kimi-code/k3"));
     let mut adapter = installed.adapter();
 
-    let error = adapter.setup(&card(), &installed.home()).expect_err("no such model");
+    let error = adapter
+        .setup(&card(), &installed.home())
+        .expect_err("no such model");
 
     let text = error.to_string();
     assert!(
@@ -307,7 +347,10 @@ fn settings_that_do_not_parse_halt_without_quoting_them() {
         "{error:?}"
     );
     assert!(!text.contains(key), "{text}");
-    assert_eq!(text, format!("{}: does not parse as TOML at line 2", path.display()));
+    assert_eq!(
+        text,
+        format!("{}: does not parse as TOML at line 2", path.display())
+    );
 }
 
 #[test]
@@ -315,7 +358,10 @@ fn a_kimi_that_is_not_installed_is_refused() {
     let installed = Installed::new();
     fs::remove_file(installed.executable()).expect("the executable goes");
 
-    let error = Vendor::Kimi.adapter(installed.install()).err().expect("refused");
+    let error = Vendor::Kimi
+        .adapter(installed.install())
+        .err()
+        .expect("refused");
 
     assert!(
         matches!(&error, AdapterError::Missing { vendor: Vendor::Kimi, path } if *path == installed.executable()),
@@ -387,7 +433,10 @@ fn a_usage_read_of_a_kimi_with_no_sign_in_fails_with_kimis_words() {
 #[test]
 fn a_usage_read_of_a_kimi_that_ends_at_once_says_its_output_ended() {
     let installed = Installed::new();
-    installed.executable().script("#!/bin/sh\nexit 1\n").expect("the CLI");
+    installed
+        .executable()
+        .script("#!/bin/sh\nexit 1\n")
+        .expect("the CLI");
     let adapter = installed.adapter();
 
     let read = adapter.usage().read(&installed.home(), &adapter.env());
@@ -424,5 +473,8 @@ fn a_usage_read_sends_no_token_to_a_kimi_web_serving_beyond_loopback() {
         panic!("a refused usage read, not {read:?}");
     };
     assert_eq!(vendor, Vendor::Kimi);
-    assert!(why.to_string().contains("not this machine's loopback"), "{why}");
+    assert!(
+        why.to_string().contains("not this machine's loopback"),
+        "{why}"
+    );
 }

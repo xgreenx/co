@@ -1,30 +1,87 @@
 //! `page.day`: which events it answers, to whom, and what it keeps off the page.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::sync::{Arc, Mutex};
-
-use co_core::daemon::Serves as _;
-use co_core::details::Details;
-use co_core::{
-    At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrSettled, PrState, Refusal,
-    ReposAdded, Resolved, RowMoved, Tags, Taken, TaskId, Trigger, Verdict,
+use std::{
+    collections::BTreeMap,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
-use co_fixtures::tasks::{assigned, linked, pull, step, subject};
+
+use co_core::{
+    At,
+    Blocker,
+    Body,
+    Build,
+    Config,
+    Created,
+    Decision,
+    Event,
+    Fix,
+    Moved,
+    Orbit,
+    PrSettled,
+    PrState,
+    Refusal,
+    ReposAdded,
+    Resolved,
+    RowMoved,
+    Tags,
+    TakeSaid,
+    Taken,
+    TaskId,
+    Trigger,
+    Verdict,
+    daemon::Serves as _,
+    details::Details,
+};
+use co_fixtures::tasks::{
+    assigned,
+    linked,
+    pull,
+    step,
+    subject,
+};
 use co_messages::members::KeptStaff;
-use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
-use co_shown::{Line, PageList, PageScreen, Screens, Stored};
-use co_store::raised::{Raised, TaskQuestions, TellsQuestions};
-use co_store::store::{CURRENT, Store};
-use co_store::task::Step;
+use co_page::day::{
+    Ask,
+    Day,
+    DayRoute,
+    Days,
+    Did,
+    Happened,
+};
+use co_shown::{
+    Line,
+    PageList,
+    PageScreen,
+    Screens,
+    Stored,
+};
+use co_store::{
+    raised::{
+        Raised,
+        TaskQuestions,
+        TellsQuestions,
+    },
+    store::{
+        CURRENT,
+        Store,
+    },
+    task::Step,
+};
 use tempfile::TempDir;
 
 /// A pull request the page may show, and one a listed task links.
 pub(crate) const OPEN: &str = "https://github.com/acme/shop/pull/9";
 pub(crate) const HIDDEN: &str = "https://github.com/acme/shop/pull/71";
 /// What the page never shows here: a task, a row of another, a pull request and a decision.
-pub(crate) const LIST: &str =
-    r#"unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0008/P-0012"]"#;
+pub(crate) const LIST: &str = r#"unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0008/P-0012"]"#;
 
 /// The judge over the list of a build, for a store that holds T-0004's row Prices, and T-0008's decision and pull
 /// request [`HIDDEN`].
@@ -42,8 +99,12 @@ impl Screens for Listed {
             ..Stored::default()
         };
         let stored = [("T-0004", prices), ("T-0008", hidden)];
-        let stored = stored.map(|(task, held)| (task.parse().expect("a task"), held)).into();
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let stored = stored
+            .map(|(task, held)| (task.parse().expect("a task"), held))
+            .into();
+        let approvals = Config::load(&Build::compiled())
+            .expect("the settings")
+            .approvals;
         Ok(Arc::new(PageList::of(&self.0)?.screen(&stored, approvals)?))
     }
 }
@@ -88,7 +149,8 @@ impl Page {
         let home = tempfile::tempdir().expect("a folder");
         let build = home.path().join("build");
         fs::create_dir(&build).expect("a build folder");
-        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
+        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n")
+            .expect("the projects");
         let store = Arc::new(Store::folder(home.path().join("tasks")));
         let page = Page {
             days: Days {
@@ -106,7 +168,12 @@ impl Page {
                 "local_manager",
                 assigned("manager", "local_manager", "manager"),
             );
-            page.log(task, 0, "local_manager", assigned("developer", "local_dev", "dev-1"));
+            page.log(
+                task,
+                0,
+                "local_manager",
+                assigned("developer", "local_dev", "dev-1"),
+            );
         }
         page.log("T-0008", 1, "local_dev", linked(HIDDEN));
         page
@@ -125,7 +192,10 @@ impl Page {
     pub(crate) fn line(&self, task: &str, line: &str) {
         let folder = self.home.path().join("tasks").join(task);
         fs::create_dir_all(&folder).expect("a task's folder");
-        let log = OpenOptions::new().create(true).append(true).open(folder.join(CURRENT));
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(folder.join(CURRENT));
         writeln!(log.expect("the log"), "{line}").expect("a line in the log");
     }
 
@@ -152,12 +222,17 @@ pub(crate) fn created() -> Body {
     Created {
         title: "Shop".into(),
         repos: vec!["acme/shop".into()],
+        differs: None,
     }
     .into()
 }
 
 pub(crate) fn settled(url: &str, state: PrState) -> Body {
-    PrSettled { url: pull(url), state }.into()
+    PrSettled {
+        url: pull(url).into(),
+        state,
+    }
+    .into()
 }
 
 pub(crate) fn taken(row: &str) -> Body {
@@ -168,6 +243,7 @@ pub(crate) fn taken(row: &str) -> Body {
         row: row.into(),
         repos: Vec::new(),
         word: None,
+        said: TakeSaid::default(),
     }
     .into()
 }
@@ -210,6 +286,9 @@ pub(crate) fn verdict(on: &str) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
+        back: Vec::new(),
+        taken: None,
     }
 }
 
@@ -220,7 +299,12 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     let page = Page::open();
     page.log("T-0001", 1, "local_dev", taken("Cart"));
     page.log("T-0001", 3, "local_dev", linked(OPEN));
-    page.log("T-0001", 4, "local_dev", ReposAdded { repos: Vec::new() }.into());
+    page.log(
+        "T-0001",
+        4,
+        "local_dev",
+        ReposAdded { repos: Vec::new() }.into(),
+    );
     page.log("T-0001", 5, "local_gone", verdict(OPEN).into());
     page.log(
         "T-0001",
@@ -248,6 +332,8 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     page.log("T-0001", 10, "local_manager", moved.into());
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 2, "local_manager", step(Step::Execution, ""));
+    // T-0002 does not link it: a row's change went into it, and T-0001 tells of the merge.
+    page.log("T-0002", 8, "local_dev", settled(OPEN, PrState::Merged));
 
     let day = page.ask(since(1));
 
@@ -318,7 +404,8 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
     ];
     assert_eq!(day.events, expected);
     assert_eq!((day.next, day.unread), (None, 0));
-    let titles = ["T-0001", "T-0002"].map(|task| (task.parse().expect("a task"), line("Shop")));
+    let titles =
+        ["T-0001", "T-0002"].map(|task| (task.parse().expect("a task"), line("Shop")));
     assert_eq!(day.titles, titles.into());
 }
 
@@ -334,7 +421,10 @@ fn an_answer_reads_back_as_it_was_written() {
 
     let text = serde_json::to_string(&day).expect("JSON");
     assert_eq!(serde_json::from_str::<Day>(&text).expect("the answer"), day);
-    assert!(text.contains(r#""by":"dev-1","kind":"linked","pr":"#), "{text}");
+    assert!(
+        text.contains(r#""by":"dev-1","kind":"linked","pr":"#),
+        "{text}"
+    );
 }
 
 /// A listed task's own events, one of another task that links its pull request, and one that names a listed thing in
@@ -384,7 +474,10 @@ fn no_event_names_what_the_page_never_shows() {
         ),
         ("T-0001", noted.into()),
         ("T-0001", found.into()),
-        ("T-0001", blocker("Which?", &["as T-0008 does", "none"]).into()),
+        (
+            "T-0001",
+            blocker("Which?", &["as T-0008 does", "none"]).into(),
+        ),
         ("T-0001", detailed.into()),
         ("T-0001", resolved("by P-0012")),
         ("T-0001", step(Step::Execution, "after #70")),
@@ -397,6 +490,7 @@ fn no_event_names_what_the_page_never_shows() {
     let named = Created {
         title: "After T-0008".into(),
         repos: Vec::new(),
+        differs: None,
     };
     page.log("T-0005", 0, "local_manager", named.into());
     page.log("T-0005", 2, "local_dev", taken("Till"));
@@ -435,7 +529,11 @@ fn no_list_no_answer() {
     let page = Page::unlisted();
     assert!(page.days.serve(Ask::default()).is_err());
 
-    fs::write(page.home.path().join("build/page.toml"), r#"unnamed = ["T-8"]"#).expect("a list");
+    fs::write(
+        page.home.path().join("build/page.toml"),
+        r#"unnamed = ["T-8"]"#,
+    )
+    .expect("a list");
     assert!(page.days.serve(Ask::default()).is_err());
 
     fs::write(page.home.path().join("build/page.toml"), LIST).expect("a list");
@@ -500,7 +598,12 @@ fn a_member_named_after_a_listed_task_shows_nowhere() {
     );
     page.log("T-0001", 2, "local_fix", step(Step::Execution, ""));
     page.log("T-0002", 0, "local_manager", created());
-    page.log("T-0002", 3, "local_manager", assigned("developer", "local_fix", ""));
+    page.log(
+        "T-0002",
+        3,
+        "local_manager",
+        assigned("developer", "local_fix", ""),
+    );
     page.log("T-0001", 4, "local_dev", linked(OPEN));
 
     let day = page.ask(since(1));

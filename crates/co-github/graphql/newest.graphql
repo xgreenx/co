@@ -1,5 +1,5 @@
 # The open and merged pull requests of a repository that changed last.
-query($owner: String!, $name: String!) {
+query Newest($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 100, states: [OPEN, MERGED], orderBy: { field: UPDATED_AT, direction: DESC }) {
       nodes { number title state createdAt mergedAt authorAssociation author { __typename login } }

@@ -1,17 +1,49 @@
 //! Which changes on disk and of processes count as a move of which part.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+    },
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Pid, SessionRecord, SessionRecords};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::{Part, Room};
-use co_watch::moves::{Moves, Sources};
+use co_core::{
+    Pid,
+    SessionRecord,
+    SessionRecords,
+};
+use co_messages::messages::{
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    room::{
+        Part,
+        Room,
+    },
+};
+use co_watch::moves::{
+    Moves,
+    Sources,
+};
 use tempfile::TempDir;
 
 /// How long a change may take to be counted.
@@ -78,7 +110,10 @@ impl Company {
 
     /// A write of `task` lands in the store.
     fn write(&self, task: &str) {
-        let journal = OpenOptions::new().create(true).append(true).open(self.journal());
+        let journal = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.journal());
         writeln!(journal.expect("the journal"), "{task}").expect("a line");
     }
 
@@ -94,7 +129,8 @@ impl Company {
             ..SessionRecord::default()
         };
         let text = serde_json::to_vec(&record).expect("a record");
-        fs::write(self.home.path().join(format!("sessions/{pid}.json")), text).expect("a record");
+        fs::write(self.home.path().join(format!("sessions/{pid}.json")), text)
+            .expect("a record");
     }
 
     /// Waits until `part` moved past `before`.
@@ -112,9 +148,16 @@ fn process() -> Child {
     Command::new("sleep").arg("600").spawn().expect("a process")
 }
 
-fn end(mut process: Child) {
-    process.kill().expect("an end");
-    process.wait().expect("an exit");
+/// The end of a process of the tests.
+trait Ends {
+    fn end(self);
+}
+
+impl Ends for Child {
+    fn end(mut self) {
+        self.kill().expect("an end");
+        self.wait().expect("an exit");
+    }
 }
 
 #[test]
@@ -181,7 +224,7 @@ fn a_session_moves_the_staff_as_it_starts_turns_and_is_killed() {
     company.moved(Part::Staff, before);
 
     let before = company.room.moves(Part::Staff);
-    end(session);
+    session.end();
     company.moved(Part::Staff, before);
     drop(moves);
 }
@@ -193,13 +236,16 @@ fn a_session_whose_record_is_seen_before_it_is_written_moves_the_staff() {
     let company = Company::open();
     let moves = company.follow();
     let session = process();
-    let record = company.home.path().join(format!("sessions/{}.json", session.id()));
+    let record = company
+        .home
+        .path()
+        .join(format!("sessions/{}.json", session.id()));
     fs::write(record, "").expect("an empty record");
     company.write("T-0002");
     company.moved(Part::Store, 0);
     company.record(&session, "idle", 1);
     company.moved(Part::Staff, 0);
-    end(session);
+    session.end();
     drop(moves);
 }
 
@@ -211,13 +257,16 @@ fn a_record_emptied_to_be_written_anew_moves_nothing() {
     let session = process();
     company.record(&session, "busy", 1);
     let moves = company.follow();
-    let record = company.home.path().join(format!("sessions/{}.json", session.id()));
+    let record = company
+        .home
+        .path()
+        .join(format!("sessions/{}.json", session.id()));
     fs::write(record, "").expect("an empty record");
     company.write("T-0002");
     company.moved(Part::Store, 0);
     drop(moves);
     assert_eq!(company.room.moves(Part::Staff), 0);
-    end(session);
+    session.end();
 }
 
 /// The store's write after the record's is what says that the follower heard both.
@@ -232,7 +281,7 @@ fn a_record_written_again_in_the_same_state_moves_nothing() {
     company.moved(Part::Store, 0);
     drop(moves);
     assert_eq!(company.room.moves(Part::Staff), 0);
-    end(session);
+    session.end();
 }
 
 #[test]

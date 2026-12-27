@@ -1,21 +1,47 @@
 //! The notices to those at work of what a word of the owner's changed for them, each told once: a pause of a task and
 //! its end, the move of a row that somebody has begun, and the member put on a row.
 
-use std::collections::{BTreeSet, HashSet};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _, WordId};
-use co_store::Row;
-use co_store::roster::Directory;
-use co_store::task::Task;
+use co_core::{
+    Body,
+    Clock,
+    MANAGER,
+    Refusal,
+    TEAM_LEAD,
+    Whole as _,
+    WordId,
+    company::OWNER,
+};
+use co_store::{
+    Row,
+    order::Subtask,
+    roster::Directory,
+    task::Task,
+};
 
-use super::{Applied, Said};
-use crate::envelope::SentTo;
-use crate::members::Staff;
-use crate::messages::WatcherNotice;
-use crate::messages::record::Wake;
-use crate::messages::room::Room;
+use super::{
+    Applied,
+    Said,
+};
+use crate::{
+    envelope::SentTo,
+    members::Staff,
+    messages::{
+        WatcherNotice,
+        record::Wake,
+        room::Room,
+    },
+};
 
 /// Tells who works in a task that the owner paused it or let it go on, and who works on a row that the owner moved it.
 pub struct WorkNotices {
@@ -41,12 +67,21 @@ struct News {
 impl WorkNotices {
     /// Tells those it concerns what `said` did, as `applied` has it, but who heard it already; none for a word that
     /// changed nothing for anybody at work.
-    pub fn tell(&self, said: &Said, applied: &Applied) -> Result<Option<SentTo>, Refusal> {
+    pub fn tell(
+        &self,
+        said: &Said,
+        applied: &Applied,
+    ) -> Result<Option<SentTo>, Refusal> {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let news = match applied {
             Applied::Task(task) => News::paused(said.id, task, directory),
-            Applied::Row { task, row: Some(row) } => News::moved(said.id, task, row, directory),
+            Applied::Row {
+                task,
+                row: Some(row),
+                waiting,
+            } => News::moved(said.id, task, row, directory)
+                .or_else(|| News::cancelled(said.id, task, row, waiting, directory)),
             Applied::Put(task) => News::put(said.id, task),
             _ => None,
         };
@@ -109,19 +144,23 @@ impl News {
 
     /// Whom `word` put on a row of `task`, for that member, the one who had the row and the team leads of the task.
     fn put(word: WordId, task: &Task) -> Option<News> {
-        let (before, taken) = task
-            .events
-            .iter()
-            .enumerate()
-            .find_map(|(i, event)| match &event.body {
-                Body::Taken(taken) if taken.word == Some(word) => Some((&task.events[..i], taken)),
-                _ => None,
-            })?;
+        let (before, taken) =
+            task.events
+                .iter()
+                .enumerate()
+                .find_map(|(i, event)| match &event.body {
+                    Body::Taken(taken) if taken.word == Some(word) => {
+                        Some((&task.events[..i], taken))
+                    }
+                    _ => None,
+                })?;
         let (id, name, row) = (&task.id, &taken.name, &taken.row);
         let holder = before.iter().fold(None, |holder, event| match &event.body {
             Body::Taken(earlier) if earlier.row == *row => Some(earlier),
             Body::Left(left) if left.row == *row => None,
-            Body::Unassigned(ended) => holder.filter(|holder| holder.member != ended.member),
+            Body::Unassigned(ended) => {
+                holder.filter(|holder| holder.member != ended.member)
+            }
             _ => holder,
         });
         let holder = holder.filter(|holder| holder.member != taken.member);
@@ -148,7 +187,12 @@ impl News {
 
     /// Where `word` moved `row` of `task`, for the member who took it and the team leads of the task; none where nobody
     /// has taken it. The managers read every word themselves.
-    fn moved(word: WordId, task: &Task, row: &Row, directory: &Directory) -> Option<News> {
+    fn moved(
+        word: WordId,
+        task: &Task,
+        row: &Row,
+        directory: &Directory,
+    ) -> Option<News> {
         let take = task.take_of(row)?;
         let to = task.events.iter().find_map(|event| match &event.body {
             Body::RowMoved(moved) if moved.word == Some(word) => Some(moved.to),
@@ -156,15 +200,68 @@ impl News {
         })?;
         let (id, name) = (&task.id, row.id());
         let text = match to {
-            Some(orbit) => format!("{OWNER} moved row {name} of {id} to {orbit} ({word})."),
-            None => format!("{OWNER} took back the move of row {name} of {id} ({word}): it stands as its plan has it."),
+            Some(orbit) => {
+                format!("{OWNER} moved row {name} of {id} to {orbit} ({word}).")
+            }
+            None => format!(
+                "{OWNER} took back the move of row {name} of {id} ({word}): it stands as its plan has it."
+            ),
         };
         let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
         let holder = directory.resolve(&take.name).unwrap_or_default();
         Some(News {
             address: format!("those at work on {name} of {id}"),
-            to: leads.map(|(member, _)| member.clone()).chain(holder).collect(),
+            to: leads
+                .map(|(member, _)| member.clone())
+                .chain(holder)
+                .collect(),
             text: format!("{text} It stays with {}: a move stops nobody.", take.name),
+        })
+    }
+
+    /// Whether `word` cancelled `row` of `task`, for which `waiting` wait, or took that back: for the team leads of the task
+    /// and the member who took it.
+    fn cancelled(
+        word: WordId,
+        task: &Task,
+        row: &Row,
+        waiting: &[Subtask],
+        directory: &Directory,
+    ) -> Option<News> {
+        let ends = task.events.iter().find_map(|event| match &event.body {
+            Body::RowCancelled(cancelled) if cancelled.word == word => {
+                Some(cancelled.state.is_some())
+            }
+            _ => None,
+        })?;
+        let (id, name) = (&task.id, row.id());
+        let text = match ends {
+            true => format!(
+                "{OWNER} cancelled row {name} of {id} ({word}): nobody works on it any more."
+            ),
+            false => format!(
+                "{OWNER} took back the cancel of row {name} of {id} ({word}): it goes on as before."
+            ),
+        };
+        let waiting: Vec<String> = waiting.iter().map(ToString::to_string).collect();
+        let text = match waiting.is_empty() {
+            true => text,
+            false => format!(
+                "{text} These wait for it and never begin until their `after` names it no more: {}.",
+                waiting.join(", ")
+            ),
+        };
+        let leads = task.members.iter().filter(|(_, role)| *role == TEAM_LEAD);
+        let holder = task
+            .take_of(row)
+            .and_then(|take| directory.resolve(&take.name).ok());
+        Some(News {
+            address: format!("those at work on {name} of {id}"),
+            to: leads
+                .map(|(member, _)| member.clone())
+                .chain(holder.into_iter().flatten())
+                .collect(),
+            text,
         })
     }
 }

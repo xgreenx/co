@@ -1,13 +1,17 @@
 //! Transcript lines in the shape Claude Code writes them, and folders that hold them.
 
-use std::fs;
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+};
 
 use serde::Serialize;
 use tempfile::TempDir;
 
-use co_session::session::SessionId;
-use co_session::transcript::Transcript;
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+};
 
 /// One transcript line; absent fields are left out, as Claude Code leaves them out.
 #[derive(Serialize, Default)]
@@ -112,7 +116,12 @@ impl Line {
     }
 
     /// A model's answer `id`, ended as `stop` says, such as `end_turn` or `refusal`.
-    pub(crate) fn answered(uuid: &str, id: &str, model: &'static str, stop: &'static str) -> Self {
+    pub(crate) fn answered(
+        uuid: &str,
+        id: &str,
+        model: &'static str,
+        stop: &'static str,
+    ) -> Self {
         let message = Message {
             id: Some(id.to_owned()),
             model: Some(model),
@@ -146,7 +155,10 @@ impl Line {
 
     /// This line, dated `at`, or undated with none.
     pub(crate) fn at(self, at: Option<String>) -> Self {
-        Self { timestamp: at, ..self }
+        Self {
+            timestamp: at,
+            ..self
+        }
     }
 
     /// The line with `text` for its message's content.

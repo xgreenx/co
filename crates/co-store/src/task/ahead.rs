@@ -1,13 +1,28 @@
 //! What GitHub tells of the open tasks' PRs, read before a pass over them asks for it.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+use std::{
+    sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    },
+    thread,
+};
 
 use co_core::PullRequestRef;
-use co_github::{Carry, KeptCarry};
+use co_github::{
+    Beside as _,
+    Carry,
+    KeptCarry,
+};
 
-use super::{Task, Tasks as _};
-use crate::store::{ReadStore, StoreError};
+use super::{
+    Task,
+    Tasks as _,
+};
+use crate::store::{
+    ReadStore,
+    StoreError,
+};
 
 /// How many PRs one read ahead looks at together.
 const AT_ONCE: usize = 8;
@@ -26,7 +41,7 @@ impl Ahead for KeptCarry {
             let listing = store.tasks()?;
             let open = listing.iter().filter(|task| task.open());
             let prs: Vec<(&Task, &PullRequestRef)> = open
-                .flat_map(|task| task.unsettled().map(move |pr| (task, pr)))
+                .flat_map(|task| task.unsettled_prs().map(move |pr| (task, pr)))
                 .collect();
             let asked: Vec<&PullRequestRef> = prs.iter().map(|(_, pr)| *pr).collect();
             let next = AtomicUsize::new(0);
@@ -40,7 +55,7 @@ impl Ahead for KeptCarry {
             };
             thread::scope(|scope| {
                 for _ in 0..AT_ONCE.min(prs.len()) {
-                    scope.spawn(|| self.lend(look));
+                    scope.beside(|| self.lend(look));
                 }
             });
             Ok(())

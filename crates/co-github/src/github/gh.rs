@@ -1,44 +1,173 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
-use std::collections::HashMap;
-use std::fs::{self, DirEntry};
-use std::io;
-use std::os::fd::BorrowedFd;
-use std::path::{Path, PathBuf};
-use std::slice;
-use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    fs::{
+        self,
+        DirEntry,
+    },
+    io,
+    os::fd::BorrowedFd,
+    path::{
+        Path,
+        PathBuf,
+    },
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    thread,
+};
 
 use co_core::{
-    Clock as _, MainRow, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock, UrlWord, Whole as _,
+    Clock as _,
+    Conclusion,
+    PrState,
+    PullRequestRef,
+    ReleaseRef,
+    Repo,
+    RunRef,
+    ScopedAnswer,
+    Sha,
+    SystemClock,
+    UrlWord,
+    Whole as _,
 };
-use serde::Serialize;
-use serde::de::IgnoredAny;
+use serde::{
+    Serialize,
+    de::IgnoredAny,
+};
 use tempfile::TempDir;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
-use crate::github::api::Api;
-use crate::github::error::GitHubError;
-use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
-    NEWEST, NewestRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
+use crate::{
+    carry::TellsCompares,
+    github::{
+        GitHub,
+        Result,
+        actions::{
+            ActionsRun,
+            Annotation,
+            Issue,
+            IssueText,
+            JobAttempt,
+            Landed,
+            RunStand,
+            WorkflowRun,
+        },
+        answers::{
+            Answers,
+            Unread,
+        },
+        api::{
+            AT_ONCE,
+            Api,
+        },
+        beside::Beside as _,
+        commit::{
+            Commit,
+            MAIN,
+        },
+        connection::Connections,
+        counts::{
+            Counts,
+            Payer,
+        },
+        error::GitHubError,
+        graphql::{
+            ActivityRaw,
+            ChecksRaw,
+            FilesAt,
+            HeadRaw,
+            HistoryAt,
+            LookRaw,
+            MERGED,
+            MergeStateRaw,
+            MergedBelowRaw,
+            NEWEST,
+            NewestRaw,
+            OPEN,
+            OpenRaw,
+            RELEASE,
+            ReleaseAt,
+            SQUASH,
+            SettledRaw,
+            SquashAt,
+            StateRaw,
+            TipsRaw,
+        },
+        held::{
+            Ends,
+            Uncopied,
+            in_parts,
+        },
+        listed::ViewedPr,
+        pause::Pauses,
+        process::{
+            Run,
+            Tool,
+        },
+        pull_request::{
+            Activity,
+            Ci,
+            Compare,
+            FileDiff,
+            GitHubReview,
+            Head,
+            Headline,
+            Look,
+            MergeState,
+            Merged,
+            Note,
+            OpenPull,
+            Opened,
+            PostId,
+            PrText,
+            PullRequest,
+            SearchHit,
+            SearchKind,
+            Settlement,
+            Tips,
+            WrittenBy,
+        },
+        reader::{
+            AppLogin,
+            ReadTokens,
+        },
+        record::HeadRecord,
+        rest::{
+            self,
+            Ahead,
+            Approval,
+            Branch,
+            BranchRule,
+            Comment,
+            Listed,
+            ListedIssue,
+            MergeBase,
+            Pull,
+            Pulled,
+            Repository,
+            Review,
+            Runs,
+            Side,
+            Standing,
+            Written,
+        },
+        touched::{
+            COMMITS,
+            CommitsAt,
+            Touched,
+            TouchedRaw,
+        },
+    },
+    mains::MainRow,
 };
-use crate::github::listed::ViewedPr;
-use crate::github::pause::{Pauses, Quota};
-use crate::github::process::{Run, Tool};
-use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
-};
-use crate::github::reader::ReadTokens;
-use crate::github::record::HeadRecord;
-use crate::github::rest::{
-    self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
-    Runs, Side, Standing, Written,
-};
-use crate::github::touched::{Touched, TouchedRaw};
-use crate::github::{ByPr, GitHub, Result};
 
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
@@ -54,18 +183,20 @@ const RUNS: usize = 30;
 pub struct Gh {
     pub(crate) api: Api,
     files: Mutex<HashMap<String, KeptFiles>>,
-    /// What tests each main branch.
-    mains: Vec<MainRow>,
+    /// The copies of the repositories; none where GitHub alone is asked.
+    pub(crate) copies: Option<Arc<dyn TellsCompares>>,
+    /// What tests each main branch, asked at each look.
+    mains: Box<dyn Fn() -> Vec<MainRow> + Send + Sync>,
 }
 
 /// An open PR's paths, with the base and head they were read at.
 type KeptFiles = ((Sha, Sha), Vec<String>);
 
 /// On whose account a write goes to GitHub, and under which lock.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(crate) struct Sign<'a> {
-    /// The App's token; none for the owner's stored login.
-    pub(crate) token: Option<&'a str>,
+    /// The App on the account it writes to; none for the owner's stored login.
+    pub(crate) app: Option<&'a AppLogin>,
     /// The act's lock, held until the write has ended.
     pub(crate) lock: BorrowedFd<'a>,
 }
@@ -75,13 +206,18 @@ impl Gh {
     pub fn new(gh: impl Into<PathBuf>) -> Self {
         Self {
             api: Api {
-                tool: Tool::new(gh),
+                tool: Tool::gh(gh),
                 pauses: Pauses::default(),
+                counts: Counts::default(),
                 tokens: None,
                 reserve: false,
+                app_alone: false,
+                connections: None,
+                heads: false,
             },
             files: Mutex::new(HashMap::new()),
-            mains: Vec::new(),
+            copies: None,
+            mains: Box::new(Vec::new),
         }
     }
 
@@ -120,9 +256,53 @@ impl Gh {
         }
     }
 
-    /// The same, a head counting as tested only once each job that `mains` names for its base branch has run there.
-    pub fn testing_by(self, mains: Vec<MainRow>) -> Self {
-        Self { mains, ..self }
+    /// The same, the App's reads carried by `connections` in place of a program for each.
+    pub fn over(self, connections: Connections) -> Self {
+        Self {
+            api: Api {
+                connections: Some(connections),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, hearing the limits from the head of each answer that `gh` carries too, for [`Counts::told`].
+    pub fn hearing_limits(self) -> Self {
+        Self {
+            api: Api {
+                heads: true,
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, asking `copies` for what git itself holds of a repository ([`ReadTokens::copies`]).
+    pub fn copied_in(self, copies: Arc<dyn TellsCompares>) -> Self {
+        Self {
+            copies: Some(copies),
+            ..self
+        }
+    }
+
+    /// The same, counting its calls in `counts`.
+    pub fn counted_in(self, counts: Counts) -> Self {
+        Self {
+            api: Api { counts, ..self.api },
+            ..self
+        }
+    }
+
+    /// The same, a head counting as tested only once each job that `mains` names then for its base branch has run there.
+    pub fn testing_by(
+        self,
+        mains: impl Fn() -> Vec<MainRow> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            mains: Box::new(mains),
+            ..self
+        }
     }
 
     /// The same, reading on the login `gh` holds once the App's limit is used up: for a verdict and a merge, which
@@ -137,13 +317,22 @@ impl Gh {
         }
     }
 
+    /// The same, reading as the App alone: [`GitHubError::OwnersLogin`] for what takes the login `gh` holds.
+    pub fn app_alone(self) -> Self {
+        Self {
+            api: Api {
+                app_alone: true,
+                ..self.api
+            },
+            ..self
+        }
+    }
+
     /// The jobs that test what goes into `branch` of `repo`.
     fn tests(&self, repo: &Repo, branch: &str) -> Vec<String> {
-        let rows = self
-            .mains
-            .iter()
-            .filter(|row| row.repo == *repo && row.branch == branch);
-        rows.flat_map(|row| row.workflows.values().cloned()).collect()
+        let rows = (self.mains)().into_iter();
+        let rows = rows.filter(|row| row.repo == *repo && row.branch == branch);
+        rows.flat_map(|row| row.workflows.into_values()).collect()
     }
 
     /// How the PR stands now, in one read.
@@ -155,24 +344,45 @@ impl Gh {
 
     /// What GitHub would write below the title of the squash of `pull`.
     pub(crate) fn squash_text(&self, pull: &Pulled) -> Result<String> {
-        let found: SquashAt = self.api.holder().graphql(SQUASH, &[("id", &pull.node_id)])?;
+        let found: SquashAt = self
+            .api
+            .holder()
+            .graphql(SQUASH, &[("id", &pull.node_id)])?;
         Ok(found.node.body)
     }
 
     /// What GitHub answers to `method` at `route` with `body`, a write on the account of `sign`.
-    pub(crate) fn write(&self, method: &str, route: &str, body: &impl Serialize, sign: Sign<'_>) -> Result<String> {
+    pub(crate) fn write(
+        &self,
+        method: &str,
+        route: &str,
+        body: &impl Serialize,
+        sign: Sign<'_>,
+    ) -> Result<String> {
         let body = serde_json::to_vec(body).map_err(|error| GitHubError::Shape {
             what: format!("the body for {route}"),
             answer: error.to_string(),
         })?;
         let env = self.api.tool.env.clone();
-        let env = match sign.token {
-            Some(token) => env.with_token(token),
+        let env = match sign.app {
+            Some(app) => env.with_token(&app.token),
             None => env.without_tokens(),
         };
         let args = ["api", "-X", method, route, "--input", "-"];
-        let command = self.api.tool.command(&args).env(env).input(body).hold(sign.lock);
-        command.answer(&self.api.tool.process)
+        let command = self
+            .api
+            .tool
+            .command(&args)
+            .env(env)
+            .input(body)
+            .hold(sign.lock);
+        let answer = command.answer(&self.api.tool.process);
+        self.api.counts.note(
+            Payer::of(sign.app.map(|app| app.account.as_str())),
+            &args,
+            &answer,
+        );
+        answer
     }
 
     /// The head GitHub holds for the PR now.
@@ -183,15 +393,15 @@ impl Gh {
 
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
     /// reaches GitHub's cap, the PR's own list, read while GitHub holds the same head on both sides of it.
-    fn open_files(&self, pr: &PullRequest) -> Result<Vec<FileDiff>> {
-        match self.compare(
-            &pr.reference.repo,
-            &format!("refs/heads/{}", pr.base),
-            pr.head_sha.as_str(),
-        ) {
+    fn open_files(
+        &self,
+        github: &Uncopied<'_>,
+        pr: &PullRequest,
+    ) -> Result<Vec<FileDiff>> {
+        match github.compare(&format!("refs/heads/{}", pr.base), pr.head_sha.as_str()) {
             Ok(compare) => Ok(compare.files),
             Err(GitHubError::Capped { .. }) => {
-                let files = self.pr_files(&pr.reference)?;
+                let files = github.files(pr.reference.number)?;
                 let now = self.pr_head(&pr.reference)?;
                 if now != pr.head_sha {
                     return Err(GitHubError::Moved {
@@ -207,27 +417,48 @@ impl Gh {
     }
 }
 
+/// What GitHub answers for the rulesets of a private repository whose plan has none.
+const NO_RULESETS: &str = "Upgrade to GitHub Pro or make this repository public";
+
 impl GitHub for Gh {
-    fn pull_request(&self, pr: Option<&str>, repo: Option<&Repo>, cwd: &Path) -> Result<PullRequest> {
+    fn pull_request(
+        &self,
+        pr: Option<&str>,
+        repo: Option<&Repo>,
+        cwd: &Path,
+    ) -> Result<PullRequest> {
         let mut args = vec!["pr", "view"];
         args.extend(pr);
         if let Some(repo) = repo {
             args.extend(["--repo", repo.as_str()]);
         }
-        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
+        let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
         args.extend(["--json", fields]);
-        let out = self.api.pauses.ask(None, Quota::GraphQl, || {
-            self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
+        let out = self.api.unpaused(None, &args, || {
+            self.api
+                .tool
+                .command(&args)
+                .cwd(cwd)
+                .answer(&self.api.tool.process)
         })?;
         let viewed: ViewedPr = Api::read("gh pr view", &out)?;
         viewed.read()
     }
 
-    fn search(&self, kind: SearchKind, owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {
+    fn search(
+        &self,
+        kind: SearchKind,
+        owners: &[&str],
+        flags: &[&str],
+    ) -> Result<Vec<SearchHit>> {
         let kind_name = kind.to_string();
         let fields = match kind {
-            SearchKind::Prs => "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees,isDraft",
-            SearchKind::Issues => "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees",
+            SearchKind::Prs => {
+                "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees,isDraft"
+            }
+            SearchKind::Issues => {
+                "url,title,author,authorAssociation,createdAt,updatedAt,labels,assignees"
+            }
         };
         let owners: Vec<String> = owners.iter().map(|o| format!("--owner={o}")).collect();
         let mut args = vec![
@@ -238,77 +469,108 @@ impl GitHub for Gh {
         self.api.holder().json(&args)
     }
 
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {
         self.api.each::<ActivityRaw, _>(prs)
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
-        let read = self.api.pull_requests::<TouchedRaw>(slice::from_ref(pr))?.remove(pr);
+        let read = self
+            .api
+            .pull_requests::<TouchedRaw>(slice::from_ref(pr))?
+            .whole()?
+            .remove(pr);
         let unshown = || GitHubError::Shape {
             what: format!("who touched {pr}"),
             answer: "no such pull request".to_owned(),
         };
-        read.ok_or_else(unshown)?.whole(pr)
+        let mut read = read.ok_or_else(unshown)?;
+        while let Some(after) = read.next() {
+            let page: CommitsAt = self
+                .api
+                .holder()
+                .graphql(COMMITS, &[("id", &read.id), ("after", after)])?;
+            read.add(page, pr)?;
+        }
+        read.whole(pr)
     }
 
     fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord> {
         self.api.of(&pr.repo).head_record(pr)
     }
 
-    fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        let read = self.api.pull_requests::<ChecksRaw>(prs)?;
+    fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
+        let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
+        let untold = read.extract_if(.., |_, raw| !raw.tells_all());
+        let untold: Vec<PullRequestRef> = untold.map(|(pr, _)| pr).collect();
+        unread.extend(Unread::all(&untold, GitHubError::Unasked));
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
-        let refused = self.api.holder().refused_runs(&failed)?;
+        let refused = match self.api.holder().refused_runs(&failed) {
+            Ok(refused) => refused,
+            // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
+            Err(error) => {
+                let told = read.extract_if(.., |_, raw| {
+                    ChecksRaw::failed_runs(raw).next().is_some()
+                });
+                let red: Vec<PullRequestRef> = told.map(|(pr, _)| pr).collect();
+                if read.is_empty() {
+                    return Err(error);
+                }
+                unread.extend(Unread::all(&red, error));
+                HashSet::new()
+            }
+        };
         let now = SystemClock.now().into();
-        Ok(read
-            .into_iter()
-            .filter_map(|(pr, raw)| {
-                let mut ci = Ci::of(raw, &refused, now)?;
-                ci.tests = self.tests(&pr.repo, &ci.base);
-                Some((pr, ci))
-            })
-            .collect())
+        Ok(Answers::new(read, unread).map(|pr, raw| {
+            let mut ci = Ci::of(raw, &refused, now)?;
+            ci.tests = self.tests(&pr.repo, &ci.base);
+            Some(ci)
+        }))
     }
 
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {
         self.api.each::<MergeStateRaw, _>(prs)
     }
 
-    fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
+    fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>> {
         self.api.each::<HeadRaw, _>(prs)
     }
 
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
-        Ok(self
-            .links(prs)?
-            .into_iter()
-            .map(|(pr, link)| (pr, link.state))
-            .collect())
-    }
-
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>> {
         self.api.each::<StateRaw, _>(prs)
     }
 
-    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
-        self.api.each::<BaseRaw, _>(prs)
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<Answers<Tips>> {
+        Ok(self
+            .api
+            .each::<TipsRaw, Option<Tips>>(prs)?
+            .map(|_, tips| tips))
     }
 
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
-        let read = self.api.pull_requests::<LookRaw>(slice::from_ref(pr))?.remove(pr);
-        Ok(read.and_then(Look::of))
+    fn changed_paths(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<Option<Vec<String>>>> {
+        self.paths(prs)
     }
 
-    fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
+        Ok(self
+            .api
+            .pull_requests::<LookRaw>(prs)?
+            .map(|_, raw| Look::of(raw)))
+    }
+
+    fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>> {
         self.api.each::<SettledRaw, _>(prs)
     }
 
-    /// Every path the PR changes at `pr.head_sha`, with the old path of each rename. An open PR's come from one
+    /// Every path the PR changes at `pr.head_sha`, with the old path of each rename: from a copy, between the two commits
+    /// that `pr` names. Else an open PR's come from one
     /// compare of its base branch with that commit, since a push may move the PR's own list; GitHub resolves a short
     /// name to a tag first, so the base is named as its branch. Where that compare reaches GitHub's cap of 300 files,
     /// the PR's own list is read instead, and holds only while GitHub's head is `pr.head_sha` after it. A merged PR's
     /// own list is final and is read instead: after a merge commit the base holds the head, and that compare lists
-    /// nothing; its length must be the count read with the head.
+    /// nothing; the paths it names must be as many as the count read with the head.
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>> {
         let url = pr.reference.to_string();
         let open = pr.state != PrState::Merged;
@@ -322,98 +584,152 @@ impl GitHub for Gh {
                 return Ok(paths.clone());
             }
         }
-        let files = if open {
-            self.open_files(pr)?
-        } else {
-            self.pr_files(&pr.reference)?
-        };
-        if !open && files.len() as u64 != pr.changed_count {
+        let files = self.held(
+            &pr.reference.repo,
+            |copy| match &pr.base_sha {
+                Some(base) => Ends {
+                    base: base.clone(),
+                    head: pr.head_sha.clone(),
+                    files: pr.changed_count,
+                }
+                .listed(copy, &pr.reference),
+                None => self.ends(&pr.reference)?.listed(copy, &pr.reference),
+            },
+            |github| match open {
+                true => self.open_files(github, pr),
+                false => github.files(pr.reference.number),
+            },
+        )?;
+        // A path whose type changes, as from a link to a file, stands there twice: removed and added.
+        let named: HashSet<&str> =
+            files.iter().map(|file| file.filename.as_str()).collect();
+        if !open && named.len() as u64 != pr.changed_count {
             return Err(GitHubError::Miscounted {
                 url,
                 head: pr.head_sha.clone(),
                 counted: pr.changed_count,
                 source_list: "its merged file list".into(),
-                listed: files.len(),
+                listed: named.len(),
             });
         }
-        let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        let mut seen = HashSet::new();
+        let paths: Vec<String> = files
+            .iter()
+            .flat_map(FileDiff::paths)
+            .filter(|path| seen.insert(*path))
+            .map(str::to_owned)
+            .collect();
         if let Some(heads) = heads {
-            self.files.lock().whole().insert(url, (heads, paths.clone()));
+            self.files
+                .lock()
+                .whole()
+                .insert(url, (heads, paths.clone()));
         }
         Ok(paths)
     }
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
-        let route = format!("repos/{}/pulls/{}/files?per_page=100", pr.repo, pr.number);
-        let files: Vec<FileDiff> = self.api.of(&pr.repo).list(&route)?;
-        if files.len() >= PR_FILES {
-            return Err(GitHubError::Capped {
-                what: pr.to_string(),
-                listed: files.len(),
-                cap: PR_FILES,
-            });
-        }
-        Ok(files)
+        self.held(
+            &pr.repo,
+            |copy| self.ends(pr)?.files(copy, pr),
+            |github| github.files(pr.number),
+        )
     }
 
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
-        let commit: GitCommit = self.api.of(repo).rest(&format!("repos/{repo}/git/commits/{sha}"))?;
-        Ok(commit.parents.into_iter().map(|parent| parent.sha).collect())
+        self.held_at(
+            repo,
+            |copy| copy.parents(repo, sha),
+            |github| github.parents(sha),
+        )
     }
 
     fn compare(&self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {
-        let compare: Compare = self.api.of(repo).compared::<Compared>(repo, base, head)?.into();
-        if compare.files.len() >= COMPARE_FILES {
-            return Err(GitHubError::Capped {
-                what: format!("{repo}'s compare of {base} with {head}"),
-                listed: compare.files.len(),
-                cap: COMPARE_FILES,
-            });
-        }
-        Ok(compare)
+        self.held_between(
+            repo,
+            (base, head),
+            |copy, ends| copy.compare(repo, ends).map(Arc::unwrap_or_clone),
+            |github| github.compare(base, head),
+        )
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
-        let standing: Standing = self.api.of(repo).compared(repo, ancestor.as_str(), head)?;
-        Ok(standing.status != Side::Lacking)
+        self.held_between(
+            repo,
+            (ancestor.as_str(), head),
+            |copy, (older, newer)| copy.holds(repo, newer, older),
+            |github| {
+                let standing: Standing = github.compared(ancestor.as_str(), head)?;
+                Ok(standing.status != Side::Lacking)
+            },
+        )
+    }
+
+    fn ahead(&self, repo: &Repo, base: &Sha, head: &str) -> Result<u64> {
+        self.held_between(
+            repo,
+            (base.as_str(), head),
+            |copy, ends| copy.ahead(repo, ends),
+            |github| Ok(github.compared::<Ahead>(base.as_str(), head)?.ahead_by),
+        )
     }
 
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha> {
-        let shared: MergeBase = self.api.of(repo).compared(repo, base, head)?;
-        Ok(shared.merge_base_commit.sha)
+        self.held_between(
+            repo,
+            (base, head),
+            |copy, ends| copy.fork(repo, ends),
+            |github| {
+                let shared: MergeBase = github.compared(base, head)?;
+                Ok(shared.merge_base_commit.sha)
+            },
+        )
     }
 
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>> {
-        let commits: Vec<CommitName> = self
-            .api
-            .of(&pr.repo)
-            .list(&format!("repos/{}/pulls/{}/commits?per_page=100", pr.repo, pr.number))?;
-        Ok(commits.into_iter().map(|commit| commit.sha).collect())
+        self.held(
+            &pr.repo,
+            |copy| {
+                let ends = self.ends(pr)?;
+                copy.commits(&pr.repo, (&ends.base, &ends.head))
+            },
+            |github| github.commits(pr.number),
+        )
     }
 
     fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
-        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?;
-        Ok(read.remove(pr).map(|raw| raw.others(pr)).unwrap_or_default())
+        let mut read = self
+            .api
+            .pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?
+            .whole()?;
+        Ok(read
+            .remove(pr)
+            .map(|raw| raw.others(pr))
+            .unwrap_or_default())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
-        let reviews: Vec<Review> = self
-            .api
-            .holder()
-            .list(&format!("repos/{}/pulls/{}/reviews?per_page=100", pr.repo, pr.number))?;
+        let reviews: Vec<Review> = self.api.holder().list(&format!(
+            "repos/{}/pulls/{}/reviews?per_page=100",
+            pr.repo, pr.number
+        ))?;
         Ok(reviews.into_iter().map(GitHubReview::from).collect())
     }
 
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
-        let comments: Vec<Comment> = self
-            .api
-            .holder()
-            .list(&format!("repos/{}/issues/{}/comments?per_page=100", pr.repo, pr.number))?;
+        let comments: Vec<Comment> = self.api.holder().list(&format!(
+            "repos/{}/issues/{}/comments?per_page=100",
+            pr.repo, pr.number
+        ))?;
         Ok(comments.into_iter().map(Note::from).collect())
     }
 
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {
-        Ok(self.api.holder().rest::<WrittenBy>(&posted.route(pr))?.inside())
+        Ok(self
+            .api
+            .holder()
+            .rest::<WrittenBy>(&posted.route(pr))?
+            .inside())
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {
@@ -422,10 +738,12 @@ impl GitHub for Gh {
             format!("repos/{}/pulls/{}", pr.repo, pr.number),
         );
         let head: Pull = self.api.holder().rest(&pull)?;
-        let change = self
-            .api
-            .holder()
-            .run(&["api", "-H", "Accept: application/vnd.github.diff", &pull])?;
+        let change = self.api.holder().run(&[
+            "api",
+            "-H",
+            "Accept: application/vnd.github.diff",
+            &pull,
+        ])?;
         let mut texts = PrText::default();
         let ours = head.written.ours();
         for text in [head.title, head.written.body.unwrap_or_default(), change] {
@@ -451,11 +769,45 @@ impl GitHub for Gh {
             .default_branch)
     }
 
+    fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool> {
+        let api = self.api.of(repo);
+        let named = UrlWord(branch);
+        // A private repository of a plan without rulesets answers 403 with GitHub's offer of a paid plan: it has none.
+        let rules = match api
+            .rest::<Vec<BranchRule>>(&format!("repos/{repo}/rules/branches/{named}"))
+        {
+            Err(error)
+                if error.refused(|status| status == 403)
+                    && error.to_string().contains(NO_RULESETS) =>
+            {
+                Vec::new()
+            }
+            rules => rules?,
+        };
+        if !rules.is_empty() {
+            return Ok(true);
+        }
+        match api.rest::<Branch>(&format!("repos/{repo}/branches/{named}")) {
+            Ok(branch) => Ok(branch.protected),
+            Err(error) if error.refused(|status| status == 404) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {
+        let head = format!("{}:{branch}", repo.owner());
+        let route = format!(
+            "repos/{repo}/pulls?state=open&per_page=1&head={}",
+            UrlWord(&head)
+        );
+        let listed = self.api.of(repo).rest::<Vec<Listed>>(&route)?;
+        Ok(listed.into_iter().next().map(|pr| pr.html_url))
+    }
+
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>> {
-        let pages: Vec<Runs> = self
-            .api
-            .of(repo)
-            .pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
+        let pages: Vec<Runs> = self.api.of(repo).pages(&format!(
+            "repos/{repo}/actions/runs?head_sha={sha}&per_page=100"
+        ))?;
         let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
         Ok(runs.map(ActionsRun::from).collect())
     }
@@ -486,11 +838,25 @@ impl GitHub for Gh {
     }
 
     fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>> {
-        let jobs = self
-            .api
-            .of(repo)
-            .jobs(&format!("repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100"))?;
-        Ok(jobs.into_iter().map(JobAttempt::from).collect())
+        let jobs = self.api.of(repo).jobs(&format!(
+            "repos/{repo}/actions/runs/{run}/jobs?filter=all&per_page=100"
+        ))?;
+        let mut attempts: Vec<JobAttempt> =
+            jobs.into_iter().map(JobAttempt::from).collect();
+        let cut = |job: &&mut JobAttempt| {
+            job.machine && job.conclusion == Some(Conclusion::Cancelled)
+        };
+        for job in attempts.iter_mut().filter(cut) {
+            // GitHub ends one that hangs and one that a person stops alike; its note tells them apart.
+            if self
+                .annotations(repo, job.id)?
+                .iter()
+                .any(Annotation::over_time)
+            {
+                job.conclusion = Some(Conclusion::TimedOut);
+            }
+        }
+        Ok(attempts)
     }
 
     fn job_log(&self, repo: &Repo, job: u64) -> Result<String> {
@@ -499,7 +865,13 @@ impl GitHub for Gh {
             .run(&["api", &format!("repos/{repo}/actions/jobs/{job}/logs")])
     }
 
-    fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
+    fn runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        event: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<WorkflowRun>> {
         let mut route = format!(
             "repos/{repo}/actions/workflows/{}/runs?event={}",
             UrlWord(workflow),
@@ -510,12 +882,41 @@ impl GitHub for Gh {
         }
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.of(repo).rest(&route)?;
-        Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
+        Ok(page
+            .workflow_runs
+            .into_iter()
+            .map(|run| run.of(workflow))
+            .collect())
     }
 
     fn workflow_run(&self, run: &RunRef, workflow: &str) -> Result<WorkflowRun> {
         let route = format!("repos/{}/actions/runs/{}", run.repo, run.id);
-        Ok(self.api.of(&run.repo).rest::<rest::Run>(&route)?.of(workflow))
+        Ok(self
+            .api
+            .of(&run.repo)
+            .rest::<rest::Run>(&route)?
+            .of(workflow))
+    }
+
+    fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>> {
+        let words = [
+            "pr",
+            "list",
+            "-R",
+            repo.as_str(),
+            "--state",
+            "all",
+            "--author",
+            author,
+        ];
+        let most = Opened::MOST.to_string();
+        let asked = ["--limit", &most, "--json", Opened::FIELDS];
+        self.api.of(repo).json(&[&words[..], &asked].concat())
+    }
+
+    fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>> {
+        let found: OpenRaw = self.api.repository(repo, OPEN, &[])?;
+        Ok(found.of(repo))
     }
 
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>> {
@@ -523,7 +924,12 @@ impl GitHub for Gh {
         Ok(found.of(repo))
     }
 
-    fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+    fn merged(
+        &self,
+        repo: &Repo,
+        head: &Sha,
+        after: Option<&Sha>,
+    ) -> Result<Vec<Landed>> {
         let head = head.to_string();
         let found: HistoryAt = self.api.repository(repo, MERGED, &[("head", &head)])?;
         let commits = found.object.ok_or_else(|| GitHubError::NoRef {
@@ -537,9 +943,11 @@ impl GitHub for Gh {
             .take_while(|commit| Some(&commit.oid) != after);
         Ok(merged
             .map(|commit| Landed {
-                pr: commit.associated_pull_requests.nodes.first().map(|pr| PullRequestRef {
-                    repo: repo.to_owned(),
-                    number: pr.number,
+                pr: commit.associated_pull_requests.nodes.first().map(|pr| {
+                    PullRequestRef {
+                        repo: repo.to_owned(),
+                        number: pr.number,
+                    }
                 }),
                 commit: commit.oid,
             })
@@ -556,10 +964,11 @@ impl GitHub for Gh {
         let folder = TempDir::new().map_err(kept)?;
         let (id, repo) = (run.id.to_string(), run.repo.to_string());
         let into = folder.path().to_string_lossy();
-        self.api
-            .of(&run.repo)
-            .run(&["run", "download", &id, "--repo", &repo, "--name", name, "--dir", &into])?;
-        let files: io::Result<Vec<DirEntry>> = fs::read_dir(folder.path()).map_err(kept)?.collect();
+        self.api.of(&run.repo).run(&[
+            "run", "download", &id, "--repo", &repo, "--name", name, "--dir", &into,
+        ])?;
+        let files: io::Result<Vec<DirEntry>> =
+            fs::read_dir(folder.path()).map_err(kept)?.collect();
         let files = files.map_err(kept)?;
         let [file] = files.as_slice() else {
             let answer = format!("{} files", files.len());
@@ -574,36 +983,70 @@ impl GitHub for Gh {
 
     /// A job's id is its check run's.
     fn annotations(&self, repo: &Repo, check_run: u64) -> Result<Vec<Annotation>> {
-        self.api
-            .holder()
-            .rest(&format!("repos/{repo}/check-runs/{check_run}/annotations?per_page=100"))
+        self.api.holder().rest(&format!(
+            "repos/{repo}/check-runs/{check_run}/annotations?per_page=100"
+        ))
     }
 
     /// GitHub answers null both for a commit without the file and for a ref it cannot resolve, so the commit is asked
     /// too.
-    fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>> {
-        let at = format!("{git_ref}:{path}");
-        let found: FileAt = self.api.repository(repo, FILE, &[("ref", git_ref), ("at", &at)])?;
-        if found.commit.is_none() {
-            return Err(GitHubError::NoRef {
-                repo: repo.to_owned(),
-                refs: git_ref.to_owned(),
-            });
-        }
-        found
-            .file
-            .map(|blob| {
-                blob.text.ok_or_else(|| GitHubError::NoText {
-                    repo: repo.to_owned(),
-                    path: path.to_owned(),
-                })
-            })
-            .transpose()
+    fn file_texts(
+        &self,
+        repo: &Repo,
+        paths: &[&str],
+        git_ref: &str,
+    ) -> Result<HashMap<String, Option<String>>> {
+        self.held_between(
+            repo,
+            (git_ref, git_ref),
+            |copy, (at, _)| in_parts(paths, |some| copy.texts(repo, at, some)),
+            |github| {
+                let batches: Vec<&[&str]> = paths.chunks(FilesAt::BATCH).collect();
+                let mut texts = HashMap::new();
+                for together in batches.chunks(AT_ONCE) {
+                    thread::scope(|scope| {
+                        let asked = together
+                            .iter()
+                            .map(|batch| scope.beside(|| github.texts(batch, git_ref)));
+                        let asked: Vec<_> = asked.collect();
+                        for answer in asked.into_iter().map(ScopedAnswer::joined) {
+                            texts.extend(answer?);
+                        }
+                        Ok::<_, GitHubError>(())
+                    })?;
+                }
+                Ok(texts)
+            },
+        )
     }
 
     fn published(&self, release: &ReleaseRef) -> Result<bool> {
-        let found: ReleaseAt = self.api.repository(&release.repo, RELEASE, &[("tag", &release.tag)])?;
+        let found: ReleaseAt =
+            self.api
+                .repository(&release.repo, RELEASE, &[("tag", &release.tag)])?;
         Ok(found.release.is_some_and(|release| !release.is_draft))
+    }
+
+    /// The signer is named whole: `--signer-workflow` also takes a file whose name begins as `workflow` does.
+    fn built(&self, file: &Path, commit: &Commit, workflow: &str) -> Result<()> {
+        let branch = format!("refs/heads/{MAIN}");
+        let signer = format!("{}/{workflow}@{branch}", commit.url());
+        let file = file.to_string_lossy();
+        self.api.of(&commit.repo).run(&[
+            "attestation",
+            "verify",
+            &file,
+            "--repo",
+            commit.repo.as_str(),
+            "--cert-identity",
+            &signer,
+            "--source-ref",
+            &branch,
+            "--source-digest",
+            commit.rev.as_str(),
+            "--deny-self-hosted-runners",
+        ])?;
+        Ok(())
     }
 
     /// A pull request with the label is left out.

@@ -1,7 +1,12 @@
 //! A folder made for this user is closed to everybody else.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+};
 
 use co_sys::OwnFolder as _;
 

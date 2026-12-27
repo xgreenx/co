@@ -1,17 +1,37 @@
 //! A Claude Code session's transcript and what its last turn says.
 
-use std::fs::{self, File};
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::SystemTime,
+};
 
 use co_core::IfThere as _;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::place::{Forward, Place};
-use crate::prompt::{Prompted, Said, Unparsed};
-use crate::session::SessionId;
+use crate::{
+    place::{
+        Forward,
+        Place,
+    },
+    prompt::{
+        Prompted,
+        Said,
+        Unparsed,
+    },
+    session::SessionId,
+};
 
 /// What a read of a transcript's prompts found, in its order, its unfinished last line read too.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -146,7 +166,11 @@ impl Transcript {
             if !Said::may_be(read.line) {
                 continue;
             }
-            let into = if read.whole { &mut heard.whole } else { &mut heard.tail };
+            let into = if read.whole {
+                &mut heard.whole
+            } else {
+                &mut heard.tail
+            };
             match Said::of(read.line, co, &self.path, read.start) {
                 Ok(Some(said)) => into.said.push(said),
                 Ok(None) => {}

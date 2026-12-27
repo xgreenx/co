@@ -1,14 +1,29 @@
 //! The lists of buttons the owner pressed, as the log holds them: how far each came, and what its managers are told.
 
-use co_core::{At, Lenient};
+use co_core::{
+    At,
+    Lenient,
+};
 use co_github::Act;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 
-use crate::button::list::{ListStand, PressedList};
-use crate::button::{Grade, Stand};
-use crate::door::Browser;
-use crate::messages::presses::PressedAct;
-use crate::queue::HeldPr;
+use crate::{
+    button::{
+        Grade,
+        Stand,
+        list::{
+            ListStand,
+            PressedList,
+        },
+    },
+    door::Browser,
+    messages::presses::PressedAct,
+    queue::HeldPr,
+};
 
 /// A pressed list, with what its later turns need.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +62,9 @@ pub struct ListLine {
 
 impl ListLine {
     /// `kept` as this co knows it.
-    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<KeptList>, D::Error> {
+    fn known<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<KeptList>, D::Error> {
         Lenient::deserialize(deserializer).map(Lenient::into_option)
     }
 }
@@ -60,7 +77,11 @@ impl KeptList {
 
     /// What the button of `item` does.
     pub(crate) fn act(&self, item: u32) -> Option<&Act> {
-        let place = self.list.items.iter().position(|listed| listed.item == item)?;
+        let place = self
+            .list
+            .items
+            .iter()
+            .position(|listed| listed.item == item)?;
         self.acts.get(place)
     }
 
@@ -79,8 +100,14 @@ impl KeptList {
         let head = match self.list.stand {
             ListStand::Runs { .. } => return None,
             // What it stopped at may end meanwhile.
-            ListStand::Stopped { item, .. } if same && self.list.item(item) == before.list.item(item) => return None,
-            ListStand::Stopped { item, .. } => format!("The owner's list {number} stopped at item {item}:"),
+            ListStand::Stopped { item, .. }
+                if same && self.list.item(item) == before.list.item(item) =>
+            {
+                return None
+            }
+            ListStand::Stopped { item, .. } => {
+                format!("The owner's list {number} stopped at item {item}:")
+            }
             ListStand::Ended { .. } if same => return None,
             ListStand::Ended { .. } => format!("The owner's list {number} ended:"),
         };
@@ -88,16 +115,30 @@ impl KeptList {
             let stands = match &listed.stand {
                 Stand::Done { link, .. } => format!("done, {link}"),
                 Stand::Failed { why, .. } => format!("failed: {why}"),
-                Stand::Unanswered { link, .. } => format!("nobody can tell what became of it, {link}"),
-                Stand::Pressed { link: Some(link), .. } => format!("not done yet, {link}"),
+                Stand::Unanswered { link, .. } => {
+                    format!("nobody can tell what became of it, {link}")
+                }
+                Stand::Pressed {
+                    link: Some(link), ..
+                } => format!("not done yet, {link}"),
                 Stand::Pressed { link: None, .. } => "not done yet".to_owned(),
                 Stand::Listed { .. } => "not started".to_owned(),
-                Stand::Ready(_) => "not started: its button does something else since the press".to_owned(),
+                Stand::Ready(_) => {
+                    "not started: its button does something else since the press"
+                        .to_owned()
+                }
                 Stand::Stopped { why } => format!("not started: {}", why.join(" ")),
-                Stand::Held { by, .. } => format!("not started: {}", HeldPr::closes(by).join(" ")),
+                Stand::Held { by, .. } => {
+                    format!("not started: {}", HeldPr::closes(by).join(" "))
+                }
             };
             format!("item {}, {}: {stands}", listed.item, listed.words)
         });
-        Some(std::iter::once(head).chain(items).collect::<Vec<_>>().join("\n"))
+        Some(
+            std::iter::once(head)
+                .chain(items)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
     }
 }

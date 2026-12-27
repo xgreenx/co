@@ -1,10 +1,18 @@
 //! The company's own paragraphs, `build/templates/`: what the staff cards, the briefs and the agent files say around
 //! the values co fills in.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Build, IfThere as _};
+use co_core::{
+    Build,
+    IfThere as _,
+};
 use co_store::Template;
 
 use super::personality::PersonalityError;
@@ -64,12 +72,17 @@ impl Part {
     /// How a member takes a free row.
     pub const TAKE: Part = Part {
         path: "card/take.md",
-        blanks: &["co", "recent_ask", "hours"],
+        blanks: &["co"],
     };
     /// Which processes the member may stop.
     pub const STOP: Part = Part {
         path: "card/stop.md",
         blanks: &["co"],
+    };
+    /// What a member reads beside its card after a compaction.
+    pub const COMPACTED: Part = Part {
+        path: "card/compacted.md",
+        blanks: &[],
     };
     /// The persona step of a member that works from the owner's text.
     pub const PERSONA: Part = Part {
@@ -112,7 +125,7 @@ impl Part {
         blanks: &[],
     };
     /// Every part.
-    pub const ALL: [Part; 15] = [
+    pub const ALL: [Part; 16] = [
         Part::STANDING,
         Part::CONTRACTOR,
         Part::READ,
@@ -120,6 +133,7 @@ impl Part {
         Part::SEAT,
         Part::TAKE,
         Part::STOP,
+        Part::COMPACTED,
         Part::PERSONA,
         Part::ANGLE,
         Part::LOAD,
@@ -152,14 +166,22 @@ impl Templates {
     }
 
     /// The whole file `path`, each of its blanks filled in: one that `values` lacks refuses.
-    pub fn fill(&self, path: &str, values: &[(&str, &str)]) -> Result<String, PersonalityError> {
+    pub fn fill(
+        &self,
+        path: &str,
+        values: &[(&str, &str)],
+    ) -> Result<String, PersonalityError> {
         Template(&self.read(path)?)
             .substitute(values)
             .map_err(|e| PersonalityError::Pin(format!("{FOLDER}/{path}: {e}")))
     }
 
     /// `part` without its file's last line break, each of its blanks filled in: one that `values` lacks refuses.
-    pub fn part(&self, part: Part, values: &[(&str, &str)]) -> Result<String, PersonalityError> {
+    pub fn part(
+        &self,
+        part: Part,
+        values: &[(&str, &str)],
+    ) -> Result<String, PersonalityError> {
         let mut text = self.fill(part.path, values)?;
         if text.ends_with('\n') {
             text.pop();
@@ -196,7 +218,8 @@ impl Templates {
         Part::ALL
             .iter()
             .filter_map(|part| {
-                let values: Vec<(&str, &str)> = part.blanks.iter().map(|blank| (*blank, "")).collect();
+                let values: Vec<(&str, &str)> =
+                    part.blanks.iter().map(|blank| (*blank, "")).collect();
                 self.part(*part, &values).err().map(|e| e.to_string())
             })
             .collect()

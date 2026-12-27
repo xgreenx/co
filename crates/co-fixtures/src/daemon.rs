@@ -1,15 +1,42 @@
 //! A daemon a test plays on a real socket.
 
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::fd::AsRawFd as _;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io::{
+        BufRead,
+        BufReader,
+        Write,
+    },
+    os::{
+        fd::AsRawFd as _,
+        unix::net::{
+            UnixListener,
+            UnixStream,
+        },
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::daemon::{Reply, Request, Socket};
-use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, bind, socket};
-use serde::Serialize;
-use serde::de::IgnoredAny;
+use co_core::daemon::{
+    Reply,
+    Request,
+    Socket,
+};
+use nix::sys::socket::{
+    AddressFamily,
+    SockFlag,
+    SockType,
+    UnixAddr,
+    bind,
+    socket,
+};
+use serde::{
+    Serialize,
+    de::IgnoredAny,
+};
 use tempfile::TempDir;
 
 /// A daemon's socket path, in a folder short enough for a socket's address that goes with it.
@@ -51,7 +78,13 @@ impl Played {
     /// listening. A listener bound and dropped would keep listening while a child that another test spawns at that moment
     /// holds a copy of it, until the child's exec closes it; a connect then reaches it.
     pub fn ended(path: &Path) {
-        let socket = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).expect("a socket");
+        let socket = socket(
+            AddressFamily::Unix,
+            SockType::Stream,
+            SockFlag::empty(),
+            None,
+        )
+        .expect("a socket");
         let address = UnixAddr::new(path).expect("a short path");
         bind(socket.as_raw_fd(), &address).expect("the socket binds");
     }
@@ -60,20 +93,24 @@ impl Played {
     pub fn hear(listener: &UnixListener) -> (UnixStream, String) {
         let (stream, _) = listener.accept().expect("a connection");
         let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).expect("a request line");
+        BufReader::new(&stream)
+            .read_line(&mut line)
+            .expect("a request line");
         (stream, line)
     }
 
     /// Takes one connection on `listener` and the route its request line names.
     pub fn take(listener: &UnixListener) -> (UnixStream, String) {
         let (stream, line) = Played::hear(listener);
-        let request: Request<IgnoredAny> = serde_json::from_str(&line).expect("a request");
+        let request: Request<IgnoredAny> =
+            serde_json::from_str(&line).expect("a request");
         (stream, request.route)
     }
 
     /// Answers the request `stream` carried.
     pub fn answer<A: Serialize>(mut stream: &UnixStream, answer: &A) {
-        let line = serde_json::to_string(&Reply::Answer(answer)).expect("a reply serializes");
+        let line =
+            serde_json::to_string(&Reply::Answer(answer)).expect("a reply serializes");
         stream
             .write_all(format!("{line}\n").as_bytes())
             .expect("the reply is written");

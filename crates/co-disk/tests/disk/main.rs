@@ -3,14 +3,50 @@
 mod images;
 mod run;
 
-use std::fs::{self, File};
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+    sync::atomic::{
+        AtomicUsize,
+        Ordering,
+    },
+};
 
-use co_core::System;
-use co_disk::{Cache, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
-use rustix::fs::{FlockOperation, flock};
+use co_core::{
+    Clock as _,
+    Command as Asked,
+    CommandRunner,
+    Done,
+    RunError,
+    System,
+    SystemClock,
+};
+use co_disk::{
+    Cache,
+    Container,
+    Disk,
+    DiskRules,
+    Kind,
+    KindName,
+    Look,
+    Open,
+    Stay,
+    Users,
+    UsersError,
+};
+use co_fixtures::Program as _;
+use rustix::fs::{
+    FlockOperation,
+    flock,
+};
 use tempfile::TempDir;
 
 /// The clone's build folder, from the home on.
@@ -39,7 +75,12 @@ impl Home {
         let clone = home.path("work/ada/engine");
         fs::create_dir_all(&clone).expect("a clone");
         home.git(&["init", "--quiet", "--initial-branch=main"]);
-        home.git(&["remote", "add", "origin", "https://github.com/acme/engine.git"]);
+        home.git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/engine.git",
+        ]);
         home.write("work/ada/engine/.gitignore", "target\n");
         home.git(&["add", ".gitignore"]);
         home.commit();
@@ -112,7 +153,10 @@ impl Home {
     /// The kind `kind` while nobody uses anything.
     fn kind(&self, kind: KindName) -> Kind {
         let kinds = self.look(&Ok(Users::default())).kinds;
-        kinds.into_iter().find(|found| found.kind == kind).expect("the kind")
+        kinds
+            .into_iter()
+            .find(|found| found.kind == kind)
+            .expect("the kind")
     }
 
     /// Asserts that the clone's build folder stays whole, and why.
@@ -153,7 +197,8 @@ fn a_file_that_is_not_cargos_stays_and_is_named() {
     home.write(&format!("{TARGET}/tmp/notes"), "a note");
     let builds = home.kind(KindName::Builds);
     let names: Vec<&str> = builds.stays.iter().map(|stay| stay.name.as_str()).collect();
-    let others = ["debug/engine.sh", "debug/results.json", "tmp"].map(|other| format!("{TARGET}/{other}"));
+    let others = ["debug/engine.sh", "debug/results.json", "tmp"]
+        .map(|other| format!("{TARGET}/{other}"));
     assert_eq!(names, others);
     assert_eq!(builds.goes.len(), 1);
 }
@@ -182,12 +227,19 @@ fn a_folder_in_use_stays() {
         ..Users::default()
     };
     home.stays_beside(&Ok(runs), "engine is using it (process 7)");
-    for mounted in [target.join("debug"), target.parent().expect("the clone").to_owned()] {
+    for mounted in [
+        target.join("debug"),
+        target.parent().expect("the clone").to_owned(),
+    ] {
         let mounts = Users {
-            mounted: vec![mounted],
+            containers: vec![Container {
+                name: "ada-shop-pg".to_owned(),
+                image: "sha256:bb".to_owned(),
+                mounts: vec![mounted],
+            }],
             ..Users::default()
         };
-        home.stays_beside(&Ok(mounts), "a container mounts it");
+        home.stays_beside(&Ok(mounts), "the container ada-shop-pg mounts it");
     }
     home.stays_beside(
         &Err(UsersError::NoFiles),
@@ -246,9 +298,17 @@ fn a_cache_goes_only_where_the_settings_name_it_plainly() {
         path: path.into(),
         locks: Vec::new(),
     };
-    home.rules.caches = vec![cache("cache/crates"), cache("cache/none"), cache("cache/../work")];
+    home.rules.caches = vec![
+        cache("cache/crates"),
+        cache("cache/none"),
+        cache("cache/../work"),
+    ];
     let caches = home.kind(KindName::Caches);
-    let goes: Vec<&str> = caches.goes.iter().map(|thing| thing.name.as_str()).collect();
+    let goes: Vec<&str> = caches
+        .goes
+        .iter()
+        .map(|thing| thing.name.as_str())
+        .collect();
     assert_eq!(goes, ["cache/crates"]);
     let stays: Vec<&str> = caches.stays.iter().map(|stay| stay.name.as_str()).collect();
     assert_eq!(stays, ["cache/../work"]);
@@ -264,7 +324,11 @@ fn a_named_folder_without_cargos_marks_stays() {
     home.rules.builds = vec!["shared".into(), "plain".into()];
     let builds = home.kind(KindName::Builds);
     assert_eq!(
-        builds.goes.iter().map(|thing| thing.name.as_str()).collect::<Vec<_>>(),
+        builds
+            .goes
+            .iter()
+            .map(|thing| thing.name.as_str())
+            .collect::<Vec<_>>(),
         ["shared"]
     );
     assert_eq!(builds.stays[0].why, "it is no build folder of cargo's");
@@ -276,11 +340,17 @@ fn a_named_folder_without_cargos_marks_stays() {
 fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
     let home = Home::new();
     home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
-    home.write("work/ada/engine/web/node_modules/left/index.js", &"x".repeat(5000));
+    home.write(
+        "work/ada/engine/web/node_modules/left/index.js",
+        &"x".repeat(5000),
+    );
     home.write("work/ada/engine/web/package-lock.json", "{}");
     let stays = |why: &str| {
         let packages = home.kind(KindName::Packages);
-        assert_eq!((packages.goes.len(), packages.stays[0].why.as_str()), (0, why));
+        assert_eq!(
+            (packages.goes.len(), packages.stays[0].why.as_str()),
+            (0, why)
+        );
     };
     let packages = home.kind(KindName::Packages);
     assert_eq!(
@@ -316,4 +386,158 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
 
     home.write("work/ada/engine/web/package-lock.json", "{ }");
     stays("we couldn't install exactly the same again");
+}
+
+/// Breaks: follow the link; or pass over a lockfile that git doesn't hold beside one that it does.
+#[test]
+fn packages_stay_beside_a_lockfile_that_is_a_link_or_unknown_to_git() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["add", "web/package-lock.json", ".gitignore"]);
+    home.commit();
+    let goes = || home.kind(KindName::Packages).goes.len();
+    assert_eq!(goes(), 1);
+    home.write("work/ada/engine/web/yarn.lock", "");
+    assert_eq!(goes(), 0);
+    fs::remove_file(home.path("work/ada/engine/web/yarn.lock")).expect("it goes");
+    assert_eq!(goes(), 1);
+    let lockfile = home.path("work/ada/engine/web/package-lock.json");
+    fs::rename(&lockfile, home.path("elsewhere")).expect("it moves");
+    symlink(home.path("elsewhere"), &lockfile).expect("a link");
+    assert_eq!(goes(), 0);
+}
+
+/// Breaks: tell it on the error side alone, and the list looks whole; or take no answer for one that names no file, and a
+/// build folder goes that git may keep files of.
+#[test]
+fn a_clone_whose_index_does_not_read_is_listed_with_why() {
+    let home = Home::new();
+    home.write("work/ada/engine/.git/index", "no index");
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.stays.len(), 1);
+    assert_eq!(packages.stays[0].name, "work/ada/engine");
+    assert!(
+        packages.stays[0].why.starts_with("it does not read: "),
+        "{:?}",
+        packages.stays
+    );
+    let builds = home.kind(KindName::Builds);
+    assert_eq!((builds.goes.len(), builds.stays.len()), (0, 1));
+    assert_eq!(builds.stays[0].name, TARGET);
+    assert!(
+        builds.stays[0].why.starts_with("it does not read: "),
+        "{:?}",
+        builds.stays
+    );
+}
+
+/// Break: ask one question with other switches.
+#[test]
+fn each_question_to_a_clone_goes_with_the_same_switches() {
+    let home = Home::new();
+    let (program, mark) = (home.path("program"), home.path("mark"));
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).expect("a program");
+    let (program, late) = (program.to_string_lossy(), home.path("late.git"));
+    home.git(&["init", "-q", "--bare", &late.to_string_lossy()]);
+    for (name, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "late"),
+        ("remote.late.url", &late.to_string_lossy()),
+        ("remote.late.promisor", "true"),
+        ("remote.late.uploadpack", &program),
+    ] {
+        home.git(&["config", name, value]);
+    }
+    let objects = home.path("work/ada/engine/.git/objects");
+    fs::rename(&objects, home.path("elsewhere")).expect("they move");
+    fs::create_dir(&objects).expect("a folder");
+    home.kind(KindName::Packages);
+    assert!(!mark.exists());
+}
+
+/// Break: ask for its commit as for its paths, and the clone doesn't read.
+#[test]
+fn a_clone_before_its_first_commit_lets_its_build_folder_go() {
+    let home = Home::new();
+    home.git(&["update-ref", "-d", "HEAD"]);
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["rm", "-rq", "--cached", "."]);
+    home.git(&["add", "web/package-lock.json"]);
+    assert_eq!(home.kind(KindName::Builds).goes.len(), 1);
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(
+        packages.stays[0].why,
+        "we couldn't install exactly the same again"
+    );
+}
+
+/// A system that counts what it starts.
+#[derive(Default)]
+struct Counts(AtomicUsize);
+
+impl CommandRunner for Counts {
+    fn run(&self, command: &Asked) -> Result<Done, RunError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        System::default().run(command)
+    }
+}
+
+/// Break: read the clone again for each folder, or each lockfile by itself.
+#[test]
+fn a_look_starts_one_program_more_for_each_folder_of_packages() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    let started = |folders: usize| {
+        for n in 0..folders {
+            home.write(
+                &format!("work/ada/engine/web{n}/node_modules/left/index.js"),
+                "x",
+            );
+            home.write(&format!("work/ada/engine/web{n}/package-lock.json"), "{}");
+        }
+        home.git(&["add", "."]);
+        home.commit();
+        let counts = Counts::default();
+        let disk = Disk {
+            rules: &home.rules,
+            home: home.folder.path(),
+            runner: &counts,
+        };
+        let look = disk
+            .look(SystemClock.now().into(), &Ok(Users::default()))
+            .expect("a look");
+        assert_eq!(look.kinds[2].goes.len(), folders);
+        counts.0.into_inner()
+    };
+    assert_eq!(started(1) + 4, started(5));
+}
+
+/// Breaks: ask the clone with a git that follows its settings; or in a sandbox, which a caller that runs in one gets
+/// none of.
+#[test]
+fn no_program_that_a_clone_names_starts_as_its_packages_are_looked_at() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["add", "web/package-lock.json", ".gitignore"]);
+    home.commit();
+    let (program, mark) = (home.path("program"), home.path("mark"));
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).expect("a program");
+    for name in [
+        "core.fsmonitor",
+        "filter.mark.clean",
+        "filter.mark.smudge",
+        "diff.external",
+    ] {
+        home.git(&["config", name, &program.to_string_lossy()]);
+    }
+    home.write("work/ada/engine/.git/info/attributes", "* filter=mark\n");
+    assert_eq!(home.kind(KindName::Packages).goes.len(), 1);
+    assert!(!mark.exists());
 }

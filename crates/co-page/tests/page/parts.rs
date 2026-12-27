@@ -1,19 +1,66 @@
 //! `page.tasks`: a task's pull requests, decisions and blockers, and what it says when a file cannot be read.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Blocker, Body, Build, Config, Decision, PrState, TaskId, Verdict};
-use co_fixtures::tasks::{assigned, commit_id, linked};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
-use co_page::tasks::{Next, OpenTask, Standing};
-use co_store::log::LogRow as _;
-use co_store::raised::{Raised, RaisedId, Stands};
-use co_store::store::CURRENT;
+use co_core::{
+    Blocker,
+    Body,
+    Build,
+    Config,
+    Decision,
+    PrRow,
+    PrState,
+    TaskId,
+    Verdict,
+    daemon::Serves as _,
+};
+use co_fixtures::tasks::{
+    assigned,
+    commit_id,
+    linked,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Line,
+    Reach,
+};
+use co_page::tasks::{
+    Next,
+    OpenTask,
+    Standing,
+};
+use co_store::{
+    log::LogRow as _,
+    raised::{
+        Raised,
+        RaisedId,
+        Stands,
+    },
+    store::CURRENT,
+};
 
-use crate::day::{OPEN, Page, at, blocker, created, resolved, settled, verdict};
-use crate::tasks::texts;
+use crate::{
+    day::{
+        OPEN,
+        Page,
+        at,
+        blocker,
+        created,
+        resolved,
+        settled,
+        verdict,
+    },
+    tasks::texts,
+};
 
 /// The commit each verdict is on.
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -32,7 +79,11 @@ pub(crate) fn approve(role: &str) -> Body {
 fn held(task: &str, rows: &[&str]) -> Reach {
     let rows: Vec<_> = rows.iter().map(|row| row.parse().expect("a row")).collect();
     let task: TaskId = task.parse().expect("a task");
-    let ends = if rows.is_empty() { Ends::Task } else { Ends::Rows };
+    let ends = if rows.is_empty() {
+        Ends::Task
+    } else {
+        Ends::Rows
+    };
     Reach::of(Level::Task { task, rows }, ends).expect("a reach")
 }
 
@@ -42,7 +93,13 @@ impl Page {
     }
 
     /// A decision recorded in `task`, whose reach nobody has said where `reach` is none.
-    fn record(&self, task: Option<&str>, said: &str, settles: &str, reach: Option<Reach>) {
+    fn record(
+        &self,
+        task: Option<&str>,
+        said: &str,
+        settles: &str,
+        reach: Option<Reach>,
+    ) {
         let folder = self.home.path().join("tasks").join(Line::FOLDER);
         fs::create_dir_all(&folder).expect("a folder");
         let log = folder.join(CURRENT);
@@ -57,12 +114,18 @@ impl Page {
             reach,
             word: None,
             keeps: None,
+            wanted: None,
         };
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-        let checked = draft.checked(&approvals, &*self.store()).expect("a decision");
+        let approvals = Config::load(&Build::compiled())
+            .expect("the settings")
+            .approvals;
+        let checked = draft
+            .checked(&approvals, &*self.store())
+            .expect("a decision");
         let ledger: Ledger = text.parse().expect("the log");
         let (_, line) = ledger.add(checked, at(0)).expect("a line");
-        fs::write(log, format!("{text}{}\n", line.line().expect("a line"))).expect("the log");
+        fs::write(log, format!("{text}{}\n", line.line().expect("a line")))
+            .expect("the log");
     }
 
     fn whole(&self) -> Standing {
@@ -80,8 +143,8 @@ impl Page {
     }
 }
 
-/// Whose move a pull request is follows its verdicts, and a merged one is gone. Break: list the settled one, or answer
-/// `author` always.
+/// Whose move a pull request is follows its verdicts, and a merged one is gone. It names every row it is for. Break:
+/// list the settled one, name the last row alone, or answer `author` always.
 #[test]
 fn an_open_pull_request_says_whose_move_it_is() {
     // A page of its own each time: the staff reads a log written past the store once.
@@ -91,16 +154,35 @@ fn an_open_pull_request_says_whose_move_it_is() {
         for (second, body) in (2..).zip(after) {
             page.log("T-0001", second, "local_dev", body);
         }
-        page.first().prs
+        page.first().lists.prs
     };
 
     let [pr] = prs(Vec::new()).try_into().expect("one pull request");
-    assert_eq!((pr.owner.as_str(), pr.repo.as_str(), pr.number), ("acme", "shop", 9));
-    assert_eq!(pr.registered_by.as_ref().map(|name| name.as_str()), Some("dev-1"));
-    assert_eq!((pr.next, pr.since), (Next::Author, at(1)));
+    assert_eq!(
+        (pr.owner.as_str(), pr.repo.as_str(), pr.number),
+        ("acme", "shop", 9)
+    );
+    assert_eq!(
+        pr.registered_by.as_ref().map(|name| name.as_str()),
+        Some("dev-1")
+    );
+    assert_eq!((pr.next, pr.since), (Next::Author, None));
+    assert_eq!(pr.rows, Vec::<String>::new());
 
-    let [pr] = prs(vec![approve("developer")]).try_into().expect("one pull request");
-    assert_eq!((pr.next, pr.since), (Next::Reviewers, at(2)));
+    let named = PrRow {
+        url: OPEN.parse().expect("a link"),
+        row: "Cart".into(),
+        beside: vec!["Shelf".into()],
+    };
+    let [pr] = prs(vec![named.into()])
+        .try_into()
+        .expect("one pull request");
+    assert_eq!(pr.rows, ["Shelf", "Cart"]);
+
+    let [pr] = prs(vec![approve("developer")])
+        .try_into()
+        .expect("one pull request");
+    assert_eq!((pr.next, pr.since), (Next::Reviewers, None));
 
     assert_eq!(prs(vec![settled(OPEN, PrState::Merged)]), []);
 }
@@ -109,10 +191,15 @@ fn an_open_pull_request_says_whose_move_it_is() {
 #[test]
 fn a_listed_pull_request_is_missing() {
     let page = Page::open();
-    page.log("T-0001", 1, "local_dev", linked("https://github.com/acme/shop/pull/70"));
+    page.log(
+        "T-0001",
+        1,
+        "local_dev",
+        linked("https://github.com/acme/shop/pull/70"),
+    );
     page.log("T-0001", 1, "local_dev", linked(OPEN));
 
-    let numbers: Vec<u64> = page.first().prs.iter().map(|pr| pr.number).collect();
+    let numbers: Vec<u64> = page.first().lists.prs.iter().map(|pr| pr.number).collect();
 
     assert_eq!(numbers, [9]);
 }
@@ -130,7 +217,12 @@ fn an_open_blocker_says_what_blocks_and_whom_it_waits_for() {
         .into()
     };
     page.log("T-0001", 1, "local_dev", raised("B1", "Which name?", &[]));
-    page.log("T-0001", 2, "local_dev", raised("B2", "Which colour?", &["red"]));
+    page.log(
+        "T-0001",
+        2,
+        "local_dev",
+        raised("B2", "Which colour?", &["red"]),
+    );
     page.log(
         "T-0001",
         3,
@@ -139,7 +231,7 @@ fn an_open_blocker_says_what_blocks_and_whom_it_waits_for() {
     );
     page.log("T-0001", 4, "local_manager", resolved("Shop"));
 
-    let [blocker] = page.first().blockers.try_into().expect("one blocker");
+    let [blocker] = page.first().more.blockers.try_into().expect("one blocker");
 
     assert_eq!(
         texts([&blocker.id, &blocker.what, &blocker.to]),
@@ -175,7 +267,7 @@ fn an_open_question_that_blocks_stands_among_the_blockers() {
         page.questions.add("T-0001", asked);
     }
 
-    let [blocker] = page.first().blockers.try_into().expect("one question");
+    let [blocker] = page.first().more.blockers.try_into().expect("one question");
 
     assert_eq!(
         texts([&blocker.id, &blocker.what, &blocker.to]),
@@ -195,11 +287,19 @@ fn what_a_member_named_after_a_listed_task_wrote_is_missing() {
         assigned("developer", "local_fix", "t8-fix"),
     );
     page.log("T-0001", 2, "local_fix", linked(OPEN));
-    page.log("T-0001", 3, "local_fix", blocker("Which colour?", &[]).into());
+    page.log(
+        "T-0001",
+        3,
+        "local_fix",
+        blocker("Which colour?", &[]).into(),
+    );
 
     let task = page.first();
 
-    assert_eq!((task.prs, task.blockers), (Vec::new(), Vec::new()));
+    assert_eq!(
+        (task.lists.prs, task.more.blockers),
+        (Vec::new(), Vec::new())
+    );
 }
 
 /// A task's decisions are those that hold for it, the last said first. Break: leave out the sort, list one whose row is
@@ -215,7 +315,11 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
         &rows("| Cart | dev-1 | open |\n| Till | dev-1 | open |\n"),
     );
     page.write("T-0004", "plan.md", &rows("| Prices | dev-1 | open |\n"));
-    page.decide("2026-12-17T09:30Z", "The cart is red.", held("T-0001", &["Cart"]));
+    page.decide(
+        "2026-12-17T09:30Z",
+        "The cart is red.",
+        held("T-0001", &["Cart"]),
+    );
     page.decide("2026-12-16", "The shop sells cards.", held("T-0001", &[]));
     page.decide("2026-12-17", "The till is loud.", held("T-0001", &["Till"]));
     page.decide(
@@ -223,7 +327,11 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
         "Everybody writes tests.",
         Reach::of(Level::Company, Ends::Replaced).expect("a reach"),
     );
-    page.decide("2026-12-18", "Prices are round.", held("T-0004", &["Prices"]));
+    page.decide(
+        "2026-12-18",
+        "Prices are round.",
+        held("T-0004", &["Prices"]),
+    );
     page.write(
         "T-0001",
         "plan.md",
@@ -236,12 +344,17 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
         panic!("two tasks: {tasks:?}");
     };
     assert_eq!(
-        texts(shop.decisions.iter().map(|decision| &decision.text)),
+        texts(shop.lists.decisions.iter().map(|decision| &decision.text)),
         ["The cart is red.", "The shop sells cards."]
     );
-    let days: Vec<String> = shop.decisions.iter().map(|decision| decision.day.to_string()).collect();
+    let days: Vec<String> = shop
+        .lists
+        .decisions
+        .iter()
+        .map(|decision| decision.day.to_string())
+        .collect();
     assert_eq!(days, ["2026-12-17", "2026-12-16"]);
-    assert_eq!(other.decisions, []);
+    assert_eq!(other.lists.decisions, []);
 }
 
 /// What was decided in a task stands in it also where it holds for more, or where nobody has said for whom. Break: list
@@ -250,7 +363,12 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
 fn a_task_lists_what_was_decided_in_it() {
     let page = Page::open();
     let company = || Reach::of(Level::Company, Ends::Replaced).expect("a reach");
-    page.record(Some("T-0001"), "2026-12-17", "Everybody writes tests.", Some(company()));
+    page.record(
+        Some("T-0001"),
+        "2026-12-17",
+        "Everybody writes tests.",
+        Some(company()),
+    );
     page.record(Some("T-0001"), "2026-12-16", "The sign is blue.", None);
     page.decide("2026-12-18", "Prices are round.", company());
     page.record(
@@ -263,8 +381,12 @@ fn a_task_lists_what_was_decided_in_it() {
     let task = page.first();
 
     assert_eq!(
-        texts(task.decisions.iter().map(|decision| &decision.text)),
-        ["Everybody writes tests.", "The sign is blue.", "The cart is red."]
+        texts(task.lists.decisions.iter().map(|decision| &decision.text)),
+        [
+            "Everybody writes tests.",
+            "The sign is blue.",
+            "The cart is red."
+        ]
     );
 }
 
@@ -274,7 +396,10 @@ fn a_decision_that_ends_with_a_listed_thing_is_missing() {
     let page = Page::open();
     let until = |event: &str| {
         let task: TaskId = "T-0001".parse().expect("a task");
-        let level = Level::Task { task, rows: Vec::new() };
+        let level = Level::Task {
+            task,
+            rows: Vec::new(),
+        };
         Reach::of(level, Ends::When(event.into())).expect("a reach")
     };
     page.decide("2026-12-17", "The till is loud.", until("T-0008 is done"));
@@ -283,7 +408,7 @@ fn a_decision_that_ends_with_a_listed_thing_is_missing() {
     let task = page.first();
 
     assert_eq!(
-        texts(task.decisions.iter().map(|decision| &decision.text)),
+        texts(task.lists.decisions.iter().map(|decision| &decision.text)),
         ["The cart is red."]
     );
 }
@@ -307,13 +432,14 @@ fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
         tasks,
         unread,
         unread_in,
+        ..
     } = page.whole();
 
     let [task] = tasks.as_slice() else {
         panic!("one task: {tasks:?}");
     };
     assert_eq!(
-        (texts([&task.goal]), task.filled, unread),
+        (texts([&task.more.goal]), task.more.filled, unread),
         (vec!["Sell cards."], None, 1)
     );
     assert_eq!(unread_in.as_slice(), std::slice::from_ref(&task.id));
@@ -331,6 +457,7 @@ fn a_task_whose_log_does_not_read_is_named() {
         tasks,
         unread,
         unread_in,
+        ..
     } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));
@@ -343,12 +470,13 @@ fn a_task_whose_log_does_not_read_is_named() {
 fn tasks_come_without_decisions_when_the_projects_cannot_be_read() {
     let page = Page::open();
     page.decide("2026-12-17", "The cart is red.", held("T-0001", &[]));
-    fs::remove_file(page.home.path().join("build").join("projects.toml")).expect("the projects");
+    fs::remove_file(page.home.path().join("build").join("projects.toml"))
+        .expect("the projects");
 
     let Standing { tasks, unread, .. } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));
-    assert_eq!(tasks[0].decisions, []);
+    assert_eq!(tasks[0].lists.decisions, []);
 }
 
 /// The same for the decisions: each task then lacks them. Break: count none of them.
@@ -362,5 +490,5 @@ fn tasks_come_without_decisions_when_their_log_cannot_be_read() {
     let Standing { tasks, unread, .. } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));
-    assert_eq!(tasks[0].decisions, []);
+    assert_eq!(tasks[0].lists.decisions, []);
 }

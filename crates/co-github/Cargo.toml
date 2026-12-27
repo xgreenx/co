@@ -16,6 +16,8 @@ test = false
 [dependencies]
 co-core.workspace = true
 co-sys.workspace = true
+# httparse: the head of an answer of GitHub's.
+httparse.workspace = true
 # hex: the ids in a tree object.
 hex.workspace = true
 indexmap.workspace = true
@@ -24,6 +26,9 @@ lru.workspace = true
 regex.workspace = true
 # rustix: the account a program of the company's has to belong to.
 rustix.workspace = true
+# rustls: the connection to GitHub, with the cryptography of ring; the certificates come from the system.
+rustls.workspace = true
+rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

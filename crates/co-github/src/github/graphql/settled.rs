@@ -1,11 +1,26 @@
 //! How a PR ended.
 
-use co_core::{PrState, Sha};
+use co_core::{
+    PrState,
+    Sha,
+};
 use serde::Deserialize;
 
-use crate::github::graphql::{Author, Fragment, Named, Oid, STATE_BATCH};
-use crate::github::pull_request::{Association, Settlement, Title};
-use crate::github::stamp::Stamp;
+use crate::github::{
+    graphql::{
+        Author,
+        Fragment,
+        Named,
+        Oid,
+        STATE_BATCH,
+    },
+    pull_request::{
+        Association,
+        Settlement,
+        Title,
+    },
+    stamp::Stamp,
+};
 
 /// One PR of `settled.graphql`.
 #[derive(Debug, Deserialize)]

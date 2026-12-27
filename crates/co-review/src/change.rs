@@ -1,14 +1,39 @@
 //! The change a seat reviews, read from a member's clone holding both heads: a commit named in full, where the head
 //! left its base, and the tree diff `co pr diff` prints and whose size caps a since-read.
 
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Done, Env, Refuses, RoleKey, RunError, Sha, System};
-use co_github::{Ancestry, Fork, Holds, Merging};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    GitDir,
+    Refuses,
+    Repo,
+    RoleKey,
+    RunError,
+    Sha,
+    System,
+};
+use co_github::{
+    Ancestry,
+    Fork,
+    GitHubError,
+    Holds,
+    Merging,
+    PullRequest,
+    Source,
+};
 use co_store::called::called;
 use tempfile::TempDir;
 use thiserror::Error;
@@ -68,6 +93,9 @@ pub enum ChangeError {
     /// A git that failed or ran past its deadline.
     #[error(transparent)]
     Git(#[from] RunError),
+    /// The commits did not come from GitHub.
+    #[error(transparent)]
+    Fetch(#[from] GitHubError),
     /// The folder the diff's repository is made in.
     #[error("the diff's repository cannot be made: {0}")]
     Temp(#[from] io::Error),
@@ -146,17 +174,22 @@ impl SinceRead<'_> {
     /// `why` as this read's refusal: a commit the clone lacks names the fetch that brings every one it reads.
     fn refusal(&self, clone: &Checkout, why: ChangeError) -> SinceError {
         match why {
-            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => SinceError::Unfetched {
-                why,
-                fetch: Box::new(
-                    clone.fetch(
-                        [self.since, self.head, self.base_sha]
-                            .into_iter()
-                            .chain(self.read_on.filter(|read_on| *read_on != self.base_sha))
-                            .map(Sha::as_str),
+            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => {
+                SinceError::Unfetched {
+                    why,
+                    fetch: Box::new(
+                        clone.fetch(
+                            [self.since, self.head, self.base_sha]
+                                .into_iter()
+                                .chain(
+                                    self.read_on
+                                        .filter(|read_on| *read_on != self.base_sha),
+                                )
+                                .map(Sha::as_str),
+                        ),
                     ),
-                ),
-            },
+                }
+            }
             other => SinceError::Change(other),
         }
     }
@@ -172,6 +205,16 @@ pub struct Step {
     pub files: String,
     /// Its tree diff.
     pub diff: Vec<u8>,
+}
+
+impl Step {
+    /// The line that says what it leaves out, where it does; `base` is the base's name.
+    pub(crate) fn left_out(&self, base: &str) -> Option<String> {
+        let merged = self.merged.as_ref()?;
+        Some(format!(
+            "merged since: {merged} of {base}; shown is only what differs from git's own merge"
+        ))
+    }
 }
 
 /// What the since-read cap compares: the read's step and the size of the PR's whole patch.
@@ -262,11 +305,52 @@ impl Checkout {
         Ok(self.holds(newer, older)? == Holds::Yes)
     }
 
+    /// What `pr` changed from `since` to its head, without what it only merged from its base, for a reviewer that read the
+    /// change up to there.
+    pub fn since(&self, since: &Sha, pr: &PullRequest) -> Result<String, ChangeError> {
+        let head = pr.head_sha.as_str();
+        let start = match &pr.base_sha {
+            Some(tip) => self.merge_base(tip.as_str(), head)?,
+            None => since.to_string(),
+        };
+        let step = self.step(since.as_str(), &start, head)?;
+        let merged = step
+            .left_out(&pr.base)
+            .map(|line| format!("{line}\n"))
+            .unwrap_or_default();
+        let diff = String::from_utf8_lossy(&step.diff);
+        Ok(format!(
+            "since: {since}\nhead: {head}\n{merged}files:\n{}\n{diff}\n",
+            step.files
+        ))
+    }
+
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
     pub fn tree_diff(&self, base: &str, head: &str) -> Result<Vec<u8>, ChangeError> {
-        let commits = [self.resolve(base)?, self.resolve(head)?];
+        self.resolved_diff(&[self.resolve(base)?, self.resolve(head)?])
+    }
+
+    /// [`Checkout::tree_diff`] of two commits as [`Checkout::resolve`] names them.
+    pub(crate) fn resolved_diff(
+        &self,
+        commits: &[String; 2],
+    ) -> Result<Vec<u8>, ChangeError> {
         self.bring(&commits[0], &commits[1])?.checked()?;
-        self.borrowed()?.checkout().copy_diff(&commits)
+        self.borrowed()?.checkout().copy_diff(commits)
+    }
+
+    /// Whether it holds each of `commits`, asked once for all.
+    fn holds_all(&self, commits: &[&Sha]) -> bool {
+        let named: Vec<String> = commits
+            .iter()
+            .map(|commit| format!("{commit}^{{commit}}"))
+            .collect();
+        let args: Vec<&str> = ["rev-parse"]
+            .into_iter()
+            .chain(named.iter().map(String::as_str))
+            .collect();
+        let done = self.git(&args, Env::current().real().for_repo());
+        done.is_ok_and(|done| done.succeeded())
     }
 
     /// The caller's environment without the switches that change how git reads a path.
@@ -295,28 +379,37 @@ impl Checkout {
     /// A bare repository that borrows this clone's objects.
     fn borrowed(&self) -> Result<Borrowed, ChangeError> {
         let env = Checkout::literal();
-        let args = ["rev-parse", "--path-format=absolute", "--git-path", "objects"];
-        let objects = String::from_utf8_lossy(&self.git(&args, env.clone())?.checked()?.stdout)
-            .trim()
-            .to_owned();
-        let format = self.git(&["rev-parse", "--show-object-format"], env)?.checked()?;
-        let format = format!("--object-format={}", String::from_utf8_lossy(&format.stdout).trim());
+        let args = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ];
+        let objects =
+            String::from_utf8_lossy(&self.git(&args, env.clone())?.checked()?.stdout)
+                .trim()
+                .to_owned();
+        let format = self
+            .git(&["rev-parse", "--show-object-format"], env)?
+            .checked()?;
+        let format = format!(
+            "--object-format={}",
+            String::from_utf8_lossy(&format.stdout).trim()
+        );
         let borrowed = Borrowed {
             root: tempfile::Builder::new().prefix("co-diff-").tempdir()?,
         };
         let repo = borrowed.path();
         let init = [
-            "git",
             "init",
             "-q",
             "--bare",
             "--template=",
             &format,
             &repo.to_string_lossy(),
-        ]
-        .map(str::to_owned);
+        ];
         System::default()
-            .run(&Command::new(init, DEADLINE).env(unconfigured()))?
+            .run(&Command::git(init, DEADLINE).env(unconfigured()))?
             .checked()?;
         fs::create_dir_all(repo.join("objects/info"))?;
         fs::write(repo.join("objects/info/alternates"), format!("{objects}\n"))?;
@@ -350,7 +443,12 @@ impl Checkout {
     }
 
     /// The tree git merges `ours` and `theirs` into, written to `borrowed`; none on a conflict or where git fails.
-    fn merged(&self, borrowed: &Borrowed, ours: &str, theirs: &str) -> Result<Option<String>, ChangeError> {
+    fn merged(
+        &self,
+        borrowed: &Borrowed,
+        ours: &str,
+        theirs: &str,
+    ) -> Result<Option<String>, ChangeError> {
         let fork = match self.merge_base(ours, theirs) {
             Ok(fork) => fork,
             Err(ChangeError::NoMergeBase { .. }) => return Ok(None),
@@ -375,7 +473,8 @@ impl Checkout {
     /// the PR's head does not descend from the reviewer's last one.
     pub fn measure(&self, read: &SinceRead) -> Result<Measure, SinceError> {
         for commit in [read.since, read.head] {
-            self.resolve(commit.as_str()).map_err(|why| read.refusal(self, why))?;
+            self.resolve(commit.as_str())
+                .map_err(|why| read.refusal(self, why))?;
         }
         let tip = self
             .resolve(read.base_sha.as_str())
@@ -395,7 +494,9 @@ impl Checkout {
         }
         let held = match read.read_on {
             Some(read_on) => {
-                let read_on = self.resolve(read_on.as_str()).map_err(|why| read.refusal(self, why))?;
+                let read_on = self
+                    .resolve(read_on.as_str())
+                    .map_err(|why| read.refusal(self, why))?;
                 self.ancestor(&read_on, &tip).map_err(SinceError::Change)?
             }
             None => false,
@@ -418,19 +519,17 @@ impl Checkout {
 
     /// [`DIFF`] of `revs` here, under no setting of the caller's, so every member's git prints the same bytes.
     fn copy_diff(&self, revs: &[String]) -> Result<Vec<u8>, ChangeError> {
-        let argv = ["git"]
-            .into_iter()
-            .chain(DIFF)
-            .map(str::to_owned)
-            .chain(revs.iter().cloned());
-        let command = Command::new(argv, DEADLINE).cwd(&self.path).env(unconfigured());
+        let args = DIFF.into_iter().chain(revs.iter().map(String::as_str));
+        let command = Command::git(args, DEADLINE)
+            .cwd(&self.path)
+            .env(unconfigured());
         Ok(System::default().run(&command)?.checked()?.stdout)
     }
 
     fn git(&self, args: &[&str], env: Env) -> Result<Done, RunError> {
-        let lead = ["git", "-C", &self.path.to_string_lossy()].map(str::to_owned);
-        let argv = lead.into_iter().chain(args.iter().map(|arg| (*arg).to_owned()));
-        System::default().run(&Command::new(argv, DEADLINE).env(env))
+        let path = self.path.to_string_lossy();
+        let args = ["-C", &path].into_iter().chain(args.iter().copied());
+        System::default().run(&Command::git(args, DEADLINE).env(env))
     }
 }
 
@@ -453,6 +552,46 @@ impl Borrowed {
 
     fn checkout(&self) -> Checkout {
         Checkout::at(self.path())
+    }
+}
+
+/// A clone that holds the commits a change is read by, or a repository over it that does.
+pub struct AtHand {
+    checkout: Checkout,
+    /// Goes with this, and what was fetched into it.
+    _borrowed: Option<Borrowed>,
+}
+
+impl AtHand {
+    /// `clone` where it holds `commits`. Where it lacks one and is a clone of `repo`, a repository of its own that
+    /// borrows the clone's objects and into which `source` brings them: nothing is written to the clone, and no setting
+    /// of it says where they come from. The clone again where that fails, since its refusal names what it lacks.
+    pub fn of(clone: Checkout, source: &Source, repo: &Repo, commits: &[&Sha]) -> AtHand {
+        let same = || {
+            GitDir::of(clone.path())
+                .and_then(|git| git.origin())
+                .as_ref()
+                == Some(repo)
+        };
+        let brought = || -> Result<Borrowed, ChangeError> {
+            let borrowed = clone.borrowed()?;
+            source.bring(repo, commits, &borrowed.path())?;
+            Ok(borrowed)
+        };
+        let borrowed = (!clone.holds_all(commits) && same()).then(brought).and_then(|brought| {
+            brought
+                .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
+                .ok()
+        });
+        AtHand {
+            checkout: borrowed.as_ref().map_or(clone, Borrowed::checkout),
+            _borrowed: borrowed,
+        }
+    }
+
+    /// Where the change is read.
+    pub fn checkout(&self) -> &Checkout {
+        &self.checkout
     }
 }
 

@@ -1,0 +1,397 @@
+//! The watcher's timed duties, each on its thread: a file for each, which says itself where it does not start.
+
+mod alerts;
+mod approved;
+mod authorless;
+mod callers_index;
+mod calls;
+mod checks;
+mod closed_places;
+mod conflicts;
+mod content_seats;
+mod costs;
+mod crowded;
+mod days;
+mod deploys;
+mod design_drafts;
+mod disk_space;
+mod follow_main;
+mod github_calls;
+mod gripes;
+mod idle_lints;
+mod last_merge;
+mod lead_last;
+mod leadless;
+mod left_approvals;
+mod left_free;
+mod left_rows;
+mod lints;
+mod lock_gaps;
+mod locked;
+mod lost_entries;
+mod note_sources;
+mod offers;
+mod old_rehearsals;
+mod old_settings;
+mod openers;
+mod overtime;
+mod own_login;
+mod pace;
+mod passed_keys;
+mod power;
+mod releases;
+mod reminders;
+mod resolved;
+mod row_free;
+mod run_ends;
+mod runs;
+mod safeguards;
+mod self_merge;
+mod slow_builds;
+mod still_needed;
+mod store_link;
+mod stuck;
+mod toolless;
+mod train;
+mod unbegun;
+mod unbuilt;
+mod unjudged;
+mod weekly;
+
+use std::sync::Arc;
+
+use co_core::{
+    Refusal,
+    SystemClock,
+};
+use co_run::Runs;
+use co_watch::{
+    duty::{
+        Duties,
+        Duty,
+        Records,
+        Running,
+    },
+    tried::Starts,
+};
+
+use super::{
+    common::Common,
+    present::Present,
+};
+
+/// What one start function starts.
+struct Timed {
+    /// The names of the duties it may start.
+    names: &'static [&'static str],
+    start: fn(&mut Starting<'_>) -> Result<(), Refusal>,
+}
+
+/// Every duty but [`Starts`], which tells of those that did not start.
+const TIMED: &[Timed] = &[
+    Timed {
+        names: &["alerts", "daily"],
+        start: |starting| starting.alerts(),
+    },
+    Timed {
+        names: &["approved"],
+        start: |starting| starting.approved(),
+    },
+    Timed {
+        names: &["authorless"],
+        start: |starting| starting.authorless(),
+    },
+    Timed {
+        names: &["crowded"],
+        start: |starting| starting.crowded(),
+    },
+    Timed {
+        names: &["callers-index"],
+        start: |starting| starting.callers_index(),
+    },
+    Timed {
+        names: &["calls"],
+        start: |starting| starting.calls(),
+    },
+    Timed {
+        names: &["company-checks"],
+        start: |starting| starting.checks(),
+    },
+    Timed {
+        names: &["closed places"],
+        start: |starting| starting.closed_places(),
+    },
+    Timed {
+        names: &["conflicts"],
+        start: |starting| starting.conflicts(),
+    },
+    Timed {
+        names: &["content-seats"],
+        start: |starting| starting.content_seats(),
+    },
+    Timed {
+        names: &["costs"],
+        start: |starting| starting.costs(),
+    },
+    Timed {
+        names: &["dayreader"],
+        start: |starting| starting.days(),
+    },
+    Timed {
+        names: &["deploys"],
+        start: |starting| starting.deploys(),
+    },
+    Timed {
+        names: &["disk-space"],
+        start: |starting| starting.disk_space(),
+    },
+    Timed {
+        names: &["follow-main"],
+        start: |starting| starting.follow_main(),
+    },
+    Timed {
+        names: &["github-calls"],
+        start: |starting| starting.github_calls(),
+    },
+    Timed {
+        names: &["gripes"],
+        start: |starting| starting.gripes(),
+    },
+    Timed {
+        names: &["design-drafts"],
+        start: |starting| starting.design_drafts(),
+    },
+    Timed {
+        names: &["last-merge"],
+        start: |starting| starting.last_merge(),
+    },
+    Timed {
+        names: &["lead-last"],
+        start: |starting| starting.lead_last(),
+    },
+    Timed {
+        names: &["leadless"],
+        start: |starting| starting.leadless(),
+    },
+    Timed {
+        names: &["left-approvals"],
+        start: |starting| starting.left_approvals(),
+    },
+    Timed {
+        names: &["left-free"],
+        start: |starting| starting.left_free(),
+    },
+    Timed {
+        names: &["left-rows"],
+        start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["idle-lints"],
+        start: |starting| starting.idle_lints(),
+    },
+    Timed {
+        names: &["lints"],
+        start: |starting| starting.lints(),
+    },
+    Timed {
+        names: &["unbuilt"],
+        start: |starting| starting.unbuilt(),
+    },
+    Timed {
+        names: &["lock-gaps"],
+        start: |starting| starting.lock_gaps(),
+    },
+    Timed {
+        names: &["locked sessions"],
+        start: |starting| starting.locked(),
+    },
+    Timed {
+        names: &["lost-page-entries"],
+        start: |starting| starting.lost_entries(),
+    },
+    Timed {
+        names: &["note-sources"],
+        start: |starting| starting.note_sources(),
+    },
+    Timed {
+        names: &["offers"],
+        start: |starting| starting.offers(),
+    },
+    Timed {
+        names: &["old-rehearsals"],
+        start: |starting| starting.old_rehearsals(),
+    },
+    Timed {
+        names: &["openers"],
+        start: |starting| starting.openers(),
+    },
+    Timed {
+        names: &["overtime"],
+        start: |starting| starting.overtime(),
+    },
+    Timed {
+        names: &["own-login"],
+        start: |starting| starting.own_login(),
+    },
+    Timed {
+        names: &["weekly-pace"],
+        start: |starting| starting.pace(),
+    },
+    Timed {
+        names: &["passed-keys"],
+        start: |starting| starting.passed_keys(),
+    },
+    Timed {
+        names: &["power"],
+        start: |starting| starting.power(),
+    },
+    Timed {
+        names: &["published"],
+        start: |starting| starting.releases(),
+    },
+    Timed {
+        names: &["reminders"],
+        start: |starting| starting.reminders(),
+    },
+    Timed {
+        names: &["resolved"],
+        start: |starting| starting.resolved(),
+    },
+    Timed {
+        names: &["rowfree"],
+        start: |starting| starting.row_free(),
+    },
+    Timed {
+        names: &["hosted-ends", "left-branches", "run-ends", "runs-over"],
+        start: |starting| starting.run_ends(),
+    },
+    Timed {
+        names: &["runs"],
+        start: |starting| starting.runs(),
+    },
+    Timed {
+        names: &["safeguards"],
+        start: |starting| starting.safeguards(),
+    },
+    Timed {
+        names: &["selfmerge", "unmerged"],
+        start: |starting| starting.self_merge(),
+    },
+    Timed {
+        names: &["slow-builds"],
+        start: |starting| starting.slow_builds(),
+    },
+    Timed {
+        names: &["still-needed"],
+        start: |starting| starting.still_needed(),
+    },
+    Timed {
+        names: &["store-link"],
+        start: |starting| starting.store_link(),
+    },
+    Timed {
+        names: &["stuck"],
+        start: |starting| starting.stuck(),
+    },
+    Timed {
+        names: &["old-settings"],
+        start: |starting| starting.old_settings(),
+    },
+    Timed {
+        names: &["toolless"],
+        start: |starting| starting.toolless(),
+    },
+    Timed {
+        names: &["train"],
+        start: |starting| starting.train(),
+    },
+    Timed {
+        names: &["unbegun"],
+        start: |starting| starting.unbegun(),
+    },
+    Timed {
+        names: &["unjudged-notes"],
+        start: |starting| starting.unjudged(),
+    },
+    Timed {
+        names: &["weekly"],
+        start: |starting| starting.weekly(),
+    },
+];
+
+/// The name of every duty the daemon may run.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    let timed = TIMED.iter().flat_map(|timed| timed.names);
+    timed.copied().chain([Starts::NAME])
+}
+
+/// The duties as they start.
+pub(crate) struct Starting<'c> {
+    /// What they have in common with the routes, such as the members and their plans.
+    common: &'c Common<'c>,
+    /// What each turn reads and writes.
+    duties: Arc<Duties>,
+    running: Running,
+    /// The parts that did not start.
+    starts: Starts,
+}
+
+impl<'c> Starting<'c> {
+    /// Starts the duties, for the company's daemon and a rehearsal alone: a test's copy of a store must reach no
+    /// cluster. A message waits for the room's log to open. A duty whose settings do not read does not start: the log
+    /// says why, and a team lead hears of it.
+    pub(crate) fn over(common: &'c Common<'c>) -> Result<Option<Running>, Refusal> {
+        let Common {
+            daemon,
+            room,
+            staff,
+            ..
+        } = common;
+        if daemon.is_copy() {
+            return Ok(None);
+        }
+        let clock = Arc::new(SystemClock);
+        let duties = Duties {
+            store: Arc::clone(daemon.store.reading()),
+            sends: daemon.sends(room, staff, clock.clone()),
+            records: Records::of(&daemon.home, &daemon.id),
+            clock,
+        };
+        let mut starting = Starting {
+            common,
+            duties: Arc::new(duties),
+            running: Running::default(),
+            starts: daemon.parts.starts.clone(),
+        };
+        for timed in TIMED {
+            (timed.start)(&mut starting)?;
+        }
+        let starts = starting.starts.clone();
+        starting.start(starts)?;
+        Ok(Some(starting.running))
+    }
+
+    /// Who of the standing members is present.
+    fn present(&self) -> Result<Present, Refusal> {
+        let Common { daemon, room, .. } = self.common;
+        Ok(Present(daemon.standings(room)))
+    }
+
+    /// This machine's queue of builds and tests.
+    fn queue(&self) -> Result<Runs, Refusal> {
+        let queue = Runs::home(&self.common.daemon.home);
+        queue.map_err(|error| Refusal::new(format!("co daemon: {error}")))
+    }
+
+    /// Starts `duty` on its thread; one that [`names`] does not name is refused.
+    fn start<D: Duty>(&mut self, duty: D) -> Result<(), Refusal> {
+        if !names().any(|name| name == D::NAME) {
+            return Err(Refusal::new(format!(
+                "co daemon: no list names the duty `{}`",
+                D::NAME
+            )));
+        }
+        let started = self.running.start(&self.duties, duty);
+        started.map_err(|e| Refusal::new(format!("co daemon: a duty's thread: {e}")))
+    }
+}

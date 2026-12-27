@@ -1,7 +1,9 @@
 //! `Realpath`: each link of a path is followed, to a target that does not exist too.
 
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::{
+    fs,
+    os::unix::fs::symlink,
+};
 
 use co_core::Realpath;
 
@@ -24,7 +26,10 @@ fn a_relative_link_resolves_from_its_folder() {
     symlink("../../home", root.join("links/deep/up")).expect("the relative link is made");
     symlink("links/deep", root.join("deep")).expect("the folder link is made");
     assert_eq!(root.join("deep/up/file").realpath(), root.join("home/file"));
-    assert_eq!(root.join("deep/../home").realpath(), root.join("links/home"));
+    assert_eq!(
+        root.join("deep/../home").realpath(),
+        root.join("links/home")
+    );
 }
 
 /// A link to itself is kept as written rather than followed forever.

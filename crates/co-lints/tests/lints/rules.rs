@@ -1,0 +1,197 @@
+//! The lints' names and `lints.toml`.
+
+use std::{
+    collections::HashSet,
+    fs,
+};
+
+use co_core::Build;
+use co_lints::{
+    Edited,
+    Find,
+    Finds,
+    Found,
+    Lint,
+    LintMode,
+    LintName,
+    LintRules,
+    Linted,
+    OverTree,
+};
+
+fn rules(text: &str) -> Result<LintRules, String> {
+    let folder = tempfile::tempdir().expect("a folder");
+    fs::write(folder.path().join("lints.toml"), text).expect("the settings");
+    LintRules::of(&Build::at(folder.path())).map_err(|error| error.to_string())
+}
+
+/// Breaks: give two lints one name, or one a name that no settings can hold.
+#[test]
+fn each_lint_has_a_name_of_its_own() {
+    let mut names = HashSet::new();
+    for lint in Lint::ALL {
+        lint.name.parse::<LintName>().expect("a lint's name");
+        assert!(
+            names.insert(lint.name),
+            "two lints are called {}",
+            lint.name
+        );
+        assert!(
+            lint.in_rust || !lint.reads.is_empty(),
+            "{} reads no file",
+            lint.name
+        );
+    }
+}
+
+/// Breaks: ask where a company has no settings, or says that nobody is asked; drop a lint that refuses there; pass over a name that no lint
+/// has; or take the words of the settings for nothing.
+#[test]
+fn the_settings_say_what_a_lint_does() {
+    let none = tempfile::tempdir().expect("a folder");
+    let none = LintRules::of(&Build::at(none.path())).expect("no settings");
+    assert!(!none.ask() && !none.hold());
+    assert_eq!(none.mode("free-function"), LintMode::Refuse);
+
+    let started = rules("").expect("they read");
+    assert!(started.ask() && !started.hold());
+    assert_eq!(started.mode("free-function"), LintMode::Refuse);
+    assert_eq!(started.mode("of-a-later-version"), LintMode::Off);
+
+    let asks = "[lint.free-function]\nmode = \"ask\"\nquestion = \"Whose is it?\"\n";
+    let asks = rules(asks).expect("they read");
+    assert!(asks.hold());
+    assert_eq!(asks.question("free-function"), Some("Whose is it?"));
+
+    let off = Lint::ALL
+        .iter()
+        .map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
+    let off = rules(&off.collect::<String>()).expect("they read");
+    assert!(
+        !off.ask()
+            && off.by_text().is_empty()
+            && !off.read("a.ts")
+            && off.in_rust().next().is_none()
+    );
+
+    let nobody = rules("asked = false\n[lint.free-function]\nmode = \"ask\"\n");
+    let nobody = nobody.expect("they read");
+    assert!(!nobody.ask() && !nobody.hold());
+    assert_eq!(nobody.mode("free-function"), LintMode::Refuse);
+    let unknown = rules("[lint.free-functions]\n").expect_err("no such lint");
+    assert_eq!(unknown, "lints.toml: there is no lint free-functions");
+}
+
+/// Breaks: hand a lint a file of another language; or let one that can't read a file keep the finds of another back.
+#[test]
+fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
+    fn first(_: &Edited<'_>) -> Result<Vec<Find>, String> {
+        Ok(vec![Find {
+            line: 1,
+            key: "first".to_owned(),
+            says: "the first line".to_owned(),
+        }])
+    }
+    fn none(_: &Edited<'_>) -> Result<Vec<Find>, String> {
+        Err("line 1: no code".to_owned())
+    }
+    let lint = |name, finds: fn(&Edited<'_>) -> _, reads| Lint {
+        name,
+        question: "Why?",
+        starts: LintMode::Told,
+        reads,
+        in_rust: false,
+        finds: Finds::InFile(finds),
+    };
+    let lints = [
+        lint("unread", none, &[".ts"]),
+        lint("first", first, &[".ts"]),
+        lint("elsewhere", first, &[".sol"]),
+    ];
+    let file = Edited {
+        path: "src/a.ts",
+        before: None,
+        after: Some("let a;"),
+    };
+    let (found, unread) = Lint::in_file(lints.iter(), &file);
+    let found: Vec<String> = found
+        .iter()
+        .map(|found| format!("{} {found}", found.lint))
+        .collect();
+    assert_eq!(found, ["first src/a.ts:1: the first line"]);
+    assert_eq!(unread.as_deref(), Some("line 1: no code"));
+}
+
+/// Breaks: look for unused code where nobody said what starts there, and all of it is called unused; say nothing of that; or
+/// take the word of another repository, or at another lint.
+#[test]
+fn unused_code_is_looked_for_where_the_settings_name_what_starts() {
+    let entries = "[lint.unused-code.entries]\n\"acme/site\" = [\"src/main.ts\"]\n";
+    let named = rules(entries).expect("they read");
+    let over =
+        |repo: &str| named.over_tree(&repo.parse().expect("a repository"), &["src/a.ts"]);
+    let runs =
+        |over: &OverTree| over.lints.iter().any(|lint| lint.as_str() == "unused-code");
+    let site = over("acme/site");
+    assert!(runs(&site) && site.lacks.is_empty());
+    assert!(
+        site.entries
+            .is_some_and(|entries| entries.holds("src/main.ts"))
+    );
+    let other = over("acme/other");
+    assert!(!runs(&other) && !other.lints.is_empty());
+    let lacks = other.lacks.values().next().expect("it says so");
+    assert!(lacks.contains("acme/other"), "{lacks}");
+
+    let odd = rules(&entries.replace("unused-code", "copied-block"));
+    assert!(odd.expect_err("another lint").contains("copied-block"));
+}
+
+/// Breaks: read a whole repository for a lint that is off, or for a change of files that no such lint reads.
+#[test]
+fn a_repository_is_read_for_the_lints_that_run_over_it() {
+    let repo = "acme/r".parse().expect("a repository");
+    let names = |rules: &LintRules, path: &str| {
+        let lints = rules.over_tree(&repo, &[path]).lints.into_iter();
+        lints
+            .map(|lint| lint.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let started = rules("").expect("they read");
+    // The compiler reads Rust.
+    assert_eq!(names(&started, "a.rs"), [""; 0]);
+    assert_eq!(
+        names(&started, "a.sol"),
+        ["copied-block", "untested-solidity"]
+    );
+    assert_eq!(names(&started, "a.md"), [""; 0]);
+    let off = rules("[lint.copied-block]\nmode = \"off\"\n").expect("they read");
+    assert_eq!(names(&off, "a.sol"), ["untested-solidity"]);
+}
+
+/// Breaks: hand a stranger's reviewer what is only told; or keep what refuses back.
+#[test]
+fn only_what_asks_or_refuses_is_held_against_a_request() {
+    let said = |mode: &str| {
+        let rules = rules(&format!("[lint.free-function]\nmode = \"{mode}\"\n"));
+        let found = Linted {
+            finds: vec![Found {
+                lint: "free-function".parse().expect("a lint's name"),
+                file: "a.rs".to_owned(),
+                find: Find {
+                    line: 1,
+                    key: "fn next".to_owned(),
+                    says: "fn next belongs on Row".to_owned(),
+                },
+            }],
+            ..Linted::default()
+        };
+        found.held(&rules.expect("they read")).to_string()
+    };
+    for mode in ["ask", "refuse"] {
+        assert_eq!(said(mode), "- a.rs:1: fn next belongs on Row\n", "{mode}");
+    }
+    for mode in ["off", "told"] {
+        assert_eq!(said(mode), "", "{mode}");
+    }
+}

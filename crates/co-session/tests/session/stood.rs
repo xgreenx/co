@@ -1,10 +1,21 @@
 //! What a transcript took since it stood, in lines as Claude Code writes them.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write,
+};
 
-use co_session::stood::{Fate, Since, Stood};
-use co_session::transcript::Transcript;
+use co_session::{
+    stood::{
+        Fate,
+        Since,
+        Stood,
+    },
+    transcript::Transcript,
+};
 
 use crate::fixture::Transcripts;
 
@@ -28,23 +39,44 @@ const SUBAGENT: &str = r#"{"type":"assistant","isSidechain":true,"uuid":"s-1","m
 /// What Claude Code writes in the model's place once the API refused a request.
 const REFUSED: &str = r#"{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","uuid":"e-1","message":{"id":"e-1","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"You've hit your limit"}]}}"#;
 
-/// `lines` appended to `transcript`.
-fn grow(transcript: &Transcript, lines: &[&str]) {
-    let mut file = OpenOptions::new()
-        .append(true)
-        .open(transcript.path())
-        .expect("the transcript");
-    for line in lines {
-        writeln!(file, "{line}").expect("a line");
+/// A transcript that Claude Code goes on writing.
+trait Grows {
+    /// Appends `lines`.
+    fn grow(&self, lines: &[&str]);
+}
+
+impl Grows for Transcript {
+    fn grow(&self, lines: &[&str]) {
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(self.path())
+            .expect("the transcript");
+        for line in lines {
+            writeln!(file, "{line}").expect("a line");
+        }
     }
 }
 
-fn texts(since: &Since) -> Vec<&str> {
-    since.brought.iter().map(|brought| brought.text.as_str()).collect()
+/// What a look at a transcript brought.
+trait Brought {
+    /// The text of each.
+    fn texts(&self) -> Vec<&str>;
+
+    /// What became of each.
+    fn fates(&self) -> Vec<Fate>;
 }
 
-fn fates(since: &Since) -> Vec<Fate> {
-    since.brought.iter().map(|brought| brought.fate).collect()
+impl Brought for Since {
+    fn texts(&self) -> Vec<&str> {
+        self.brought
+            .iter()
+            .map(|brought| brought.text.as_str())
+            .collect()
+    }
+
+    fn fates(&self) -> Vec<Fate> {
+        self.brought.iter().map(|brought| brought.fate).collect()
+    }
 }
 
 /// Break: take the refusal for an answer, and a text no model saw reads as answered.
@@ -53,15 +85,15 @@ fn a_refused_request_answers_nothing_and_a_later_answer_covers_its_texts() {
     let folder = Transcripts::new();
     let transcript = folder.recorded(&[ANSWER]);
     let stood = transcript.stands().expect("it stands");
-    grow(&transcript, &[RESULT, ADDED]);
+    transcript.grow(&[RESULT, ADDED]);
     let since = stood.since().expect("it reads");
-    assert_eq!((fates(&since), since.over), (vec![Fate::Pending], false));
-    grow(&transcript, &[REFUSED]);
+    assert_eq!((since.fates(), since.over), (vec![Fate::Pending], false));
+    transcript.grow(&[REFUSED]);
     let since = stood.since().expect("it reads");
-    assert_eq!((fates(&since), since.over), (vec![Fate::Refused], true));
-    grow(&transcript, &[BLOCKED, NEXT]);
+    assert_eq!((since.fates(), since.over), (vec![Fate::Refused], true));
+    transcript.grow(&[BLOCKED, NEXT]);
     let since = stood.since().expect("it reads");
-    assert_eq!(fates(&since), [Fate::Answered, Fate::Answered]);
+    assert_eq!(since.fates(), [Fate::Answered, Fate::Answered]);
 }
 
 /// Break: let two chunks of a transcript read backwards meet without an overlap.
@@ -72,11 +104,16 @@ fn an_answer_split_across_two_reads_is_found() {
     // Each byte of the kind meets the 64 KiB read boundary once; then it stands pages back from the line's end.
     for distance in (64 * 1024 - kind.len() - 2..64 * 1024 + 2).chain([300_000]) {
         let folder = Transcripts::new();
-        let transcript = folder.recorded(&[&format!("{ANSWER}{}", " ".repeat(distance - after_kind))]);
+        let transcript =
+            folder.recorded(&[&format!("{ANSWER}{}", " ".repeat(distance - after_kind))]);
         let stood = transcript.stands().expect("it stands");
-        grow(&transcript, &[ADDED, GOES_ON]);
+        transcript.grow(&[ADDED, GOES_ON]);
         let since = stood.since().expect("it reads");
-        assert_eq!(fates(&since), [Fate::Pending], "{distance} bytes from the line's end");
+        assert_eq!(
+            since.fates(),
+            [Fate::Pending],
+            "{distance} bytes from the line's end"
+        );
     }
 }
 
@@ -87,9 +124,9 @@ fn an_answer_going_on_answers_no_text_that_came_during_it() {
     let folder = Transcripts::new();
     let transcript = folder.empty();
     let stood = transcript.unwritten();
-    grow(&transcript, &[BLOCKED, ANSWER, RESULT, ADDED, GOES_ON]);
+    transcript.grow(&[BLOCKED, ANSWER, RESULT, ADDED, GOES_ON]);
     let since = stood.since().expect("it reads");
-    assert_eq!(fates(&since), [Fate::Answered, Fate::Pending]);
+    assert_eq!(since.fates(), [Fate::Answered, Fate::Pending]);
 }
 
 /// Break: read `hook_success` too, and what the hook printed counts as brought though it never reached the model.
@@ -99,9 +136,9 @@ fn a_hooks_text_counts_and_what_the_hook_printed_or_a_tool_answered_does_not() {
     let transcript = folder.recorded(&[ANSWER]);
     let stood = transcript.stands().expect("it stands");
     assert_eq!(stood.since().expect("nothing yet"), Since::default());
-    grow(&transcript, &[GOES_ON, RESULT, ADDED, PRINTED, SUBAGENT]);
+    transcript.grow(&[GOES_ON, RESULT, ADDED, PRINTED, SUBAGENT]);
     let since = stood.since().expect("it reads");
-    assert_eq!(texts(&since), ["M-0001 from dev-1"]);
+    assert_eq!(since.texts(), ["M-0001 from dev-1"]);
     assert!(
         !since.over,
         "the same answer going on, and a subagent's, answer no new request"
@@ -114,11 +151,11 @@ fn a_stop_block_counts_and_the_next_answer_says_so() {
     let folder = Transcripts::new();
     let transcript = folder.recorded(&[ANSWER]);
     let stood = transcript.stands().expect("it stands");
-    grow(&transcript, &[BLOCKED, NEXT]);
+    transcript.grow(&[BLOCKED, NEXT]);
     let since = stood.since().expect("it reads");
-    assert_eq!(texts(&since), ["Stop hook feedback:\nM-0003 from dev-1"]);
+    assert_eq!(since.texts(), ["Stop hook feedback:\nM-0003 from dev-1"]);
     assert!(since.over);
-    assert_eq!(fates(&since), [Fate::Answered]);
+    assert_eq!(since.fates(), [Fate::Answered]);
 }
 
 /// A line half written is read once it is whole. Break: read it as it is, and its text is lost.
@@ -135,7 +172,10 @@ fn a_line_half_written_waits_for_its_end() {
     write!(file, "{head}").expect("half a line");
     assert_eq!(stood.since().expect("it reads"), Since::default());
     writeln!(file, "{tail}").expect("the rest");
-    assert_eq!(texts(&stood.since().expect("it reads")), ["M-0001 from dev-1"]);
+    assert_eq!(
+        stood.since().expect("it reads").texts(),
+        ["M-0001 from dev-1"]
+    );
 }
 
 /// It saves and reads back, and a transcript that is gone takes no text any more. Break: refuse a missing file, and

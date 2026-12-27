@@ -1,10 +1,58 @@
+# What the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the
+# containers that tests of closed tasks left, what the daemon itself costs, and whether a copy of files still holds what
+# they hold.
+
 # The company's own checks. The co daemon runs each `run`, the name of a program in `build/checks/`, in the main
 # checkout, at its pace `every` ("10m", "1d"), with HOME, PATH and the locale for its environment. What a check prints,
 # up to 4,000 characters, goes to `to` as one notice, as `co msg send` addresses it; one that prints nothing sends
 # nothing. One that fails or takes over two minutes is written to the daemon's log and tried again after five.
+#
+# In place of `run` a row may hold one check of co's own, with every figure it asks for:
+# - `docker_disk = { gb = 59.8, percent = 80 }` tells once that what Docker keeps is over `percent` of a disk that takes
+#   `gb` GB of 10^9 bytes, and again only after it was under it. While Docker is off it tells nothing.
+# - `docker_tests = { closed_for = "24h", removes = true }` removes each stopped container whose label names a task that is
+#   closed for that long, and tells which. The labels stand in `[container]` of `shell.toml`; one with `keep` stays, as
+#   does every volume. With `removes = false` it only says what it would remove. It runs once Docker has answered a
+#   member's hold, and only where `docker.toml` has co keep the machine.
+# - `daemon_cost = { mb = 250, thousand_commands = "25s" }` tells once that the co daemon holds over `mb` MB of 1,048,576
+#   bytes, or works longer than `thousand_commands` for each thousand commands that ran, and once more when it is under that
+#   bar again. Its memory is the smallest of three readings half a minute apart, ten minutes after its start at the
+#   earliest. Its work is the processor time of the hours that `co costs` keeps and that began since it was last judged,
+#   over a thousand commands at least, without the programs it starts. `percent`, the bar of an earlier version, is passed
+#   over.
+# - `same_copy = { folder = "settings", run = ["bash", "sync.sh", "--dry-run"], same = "Nothing changed", mend = "<how the
+#   two are joined>" }` runs your program in a folder below the home and tells what it prints, and `mend`, where that does
+#   not hold the words of `same`. Of a program that fails it tells that alone: what it printed may hold a key.
+# - `role_pin = { branch = "main", mend = "<how it is moved>" }` tells by how many commits the pin of `[personality]` in
+#   `roles.toml` trails that branch, and ends with `mend`.
+# - `[check.mcp_server]` tells what keeps a session that starts now from an MCP server of this machine: `entry`, its name
+#   in `~/.claude.json`; `url`, where it listens; `helper`, the program in the main checkout that gives its headers;
+#   `answers`, the HTTP status it gives a request without them; `beside`, other entries that have to be there; `mend`, what
+#   the message ends with. `NO_PROXY` in the `env` of `~/.claude/settings.json` has to hold the address's host.
+# - `[check.deployed_image]` tells that a deployment does not run the newest image, or that the image falls behind its base:
+#   `called`, what the message calls it; `pods`, its `context`, `namespace` and `deployment` for `kubectl`; `ecr`, the
+#   `repository`, `profile` and `region` of the registry, whose images are tagged with the commit they were built of;
+#   `build`, the `repo` and `workflow` that build it, `base`, the file where Dependabot moves the base image, and
+#   `program`, whose version the build prints as `<program> 1.2.3`; `within`, how long the `next_base`, a `merge` and the
+#   `roll` to the pods may take, in hours.
 #
 # [[check]]
 # name = "backups"
 # run = "backups"
 # every = "1d"
 # to = "manager"
+#
+# [[check]]
+# name = "docker-disk"
+# docker_disk = { gb = 59.8, percent = 80 }
+# every = "10m"
+# to = "manager"
+
+# How much free disk co asks for, in GB of 10^9 bytes. Under `update_gb` `co update` keeps the binary that serves. Under
+# each of `marks_gb`, which fall from the first to the last and end above 0, the daemon tells the manager and the team
+# lead once that the disk fills up; it tells again after the disk was 5 GB above the first. The defaults suit a company
+# without builds:
+#
+# [room]
+# update_gb = 2
+# marks_gb = [10, 5, 2, 1]

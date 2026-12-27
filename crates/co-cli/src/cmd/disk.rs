@@ -4,15 +4,36 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{Clock as _, Refusal, System, SystemClock};
-use co_disk::{Disk, DiskRules, Kind, KindName, Look, Users};
-use co_docker::{Docker, LookRoute, Machine, UNHURRIED};
+use co_core::{
+    Clock as _,
+    Refusal,
+    System,
+    SystemClock,
+    daemon::ask,
+};
+use co_disk::{
+    Disk,
+    DiskRules,
+    Kind,
+    KindName,
+    Look,
+    Users,
+};
+use co_docker::{
+    Docker,
+    LookRoute,
+    Machine,
+    UNHURRIED,
+};
 use co_messages::queue::QueueCheck;
 use co_sys::Bytes;
 
 use super::docker::LOOK;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+};
 
 /// `co disk`.
 #[derive(Debug, Args)]
@@ -54,14 +75,17 @@ impl DiskArgs {
             .look(SystemClock.now().into(), &users)
             .map_err(|error| Refusal::new(format!("co disk: {error}")))?;
         let off = match users.is_ok_and(|users| users.docker_off) {
-            true => "Docker is off: a folder that its containers can see once it is on stays, and so do its images.\n",
+            true => {
+                "Docker is off: a folder that its containers can see once it is on stays, and so do its images.\n"
+            }
             false => "",
         };
         Ok(self.printed(&look) + off)
     }
 
     fn printed(&self, look: &Look) -> String {
-        let mut text = format!("{} are free. Nothing is deleted here.\n", Bytes(look.free));
+        let mut text =
+            format!("{} are free. Nothing is deleted here.\n", Bytes(look.free));
         for kind in &look.kinds {
             text += &self.kind(kind);
         }
@@ -96,7 +120,11 @@ impl Command for DiskArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let text = match self.give_back {
             true => DiskArgs::given()?,
             false => self.looked(ctx)?,

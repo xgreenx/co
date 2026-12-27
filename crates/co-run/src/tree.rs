@@ -1,15 +1,40 @@
 //! The files a run tests, fixed as one tree of git when it is asked for: the clone may change while the run waits.
 
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-use std::{fs, io};
+use std::{
+    ffi::OsStr,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use crate::entry::What;
-use co_core::{Command, CommandRunner, Env, GitDir, NotASha, Refuses, Repo, RunError, Sha, System};
+use crate::{
+    entry::What,
+    lanes::Lane,
+    package::Manifest,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    GitDir,
+    NotASha,
+    ORIGIN_MAIN,
+    Refusal,
+    Refuses,
+    Repo,
+    RunError,
+    Sha,
+    System,
+};
 
 /// How long git has for each step.
-const DEADLINE: Duration = Duration::from_secs(120);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(120);
+/// The files that go though git does not know them: all but those that browser tests leave behind.
+const NEW: [&str; 2] = [".", ":(exclude,glob)**/test-results/**"];
 
 /// A clone's files at one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,12 +83,38 @@ impl What {
         )?;
         Ok((of.trim() == tree.as_str()).then_some(commit))
     }
+
+    /// The clone's files that git does not know yet and that go with a run all the same: all but those it ignores and those
+    /// that browser tests left behind.
+    pub fn new_files(&self) -> Result<Vec<String>, TreeError> {
+        let list = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
+        let new = Files::git(&self.clone, None, &[&list[..], &NEW].concat())?;
+        Ok(new.split_terminator('\0').map(str::to_owned).collect())
+    }
 }
 
 impl Files {
+    /// The lane of `command` over them. The build of one package that is of no repository and takes no code but the
+    /// registry's is short; a program that it starts may take any time.
+    pub fn lane(&self, command: &[String]) -> Lane {
+        let cargo = Files::cargo_here(command)
+            && command.get(1).is_some_and(|verb| verb != "run");
+        let top = self.folder.as_os_str().is_empty();
+        let small = cargo
+            && top
+            && self.repo.is_none()
+            && Manifest::of(&self.clone).is_some_and(|its| its.alone());
+        if small {
+            Lane::Short
+        } else {
+            Lane::of(command)
+        }
+    }
+
     /// The files of the clone `folder` is in. The clone's own index stays as it is.
     pub fn of(folder: &Path) -> Result<Files, TreeError> {
-        let git = GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
+        let git =
+            GitDir::of(folder).ok_or_else(|| TreeError::NoClone(folder.to_owned()))?;
         let clone = git.checkout().to_owned();
         let spare = tempfile::tempdir()?;
         let index = spare.path().join("index");
@@ -89,14 +140,63 @@ impl Files {
         })
     }
 
-    fn git(clone: &Path, index: Option<&OsStr>, args: &[&str]) -> Result<String, TreeError> {
+    /// The path from the clone's top of each file that origin's main, as last fetched, holds otherwise or not at all; of
+    /// every file in a clone that has no such main.
+    pub fn changed(&self) -> Result<Vec<PathBuf>, TreeError> {
+        let tree = self.tree.as_str();
+        let changed = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=d",
+            ORIGIN_MAIN,
+            tree,
+        ];
+        let named = Files::git(&self.clone, None, &changed).or_else(|_| {
+            Files::git(
+                &self.clone,
+                None,
+                &["ls-tree", "-r", "-z", "--name-only", tree],
+            )
+        })?;
+        Ok(named.split_terminator('\0').map(PathBuf::from).collect())
+    }
+
+    /// Whether `command` has cargo build what the folder it is asked in belongs to.
+    fn cargo_here(command: &[String]) -> bool {
+        let elsewhere = command
+            .iter()
+            .any(|word| word.starts_with("--manifest-path"));
+        command.first().is_some_and(|program| program == "cargo") && !elsewhere
+    }
+
+    /// Refuses a `cargo` command in a folder of the clone that no package holds.
+    pub fn builds(&self, command: &[String]) -> Result<(), Refusal> {
+        let mut folders = self.folder.ancestors();
+        if !Files::cargo_here(command)
+            || folders.any(|folder| self.clone.join(folder).join("Cargo.toml").is_file())
+        {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "{} is in no package: ask in the folder of its `Cargo.toml`",
+            self.clone.join(&self.folder).display()
+        )))
+    }
+
+    fn git(
+        clone: &Path,
+        index: Option<&OsStr>,
+        args: &[&str],
+    ) -> Result<String, TreeError> {
         let mut env = Env::current().real().for_repo();
         if let Some(index) = index {
             env.0.insert("GIT_INDEX_FILE".into(), index.to_owned());
         }
-        let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
         let done = System::default()
-            .run(&Command::new(argv, DEADLINE).cwd(clone).env(env))?
+            .run(&Command::git(args, DEADLINE).cwd(clone).env(env))?
             .checked()?;
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }

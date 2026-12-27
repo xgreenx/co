@@ -1,0 +1,33 @@
+# How a runner of tests prints how many ran, so that the end of a run says it. `co` knows cargo, nextest and Playwright.
+# `name` is the program as a command names it. Then either `summary`, the line that sums a run up, with `number`, each count
+# of tests in that line, or `each`, a line that stands for one test. Where no line fits, the end of the run says so.
+
+[[runner]]
+name = "pytest"
+summary = '^=*\s*(?:\d+ \w+(?:, \d+ \w+)*|no tests ran) in [\d.]+s(?: \([\d:]+\))?\s*=*$'
+number = '(\d+) (?:passed|failed|xfailed|xpassed)\b'
+
+[[runner]]
+name = "unittest"
+summary = '^Ran \d+ tests? in [\d.]+s$'
+number = '^Ran (\d+)'
+
+[[runner]]
+name = "jest"
+summary = '^Tests: +.*\d+ total$|^No tests found, exiting with code \d+$'
+number = '(\d+) (?:passed|failed)\b'
+
+[[runner]]
+name = "vitest"
+summary = '^(?:\S+ \S+: )? *Tests +\d+ \w+(?: \| \d+ \w+)* \(\d+\)$|^(?:\S+ \S+: )?No test files found, exiting with code \d+$'
+number = '(\d+) (?:passed|failed)\b'
+
+[[runner]]
+name = "forge"
+summary = '^Ran \d+ test suites? in .+ \(\d+ total tests\)$|^Warning: no tests match the provided pattern'
+number = '(\d+) (?:tests passed|failed)\b'
+
+# It tells its tests with `-v` alone.
+[[runner]]
+name = "go test"
+each = '^=== RUN   [^/\s]+$'

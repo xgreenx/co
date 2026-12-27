@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Whether GitHub merges a PR now: its `mergeStateStatus`, displayed in GitHub's word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +31,7 @@ pub enum MergeStatus {
 co_core::named!(MergeStatus, ReviewState);
 
 /// What a base branch's review rules say of a PR: its `reviewDecision`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ReviewDecision {
     /// The rules hold at the head.
@@ -56,7 +59,7 @@ pub enum ReviewState {
 }
 
 /// How a head's checks stand together, the `state` of its rollup, displayed in lowercase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum RollupState {
     /// Every check passed.

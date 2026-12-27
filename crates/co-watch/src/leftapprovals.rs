@@ -1,20 +1,46 @@
 //! The company's approvals from the owner's account that no run stands behind any more, as after one that died between
 //! the approval and the merge: each is taken back.
 
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fmt,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{MANAGER, PullRequestRef, Repo, Sha};
-use co_github::{ActError, Acting};
+use co_core::{
+    MANAGER,
+    PullRequestRef,
+    Repo,
+    Sha,
+    company::OWNER,
+};
+use co_github::{
+    ActError,
+    Acting,
+};
 use co_messages::messages::record::Wake;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, Tasks as _};
+use co_store::{
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
 
-use crate::duty::{Duty, Tell};
-use crate::tried::{Tried, Tries};
+use crate::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    tried::{
+        Tried,
+        Tries,
+    },
+};
 
 /// How long an approval that a dead run left can stand.
 const EVERY: Duration = Duration::from_secs(600);
@@ -38,7 +64,7 @@ pub struct Looked<'t> {
 impl<A: Acting> LeftApprovals<'_, A> {
     /// Takes back what was left on each pull request that `tasks` link and that is not known to have ended.
     pub fn take_back<'t>(&self, tasks: &'t [Arc<Task>]) -> Vec<Looked<'t>> {
-        let open = tasks.iter().flat_map(|task| task.unsettled());
+        let open = tasks.iter().flat_map(|task| task.unsettled_prs());
         let named = open.filter(|pr| self.repos.contains(&pr.repo));
         let looked = named.map(|pr| Looked {
             pr,
@@ -82,12 +108,9 @@ pub struct LeftApprovalsDuty<A> {
 
 impl<A: Acting + Send + 'static> Duty for LeftApprovalsDuty<A> {
     const NAME: &'static str = "left-approvals";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = StoreError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, StoreError> {
         let tasks = self.store.tasks()?.tasks;
@@ -97,8 +120,15 @@ impl<A: Acting + Send + 'static> Duty for LeftApprovalsDuty<A> {
             repos: &self.repos,
         };
         for looked in left.take_back(&tasks) {
-            let what = format!("the look for an approval that a dead run left on {}", looked.pr);
-            tries.add(what, MANAGER, looked.taken.as_ref().err().map(ToString::to_string));
+            let what = format!(
+                "the look for an approval that a dead run left on {}",
+                looked.pr
+            );
+            tries.add(
+                what,
+                MANAGER,
+                looked.taken.as_ref().err().map(ToString::to_string),
+            );
             if looked.taken.is_ok() {
                 said += &looked.to_string();
             }
@@ -107,8 +137,9 @@ impl<A: Acting + Send + 'static> Duty for LeftApprovalsDuty<A> {
         if said.is_empty() {
             return Ok(Vec::new());
         }
-        let text =
-            format!("**An approval was left standing, and `co` dismissed it.** Merge anew what still should.\n{said}");
+        let text = format!(
+            "**An approval was left standing, and `co` dismissed it.** Merge anew what still should.\n{said}"
+        );
         Ok(vec![Tell::notice(MANAGER, text, Wake::Now)])
     }
 

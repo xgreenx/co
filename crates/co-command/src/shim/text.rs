@@ -1,13 +1,36 @@
 //! The text a gh call writes to a PR, an issue or a release, and what the shim tells its writer: a number that is no
 //! link, and an `@name` that notifies a stranger.
 
-use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Read,
+        Seek,
+        Write,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use super::{Expanded, GhCall, Prose, Shim};
-use crate::args::GhArgs;
+use co_github::LoginFile as _;
+
+use super::{
+    Expanded,
+    GhCall,
+    Prose,
+    Shim,
+};
+use crate::{
+    args::GhArgs,
+    reads::Shown,
+};
 
 /// Where a gh call's text stands on GitHub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +121,11 @@ pub struct Written {
 impl Source {
     /// The file `name`, `-` for standard input.
     pub(crate) fn named(name: String) -> Source {
-        if name == "-" { Source::Input } else { Source::File(name) }
+        if name == "-" {
+            Source::Input
+        } else {
+            Source::File(name)
+        }
     }
 }
 
@@ -114,11 +141,15 @@ impl TextFlags {
                     .iter()
                     .filter_map(|flag| Some((*flag, arg.strip_prefix(flag)?)))
                     .find(|(flag, attached)| {
-                        !flag.starts_with("--") || attached.is_empty() || attached.starts_with('=')
+                        !flag.starts_with("--")
+                            || attached.is_empty()
+                            || attached.starts_with('=')
                     })?;
                 match attached {
                     "" => rest.next().cloned(),
-                    _ if flag.starts_with("--") => attached.strip_prefix('=').map(str::to_owned),
+                    _ if flag.starts_with("--") => {
+                        attached.strip_prefix('=').map(str::to_owned)
+                    }
                     _ => Some(attached.strip_prefix('=').unwrap_or(attached).to_owned()),
                 }
             };
@@ -151,15 +182,31 @@ impl GhCall<'_> {
 pub struct Advice {
     /// One line for each kind of fault.
     pub lines: Vec<String>,
+    /// The text the call writes, where it writes one that reads.
+    pub text: Option<String>,
     /// The standard input the shim read, from its start, for gh to read; None when it read none.
     pub input: Option<File>,
 }
 
+/// Whether logins work on a repository.
+#[derive(Debug, Default)]
+struct Looked {
+    /// Those that GitHub does not know there.
+    strangers: Vec<String>,
+    /// Those of which nobody could tell.
+    untold: Vec<String>,
+}
+
 impl Shim<'_> {
-    /// What is wrong with the text the gh call `args` writes. Where the shim itself fails, on a file it cannot read or
-    /// a GitHub that does not answer, it says nothing. The one error is standard input it read and could not keep: gh
-    /// would write a cut text.
-    pub fn advice(&self, args: &[String], input: &mut impl Read) -> io::Result<Advice> {
+    /// What is wrong with the text the gh call `args` writes; `daemon` gives what a read on the owner's login prints,
+    /// none where the daemon runs none. Where the shim itself fails, on a file it cannot read, it says nothing. The one
+    /// error is standard input it read and could not keep: gh would write a cut text.
+    pub fn advice(
+        &self,
+        args: &[String],
+        input: &mut impl Read,
+        daemon: impl Fn(&[String]) -> Option<Shown>,
+    ) -> io::Result<Advice> {
         let Ok(Expanded::Args(args)) = self.expand_gh(args) else {
             return Ok(Advice::default());
         };
@@ -168,18 +215,29 @@ impl Shim<'_> {
         };
         let mut lines: Vec<String> = self.unsearched(call).into_iter().collect();
         let Some(Written { place, source }) = call.written() else {
-            return Ok(Advice { lines, input: None });
+            return Ok(Advice {
+                lines,
+                ..Advice::default()
+            });
         };
         let mut kept = None;
         let text = match source {
             Source::Argument(text) => text,
             Source::File(name) => match self.body_file(&name) {
                 Some(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                None => return Ok(Advice { lines, input: None }),
+                None => {
+                    return Ok(Advice {
+                        lines,
+                        ..Advice::default()
+                    });
+                }
             },
             Source::Input => {
                 let Ok(file) = tempfile::tempfile() else {
-                    return Ok(Advice { lines, input: None });
+                    return Ok(Advice {
+                        lines,
+                        ..Advice::default()
+                    });
                 };
                 let (file, bytes) = Shim::keep(file, input)?;
                 kept = Some(file);
@@ -194,12 +252,19 @@ impl Shim<'_> {
                 numbers.join(", ")
             ));
         }
-        lines.extend(self.strangers(call, place, &prose.logins()));
-        Ok(Advice { lines, input: kept })
+        lines.extend(self.strangers(call, place, &prose.logins(), daemon));
+        Ok(Advice {
+            lines,
+            text: Some(text),
+            input: kept,
+        })
     }
 
     /// All of `input`, and `file` with it, read from its start.
-    pub(crate) fn keep(mut file: File, input: &mut impl Read) -> io::Result<(File, Vec<u8>)> {
+    pub(crate) fn keep(
+        mut file: File,
+        input: &mut impl Read,
+    ) -> io::Result<(File, Vec<u8>)> {
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes)?;
         file.write_all(&bytes)?;
@@ -219,29 +284,69 @@ impl Shim<'_> {
         (!path.starts_with("/dev") && path.is_file()).then_some(path)
     }
 
-    /// The line on those of `logins` who do not work on the call's repository, as GitHub answers on the owner's login:
-    /// it can assign them nothing there.
-    fn strangers(&self, call: GhCall<'_>, place: Place, logins: &[&str]) -> Option<String> {
+    /// The lines on those of `logins` who do not work on the call's repository, which can assign them nothing, and on
+    /// those of whom GitHub did not tell it.
+    fn strangers(
+        &self,
+        call: GhCall<'_>,
+        place: Place,
+        logins: &[&str],
+        daemon: impl Fn(&[String]) -> Option<Shown>,
+    ) -> Vec<String> {
         if logins.is_empty() {
-            return None;
+            return Vec::new();
         }
-        let repo = self.repo_of(call)?;
-        let strangers: Vec<String> = logins
-            .iter()
-            .filter(|login| {
-                let route = format!("repos/{repo}/assignees/{login}");
-                let argv = [self.real, "api", "--silent", route.as_str()].map(str::to_owned);
-                self.run_as_owner(argv)
-                    .is_ok_and(|done| String::from_utf8_lossy(&done.stderr).contains("(HTTP 404)"))
-            })
-            .map(|login| format!("@{login}"))
-            .collect();
-        (!strangers.is_empty()).then(|| {
+        let Some(repo) = self.repo_of(call) else {
+            return Vec::new();
+        };
+        let mut looked = Looked::default();
+        for login in logins {
+            let args = [
+                "api",
+                "--silent",
+                &format!("repos/{repo}/assignees/{login}"),
+            ]
+            .map(str::to_owned);
+            match daemon(&args).or_else(|| self.own(&args)) {
+                Some(shown) if shown.code == 0 => {}
+                Some(shown) if shown.err.contains("(HTTP 404)") => {
+                    looked.strangers.push(format!("@{login}"))
+                }
+                _ => looked.untold.push(format!("@{login}")),
+            }
+        }
+        let strangers = (!looked.strangers.is_empty()).then(|| {
             format!(
                 "nobody on {repo} has the login the {place} names, and GitHub notifies whoever owns it; put a role, a \
                  placeholder or a package in backticks: {}",
-                strangers.join(", ")
+                looked.strangers.join(", ")
             )
+        });
+        let untold = (!looked.untold.is_empty()).then(|| {
+            format!(
+                "whether somebody on {repo} has the login the {place} names was not looked up: {}",
+                looked.untold.join(", ")
+            )
+        });
+        strangers.into_iter().chain(untold).collect()
+    }
+
+    /// What this process's own gh prints for `args` on the owner's login; none where that is closed to it.
+    fn own(&self, args: &[String]) -> Option<Shown> {
+        if self.env.login_closed() {
+            return None;
+        }
+        let argv = [self.real.to_owned()]
+            .into_iter()
+            .chain(args.iter().cloned());
+        let done = self.run_as_owner(argv).ok()?;
+        Some(Shown {
+            out: String::from_utf8_lossy(&done.stdout).into_owned(),
+            err: String::from_utf8_lossy(&done.stderr).into_owned(),
+            code: done
+                .code
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(1),
         })
     }
 }

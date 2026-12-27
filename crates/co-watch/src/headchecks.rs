@@ -3,16 +3,49 @@
 //! moves it, and after that the end of a suite; once all have ended, any event of a check does, as a rerun starts. A
 //! workflow's run moves nothing: its suite tells of its end, and its checks of its start.
 
-use crate::event::{GitHubEvent, PrChange};
-use crate::hook::Kind;
-use crate::prs::Hears;
-use co_core::{At, PullRequestRef, Sha, Whole as _};
-use co_github::{ByPr, Ci, GitHub, GitHubError, RollupState};
-use co_messages::messages::room::{Part, Room};
-use jiff::Timestamp;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use crate::{
+    event::{
+        GitHubEvent,
+        PrChange,
+    },
+    hook::Kind,
+    prs::Hears,
+};
+use co_core::{
+    At,
+    PullRequestRef,
+    Repo,
+    Sha,
+    Whole as _,
+};
+use co_github::{
+    Answers,
+    ByPr,
+    Ci,
+    GitHub,
+    GitHubError,
+    Outcome,
+    Unread,
+};
+use co_messages::messages::room::{
+    Part,
+    Room,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
 /// How long an answer stands with no event: a commit status, and a repository no webhook covers, announce nothing.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
@@ -24,6 +57,23 @@ pub struct HeadChecks<G> {
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two who ask at once read it once.
     reading: Mutex<()>,
+}
+
+/// How far the checks at the head of a PR are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tested {
+    /// Whether one failed, so that the head merges no more.
+    pub red: bool,
+    /// How many tenths of them are done, by the time that those of a head of the repository usually take; none done where
+    /// nothing tells that.
+    pub tenths: u8,
+}
+
+impl Tested {
+    /// Whether more than half of them are done and none failed.
+    pub fn past_half(self) -> bool {
+        !self.red && self.tenths > 5
+    }
 }
 
 /// What is kept of a PR.
@@ -70,11 +120,10 @@ impl Kept {
         let Some((ci, _)) = self.stood() else {
             return true;
         };
-        let waits = matches!(ci.state, Some(RollupState::Pending | RollupState::Expected));
         match event.kind {
             Kind::PullRequest => event.change != Some(PrChange::Aside),
             _ if event.head.as_ref().is_some_and(|head| *head != ci.head) => true,
-            _ if ci.running.is_empty() && !waits => true,
+            _ if ci.ended() => true,
             Kind::CheckRun => !event.going && !ci.red(),
             _ => !event.going,
         }
@@ -111,7 +160,10 @@ impl<G> HeadChecks<G> {
     /// The PRs whose checks `event` may have moved: each is read again once somebody asks. Hearing it twice moves no
     /// more than once, unless a read began between.
     pub fn hear(&self, event: &GitHubEvent) -> Vec<PullRequestRef> {
-        if !matches!(event.kind, Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun) {
+        if !matches!(
+            event.kind,
+            Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun
+        ) {
             return Vec::new();
         }
         let head = event.head.as_ref();
@@ -145,25 +197,74 @@ impl<G: Send + Sync> Hears for HeadChecks<G> {
 impl<G: GitHub> HeadChecks<G> {
     /// How the checks of each of `prs` stand at `now`: GitHub is read, once for all of them, for those no answer stands
     /// for. A PR GitHub names no commit of is left out.
-    pub fn read(&self, prs: &[PullRequestRef], now: Timestamp) -> Result<ByPr<Ci>, GitHubError> {
+    pub fn read(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> Result<Answers<Ci>, GitHubError> {
         let reading = self.reading.lock().whole();
         let (mut found, due) = self.standing(prs, now);
+        let mut unread = Unread::default();
         if !due.is_empty() {
-            let read = self.github.checks(&due);
-            self.keep(&due, read.as_ref().ok(), now);
+            let read =
+                Answers::past_limit(self.github.checks(&due), &due).map(Answers::apart);
+            self.keep(&due, read.as_ref().ok().map(|(read, _)| read), now);
             drop(reading);
-            let read = read?;
+            let (read, not_read) = read?;
+            unread = not_read;
             // A PR GitHub tells nothing of is read at each ask: a mark for it would have the page ask on and on.
             if !read.is_empty() {
                 self.room.moved(Part::Runs);
             }
             found.extend(read);
         }
-        Ok(found)
+        Ok(Answers::new(found, unread))
+    }
+
+    /// How far the checks of each of `prs` are at `now`; one that GitHub does not tell of is left out.
+    pub fn tested(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> Result<BTreeMap<PullRequestRef, Tested>, GitHubError> {
+        let (read, _) = self.read(prs, now)?.apart();
+        let far = |(pr, ci): (PullRequestRef, Ci)| {
+            let tenths = match ci.outcome() {
+                Some(Outcome::Passed) => 10,
+                Some(Outcome::Failed) => 0,
+                None => self.tenths(&pr.repo, &ci, now).unwrap_or(0),
+            };
+            let red = ci.outcome() == Some(Outcome::Failed);
+            (pr, Tested { red, tenths })
+        };
+        Ok(read.into_iter().map(far).collect())
+    }
+
+    /// How many tenths of the usual time in `repo` the checks of `ci` have run at `now`, nine at most while they do.
+    fn tenths(&self, repo: &Repo, ci: &Ci, now: Timestamp) -> Option<u8> {
+        // GitHub's clock may be ahead of this one.
+        let ran = now.duration_since(ci.began()?.into()).as_millis().max(0);
+        let usual = self.usual(repo)?.as_millis().max(1);
+        Some(u8::try_from(ran * 10 / usual).map_or(9, |tenths| tenths.min(9)))
+    }
+
+    /// How long the checks of a head of `repo` take: the median of those that passed.
+    fn usual(&self, repo: &Repo) -> Option<SignedDuration> {
+        let kept = self.kept.lock().whole();
+        let own = kept.iter().filter(|(pr, _)| pr.repo == *repo);
+        let mut took: Vec<SignedDuration> = own
+            .filter_map(|(_, one)| one.told.as_ref()?.0.took())
+            .collect();
+        took.sort_unstable();
+        took.get(took.len() / 2).copied()
     }
 
     /// The answers that stand for `prs` at `now`, and the PRs without one, each marked as being read.
-    fn standing(&self, prs: &[PullRequestRef], now: Timestamp) -> (ByPr<Ci>, Vec<PullRequestRef>) {
+    fn standing(
+        &self,
+        prs: &[PullRequestRef],
+        now: Timestamp,
+    ) -> (ByPr<Ci>, Vec<PullRequestRef>) {
         let mut kept = self.kept.lock().whole();
         let mut found = ByPr::new();
         let mut due = Vec::new();

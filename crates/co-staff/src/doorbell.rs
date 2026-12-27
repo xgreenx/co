@@ -1,21 +1,60 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns.
 
-use std::fs::{self, Permissions};
-use std::io::{self, ErrorKind, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    io::{
+        self,
+        ErrorKind,
+        Write,
+    },
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::PermissionsExt,
+            net::{
+                UnixListener,
+                UnixStream,
+            },
+        },
+    },
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::{CompanySession, Home, IfThere as _, StoreJson};
+use co_core::{
+    CompanySession,
+    Home,
+    IfThere as _,
+    StoreJson,
+};
 use co_messages::messages::Ring;
 use co_sys::OwnFolder as _;
 #[cfg(target_vendor = "apple")]
-use nix::fcntl::{FcntlArg, FdFlag, fcntl};
-use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, setsockopt, socket, sockopt};
-use nix::sys::time::{TimeVal, TimeValLike};
+use nix::fcntl::{
+    FcntlArg,
+    FdFlag,
+    fcntl,
+};
+use nix::sys::{
+    socket::{
+        AddressFamily,
+        SockFlag,
+        SockType,
+        UnixAddr,
+        connect,
+        setsockopt,
+        socket,
+        sockopt,
+    },
+    time::{
+        TimeVal,
+        TimeValLike,
+    },
+};
 use serde::Serialize;
 
 /// The ring's format, which the mod checks before it delivers.
@@ -84,7 +123,14 @@ impl Doorbell {
             .and_then(|line| self.open(session)?.write_all((line + "\n").as_bytes()));
         match rung {
             Ok(()) => true,
-            Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => false,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::NotFound | ErrorKind::ConnectionRefused
+                ) =>
+            {
+                false
+            }
             Err(error) => {
                 tracing::warn!(
                     %session,

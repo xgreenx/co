@@ -14,24 +14,67 @@ mod scope;
 mod sentence;
 mod words;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Approvals, Refuses, RoleSettings};
+use co_core::{
+    Approvals,
+    Refuses,
+    RoleSettings,
+};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use thiserror::Error;
 
-pub use checkout::{Checkout, CheckoutError, FileText, Named, NamedError, Verdict};
-pub use citation::{Citation, Quote};
-pub use finding::{Check, Finding, Level};
-pub use playbook::{Item, PLAYBOOK, Playbook, PlaybookError, Playbooks, Problem};
+pub use checkout::{
+    Checkout,
+    CheckoutError,
+    FileText,
+    Named,
+    NamedError,
+    Verdict,
+};
+pub use citation::{
+    Citation,
+    Quote,
+};
+pub use finding::{
+    Check,
+    Finding,
+    Level,
+};
+pub use playbook::{
+    Item,
+    PLAYBOOK,
+    Playbook,
+    PlaybookError,
+    Playbooks,
+    Problem,
+};
 pub use record::Record;
-pub use scope::{ProjectRepos, Scope};
-pub use sentence::{Outside, OutsideError, Sentence};
+pub use scope::{
+    ProjectRepos,
+    Scope,
+};
+pub use sentence::{
+    Outside,
+    OutsideError,
+    Sentence,
+};
 pub use words::Words;
 
-use playbook::{RECORD_ID, RULE_ID};
+use playbook::{
+    RECORD_ID,
+    RULE_ID,
+};
 
 /// The checkouts a check verifies citations against, by repository.
 pub type Checkouts = IndexMap<String, Checkout>;
@@ -68,7 +111,12 @@ pub struct PrVerdicts(BTreeMap<String, Verdict>);
 impl PrVerdicts {
     /// The verdicts given, each by its link.
     pub fn new(verdicts: impl IntoIterator<Item = (String, Verdict)>) -> PrVerdicts {
-        PrVerdicts(verdicts.into_iter().map(|(link, v)| (link.to_lowercase(), v)).collect())
+        PrVerdicts(
+            verdicts
+                .into_iter()
+                .map(|(link, v)| (link.to_lowercase(), v))
+                .collect(),
+        )
     }
 
     /// The verdict on the pull request at `link`.
@@ -149,9 +197,15 @@ pub struct Knowledge {
 
 impl Knowledge {
     /// The records and playbooks under `root`, each file that is none a finding. `roles` say who may write a record.
-    pub fn load(root: &Path, roles: &BTreeMap<String, RoleSettings>) -> Result<Knowledge, KnowledgeError> {
+    pub fn load(
+        root: &Path,
+        roles: &BTreeMap<String, RoleSettings>,
+    ) -> Result<Knowledge, KnowledgeError> {
         let source = Checkout::on_disk(root);
-        let Playbooks { books, mut findings } = Playbooks::read(&source)?;
+        let Playbooks {
+            books,
+            mut findings,
+        } = Playbooks::read(&source)?;
         // A link's text can change in a commit that touches no file here.
         findings.extend(source.entries()?.into_iter().filter(|e| e.link).map(|e| {
             let rel = e
@@ -169,10 +223,16 @@ impl Knowledge {
             if name == PROJECT {
                 match serde_json::from_str::<Project>(&text) {
                     Ok(project) => {
-                        let project_name = folder.rsplit('/').next().unwrap_or(folder).to_owned();
-                        projects.insert(project_name, project.repos.iter().map(|r| r.to_lowercase()).collect());
+                        let project_name =
+                            folder.rsplit('/').next().unwrap_or(folder).to_owned();
+                        projects.insert(
+                            project_name,
+                            project.repos.iter().map(|r| r.to_lowercase()).collect(),
+                        );
                     }
-                    Err(e) => findings.push(Finding::error(Check::Schema, &rel, e.to_string())),
+                    Err(e) => {
+                        findings.push(Finding::error(Check::Schema, &rel, e.to_string()))
+                    }
                 }
                 continue;
             }
@@ -184,7 +244,9 @@ impl Knowledge {
                 Ok(record) => {
                     records.insert(record.id.clone(), record);
                 }
-                Err(why) => findings.push(Finding::error(Check::Schema, &rel, why.to_string())),
+                Err(why) => {
+                    findings.push(Finding::error(Check::Schema, &rel, why.to_string()))
+                }
             }
         }
         Ok(Knowledge {
@@ -229,12 +291,20 @@ impl Knowledge {
     }
 
     /// Each record's status by id, from re-reading every citation.
-    pub fn statuses(&self, checkouts: &Checkouts, online: Option<&PrVerdicts>) -> IndexMap<&str, Status> {
+    pub fn statuses(
+        &self,
+        checkouts: &Checkouts,
+        online: Option<&PrVerdicts>,
+    ) -> IndexMap<&str, Status> {
         let superseded = self.superseded();
         self.records
             .values()
             .map(|record| {
-                let verdicts: Vec<Verdict> = record.citations.iter().map(|c| c.verdict(checkouts, online)).collect();
+                let verdicts: Vec<Verdict> = record
+                    .citations
+                    .iter()
+                    .map(|c| c.verdict(checkouts, online))
+                    .collect();
                 let state = if superseded.contains_key(record.id.as_str()) {
                     State::Superseded
                 } else if verdicts.iter().any(|v| matches!(v, Verdict::Stale(_))) {
@@ -261,7 +331,11 @@ impl Knowledge {
             }
             for (citation, verdict) in record.citations.iter().zip(&status.verdicts) {
                 match verdict {
-                    Verdict::Stale(why) => findings.push(Finding::error(Check::Citations, id, format!("stale: {why}"))),
+                    Verdict::Stale(why) => findings.push(Finding::error(
+                        Check::Citations,
+                        id,
+                        format!("stale: {why}"),
+                    )),
                     Verdict::Unverified(why) => {
                         // A gate that cannot verify a citation refuses it: a PR it could not read when online, any
                         // other kind when every checkout is required, but for the private repositories the gate's
@@ -269,25 +343,39 @@ impl Knowledge {
                         let strict = match citation {
                             Citation::Pr(_) if gate.online.is_none() => continue,
                             Citation::Pr(_) => true,
-                            Citation::Commit { repo, .. } | Citation::File(Quote { repo, .. }) => {
+                            Citation::Commit { repo, .. }
+                            | Citation::File(Quote { repo, .. }) => {
                                 gate.require_checkouts && !gate.private.contains(repo)
                             }
                             Citation::Other(_) => gate.require_checkouts,
                         };
                         let level = if strict { Level::Error } else { Level::Warning };
-                        findings.push(Finding::at(level, Check::Citations, id, why.clone()));
+                        findings.push(Finding::at(
+                            level,
+                            Check::Citations,
+                            id,
+                            why.clone(),
+                        ));
                     }
                     Verdict::Ok | Verdict::Moved { .. } => {}
                 }
             }
-            if !record.citations.iter().any(|c| matches!(c, Citation::File(_))) {
+            if !record
+                .citations
+                .iter()
+                .any(|c| matches!(c, Citation::File(_)))
+            {
                 findings.push(Finding::warning(Check::Caps, id, "no file:line citation"));
             }
         }
         let live: Vec<&Record> = self
             .records
             .values()
-            .filter(|r| statuses.get(r.id.as_str()).is_some_and(|s| s.state == State::Live))
+            .filter(|r| {
+                statuses
+                    .get(r.id.as_str())
+                    .is_some_and(|s| s.state == State::Live)
+            })
             .collect();
         for book in self.playbooks.values() {
             findings.extend(self.playbook(book, &live, gate));
@@ -300,7 +388,11 @@ impl Knowledge {
     fn supersession(&self) -> Vec<Finding> {
         let mut findings = Vec::new();
         for record in self.records.values() {
-            for old in record.supersedes.iter().filter(|old| !self.records.contains_key(*old)) {
+            for old in record
+                .supersedes
+                .iter()
+                .filter(|old| !self.records.contains_key(*old))
+            {
                 findings.push(Finding::error(
                     Check::Supersedes,
                     &record.id,
@@ -311,12 +403,18 @@ impl Knowledge {
         let superseded = self.superseded();
         for start in superseded.keys() {
             let (mut seen, mut current) = (BTreeSet::new(), *start);
-            while let Some(next) = superseded.get(current).filter(|_| !seen.contains(current)) {
+            while let Some(next) =
+                superseded.get(current).filter(|_| !seen.contains(current))
+            {
                 seen.insert(current);
                 current = next;
             }
             if seen.contains(current) && current == *start {
-                findings.push(Finding::error(Check::Supersedes, start, "supersession cycle"));
+                findings.push(Finding::error(
+                    Check::Supersedes,
+                    start,
+                    "supersession cycle",
+                ));
             }
         }
         findings
@@ -386,9 +484,10 @@ impl Knowledge {
     fn outside(&self, live: &[&Record], outside: &[Sentence]) -> Vec<Finding> {
         live.iter()
             .filter_map(|record| {
-                let told = outside
-                    .iter()
-                    .find(|s| s.scope.overlaps(&record.scope, &self.projects) && record.words().restates(&s.words))?;
+                let told = outside.iter().find(|s| {
+                    s.scope.overlaps(&record.scope, &self.projects)
+                        && record.words().restates(&s.words)
+                })?;
                 Some(Finding::error(
                     Check::Duplicate,
                     &record.id,
@@ -399,7 +498,12 @@ impl Knowledge {
     }
 
     /// A playbook's findings: its page's, then each item's against the live records and the gate's ids and text.
-    fn playbook(&self, book: &Playbook, live: &[&Record], gate: &Gate<'_>) -> Vec<Finding> {
+    fn playbook(
+        &self,
+        book: &Playbook,
+        live: &[&Record],
+        gate: &Gate<'_>,
+    ) -> Vec<Finding> {
         let page = book.page();
         let mut findings = book.page_findings(gate);
         let clone = gate.checkouts.get(book.repo());
@@ -412,7 +516,11 @@ impl Knowledge {
             let at = format!("{page}:{}", item.line);
             for verdict in item.quotes.iter().filter_map(|q| clone.map(|c| c.find(q))) {
                 if let Verdict::Stale(why) = verdict {
-                    findings.push(Finding::error(Check::Playbook, &at, format!("stale: {why}")));
+                    findings.push(Finding::error(
+                        Check::Playbook,
+                        &at,
+                        format!("stale: {why}"),
+                    ));
                 }
             }
             for cited in &item.ids {
@@ -424,7 +532,10 @@ impl Knowledge {
                     ));
                 } else if RULE_ID.is_match(cited) && !gate.ids.contains(cited) {
                     // Unread files name no id: only a source that was read can refuse one.
-                    let read = gate.ids.iter().any(|i| i.starts_with("D-") == cited.starts_with("D-"));
+                    let read = gate
+                        .ids
+                        .iter()
+                        .any(|i| i.starts_with("D-") == cited.starts_with("D-"));
                     let level = if read { Level::Error } else { Level::Warning };
                     findings.push(Finding::at(
                         level,
@@ -467,7 +578,10 @@ impl Knowledge {
             .filter(|r| !superseded.contains_key(r.id.as_str()))
             .collect();
         let mut found: IndexMap<(&str, &str), Pair<'_>> = IndexMap::new();
-        for a in live.iter().filter(|a| new.is_none_or(|new| new.contains(&a.id))) {
+        for a in live
+            .iter()
+            .filter(|a| new.is_none_or(|new| new.contains(&a.id)))
+        {
             let mut others: Vec<(f64, &Record)> = live
                 .iter()
                 .filter(|b| b.id != a.id && a.scope.overlaps(&b.scope, &self.projects))
@@ -523,7 +637,8 @@ impl Knowledge {
             "--",
             ".",
         ])?;
-        let untracked = repo.answer(&["ls-files", "-z", "--others", "--exclude-standard"])?;
+        let untracked =
+            repo.answer(&["ls-files", "-z", "--others", "--exclude-standard"])?;
         Ok(listed
             .split('\0')
             .chain(untracked.split('\0'))
@@ -537,15 +652,29 @@ impl Knowledge {
     pub fn edits(&self, base: &str) -> Result<Vec<Finding>, KnowledgeError> {
         let repo = Checkout::on_disk(&self.root);
         let since = repo.merge_base(base)?;
-        let changed = repo.answer(&["diff", "-z", "--name-status", "--no-renames", &since, "--", "."])?;
+        let changed = repo.answer(&[
+            "diff",
+            "-z",
+            "--name-status",
+            "--no-renames",
+            &since,
+            "--",
+            ".",
+        ])?;
         let fields: Vec<&str> = changed.split('\0').collect();
         Ok(fields
             .as_chunks::<2>()
             .0
             .iter()
-            .filter(|[status, path]| *status != "A" && path.ends_with(".json") && !path.ends_with(PROJECT))
+            .filter(|[status, path]| {
+                *status != "A" && path.ends_with(".json") && !path.ends_with(PROJECT)
+            })
             .map(|[status, path]| {
-                let verb = if *status == "D" { "deleted or moved" } else { "edited" };
+                let verb = if *status == "D" {
+                    "deleted or moved"
+                } else {
+                    "edited"
+                };
                 Finding::error(
                     Check::Immutable,
                     path,

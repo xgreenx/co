@@ -2,21 +2,52 @@
 //! resolves before a forward step, the asks it owes an answer, which it resolves before its turn ends, and how it
 //! resolves an ask.
 
-use std::fmt;
-use std::path::PathBuf;
+use std::{
+    convert::Infallible,
+    fmt,
+    path::PathBuf,
+    str::FromStr,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
-use co_store::called::called;
-use jiff::civil::Date;
-use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    MemberName,
+    PullRequestRef,
+    Refusal,
+    TaskId,
+    daemon::Route,
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+    stamp::UtcDay as _,
+};
+use jiff::{
+    Timestamp,
+    ToSpan as _,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::envelope::{MessageId, SentTo};
-use crate::files::Picked;
-use crate::messages::record::{MergeLine, PrHold, Until, Wake};
-use crate::messages::self_merges::StartedMerge;
+use crate::{
+    envelope::{
+        MessageId,
+        SentTo,
+    },
+    files::Picked,
+    messages::{
+        record::{
+            MergeLine,
+            PrHold,
+            Until,
+            Wake,
+        },
+        self_merges::StartedMerge,
+    },
+};
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +106,9 @@ impl Item {
     pub fn holds_a_turn(&self) -> bool {
         match self {
             Item::Ask { .. } => true,
-            Item::Unread { wake: Wake::Ride, .. } => false,
+            Item::Unread {
+                wake: Wake::Ride, ..
+            } => false,
             Item::Unread { .. } | Item::Learned { .. } => self.holds_a_step(),
         }
     }
@@ -129,11 +162,12 @@ pub enum Resolve {
         /// What the caller adds.
         text: String,
     },
-    /// Park the ask until an event: a message's answer, a pull request's merge or close, or a moment.
+    /// Park the ask until an event: a message's answer, a pull request's merge or close, a row done, a question answered, a
+    /// release out or a run over.
     Park {
         /// The ask.
         item: MessageId,
-        /// When it returns.
+        /// What returns it.
         until: Until,
         /// Why it waits.
         reason: String,
@@ -162,8 +196,6 @@ pub enum Stop {
     Changes,
     /// `co block` and `co ask`.
     Block,
-    /// Withdrawing a ready line.
-    WithdrawReady,
     /// A manager's switch of the ask gate, so a gate that holds too much can always be turned off.
     Gate,
 }
@@ -178,6 +210,8 @@ pub enum QueueCheck {
     Stop(Stop),
     /// Resolves a queue item, or asks the caller's lead.
     Resolve,
+    /// Never waits on the queue: a process that each write starts, which writes only what the store's logs already say.
+    Upkeep,
     /// Never waits on the queue, and gets the company's store open to read only: a read, or a server launchd starts.
     Read,
 }
@@ -212,6 +246,17 @@ impl Route for LastMergeLinesRoute {
     const WRITES: bool = false;
 }
 
+/// `queue.standing_merge_lines`: each member's last merge line on each pull request, but for an answered one and one
+/// whose merge by itself was started at its head.
+pub struct StandingLinesRoute;
+
+impl Route for StandingLinesRoute {
+    const NAME: &'static str = "queue.standing_merge_lines";
+    type Ask = ();
+    type Answer = Vec<MergeLine>;
+    const WRITES: bool = false;
+}
+
 /// `self_merge.switch`: a manager lets complete merge lines merge by themselves, and any member ends it.
 pub struct SelfMergeSwitchRoute;
 
@@ -219,6 +264,29 @@ impl Route for SelfMergeSwitchRoute {
     const NAME: &'static str = "self_merge.switch";
     type Ask = SelfMergeSwitch;
     type Answer = SelfMerge;
+}
+
+/// `self_merge.look`: what would keep a pull request from merging by itself.
+pub struct MergeLookRoute;
+
+impl Route for MergeLookRoute {
+    const NAME: &'static str = "self_merge.look";
+    type Ask = PullRequestRef;
+    type Answer = MergeLook;
+    const WRITES: bool = false;
+}
+
+/// How a pull request was judged last. No merge goes by it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeLook {
+    /// What keeps it from merging by itself, in words.
+    pub text: String,
+    /// When it was judged.
+    pub at: At,
+    /// Whether something of it changed since, or that was long ago: it is judged anew by now.
+    pub old: bool,
+    /// Why the last try to judge it anew failed; none where it did not.
+    pub failed: Option<String>,
 }
 
 /// `self_merge.standing`: whether they do.
@@ -240,7 +308,7 @@ impl SelfMergesRoute {
 
     /// The first UTC day it goes back to at `now` when none is asked.
     pub fn first_day(now: Timestamp) -> Date {
-        now.to_zoned(TimeZone::UTC).date().saturating_sub(Self::DAYS.days())
+        now.utc_day().saturating_sub(Self::DAYS.days())
     }
 }
 
@@ -301,6 +369,40 @@ pub struct HoldPr {
     pub pr: PullRequestRef,
     /// Why it must not merge.
     pub reason: String,
+    /// Whose finding it stands for; none for the caller's own.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Finding>,
+}
+
+/// Another member's finding, as a hold names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Finding {
+    /// By the member's address.
+    Of(String),
+    /// By the message that tells it.
+    In(MessageId),
+}
+
+impl FromStr for Finding {
+    type Err = Infallible;
+
+    /// A message by its number, such as `M-…`; anything else is an address.
+    fn from_str(text: &str) -> Result<Finding, Infallible> {
+        Ok(text
+            .parse()
+            .map_or_else(|_| Finding::Of(text.to_owned()), Finding::In))
+    }
+}
+
+/// The end of a hold as a member asks it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnholdPr {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The message by which another member lets the caller end a hold for that member's finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<MessageId>,
 }
 
 /// `pr.unhold`: the caller lets a pull request go, a manager for everyone who holds it; answers the holds ended.
@@ -308,7 +410,7 @@ pub struct UnholdRoute;
 
 impl Route for UnholdRoute {
     const NAME: &'static str = "pr.unhold";
-    type Ask = PullRequestRef;
+    type Ask = UnholdPr;
     type Answer = Vec<HeldPr>;
 }
 
@@ -333,29 +435,52 @@ pub struct HeldPr {
     pub at: At,
     /// Why.
     pub reason: String,
+    /// Whose finding it stands for, where that is another member's.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
 }
 
 impl HeldPr {
-    /// `hold`, whose member goes by the name `by`.
-    pub(crate) fn of(hold: &PrHold, by: &str) -> HeldPr {
+    /// `hold`, its members by their names in `directory`.
+    pub(crate) fn of(hold: &PrHold, directory: &Directory) -> HeldPr {
+        let named = |member: &String| directory.label(member).to_owned();
         HeldPr {
             pr: hold.pr.clone(),
-            by: by.to_owned(),
+            by: named(&hold.by),
             at: hold.at,
             reason: hold.reason.clone(),
+            finder: hold.finder.as_ref().map(named),
         }
+    }
+
+    /// Whose word ends it, but for a manager's.
+    pub fn speaks(&self) -> &str {
+        self.finder.as_ref().unwrap_or(&self.by)
     }
 
     /// `holds` as why the merge button of their pull request can't be pressed.
     pub fn closes(holds: &[HeldPr]) -> Vec<String> {
-        holds.iter().map(|hold| format!("On hold: {hold}")).collect()
+        holds
+            .iter()
+            .map(|hold| format!("On hold: {hold}"))
+            .collect()
     }
 }
 
 impl fmt::Display for HeldPr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let HeldPr { pr, by, at, reason } = self;
-        write!(f, "{} holds {pr} since {at}: {reason}", called(by))
+        let HeldPr {
+            pr,
+            by,
+            at,
+            reason,
+            finder,
+        } = self;
+        write!(f, "{} holds {pr} since {at}", called(by))?;
+        if let Some(finder) = finder {
+            write!(f, ", for a finding of {}", called(finder))?;
+        }
+        write!(f, ": {reason}")
     }
 }
 

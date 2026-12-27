@@ -1,0 +1,576 @@
+//! The layer table: every workspace crate names its layer, and depends only on crates of a lower layer; its tests
+//! also use the test drivers of a crate marked `harness`. Every crate takes the workspace's lints, which forbid
+//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test. No
+//! two test programs share a name, and a crate's tests are one program but for those in [`APART`]. The crate below all
+//! others names the most lines its source may have. No item is shown to some modules of its crate alone,
+//! and an error becomes a refusal in one way.
+
+use cargo_metadata::{
+    DependencyKind,
+    Metadata,
+    MetadataCommand,
+    Package,
+    Target,
+};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
+
+/// The test programs beside their crate's own, each `<crate>: <program>`, since `cargo test` runs a program's tests as
+/// threads of one process. Each is linked in every build of the crate's tests.
+const APART: [&str; 4] = [
+    // It runs a binary it has just written, which Linux refuses while a child another test started still holds it open.
+    "co-cli: update",
+    // Its code takes over its process's signals.
+    "co-command: timeout",
+    // A child another test starts holds a copy of a listener until it execs.
+    "co-core: daemon_client",
+    // A child another test starts holds a copy of the publisher's lock until it execs.
+    "co-store: publish",
+];
+
+/// A lint table: each tool's lints by name, each with its level, or its level and priority.
+type LintTable = BTreeMap<String, BTreeMap<String, Lint>>;
+
+/// A lint in a `Cargo.toml`: its level, alone or with a priority.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+enum Lint {
+    Level(Level),
+    Ranked { level: Level, priority: i8 },
+}
+
+impl Lint {
+    fn level(&self) -> Level {
+        match self {
+            Lint::Level(level) | Lint::Ranked { level, .. } => *level,
+        }
+    }
+}
+
+/// How the compiler takes a lint.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Level {
+    Allow,
+    Warn,
+    Deny,
+    Forbid,
+}
+
+/// A crate's `[lints]`: the workspace's, or a table of its own.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+enum Lints {
+    Workspace { workspace: bool },
+    Own(LintTable),
+}
+
+/// The part of a crate's `Cargo.toml` the lint check reads.
+#[derive(Deserialize)]
+struct CrateLints {
+    lints: Option<Lints>,
+}
+
+/// The part of the workspace's `Cargo.toml` the lint check reads.
+#[derive(Deserialize)]
+struct WorkspaceLints {
+    workspace: SharedLints,
+}
+
+/// `[workspace.lints]`.
+#[derive(Deserialize)]
+struct SharedLints {
+    lints: LintTable,
+}
+
+/// A crate's `[package.metadata.co]`.
+#[derive(Debug, Deserialize)]
+struct Manifest {
+    co: Place,
+}
+
+/// Where a crate sits in the layer table.
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct Place {
+    layer: u8,
+    /// The crate holds test drivers, which any crate's tests may use.
+    #[serde(default)]
+    harness: bool,
+    /// The crate leaves the workspace's `unsafe_code = "forbid"`.
+    #[serde(default)]
+    unsafe_allowed: bool,
+    /// The most lines its source may have; none for a crate that may grow.
+    lines: Option<usize>,
+}
+
+impl Place {
+    /// Whether a crate here may depend on a crate at `theirs` with a dependency of `kind`.
+    fn reaches(self, theirs: Place, kind: DependencyKind) -> bool {
+        theirs.layer < self.layer
+            || (kind == DependencyKind::Development && theirs.harness)
+    }
+
+    /// The lints a crate here builds with: the workspace's; or, marked `unsafe_allowed`, a table of its own with the
+    /// workspace's lints but `unsafe_code`, an `unsafe` operation forbidden outside an `unsafe` block, and an
+    /// `unsafe` block forbidden without its `// SAFETY:` line, so no `allow` in the source lifts either.
+    fn lints(self, workspace: &LintTable) -> Lints {
+        if !self.unsafe_allowed {
+            return Lints::Workspace { workspace: true };
+        }
+        let mut own = workspace.clone();
+        let rust = own.entry("rust".into()).or_default();
+        rust.remove("unsafe_code");
+        rust.insert("unsafe_op_in_unsafe_fn".into(), Lint::Level(Level::Forbid));
+        own.entry("clippy".into()).or_default().insert(
+            "undocumented_unsafe_blocks".into(),
+            Lint::Level(Level::Forbid),
+        );
+        Lints::Own(own)
+    }
+}
+
+impl TryFrom<&Package> for Place {
+    type Error = String;
+
+    fn try_from(package: &Package) -> Result<Self, Self::Error> {
+        Manifest::deserialize(&package.metadata)
+            .map(|manifest| manifest.co)
+            .map_err(|e| {
+                format!(
+                    "{} names no `[package.metadata.co] layer`: {e}",
+                    package.name
+                )
+            })
+    }
+}
+
+/// The workspace's crates, as `cargo metadata` reads their manifests.
+struct Workspace(Metadata);
+
+impl Workspace {
+    fn read() -> Result<Self, cargo_metadata::Error> {
+        Workspace::at(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        )))
+    }
+
+    /// The workspace of the manifest at `manifest`.
+    fn at(manifest: &Path) -> Result<Self, cargo_metadata::Error> {
+        MetadataCommand::new()
+            .manifest_path(manifest)
+            .no_deps()
+            .exec()
+            .map(Self)
+    }
+
+    /// Each crate by name, with its place or why it has none.
+    fn places(&self) -> BTreeMap<String, Result<Place, String>> {
+        self.0
+            .workspace_packages()
+            .into_iter()
+            .map(|package| (package.name.to_string(), Place::try_from(package)))
+            .collect()
+    }
+
+    /// Each dependency of a crate on another crate of its own layer or a higher one, but a test's on a harness. A
+    /// crate's dev-dependency on itself switches on its own features for its tests, and is no edge.
+    fn upward(&self) -> Vec<String> {
+        let places: BTreeMap<String, Place> = self
+            .places()
+            .into_iter()
+            .filter_map(|(name, place)| Some((name, place.ok()?)))
+            .collect();
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            let Some(own) = places.get(package.name.as_str()) else {
+                continue;
+            };
+            for dependency in &package.dependencies {
+                if dependency.name != package.name.as_str()
+                    && let Some(theirs) = places.get(&dependency.name)
+                    && !own.reaches(*theirs, dependency.kind)
+                {
+                    found.push(format!(
+                        "{} (layer {}) depends on {} (layer {})",
+                        package.name, own.layer, dependency.name, theirs.layer
+                    ));
+                }
+            }
+        }
+        found
+    }
+
+    /// `[workspace.lints]`, from the workspace's `Cargo.toml`.
+    fn lints(&self) -> Result<LintTable, Box<dyn Error>> {
+        let text = fs::read_to_string(self.0.workspace_root.join("Cargo.toml"))?;
+        Ok(toml::from_str::<WorkspaceLints>(&text)?.workspace.lints)
+    }
+
+    /// The crates marked `unsafe_allowed`.
+    fn unsafe_allowed(&self) -> Vec<String> {
+        self.places()
+            .into_iter()
+            .filter_map(|(name, place)| place.ok()?.unsafe_allowed.then_some(name))
+            .collect()
+    }
+
+    /// Each crate whose `[lints]` is not the one its place sets.
+    fn unlinted(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let workspace = self.lints()?;
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            let wanted = Place::try_from(package)?.lints(&workspace);
+            let lints = toml::from_str::<CrateLints>(&fs::read_to_string(
+                &package.manifest_path,
+            )?)?
+            .lints;
+            if lints.as_ref() != Some(&wanted) {
+                found.push(format!("{}: {lints:?}, not {wanted:?}", package.name));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The crates that name the most lines their source may have.
+    fn bounded(&self) -> Vec<String> {
+        self.places()
+            .into_iter()
+            .filter_map(|(name, place)| place.ok()?.lines.map(|_| name))
+            .collect()
+    }
+
+    /// Each crate whose source has more lines than its manifest allows.
+    fn outgrown(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            let Some(most) = Place::try_from(package)?.lines else {
+                continue;
+            };
+            let mut lines = 0;
+            for file in Workspace::sources(package)? {
+                lines += fs::read_to_string(file)?.lines().count();
+            }
+            if lines > most {
+                found.push(format!(
+                    "{}: {lines} lines, at most {most}: move what only some crates use to a crate above it, or raise \
+                     the bound to the next full thousand",
+                    package.name
+                ));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The Rust files under the `src/` of `package`.
+    fn sources(package: &Package) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        let mut folders = vec![
+            package
+                .manifest_path
+                .with_file_name("src")
+                .into_std_path_buf(),
+        ];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Each name that test programs of more than one crate have, with those crates.
+    fn shared_test_names(&self) -> Vec<String> {
+        let mut crates: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for package in self.0.workspace_packages() {
+            for target in package.targets.iter().filter(|target| target.is_test()) {
+                crates
+                    .entry(&target.name)
+                    .or_default()
+                    .push(package.name.as_str());
+            }
+        }
+        let shared = crates.into_iter().filter(|(_, crates)| crates.len() > 1);
+        shared
+            .map(|(test, crates)| format!("{test}: {}", crates.join(", ")))
+            .collect()
+    }
+
+    /// The test programs of each crate beside the one of its folder, each `<crate>: <program>`, in the order of names.
+    fn programs_apart(&self) -> Vec<String> {
+        let mut apart = Vec::new();
+        for package in self.0.workspace_packages() {
+            let mut tests: Vec<&Target> = package
+                .targets
+                .iter()
+                .filter(|target| target.is_test())
+                .collect();
+            if let Some(own) = tests
+                .iter()
+                .position(|test| test.src_path.ends_with("main.rs"))
+            {
+                tests.remove(own);
+            }
+            apart.extend(
+                tests
+                    .iter()
+                    .map(|test| format!("{}: {}", package.name, test.name)),
+            );
+        }
+        apart.sort();
+        apart
+    }
+
+    /// Each line that marks a test under the `src/` of a crate with a library or binary there set `test = false`:
+    /// cargo builds no test program for that target, so its tests never run, and no lint names them.
+    fn unrun_tests(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            let src = package.manifest_path.with_file_name("src");
+            let untested =
+                |target: &Target| !target.test && target.src_path.starts_with(&src);
+            if !package.targets.iter().any(untested) {
+                continue;
+            }
+            found.extend(self.lines_where(package, |line| {
+                let line = line.trim_start();
+                line.starts_with("#[test]") || line.starts_with("#[tokio::test")
+            })?);
+        }
+        Ok(found)
+    }
+
+    /// Each line under the `src/` of `package` that `breaks` a rule, as `<path>:<line>`.
+    fn lines_where(
+        &self,
+        package: &Package,
+        breaks: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for path in Workspace::sources(package)? {
+            let shown = path.strip_prefix(&self.0.workspace_root)?.display();
+            let text = fs::read_to_string(&path)?;
+            let lines = text.lines().enumerate().filter(|(_, line)| breaks(line));
+            found.extend(lines.map(|(at, _)| format!("{shown}:{}", at + 1)));
+        }
+        Ok(found)
+    }
+
+    /// Each line of a crate's source that shows an item to some modules of its crate alone.
+    fn half_shown(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            found.extend(self.lines_where(package, |line| {
+                line.contains("pub(super)") || line.contains("pub(in ")
+            })?);
+        }
+        Ok(found)
+    }
+
+    /// What stands before the bracket that closes the call `given` goes on with; the whole line where it closes later.
+    fn argument(given: &str) -> &str {
+        let mut open = 0;
+        let end = given.find(|letter| {
+            open += i32::from(letter == '(') - i32::from(letter == ')');
+            open < 0
+        });
+        &given[..end.unwrap_or(given.len())]
+    }
+
+    /// Each line of a crate's source that makes a refusal of the bare words of a value by hand.
+    fn refused_by_hand(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            found.extend(self.lines_where(package, |line| {
+                let bare =
+                    |given: &str| Workspace::argument(given).ends_with(".to_string()");
+                let hands_on =
+                    line.contains("| Refusal::of(") && !line.contains("|| Refusal::of(");
+                hands_on || line.split("Refusal::new(").skip(1).any(bare)
+            })?);
+        }
+        Ok(found)
+    }
+}
+
+/// GitHub runs these tests on every pull request by the name of this module, and a name that no test has passes there.
+/// Break: name the module otherwise.
+#[test]
+fn github_finds_these_tests_by_the_name_of_their_module() {
+    assert_eq!(module_path!(), "lints::layers");
+}
+
+#[test]
+fn every_crate_names_its_layer() -> Result<(), Box<dyn Error>> {
+    let unplaced: Vec<String> = Workspace::read()?
+        .places()
+        .into_values()
+        .filter_map(Result::err)
+        .collect();
+    assert_eq!(unplaced, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn every_crate_depends_only_on_lower_layers() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.upward(), Vec::<String>::new());
+    Ok(())
+}
+
+/// A crate's dev-dependency on itself is no edge; another crate's on it, at its own layer, is.
+/// Break: count a crate's dependency on itself, and `a`'s own line joins `b`'s.
+#[test]
+fn a_crate_s_dev_dependency_on_itself_is_no_upward_edge() -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let manifest = |crate_name: &str, dependency: &str| {
+        format!(
+            "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [package.metadata.co]\nlayer = 1\n\n[features]\ntest-helpers = []\n\n{dependency}"
+        )
+    };
+    for (crate_name, dependency) in [
+        (
+            "a",
+            "[dev-dependencies]\na = { path = \".\", features = [\"test-helpers\"] }\n",
+        ),
+        ("b", "[dependencies]\na = { path = \"../a\" }\n"),
+    ] {
+        fs::create_dir_all(root.path().join(crate_name).join("src"))?;
+        fs::write(root.path().join(crate_name).join("src/lib.rs"), "")?;
+        fs::write(
+            root.path().join(crate_name).join("Cargo.toml"),
+            manifest(crate_name, dependency),
+        )?;
+    }
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"3\"\n",
+    )?;
+    let workspace = Workspace::at(&root.path().join("Cargo.toml"))?;
+    assert_eq!(workspace.upward(), ["b (layer 1) depends on a (layer 1)"]);
+    Ok(())
+}
+
+#[test]
+fn the_workspace_forbids_unsafe_code() -> Result<(), Box<dyn Error>> {
+    let lints = Workspace::read()?.lints()?;
+    let unsafe_code = lints.get("rust").and_then(|rust| rust.get("unsafe_code"));
+    assert_eq!(unsafe_code.map(Lint::level), Some(Level::Forbid));
+    Ok(())
+}
+
+#[test]
+fn co_sys_alone_is_marked_unsafe_allowed() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.unsafe_allowed(), ["co-sys"]);
+    Ok(())
+}
+
+#[test]
+fn every_crate_takes_the_workspace_lints_but_the_one_marked_unsafe_allowed()
+-> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.unlinted()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A change of `co-core` builds every other crate again, so what only some of them use stands in a crate above it.
+/// Break: take `lines` out of its manifest, or set it to 100.
+#[test]
+fn co_core_alone_is_bounded_and_keeps_its_bound() -> Result<(), Box<dyn Error>> {
+    let workspace = Workspace::read()?;
+    assert_eq!(workspace.bounded(), ["co-core"]);
+    assert_eq!(workspace.outgrown()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: leave `license.workspace` out of one crate.
+#[test]
+fn every_crate_carries_the_licence() -> Result<(), Box<dyn Error>> {
+    let Workspace(workspace) = Workspace::read()?;
+    let packages = workspace.workspace_packages();
+    let others = packages
+        .iter()
+        .filter(|package| package.license.as_deref() != Some("FSL-1.1-ALv2"));
+    let others: Vec<&str> = others.map(|package| package.name.as_str()).collect();
+    assert_eq!(others, Vec::<&str>::new());
+    Ok(())
+}
+
+#[test]
+fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.unrun_tests()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// An item is its module's own, its crate's (`pub(crate)`) or everybody's (`pub`).
+/// Break: write `pub(super)` before one item of any crate.
+#[test]
+fn an_item_is_shown_to_its_whole_crate_or_to_nobody() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.half_shown()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: write `.map_err(|error| Refusal::new(error.to_string()))` before a `?` of any crate.
+#[test]
+fn an_error_becomes_a_refusal_in_one_way() -> Result<(), Box<dyn Error>> {
+    assert_eq!(
+        Workspace::read()?.refused_by_hand()?,
+        Vec::<String>::new(),
+        "write `impl Refuses for` the error where its words say enough, else a refusal that names what failed",
+    );
+    Ok(())
+}
+
+/// `cargo test --workspace --test <program>` builds the crates as every other run of the workspace does, and runs one
+/// program only where no other has its name.
+/// Break: name `co-sys`'s `new_session.rs` `session.rs`, as `co-session`'s program is.
+#[test]
+fn every_test_program_has_a_name_of_its_own() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.shared_test_names(), Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: move a crate's test file beside its folder of tests.
+#[test]
+fn a_crate_s_tests_are_one_program_but_for_those_named() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.programs_apart(), APART);
+    Ok(())
+}
+
+/// `a` turns its library's test program off, `b` does not; each marks a test in a module of its library.
+/// Break: read `src/lib.rs` alone, and the test in `a`'s module goes unnamed.
+#[test]
+fn a_test_in_a_library_without_a_test_program_is_named() -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    for (crate_name, library) in [("a", "[lib]\ntest = false\n"), ("b", "")] {
+        let folder = root.path().join(crate_name);
+        fs::create_dir_all(folder.join("src/parts"))?;
+        fs::write(folder.join("src/lib.rs"), "mod parts;\n")?;
+        fs::write(folder.join("src/parts/mod.rs"), "#[test]\nfn holds() {}\n")?;
+        fs::write(
+            folder.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"{crate_name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{library}"
+            ),
+        )?;
+    }
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"a\", \"b\"]\nresolver = \"3\"\n",
+    )?;
+    let workspace = Workspace::at(&root.path().join("Cargo.toml"))?;
+    assert_eq!(workspace.unrun_tests()?, ["a/src/parts/mod.rs:1"]);
+    Ok(())
+}

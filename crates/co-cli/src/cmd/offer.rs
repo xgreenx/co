@@ -1,52 +1,103 @@
 //! Which members the daemon's offer of a free plan row reaches.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+};
 
-use co_core::{Build, CompanySession, DecisionId, Orbit, Presence, Refusal};
-use co_ledger::LogError;
-use co_ledger::decisions::Ledger;
+use co_core::{
+    Body,
+    Build,
+    CompanySession,
+    Found,
+    LookOpened,
+    Presence,
+    Refusal,
+    TaskId,
+};
 use co_messages::messages::record::Wake;
-use co_review::company::Company;
-use co_review::plan::Freed;
-use co_staff::card::RECENT_ASK;
-use co_store::called::{self, called};
-use co_store::roster::{Member, Roster};
-use co_store::store::{ReadStore, Store};
-use co_watch::duty::Tell;
-use co_watch::resolved::{Offer, Offering, Vacancy};
-use co_watch::ring::{Cuts, Processes as _};
-use jiff::{SignedDuration, Timestamp};
+use co_review::{
+    allowance::InWork,
+    at_work::{
+        AtRest,
+        SENT_BACK,
+    },
+    beside::SmallRows,
+    free::FreeRow,
+    last_row::{
+        MembersNow,
+        Turn,
+    },
+    plan::Freed,
+    untaken::{
+        self,
+        Untaken,
+    },
+};
+use co_store::{
+    Row,
+    called::{
+        self,
+        called,
+    },
+    roster::{
+        Member,
+        Roster,
+    },
+    store::Store,
+    task::Looker,
+};
+use co_watch::{
+    calls::KnowsSizes as _,
+    duty::Tell,
+    lastmerge::Looks,
+    resolved::{
+        Offer,
+        Offering,
+        Vacancy,
+    },
+    ring::{
+        Cuts,
+        Processes as _,
+    },
+};
 
-use super::daemon::pressing::LiveLooks;
-use super::msg::ring::Machine;
+use super::{
+    daemon::pressing::LiveLooks,
+    msg::ring::Machine,
+};
 
-/// How long a decision the owner took marks the offers of the rows citing it as a recent ask.
-const ASKED: SignedDuration = SignedDuration::from_hours(24);
+/// What stands between the row of an offer, by its task and its name, and the role it is free for.
+pub const FREE: &str = " is free for a ";
 
-/// The owner's recent asks, by the store that records them.
-pub trait RecentAsks {
-    /// The decisions the owner took in the last [`ASKED`] before `now`, with those they replaced.
-    fn recent_asks(&self, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError>;
-}
+/// So many rows one member hears of at once, as when the owner's hold ends: it hears of the others as its turns end.
+const AT_ONCE: usize = 5;
 
-impl RecentAsks for ReadStore {
-    fn recent_asks(&self, now: Timestamp) -> Result<BTreeSet<DecisionId>, LogError> {
-        Ok(Ledger::of(self)?.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now))
-    }
-}
-
-/// The offer of a freed row: the owner's recent asks it cites, then the row, its role and its take line, then the row
-/// as written.
+/// The offer of a freed row: the row, its role and its take line, then the row
+/// as written, then the small rows for the same pull request, and who else hears of it.
 pub struct Offered<'a> {
+    /// Why its reader is free, where that is known.
+    pub rest: Option<&'a AtRest>,
     /// The row's task.
     pub task: &'a str,
     /// The row, and who takes it.
     pub freed: &'a Freed,
-    /// The orbit the row was placed on; none where nobody placed it.
-    pub orbit: Option<Orbit>,
+    /// What a last look found that opened it again.
+    pub reopened: Option<&'a str>,
+    /// The small free rows that a take gives with it.
+    pub beside: &'a [Row],
+    /// The names of all who hear of it at once, whoever comes first in front.
+    pub hearers: &'a [&'a str],
     /// The `co` a take line names.
     pub co: &'a Path,
 }
@@ -54,58 +105,108 @@ pub struct Offered<'a> {
 impl fmt::Display for Offered<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (task, row) = (self.task, &self.freed.row);
-        if !self.freed.asks.is_empty() {
-            let asks: Vec<String> = self.freed.asks.iter().map(ToString::to_string).collect();
-            write!(f, "{RECENT_ASK} ({}): ", asks.join(", "))?;
+        if let Some(rest) = self.rest {
+            writeln!(f, "{rest}")?;
         }
-        let orbit = self.orbit.map(|orbit| format!(", wanted {orbit}")).unwrap_or_default();
-        write!(
+        writeln!(
             f,
-            "{task} row {} is free for a {}{orbit}: run `{} take {task} {}`.\n{}",
+            "{task} row {}{FREE}{}: run `{} take {task} {}{}`.",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
             row.id(),
-            called::row(&row.line)
+            self.beside
+                .iter()
+                .map(|row| format!(" --with {}", row.id()))
+                .collect::<String>(),
+        )?;
+        if let Some(reopened) = self.reopened {
+            writeln!(f, "It is {reopened}")?;
+        }
+        f.write_str(&called::row(&row.line))?;
+        if !self.beside.is_empty() {
+            let points = [row]
+                .into_iter()
+                .chain(self.beside)
+                .filter_map(|row| row.points);
+            let beside = self.beside.iter().map(|row| format!("`{}`", row.id()));
+            write!(
+                f,
+                "\nThe take gives you these small ones for the same pull request too, {} points in all: {}.",
+                points
+                    .map(|points| u32::from(u8::from(points)))
+                    .sum::<u32>(),
+                beside.collect::<Vec<_>>().join(", ")
+            )?;
+        }
+        if self.hearers.len() > 1 {
+            let all = self.hearers.join(", ");
+            write!(f, "\n{all} hear of it at once, and the first take gets it.")?;
+        }
+        write!(
+            f,
+            "\nNot for you: `{} take {task} {} --not \"<why>\"`. {SENT_BACK}",
+            self.co.display(),
+            row.id()
         )
     }
 }
 
-/// The members that no person stopped and that have no row to work on now, or rest between two turns: what such a member
-/// has open waits for somebody else. One whose session is down with a row to work on hears nothing.
+/// The members that no person stopped, that nobody put to rest and that have no row to work on now, or rest between two turns: what such a member
+/// has open waits for somebody else. One whose session is down with a row
+/// to work on hears nothing, nor does one that has a last look or has to begin an empty conversation first.
 pub struct Idle<'m> {
+    /// What those have in work who have some.
+    in_work: BTreeMap<String, InWork>,
+    /// The sessions of those at work, and of those that begin an empty conversation first.
     busy: BTreeSet<String>,
+    /// The staff, which tells who was put to rest.
+    staff: &'m Roster,
     cuts: Box<dyn Cuts + 'm>,
 }
 
 impl<'m> Idle<'m> {
-    /// Those of `roster` by the open tasks of `co`, and by the sessions and the cuts that `machine` reads. Where the
-    /// sessions do not read, each member with a row to work on counts as at work.
-    pub fn of<S: AsRef<ReadStore>>(
-        co: &Company<'_, S>,
-        roster: &Roster,
+    /// The members but those that `machine` reads at work or stopped, of those with something `in_work`, and those that
+    /// begin an empty conversation first, whose sessions are `fresh`. Where the sessions do not read, each member with a
+    /// row to work on counts as at work.
+    fn of(
+        in_work: BTreeMap<String, InWork>,
+        fresh: impl Iterator<Item = String>,
         machine: &'m Machine,
-    ) -> Result<Idle<'m>, Refusal> {
-        let mut busy = co.busy(roster)?;
+        staff: &'m Roster,
+    ) -> Idle<'m> {
+        let mut busy: BTreeSet<String> = in_work.keys().cloned().collect();
         if !busy.is_empty() {
             match machine.records() {
                 Ok(sessions) => busy.retain(|member| {
                     let state = machine.presence(member, &sessions);
                     !matches!(state, Presence::Idle | Presence::Headless)
                 }),
-                Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
+                Err(error) => {
+                    tracing::warn!(%error, "the offers count each member with an open row as at work")
+                }
             }
         }
-        Ok(Idle {
+        busy.extend(fresh);
+        Idle {
+            in_work,
             busy,
+            staff,
             cuts: machine.cuts(),
-        })
+        }
     }
 
     /// Whether an offer reaches `member`.
     pub fn hears(&self, member: &Member) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
-        !self.busy.contains(&member.session) && member.session.parse().is_ok_and(running)
+        let fits = self
+            .in_work
+            .get(&member.session)
+            .is_none_or(|in_work| in_work.is_empty());
+        let rests = self.staff.rest_of(&member.name).is_some();
+        fits && !rests
+            && !self.busy.contains(&member.session)
+            && member.session.parse().is_ok_and(running)
     }
 }
 
@@ -115,7 +216,7 @@ pub struct LiveOffers {
     pub looks: LiveLooks,
     /// The company's build folder, for its members' limits.
     pub build: Build,
-    /// The tasks, the decisions and the roster.
+    /// The tasks and the roster.
     pub store: Arc<Store>,
     /// The sessions of this computer.
     pub machine: Machine,
@@ -126,60 +227,292 @@ pub struct LiveOffers {
 impl Offering for LiveOffers {
     fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
         let store = self.store.reading();
-        let roster = Roster::of(&**store)?;
-        let asked = store.recent_asks(Timestamp::now()).unwrap_or_else(|error| {
-            tracing::warn!(%error, "co daemon: an offer carries no mark of the owner's asks");
-            BTreeSet::new()
+        let roster = store.roster()?;
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        let MembersNow {
+            busy,
+            turns,
+            rest,
+            small,
+        } = company.members_now(&roster)?;
+        let mut round = Round {
+            idle: Idle::of(
+                busy,
+                company.awaiting_fresh(&roster, None)?.into_keys(),
+                &self.machine,
+                &roster,
+            ),
+            turns,
+            first: BTreeSet::new(),
+            sizes: HashMap::new(),
+            heard: BTreeMap::new(),
+            given: BTreeSet::new(),
+            rest,
+            small,
+            told: Vec::new(),
+        };
+        let offers = rows.iter().map(|one| {
+            match Freed::of(one.row.clone(), one.task, &roster, &set.limits) {
+                Some(freed) => self.offer(one, &freed, &mut round),
+                None => Offer::Nobody(None),
+            }
         });
-        let limits = self.build.limits()?;
-        let company = self.looks.company();
-        let idle = Idle::of(&company, &roster, &self.machine)?;
-        let freed = |one: &Vacancy<'_>| Freed::of(one.row.clone(), one.task, &roster, &asked, &limits);
-        let offer = |one| freed(one).map_or(Offer::Nobody(None), |freed| self.offer(one, &freed, &idle));
-        Ok(rows.iter().map(offer).collect())
+        let offers = offers.collect();
+        let told = mem::take(&mut round.told);
+        drop(round);
+        if company.offered(&told).is_err() {
+            // One task that does not read keeps the offers of no other from being recorded.
+            for one in told.chunks(1) {
+                if let Err(error) = company.offered(one) {
+                    tracing::warn!(%error, "co daemon: an offer is not recorded, so its member may hear of it again");
+                }
+            }
+        }
+        Ok(offers)
+    }
+
+    fn asks_steps(&self) -> bool {
+        self.looks.settings().config.routing.asks_steps
+    }
+}
+
+impl Looks for LiveOffers {
+    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal> {
+        let set = self.looks.settings();
+        let words = self.looks.company(&set).end_merged(task, opened)?;
+        let tells = words
+            .into_iter()
+            .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
+        Ok(tells.collect())
+    }
+
+    fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        company.settle_look(task, row, Found::Works(seen))?;
+        Ok(())
+    }
+
+    fn give(
+        &self,
+        task: &TaskId,
+        row: &str,
+        member: &Member,
+        from: Option<&Looker>,
+    ) -> Result<(), Refusal> {
+        let set = self.looks.settings();
+        let mut company = self.looks.company(&set);
+        Ok(company.give_look(task, row, member, from)?)
+    }
+
+    fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
+        let roster = self.store.reading().roster()?;
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
+        let busy = company.members_now(&roster)?.busy;
+        let fresh = company.awaiting_fresh(&roster, None)?.into_keys();
+        let idle = Idle::of(busy, fresh, &self.machine, &roster);
+        let members = roster.members().iter().filter(|one| idle.hears(one));
+        Ok(members.cloned().collect())
+    }
+}
+
+/// The offers that go out together.
+struct Round<'m> {
+    /// Who hears an offer.
+    idle: Idle<'m>,
+    /// Whose turn it is to hear of a row first, by session.
+    turns: BTreeMap<String, Turn>,
+    /// The sessions of the members whom an offer of this round names first.
+    first: BTreeSet<String>,
+    /// How long the conversations are of those among whom an offer chose, by session; none for one that is not known.
+    sizes: HashMap<String, Option<u64>>,
+    /// How many offers of this round reach each member, by session.
+    heard: BTreeMap<String, usize>,
+    /// The rows that went to a member beside another: its session, and the row behind the id of its task.
+    given: BTreeSet<(String, (String, String))>,
+    /// Why each member is free, by session.
+    rest: BTreeMap<String, AtRest>,
+    /// What goes beside a row.
+    small: SmallRows<'m>,
+    /// What each member hears of in this round.
+    told: Vec<untaken::OfferedRow>,
+}
+
+impl Round<'_> {
+    /// Whether `member` can hear of `one` in this round.
+    fn hears(&self, member: &Member, one: &Vacancy<'_>) -> bool {
+        let key = (
+            member.session.clone(),
+            (one.task.id.clone(), one.row.id().to_owned()),
+        );
+        let heard = self.given.contains(&key) || one.heard.contains(&member.session);
+        let full = self
+            .heard
+            .get(&member.session)
+            .is_some_and(|rows| *rows >= AT_ONCE);
+        !heard && !full && self.idle.hears(member)
+    }
+
+    /// Reads by `machine` how long the conversations of `members` are, but for those known already.
+    fn measure(&mut self, members: &[&Member], machine: &Machine) {
+        let sessions = members.iter().map(|member| member.session.as_str());
+        let new: BTreeSet<&str> = sessions
+            .filter(|session| !self.sizes.contains_key(*session))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        let mut read = machine.sizes(&new);
+        let sizes = new
+            .into_iter()
+            .map(|session| (session.to_owned(), read.remove(session)));
+        self.sizes.extend(sizes);
     }
 }
 
 impl LiveOffers {
-    /// The offer of `one` to those of its takers that `idle` lets hear it.
-    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, idle: &Idle<'_>) -> Offer {
+    /// The offer of each of `untaken`, in their order, to the next idle members who did not hear of it yet.
+    pub fn to_others(&self, untaken: &[Untaken]) -> Result<Vec<Offer>, Refusal> {
+        let rows: Vec<Vacancy<'_>> = untaken
+            .iter()
+            .map(|one| Vacancy {
+                task: &one.task,
+                row: &one.row,
+                had: None,
+                heard: one.heard.keys().cloned().collect(),
+            })
+            .collect();
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.offers(&rows)
+    }
+
+    /// The offer of `one` in `round` to the first of its takers, as many as the settings have hear of a row at a time.
+    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, round: &mut Round<'_>) -> Offer {
         let takers = match &freed.takers {
-            Err(why) => return Offer::Nobody(Some(format!("`co take` refuses it to anyone: {why}"))),
+            Err(why) => {
+                return Offer::Nobody(Some(format!(
+                    "`co take` refuses it to anyone: {why}"
+                )))
+            }
             Ok(takers) if takers.is_empty() => {
-                let over: Vec<String> = freed.passed_over.iter().map(ToString::to_string).collect();
-                return Offer::Nobody((!over.is_empty()).then(|| format!("It passes over {}.", over.join("; "))));
+                let over: Vec<String> =
+                    freed.passed_over.iter().map(ToString::to_string).collect();
+                return Offer::Nobody(
+                    (!over.is_empty())
+                        .then(|| format!("It passes over {}.", over.join("; "))),
+                );
             }
             Ok(takers) => takers,
         };
-        // Whoever let the row go goes on with it first, while they can: the others find it free in `co take`. One who
-        // had it and did not let it go lost it to a lead, who meant it for somebody else.
-        let left = one.task.row_lefts.get(one.row.id()).map(|left| left.name.as_str());
-        let lost = one.had.filter(|had| left != Some(*had));
+        // Whoever let the row go is named first, while they can go on with it; for one given back, whoever goes on with its
+        // open request. It is no offer for one who gave it back, nor for one who had it and did not let it go: that one
+        // lost it to a lead, who meant it for somebody else.
+        let left = one.task.row_lefts.get(one.row.id());
+        let let_go = left
+            .filter(|left| left.back.is_none())
+            .map(|left| &left.name);
+        let first = let_go.or_else(|| left?.handed_on.values().next());
+        let lost = one.had.filter(|had| let_go.is_none_or(|name| name != had));
+        // Whoever had it last and lost it comes after the others.
+        let took = one
+            .task
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                Body::Taken(taken) if Row::id_of(&taken.row) == one.row.id() => {
+                    Some(&taken.member)
+                }
+                _ => None,
+            });
         let others: Vec<&Member> = takers
             .iter()
             .filter(|member| Some(member.name.as_str()) != lost)
+            .filter(|member| !one.task.gave_back(one.row.id(), &member.name))
             .collect();
         if let ([], Some(lost)) = (&others[..], lost) {
-            return Offer::Nobody(Some(format!("Only {lost} could, from whom it was taken.")));
+            return Offer::Nobody(Some(format!("Only {lost} could, who had it last.")));
         }
-        let resting: Vec<&Member> = others.into_iter().filter(|member| idle.hears(member)).collect();
-        let first: Vec<&Member> = resting
-            .iter()
-            .copied()
-            .filter(|member| Some(member.name.as_str()) == left)
+        let mut hearers: Vec<&Member> = others
+            .into_iter()
+            .filter(|member| round.hears(member, one))
             .collect();
-        let hearing = if first.is_empty() { resting } else { first };
-        if hearing.is_empty() {
-            return Offer::AtWork;
+        let row = (one.task.id.clone(), one.row.id().to_owned());
+        let beside = round
+            .given
+            .iter()
+            .filter(|(_, given)| *given == row)
+            .count();
+        let at_once = self.looks.settings().config.routing.calls_at_once.get();
+        let places = at_once.saturating_sub(beside);
+        if places == 0 {
+            return Offer::Beside;
         }
-        let text = Offered {
-            task: &one.task.id,
-            freed,
-            orbit: one.task.row_place(one.row).map(|place| place.orbit),
-            co: &self.co,
+        if hearers.len() > places {
+            round.measure(&hearers, &self.machine);
         }
-        .to_string();
-        let tell = |member: &Member| Tell::notice(&member.session, text.clone(), Wake::Now);
-        Offer::Told(hearing.into_iter().map(tell).collect())
+        hearers.sort_by_key(|member| {
+            let named = round.first.contains(&member.session);
+            let heard = round.heard.get(&member.session).copied();
+            let size = round.sizes.get(&member.session).copied().flatten();
+            let turn = round.turns.get(&member.session);
+            (
+                Some(&member.name) != first,
+                Some(&member.session) == took,
+                named,
+                heard.unwrap_or_default(),
+                size.unwrap_or(u64::MAX),
+                turn.copied(),
+            )
+        });
+        hearers.truncate(places);
+        round
+            .first
+            .extend(hearers.first().map(|member| member.session.clone()));
+        let row = FreeRow::of(one.task, one.row);
+        let beside: Vec<Vec<Row>> = hearers
+            .iter()
+            .map(|member| {
+                round.small.with(member, &row, &round.told).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "co daemon: an offer names no small rows beside it");
+                    Vec::new()
+                })
+            })
+            .collect();
+        for (member, beside) in hearers.iter().zip(&beside) {
+            let rows = [one.row].into_iter().chain(beside);
+            round.told.extend(rows.map(|row| untaken::OfferedRow {
+                task: one.task.id.clone(),
+                row: row.id().to_owned(),
+                member: member.session.clone(),
+            }));
+        }
+        let names: Vec<&str> =
+            hearers.iter().map(|member| member.name.as_str()).collect();
+        let tells = hearers.iter().zip(&beside).map(|(member, beside)| {
+            let given = beside
+                .iter()
+                .map(|row| (one.task.id.clone(), row.id().to_owned()));
+            round
+                .given
+                .extend(given.map(|row| (member.session.clone(), row)));
+            *round.heard.entry(member.session.clone()).or_default() += 1;
+            let text = Offered {
+                rest: round.rest.get(&member.session),
+                task: &one.task.id,
+                freed,
+                reopened: row.reopened.as_deref(),
+                beside,
+                hearers: &names,
+                co: &self.co,
+            }
+            .to_string();
+            Tell::notice(&member.session, text, Wake::Now)
+        });
+        Offer::Told(tells.collect())
     }
 }

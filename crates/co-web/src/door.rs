@@ -1,27 +1,88 @@
 //! The door as a browser meets it: it shows proofs of the owner's list, or brings new ones, and then looks with one pass
 //! and presses with another.
 
-use std::collections::BTreeSet;
-use std::net::IpAddr;
-use std::time::Duration;
-
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use co_core::daemon::{self, Daemon, Route};
-use co_core::{At, Way};
-use co_messages::door::{
-    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, BrowserLabel, Code, EntryCode, Errand, Holds, Joins,
-    JoinsRoute, Knock, LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    SignOut, SignOutRoute, SignedOut, SignsOut, StartRoute, Stood, Through, Trip,
+use std::{
+    collections::BTreeSet,
+    net::IpAddr,
+    time::Duration,
 };
-use co_messages::msg::press::routes::{ChallengeRoute, FromBrowser, PressRoute};
-use co_messages::word::{FileRoom, FileRoomRoute, SpeakerRoute};
-use co_watch::request::{RequestError, RequestHead};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
-use crate::answer::Answer;
-use crate::question::{DEADLINE, GITHUB_DEADLINE, NoAnswer};
+use base64::{
+    Engine as _,
+    engine::general_purpose::URL_SAFE_NO_PAD,
+};
+use co_core::{
+    At,
+    Way,
+    daemon::{
+        self,
+        Daemon,
+        Route,
+    },
+};
+use co_messages::{
+    door::{
+        AnswersRoute,
+        BringRoute,
+        Brings,
+        Brought,
+        BroughtBy,
+        BrowserLabel,
+        Code,
+        EntryCode,
+        Errand,
+        Holds,
+        Joins,
+        JoinsRoute,
+        Knock,
+        LeaveRoute,
+        Let,
+        Look,
+        LookRoute,
+        Pass,
+        ProofKind,
+        ProveRoute,
+        ProvenWith,
+        Proves,
+        Returns,
+        SignOut,
+        SignOutRoute,
+        SignedOut,
+        SignsOut,
+        StartRoute,
+        Stood,
+        Through,
+        Trip,
+    },
+    msg::press::routes::{
+        ChallengeRoute,
+        FromBrowser,
+        PressRoute,
+    },
+    word::{
+        FileRoom,
+        FileRoomRoute,
+        SpeakerRoute,
+    },
+};
+use co_watch::request::{
+    RequestError,
+    RequestHead,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::DeserializeOwned,
+};
+
+use crate::{
+    answer::Answer,
+    question::{
+        DEADLINE,
+        GITHUB_DEADLINE,
+        NoAnswer,
+    },
+};
 
 /// The addresses that show every browser the page of one that is not signed in: the one for new proofs, and those a
 /// browser comes back to from a provider. The code that a provider gives stands in such an address. This server reads
@@ -42,7 +103,8 @@ const ON_ITS_WAY_S: u32 = 10 * 60;
 
 /// How a browser names itself in `Sec-CH-UA`, by a brand of its own. It counts before the `User-Agent`: Brave sends
 /// Chrome's there, and Chrome sends any other that a tool sets.
-const BRANDS: [(&str, &str); 2] = [("\"Brave\"", "Brave"), ("\"Google Chrome\"", "Chrome")];
+const BRANDS: [(&str, &str); 2] =
+    [("\"Brave\"", "Brave"), ("\"Google Chrome\"", "Chrome")];
 
 /// What a browser calls itself, by a word of its `User-Agent`. The first that stands in it counts, since most name others
 /// too.
@@ -169,7 +231,9 @@ impl Cookie {
     /// Lax, for a link to the page from elsewhere: a strict cookie stays away on that first load.
     fn lasts(self, way: Way, value: &str, seconds: u32) -> String {
         let name = self.name(way);
-        format!("{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
+        format!(
+            "{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax"
+        )
     }
 }
 
@@ -192,15 +256,25 @@ impl Browser for RequestHead {
         let agent = self.one("user-agent")?.unwrap_or_default();
         let brands = self.one("sec-ch-ua")?.unwrap_or_default();
         let of = |text: &str, words: &[(&str, &'static str)]| {
-            words.iter().find(|(word, _)| text.contains(word)).map(|(_, is)| *is)
+            words
+                .iter()
+                .find(|(word, _)| text.contains(word))
+                .map(|(_, is)| *is)
         };
-        let name = of(brands, &BRANDS).or_else(|| of(agent, &NAMES)).unwrap_or("A browser");
-        let label = format!("{name}, {}", of(agent, &SYSTEMS).unwrap_or("unknown system"));
+        let name = of(brands, &BRANDS)
+            .or_else(|| of(agent, &NAMES))
+            .unwrap_or("A browser");
+        let label = format!(
+            "{name}, {}",
+            of(agent, &SYSTEMS).unwrap_or("unknown system")
+        );
         Ok(label.parse().ok())
     }
 
     fn device(&self) -> Result<Option<IpAddr>, RequestError> {
-        Ok(self.one("x-forwarded-for")?.and_then(|text| text.parse().ok()))
+        Ok(self
+            .one("x-forwarded-for")?
+            .and_then(|text| text.parse().ok()))
     }
 }
 
@@ -234,7 +308,8 @@ impl Door<'_> {
     /// What the browser holds as `cookie`.
     fn held(&self, cookie: Cookie) -> Result<Option<&str>, RequestError> {
         let mut cookies = self.head.one("cookie")?.unwrap_or_default().split("; ");
-        Ok(cookies.find_map(|held| held.strip_prefix(cookie.name(self.way))?.strip_prefix('=')))
+        Ok(cookies
+            .find_map(|held| held.strip_prefix(cookie.name(self.way))?.strip_prefix('=')))
     }
 
     /// The pass it holds as `cookie`; none for a text that is no pass.
@@ -251,7 +326,10 @@ impl Door<'_> {
     }
 
     /// Whether the browser is signed in. `uses`: the owner loads the page, which keeps its browser signed in.
-    pub(crate) fn lets(&self, uses: bool) -> Result<Result<bool, NoAnswer>, RequestError> {
+    pub(crate) fn lets(
+        &self,
+        uses: bool,
+    ) -> Result<Result<bool, NoAnswer>, RequestError> {
         let Some(pass) = self.pass(Cookie::Look)? else {
             return Ok(Ok(false));
         };
@@ -268,7 +346,11 @@ impl Door<'_> {
         self.ask_within::<R, A>(ask, DEADLINE)
     }
 
-    fn ask_within<R: Route<Ask = Through<A>>, A>(&self, ask: A, deadline: Duration) -> Result<R::Answer, NoAnswer> {
+    fn ask_within<R: Route<Ask = Through<A>>, A>(
+        &self,
+        ask: A,
+        deadline: Duration,
+    ) -> Result<R::Answer, NoAnswer> {
         let ask = Through { way: self.way, ask };
         daemon::ask::<R>(self.daemon, &ask, deadline).map_err(|unanswered| {
             tracing::debug!(%unanswered, route = R::NAME, "co web: a step at the door has no answer");
@@ -291,8 +373,12 @@ impl Door<'_> {
             "start" => self.start(body),
             "leave" => self.leave(body),
             "back" => self.back(body),
-            "passkey" => sent(body).and_then(|signed| self.prove(ProvenWith::Passkey(signed))),
-            "new-passkey" => sent(body).and_then(|made| self.bring(BroughtBy::Passkey(made))),
+            "passkey" => {
+                sent(body).and_then(|signed| self.prove(ProvenWith::Passkey(signed)))
+            }
+            "new-passkey" => {
+                sent(body).and_then(|made| self.bring(BroughtBy::Passkey(made)))
+            }
             "joins" => self.joins(),
             "out" => self.out(body),
             _ => return Ok(Answer::NotFound),
@@ -306,7 +392,10 @@ impl Door<'_> {
 
     /// What its page needs to ask for proofs.
     fn start(&self, body: &[u8]) -> Result<Answer, Stopped> {
-        Ok(Answer::at_door(&self.ask::<StartRoute, _>(sent(body)?)?, Vec::new()))
+        Ok(Answer::at_door(
+            &self.ask::<StartRoute, _>(sent(body)?)?,
+            Vec::new(),
+        ))
     }
 
     /// Sends it to a provider. What it needs on its way back is a cookie, so the server keeps nothing for a stranger.
@@ -369,16 +458,22 @@ impl Door<'_> {
             known: self.pass(Cookie::Known)?,
         };
         let knock = self.head.knock()?.ok_or(NoAnswer::Unfit)?;
-        Ok(match self.ask::<ProveRoute, _>(Proves { knock, holds, with })? {
-            Stood::In { passes, .. } => self.signed_in(passes),
-            Stood::OneMore { halfway, shown, until } => {
-                let cookies = vec![
-                    Cookie::Halfway.set(self.way, &String::from(halfway)),
-                    Cookie::Trip.unset(self.way),
-                ];
-                Answer::at_door(&AtDoor::OneMore { shown, until }, cookies)
-            }
-        })
+        Ok(
+            match self.ask::<ProveRoute, _>(Proves { knock, holds, with })? {
+                Stood::In { passes, .. } => self.signed_in(passes),
+                Stood::OneMore {
+                    halfway,
+                    shown,
+                    until,
+                } => {
+                    let cookies = vec![
+                        Cookie::Halfway.set(self.way, &String::from(halfway)),
+                        Cookie::Trip.unset(self.way),
+                    ];
+                    Answer::at_door(&AtDoor::OneMore { shown, until }, cookies)
+                }
+            },
+        )
     }
 
     fn bring(&self, with: BroughtBy) -> Result<Answer, Stopped> {
@@ -403,9 +498,13 @@ impl Door<'_> {
             return Ok(Answer::at_door(&AtDoor::Gone, Vec::new()));
         };
         Ok(match self.ask::<JoinsRoute, _>(pass)? {
-            Joins::Waits { until } => Answer::at_door(&AtDoor::Waits { until }, Vec::new()),
+            Joins::Waits { until } => {
+                Answer::at_door(&AtDoor::Waits { until }, Vec::new())
+            }
             Joins::In { passes } => self.signed_in(passes),
-            Joins::Gone => Answer::at_door(&AtDoor::Gone, vec![Cookie::Joining.unset(self.way)]),
+            Joins::Gone => {
+                Answer::at_door(&AtDoor::Gone, vec![Cookie::Joining.unset(self.way)])
+            }
         })
     }
 
@@ -443,7 +542,8 @@ impl Door<'_> {
             Ok(pass) => pass,
             Err(answer) => return Ok(Err(answer)),
         };
-        let read = |text: &str| serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok();
+        let read =
+            |text: &str| serde_json::from_slice(&URL_SAFE_NO_PAD.decode(text).ok()?).ok();
         let signed = match self.head.one(PRESS_SIGNED)?.map(read) {
             Some(None) => return Ok(Err(Answer::Without(NoAnswer::Unfit))),
             signed => signed.flatten(),
@@ -471,11 +571,13 @@ impl Door<'_> {
             Ok(ask) => ask,
             Err(answer) => return Ok(answer),
         };
-        Ok(match self.ask_within::<PressRoute, _>(ask, GITHUB_DEADLINE) {
-            Ok(Some(became)) => Answer::json(&became),
-            Ok(None) => Answer::Forbidden,
-            Err(reason) => Answer::Without(reason),
-        })
+        Ok(
+            match self.ask_within::<PressRoute, _>(ask, GITHUB_DEADLINE) {
+                Ok(Some(became)) => Answer::json(&became),
+                Ok(None) => Answer::Forbidden,
+                Err(reason) => Answer::Without(reason),
+            },
+        )
     }
 }
 

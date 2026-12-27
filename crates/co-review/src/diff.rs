@@ -1,14 +1,35 @@
 //! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use co_core::{Refusal, Tags};
+use co_core::{
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    SECURITY_AUDITOR,
+    Sha,
+    Tags,
+};
 use co_github::PullRequest;
-use co_store::called::called;
-use co_store::store::ReadStore;
+use co_store::{
+    called::called,
+    store::ReadStore,
+};
 
-use crate::change::{ChangeError, Checkout};
-use crate::company::{Company, CompanyError};
-use crate::verdict::{Reviewer, Since};
+use crate::{
+    change::{
+        ChangeError,
+        Checkout,
+    },
+    company::{
+        Company,
+        CompanyError,
+    },
+    lifts::Lifter,
+    verdict::{
+        Reviewer,
+        Since,
+    },
+};
 
 /// A PR's change as a member asks `co pr diff` for it.
 #[derive(Clone, Copy, Debug)]
@@ -17,10 +38,77 @@ pub struct DiffAsk<'a> {
     pub pr: &'a PullRequest,
     /// A clone of its repository holding its head.
     pub clone: &'a Checkout,
+    /// Its whole change, read from that clone.
+    pub whole: &'a Whole,
     /// Only the change since the head of the member's own last typed verdict on it.
     pub since: bool,
     /// The manager's subagent's position, whose verdicts `since` and the printed findings follow.
     pub on_behalf: Option<&'a str>,
+}
+
+/// The whole change of a PR, read once for all that is said of it.
+#[derive(Clone, Debug)]
+pub struct Whole {
+    /// The commit of its base that GitHub named.
+    pub(crate) base: Sha,
+    /// Its head, in full.
+    pub(crate) head: String,
+    /// Where the head left the base's branch.
+    pub(crate) start: String,
+    /// The paths it changes, one a line.
+    pub(crate) files: String,
+    /// Its tree diff.
+    pub(crate) diff: Vec<u8>,
+}
+
+impl Whole {
+    /// Where the head left the base's branch, and the head: the two sides of the change.
+    pub fn sides(&self) -> (&str, &str) {
+        (&self.start, &self.head)
+    }
+
+    /// The paths it changes; a renamed file counts as a deletion and an addition.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.lines()
+    }
+
+    /// That of `pr`, from `clone`; refused where the clone lacks a commit, with the fetch that brings it.
+    pub fn of(pr: &PullRequest, clone: &Checkout) -> Result<Whole, Refusal> {
+        let Some(base_sha) = &pr.base_sha else {
+            return Err(Refusal::new(format!(
+                "GitHub named no base commit of {}: ask again",
+                pr.reference
+            )));
+        };
+        let unfetched = |why: ChangeError| match why {
+            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => {
+                Refusal::new(format!(
+                    "{why}: {}",
+                    clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
+                ))
+            }
+            other => Refusal::of(other),
+        };
+        let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
+        let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
+        let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
+        let diff = clone
+            .resolved_diff(&[start.clone(), head.clone()])
+            .map_err(|why| {
+                Refusal::new(format!(
+                    "{} cannot give the change {start}..{head}: {why}",
+                    clone.path().display()
+                ))
+            })?;
+        let files = clone.files(&start, &head).map_err(Refusal::from)?;
+        Ok(Whole {
+            base: base_sha.clone(),
+            head,
+            start,
+            files,
+            diff,
+        })
+    }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
@@ -33,22 +121,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let DiffAsk {
             pr,
             clone,
+            whole:
+                Whole {
+                    base: base_sha,
+                    head,
+                    start,
+                    files,
+                    diff,
+                },
             since,
             on_behalf,
         } = *asked;
-        let Some(base_sha) = &pr.base_sha else {
-            return Err(Refusal::new(format!("GitHub named no base commit of {}: ask again", pr.reference)).into());
-        };
-        let unfetched = |why: ChangeError| match why {
-            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
-                "{why}: {}",
-                clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
-            )),
-            other => Refusal::of(other),
-        };
-        let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
-        let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
-        let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
         let mut lines = vec![
             format!("base: {} {}", pr.base, base_sha),
             format!("head: {head}"),
@@ -60,7 +143,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(other) => return Err(other),
         };
         let mut step = None;
-        if since && let Some(Reviewer { task, member, role }) = &reviewer {
+        if since
+            && let Some(Reviewer {
+                task, member, role, ..
+            }) = &reviewer
+        {
             let read = Since {
                 pr: &pr.reference,
                 member,
@@ -75,37 +162,30 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                         base.sha,
                         called(role.as_str())
                     ));
-                    if let Some(merged) = &base.step.merged {
-                        lines.push(format!(
-                            "merged since: {merged} of {}; shown is only what differs from git's own merge",
-                            pr.base
-                        ));
-                    }
+                    lines.extend(base.step.left_out(&pr.base));
                     step = Some(base.step);
                 }
                 Err(why) if why.leaves_the_whole() => {
                     lines.insert(
                         0,
-                        format!("the whole change, not the one since your last verdict: {why}"),
+                        format!(
+                            "the whole change, not the one since your last verdict: {why}"
+                        ),
                     );
                 }
                 Err(failed) => return Err(Refusal::from(failed).into()),
             }
         }
-        let (files, diff) = match step {
-            Some(step) => (step.files, step.diff),
-            None => {
-                let diff = clone.tree_diff(&start, &head).map_err(|why| {
-                    Refusal::new(format!(
-                        "{} cannot give the change {start}..{head}: {why}",
-                        clone.path().display()
-                    ))
-                })?;
-                (clone.files(&start, &head).map_err(Refusal::from)?, diff)
-            }
+        let whole = step.is_none();
+        let (files, diff) = match &step {
+            Some(step) => (&step.files, &step.diff),
+            None => (files, diff),
         };
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
-        if let Some(Reviewer { task, member, role }) = &reviewer {
+        if let Some(Reviewer {
+            task, member, role, ..
+        }) = &reviewer
+        {
             let before = task.prior(&pr.reference, member, role);
             if !before.is_empty() {
                 lines.push(String::new());
@@ -113,17 +193,64 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     "your last {} verdict, changes, held these findings; `prior` judges each:",
                     called(role.as_str())
                 ));
-                lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
+                lines.extend(
+                    before
+                        .iter()
+                        .enumerate()
+                        .map(|(n, found)| Self::held(n + 1, found)),
+                );
             }
         }
+        if let Some(reviewer) = reviewer.as_ref().filter(|_| whole) {
+            lines.extend(Self::others(reviewer, &pr.reference, &pr.head_sha));
+        }
         lines.push(String::new());
-        lines.push(String::from_utf8_lossy(&diff).into_owned());
+        lines.push(String::from_utf8_lossy(diff).into_owned());
         Ok(lines.join("\n"))
+    }
+
+    /// The findings by which other members of the reviewer's role ask for changes, which it may judge in their place: those of
+    /// a commit before `head`, which a read of the whole change ends. None for the author, and for the manager, whose `changes` its giver alone ends.
+    fn others(reviewer: &Reviewer, pr: &PullRequestRef, head: &Sha) -> Vec<String> {
+        let Reviewer {
+            task, member, role, ..
+        } = reviewer;
+        let mut lines = Vec::new();
+        if task.self_reviewer(pr) == Some(member.as_str()) || *role == *MANAGER {
+            return lines;
+        }
+        for one in Lifter::others(task, pr, member, role) {
+            if one.verdict.findings.is_empty() || !Lifter::before(&one, head) {
+                continue;
+            }
+            let (by, whom) = (
+                task.reviewer(one.member, one.verdict),
+                called(role.as_str()),
+            );
+            lines.push(String::new());
+            lines.push(format!(
+                "{by} asks for changes as {whom}; a review that judges each of these ends that: \
+                 \"lifts\": [{{\"by\": \"{by}\", \"given\": \"{}\", \"prior\": […]}}]",
+                one.at
+            ));
+            if *role == *SECURITY_AUDITOR {
+                lines.push(format!(
+                    "a detail may stand in a message alone: ask {by} or the author for it before you judge"
+                ));
+            }
+            let findings = one.verdict.findings.iter().enumerate();
+            lines.extend(findings.map(|(n, found)| Self::held(n + 1, found)));
+        }
+        lines
     }
 
     /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the
     /// text indented under the first.
     fn held(n: usize, found: &Tags) -> String {
-        format!("{n}. {}: {}", found.place, found.text.trim().replace('\n', "\n   "))
+        format!(
+            "{n}. {}: {}",
+            found.place,
+            found.text.trim().replace('\n', "\n   ")
+        )
     }
 }

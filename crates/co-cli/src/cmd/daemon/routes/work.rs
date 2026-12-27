@@ -1,0 +1,201 @@
+//! What a member does next, and how its requests stand.
+
+use std::sync::{
+    Arc,
+    Mutex,
+};
+
+use co_core::company::REPOSITORY;
+use co_ledger::decisions::KeptLedger;
+use co_messages::answer::Served;
+use co_review::{
+    early::{
+        EarlyRoute,
+        EarlyWords,
+    },
+    free::FreeRoute,
+    merge::FilesRoute,
+    settled::SettledStates,
+    state::StateRoute,
+};
+use co_watch::{
+    alsochanged::AlsoChangedRoute,
+    callersindex::Reviewed,
+    conflicts::given::{
+        GivenRoute,
+        Givens,
+    },
+    crowded::{
+        ApartRoute,
+        CrowdRoute,
+        FirstRoute,
+        ThroughRoute,
+    },
+    duty::Records,
+    lints::LintsServed,
+    next::{
+        NextRoute,
+        Nexts,
+    },
+};
+
+use super::Handlers;
+use crate::cmd::{
+    daemon::{
+        Daemon,
+        common::Common,
+        copies::CopyUse,
+        early::KeptEarly,
+        free::{
+            AlsoChanges,
+            Free,
+        },
+        fresh::Freshness,
+        moving::Moving,
+        news::News,
+        own_runs::OwnRuns,
+        pieces::Pieces,
+        rests::Rests,
+        states::{
+            FilesAtMerge,
+            States,
+        },
+        writes::Writes,
+    },
+    settings::kept::KeptChecks,
+};
+
+impl Common<'_> {
+    /// The handlers of a member's next piece, its rest and its news, of where a request stands, and of the
+    /// App's tokens for its calls.
+    pub fn work(&self) -> Handlers {
+        let Daemon {
+            home, store, id, ..
+        } = self.daemon;
+        let identify = &self.identify;
+        let sending = self.sending();
+        let reading = self.reading();
+        let questioning = self.questioning();
+        let moving = Moving {
+            room: self.room.clone(),
+            runs: Arc::new(OwnRuns::of(home.clone())),
+        };
+        let looks = || {
+            let staff = Arc::clone(&self.staff) as _;
+            self.daemon.looks(&self.room, &self.github, staff)
+        };
+        let pieces = Pieces {
+            looks: looks(),
+            store: Arc::clone(&self.daemon.store),
+            moving: moving.clone(),
+            identify: identify.clone(),
+            on_the_way: Mutex::default(),
+            ripe: Arc::clone(&self.ripe),
+        };
+        let free = Free { looks: looks() };
+        let also = AlsoChanges {
+            looks: looks(),
+            standings: Arc::clone(&self.standings),
+            state: home.state_dir(id),
+        };
+        let early = KeptEarly(EarlyWords::of(&home.state_dir(id)));
+        let states = States {
+            looks: looks(),
+            standings: Arc::clone(&self.standings),
+            settled: SettledStates(home.state_dir(id).join("merged")),
+        };
+        let files = FilesAtMerge {
+            checks: KeptChecks {
+                repository: REPOSITORY.to_string(),
+                checkout: self.daemon.main.clone(),
+                home: home.clone(),
+                staff: Arc::clone(&self.daemon.store) as _,
+                kept: Mutex::default(),
+            },
+            standings: Arc::clone(&self.standings),
+        };
+        let news = News {
+            looks: looks(),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
+        let rests = Rests {
+            looks: looks(),
+            store: Arc::clone(&self.daemon.store),
+            room: self.room.clone(),
+            moving,
+            identify: identify.clone(),
+            said: Mutex::default(),
+        };
+        let freshness = Freshness {
+            looks: looks(),
+            room: self.room.clone(),
+            store: Arc::clone(&self.daemon.store),
+            identify: identify.clone(),
+            work: self.daemon.home.work(),
+        };
+        let nexts = Nexts {
+            store: Arc::clone(store.reading()),
+            staff: Arc::clone(&self.staff),
+            standings: Arc::clone(&self.standings),
+            holds: Arc::new(sending),
+            items: Arc::new(reading.clone()),
+            questions: Arc::new(questioning.clone()),
+            raised: Arc::new(questioning),
+            ledger: KeptLedger::of(Arc::clone(store.reading())),
+            taken: Arc::new(reading),
+            records: Records::of(home, id),
+        };
+        let givens = Givens {
+            records: Records::of(home, id),
+            mirrors: self.daemon.mirrors(CopyUse::Conflicts),
+        };
+        let tokens = self.daemon.tokens(identify.clone());
+        let sessions = self.daemon.aws_sessions(identify.clone());
+        let reads = self.daemon.owners_reads(identify.clone());
+        vec![
+            Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
+            Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<FreeRoute, _>::of(free, identify.clone())),
+            Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
+            Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
+            Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
+            Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
+            Arc::new(Served::<CrowdRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<ThroughRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            Arc::new(LintsServed {
+                linter: self.daemon.linter.clone(),
+                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+            }),
+            Arc::new(Served::<ApartRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            Arc::new(Served::<FirstRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
+            Arc::new(rests),
+            Arc::new(freshness),
+            Arc::new(pieces),
+            Arc::new(news),
+            Arc::new(tokens),
+            Arc::new(sessions),
+            Arc::new(reads),
+            Arc::new(Writes::of(
+                Arc::clone(store),
+                Arc::clone(&self.staff),
+                identify.clone(),
+            )),
+        ]
+    }
+}

@@ -1,25 +1,47 @@
 //! The application at work: it stays connected, catches up on what was said while it was not, settles several messages
 //! at a time, and tells the team's news.
 
-use std::convert::Infallible;
-use std::path::Path;
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    convert::Infallible,
+    path::Path,
+    sync::Arc,
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{At, Deadline as _};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    At,
+    Deadline as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::attendant::{Attendant, Unsettled};
-use crate::book::Noted;
-use crate::call::SlackCallError;
-use crate::event::Heard;
-use crate::mind::Mind;
-use crate::missed::{Look, Missed};
-use crate::news::Newest;
-use crate::queue::{Due, Dues};
-use crate::socket::Pushed;
-use crate::team::Team;
+use crate::{
+    attendant::{
+        Attendant,
+        Unsettled,
+    },
+    book::Noted,
+    call::SlackCallError,
+    event::Heard,
+    mind::Mind,
+    missed::{
+        Look,
+        Missed,
+    },
+    news::Newest,
+    queue::{
+        Due,
+        Dues,
+    },
+    socket::Pushed,
+    team::Team,
+};
 
 /// How long a message that fails again and again is tried.
 const TRIED: SignedDuration = SignedDuration::from_hours(24);
@@ -51,7 +73,10 @@ impl Default for Patience {
 impl Patience {
     /// How long to wait after `error`, the `tries`th in a row, counted from none.
     fn after(&self, tries: u32, error: &Unsettled) -> Duration {
-        let wait = self.first.saturating_mul(2_u32.saturating_pow(tries)).min(self.most);
+        let wait = self
+            .first
+            .saturating_mul(2_u32.saturating_pow(tries))
+            .min(self.most);
         match error {
             Unsettled::Slack(SlackCallError::Busy { after, .. }) => wait.max(*after),
             _ => wait,
@@ -89,7 +114,11 @@ fn pause(wait: Duration) {
 impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
     /// Works until the record can't be written any more, with `folder` for what it keeps besides. Whoever started the
     /// process starts it again then: a death between any two steps loses nothing.
-    pub fn run(self: &Arc<Self>, folder: &Path, patience: Patience) -> Result<Infallible, Unsettled> {
+    pub fn run(
+        self: &Arc<Self>,
+        folder: &Path,
+        patience: Patience,
+    ) -> Result<Infallible, Unsettled> {
         let dues = Arc::new(Dues::default());
         for heard in self.book().waiting() {
             dues.add(heard, 0, Duration::ZERO);
@@ -105,7 +134,8 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
         let (this, newest) = (Arc::clone(self), Newest::of(folder));
         thread::spawn(move || this.tell_all(&newest, patience));
         let missed = Arc::new(Missed::of(folder));
-        let (this, looks, heard) = (Arc::clone(self), Arc::clone(&missed), Arc::clone(&dues));
+        let (this, looks, heard) =
+            (Arc::clone(self), Arc::clone(&missed), Arc::clone(&dues));
         thread::spawn(move || this.catch_up(&looks, &heard, patience));
         let mut tries = 0;
         loop {
@@ -126,7 +156,12 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
     }
 
     /// Hears what Slack pushes, until it wants a new connection.
-    fn listen(&self, missed: &Missed, dues: &Dues, patience: Patience) -> Result<(), Unsettled> {
+    fn listen(
+        &self,
+        missed: &Missed,
+        dues: &Dues,
+        patience: Patience,
+    ) -> Result<(), Unsettled> {
         let mut connection = self.slack.connect(patience.quiet)?;
         // Before anything new is heard: that would hide what was missed.
         self.note_missed(missed)?;
@@ -161,7 +196,8 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
         let places = book.places().into_iter();
         let places = places.map(|(place, last)| Look::of(place, None, last));
         let threads = book.threads(since).into_iter();
-        let threads = threads.map(|((place, thread), last)| Look::of(place, Some(thread), last));
+        let threads =
+            threads.map(|((place, thread), last)| Look::of(place, Some(thread), last));
         missed.add(places.chain(threads));
         Ok(())
     }
@@ -194,7 +230,10 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
     fn look(&self, look: &Look, dues: &Dues) -> Result<(), Unsettled> {
         let missed = match look.thread {
             None => self.slack.missed(&look.conversation, look.last, &self.own),
-            Some(thread) => self.slack.missed_in((&look.conversation, thread), look.last, &self.own),
+            Some(thread) => {
+                self.slack
+                    .missed_in((&look.conversation, thread), look.last, &self.own)
+            }
         };
         for heard in missed? {
             self.hear(heard, dues)?;
@@ -210,7 +249,8 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
         };
         let message = heard.message();
         let taken = self.book().steps(&message).first().map(|taken| taken.at);
-        let is_old = taken.is_none_or(|at| Timestamp::now().duration_since(at.into()) > TRIED);
+        let is_old =
+            taken.is_none_or(|at| Timestamp::now().duration_since(at.into()) > TRIED);
         if is_old {
             tracing::warn!(%error, "slack: a message stays without an answer");
             if let Err(error) = self.done(&message, None, now()) {
@@ -219,7 +259,11 @@ impl<T: Team + 'static, M: Mind + 'static> Attendant<T, M> {
             return;
         }
         tracing::warn!(%error, tries, "slack: a message is tried again");
-        dues.add(heard, tries.saturating_add(1), patience.after(tries, &error));
+        dues.add(
+            heard,
+            tries.saturating_add(1),
+            patience.after(tries, &error),
+        );
     }
 
     /// Tells the team's news, each once and in its order.

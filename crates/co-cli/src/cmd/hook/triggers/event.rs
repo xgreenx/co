@@ -49,10 +49,15 @@ pub(crate) enum Event {
 impl Event {
     /// The company messages in `text`, which stands at `line`, each without the marks that quote its lines.
     pub(crate) fn messages(text: &str, line: usize) -> Vec<Event> {
-        let starts: Vec<usize> = HEADER.find_iter(text).map(|header| header.start()).collect();
+        let starts: Vec<usize> = HEADER
+            .find_iter(text)
+            .map(|header| header.start())
+            .collect();
         let ends = starts.iter().skip(1).copied().chain([text.len()]);
         let said = |message: &str| {
-            let lines = message.lines().map(|line| line.strip_prefix("> ").unwrap_or(line));
+            let lines = message
+                .lines()
+                .map(|line| line.strip_prefix("> ").unwrap_or(line));
             lines.collect::<Vec<_>>().join("\n")
         };
         starts

@@ -1,23 +1,53 @@
 //! The piece of work a member starts next, named to it once: a row of its own that nothing holds, else a free one.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+};
 
-use co_core::daemon::Route;
-use co_core::{Body, DecisionId, PieceNamed, TaskId};
-use co_store::roster::Member;
-use co_store::{Label, Row};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Body,
+    PieceNamed,
+    daemon::Route,
+};
+use co_store::{
+    Label,
+    roster::Member,
+    task::Tasks as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::free::FreeRow;
-use crate::last_row::Board;
+use crate::{
+    at_rest::Moves,
+    at_work::{
+        AtRest,
+        SENT_BACK,
+    },
+    company::{
+        Company,
+        CompanyError,
+    },
+    decided::WholeTask,
+    free::FreeRow,
+    last_row::Board,
+    untaken::OfferedRow,
+};
 
 /// So long a piece is not named to a member again.
-const NAMED: SignedDuration = SignedDuration::from_hours(24);
-/// So long a free row that one member heard of is named to nobody else while another row is free.
-const OFFERED: SignedDuration = SignedDuration::from_mins(10);
+pub(crate) const NAMED: SignedDuration = SignedDuration::from_hours(24);
+/// So long who heard of a free row has to take it before the next member hears of it, by an offer or as a turn ends, and
+/// before its task's lead does where nobody is left.
+pub const OFFERED: SignedDuration = SignedDuration::from_mins(3);
 
 /// `piece.next`: the caller's next piece, as the line it reads; none where there is none to name.
 pub struct PieceRoute;
@@ -39,6 +69,37 @@ pub struct GivenPiece {
     pub line: String,
 }
 
+/// The pieces handed out whose members don't have them yet, so that no log tells of them. One that never reaches its member
+/// counts no longer than a named one.
+#[derive(Debug, Default)]
+pub struct OnTheWay(Vec<(GivenPiece, Timestamp)>);
+
+impl OnTheWay {
+    /// Counts `piece`, handed out at `now`.
+    pub fn add(&mut self, piece: GivenPiece, now: Timestamp) {
+        let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
+        self.0
+            .retain(|(other, at)| *at >= lately && *other != piece);
+        self.0.push((piece, now));
+    }
+
+    /// Counts `piece` no more: its task's log tells of it.
+    pub fn reached(&mut self, piece: &GivenPiece) {
+        self.0.retain(|(other, _)| other != piece);
+    }
+
+    /// Those handed out since `from`.
+    fn since(&self, from: Timestamp) -> impl Iterator<Item = Named<'_>> {
+        let given = self.0.iter().filter(move |(_, at)| *at >= from);
+        given.map(|(piece, at)| Named {
+            member: &piece.named.member,
+            task: &piece.task,
+            row: &piece.named.row,
+            at: *at,
+        })
+    }
+}
+
 /// When a member asks for its next piece.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,10 +117,10 @@ pub struct Looking<'a> {
     pub member: &'a Member,
     /// When it asks.
     pub ask: PieceAsk,
-    /// The owner's recent asks: a row that cites one comes first.
-    pub asked: &'a BTreeSet<DecisionId>,
-    /// The tasks for which a test run of the member stands in the queue: its rows there wait for the answer.
-    pub queued: &'a BTreeSet<TaskId>,
+    /// What moves its own rows on without it.
+    pub moves: &'a Moves,
+    /// The pieces that other members are about to hear of.
+    pub on_the_way: &'a OnTheWay,
     /// Now.
     pub now: Timestamp,
 }
@@ -67,20 +128,23 @@ pub struct Looking<'a> {
 /// A member's next piece.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NextPiece {
-    /// The id of its task.
-    pub task: String,
-    /// The row.
-    pub row: Row,
+    /// The row with its task.
+    pub free: FreeRow,
+    /// What the owner decided for the whole of its task.
+    pub decided: WholeTask,
+    /// Why its member is free.
+    pub rest: AtRest,
 }
 
 impl NextPiece {
     /// It for `member`.
     pub fn given(&self, member: &Member) -> GivenPiece {
         GivenPiece {
-            task: self.task.clone(),
+            task: self.free.task.clone(),
             named: PieceNamed {
                 member: member.session.clone(),
-                row: self.row.id().to_owned(),
+                row: self.free.row.id().to_owned(),
+                why: None,
             },
             line: self.to_string(),
         }
@@ -89,35 +153,40 @@ impl NextPiece {
 
 impl fmt::Display for NextPiece {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let NextPiece { task, row } = self;
-        f.write_str("Your next piece, which nothing holds: ")?;
+        let NextPiece {
+            free,
+            decided,
+            rest,
+        } = self;
+        let FreeRow { task, row, .. } = free;
+        write!(f, "{rest}\nYour next piece, which nothing holds: ")?;
         match row.taker() {
             Some(_) => {
                 let label = Label::from(row.label.as_str());
                 write!(f, "{task} {}, which you took: {}", row.id(), label.name)?;
             }
-            None => write!(
-                f,
-                "{}",
-                FreeRow {
-                    task: task.clone(),
-                    row: row.clone()
-                }
-            )?,
+            None => write!(f, "{free}")?,
         }
-        f.write_str(
-            "\nGo on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
-             named again today.",
+        write!(f, "\n{decided}")?;
+        write!(
+            f,
+            "Go on with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not \
+             named again today. {SENT_BACK}"
         )
     }
 }
 
 /// A piece that somebody heard of.
-struct Named<'b> {
-    member: &'b str,
-    task: &'b str,
-    row: &'b str,
-    at: Timestamp,
+#[derive(Clone, Copy)]
+pub(crate) struct Named<'b> {
+    /// The member's session.
+    pub(crate) member: &'b str,
+    /// The id of its task.
+    pub(crate) task: &'b str,
+    /// The row's id.
+    pub(crate) row: &'b str,
+    /// When.
+    pub(crate) at: Timestamp,
 }
 
 impl Named<'_> {
@@ -127,17 +196,52 @@ impl Named<'_> {
 }
 
 impl Board<'_> {
+    /// The rows, each after its task, that do not join `first` when `member` takes it at `now`: others heard of them a
+    /// moment ago, and neither `member` nor anybody who heard of `first` did. `told` are offers of this moment that the
+    /// store does not hold yet.
+    pub(crate) fn on_offer(
+        &self,
+        member: &Member,
+        first: (&str, &str),
+        now: Timestamp,
+        told: &[OfferedRow],
+    ) -> BTreeSet<(String, String)> {
+        let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
+        let named = self.named(lately);
+        let mut hearers: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+        for one in &named {
+            hearers
+                .entry((one.task, one.row))
+                .or_default()
+                .insert(one.member);
+        }
+        for one in told {
+            hearers
+                .entry((&one.task, &one.row))
+                .or_default()
+                .insert(&one.member);
+        }
+        let mut with = hearers.get(&first).cloned().unwrap_or_default();
+        with.insert(&member.session);
+        let others = hearers.iter().filter(|(_, heard)| heard.is_disjoint(&with));
+        others
+            .map(|((task, row), _)| ((*task).to_owned(), (*row).to_owned()))
+            .collect()
+    }
+
     /// The pieces named since `from`, oldest first.
-    fn named(&self, from: Timestamp) -> Vec<Named<'_>> {
+    pub(crate) fn named(&self, from: Timestamp) -> Vec<Named<'_>> {
         let mut named: Vec<Named<'_>> = self
             .events()
             .filter_map(|(task, event)| match &event.body {
-                Body::PieceNamed(piece) if Timestamp::from(event.at) >= from => Some(Named {
-                    member: &piece.member,
-                    task,
-                    row: &piece.row,
-                    at: Timestamp::from(event.at),
-                }),
+                Body::PieceNamed(piece) if Timestamp::from(event.at) >= from => {
+                    Some(Named {
+                        member: &piece.member,
+                        task,
+                        row: &piece.row,
+                        at: Timestamp::from(event.at),
+                    })
+                }
                 _ => None,
             })
             .collect();
@@ -148,53 +252,100 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, and none while the owner stops all work: its own rows
-    /// that it can start, else those that `co take` gives it, the free ones before those that name another member; of
-    /// each, those citing a recent ask first and then in the order of the company's list of tasks.
-    pub fn next_piece(&self, looking: &Looking<'_>) -> Result<Option<NextPiece>, CompanyError> {
+    /// it. Only for a member the company names next pieces to, none under the owner's hold, none while it has a last look,
+    /// and none before a fresh conversation that the company asks of it: its own rows that it can start, else those that
+    /// `co take` gives it, but for one it gave back, the free ones before those that name another member; of each, in the
+    /// one order that rows are offered in. A free one is left out while as many others as the settings let hear at a time
+    /// heard of it in the last [`OFFERED`].
+    pub fn next_piece(
+        &self,
+        looking: &Looking<'_>,
+    ) -> Result<Option<NextPiece>, CompanyError> {
         let Looking {
             member,
             ask,
-            asked,
-            queued,
+            moves,
+            on_the_way,
             now,
         } = *looking;
-        if !self.config.routing.next_piece.serves(&member.name) {
+        if !self
+            .config
+            .routing
+            .next_piece
+            .serves(&member.name, &member.role)
+        {
             return Ok(None);
         }
         let (roster, limits) = (self.staff()?, self.build.limits()?);
-        if roster.hold.is_some() {
+        if roster.rest_of(&member.name).is_some() {
             return Ok(None);
         }
-        let board = self.board(&roster, now)?;
+        if !self
+            .awaiting_fresh(&roster, Some(&member.session))?
+            .is_empty()
+        {
+            return Ok(None);
+        }
+        let board = self.board(&roster)?;
+        if board.looks(member) {
+            return Ok(None);
+        }
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
-        let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
+        let mine: Vec<&Named<'_>> = named
+            .iter()
+            .filter(|one| one.member == member.session)
+            .collect();
         let mut own = board.to_start(member);
-        own.retain(|piece| !queued.iter().any(|task| task.as_str() == piece.task));
+        own.retain(|piece| {
+            let take = board.take(piece).filter(|take| take.name == member.name);
+            !moves.on(piece, take.map(|take| take.at))
+        });
         let mut free = board.free(member, &limits, self.sharing(&roster, now));
-        let recent = |piece: &FreeRow| !asked.iter().any(|id| piece.row.cites(*id));
-        own.sort_by_key(recent);
-        free.sort_by_key(recent);
         if ask == PieceAsk::KeptGoing {
             let last = mine.last();
-            if last.is_none_or(|last| own.iter().chain(&free).any(|piece| last.is(piece))) {
+            if last.is_none_or(|last| own.iter().chain(&free).any(|piece| last.is(piece)))
+            {
                 return Ok(None);
             }
         }
         let new = |piece: &FreeRow| !mine.iter().any(|one| one.is(piece));
         let lately = now.checked_sub(OFFERED).unwrap_or(Timestamp::MIN);
-        let offered = |piece: &FreeRow| named.iter().any(|one| one.at >= lately && one.is(piece));
-        let mut free: Vec<FreeRow> = free.into_iter().filter(new).collect();
+        let hearers = named.iter().filter(|one| one.at >= lately).copied();
+        let hearers: Vec<Named<'_>> = hearers.chain(on_the_way.since(lately)).collect();
+        let at_once = self.config.routing.calls_at_once.get();
+        let offered = |piece: &FreeRow| {
+            let others = hearers.iter().filter(|one| one.member != member.session);
+            let others: BTreeSet<&str> = others
+                .filter(|one| one.is(piece))
+                .map(|one| one.member)
+                .collect();
+            others.len()
+        };
+        free.retain(|piece| {
+            new(piece) && !board.gave_back(piece, member) && offered(piece) < at_once
+        });
         free.sort_by_key(|piece| (piece.meant_for().is_some(), offered(piece)));
-        let next = own.into_iter().find(new).or_else(|| free.into_iter().next());
-        Ok(next.map(|FreeRow { task, row }| NextPiece { task, row }))
+        let next = own
+            .into_iter()
+            .find(new)
+            .or_else(|| free.into_iter().next());
+        let Some(free) = next else {
+            return Ok(None);
+        };
+        let decided = self.decided_for_all(&self.store.load(&free.task)?);
+        let rest = board.at_rest(member);
+        Ok(Some(NextPiece {
+            free,
+            decided,
+            rest,
+        }))
     }
 
     /// Records that its member has `piece`, so it is named to that member no more today.
-    pub fn piece_reached(&mut self, piece: GivenPiece) -> Result<(), CompanyError> {
+    pub fn piece_reached(&mut self, piece: &GivenPiece) -> Result<(), CompanyError> {
         let GivenPiece { task, named, .. } = piece;
         let store = self.store;
-        store.write(|write| self.append(write, &task, named.into(), None))?;
+        store.write(|write| self.append(write, task, named.clone().into(), None))?;
         Ok(())
     }
 }

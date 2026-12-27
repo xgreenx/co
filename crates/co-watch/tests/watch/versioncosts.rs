@@ -1,0 +1,760 @@
+//! What a version costs: the meter over a part and its programs, the stretch on disk across a restart, and a version's first
+//! full stretch against that of the version before.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+    },
+    thread,
+    time::Duration,
+};
+
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Home,
+    Sha,
+    System,
+    TEAM_LEAD,
+    Whole as _,
+    company::PROGRAM_REPOSITORY,
+};
+use co_fixtures::tasks::{
+    linked,
+    session,
+};
+use co_github::{
+    Beside as _,
+    Brought,
+    GitHubError,
+    Part,
+    Work,
+};
+use co_messages::members::KeptStaff;
+use co_sys::{
+    ThisThread,
+    Used,
+};
+use co_watch::{
+    costs::{
+        Compared,
+        Cost,
+        Costs,
+        CostsTold,
+        Ran,
+        Serving,
+        Stretch,
+        Stretches,
+        Table,
+    },
+    duty::{
+        Duty as _,
+        Running,
+    },
+    program::Program,
+};
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+use crate::duties::Desk;
+
+const TASK: &str = "T-0001";
+const DEVELOPER: &str = "local_developer";
+const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// The meter is the process's own, so the tests that take from it go one after the other.
+static METER: Mutex<()> = Mutex::new(());
+
+fn meter() -> MutexGuard<'static, ()> {
+    METER.lock().whole()
+}
+
+/// A program that brought request 7, which changed the duty `offers`, and request 8, which changed a test alone.
+struct Changed;
+
+impl Changed {
+    fn request(n: u64) -> String {
+        format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}")
+    }
+}
+
+impl Program for Changed {
+    fn holds(&self, _: &Sha) -> Result<bool, GitHubError> {
+        Ok(true)
+    }
+
+    fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError> {
+        if before != "aaaa" {
+            return Err(GitHubError::Shape {
+                what: "the copy".to_owned(),
+                answer: "it lacks the commit".to_owned(),
+            });
+        }
+        let brought = |n, file: &str| Brought {
+            pr: Changed::request(n).parse().expect("a request"),
+            files: vec![file.to_owned()],
+        };
+        Ok(vec![
+            brought(7, "crates/co-watch/src/offers.rs"),
+            brought(8, "crates/co-watch/tests/watch/offers.rs"),
+            brought(8, "crates/co-core/src/whole.rs"),
+        ])
+    }
+}
+
+/// A company with a home for the stretches.
+struct Kitchen {
+    desk: Desk,
+    folder: TempDir,
+}
+
+impl Kitchen {
+    fn open() -> Kitchen {
+        let kitchen = Kitchen {
+            desk: Desk::planned(&[]),
+            folder: tempfile::tempdir().expect("a folder"),
+        };
+        for n in [7, 8] {
+            let link = linked(&Changed::request(n));
+            let by = session(DEVELOPER);
+            kitchen
+                .desk
+                .tasks
+                .append(TASK, &by, link, None)
+                .expect("a link");
+        }
+        kitchen
+    }
+
+    fn home(&self) -> Home {
+        Home::at(self.folder.path())
+    }
+
+    /// The duty of `version`, started at `until`.
+    fn duty(&self, version: &str, until: Timestamp) -> Costs {
+        let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
+        let serving = Serving {
+            version: version.to_owned(),
+            commit: Some("bbbb".to_owned()),
+            program: Some(Arc::new(Changed)),
+        };
+        Costs::of(&self.home(), serving, staff, until)
+    }
+
+    fn stretches(&self) -> Vec<Stretch> {
+        let Some(files) = fs::read_dir(self.home().stretches()).ok() else {
+            return Vec::new();
+        };
+        let files = files.map(|file| file.expect("a file").path());
+        let stretches = files.filter(|file| {
+            file.extension()
+                .is_some_and(|extension| extension == "json")
+        });
+        let read = |file| {
+            serde_json::from_slice(&fs::read(file).expect("a file")).expect("a stretch")
+        };
+        let mut stretches: Vec<Stretch> = stretches.map(read).collect();
+        stretches.sort_by_key(|stretch| stretch.began);
+        stretches
+    }
+
+    fn keeps(&self, stretch: &Stretch) {
+        self.home().keeps(stretch);
+    }
+}
+
+/// The stretches of a home, as an earlier daemon left them.
+trait KeepsStretches {
+    fn stretches(&self) -> PathBuf;
+
+    fn file(&self, stretch: &Stretch) -> PathBuf {
+        self.stretches().join(format!(
+            "{} {}.json",
+            stretch.began.as_second(),
+            stretch.version
+        ))
+    }
+
+    fn keeps(&self, stretch: &Stretch) {
+        fs::create_dir_all(self.stretches()).expect("the folder");
+        fs::write(
+            self.file(stretch),
+            serde_json::to_vec(stretch).expect("a stretch"),
+        )
+        .expect("a file");
+    }
+}
+
+impl KeepsStretches for Home {
+    fn stretches(&self) -> PathBuf {
+        self.state().join("costs")
+    }
+}
+
+/// The last of `stretches`' version against the one before, as the files of them tell.
+fn against_before(stretches: &[Stretch]) -> Option<Compared> {
+    let folder = tempfile::tempdir().expect("a folder");
+    let home = Home::at(folder.path());
+    stretches.iter().for_each(|stretch| home.keeps(stretch));
+    let version = &stretches.last().expect("a stretch").version;
+    Stretches::of(&home)
+        .compared(version)
+        .expect("the stretches")
+}
+
+fn at(hours: u32) -> Timestamp {
+    Timestamp::UNIX_EPOCH + HOUR * hours
+}
+
+/// A full stretch of `version` with `runs` runs of `co next` of `ms` each, and the duty `offers` at `core` seconds.
+fn stretch(version: &str, began: u32, (runs, ms): (usize, u32), core: u64) -> Stretch {
+    let offers = Cost {
+        turns: 60,
+        own_us: core * 1_000_000,
+        ..Cost::default()
+    };
+    Stretch {
+        version: version.to_owned(),
+        commit: Some("aaaa".to_owned()),
+        began: at(began),
+        served_ms: 480_000,
+        whole: Cost::default(),
+        parts: BTreeMap::from([("duty offers".to_owned(), offers)]),
+        commands: BTreeMap::from([("next".to_owned(), vec![ms; runs])]),
+        refused: BTreeMap::new(),
+    }
+}
+
+/// Breaks: leave out the programs, or the one that ran too long; read its time after it was waited for; count a thread
+/// beside the part's for itself, or as a turn; count what follows an answer as a turn.
+#[test]
+fn a_part_costs_its_threads_time_and_its_programs() {
+    let meter = meter();
+    System::tell_ended(Used::ended);
+    let run = |script: &str, within| {
+        let argv = ["/bin/sh", "-c", script].map(str::to_owned);
+        System::default().run(&Command::new(argv, within))
+    };
+    let busy = "i=0; while [ $i -lt 100000 ]; do i=$((i+1)); done";
+    Part::route("kneads").does(|| {
+        run(busy, MINUTE).expect("it runs");
+        thread::scope(|scope| {
+            let beside = scope.beside(|| run(busy, MINUTE).map(drop));
+            beside.join().expect("the thread ends").expect("it runs");
+        });
+        run("while :; do :; done", MINUTE / 300).expect_err("it runs too long");
+        Part::route("inside").does(|| Used::file(7));
+    });
+    Part::route("kneads").goes_on(|| Used::file(5));
+    let parts = Work::take();
+    let work = |name: &str| {
+        parts
+            .iter()
+            .find(|(part, _)| part.to_string() == name)
+            .map(|(_, work)| *work)
+    };
+    let kneads = work("route kneads").expect("the part");
+    assert_eq!(
+        (kneads.turns, kneads.used.programs, kneads.used.bytes),
+        (1, 3, 12),
+        "{kneads:?}"
+    );
+    assert!(
+        kneads.used.children > MINUTE / 6000 && !kneads.own.is_zero(),
+        "{kneads:?}"
+    );
+    assert_eq!(work("route inside"), None);
+    drop(meter);
+}
+
+/// Breaks: leave the threads that read a program's output or wait on it to nobody; count them after the answer came, or
+/// as turns; or count what such a thread does beside that work for no part.
+#[test]
+fn a_part_costs_the_threads_that_read_its_programs() {
+    let meter = meter();
+    System::count_beside(Part::counts_beside);
+    let argv = ["/bin/sh", "-c", "head -c 100000000 /dev/zero"].map(str::to_owned);
+    let command = Command::new(argv, MINUTE);
+    let alone = Part::route("reads").does(|| {
+        let before = ThisThread::used();
+        let done = System::default().run(&command).expect("it runs");
+        assert_eq!(done.stdout.len(), 100_000_000);
+        drop(done);
+        ThisThread::used() - before
+    });
+    let parts = Work::take();
+    let reads = parts
+        .iter()
+        .find(|(part, _)| part.to_string() == "route reads");
+    let (_, reads) = reads.expect("the part");
+    assert_eq!(reads.turns, 1, "{reads:?}");
+    assert!(
+        reads.own > alone + Duration::from_millis(5),
+        "{alone:?} of {reads:?}"
+    );
+    assert!(
+        parts.keys().all(|part| part.to_string() != "unnamed"),
+        "{parts:?}"
+    );
+    drop(meter);
+}
+
+/// Breaks: lose what a thread does before its part's work or after it, or where it has none; or count that work in both.
+#[test]
+fn what_a_thread_does_beside_its_parts_counts_for_its_name() {
+    let meter = meter();
+    let bakes = || {
+        Used::file(1);
+        Part::route("kneads").does(|| Used::file(10));
+        Used::file(100);
+        Part::route("kneads").does(|| Used::file(1_000));
+        Used::file(10_000);
+    };
+    let baker = thread::Builder::new()
+        .name("co baker".to_owned())
+        .spawn(bakes);
+    baker.expect("a thread").join().expect("it ends");
+    let waits = || {
+        Work::of_this_thread();
+        Used::file(3);
+    };
+    let porter = thread::Builder::new()
+        .name("co porter".to_owned())
+        .spawn(waits);
+    porter.expect("a thread").join().expect("it ends");
+    let parts = Work::take();
+    let work = |name: &str| {
+        let part = parts.iter().find(|(part, _)| part.to_string() == name);
+        part.map(|(_, work)| (work.turns, work.used.bytes))
+    };
+    assert_eq!(work("route kneads"), Some((2, 1_010)));
+    assert_eq!(work("baker"), Some((0, 10_101)), "{parts:?}");
+    assert_eq!(work("porter"), Some((0, 3)), "{parts:?}");
+    drop(meter);
+}
+
+/// Break: take a duty's turns outside the meter.
+#[test]
+fn a_duty_s_turns_are_a_part() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let mut running = Running::default();
+    let duty = kitchen.duty("1.0", at(0));
+    running.start(&kitchen.desk.duties, duty).expect("a thread");
+    running.stop();
+    let parts = Work::take();
+    let costs = parts
+        .iter()
+        .find(|(part, _)| part.to_string() == "duty costs");
+    assert_eq!(costs.map(|(_, work)| work.turns), Some(1), "{parts:?}");
+    drop(meter);
+}
+
+/// Breaks: begin a new stretch at each start; count the time the daemon was away; count another version's commands; count a
+/// refused run among those that did their work, or for none.
+#[test]
+fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let mut told = CostsTold::default();
+    let ran = Ran::of(&kitchen.home());
+    ran.note("1.0", "next", MINUTE, true)
+        .expect("without a daemon nothing is written");
+    assert_eq!(kitchen.stretches(), []);
+
+    let mut duty = kitchen.duty("1.0", at(0));
+    let mut pass = |duty: &mut Costs, now| {
+        assert_eq!(duty.pass(&mut told, now).expect("a pass"), [])
+    };
+    pass(&mut duty, at(0) + MINUTE * 3);
+    ran.note("1.0", "next", Duration::from_millis(30), true)
+        .expect("a time");
+    ran.note("1.0", "next", Duration::from_millis(2), false)
+        .expect("a time");
+    ran.note("0.9", "next", MINUTE, true).expect("a time");
+    // The first look after it moves the lines aside, the second reads them.
+    pass(&mut duty, at(0) + MINUTE * 4);
+    pass(&mut duty, at(0) + MINUTE * 5);
+
+    let mut again = kitchen.duty("1.0", at(5));
+    pass(&mut again, at(5) + MINUTE * 3);
+    pass(&mut again, at(5) + MINUTE * 5);
+    let stretches = kitchen.stretches();
+    let [full, next] = stretches.as_slice() else {
+        panic!("{stretches:?}");
+    };
+    assert!(full.is_full() && !next.is_full(), "{stretches:?}");
+    assert_eq!((full.began, full.served_ms), (at(0), 480_000));
+    assert_eq!(
+        full.commands,
+        BTreeMap::from([("next".to_owned(), vec![30])])
+    );
+    assert_eq!(full.refused, BTreeMap::from([("next".to_owned(), vec![2])]));
+    assert_eq!(full.runs(), 2);
+    assert_eq!((next.began, next.served_ms), (at(5) + MINUTE * 3, 120_000));
+    assert!(full.whole.own_us > 0);
+
+    let mut later = kitchen.duty("1.0", at(24 * 40));
+    pass(&mut later, at(24 * 40) + MINUTE);
+    assert_eq!(
+        kitchen.stretches().len(),
+        1,
+        "stretches older than 30 days go"
+    );
+    drop(meter);
+}
+
+/// Breaks: compare by the stretch alone, or by the run alone; take the last stretch
+/// of the version before, not its first.
+#[test]
+fn a_part_is_costlier_by_the_stretch_and_by_the_run() {
+    let before = stretch("1.0", 0, (100, 50), 100);
+    let costlier = |now: Stretch| {
+        let stretches = [before.clone(), stretch("1.0", 1, (100, 50), 900), now];
+        let found = against_before(&stretches)
+            .expect("a version before")
+            .costlier();
+        found
+            .into_iter()
+            .map(|one| one.what.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(costlier(stretch("2.0", 2, (100, 50), 200)), ["duty offers"]);
+    assert_eq!(
+        costlier(stretch("2.0", 2, (200, 50), 200)),
+        [""; 0],
+        "twice the load"
+    );
+    assert_eq!(
+        costlier(stretch("2.0", 2, (50, 50), 140)),
+        [""; 0],
+        "half the load"
+    );
+    assert_eq!(
+        costlier(stretch("2.0", 2, (100, 50), 130)),
+        [""; 0],
+        "not clearly"
+    );
+    assert_eq!(costlier(stretch("2.0", 2, (100, 200), 100)), ["co next"]);
+    assert_eq!(
+        costlier(stretch("2.0", 2, (10, 200), 10)),
+        [""; 0],
+        "too few runs"
+    );
+
+    let mut new = stretch("2.0", 1, (100, 50), 40);
+    new.parts = BTreeMap::from([("route fresh".to_owned(), new.parts["duty offers"])]);
+    let stretches = [stretch("1.0", 0, (100, 50), 40), new];
+    let compared = against_before(&stretches).expect("a version before");
+    let said: Vec<String> = compared
+        .costlier()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        said,
+        ["- **route fresh:** 40.0 s of processor time, none before"]
+    );
+
+    let small = [
+        stretch("1.0", 0, (100, 50), 1),
+        stretch("2.0", 1, (100, 50), 9),
+    ];
+    let compared = against_before(&small).expect("a version before");
+    assert_eq!(
+        compared.costlier(),
+        [],
+        "eight seconds a stretch are nothing"
+    );
+    let alone = stretch("1.0", 0, (100, 50), 1);
+    assert!(against_before(&[alone]).is_none());
+}
+
+/// What a part does only now and then costs much in some stretches, whichever version serves. Breaks: compare with the
+/// last version alone, with the least of the three, or with a fourth; count one that served for less than a stretch;
+/// want three before.
+#[test]
+fn a_version_is_set_against_the_dearest_of_the_three_before() {
+    let told = |cores: &[u64]| {
+        let stretches: Vec<Stretch> = cores
+            .iter()
+            .zip(0..)
+            .map(|(core, n)| stretch(&format!("{n}.0"), n, (100, 50), *core))
+            .collect();
+        against_before(&stretches).map(|compared| {
+            let costlier = compared.costlier();
+            costlier.iter().map(ToString::to_string).collect::<Vec<_>>()
+        })
+    };
+    let said = |before: &str, times: &str| {
+        Some(vec![format!(
+            "- **duty offers:** 500.0 s of processor time, before {before} s of processor time; {times} times as much \
+             for each command that ran"
+        )])
+    };
+    assert_eq!(told(&[400, 100, 120, 500]), Some(vec![]));
+    assert_eq!(told(&[900, 250, 100, 120, 500]), said("250.0", "2.0"));
+    assert_eq!(told(&[100, 250, 500]), said("250.0", "2.0"), "two before");
+    assert_eq!(told(&[100, 500]), said("100.0", "5.0"), "one before");
+    assert_eq!(told(&[500]), None, "none before");
+
+    let short = Stretch {
+        served_ms: 420_000,
+        ..stretch("1.0", 1, (100, 50), 500)
+    };
+    let stretches = [
+        stretch("0.0", 0, (100, 50), 100),
+        short,
+        stretch("2.0", 2, (100, 50), 500),
+    ];
+    let compared = against_before(&stretches).expect("a version before");
+    assert_eq!(compared.earlier(), "0.0");
+    assert_eq!(compared.costlier().len(), 1);
+}
+
+/// A start weighs less in a stretch that lasted longer, so the two are not set against each other. Breaks: compare with
+/// one of 18 minutes; look for a later stretch of the same version; add the two stretches of a version that served for
+/// eleven minutes.
+#[test]
+fn a_stretch_that_lasted_too_long_is_passed_over() {
+    let of = |served_ms, version, began, core| Stretch {
+        served_ms,
+        ..stretch(version, began, (100, 50), core)
+    };
+    let long = of(1_080_000, "1.0", 1, 100);
+    let now = stretch("2.0", 4, (100, 50), 500);
+    let earlier = |stretches: &[Stretch]| {
+        against_before(stretches).map(|compared| compared.earlier())
+    };
+    assert_eq!(earlier(&[long.clone(), now.clone()]), None);
+    let later = stretch("1.0", 2, (100, 50), 100);
+    assert_eq!(earlier(&[long.clone(), later, now.clone()]), None);
+    let before = stretch("0.0", 0, (100, 50), 100);
+    assert_eq!(
+        earlier(&[before, long, now.clone()]).as_deref(),
+        Some("0.0")
+    );
+
+    let eleven = [
+        stretch("1.0", 1, (100, 50), 100),
+        of(180_000, "1.0", 2, 900),
+        now,
+    ];
+    let compared = against_before(&eleven).expect("a version before");
+    let said = compared.costlier();
+    assert!(said[0].to_string().contains("before 100.0 s"), "{said:?}");
+}
+
+/// The one whose request changed the part hears of it, a team lead of what no request changed, each once. Breaks: tell
+/// before the stretch is full; tell again after a restart; tell whoever changed a test.
+#[test]
+fn whoever_changed_a_part_hears_that_it_costs_more() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    kitchen.keeps(&stretch("1.0", 0, (100, 50), 100));
+    kitchen.keeps(&Stretch {
+        served_ms: 480_000 - 60_000,
+        whole: Cost {
+            own_us: 400_000_000,
+            ..Cost::default()
+        },
+        ..stretch("2.0", 1, (100, 200), 400)
+    });
+    let mut told = CostsTold::default();
+    let mut duty = kitchen.duty("2.0", at(2));
+    let short = duty.pass(&mut told, at(2) + MINUTE / 2).expect("a pass");
+    assert_eq!(short, []);
+    let tells = duty.pass(&mut told, at(2) + MINUTE).expect("a pass");
+    let to: BTreeMap<&str, &str> = tells
+        .iter()
+        .map(|tell| (&*tell.address, &*tell.text))
+        .collect();
+    assert_eq!(
+        to.keys().copied().collect::<Vec<_>>(),
+        [DEVELOPER, TEAM_LEAD],
+        "{to:?}"
+    );
+    let developer = to[DEVELOPER];
+    for part in [
+        "duty offers",
+        "400.0 s",
+        "100.0 s",
+        "4.0 times",
+        &Changed::request(7),
+    ] {
+        assert!(developer.contains(part), "{part} in {developer}");
+    }
+    for other in ["co next", "the whole daemon", &Changed::request(8)] {
+        assert!(!developer.contains(other), "{other} in {developer}");
+    }
+    let lead = to[TEAM_LEAD];
+    assert!(
+        lead.contains("**co next:** 200 ms") && lead.contains("**the whole daemon:**"),
+        "{lead}"
+    );
+
+    assert_eq!(duty.pass(&mut told, at(4)).expect("a pass"), []);
+    let mut again = kitchen.duty("2.0", at(5));
+    assert_eq!(again.pass(&mut told, at(6)).expect("a pass"), []);
+    drop(meter);
+}
+
+/// Breaks: keep the last version alone; keep those whose stretches are gone.
+#[test]
+fn a_way_back_tells_nothing_again() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    kitchen.keeps(&stretch("1.0", 0, (100, 50), 100));
+    kitchen.keeps(&stretch("2.0", 1, (100, 50), 400));
+    kitchen.keeps(&stretch("3.0", 2, (100, 50), 1600));
+    let mut told = CostsTold::default();
+    let mut tells = |version: &str, began: u32| {
+        let mut duty = kitchen.duty(version, at(began));
+        duty.pass(&mut told, at(began) + MINUTE)
+            .expect("a pass")
+            .len()
+    };
+    let told = ["2.0", "3.0", "2.0", "3.0"]
+        .into_iter()
+        .zip(3..)
+        .map(|(version, began)| tells(version, began));
+    assert_eq!(told.collect::<Vec<_>>(), [1, 1, 0, 0]);
+    drop(meter);
+}
+
+/// Break: fail the pass.
+#[test]
+fn a_team_lead_hears_of_them_all_where_no_request_is_known() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    kitchen.keeps(&Stretch {
+        commit: Some("gone".to_owned()),
+        ..stretch("1.0", 0, (100, 50), 100)
+    });
+    kitchen.keeps(&stretch("2.0", 1, (100, 50), 400));
+    let mut duty = kitchen.duty("2.0", at(2));
+    let tells = duty
+        .pass(&mut CostsTold::default(), at(2) + MINUTE)
+        .expect("a pass");
+    let [tell] = tells.as_slice() else {
+        panic!("{tells:?}")
+    };
+    assert!(
+        tell.address == TEAM_LEAD && tell.text.contains("duty offers"),
+        "{tell:?}"
+    );
+    drop(meter);
+}
+
+/// Break: compare what stands in the two files.
+#[test]
+fn a_stretch_that_lasted_longer_counts_by_its_pace() {
+    let long = |version, began, core| Stretch {
+        served_ms: 600_000,
+        ..stretch(version, began, (125, 50), core)
+    };
+    let stretches = [long("1.0", 0, 125), stretch("2.0", 10, (100, 50), 400)];
+    let compared = against_before(&stretches).expect("a version before");
+    let said: Vec<String> = compared
+        .costlier()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let costlier = "- **duty offers:** 400.0 s of processor time, before 100.0 s of processor time; 4.0 times as much for \
+                    each command that ran";
+    assert_eq!(said, [costlier]);
+    let stretches = [stretch("1.0", 0, (100, 50), 100), long("2.0", 1, 180)];
+    let compared = against_before(&stretches).expect("a version before");
+    assert_eq!(compared.costlier(), []);
+}
+
+/// Break: compare the refused runs too: most of those before ended at once, and the middle of all is then theirs.
+#[test]
+fn a_command_is_compared_by_the_runs_that_did_their_work() {
+    let refusing = |version, began, (runs, ms), refused| Stretch {
+        refused: BTreeMap::from([("next".to_owned(), vec![210; refused])]),
+        ..stretch(version, began, (runs, ms), 100)
+    };
+    let before = refusing("1.0", 0, (25, 3_100), 75);
+    let same = [before.clone(), refusing("2.0", 1, (62, 3_200), 0)];
+    let compared = against_before(&same).expect("a version before");
+    assert_eq!(compared.costlier(), []);
+    let slower = [before, refusing("2.0", 1, (25, 6_200), 75)];
+    let compared = against_before(&slower).expect("a version before");
+    let said: Vec<String> = compared
+        .costlier()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        said,
+        ["- **co next:** 6200 ms in the middle, before 3100 ms in the middle"]
+    );
+}
+
+/// A stretch of an earlier version may lack a number that this one counts, and the others are never opened. Breaks: ask for
+/// each field; read all stretches.
+#[test]
+fn only_the_stretches_that_are_compared_are_read() {
+    let kitchen = Kitchen::open();
+    let home = kitchen.home();
+    kitchen.keeps(&stretch("1.0", 0, (100, 50), 100));
+    let fewer = r#"{"version": "2.0", "served_ms": 480000, "whole": {"own_us": 5}}"#;
+    fs::write(home.file(&stretch("2.0", 2, (0, 0), 0)), fewer).expect("a file");
+    kitchen.keeps(&stretch("3.0", 4, (100, 50), 100));
+    for (version, began) in [("1.0", 1), ("2.0", 3), ("3.0", 5)] {
+        fs::write(home.file(&stretch(version, began, (0, 0), 0)), "no stretch")
+            .expect("a file");
+    }
+    let compared = Stretches::of(&home)
+        .compared("3.0")
+        .expect("the stretches")
+        .expect("a version before");
+    assert_eq!(
+        compared
+            .before
+            .iter()
+            .map(|before| (&*before.version, before.whole.own_us))
+            .collect::<Vec<_>>(),
+        [("2.0", 5), ("1.0", 0)]
+    );
+    assert_eq!(compared.now.began, at(4));
+}
+
+/// Breaks: sort by name; leave out the refused runs, or a command that was only refused.
+#[test]
+fn the_table_begins_with_the_dearest() {
+    let mut now = stretch("2.0", 1, (100, 50), 5);
+    let dear = Cost {
+        children_us: 9_000_000,
+        ..Cost::default()
+    };
+    now.parts.insert("route zeta".to_owned(), dear);
+    now.commands.insert("slow".to_owned(), vec![10, 900, 700]);
+    now.refused.insert("slow".to_owned(), vec![5, 5]);
+    now.refused.insert("never".to_owned(), vec![5]);
+    let printed = Table {
+        stretch: now,
+        compared: None,
+    }
+    .to_string();
+    let place = |text: &str| {
+        printed
+            .find(text)
+            .unwrap_or_else(|| panic!("{text} in {printed}"))
+    };
+    assert!(place("route zeta") < place("duty offers"), "{printed}");
+    assert!(place("\nslow") < place("\nnext"), "{printed}");
+    let line = |name: &str| {
+        let line = printed.lines().find(|line| line.starts_with(name));
+        line.expect("a line").split_whitespace().collect::<Vec<_>>()
+    };
+    assert_eq!(line("slow"), ["slow", "3", "700", "900", "2"]);
+    assert_eq!(line("never"), ["never", "0", "0", "0", "1"]);
+}

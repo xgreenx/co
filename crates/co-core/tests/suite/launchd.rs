@@ -2,7 +2,14 @@
 
 use std::cell::RefCell;
 
-use co_core::{Command, CommandRunner, Done, LaunchdJob, Pid, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    LaunchdJob,
+    Pid,
+    RunError,
+};
 use nix::unistd::Uid;
 
 const RUNNING: &str = include_str!("../fixtures/launchd/running.txt");
@@ -57,11 +64,17 @@ fn a_running_job_names_its_own_pid() {
 
 #[test]
 fn a_job_between_runs_names_none() {
-    assert_eq!(WATCHER.pid(&Launchctl::answering(0, STOPPED)).unwrap(), None);
+    assert_eq!(
+        WATCHER.pid(&Launchctl::answering(0, STOPPED)).unwrap(),
+        None
+    );
 }
 
 /// `launchctl print` of a label launchd does not know exits 113; its output is read for nothing.
 #[test]
 fn a_job_launchd_does_not_know_names_none() {
-    assert_eq!(WATCHER.pid(&Launchctl::answering(113, RUNNING)).unwrap(), None);
+    assert_eq!(
+        WATCHER.pid(&Launchctl::answering(113, RUNNING)).unwrap(),
+        None
+    );
 }

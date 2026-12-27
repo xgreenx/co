@@ -1,11 +1,16 @@
 //! Slack's ids, as the settings and the stored record write them: `T0EXAMPLE/U0EXAMPLE1`. An id says who or where;
 //! a name in Slack can be anybody's.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// A text that is no id of Slack's.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -27,7 +32,11 @@ impl SlackIdError {
 
 /// Whether `text` is an id that starts with one of `kinds`: capital letters and digits.
 fn is_id(text: &str, kinds: &[char]) -> bool {
-    text.len() > 1 && text.starts_with(kinds) && text.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    text.len() > 1
+        && text.starts_with(kinds)
+        && text
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
 /// A workspace.
@@ -52,7 +61,9 @@ pub struct SlackConversation {
 }
 
 /// When a message was written, which is its name in its conversation: `1760000000.000100`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct SlackTime {
     seconds: u64,
@@ -61,7 +72,10 @@ pub struct SlackTime {
 
 impl SlackConversation {
     /// The conversation `id` of `workspace`.
-    pub fn of(workspace: &SlackWorkspace, id: &str) -> Result<SlackConversation, SlackIdError> {
+    pub fn of(
+        workspace: &SlackWorkspace,
+        id: &str,
+    ) -> Result<SlackConversation, SlackIdError> {
         format!("{workspace}/{id}").parse()
     }
 
@@ -80,14 +94,19 @@ impl From<SlackTime> for Timestamp {
     /// The moment, or the last one there is for a time past every calendar.
     fn from(time: SlackTime) -> Timestamp {
         let seconds = i64::try_from(time.seconds).unwrap_or(i64::MAX);
-        let nanos = i32::try_from(time.micros).unwrap_or(0).saturating_mul(1_000);
+        let nanos = i32::try_from(time.micros)
+            .unwrap_or(0)
+            .saturating_mul(1_000);
         Timestamp::new(seconds, nanos).unwrap_or(Timestamp::MAX)
     }
 }
 
 impl SlackPerson {
     /// The user `user` of `workspace`.
-    pub fn of(workspace: &SlackWorkspace, user: &str) -> Result<SlackPerson, SlackIdError> {
+    pub fn of(
+        workspace: &SlackWorkspace,
+        user: &str,
+    ) -> Result<SlackPerson, SlackIdError> {
         format!("{workspace}/{user}").parse()
     }
 
@@ -102,9 +121,12 @@ impl SlackPerson {
     }
 }
 
-crate::checked_text!(SlackWorkspace, |text| is_id(text, &['T', 'E']), SlackIdError, |text| {
-    SlackIdError::of(text, "workspace of Slack, such as T0EXAMPLE")
-});
+crate::checked_text!(
+    SlackWorkspace,
+    |text| is_id(text, &['T', 'E']),
+    SlackIdError,
+    |text| { SlackIdError::of(text, "workspace of Slack, such as T0EXAMPLE") }
+);
 
 impl FromStr for SlackPerson {
     type Err = SlackIdError;
@@ -115,7 +137,10 @@ impl FromStr for SlackPerson {
                 workspace: workspace.parse()?,
                 user: user.to_owned(),
             }),
-            _ => Err(SlackIdError::of(text, "person in Slack, such as T0EXAMPLE/U0EXAMPLE")),
+            _ => Err(SlackIdError::of(
+                text,
+                "person in Slack, such as T0EXAMPLE/U0EXAMPLE",
+            )),
         }
     }
 }
@@ -125,10 +150,12 @@ impl FromStr for SlackConversation {
 
     fn from_str(text: &str) -> Result<SlackConversation, SlackIdError> {
         match text.split_once('/') {
-            Some((workspace, id)) if is_id(id, &['C', 'G', 'D']) => Ok(SlackConversation {
-                workspace: workspace.parse()?,
-                id: id.to_owned(),
-            }),
+            Some((workspace, id)) if is_id(id, &['C', 'G', 'D']) => {
+                Ok(SlackConversation {
+                    workspace: workspace.parse()?,
+                    id: id.to_owned(),
+                })
+            }
             _ => Err(SlackIdError::of(
                 text,
                 "conversation in Slack, such as T0EXAMPLE/C0EXAMPLE",
@@ -144,9 +171,13 @@ impl FromStr for SlackTime {
         let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
         let read = text
             .split_once('.')
-            .filter(|(seconds, micros)| digits(seconds) && !seconds.starts_with('0') && digits(micros))
+            .filter(|(seconds, micros)| {
+                digits(seconds) && !seconds.starts_with('0') && digits(micros)
+            })
             .filter(|(_, micros)| micros.len() == 6)
-            .and_then(|(seconds, micros)| Some((seconds.parse().ok()?, micros.parse().ok()?)));
+            .and_then(|(seconds, micros)| {
+                Some((seconds.parse().ok()?, micros.parse().ok()?))
+            });
         match read {
             Some((seconds, micros)) => Ok(SlackTime { seconds, micros }),
             None => Err(SlackIdError::of(

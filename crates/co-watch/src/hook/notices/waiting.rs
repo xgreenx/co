@@ -1,15 +1,32 @@
 //! The news waiting for the worker, and the file that holds it over a restart.
 
-use crate::event::OutsidePost;
-use crate::hook::delivery::Kind;
-use crate::state::StateFile;
-use co_core::{PullRequestRef, Repo, Sha, Whole as _};
-use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
+use crate::{
+    event::OutsidePost,
+    hook::delivery::Kind,
+    state::StateFile,
+};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    Sha,
+    Whole as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        Condvar,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 /// The most news waiting for the worker; past it an event is refused, and GitHub lists the delivery as failed.
 const WAITING: usize = 1024;
@@ -43,7 +60,9 @@ impl News {
     pub(crate) fn of(kind: Kind) -> Option<News> {
         match kind {
             Kind::PullRequest => Some(News::Moved),
-            Kind::PullRequestReview | Kind::PullRequestReviewComment => Some(News::Review),
+            Kind::PullRequestReview | Kind::PullRequestReviewComment => {
+                Some(News::Review)
+            }
             Kind::IssueComment => Some(News::Comment),
             Kind::CheckSuite | Kind::CheckRun => Some(News::Ci),
             Kind::WorkflowRun | Kind::Issues | Kind::Push => None,
@@ -125,12 +144,8 @@ impl Untaken {
 impl Waiting {
     /// With the news the last daemon left in the file at `untold`. A file that does not read is set aside.
     pub(crate) fn of(untold: PathBuf) -> Waiting {
-        let opened = StateFile::<Vec<Item>>::open(untold.clone()).or_else(|error| {
+        let opened = StateFile::<Vec<Item>>::open_or_set_aside(untold, |error| {
             tracing::error!(%error, "co watch.github: the news left at the last end does not read");
-            if let Err(error) = fs::rename(&untold, untold.with_extension("unread")) {
-                tracing::error!(%error, "co watch.github: the file that does not read stands where it was");
-            }
-            StateFile::open(untold)
         });
         let file = opened
             .inspect_err(|error| tracing::error!(%error, "co watch.github: no news is kept over a restart"))

@@ -1,12 +1,29 @@
 //! The places and threads that are still to be looked through for what was said while nobody listened, over a restart.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::{
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Condvar,
+        Mutex,
+    },
+};
 
-use co_core::{IfThere as _, Replace as _, SlackConversation, SlackTime, Whole as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    IfThere as _,
+    Replace as _,
+    SlackConversation,
+    SlackTime,
+    Whole as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The file with them, in the application's folder.
 pub const MISSED: &str = "missed";
@@ -26,7 +43,11 @@ pub(crate) struct Look {
 }
 
 impl Look {
-    pub(crate) fn of(conversation: SlackConversation, thread: Option<SlackTime>, last: SlackTime) -> Look {
+    pub(crate) fn of(
+        conversation: SlackConversation,
+        thread: Option<SlackTime>,
+        last: SlackTime,
+    ) -> Look {
         Look {
             conversation,
             thread,
@@ -103,7 +124,9 @@ impl Missed {
     }
 
     fn write(&self, waiting: &[Look]) {
-        let write = || -> io::Result<()> { self.file.replace_with(&serde_json::to_vec(waiting)?) };
+        let write = || -> io::Result<()> {
+            self.file.replace_with(&serde_json::to_vec(waiting)?)
+        };
         if let Err(error) = write() {
             tracing::warn!(%error, "slack: what is to be looked through is not written down");
         }

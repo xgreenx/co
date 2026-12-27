@@ -1,40 +1,111 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
-//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.waits` while
-//! its repository's script waits for a lock of its own; and `<id>.out` once somebody took it out.
+//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.programs`,
+//! what it built; `<id>.waits` while its repository's script waits for a lock of its own; and `<id>.out` once somebody
+//! took it out.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, TryLockError};
-use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::num::NonZeroUsize;
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ffi::OsStr,
+    fs::{
+        self,
+        File,
+        TryLockError,
+    },
+    io::{
+        self,
+        Read as _,
+        Seek as _,
+        SeekFrom,
+        Write as _,
+    },
+    num::NonZeroUsize,
+    os::unix::fs::{
+        MetadataExt as _,
+        OpenOptionsExt as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
-use co_core::{At, Home, IfThere as _, Refuses, Replace as _, TaskId};
-use co_sys::{NewSession as _, OwnFolder as _};
-use jiff::{SignedDuration, Timestamp};
-use rustix::io::Errno;
-use rustix::process::{Pid, Signal, kill_process_group};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use co_core::{
+    At,
+    Home,
+    IfThere as _,
+    Refuses,
+    Replace as _,
+    Sha,
+    TaskId,
+};
+use co_sys::{
+    NewSession as _,
+    OwnFolder as _,
+    Used,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use rustix::{
+    io::Errno,
+    process::{
+        Pid,
+        Signal,
+        kill_process_group,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::DeserializeOwned,
+};
 
-use crate::entry::{End, Entry, Out, Shut, State, VERSION, What};
-use crate::lanes::Lane;
-use crate::parts::Parts;
+use crate::{
+    entry::{
+        End,
+        Entry,
+        Out,
+        Shut,
+        State,
+        VERSION,
+        What,
+    },
+    lanes::Lane,
+    parts::Parts,
+    programs::KIND,
+};
 
 /// Held for the moment in which a run gets its number or its turn, so two never decide at once. It holds the last
 /// number given.
 const ORDER: &str = "order";
+/// Holds the number below which each run is over and says nothing more of the order, so that no look opens its files.
+const SETTLED: &str = "settled";
 /// How long a run told to end has before it is killed.
 pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// The kind of [`Runs::github`].
+const GITHUB: &str = "github";
 /// The most of a run's output that is read, from its end, in bytes.
 const OUTPUT: u64 = 4 << 20;
+/// How many ends say how long a command usually takes, and with how few nothing says it.
+const USUAL_OF: usize = 20;
+const USUAL_FROM: usize = 5;
+/// Among how many of the newest numbers they are looked for: each is a file to read.
+pub const USUAL_BACK: u64 = 2_000;
 /// The queue's folder, among the members' clones.
 const FOLDER: &str = "runs";
 
@@ -71,13 +142,50 @@ pub enum RunsError {
 }
 
 impl RunsError {
-    fn io(path: &Path) -> impl FnOnce(io::Error) -> RunsError {
+    pub(crate) fn io(path: &Path) -> impl FnOnce(io::Error) -> RunsError {
         let path = path.to_owned();
         move |source| RunsError::Io { path, source }
+    }
+
+    fn json(path: &Path) -> impl FnOnce(serde_json::Error) -> RunsError {
+        let path = path.to_owned();
+        move |source| RunsError::Json { path, source }
     }
 }
 
 impl Refuses for RunsError {}
+
+/// How GitHub's machines ended the tests of a run, as the daemon tells the process that waits for it. That process may be
+/// of another version than the daemon, so no version takes a field away or gives it another meaning.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedEnd {
+    /// Whether they passed.
+    pub passed: bool,
+    /// What the run's log says of them.
+    pub says: String,
+}
+
+impl HostedEnd {
+    /// The end that stands in `file`, which [`Runs::hears_of`] laid; none before it came.
+    pub fn told(file: &Path) -> Result<Option<HostedEnd>, RunsError> {
+        let laid = fs::read_to_string(file).map_err(RunsError::io(file))?;
+        // The first line is the run's number, and a line without its end is still being written.
+        let end = laid
+            .split_inclusive('\n')
+            .find(|line| line.starts_with('{') && line.ends_with('\n'));
+        end.map(|line| serde_json::from_str(line).map_err(RunsError::json(file)))
+            .transpose()
+    }
+}
+
+/// The runs that the queue's folder holds, by number.
+#[derive(Debug, Default)]
+pub(crate) struct Listed {
+    /// Each run, in their order.
+    pub(crate) ids: Vec<u64>,
+    /// Those whose programs are kept.
+    pub(crate) programs: Vec<u64>,
+}
 
 /// The queue: a folder of runs.
 #[derive(Clone, Debug)]
@@ -112,19 +220,36 @@ pub enum Standing {
     Behind(Vec<(u64, Lane)>),
     /// It goes next, at this place of its lane.
     First(usize),
+    /// It goes at once and takes no place.
+    Aside,
 }
 
 impl Standing {
     /// Where `mine` stands on another machine, beside `others` and the runs whose files do not read.
-    fn apart(mine: &Entry, others: &[Seen], parts: &Parts, places: NonZeroUsize, unread: Vec<(u64, Lane)>) -> Standing {
-        let there = others.iter().filter(|seen| seen.alive).map(|seen| &seen.entry);
-        let there = there.filter(|entry| entry.what.lane == Lane::Away && entry.shut.is_none());
-        let (going, mut waiting): (Vec<_>, Vec<_>) = there.partition(|entry| entry.started.is_some());
+    fn apart(
+        mine: &Entry,
+        others: &[Seen],
+        parts: &Parts,
+        places: NonZeroUsize,
+        unread: Vec<(u64, Lane)>,
+    ) -> Standing {
+        if !mine.what.takes_place_there() {
+            return Standing::Aside;
+        }
+        let there = others
+            .iter()
+            .filter(|seen| seen.alive)
+            .map(|seen| &seen.entry);
+        let there =
+            there.filter(|entry| entry.what.takes_place_there() && entry.shut.is_none());
+        let (going, mut waiting): (Vec<_>, Vec<_>) =
+            there.partition(|entry| entry.started.is_some());
         waiting.push(mine);
         let free = places.get().saturating_sub(going.len());
         let turns = parts.fair(going.iter().copied(), waiting);
         let next = turns.iter().take(free);
-        let taken: BTreeSet<_> = going.iter().map(|entry| entry.place.unwrap_or(1)).collect();
+        let taken: BTreeSet<_> =
+            going.iter().map(|entry| entry.place.unwrap_or(1)).collect();
         if unread.is_empty()
             && next.clone().any(|entry| entry.id == mine.id)
             && let Some(place) = (1..=places.get()).find(|place| !taken.contains(place))
@@ -197,8 +322,92 @@ impl Runs {
         &self.folder
     }
 
-    fn file(&self, id: u64, kind: &str) -> PathBuf {
+    pub(crate) fn file(&self, id: u64, kind: &str) -> PathBuf {
         self.folder.join(format!("{id}.{kind}"))
+    }
+
+    /// The file by which the run that pushed `commit` hears how GitHub's machines ended it, once [`Runs::hears_of`] laid it.
+    pub fn github(&self, commit: &Sha) -> PathBuf {
+        self.folder.join(format!("{commit}.{GITHUB}"))
+    }
+
+    /// Lays [`Runs::github`] for run `id`, so that the end of its tests is written there.
+    pub fn hears_of(&self, commit: &Sha, id: u64) -> Result<PathBuf, RunsError> {
+        let file = self.github(commit);
+        fs::write(&file, format!("{id}\n")).map_err(RunsError::io(&file))?;
+        Ok(file)
+    }
+
+    /// The run that pushed `commit`, by the first line of [`Runs::github`]; none where no such file stands.
+    pub(crate) fn pushed(&self, commit: &Sha) -> Result<Option<u64>, RunsError> {
+        let file = self.github(commit);
+        let laid = fs::read_to_string(&file).if_there();
+        let laid = laid.map_err(RunsError::io(&file))?;
+        Ok(laid.and_then(|laid| laid.lines().next()?.parse().ok()))
+    }
+
+    /// Removes each such file that nothing was written to for [`KEPT`] before `now`: the process of its run died.
+    pub fn drop_unheard(&self, now: At) -> Result<(), RunsError> {
+        let unread = |error| RunsError::io(&self.folder)(error);
+        for file in fs::read_dir(&self.folder).map_err(unread)? {
+            let path = file.map_err(unread)?.path();
+            if path.extension().is_none_or(|kind| kind != GITHUB) {
+                continue;
+            }
+            let written = path.metadata().and_then(|file| file.modified());
+            let written = written.if_there().map_err(RunsError::io(&path))?;
+            let written = written.and_then(|at| Timestamp::try_from(at).ok());
+            if written.is_some_and(|at| Timestamp::from(now).duration_since(at) >= KEPT) {
+                fs::remove_file(&path)
+                    .if_there()
+                    .map_err(RunsError::io(&path))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Each open run that has not heard yet how GitHub's machines ended it, by the commit that it pushed.
+    pub fn on_github(&self) -> Result<Vec<(Sha, What)>, RunsError> {
+        let unread = |error| RunsError::io(&self.folder)(error);
+        let mut waiting = Vec::new();
+        for file in fs::read_dir(&self.folder).map_err(unread)? {
+            let path = file.map_err(unread)?.path();
+            let kind = path.extension().and_then(OsStr::to_str);
+            let commit = path.file_stem().and_then(OsStr::to_str);
+            let commit = commit.and_then(|commit| commit.parse::<Sha>().ok());
+            let Some(commit) = commit.filter(|_| kind == Some(GITHUB)) else {
+                continue;
+            };
+            let Some(id) = self.pushed(&commit)? else {
+                continue;
+            };
+            if HostedEnd::told(&path)?.is_some() {
+                continue;
+            }
+            match self.one(id) {
+                Ok(seen) if seen.state.open() => waiting.push((commit, seen.entry.what)),
+                Ok(_) | Err(RunsError::Unknown(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(waiting)
+    }
+
+    /// Tells the run that pushed `commit` how GitHub's machines ended it; nothing where none waits for that.
+    pub fn ended_on_github(
+        &self,
+        commit: &Sha,
+        end: &HostedEnd,
+    ) -> Result<(), RunsError> {
+        let file = self.github(commit);
+        let laid = fs::OpenOptions::new().append(true).open(&file).if_there();
+        let Some(mut laid) = laid.map_err(RunsError::io(&file))? else {
+            return Ok(());
+        };
+        let mut line = serde_json::to_string(end).map_err(RunsError::json(&file))?;
+        line.push('\n');
+        laid.write_all(line.as_bytes())
+            .map_err(RunsError::io(&file))
     }
 
     /// Where a run's output stands.
@@ -261,9 +470,25 @@ impl Runs {
     /// A place at the end of the queue, or ahead of those that wait where the run has a reason for it.
     pub fn add(&self, what: What, added: At) -> Result<Place, RunsError> {
         let mut order = self.order()?;
-        self.prune(added);
-        let highest = self.ids()?.last().copied().unwrap_or(0);
-        let id = order.next(highest).map_err(RunsError::io(&self.folder.join(ORDER)))?;
+        // One look at the folder for all of it: it holds the files of every run of a week, and others wait for the order.
+        let listed = self.listed()?;
+        if let Err(error) = self.drop_old_programs(&listed, added) {
+            tracing::warn!(%error, "co_run::runs::Runs::add: programs of old runs stay");
+        }
+        self.prune(&listed, added);
+        let settled = self.settle(added).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_run::runs::Runs::add: the runs that are over are read again");
+            0
+        });
+        let highest = listed
+            .ids
+            .last()
+            .copied()
+            .unwrap_or(0)
+            .max(settled.saturating_sub(1));
+        let id = order
+            .next(highest)
+            .map_err(RunsError::io(&self.folder.join(ORDER)))?;
         let lock = Runs::locked(&self.file(id, "lock"))?;
         let log = Runs::own(&self.log(id))?;
         let entry = Entry {
@@ -274,6 +499,8 @@ impl Runs {
             process: None,
             started: None,
             place: None,
+            quiet: false,
+            slow_server: None,
             shut: None,
             ended: None,
             end: None,
@@ -282,13 +509,50 @@ impl Runs {
         Ok(Place { entry, lock, log })
     }
 
-    /// Removes the files of each run that was over [`KEPT`] before `now`; one that does not go is left for the next add.
-    fn prune(&self, now: At) {
-        for id in self.ids().unwrap_or_default() {
+    /// Moves the number below which each run is settled past those that are over by `now`, and gives it. The caller holds
+    /// the queue's order, so one writes it at a time.
+    fn settle(&self, now: At) -> Result<u64, RunsError> {
+        let from = self.settled();
+        let (mut over, mut first, mut oldest, mut next) = (Vec::new(), None, now, from);
+        for id in self.ids_from(from)? {
+            match self.one(id) {
+                Ok(seen) if seen.alive => {
+                    (first, oldest) = (Some(id), seen.entry.added);
+                    break;
+                }
+                Ok(seen) => over.push(seen),
+                Err(_) if !self.lives(id)? => {}
+                Err(error) => return Err(error),
+            }
+            next = id + 1;
+        }
+        let reaches = over.iter().find(|seen| Parts::of([*seen]).reach(oldest));
+        let settled = reaches.map(|seen| seen.entry.id).or(first).unwrap_or(next);
+        if settled != from {
+            Runs::json(&self.folder.join(SETTLED), &settled)?;
+        }
+        Ok(settled)
+    }
+
+    /// The number below which each run is settled; 0 where none says so.
+    fn settled(&self) -> u64 {
+        let read = Runs::read(&self.folder.join(SETTLED));
+        read.unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_run::runs::Runs::settled: the runs that are over are read again");
+            None
+        })
+        .unwrap_or(0)
+    }
+
+    /// Removes the files of each run of `listed` that was over [`KEPT`] before `now`; one that does not go is left for the next add.
+    fn prune(&self, listed: &Listed, now: At) {
+        for &id in &listed.ids {
             match self.forget(id, now) {
                 Ok(true) => {}
                 Ok(false) => return,
-                Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::prune: a run's files stay"),
+                Err(error) => {
+                    tracing::warn!(id, %error, "co_run::runs::Runs::prune: a run's files stay")
+                }
             }
         }
     }
@@ -296,18 +560,29 @@ impl Runs {
     /// Removes the files of run `id` where it is over for long enough. False where it was added too lately for that, as
     /// each after it was.
     fn forget(&self, id: u64, now: At) -> Result<bool, RunsError> {
-        let Seen { entry, state, alive } = self.one(id)?;
-        let young = |at: At| Timestamp::from(now).duration_since(Timestamp::from(at)) < KEPT;
+        let Seen {
+            entry,
+            state,
+            alive,
+        } = self.one(id)?;
+        let young =
+            |at: At| Timestamp::from(now).duration_since(Timestamp::from(at)) < KEPT;
         if young(entry.added) {
             return Ok(false);
         }
-        if state.open() || alive || young(entry.ended.or(entry.started).unwrap_or(entry.added)) {
+        if state.open()
+            || alive
+            || young(entry.ended.or(entry.started).unwrap_or(entry.added))
+        {
             return Ok(true);
         }
+        self.drop_programs(id)?;
         // Its own file goes last: it is what the folder lists a run by.
         for kind in ["log", "waits", "build", "out", "next", "lock", "json"] {
             let path = self.file(id, kind);
-            fs::remove_file(&path).if_there().map_err(RunsError::io(&path))?;
+            fs::remove_file(&path)
+                .if_there()
+                .map_err(RunsError::io(&path))?;
         }
         Ok(true)
     }
@@ -317,10 +592,11 @@ impl Runs {
     }
 
     fn json(path: &Path, document: &impl Serialize) -> Result<(), RunsError> {
-        let bytes = serde_json::to_vec_pretty(document).map_err(|source| RunsError::Json {
-            path: path.to_owned(),
-            source,
-        })?;
+        let bytes =
+            serde_json::to_vec_pretty(document).map_err(|source| RunsError::Json {
+                path: path.to_owned(),
+                source,
+            })?;
         path.replace_with(&bytes).map_err(RunsError::io(path))
     }
 
@@ -329,12 +605,10 @@ impl Runs {
         let Some(bytes) = fs::read(path).if_there().map_err(RunsError::io(path))? else {
             return Ok(None);
         };
+        Used::file(bytes.len());
         serde_json::from_slice(&bytes)
             .map(Some)
-            .map_err(|source| RunsError::Json {
-                path: path.to_owned(),
-                source,
-            })
+            .map_err(RunsError::json(path))
     }
 
     /// Whether somebody holds the lock at `path`.
@@ -345,7 +619,9 @@ impl Runs {
                 Ok(()) if Runs::stands(path, &file)? => return Ok(false),
                 Ok(()) => {}
                 Err(TryLockError::WouldBlock) => return Ok(true),
-                Err(TryLockError::Error(source)) => return Err(RunsError::io(path)(source)),
+                Err(TryLockError::Error(source)) => {
+                    return Err(RunsError::io(path)(source))
+                }
             }
         }
         Ok(false)
@@ -353,7 +629,8 @@ impl Runs {
 
     /// Whether `file` is the one at `path` now.
     fn stands(path: &Path, file: &File) -> Result<bool, RunsError> {
-        let Some(named) = fs::metadata(path).if_there().map_err(RunsError::io(path))? else {
+        let Some(named) = fs::metadata(path).if_there().map_err(RunsError::io(path))?
+        else {
             return Ok(false);
         };
         let open = file.metadata().map_err(RunsError::io(path))?;
@@ -383,6 +660,12 @@ impl Runs {
         self.file(id, "waits")
     }
 
+    /// Takes run `id` out as `out` says, with no process to end: the caller holds the queue's order, or is that run's
+    /// own process.
+    pub(crate) fn put_out(&self, id: u64, out: &Out) -> Result<(), RunsError> {
+        Runs::json(&self.file(id, "out"), out)
+    }
+
     /// Who took run `id` out.
     pub(crate) fn taken_out(&self, id: u64) -> Result<Option<Out>, RunsError> {
         Runs::read(&self.file(id, "out"))
@@ -392,9 +675,11 @@ impl Runs {
     pub fn one(&self, id: u64) -> Result<Seen, RunsError> {
         // The lock is looked at first: a process that ends after this look has written how before it.
         let lives = self.lives(id)?;
-        let entry: Entry = Runs::read(&self.file(id, "json"))?.ok_or(RunsError::Unknown(id))?;
+        let entry: Entry =
+            Runs::read(&self.file(id, "json"))?.ok_or(RunsError::Unknown(id))?;
         // What an ended run left behind, such as a compiler's cache server, takes no place.
-        let building = !lives && entry.ended.is_none() && Runs::held(&self.file(id, "build"))?;
+        let building =
+            !lives && entry.ended.is_none() && Runs::held(&self.file(id, "build"))?;
         let state = match (&entry.end, self.taken_out(id)?) {
             (Some(end), _) => State::Ended(end.clone()),
             (None, Some(out)) => State::Out {
@@ -415,52 +700,173 @@ impl Runs {
 
     /// The numbers of the folder's runs, in their order.
     fn ids(&self) -> Result<Vec<u64>, RunsError> {
-        let mut ids = Vec::new();
+        Ok(self.listed()?.ids)
+    }
+
+    /// What one look at the folder finds.
+    pub(crate) fn listed(&self) -> Result<Listed, RunsError> {
+        let mut listed = Listed::default();
         for file in fs::read_dir(&self.folder).map_err(RunsError::io(&self.folder))? {
             let name = file.map_err(RunsError::io(&self.folder))?.file_name();
-            let id = name
-                .to_str()
-                .and_then(|name| name.strip_suffix(".json")?.parse::<u64>().ok());
-            ids.extend(id);
+            let Some((id, kind)) = name.to_str().and_then(|name| name.split_once('.'))
+            else {
+                continue;
+            };
+            let kept = match kind {
+                "json" => &mut listed.ids,
+                KIND => &mut listed.programs,
+                _ => continue,
+            };
+            kept.extend(id.parse::<u64>());
         }
-        ids.sort_unstable();
-        Ok(ids)
+        listed.ids.sort_unstable();
+        Ok(listed)
+    }
+
+    /// The numbers of the folder's runs from `from` on, in their order. It looks for each number up to the last one given,
+    /// not through the whole folder, which holds the files of every run of a week.
+    fn ids_from(&self, from: u64) -> Result<Vec<u64>, RunsError> {
+        let path = self.folder.join(ORDER);
+        let last = fs::read_to_string(&path)
+            .if_there()
+            .map_err(RunsError::io(&path))?;
+        // Whoever gives a number empties the file before they write the next.
+        let Some(last) = last.and_then(|last| last.trim().parse::<u64>().ok()) else {
+            return Ok(self.ids()?.into_iter().filter(|id| *id >= from).collect());
+        };
+        Ok((from.max(1)..=last)
+            .filter(|id| self.file(*id, "json").exists())
+            .collect())
     }
 
     /// Every run the folder has, by number. A file that does not read is left out with a warning.
     pub fn all(&self) -> Result<Vec<Seen>, RunsError> {
-        self.only(|_| true)
+        Ok(self.read_each(self.ids()?))
+    }
+
+    /// The runs that wait or go on, among some that are over: all that the order of the next ones hangs on.
+    pub fn unsettled(&self) -> Result<Vec<Seen>, RunsError> {
+        self.only(self.settled(), |_| true)
+    }
+
+    /// The number of the oldest run that waits, goes on, or was added at `since` or later: each run before it is over, and
+    /// was added before `since`. It reads the files of those added since alone.
+    pub fn begins(&self, since: At) -> Result<u64, RunsError> {
+        let settled = self.settled();
+        let added = self.newest()?.take_while(|entry| entry.added >= since);
+        Ok(added
+            .last()
+            .map_or(settled, |oldest| oldest.id.min(settled)))
+    }
+
+    /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
+    /// a warning.
+    pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
+        Ok(self
+            .newest()?
+            .take_while(|entry| entry.added >= since)
+            .collect())
+    }
+
+    /// Every run, the newest first, by its file alone, which is read once it is asked for. One that does not read is left
+    /// out with a warning.
+    pub fn newest(&self) -> Result<impl Iterator<Item = Entry> + use<>, RunsError> {
+        let runs = self.clone();
+        let read = move |id| {
+            Runs::read(&runs.file(id, "json"))
+                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::newest: a run is left out"))
+                .ok()
+                .flatten()
+        };
+        Ok(self.ids()?.into_iter().rev().filter_map(read))
+    }
+
+    /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same
+    /// repository, lane and words that came to an end of their own, quiet ones aside. None with fewer than
+    /// [`USUAL_FROM`] of them within the last [`USUAL_BACK`] numbers.
+    pub fn usual(&self, what: &What) -> Result<Option<SignedDuration>, RunsError> {
+        let mut took = Vec::new();
+        let ids = self.ids()?;
+        let newest = ids.last().copied().unwrap_or_default();
+        for id in ids
+            .into_iter()
+            .rev()
+            .take_while(|id| id + USUAL_BACK > newest)
+        {
+            match Runs::read::<Entry>(&self.file(id, "json")) {
+                Ok(entry) => took.extend(entry.and_then(|entry| entry.took_as(what))),
+                Err(error) => {
+                    tracing::warn!(id, %error, "co_run::runs::Runs::usual: a run is left out")
+                }
+            }
+            if took.len() == USUAL_OF {
+                break;
+            }
+        }
+        took.sort_unstable();
+        Ok(took
+            .get(took.len() / 2)
+            .copied()
+            .filter(|_| took.len() >= USUAL_FROM))
     }
 
     /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no
     /// task. `over` is what the caller found over before.
-    pub fn queued(&self, owner: &str, over: &mut Over) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
-        let seen = self.only(|id| !over.0.contains_key(&id))?;
+    pub fn queued(
+        &self,
+        owner: &str,
+        over: &mut Over,
+    ) -> Result<BTreeSet<Option<TaskId>>, RunsError> {
+        let seen = self.only(self.settled(), |id| !over.0.contains_key(&id))?;
         seen.iter().for_each(|run| over.keep(run));
-        let stands = |state: &State| matches!(state, State::Waiting | State::AtLock | State::Running);
+        let stands = |state: &State| {
+            matches!(state, State::Waiting | State::AtLock | State::Running)
+        };
         let of = seen.into_iter().filter(|run| stands(&run.state));
-        let of = of.map(|run| run.entry.what).filter(|what| what.owner == owner);
+        let of = of
+            .map(|run| run.entry.what)
+            .filter(|what| what.owner == owner);
         Ok(of.map(|what| what.task).collect())
     }
 
-    /// The runs whose number `asked` names, as [`Runs::all`] reads them; no other run's file is opened.
-    pub fn only(&self, asked: impl Fn(u64) -> bool) -> Result<Vec<Seen>, RunsError> {
-        let read = self.ids()?.into_iter().filter(|id| asked(*id)).filter_map(|id| {
+    /// The runs from number `from` on that `asked` names, as [`Runs::all`] reads them; no other run's file is opened.
+    pub fn only(
+        &self,
+        from: u64,
+        asked: impl Fn(u64) -> bool,
+    ) -> Result<Vec<Seen>, RunsError> {
+        Ok(self.read_each(self.ids_from(from)?.into_iter().filter(|id| asked(*id))))
+    }
+
+    /// The runs of `ids`; one that does not read is left out with a warning.
+    fn read_each(&self, ids: impl IntoIterator<Item = u64>) -> Vec<Seen> {
+        let read = ids.into_iter().filter_map(|id| {
             self.one(id)
-                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::only: a run is left out"))
+                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::read_each: a run is left out"))
                 .ok()
         });
-        Ok(read.collect())
+        read.collect()
     }
 
     /// Where `mine` stands in a lane of `places`. Two runs of one clone never go at once on this machine, so each clone
     /// that runs or goes first in the lane takes one place, however many runs it has. On another machine each run has a
-    /// place apart, and [`Parts::fair`] says whose turn is next. `over` is what `mine` found over before.
-    pub fn standing(&self, mine: &Entry, places: NonZeroUsize, over: &mut Over) -> Result<Standing, RunsError> {
+    /// place apart, and [`Parts::fair`] says whose turn is next. A quiet run goes once no
+    /// other one does on this machine. `over` is what `mine` found over before.
+    pub fn standing(
+        &self,
+        mine: &Entry,
+        places: NonZeroUsize,
+        over: &mut Over,
+    ) -> Result<Standing, RunsError> {
         let (mut ahead, mut unread) = (Vec::new(), Vec::new());
         let mut taken = BTreeSet::new();
         let mut others = Vec::new();
-        for id in self.ids()?.into_iter().filter(|id| *id != mine.id) {
+        let settled = self.settled();
+        for id in self
+            .ids_from(settled)?
+            .into_iter()
+            .filter(|id| *id != mine.id)
+        {
             if let Some(known) = over.0.get(&id) {
                 others.extend(known.clone());
             } else if let Ok(seen) = self.one(id) {
@@ -478,7 +884,11 @@ impl Runs {
         }
         for Seen { entry, alive, .. } in others {
             let same_lane = entry.what.lane == mine.what.lane;
-            let alone = (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
+            let alone =
+                (entry.what.alone || mine.what.alone) && entry.what.lane != Lane::Away;
+            // Those that wait are no bar: one decides at a time, and the next then sees who started.
+            let alone = alone
+                || mine.quiet && entry.started.is_some() && entry.what.lane != Lane::Away;
             if !alive
                 || entry.shut.is_some()
                 || !(same_lane || alone)
@@ -496,7 +906,9 @@ impl Runs {
             });
         }
         // The one that goes last of all comes first.
-        ahead.sort_by_key(|Ahead { entry, .. }| Reverse((entry.started.is_none(), parts.place(entry))));
+        ahead.sort_by_key(|Ahead { entry, .. }| {
+            Reverse((entry.started.is_none(), parts.place(entry)))
+        });
         let lane = |Ahead { entry, .. }: &Ahead| (entry.id, entry.what.lane);
         if !unread.is_empty() {
             // Nobody knows what such a run is, so any end counts.
@@ -507,7 +919,10 @@ impl Runs {
             let last = lane(last);
             // Once its owner's earlier parts are taken out `mine` is no further part, and goes in front.
             let earlier = |Ahead { entry, .. }: &&Ahead| {
-                parts.further(mine) && entry.what.alone && entry.what.owner == mine.what.owner && entry.id != last.0
+                parts.further(mine)
+                    && entry.what.alone
+                    && entry.what.owner == mine.what.owner
+                    && entry.id != last.0
             };
             let mut before = vec![last];
             before.extend(ahead.iter().filter(earlier).map(lane));
@@ -515,41 +930,51 @@ impl Runs {
         }
         let mut clones = BTreeSet::new();
         // Each clone's last run: the clone holds its place until that one is gone.
-        let lasts = ahead.iter().filter(|run| clones.insert(&run.entry.what.clone));
+        let lasts = ahead
+            .iter()
+            .filter(|run| clones.insert(&run.entry.what.clone));
         let lasts: Vec<_> = lasts.take(places.get()).map(lane).collect();
         if lasts.len() == places.get() {
             // As many clones as there are places, so one of these goes before `mine` does, whatever else ends.
             return Ok(Standing::Behind(lasts));
         }
         let free = (1..=places.get()).find(|place| !taken.contains(place));
-        Ok(free.map_or_else(|| Standing::Behind(ahead.iter().map(lane).collect()), Standing::First))
+        Ok(free.map_or_else(
+            || Standing::Behind(ahead.iter().map(lane).collect()),
+            Standing::First,
+        ))
     }
 
     /// A try of run `id` on another machine that begins at `at`, for when that runs nothing of it.
     pub(crate) fn shut(&self, id: u64, at: At) -> Result<Shut, RunsError> {
-        let newest = self.ids()?.last().copied().unwrap_or(id);
-        let others = self.only(|other| other != id)?.into_iter();
-        let others = others.filter(|seen| seen.state.open() && seen.entry.what.lane == Lane::Away);
+        let newest = self.ids_from(id)?.last().copied().unwrap_or(id);
+        let others = self
+            .unsettled()?
+            .into_iter()
+            .filter(|seen| seen.entry.id != id);
+        let others =
+            others.filter(|seen| seen.state.open() && seen.entry.what.lane == Lane::Away);
         let others = others.map(|seen| seen.entry.id).collect();
         Ok(Shut { at, newest, others })
     }
 
     /// `tried` as one that ended at `at`: a run that was added meanwhile is one of the others.
     pub(crate) fn refused(&self, tried: Shut, at: At) -> Result<Shut, RunsError> {
-        let ids = self.ids()?;
+        let added = self.ids_from(tried.newest + 1)?;
+        let newest = added.last().copied().unwrap_or(tried.newest);
         let mut others = tried.others;
-        others.extend(ids.iter().filter(|id| **id > tried.newest));
-        let newest = ids.last().copied().unwrap_or(tried.newest);
+        others.extend(added);
         Ok(Shut { at, newest, others })
     }
 
     /// Whether the other machine may answer since that try: a run was added, or one of the others ended there.
     pub(crate) fn answers(&self, shut: &Shut) -> Result<bool, RunsError> {
-        let newer = self.ids()?.last().is_some_and(|last| *last > shut.newest);
+        let newer = !self.ids_from(shut.newest + 1)?.is_empty();
         let ran = |Seen { entry, state, .. }: &Seen| {
-            entry.what.lane == Lane::Away && matches!(state, State::Ended(End::Passed | End::Failed(_)))
+            entry.what.lane == Lane::Away
+                && matches!(state, State::Ended(End::Passed | End::Failed(_)))
         };
-        Ok(newer || self.only(|id| shut.others.contains(&id))?.iter().any(ran))
+        Ok(newer || self.read_each(shut.others.iter().copied()).iter().any(ran))
     }
 
     /// Waits until the process of run `id`, and what a dead one started, is gone, or until the run leaves `lane` or
@@ -561,7 +986,8 @@ impl Runs {
     /// Waits until the process of run `id`, and what a dead one started, is gone, or until `moved` holds for it.
     fn left(&self, id: u64, moved: impl Fn(&Entry) -> bool) -> Result<(), RunsError> {
         let path = self.file(id, "lock");
-        let Some(lock) = File::open(&path).if_there().map_err(RunsError::io(&path))? else {
+        let Some(lock) = File::open(&path).if_there().map_err(RunsError::io(&path))?
+        else {
             return Ok(());
         };
         // Its file is read after the lock is opened: a run that moved between the two shows it here.
@@ -583,13 +1009,21 @@ impl Runs {
 
     /// Takes run `id` out: its process and all it started end, by force once they had `grace`, in a command [`GRACE`].
     /// False when something it started goes on, outside its group.
-    pub fn take_out(&self, id: u64, out: &Out, grace: Duration) -> Result<bool, RunsError> {
+    pub fn take_out(
+        &self,
+        id: u64,
+        out: &Out,
+        grace: Duration,
+    ) -> Result<bool, RunsError> {
         let order = self.order()?;
         let seen = self.one(id)?;
         if !seen.state.open() {
-            return Err(RunsError::Over { id, state: seen.state });
+            return Err(RunsError::Over {
+                id,
+                state: seen.state,
+            });
         }
-        Runs::json(&self.file(id, "out"), out)?;
+        self.put_out(id, out)?;
         drop(order);
         // A process that has not written its number yet finds the file at its turn.
         let Some(process) = seen.entry.process else {
@@ -610,11 +1044,15 @@ impl Runs {
                 Ok(()) => {}
                 // Nobody of the group lives: macOS answers PERM while a dead one is not yet collected.
                 Err(Errno::SRCH | Errno::PERM) => return Ok(!self.one(id)?.alive),
-                Err(error) => return Err(RunsError::io(&self.file(id, "lock"))(error.into())),
+                Err(error) => {
+                    return Err(RunsError::io(&self.file(id, "lock"))(error.into()))
+                }
             }
             let (runs, lane) = (self.clone(), seen.entry.what.lane);
             let (told, gone) = mpsc::channel();
-            thread::spawn(move || told.send(runs.left(id, |entry| entry.what.lane != lane)));
+            thread::spawn(move || {
+                told.send(runs.left(id, |entry| entry.what.lane != lane))
+            });
             if gone.recv_timeout(grace).is_ok() {
                 return Ok(true);
             }

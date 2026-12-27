@@ -1,22 +1,46 @@
 //! `status.md`: a task's state for a reader on GitHub.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::{Cell as _, PullRequestRef, Routing, ShortSha, Subject};
+use co_core::{
+    At,
+    Cell as _,
+    ChangeName,
+    NamesChange,
+    PrHelped,
+    PullRequestRef,
+    Routing,
+    ShortSha,
+    Subject,
+};
 use indexmap::IndexSet;
 
-use super::{Carries, Task};
+use super::{
+    Carries,
+    Task,
+};
 
 impl Task {
-    /// A PR's review thread inside its task folder: `threads/<owner>-<repo>-<n>.md`.
-    pub fn thread_path(pr: &PullRequestRef) -> String {
-        format!("threads/{}-{}.md", pr.repo.as_str().replace('/', "-"), pr.number)
+    /// A change's review thread inside its task folder: `threads/C-<n>.md`, a PR's `threads/<owner>-<repo>-<n>.md`.
+    pub fn thread_path(name: &impl NamesChange) -> String {
+        match name.name() {
+            ChangeName::Number(number) => format!("threads/{number}.md"),
+            ChangeName::PullRequest(PullRequestRef { repo, number }) => {
+                format!("threads/{}-{number}.md", repo.as_str().replace('/', "-"))
+            }
+        }
     }
 
     /// `status.md`: its step, route, repos, pin, steps, members, triage answers, verdicts by subject with each PR's
     /// turn as `carry` decides which verdicts count. A turn the carry cannot tell reads as not known.
-    pub fn status<C: Carries + ?Sized>(&self, routing: &Routing, carry: &mut C) -> String {
+    pub fn status<C: Carries + ?Sized>(
+        &self,
+        routing: &Routing,
+        carry: &mut C,
+    ) -> String {
         let mut page = Page {
             task: self,
             lines: Vec::new(),
@@ -29,16 +53,33 @@ impl Task {
         page.lines.join("\n") + "\n"
     }
 
+    /// A help in its PR's thread: when, who, how long and what; the file's title first in a new file.
+    pub(crate) fn help_entry(at: At, help: &PrHelped, new: bool) -> String {
+        let start = Task::thread_title(&help.url, new);
+        format!("{start}\n## {at} · helped by {help}\n")
+    }
+
+    /// The first line of the thread of `pr`, where its file is `new`.
+    fn thread_title(pr: &impl fmt::Display, new: bool) -> String {
+        match new {
+            true => format!("# {pr}\n"),
+            false => String::new(),
+        }
+    }
+
     /// One entry of a PR's thread: its header, then `text` as written; the file's title first in a new file.
-    pub(crate) fn thread_entry(&self, entry: &super::Entry<'_>, text: &str, new: bool) -> String {
-        let start = if new {
-            format!("# {}\n", entry.subject())
-        } else {
-            String::new()
-        };
+    pub(crate) fn thread_entry(
+        &self,
+        entry: &super::Entry<'_>,
+        text: &str,
+        new: bool,
+    ) -> String {
+        let start = Task::thread_title(entry.subject(), new);
         let header = self.heading(entry);
         // White space, and the four separators U+001C to U+001F, which Unicode does not count as white space.
-        match text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)) {
+        match text.trim_matches(|c: char| {
+            c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+        }) {
             "" => format!("{start}\n{header}\n"),
             text => format!("{start}\n{header}\n\n{text}\n"),
         }
@@ -53,7 +94,8 @@ struct Page<'t> {
 
 impl Page<'_> {
     fn text(&mut self, lines: &[&str]) {
-        self.lines.extend(lines.iter().map(|line| (*line).to_owned()));
+        self.lines
+            .extend(lines.iter().map(|line| (*line).to_owned()));
     }
 
     fn state(&mut self) {
@@ -61,7 +103,9 @@ impl Page<'_> {
         let route = match &task.route {
             None => "not yet".to_owned(),
             Some(route) if route.agree.is_empty() => route.name.to_string(),
-            Some(route) => format!("{}, agreement from {}", route.name, route.agree.join(", ")),
+            Some(route) => {
+                format!("{}, agreement from {}", route.name, route.agree.join(", "))
+            }
         };
         let pin = match &task.pin {
             Some(pin) => format!("company `{pin}`"),
@@ -83,10 +127,17 @@ impl Page<'_> {
     }
 
     fn steps(&mut self) {
-        self.text(&["", "## Steps", "", "| at | step | by | note |", "|---|---|---|---|"]);
+        self.text(&[
+            "",
+            "## Steps",
+            "",
+            "| at | step | by | note |",
+            "|---|---|---|---|",
+        ]);
         for step in &self.task.steps {
             let (at, by, note) = (&step.at, &step.session, Cell(&step.note));
-            self.lines.push(format!("| {at} | {} | {by} | {note} |", step.step));
+            self.lines
+                .push(format!("| {at} | {} | {by} | {note} |", step.step));
         }
     }
 
@@ -106,12 +157,15 @@ impl Page<'_> {
                 .get(member)
                 .map(|repos| repos.join(", "))
                 .unwrap_or_default();
-            self.lines.push(format!("| {role} | {member} | {name} | {repos} |"));
+            self.lines
+                .push(format!("| {role} | {member} | {name} | {repos} |"));
         }
     }
 
     fn triage(&mut self, routing: &Routing) {
-        let Some(route) = &self.task.route else { return };
+        let Some(route) = &self.task.route else {
+            return
+        };
         self.text(&["", "## Triage", "", "| question | answer |", "|---|---|"]);
         let asks: BTreeMap<&str, &str> = routing
             .questions
@@ -128,7 +182,8 @@ impl Page<'_> {
     fn verdicts<C: Carries + ?Sized>(&mut self, carry: &mut C) {
         let task = self.task;
         let judged = task.verdicts().map(|v| v.body.subject.clone());
-        let subjects: IndexSet<Subject> = task.prs.keys().map(Subject::from).chain(judged).collect();
+        let subjects: IndexSet<Subject> =
+            task.prs.keys().map(Subject::from).chain(judged).collect();
         if subjects.is_empty() {
             return;
         }
@@ -142,11 +197,16 @@ impl Page<'_> {
         for subject in subjects {
             let pr = subject.pull_request();
             let author = match pr.and_then(|pr| task.prs.get(pr)) {
-                Some(author) => format!(" (author {})", task.names.get(author).unwrap_or(author)),
+                Some(author) => {
+                    format!(" (author {})", task.names.get(author).unwrap_or(author))
+                }
                 None => String::new(),
             };
-            self.lines
-                .extend([String::new(), format!("### {subject}{author}"), String::new()]);
+            self.lines.extend([
+                String::new(),
+                format!("### {subject}{author}"),
+                String::new(),
+            ]);
             if let Some(pr) = pr {
                 let waiting = turns.turn(pr).map_or_else(
                     |error| {

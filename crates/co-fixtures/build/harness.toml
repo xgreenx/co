@@ -4,7 +4,6 @@ work = "company-work/moss-1"
 
 [member.ruby-1]
 work = "company-work/ruby-1"
-postgres = true
 
 [member.amber-1]
 work = "company-work/amber-1"

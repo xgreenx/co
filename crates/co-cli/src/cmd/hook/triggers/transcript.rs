@@ -1,10 +1,17 @@
 //! The events of a transcript's lines, for a replay of the rules.
 
-use std::io::{self, BufRead};
-use std::ops::Range;
+use std::{
+    io::{
+        self,
+        BufRead,
+    },
+    ops::Range,
+};
 
-use crate::cmd::hook::triggers::entry::Lines;
-use crate::cmd::hook::triggers::event::Event;
+use crate::cmd::hook::triggers::{
+    entry::Lines,
+    event::Event,
+};
 
 /// A transcript's lines from the first one wanted, read one entry at a time.
 pub(crate) struct Transcript<R> {
@@ -37,7 +44,9 @@ impl<R: BufRead> Transcript<R> {
                 continue;
             }
             let entry = self.transcript.entry();
-            let events = entry.map(|entry| entry.events(line, &mut self.transcript.pending, &mut self.said));
+            let events = entry.map(|entry| {
+                entry.events(line, &mut self.transcript.pending, &mut self.said)
+            });
             return Ok(Some(events.unwrap_or_default()));
         }
     }

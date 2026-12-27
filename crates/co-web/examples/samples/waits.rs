@@ -1,24 +1,80 @@
 //! `page.waits`: what waits on the owner.
 
-use std::path::Path;
-use std::sync::Arc;
+use std::{
+    path::Path,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::details::Details;
-use co_core::{Acts, Blocker, Config, Doer, Refusal, Sha};
-use co_github::{ActError, Acting, Before, HeldBack, MergeMethod, Seen};
-use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
-use co_messages::messages::record::{Awaited, Record};
-use co_messages::messages::room::Room;
-use co_messages::msg::buttons::KeptButtons;
-use co_messages::msg::press::{Busy, Looks, Pressing, Waiting};
-use co_messages::send::Secrets;
-use co_messages::word::Words;
-use co_page::waits::{OnOwner, OwnerWaits};
+use co_core::{
+    Acts,
+    Blocker,
+    Doer,
+    PullRequestRef,
+    Refusal,
+    Sha,
+    StaffLimits,
+    daemon::Serves as _,
+    details::Details,
+};
+use co_fixtures::settings::settings;
+use co_github::{
+    ActError,
+    Acting,
+    Before,
+    HeldBack,
+    MergeMethod,
+    Seen,
+};
+use co_messages::{
+    button::{
+        Act,
+        Buttons,
+        Doing,
+        Shown,
+        ShownPart,
+        fixed::Look,
+    },
+    messages::{
+        record::{
+            Awaited,
+            Record,
+        },
+        room::Room,
+    },
+    msg::{
+        buttons::KeptButtons,
+        press::{
+            Busy,
+            Looks,
+            Pressing,
+            Waiting,
+        },
+        requests::{
+            Asked,
+            KeptRequests,
+            Stood,
+        },
+    },
+    send::Secrets,
+    word::Words,
+};
+use co_page::waits::{
+    OnOwner,
+    OwnerWaits,
+};
 
-use crate::talk::Led;
-use crate::{Build, Company, HEAD, Hand, LEAD, MEMBERS, NOW, Outcome, TASKS};
+use crate::{
+    Build,
+    Company,
+    HEAD,
+    Hand,
+    LEAD,
+    MEMBERS,
+    NOW,
+    Outcome,
+    TASKS,
+    talk::Led,
+};
 
 /// GitHub as the button finds it: the pull request can be merged. Nobody presses, and no credential is known.
 struct Ready;
@@ -41,6 +97,26 @@ impl Looks for Ready {
 
     fn mended(&self, _: &Act) -> Result<Option<Sha>, Refusal> {
         Ok(None)
+    }
+}
+
+impl KeptRequests for Ready {
+    fn stood(&self, _: &PullRequestRef) -> Option<Stood> {
+        let told = NOW.parse().ok()?;
+        Some(Stood {
+            since: told,
+            read: told,
+        })
+    }
+
+    fn look(&self, act: &Act) -> Result<Option<Look>, Refusal> {
+        Looks::look(self, act).map(Some)
+    }
+
+    fn ask(&self, _: &PullRequestRef) {}
+
+    fn moves(&self) -> u64 {
+        0
     }
 }
 
@@ -78,6 +154,8 @@ impl Company {
             clock: Arc::new(Hand::at(NOW)?),
             acts: Arc::new(Acts::read(Path::new("no such file"), false)?),
             looks: Arc::new(Ready),
+            requests: Arc::new(Ready),
+            asked: Asked::default(),
             acting: Arc::new(Ready),
             secrets: Arc::new(Ready),
             busy: Busy::default(),
@@ -121,7 +199,12 @@ fn sundays() -> Outcome<Awaited> {
             holds: vec!["T-0001/Calendar".parse()?, "dev-1".parse()?],
             his: None,
         }),
-        ..item(1, LEAD, "2026-05-04T09:30:00+00:00", "Offer delivery on Sundays?")?
+        ..item(
+            1,
+            LEAD,
+            "2026-05-04T09:30:00+00:00",
+            "Offer delivery on Sundays?",
+        )?
     })
 }
 
@@ -172,23 +255,37 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         recommend: "the one by the sea".into(),
         details: None,
     };
-    company.log("T-0002", "2026-05-04T10:30:00+00:00", "local_dev", town.into())?;
+    company.log(
+        "T-0002",
+        "2026-05-04T10:30:00+00:00",
+        "local_dev",
+        town.into(),
+    )?;
     let room = company.room(vec![
         Record::Awaited(sundays()?),
         Record::Awaited(calendar()?),
-        Record::Awaited(item(3, "local_gone", "2026-05-03T10:00:00+00:00", "Order new paper")?),
-        Record::Awaited(item(4, LEAD, "2026-05-03T11:00:00+00:00", "Open the shop of T-0008?")?),
+        Record::Awaited(item(
+            3,
+            "local_gone",
+            "2026-05-03T10:00:00+00:00",
+            "Order new paper",
+        )?),
+        Record::Awaited(item(
+            4,
+            LEAD,
+            "2026-05-03T11:00:00+00:00",
+            "Open the shop of T-0008?",
+        )?),
     ])?;
-    let approvals = Config::load(&Build::compiled())?.approvals;
     let clock = Arc::new(Hand::at(NOW)?);
     let words = Words::open(
         &company.home.path().join("words"),
         Arc::new(Led),
-        approvals,
+        settings(StaffLimits::default()),
         clock.clone(),
     );
     let route = OwnerWaits {
-        store: Arc::clone(company.store().reading()),
+        ledger: company.ledger(),
         buttons: Some(company.buttons(&room)?),
         room,
         words: Arc::new(words),

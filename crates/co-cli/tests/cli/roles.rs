@@ -3,27 +3,78 @@
 //! which starts no git and writes nothing; the keep lines a sync drops, a member's earlier pin among them; and what its
 //! command line refuses. A `git`, `gh` and `python3` first on PATH log every one co starts.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::io::ErrorKind;
-use std::os::unix::fs::{MetadataExt, symlink};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::slice;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    io::ErrorKind,
+    os::unix::fs::{
+        MetadataExt,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+    slice,
+};
 
-use co_cli::main_head::MainHead;
-use co_core::company::CHECKOUT;
-use co_core::company::REPOSITORY;
-use co_core::{AskedMethod, Assigned, At, Build, Changed, Config, Env, Ruling};
-use co_fixtures::github::Repo;
-use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
-use co_fixtures::tasks::{TaskFolder, commit_id, session};
-use co_fixtures::{Prepared, Program};
-use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
-use co_store::log::LogRow as _;
-use co_store::origin::NAMED;
-use co_store::roster::{Change, FOLDER};
+use co_cli::main_head::{
+    MainHead,
+    MainSettings,
+};
+use co_core::{
+    AskedMethod,
+    Assigned,
+    At,
+    Build,
+    Changed,
+    Config,
+    Env,
+    Ruling,
+    company::{
+        CHECKOUT,
+        REPOSITORY,
+    },
+};
+use co_fixtures::{
+    Prepared,
+    Program,
+    github::Repo,
+    roles::{
+        ORG,
+        REVIEWER,
+        ROLES,
+        THINKING,
+    },
+    tasks::{
+        TaskFolder,
+        commit_id,
+        session,
+    },
+};
+use co_page::merges::MergesAlone as _;
+use co_roles::roles::{
+    Catalog,
+    Checkout,
+    Compose,
+    EXPORT,
+    PROMPTS,
+    Personality,
+};
+use co_store::{
+    log::LogRow as _,
+    origin::NAMED,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    settings::{
+        Settings,
+        SettingsSet,
+    },
+};
 use tempfile::TempDir;
 
 use crate::done::Done;
@@ -90,9 +141,17 @@ impl World {
         root.init("main");
         let address = format!("https://github.com/{REPOSITORY}.git");
         root.run(&["remote", "add", "origin", &address]);
-        root.run(&["config", &format!("url.{}.insteadOf", root.display()), &address]);
+        root.run(&[
+            "config",
+            &format!("url.{}.insteadOf", root.display()),
+            &address,
+        ]);
         let catalog = Catalog::load(&Build::at(root.join("build")))?;
-        let personality = Personality::new(&root, catalog.pin.clone(), Some(remote.display().to_string()));
+        let personality = Personality::new(
+            &root,
+            catalog.texts.clone(),
+            Some(remote.display().to_string()),
+        )?;
         personality.sync()?;
         Compose {
             root: &root,
@@ -141,7 +200,11 @@ impl World {
     /// PATH with the logging tools first.
     fn path(&self) -> String {
         let shims = self.dir.path().join("shims");
-        format!("{}:{}", shims.display(), std::env::var("PATH").unwrap_or_default())
+        format!(
+            "{}:{}",
+            shims.display(),
+            std::env::var("PATH").unwrap_or_default()
+        )
     }
 
     /// `co <args>` as a member runs it in the company checkout on the task store.
@@ -190,9 +253,9 @@ impl World {
             harness: "claude".to_owned(),
         };
         let line = hired.line()?;
-        self.tasks
-            .store()
-            .write(|write| write.add_lines(FOLDER, &[line], "staff hire"))?;
+        self.tasks.store().write(|write| {
+            write.add_lines(FOLDER, slice::from_ref(&line), "staff hire")
+        })?;
         Ok(())
     }
 
@@ -257,7 +320,10 @@ impl World {
     /// The keep list: each pin with the tasks that keep it.
     fn kept(&self) -> Outcome<Vec<(String, Vec<String>)>> {
         let kept = Checkout(self.root.clone()).kept()?;
-        Ok(kept.into_iter().map(|(pin, tasks)| (pin.to_string(), tasks)).collect())
+        Ok(kept
+            .into_iter()
+            .map(|(pin, tasks)| (pin.to_string(), tasks))
+            .collect())
     }
 }
 
@@ -271,11 +337,23 @@ fn snapshot(folder: &Path) -> Outcome<Snapshot> {
         for entry in fs::read_dir(&next)? {
             let path = entry?.path();
             let meta = fs::symlink_metadata(&path)?;
-            let target = meta.is_symlink().then(|| fs::read_link(&path)).transpose()?;
+            let target = meta
+                .is_symlink()
+                .then(|| fs::read_link(&path))
+                .transpose()?;
             if meta.is_dir() {
                 folders.push(path.clone());
             }
-            found.insert(path, (meta.len(), meta.mode(), meta.mtime(), meta.mtime_nsec(), target));
+            found.insert(
+                path,
+                (
+                    meta.len(),
+                    meta.mode(),
+                    meta.mtime(),
+                    meta.mtime_nsec(),
+                    target,
+                ),
+            );
         }
     }
     Ok(found)
@@ -308,13 +386,19 @@ fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> O
     let world = World::open()?;
     let first = world.sync()?;
     assert_eq!(first.code, Some(0), "{first}");
-    let prompts = world.root.join(EXPORT).join(format!("{}{PROMPTS}", world.pin));
+    let prompts = world
+        .root
+        .join(EXPORT)
+        .join(format!("{}{PROMPTS}", world.pin));
     assert!(prompts.join("developer.md").is_file(), "{first}");
     assert!(
         !world.gits()?.is_empty(),
         "the first sync reads the pin's prompts from git"
     );
-    assert_eq!(world.kept()?, [(world.pin.clone(), vec![world.task.clone()])]);
+    assert_eq!(
+        world.kept()?,
+        [(world.pin.clone(), vec![world.task.clone()])]
+    );
     world.forget_gits()?;
     let before = snapshot(&world.root)?;
     let second = world.sync()?;
@@ -330,6 +414,55 @@ fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> O
     Ok(())
 }
 
+/// A standing member's card at main's head, served by its session alone: a newer head brings the newer card and lets the
+/// earlier pin go. Breaks: take the pin the member kept before; answer a session of nobody on the staff.
+#[test]
+fn a_member_s_card_is_served_at_main_s_head_and_its_path_printed() -> Outcome {
+    let world = World::open()?;
+    let nobody = world.co(&["roles", "card"])?;
+    assert_eq!(
+        (nobody.code, nobody.stdout.as_str()),
+        (Some(1), ""),
+        "{nobody}"
+    );
+    assert!(nobody.stderr.contains("no standing member"), "{nobody}");
+    world.hire("dev-1", "dev")?;
+    for newer in [false, true] {
+        let pin = match newer {
+            true => world.commit_again()?,
+            false => world.pin.clone(),
+        };
+        let served = world.co(&["roles", "card"])?;
+        let card = world.prompts(&pin).join("developer.md");
+        assert_eq!(served.stdout, format!("{}\n", card.display()), "{served}");
+        assert!(card.is_file() && served.code == Some(0), "{served}");
+        assert_eq!(world.kept()?, [(pin, vec!["dev-1".to_owned()])]);
+    }
+    Ok(())
+}
+
+/// Main's head has no prompt for the member's role, then none at all. Breaks: print the path of a card that is not
+/// there; or take a pin that did not serve for one that has the card.
+#[test]
+fn a_card_that_main_s_head_lacks_is_refused() -> Outcome {
+    let world = World::open()?;
+    world.hire_as("architect", "arch-1", "dev")?;
+    let refused = |why: &str| -> Outcome {
+        let ran = world.co(&["roles", "card"])?;
+        assert_eq!((ran.code, ran.stdout.as_str()), (Some(1), ""), "{ran}");
+        assert!(ran.stderr.contains(why), "{ran}");
+        Ok(())
+    };
+    refused("has no .claude/agents/architect.md")?;
+    world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
+    world.root.run(&["commit", "-qm", "no prompts"]);
+    world.root.run(&["fetch", "-q", "origin"]);
+    refused(&format!(
+        ".claude/agents is missing at {}",
+        &world.root.head()[..7]
+    ))
+}
+
 /// A pin without role prompts serves none: the sync names what main lacks and says of no folder that it holds them.
 /// Break: name every kept pin's folder.
 #[test]
@@ -341,7 +474,10 @@ fn a_pin_without_role_prompts_is_named_and_never_as_served() -> Outcome {
     let bare = world.root.head();
     let synced = world.sync_as(&bare, &world.task)?;
     assert_eq!(synced.code, Some(1), "{synced}");
-    let lacks = format!(".claude/agents is missing at {}: `co roles gen` writes it", &bare[..7]);
+    let lacks = format!(
+        ".claude/agents is missing at {}: `co roles gen` writes it",
+        &bare[..7]
+    );
     assert!(synced.stdout.contains(&lacks), "{synced}");
     assert!(!synced.stdout.contains("holds the prompts"), "{synced}");
     assert!(!world.prompts(&bare).exists(), "{synced}");
@@ -355,7 +491,10 @@ fn a_sync_fails_when_the_pin_lacks_the_member_s_card() -> Outcome {
     let world = World::open()?;
     world.hire("dev-1", "dev1")?;
     world.hire_as("architect", "arch-1", "arch1")?;
-    let lacks = format!("task pin {} has no .claude/agents/architect.md", &world.pin[..7]);
+    let lacks = format!(
+        "task pin {} has no .claude/agents/architect.md",
+        &world.pin[..7]
+    );
     let assigned = Assigned {
         role: "architect".to_owned(),
         member: "local_dev".to_owned(),
@@ -384,9 +523,14 @@ fn check_and_gen_take_the_checkout_they_are_called_in() -> Outcome {
     let first = world.sync()?;
     assert_eq!(first.code, Some(0), "{first}");
     let tree = fs::canonicalize(world.dir.path())?.join("branch");
-    world
-        .root
-        .run(&["worktree", "add", "-q", "-b", "branch", &tree.display().to_string()]);
+    world.root.run(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "branch",
+        &tree.display().to_string(),
+    ]);
     let card = tree.join(".claude/agents/developer.md");
     let composed = fs::read_to_string(&card)?;
     write(&card, &format!("{composed}<<<<<<< a conflict mark\n"))?;
@@ -421,16 +565,27 @@ fn check_and_gen_take_the_checkout_they_are_called_in() -> Outcome {
 fn show_names_the_checkout_it_reads_to_a_caller_in_another() -> Outcome {
     let world = World::open()?;
     let tree = fs::canonicalize(world.dir.path())?.join("branch");
-    world
-        .root
-        .run(&["worktree", "add", "-q", "-b", "branch", &tree.display().to_string()]);
+    world.root.run(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "branch",
+        &tree.display().to_string(),
+    ]);
     let show = ["roles", "show", "agents/developer.md"];
     let here = world.co(&show)?;
     assert_eq!((here.code, here.stderr.as_str()), (Some(0), ""), "{here}");
     let there = world.co_in(&tree, &show)?;
-    assert_eq!((there.code, &there.stdout), (Some(0), &here.stdout), "{there}");
+    assert_eq!(
+        (there.code, &there.stdout),
+        (Some(0), &here.stdout),
+        "{there}"
+    );
     let (read, own) = (world.root.display(), tree.display());
-    let told = format!("co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co\n");
+    let told = format!(
+        "co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co\n"
+    );
     assert_eq!(there.stderr, told);
     Ok(())
 }
@@ -493,10 +648,15 @@ fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
     world.root.run(&["pack-refs", "--all"]);
     assert_eq!(MainHead::of(&env, &world.root).pin()?, world.pin);
     assert_eq!(world.gits()?, Vec::<String>::new());
-    world.root.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    world
+        .root
+        .run(&["update-ref", "-d", "refs/remotes/origin/main"]);
     assert_eq!(MainHead::of(&env, &world.root).pin()?, world.pin);
     let gits = world.gits()?;
-    assert!(gits.iter().any(|line| line.starts_with("git fetch")), "{gits:?}");
+    assert!(
+        gits.iter().any(|line| line.starts_with("git fetch")),
+        "{gits:?}"
+    );
     Ok(())
 }
 
@@ -513,10 +673,17 @@ fn main_is_fetched_from_the_companys_repository_alone() -> Outcome {
     let root = &world.root;
     let head = MainHead::of(&env, root);
     let company = format!("https://github.com/{REPOSITORY}.git");
-    root.run(&["remote", "set-url", "origin", "https://github.com/someone/else.git"]);
+    root.run(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/someone/else.git",
+    ]);
     let elsewhere = head.newest().map_err(|refused| refused.to_string());
     assert!(
-        elsewhere.as_ref().is_err_and(|why| why.contains("someone/else")),
+        elsewhere
+            .as_ref()
+            .is_err_and(|why| why.contains("someone/else")),
         "{elsewhere:?}"
     );
     root.run(&["remote", "set-url", "origin", &company]);
@@ -524,7 +691,9 @@ fn main_is_fetched_from_the_companys_repository_alone() -> Outcome {
     root.run(&["config", "url./elsewhere.git.insteadOf", &way]);
     let rewritten = head.newest().map_err(|refused| refused.to_string());
     assert!(
-        rewritten.as_ref().is_err_and(|why| why.contains("/elsewhere.git")),
+        rewritten
+            .as_ref()
+            .is_err_and(|why| why.contains("/elsewhere.git")),
         "{rewritten:?}"
     );
     root.run(&["config", "--unset", "url./elsewhere.git.insteadOf"]);
@@ -538,8 +707,13 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     let env = world.env();
     let (root, path) = (&world.root, "build/approvals.toml");
     let head = MainHead::of(&env, root);
-    let absent = head.file(&head.newest()?, path).map_err(|refused| refused.to_string());
-    assert!(absent.as_ref().is_err_and(|why| why.contains(path)), "{absent:?}");
+    let absent = head
+        .file(&head.newest()?, path)
+        .map_err(|refused| refused.to_string());
+    assert!(
+        absent.as_ref().is_err_and(|why| why.contains(path)),
+        "{absent:?}"
+    );
     write(&root.join(path), "one\n")?;
     root.commit_paths(&[path], "approvals");
     root.run(&["switch", "-qc", "topic"]);
@@ -547,6 +721,60 @@ fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
     root.run(&["commit", "-qam", "another"]);
     write(&root.join(path), "three\n")?;
     assert_eq!(head.file(&head.newest()?, path)?, "one\n");
+    Ok(())
+}
+
+/// The page's list of the repositories that merge by themselves asks git once for each commit of origin's main and each
+/// set of settings, and is that of the newest commit. Breaks, each in turn: keep nothing in `MainSettings::repos`; leave
+/// the commit out of what is kept; or leave the settings out.
+#[test]
+fn the_repositories_that_merge_alone_are_read_once_for_each_commit() -> Outcome {
+    let world = World::open()?;
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let sample = Build::compiled();
+    let approvals = sample.text("approvals.toml")?;
+    write(
+        &root.join("build/routing.toml"),
+        &sample.text("routing.toml")?,
+    )?;
+    let names = |repo: &str| -> Outcome {
+        let table = format!(
+            "{approvals}\n[gate.merge.self]\nrepos = [{repo:?}]\nby_hand = [\"gate\"]\n\
+             by_hand_paths = [\"**/Cargo.lock\"]\n"
+        );
+        write(&root.join(path), &table)?;
+        root.commit_paths(&["build"], repo);
+        MainHead::of(&world.env(), root).newest()?;
+        Ok(())
+    };
+    names("acme/app")?;
+    let settings = Settings::of(&sample)?;
+    let alone = MainSettings::of(world.env(), root.clone(), settings.clone());
+    let told = || -> Outcome<(Vec<String>, usize)> {
+        world.forget_gits()?;
+        let repos = alone.repos()?.iter().map(ToString::to_string).collect();
+        Ok((repos, world.gits()?.len()))
+    };
+    let first = told()?;
+    assert_eq!(first.0, ["acme/app"]);
+    assert!(first.1 > 0, "{first:?}");
+    assert_eq!(told()?, (vec!["acme/app".to_owned()], 0));
+    names("acme/site")?;
+    let next = told()?;
+    assert_eq!(next.0, ["acme/site"]);
+    assert!(next.1 > 0, "{next:?}");
+    let build = TempDir::new()?;
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(format!("{}/.", sample.path().display()))
+        .arg(build.path())
+        .status()?;
+    assert!(copied.success(), "{copied}");
+    let limits = format!("# Read anew.\n{}", sample.text("limits.toml")?);
+    write(&build.path().join("limits.toml"), &limits)?;
+    settings.take(SettingsSet::of(&Build::at(build.path()))?)?;
+    assert!(told()?.1 > 0, "the settings moved");
+    assert_eq!(told()?.1, 0);
     Ok(())
 }
 
@@ -561,7 +789,10 @@ fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
     let sample = Build::compiled();
     let (loaded, approvals) = (Config::load(&sample)?, sample.text("approvals.toml")?);
     let (paths, routing) = ("build/routing.toml", sample.text("routing.toml")?);
-    let (row, gate) = (r#"globs = ["build/approvals.toml", "#, r#"globs = ["docs/gate.md", "#);
+    let (row, gate) = (
+        r#"globs = ["build/approvals.toml", "#,
+        r#"globs = ["docs/gate.md", "#,
+    );
     assert!(routing.contains(row), "{row}");
     let method = |asked: &str| {
         let row = r#""ada/company" = "squash""#;
@@ -600,7 +831,8 @@ fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
 /// Y-h: a member moved to a new pin drops its old one when nobody else names it, and keeps it while another member
 /// does. Break: keep every pin a member synced, or drop a pin another member still names.
 #[test]
-fn a_member_moved_to_a_new_pin_drops_its_old_one_unless_another_member_keeps_it() -> Outcome {
+fn a_member_moved_to_a_new_pin_drops_its_old_one_unless_another_member_keeps_it()
+-> Outcome {
     let world = World::open()?;
     world.hire("dev-1", "dev1")?;
     world.hire("dev-2", "dev2")?;
@@ -619,7 +851,10 @@ fn a_member_moved_to_a_new_pin_drops_its_old_one_unless_another_member_keeps_it(
             (new.clone(), vec!["dev-1".to_owned()])
         ]
     );
-    assert!(world.prompts(&old).join("developer.md").is_file(), "{moved}");
+    assert!(
+        world.prompts(&old).join("developer.md").is_file(),
+        "{moved}"
+    );
     let both = world.sync_as(&new, "dev-2")?;
     assert_eq!(both.code, Some(0), "{both}");
     assert_eq!(
@@ -643,7 +878,10 @@ fn a_sync_drops_the_keep_lines_no_open_task_or_standing_member_names() -> Outcom
             .contains("dropped 1 keep lines no open task or standing member names"),
         "{ran}"
     );
-    assert_eq!(world.kept()?, [(world.pin.clone(), vec![world.task.clone()])]);
+    assert_eq!(
+        world.kept()?,
+        [(world.pin.clone(), vec![world.task.clone()])]
+    );
     Ok(())
 }
 
@@ -653,7 +891,10 @@ fn release_needs_a_flag() -> Outcome {
     let world = World::open()?;
     let ran = world.co(&["roles", "release"])?;
     assert_eq!(ran.code, Some(2), "{ran}");
-    assert!(ran.stderr.contains("--task") && ran.stderr.contains("--work"), "{ran}");
+    assert!(
+        ran.stderr.contains("--task") && ran.stderr.contains("--work"),
+        "{ran}"
+    );
     Ok(())
 }
 
@@ -674,7 +915,15 @@ fn brief_and_review_refuse_to_run_without_the_task_pin() -> Outcome {
             "--manager",
             "local_abc",
         ][..],
-        &["roles", "review", pr, "--name", "review-5", "--manager", "local_abc"],
+        &[
+            "roles",
+            "review",
+            pr,
+            "--name",
+            "review-5",
+            "--manager",
+            "local_abc",
+        ],
     ] {
         let ran = world.co(args)?;
         assert_eq!(ran.code, Some(2), "{ran}");

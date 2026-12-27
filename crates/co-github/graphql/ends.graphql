@@ -1,0 +1,3 @@
+# The commit of its base that GitHub compares a PR with, its head, and how many files GitHub counts between the two: what
+# a copy of the repository is asked by, and held to.
+fragment Ends on PullRequest { baseRefOid headRefOid changedFiles }

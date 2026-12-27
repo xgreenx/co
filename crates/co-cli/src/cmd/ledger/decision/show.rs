@@ -3,12 +3,22 @@
 use std::fmt;
 
 use clap::Args;
-use co_core::company::OWNER;
-use co_core::{DecisionId, Refusal};
-use co_ledger::decisions::{Decision, Hold, Ledger, Moment};
+use co_core::{
+    DecisionId,
+    Refusal,
+    company::OWNER,
+};
+use co_ledger::decisions::{
+    Decision,
+    Hold,
+    Ledger,
+    Moment,
+};
 
-use crate::cmd::ledger::Office;
-use crate::cmd::word::Quoted;
+use crate::cmd::{
+    ledger::Office,
+    word::Quoted,
+};
 
 /// `co decision show`.
 #[derive(Debug, Args)]
@@ -30,9 +40,9 @@ impl DecisionShow {
     /// The decision whole, and whether it holds at this moment.
     pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         let ledger = Ledger::of(office.store)?;
-        let decision = ledger
-            .recorded(self.id)
-            .ok_or_else(|| Refusal::new(format!("{} is no decision of the ledger", self.id)))?;
+        let decision = ledger.recorded(self.id).ok_or_else(|| {
+            Refusal::new(format!("{} is no decision of the ledger", self.id))
+        })?;
         if let Some(task) = decision.reaches_only() {
             office.shown(&self.id.to_string(), &task.parse()?)?;
         }
@@ -63,6 +73,9 @@ impl fmt::Display for Whole<'_> {
             write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;
         }
         writeln!(f, "Settles: {}", decision.settles)?;
+        for point in decision.points() {
+            writeln!(f, "Point {point}")?;
+        }
         if let Some(keeps) = &decision.keeps {
             writeln!(f, "Keeps for {OWNER}: {keeps}")?;
         }

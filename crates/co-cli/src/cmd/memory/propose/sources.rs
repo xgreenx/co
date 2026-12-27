@@ -1,13 +1,34 @@
 //! Where a note's source stands, and whether the words it quotes stand there.
 
-use co_core::daemon::{Daemon, ask};
-use co_core::{DecisionId, Refusal};
+use co_core::{
+    DecisionId,
+    Refusal,
+    daemon::{
+        Daemon,
+        ask,
+    },
+};
 use co_github::github::GitHub;
-use co_ledger::decisions::{Ledger, Unit};
-use co_ledger::notes::{Quotation, Source};
-use co_messages::envelope::{MessageId, ShowRoute};
+use co_ledger::{
+    decisions::{
+        Ledger,
+        Unit,
+    },
+    notes::{
+        Quotation,
+        Source,
+    },
+};
+use co_messages::envelope::{
+    MessageId,
+    ShowRoute,
+};
 
-use super::answers::{Field, Said, Wrong};
+use super::answers::{
+    Field,
+    Said,
+    Wrong,
+};
 use crate::cmd::msg::ANSWER;
 
 /// The branch a repository serves by default.
@@ -49,7 +70,10 @@ impl Sources<'_> {
         }
         match self.decisions.replacing(id).last() {
             Some(newest) => {
-                let why = format!("{} replaced {id}: read it, and cite it if it says so still", newest.id);
+                let why = format!(
+                    "{} replaced {id}: read it, and cite it if it says so still",
+                    newest.id
+                );
                 Err(field.wrong(why))
             }
             None => Ok(()),
@@ -57,16 +81,24 @@ impl Sources<'_> {
     }
 
     /// The source `said` names, once `quote` stands there; a decision and a ruling stand by themselves.
-    pub fn source(&self, said: &Said, quote: Result<&str, Wrong>) -> Result<Source, Untold> {
+    pub fn source(
+        &self,
+        said: &Said,
+        quote: Result<&str, Wrong>,
+    ) -> Result<Source, Untold> {
         let source = match said {
             Said::Decision(id) => {
                 self.decision(*id, Field::Source)?;
                 Source::Decision { id: *id }
             }
             Said::Ruling(id) => {
-                let named = |entry: &Unit| entry.heading.split([' ', '.', ':', ',']).next() == Some(id.as_str());
+                let named = |entry: &Unit| {
+                    entry.heading.split([' ', '.', ':', ',']).next() == Some(id.as_str())
+                };
                 if !self.rulings.iter().any(named) {
-                    return Err(Field::Source.wrong(format!("docs/decisions.md has no {id}")).into());
+                    return Err(Field::Source
+                        .wrong(format!("docs/decisions.md has no {id}"))
+                        .into());
                 }
                 Source::Ruling { id: id.clone() }
             }
@@ -91,7 +123,9 @@ impl Sources<'_> {
                     )))
                 })?;
                 let text = text.ok_or_else(|| {
-                    Field::Source.wrong(format!("{repository} has no file {path} on its main branch"))
+                    Field::Source.wrong(format!(
+                        "{repository} has no file {path} on its main branch"
+                    ))
                 })?;
                 self.stands(path, quote, &text)?;
                 Source::File {
@@ -143,7 +177,9 @@ impl Sources<'_> {
     fn stands(&self, place: &str, quote: &str, text: &str) -> Result<(), Wrong> {
         match Quotation::of(quote).stands_in(text) {
             true => Ok(()),
-            false => Err(Field::Quote.wrong(format!("{place} does not hold these words"))),
+            false => {
+                Err(Field::Quote.wrong(format!("{place} does not hold these words")))
+            }
         }
     }
 }

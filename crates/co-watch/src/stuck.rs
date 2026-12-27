@@ -1,25 +1,55 @@
 //! Members stuck at a question: a call that needs a person's yes, or a question to one, stands in the window of a
 //! member's session and holds its turn up until somebody answers it there. Once it stood five minutes, who runs the
-//! member's open rows and the manager hear of it, once for each question, with the known programs the call runs and no
+//! member's open rows and the manager hear of it, once for each question, with the known programs the call names and no
 //! other word of it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::io;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    io,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{At, MANAGER, Minute, Presence, Refusal, StaffRow};
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
+use co_core::{
+    At,
+    MANAGER,
+    Minute,
+    Presence,
+    Refusal,
+    StaffRow,
+};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    record::Wake,
+    room::{
+        Part,
+        Room,
+    },
+};
 use co_session::call::Call;
-use co_usage::shell::Ran;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, News, Tell};
-use crate::safeguards::Staffed;
-use crate::unbegun::Attendance;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        Tell,
+        news::CountNews,
+    },
+    safeguards::Staffed,
+    unbegun::Attendance,
+};
 
 /// How long a question stands before anybody hears of it: a person at the window answers most within that.
 pub const LONG: SignedDuration = SignedDuration::from_mins(5);
@@ -27,8 +57,7 @@ pub const LONG: SignedDuration = SignedDuration::from_mins(5);
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most programs of a call a note names.
 const MOST: usize = 5;
-/// The programs a note names. Where a line holds a list or a pattern in parentheses, a word of it stands where a program
-/// would, so any other word is left out.
+/// The programs a note names, each where it stands as a word of the call's command line. Any other word is left out.
 const KNOWN: &[&str] = &[
     "awk",
     "aws",
@@ -115,7 +144,11 @@ pub struct StuckTold(BTreeMap<String, Option<At>>);
 impl<A: Attendance, S: Staffed> Stuck<A, S> {
     /// What `member`'s transcript says of the call that waits; none where it does not read or no call is open.
     fn call(&self, member: &str) -> Option<Call> {
-        let (_, transcript) = self.staff.transcripts().into_iter().find(|(name, _)| name == member)?;
+        let (_, transcript) = self
+            .staff
+            .transcripts()
+            .into_iter()
+            .find(|(name, _)| name == member)?;
         transcript
             .open_call()
             .inspect_err(|error| tracing::warn!(%error, %member, "co daemon: a stuck member's call does not read"))
@@ -152,45 +185,53 @@ impl<A: Attendance, S: Staffed> Stuck<A, S> {
     }
 }
 
-/// A call as a note names it: its tool, and the [`KNOWN`] programs its command line runs.
+/// A call as a note names it: its tool, and the [`KNOWN`] programs its command line names.
 struct Named<'a>(&'a Call);
 
 impl fmt::Display for Named<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Named(Call { tool, command }) = self;
         write!(f, "a call of {tool}")?;
-        let ran = command.as_deref().map(Ran::all).unwrap_or_default();
+        let words = command.as_deref().unwrap_or_default();
+        let words =
+            words.split(|c: char| c.is_whitespace() || ";|&()<>'\"`$/".contains(c));
         let mut named: Vec<&str> = Vec::new();
-        for program in ran.iter().map(|ran| ran.program.as_str()) {
-            if named.len() < MOST && KNOWN.contains(&program) && !named.contains(&program) {
+        for program in words {
+            if named.len() < MOST && KNOWN.contains(&program) && !named.contains(&program)
+            {
                 named.push(program);
             }
         }
         match named.is_empty() {
             true => Ok(()),
-            false => write!(f, " that runs `{}`", named.join("`, `")),
+            false => write!(f, " that names `{}`", named.join("`, `")),
         }
     }
 }
 
 impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
     const NAME: &'static str = "stuck";
+    const EVERY: Duration = IDLE;
     type Told = StuckTold;
     type Error = Refusal;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        self.due.map_or(IDLE, |due| now.duration_until(due).unsigned_abs())
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.due
     }
 
+    /// The changes of the sessions from now on.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Changes {
-            seen: self.room.moves(Part::Staff),
-            room: Arc::clone(&self.room),
-        })))
+        let first = Some(self.room.moves(Part::Staff));
+        let count = |room: &Room, _: &Mailroom| room.moves(Part::Staff);
+        Ok(Some(Box::new(CountNews::since(first, &self.room, count))))
     }
 
     /// A question whose record says no moment counts as one that stood long.
-    fn pass(&mut self, told: &mut StuckTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut StuckTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         let mut stuck = self.attendance.rows()?;
         // While another session of a member runs a turn the member is at work, and its question may stand on. One without a
         // moment can't be told from the next, so it is forgotten there.
@@ -215,27 +256,5 @@ impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
             told.0.insert(row.session.clone(), row.since);
         }
         Ok(tells)
-    }
-}
-
-/// A change of a session, as the room counts them.
-struct Changes {
-    room: Arc<Room>,
-    /// The count at the last look.
-    seen: u64,
-}
-
-impl News for Changes {
-    fn wait(&mut self) -> io::Result<()> {
-        loop {
-            let (room, seen) = (&self.room, self.seen);
-            let moved = room.wait(Instant::now() + IDLE, |_| {
-                Some(room.moves(Part::Staff)).filter(|now| *now != seen)
-            });
-            if let Some(moved) = moved {
-                self.seen = moved;
-                return Ok(());
-            }
-        }
     }
 }

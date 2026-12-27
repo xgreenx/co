@@ -1,16 +1,53 @@
-//! What the author of a change is asked: about each of its calls to other services (`outside.toml`), and about the
-//! whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells).
+//! What the author and each reviewer of a change are asked: the author about each of its calls to other services
+//! (`outside.toml`) and each place that a lint finds (`lints.toml`), and about the whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells), a
+//! reviewer about the whole by its role. Both are asked about what the change reaches: the author about ways without a
+//! test, a reviewer about traces.
 
-use std::collections::HashSet;
+use std::collections::{
+    BTreeSet,
+    HashSet,
+};
 
-use co_core::{Build, ConfigError, Refuses, checked_text};
+use co_core::{
+    Build,
+    ConfigError,
+    Globs,
+    InScope,
+    Refuses,
+    RoleKey,
+    ScopeName,
+    checked_text,
+};
+use co_lints::{
+    LintMode,
+    LintRules,
+    LintsError,
+};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::answers::{AskedPlace, AskedPoint, Half, SetName, TouchedLine};
-use crate::outside::{ChangedFile, Mode, OutsideCalls, OutsideCallsError, QuestionName};
-use crate::scope::{ScopeName, Scopes, Touched};
+use crate::{
+    answers::{
+        AskedPlace,
+        AskedPoint,
+        SetName,
+        TouchedLine,
+    },
+    design::DESIGNED,
+    outside::{
+        ChangedFile,
+        Mode,
+        OutsideCalls,
+        OutsideCallsError,
+        QuestionName,
+    },
+    scope::{
+        HeadFiles,
+        Scopes,
+        Touched,
+    },
+};
 
 /// The settings' name in the build folder.
 const QUESTIONS: &str = "questions.toml";
@@ -21,14 +58,58 @@ const QUESTIONS: &str = "questions.toml";
 pub struct QuestionSets {
     /// What an author reads above the sets' questions.
     pub author: String,
+    /// What a reviewer reads above the questions of its role.
+    #[serde(default)]
+    reviewer: String,
     /// How many questions stand before an author at one time, those about calls among them.
     asked_at_once: AtOnce,
-    /// The lot that leaves half of the pull requests without the sets; none asks them of each.
+    /// The question that ends every review, whatever its role; none for no such question.
     #[serde(default)]
-    by_lot: Option<ByLot>,
+    closing: Option<SetQuestion>,
+    /// What is asked about each way up from the change to an entry point; none for nothing.
+    #[serde(default)]
+    ways: Option<WaysAsked>,
+    /// What a reviewer is asked about each trace from a changed function to an entry point; none for nothing.
+    #[serde(default)]
+    traces: Option<WaysAsked>,
+    /// What an author and each reviewer is asked about the other side of each bond of its rows; none for nothing.
+    #[serde(default)]
+    bonds: Option<BondsAsked>,
+    /// What is told of the names that the change takes away or alters and that are used outside the code; none for nothing.
+    #[serde(default)]
+    uses: Option<UsesTold>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
+}
+
+/// What is asked about the ways from a change up to where a person or a program comes in.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WaysAsked {
+    /// About how many of them at most.
+    pub(crate) most: usize,
+    /// The question. One for a reviewer may name the ends of its trace: `{entry}` and `{changed}`.
+    pub(crate) question: SetQuestion,
+}
+
+/// What is asked about the rows of other repositories with which the rows of a change do one thing.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BondsAsked {
+    /// The question, put once for each of them.
+    question: SetQuestion,
+}
+
+/// What is told of the names of a change that are used outside the code.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UsesTold {
+    /// About how many of them at most.
+    pub(crate) most: usize,
+    /// The files, in any repository, that tell what was: a name taken away stands there rightly.
+    #[serde(default)]
+    pub(crate) past: Globs,
 }
 
 /// How many questions are asked at one time.
@@ -41,17 +122,30 @@ struct AtOnce {
     large: usize,
     /// The added and removed lines from which a change is no small one.
     lines: u64,
+    /// Of a reviewer, beside the closing one; none for no limit.
+    #[serde(default)]
+    review: Option<OfReview>,
+    /// How many of them are the first of the role, in its first review of a row of the plan.
+    #[serde(default)]
+    first: usize,
 }
 
-/// Half of the pull requests, drawn by the names of their branches, are asked one question where the others are asked the
-/// sets that fit.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ByLot {
-    /// That question.
-    text: String,
-    /// How many requests of each half are compared.
-    pub(crate) each: usize,
+/// How many questions of its role a review is asked.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(untagged, expecting = "`review` is a number of questions or \"half\"")]
+enum OfReview {
+    /// So many of those that fit the change.
+    Questions(usize),
+    /// A part of the role's list, filled up with questions of it that do not fit.
+    Part(Part),
+}
+
+/// A part of a role's list.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Part {
+    /// Half of it, the odd one with it.
+    Half,
 }
 
 /// Questions asked together, once for a change.
@@ -60,12 +154,19 @@ pub(crate) struct ByLot {
 struct QuestionSet {
     /// Its name.
     name: SetName,
+    /// The role whose reviewers it is put to; none for the author, or with `each_review` for every reviewer.
+    #[serde(default)]
+    role: Option<RoleKey>,
     /// It is asked of a change in one of these.
     #[serde(default)]
     scopes: Vec<ScopeName>,
     /// Or of any change.
     #[serde(default)]
     any: bool,
+    /// Each review that it fits is asked it, before all others: of its role, or of any where it names none. With scopes
+    /// alone it is asked beside the half of the list, and of no change that it does not fit.
+    #[serde(default)]
+    each_review: bool,
     /// Its questions.
     question: Vec<SetQuestion>,
 }
@@ -80,6 +181,36 @@ pub struct SetQuestion {
     pub text: String,
     /// The rule it asks for, a line of a file such as `<path>:<line>`.
     pub card: CardLine,
+}
+
+/// What the reviewers in a role are asked about a change.
+#[derive(Clone, Debug)]
+pub(crate) struct OfRole<'a> {
+    /// The role's questions, in the file's order.
+    pub(crate) all: Vec<RoleQuestion<'a>>,
+    /// The one that ends every review.
+    pub(crate) closing: Option<RoleQuestion<'a>>,
+    /// How many of the first the role's first review of a row is asked.
+    pub(crate) first: usize,
+    /// How many one review is asked beside the closing one.
+    pub(crate) places: usize,
+    /// Whether questions that do not fit the change take the places that are left.
+    pub(crate) filled: bool,
+}
+
+/// A question for the reviewers of a change.
+#[derive(Clone, Debug)]
+pub(crate) struct RoleQuestion<'a> {
+    /// Its name.
+    pub(crate) name: &'a QuestionName,
+    /// Its words.
+    pub(crate) text: &'a str,
+    /// The scopes of its set that the change is in; none for one asked of any change.
+    pub(crate) scopes: Vec<&'a InScope>,
+    /// Whether the change is in one, or it is asked of any.
+    pub(crate) fits: bool,
+    /// Whether each review that it fits is asked it.
+    pub(crate) each_review: bool,
 }
 
 /// A line of a file that holds a rule.
@@ -105,25 +236,32 @@ pub enum QuestionsError {
     /// The settings of the calls.
     #[error(transparent)]
     Calls(#[from] OutsideCallsError),
+    /// The settings of the lints.
+    #[error(transparent)]
+    Lints(#[from] LintsError),
     /// A file is missing or does not parse.
     #[error(transparent)]
     Config(#[from] ConfigError),
     /// Two questions have one name, or one text.
-    #[error("{QUESTIONS}: {set} asks {question}, whose name or text another question has")]
+    #[error(
+        "{QUESTIONS}: {set} asks {question}, whose name or text another question has"
+    )]
     Twice {
         /// The set of the second.
         set: SetName,
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls or of the lot.
+    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds or of the closing question.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
     #[error("{QUESTIONS}: {0} names either scopes or `any = true`")]
     When(SetName),
     /// A set names a scope that is not there.
-    #[error("{QUESTIONS}: {set} names the scope {scope}, which scopes.toml does not hold")]
+    #[error(
+        "{QUESTIONS}: {set} names the scope {scope}, which scopes.toml does not hold"
+    )]
     NoScope {
         /// The set.
         set: SetName,
@@ -141,6 +279,8 @@ pub struct Questions {
     pub(crate) calls: Option<OutsideCalls>,
     /// Those about the whole of it.
     pub(crate) sets: Option<QuestionSets>,
+    /// Those about what the lints find.
+    pub(crate) lints: LintRules,
     scopes: Option<Scopes>,
 }
 
@@ -149,53 +289,122 @@ impl Questions {
     pub fn of(build: &Build) -> Result<Option<Questions>, QuestionsError> {
         let calls = OutsideCalls::of(build)?;
         let (sets, scopes) = QuestionSets::of(build, calls.as_ref())?;
-        Ok(Questions::on(calls, sets, scopes))
+        Ok(Questions::on(calls, sets, scopes, LintRules::of(build)?))
     }
 
     /// The same for an approve or a merge, which wait for no set: sets that do not read are left out, with why.
-    pub(crate) fn of_approve(build: &Build) -> Result<(Option<Questions>, Option<QuestionsError>), QuestionsError> {
+    pub(crate) fn of_approve(
+        build: &Build,
+    ) -> Result<(Option<Questions>, Option<QuestionsError>), QuestionsError> {
         let calls = OutsideCalls::of(build)?;
         let ((sets, scopes), unread) = match QuestionSets::of(build, calls.as_ref()) {
             Ok(read) => (read, None),
             Err(why) => ((None, None), Some(why)),
         };
-        Ok((Questions::on(calls, sets, scopes), unread))
+        let lints = LintRules::of(build)?;
+        Ok((Questions::on(calls, sets, scopes, lints), unread))
     }
 
     /// The settings that ask something.
-    fn on(calls: Option<OutsideCalls>, sets: Option<QuestionSets>, scopes: Option<Scopes>) -> Option<Questions> {
+    fn on(
+        calls: Option<OutsideCalls>,
+        sets: Option<QuestionSets>,
+        scopes: Option<Scopes>,
+        lints: LintRules,
+    ) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
-        let sets = sets.filter(|sets| !sets.set.is_empty());
-        (calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes })
+        let of_reach = |sets: &QuestionSets| {
+            sets.ways.is_some()
+                || sets.traces.is_some()
+                || sets.bonds.is_some()
+                || sets.uses.is_some()
+        };
+        let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
+        (calls.is_some() || sets.is_some() || lints.ask()).then_some(Questions {
+            calls,
+            sets,
+            lints,
+            scopes,
+        })
     }
 
-    /// Whether an approve waits for the answers about calls.
+    /// Whether an approve may have to wait for answers.
     pub(crate) fn held(&self) -> bool {
-        self.calls.as_ref().is_some_and(|calls| calls.mode == Mode::Held)
+        self.holds_calls() || self.lints.hold()
+    }
+
+    fn holds_calls(&self) -> bool {
+        self.calls
+            .as_ref()
+            .is_some_and(|calls| calls.mode == Mode::Held)
+    }
+
+    /// Whether an approve waits for the answer to `name` of `set`.
+    pub(crate) fn holds(&self, set: &SetName, name: &QuestionName) -> bool {
+        match set {
+            set if *set == SetName::calls() => self.holds_calls(),
+            set if *set == SetName::lints() => {
+                self.lints.mode(name.as_str()) == LintMode::Ask
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a question is told by the files of a change.
+    pub(crate) fn by_files(&self) -> bool {
+        self.calls.is_some() || self.sets.is_some()
     }
 
     /// Whether the file at `path` is read for a question.
     pub(crate) fn reads(&self, path: &str) -> bool {
         self.calls.as_ref().is_some_and(|calls| calls.reads(path))
-            || self.scopes.as_ref().is_some_and(|scopes| scopes.reads(path))
+            || self
+                .scopes
+                .as_ref()
+                .is_some_and(|scopes| scopes.reads(path))
     }
 
-    /// The lot that is on.
-    pub(crate) fn by_lot(&self) -> Option<&ByLot> {
-        self.sets.as_ref()?.by_lot.as_ref()
+    /// What is asked about the ways up from a change.
+    pub(crate) fn ways(&self) -> Option<&WaysAsked> {
+        self.sets.as_ref()?.ways.as_ref()
+    }
+
+    /// What is asked about the traces of a change.
+    pub(crate) fn traces(&self) -> Option<&WaysAsked> {
+        self.sets.as_ref()?.traces.as_ref()
+    }
+
+    /// What is asked about the other side of each bond.
+    pub(crate) fn bonds(&self) -> Option<&SetQuestion> {
+        Some(&self.sets.as_ref()?.bonds.as_ref()?.question)
+    }
+
+    /// What is told of the names of a change that are used outside the code.
+    pub(crate) fn uses(&self) -> Option<&UsesTold> {
+        self.sets.as_ref()?.uses.as_ref()
+    }
+
+    /// The files that tell what was, where a name taken away stands rightly.
+    pub fn past(&self) -> Globs {
+        self.uses()
+            .map(|uses| uses.past.clone())
+            .unwrap_or_default()
     }
 
     /// The words of the question `name`.
     pub(crate) fn text(&self, name: &QuestionName) -> Option<&str> {
-        if *name == QuestionName::once_more() {
-            return self.by_lot().map(|lot| lot.text.as_str());
-        }
-        let of_calls = self.calls.as_ref().and_then(|calls| calls.question.get(name));
+        let of_calls = self
+            .calls
+            .as_ref()
+            .and_then(|calls| calls.question.get(name));
         let mut of_sets = self
             .sets
             .iter()
             .flat_map(|sets| &sets.set)
-            .flat_map(|set| &set.question);
+            .flat_map(|set| &set.question)
+            .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
+            .chain(self.ways().map(|ways| &ways.question))
+            .chain(self.bonds());
         of_calls
             .or_else(|| {
                 of_sets
@@ -211,13 +420,112 @@ impl Questions {
             small,
             large,
             lines: from,
+            review: _,
+            first: _,
         } = self.sets.as_ref()?.asked_at_once;
         Some(if lines < from { small } else { large })
     }
 
-    /// What the change of `files` is asked in `half` of the lot: about each call first, then the sets that fit it, or
-    /// the lot's one question in their place.
-    pub(crate) fn points(&self, files: &[ChangedFile<'_>], half: Option<Half>) -> Vec<AskedPoint> {
+    /// Whether anybody is asked about the ways that lead to a change.
+    pub fn asks_ways(&self) -> bool {
+        self.ways().or(self.traces()).is_some()
+    }
+
+    /// Whether reviewers are asked anything.
+    pub(crate) fn asks_reviewers(&self) -> bool {
+        self.sets.as_ref().is_some_and(|sets| {
+            sets.closing.is_some()
+                || sets.traces.is_some()
+                || sets.bonds.is_some()
+                || sets.set.iter().any(QuestionSet::asks_reviewers)
+        })
+    }
+
+    /// What a reviewer reads above the questions of its role.
+    pub(crate) fn reviewer(&self) -> &str {
+        self.sets.as_ref().map_or("", |sets| sets.reviewer.trim())
+    }
+
+    /// What a reviewer in `role` may be asked about a change in `scopes`; none where no set is there.
+    pub(crate) fn of_role<'a>(
+        &'a self,
+        role: &RoleKey,
+        scopes: &'a [InScope],
+    ) -> Option<OfRole<'a>> {
+        let sets = self.sets.as_ref()?;
+        let mut all = Vec::new();
+        // Those that a scope brings to each review: asked beside the half.
+        let mut beside = 0;
+        for set in sets.set.iter().filter(|set| set.asks(role)) {
+            let of_set = |one: &&InScope| set.scopes.contains(&one.scope);
+            let scopes: Vec<&InScope> = scopes.iter().filter(of_set).collect();
+            let fits = set.any || !scopes.is_empty();
+            if set.each_review && !set.any {
+                if !fits {
+                    continue;
+                }
+                beside += set.question.len();
+            }
+            all.extend(set.question.iter().map(|question| RoleQuestion {
+                name: &question.name,
+                text: &question.text,
+                fits,
+                each_review: set.each_review,
+                scopes: scopes.clone(),
+            }));
+        }
+        let (places, filled) = match sets.asked_at_once.review {
+            None => (usize::MAX, false),
+            Some(OfReview::Questions(places)) => (places, false),
+            Some(OfReview::Part(Part::Half)) => {
+                ((all.len() - beside).div_ceil(2) + beside, true)
+            }
+        };
+        Some(OfRole {
+            all,
+            closing: sets.closing.as_ref().map(|question| RoleQuestion {
+                name: &question.name,
+                text: &question.text,
+                scopes: Vec::new(),
+                fits: true,
+                each_review: true,
+            }),
+            first: sets.asked_at_once.first,
+            places,
+            filled,
+        })
+    }
+
+    /// The lines that put the change of `files` in a scope; `beside` holds the texts that [`Questions::telling`] names.
+    pub(crate) fn touched(
+        &self,
+        files: &[ChangedFile<'_>],
+        beside: &HeadFiles,
+    ) -> Vec<Touched> {
+        self.scopes
+            .as_ref()
+            .map(|scopes| scopes.scopes(files, beside))
+            .unwrap_or_default()
+    }
+
+    /// The files beside a change of `paths` that tell whether one is the source of a library.
+    pub(crate) fn telling<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p str>,
+    ) -> BTreeSet<String> {
+        self.scopes
+            .as_ref()
+            .map(|scopes| scopes.telling(paths))
+            .unwrap_or_default()
+    }
+
+    /// What the author of the change of `files`, which `touched` puts in its scopes, is asked:
+    /// about each call first, then the sets that fit it.
+    pub(crate) fn points(
+        &self,
+        files: &[ChangedFile<'_>],
+        touched: &[Touched],
+    ) -> Vec<AskedPoint> {
         let calls = self.calls.iter().flat_map(|settings| {
             let calls = files.iter().flat_map(|file| settings.calls(file));
             calls.map(|call| AskedPoint {
@@ -227,30 +535,21 @@ impl Questions {
             })
         });
         let mut points: Vec<AskedPoint> = calls.collect();
-        let touched = self
-            .scopes
-            .as_ref()
-            .map(|scopes| scopes.scopes(files))
-            .unwrap_or_default();
         let sets = self.sets.iter().flat_map(|sets| &sets.set);
-        let mut fitting = sets.filter_map(|set| {
-            Some(AskedPoint {
+        let sets = sets.filter(|set| !set.asks_reviewers());
+        for set in sets {
+            let Some(place) = set.fits(touched) else {
+                continue
+            };
+            points.push(AskedPoint {
                 set: set.name.clone(),
-                questions: set.question.iter().map(|question| question.name.clone()).collect(),
-                place: set.fits(&touched)?,
-            })
-        });
-        match half {
-            Some(Half::OnceMore) => points.extend(fitting.next().map(|_| AskedPoint {
-                set: SetName::once_more(),
-                questions: vec![QuestionName::once_more()],
-                place: AskedPlace::Change {
-                    scopes: Vec::new(),
-                    touched: Vec::new(),
-                    lines: 0,
-                },
-            })),
-            Some(Half::Questions) | None => points.extend(fitting),
+                questions: set
+                    .question
+                    .iter()
+                    .map(|question| question.name.clone())
+                    .collect(),
+                place,
+            });
         }
         points
     }
@@ -271,13 +570,47 @@ impl QuestionSets {
     }
 
     /// Refuses what a set can't mean beside the others, the questions of `calls` and `scopes`.
-    fn check(&self, calls: Option<&OutsideCalls>, scopes: Option<&Scopes>) -> Result<(), QuestionsError> {
-        let once_more = QuestionName::once_more();
+    fn check(
+        &self,
+        calls: Option<&OutsideCalls>,
+        scopes: Option<&Scopes>,
+    ) -> Result<(), QuestionsError> {
         let of_calls = calls.iter().flat_map(|calls| &calls.question);
         let (mut names, mut texts): (HashSet<&QuestionName>, HashSet<&str>) =
             of_calls.map(|(name, text)| (name, text.trim())).unzip();
-        names.insert(&once_more);
-        let mut sets = HashSet::from([SetName::calls(), SetName::once_more()]);
+        if let Some(closing) = &self.closing
+            && (!names.insert(&closing.name) || !texts.insert(closing.text.trim()))
+        {
+            return Err(QuestionsError::Twice {
+                set: SetName::closing(),
+                question: closing.name.clone(),
+            });
+        }
+        for (set, asked) in [
+            (SetName::ways(), self.ways.as_ref().map(|of| &of.question)),
+            (
+                SetName::traces(),
+                self.traces.as_ref().map(|of| &of.question),
+            ),
+            (SetName::bonds(), self.bonds.as_ref().map(|of| &of.question)),
+        ] {
+            if let Some(question) = asked
+                && (!names.insert(&question.name) || !texts.insert(question.text.trim()))
+            {
+                return Err(QuestionsError::Twice {
+                    set,
+                    question: question.name.clone(),
+                });
+            }
+        }
+        let mut sets = HashSet::from([
+            SetName::calls(),
+            SetName::lints(),
+            SetName::closing(),
+            SetName::ways(),
+            SetName::traces(),
+            SetName::bonds(),
+        ]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {
                 return Err(QuestionsError::SameSet(set.name.clone()));
@@ -285,7 +618,10 @@ impl QuestionSets {
             if set.any != set.scopes.is_empty() {
                 return Err(QuestionsError::When(set.name.clone()));
             }
-            let held = |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
+            let held = |scope: &&ScopeName| {
+                scope.to_string() == DESIGNED
+                    || scopes.is_some_and(|scopes| scopes.holds(scope))
+            };
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
                 return Err(QuestionsError::NoScope {
                     set: set.name.clone(),
@@ -306,6 +642,18 @@ impl QuestionSets {
 }
 
 impl QuestionSet {
+    /// Whether it is put to reviewers, and not to the author.
+    fn asks_reviewers(&self) -> bool {
+        self.role.is_some() || self.each_review
+    }
+
+    /// Whether it is put to the reviewers in `role`.
+    fn asks(&self, role: &RoleKey) -> bool {
+        self.role
+            .as_ref()
+            .map_or(self.each_review, |own| own == role)
+    }
+
     /// The change as this set asks about it, by the lines of `touched` in its scopes; none where it doesn't fit.
     fn fits(&self, touched: &[Touched]) -> Option<AskedPlace> {
         let mine: Vec<&Touched> = touched

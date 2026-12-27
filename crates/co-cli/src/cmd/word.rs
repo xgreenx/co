@@ -1,18 +1,43 @@
 //! `co word`: the owner's words from the page, looked up by their number.
 
-use std::fmt;
-use std::io::Write;
-use std::process::ExitCode;
+use std::{
+    fmt,
+    io::Write,
+    process::ExitCode,
+};
 
-use clap::{Args, Subcommand};
-use co_core::daemon::{Daemon, ask};
-use co_core::{EveryLine, Refusal, WordId, WrittenOut};
-use co_messages::files::Described;
-use co_messages::queue::QueueCheck;
-use co_messages::word::{Said, ShowRoute};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    EveryLine,
+    Refusal,
+    WordId,
+    WrittenOut,
+    daemon::{
+        Daemon,
+        ask,
+    },
+};
+use co_messages::{
+    files::Described,
+    queue::QueueCheck,
+    word::{
+        Said,
+        ShowRoute,
+    },
+};
 
-use super::msg::{ANSWER, Print as _};
-use crate::{Checked, Command, Context};
+use super::msg::{
+    ANSWER,
+    Print as _,
+};
+use crate::{
+    Checked,
+    Command,
+    Context,
+};
 
 /// `co word`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -35,14 +60,22 @@ impl Command for WordCommand {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         self.answer(ctx.company.daemon()?, ctx.out)
     }
 }
 
 impl WordCommand {
     /// Asks `daemon` and prints what it answers on `out`.
-    pub fn answer(self, daemon: &dyn Daemon, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+    pub fn answer(
+        self,
+        daemon: &dyn Daemon,
+        out: &mut dyn Write,
+    ) -> Result<ExitCode, Refusal> {
         let WordCommand::Show(WordShow { id }) = self;
         out.print(Shown(&ask::<ShowRoute>(daemon, &id, ANSWER)?))?;
         Ok(ExitCode::SUCCESS)
@@ -55,17 +88,30 @@ struct Shown<'a>(&'a Said);
 impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Shown(said) = self;
-        writeln!(f, "{} at {} from {}", said.id, said.at, WrittenOut(&said.browser))?;
+        writeln!(
+            f,
+            "{} at {} from {}",
+            said.id,
+            said.at,
+            WrittenOut(&said.browser)
+        )?;
         for file in &said.files {
             writeln!(f, "with {}, sum {}", Described(file), file.sum)?;
         }
         let sentence = said.way.tell(&said.sentence);
         match said.typed() {
             Some(typed) => {
-                write!(f, "{}typed by the owner:\n{}", Quoted(&sentence), Quoted(typed))?;
+                write!(
+                    f,
+                    "{}typed by the owner:\n{}",
+                    Quoted(&sentence),
+                    Quoted(typed)
+                )?;
                 return Ok(());
             }
-            None if said.word.is_none() => writeln!(f, "with a form this co does not know:")?,
+            None if said.word.is_none() => {
+                writeln!(f, "with a form this co does not know:")?
+            }
             None => writeln!(f, "pressed by the owner, in the program's words:")?,
         }
         write!(f, "{}", Quoted(&sentence))

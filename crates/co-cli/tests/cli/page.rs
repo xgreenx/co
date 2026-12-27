@@ -1,10 +1,27 @@
 //! `co page`'s commands at the page's door: what a manager reads of the owner's list, and what each asks the daemon.
 
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{
+    Command,
+    ExitCode,
+    Stdio,
+};
 
-use co_cli::cmd::page::{PageAdd, PageCommand};
+use co_cli::cmd::page::{
+    PageAdd,
+    PageCommand,
+};
 use co_core::Way;
-use co_messages::door::{Browser, BrowserHere, Closed, EnrollRoute, Enrolled, Knock, Listed, ProofKind, SignedIn};
+use co_messages::door::{
+    Browser,
+    BrowserHere,
+    Closed,
+    EnrollRoute,
+    Enrolled,
+    Knock,
+    Listed,
+    ProofKind,
+    SignedIn,
+};
 use serde::Serialize;
 
 use crate::msg::Scripted;
@@ -115,5 +132,8 @@ fn a_secret_is_taken_at_a_terminal_alone() {
         .output()
         .expect("co runs");
     let said = String::from_utf8_lossy(&done.stderr);
-    assert!(!done.status.success() && said.contains("in a terminal"), "{said}");
+    assert!(
+        !done.status.success() && said.contains("in a terminal"),
+        "{said}"
+    );
 }

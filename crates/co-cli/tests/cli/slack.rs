@@ -1,11 +1,20 @@
 //! `co slack`, on the binary.
 
-use std::error::Error;
-use std::fs;
-use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::{
+    error::Error,
+    fs,
+    io::Write as _,
+    process::{
+        Command,
+        Stdio,
+    },
+};
 
-use co_reader::{Page, Shelf, SlackLevel};
+use co_reader::{
+    Page,
+    Shelf,
+    SlackLevel,
+};
 
 /// The look-ups answer from the file alone: a home without a company, a session or a sign-in is enough.
 /// Break: read the company's store before the file.
@@ -31,9 +40,11 @@ fn the_look_ups_of_an_answer_are_served_from_its_file() -> Result<(), Box<dyn Er
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let call =
-        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"page","arguments":{"name":"versions"}}}"#;
-    look.stdin.take().ok_or("no input")?.write_all(call.as_bytes())?;
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"page","arguments":{"name":"versions"}}}"#;
+    look.stdin
+        .take()
+        .ok_or("no input")?
+        .write_all(call.as_bytes())?;
     let out = look.wait_with_output()?;
 
     assert!(out.status.success(), "{out:?}");

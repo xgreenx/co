@@ -1,1 +1,0 @@
-- **An open pull request whose author is off or has left the staff is told once to who leads its task,** where it asks something of that author: changes to answer, its self-review, a conflict, a failed check, or a draft to end.

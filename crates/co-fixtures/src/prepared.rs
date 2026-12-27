@@ -1,11 +1,16 @@
 //! `Prepared`: a folder one test makes and every test of the program copies, such as a git repository with a commit.
 
-use std::env;
-use std::error::Error;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::{
+    env,
+    error::Error,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::UNIX_EPOCH,
+};
 
 /// A folder kept beside the test program that made it, until the program is built again.
 ///
@@ -20,7 +25,10 @@ pub struct Prepared {
 
 impl Prepared {
     /// The folder `fill` fills, given it empty; `name` is its own among the program's.
-    pub const fn new(name: &'static str, fill: fn(&Path) -> Result<(), Box<dyn Error>>) -> Prepared {
+    pub const fn new(
+        name: &'static str,
+        fill: fn(&Path) -> Result<(), Box<dyn Error>>,
+    ) -> Prepared {
         Prepared { name, fill }
     }
 
@@ -38,7 +46,9 @@ impl Prepared {
     /// second run of the program never sees it half made.
     fn keep(&self) -> Result<PathBuf, Box<dyn Error>> {
         let program = env::current_exe()?;
-        let built = fs::metadata(&program)?.modified()?.duration_since(UNIX_EPOCH)?;
+        let built = fs::metadata(&program)?
+            .modified()?
+            .duration_since(UNIX_EPOCH)?;
         let builds = program.with_extension("prepared");
         let build = builds.join(built.as_nanos().to_string());
         let kept = build.join(self.name);
@@ -71,8 +81,14 @@ impl Folder<'_> {
     pub(crate) fn copy(&self, to: &Path) -> io::Result<()> {
         #[cfg(target_vendor = "apple")]
         {
-            use rustix::fs::{CWD, CloneFlags, fclonefileat};
-            use rustix::io::Errno;
+            use rustix::{
+                fs::{
+                    CWD,
+                    CloneFlags,
+                    fclonefileat,
+                },
+                io::Errno,
+            };
             match fclonefileat(fs::File::open(self.0)?, CWD, to, CloneFlags::empty()) {
                 Err(Errno::XDEV | Errno::NOTSUP) => {}
                 cloned => return Ok(cloned?),
@@ -85,7 +101,8 @@ impl Folder<'_> {
         fs::create_dir(to)?;
         for entry in fs::read_dir(self.0)? {
             let entry = entry?;
-            let (from, to, kind) = (entry.path(), to.join(entry.file_name()), entry.file_type()?);
+            let (from, to, kind) =
+                (entry.path(), to.join(entry.file_name()), entry.file_type()?);
             if kind.is_dir() {
                 Folder(&from).copy_files(&to)?;
             } else if kind.is_symlink() {

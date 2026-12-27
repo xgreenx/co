@@ -1,0 +1,10 @@
+[Unit]
+Description=Looks whether the image of %I is still one of main
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=2min
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

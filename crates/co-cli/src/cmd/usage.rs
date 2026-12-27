@@ -1,20 +1,34 @@
 //! `co usage`: the tokens each task used and what for, per UTC day, and each member's live state, from the daemon's
 //! tally of its members' logs; and the list prices they are counted at.
 
-use std::io;
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    io,
+    process::ExitCode,
+    time::Duration,
+};
 
-use clap::{ArgGroup, Args};
-use co_core::Refusal;
-use co_core::daemon;
+use clap::{
+    ArgGroup,
+    Args,
+};
+use co_core::{
+    Refusal,
+    daemon,
+};
 use co_messages::queue::QueueCheck;
-use co_usage::tokens::PriceList;
-use co_usage::{Ask, UsageRoute};
+use co_usage::{
+    Ask,
+    UsageRoute,
+    tokens::PriceList,
+};
 use jiff::civil::Date;
 
-use crate::cmd::msg::Print;
-use crate::{Checked, Command as CliCommand, Context};
+use crate::{
+    Checked,
+    Command as CliCommand,
+    Context,
+    cmd::msg::Print,
+};
 
 /// How long the call waits for the tally: past a read of the logs that grew since the last answer, and within the
 /// board's 60 s.
@@ -44,17 +58,24 @@ impl CliCommand for UsageArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         if self.prices {
             ctx.out.print(PriceList)?;
             return Ok(ExitCode::SUCCESS);
         }
-        let mut ask: Ask = serde_json::from_reader(io::stdin().lock())
-            .map_err(|e| Refusal::new(format!("co usage: standard input is no tasks and staff: {e}")))?;
+        let mut ask: Ask = serde_json::from_reader(io::stdin().lock()).map_err(|e| {
+            Refusal::new(format!(
+                "co usage: standard input is no tasks and staff: {e}"
+            ))
+        })?;
         ask.since = self.since;
         let document = daemon::ask::<UsageRoute>(ctx.company.daemon()?, &ask, ANSWER)?;
-        let printed =
-            serde_json::to_string(&document).map_err(|e| Refusal::new(format!("co usage: the document: {e}")))?;
+        let printed = serde_json::to_string(&document)
+            .map_err(|e| Refusal::new(format!("co usage: the document: {e}")))?;
         ctx.out
             .write_all(format!("{printed}\n").as_bytes())
             .map_err(|e| Refusal::new(format!("co usage: {e}")))?;

@@ -1,28 +1,112 @@
 //! `co needs`: what waits on the owner, from GitHub and the company's store. Python's `test_needs`, but its
 //! `Unanswered` and `ActivityQuery` cases, which are G's, and its `Cli` cases, which are the command's.
 
-use std::error::Error;
-use std::fs;
-use std::sync::LazyLock;
+use co_fixtures::github::APP_LOGIN;
+use std::{
+    error::Error,
+    fs,
+    sync::LazyLock,
+    time::Duration,
+};
 
-use co_core::company::{
-    APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
+use co_core::{
+    At,
+    Blocker,
+    Body,
+    Decision,
+    Message,
+    PrLinked,
+    PrState,
+    PullRequestRef,
+    Resolved,
+    Verdict,
+    company::{
+        BLOCKING_LABEL,
+        BOARD_ACCOUNTS,
+        BOARD_FIXTURES,
+        OWNER,
+        OWNER_LOGIN,
+        OWNER_NAME_WORD,
+        OWNER_WORD,
+    },
+    details::Details,
 };
-use co_core::details::Details;
-use co_core::{At, Blocker, Body, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
-use co_fixtures::clock::Hands;
-use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
-use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
-use co_github::github::pull_request::{Account, Label};
+use co_fixtures::{
+    clock::Hands,
+    github::{
+        ALL_METHODS,
+        Batch,
+        FakeGitHub,
+        Read,
+        Together,
+    },
+    tasks::{
+        AT as STOPPED,
+        TaskFolder,
+        URL,
+        commit_id,
+        pull,
+        session,
+        step,
+        subject,
+        verdict_of,
+    },
+};
 use co_github::{
-    Activity, Association, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind,
+    Activity,
+    Answers,
+    Association,
+    GitHub as _,
+    GitHubError,
+    Login,
+    MergeState,
+    MergeStatus,
+    Note,
+    ReviewDecision,
+    SearchHit,
+    SearchKind,
+    github::pull_request::{
+        Account,
+        Label,
+    },
 };
-use co_ledger::needs::{Blocked, Item, Needs, Project, Question, Reads, Title};
-use co_ledger::reminders::{Line, Reminders};
-use co_store::log::LogRow as _;
-use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, NoCarry, Said, Step, Task, Tasks as _};
-use jiff::{SignedDuration, Timestamp};
+use co_ledger::{
+    needs::{
+        Blocked,
+        Item,
+        Needs,
+        NeedsError,
+        Project,
+        Question,
+        Reads,
+        Searches,
+        Tells,
+        Title,
+    },
+    reminders::{
+        Line,
+        Reminders,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    store::{
+        Store,
+        Writer,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        Said,
+        Step,
+        Task,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -38,8 +122,9 @@ const REVIEW_NEW: &str = "https://github.com/acme-labs/Engine/pull/17";
 const REVIEW_OLD: &str = "https://github.com/acme/app/pull/85";
 const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 const BLOCKING_OLD: &str = "https://github.com/acme/infra/issues/7";
-static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
-static APP: &Setting = &APP_LOGIN;
+static FIXTURE: LazyLock<String> =
+    LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
+static APP: &str = APP_LOGIN;
 const STACKED: &str = "https://github.com/ada/company/pull/10";
 
 /// Who merges a PR at its merge turn, as `Gate.merge_owner` answers where only the merge table decides.
@@ -51,9 +136,37 @@ enum Table {
     OwnerMerges,
 }
 
-impl Table {
-    fn owner_merges(self) -> impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError> {
-        move |pr, _| Ok(matches!(self, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company"))
+/// The fake GitHub, asked anew for each thing.
+struct Asks<'c> {
+    github: &'c FakeGitHub,
+    /// The board's accounts.
+    accounts: &'c [&'static str],
+    /// Whether the owner merges a PR.
+    owners: &'c (dyn Fn(&PullRequestRef) -> Result<bool, GitHubError> + Sync),
+}
+
+impl Tells for Asks<'_> {
+    fn searches(&self) -> Result<Searches, NeedsError> {
+        Searches::of(self.github, self.accounts)
+    }
+
+    fn merge_states(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<MergeState>, GitHubError> {
+        self.github.merge_states(prs)
+    }
+
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError> {
+        self.github.activity(prs)
+    }
+
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError> {
+        self.github.pr_states(prs)
+    }
+
+    fn owner_merges(&self, pr: &PullRequestRef, _: &Said) -> Result<bool, GitHubError> {
+        (self.owners)(pr)
     }
 }
 
@@ -64,6 +177,8 @@ struct Case {
     clock: Hands,
     task: String,
     github: FakeGitHub,
+    /// The board's accounts: [`ACCOUNTS`] unless a test sets others.
+    accounts: Vec<&'static str>,
 }
 
 impl Case {
@@ -78,6 +193,7 @@ impl Case {
             clock,
             task,
             github: FakeGitHub::new(),
+            accounts: ACCOUNTS.to_vec(),
         }
     }
 
@@ -86,12 +202,20 @@ impl Case {
     }
 
     fn needs_at(&self, now: At, table: Table) -> Result<Needs, Box<dyn Error>> {
+        let owners = |pr: &PullRequestRef| {
+            Ok(matches!(table, Table::OwnerMerges)
+                && pr.repo.as_str().to_lowercase().ends_with("company"))
+        };
+        let asks = Asks {
+            github: &self.github,
+            accounts: &self.accounts,
+            owners: &owners,
+        };
         let reads = Reads {
             store: &self.store,
-            github: &self.github,
-            accounts: &ACCOUNTS,
+            github: &asks,
         };
-        Ok(Needs::of(&reads, now, table.owner_merges())?)
+        Ok(Needs::of(&reads, now)?)
     }
 
     fn needs(&self) -> Result<Needs, Box<dyn Error>> {
@@ -107,7 +231,13 @@ impl Case {
         self.on(&self.task.clone(), key, body, text)
     }
 
-    fn on(&self, task: &str, key: &str, body: impl Into<Body>, text: Option<&str>) -> Outcome {
+    fn on(
+        &self,
+        task: &str,
+        key: &str,
+        body: impl Into<Body>,
+        text: Option<&str>,
+    ) -> Outcome {
         let session = session(&format!("local_{key}"));
         let writer = Writer {
             session: &session,
@@ -115,12 +245,19 @@ impl Case {
             carry: &mut NoCarry,
         };
         let body = body.into();
-        self.store.append(task, |_| Ok::<_, LoadError>(body), writer, text)?;
+        self.store
+            .append(task, |_| Ok::<_, LoadError>(body.clone()), writer, text)?;
         Ok(())
     }
 
     /// `key`'s `decision` on `url` at `sha`, requiring `required`.
-    fn verdict(&self, key: &str, url: &str, decision: Decision, required: &[&[&str]]) -> Outcome {
+    fn verdict(
+        &self,
+        key: &str,
+        url: &str,
+        decision: Decision,
+        required: &[&[&str]],
+    ) -> Outcome {
         let role = self
             .load()?
             .members
@@ -152,7 +289,7 @@ impl Case {
 
     fn link(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.by("developer", linked, None)
@@ -207,7 +344,8 @@ impl Case {
 
 /// What the owner needs to decide on a blocker.
 fn details() -> Details {
-    let choices = ["yes: a new key", "no: the old one"].map(|choice| choice.parse().expect("a choice"));
+    let choices = ["yes: a new key", "no: the old one"]
+        .map(|choice| choice.parse().expect("a choice"));
     Details {
         task: None,
         step: "The key is cut.".into(),
@@ -265,7 +403,12 @@ impl Hit {
     }
 
     fn labelled(mut self, labels: &[&str]) -> Hit {
-        self.0.labels = labels.iter().map(|name| Label { name: (*name).into() }).collect();
+        self.0.labels = labels
+            .iter()
+            .map(|name| Label {
+                name: (*name).into(),
+            })
+            .collect();
         self
     }
 
@@ -283,8 +426,15 @@ fn urls(items: &[Item]) -> Vec<&str> {
     items.iter().map(|item| item.url.as_str()).collect()
 }
 
-fn owning_task(item: &Item) -> &str {
-    item.owner.as_ref().map_or("", |owner| owner.task.as_str())
+/// The task that an item is of.
+trait OwningTask {
+    fn owning_task(&self) -> &str;
+}
+
+impl OwningTask for Item {
+    fn owning_task(&self) -> &str {
+        self.owner.as_ref().map_or("", |owner| owner.task.as_str())
+    }
 }
 
 /// A comment on a PR by `author`, `days` ago.
@@ -307,7 +457,7 @@ fn activity(notes: &[Note]) -> Activity {
     Activity {
         pushed: Some(ago(28.0)),
         notes: notes.to_vec(),
-        opener: Login::from(&**APP),
+        opener: Login::from(APP),
     }
 }
 
@@ -318,9 +468,40 @@ fn the_searches_go_at_once_then_the_merge_state_and_activity_reads() -> Outcome 
     let mut case = Case::new();
     case.github.together = vec![
         Together::new(vec![Read::Search], 5),
-        Together::new(vec![Read::Batch(Batch::MergeStates), Read::Batch(Batch::Activity)], 2),
+        Together::new(
+            vec![
+                Read::Batch(Batch::MergeStates),
+                Read::Batch(Batch::Activity),
+            ],
+            2,
+        ),
     ];
     case.needs()?;
+    Ok(())
+}
+
+/// A board without accounts searches no stranger's issue or request: GitHub's answers to a search without an owner are
+/// all of GitHub's. The searches by the owner's login still run. Break: search for approved requests or blocking issues
+/// without an account.
+#[test]
+fn a_board_without_accounts_lists_no_stranger_s_issue() -> Outcome {
+    let mut case = Case::new();
+    case.accounts = Vec::new();
+    case.found(
+        SearchKind::Issues,
+        &format!("--label={BLOCKING_LABEL}"),
+        hits([hit(BLOCKING_P0, 30.0, 30.0).labelled(&[&BLOCKING_LABEL])]),
+    );
+    case.found(
+        SearchKind::Prs,
+        &format!("--review-requested={OWNER_LOGIN}"),
+        hits([hit(REVIEW_NEW, 1.0, 1.0).by("cy")]),
+    );
+
+    let needs = case.needs()?;
+
+    assert_eq!(urls(&needs.blocking), Vec::<&str>::new());
+    assert_eq!(urls(&needs.review), [REVIEW_NEW]);
     Ok(())
 }
 
@@ -333,7 +514,11 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
         hit(REVIEW_NEW, 1.0, 1.0).by("cy"),
         hit(REVIEW_OLD, 208.0, 100.0).by("cy"),
     ]);
-    case.found(SearchKind::Prs, &format!("--review-requested={OWNER_LOGIN}"), review);
+    case.found(
+        SearchKind::Prs,
+        &format!("--review-requested={OWNER_LOGIN}"),
+        review,
+    );
     let ours = hits([
         hit(STALE_PR, 30.0, 28.0).draft(),
         hit(OTHER_PR, 5.0, 0.5),
@@ -349,19 +534,34 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
         hit(BLOCKING_OLD, 33.0, 33.0).labelled(&[&BLOCKING_LABEL]),
         hit(BLOCKING_P0, 30.0, 30.0).labelled(&[&BLOCKING_LABEL, "P0"]),
     ]);
-    case.found(SearchKind::Issues, &format!("--label={BLOCKING_LABEL}"), blocking);
+    case.found(
+        SearchKind::Issues,
+        &format!("--label={BLOCKING_LABEL}"),
+        blocking,
+    );
 
     let needs = case.needs()?;
 
-    let merge: Vec<(&str, &str)> = needs.merge.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
+    let merge: Vec<(&str, &str)> = needs
+        .merge
+        .iter()
+        .map(|i| (i.url.as_str(), i.owning_task()))
+        .collect();
     assert_eq!(merge, [(URL, case.task.as_str())]);
     assert_eq!(urls(&needs.blocking), [BLOCKING_P0, BLOCKING_OLD]);
-    assert_eq!(needs.blocking[0].priority.map(|p| p.to_string()).as_deref(), Some("P0"));
+    assert_eq!(
+        needs.blocking[0].priority.map(|p| p.to_string()).as_deref(),
+        Some("P0")
+    );
     assert_eq!(urls(&needs.review), [REVIEW_NEW]);
     assert_eq!(urls(&needs.old_review), [REVIEW_OLD]);
     // A PR waiting on the owner's merge is no stale PR of ours, however quiet; one updated a day ago is not stale; an
     // integration-test fixture stays open for good and never shows.
-    let stale: Vec<(&str, bool)> = needs.stale.iter().map(|i| (i.url.as_str(), i.draft)).collect();
+    let stale: Vec<(&str, bool)> = needs
+        .stale
+        .iter()
+        .map(|i| (i.url.as_str(), i.draft))
+        .collect();
     assert_eq!(stale, [(STALE_PR, true)]);
     Ok(())
 }
@@ -385,7 +585,8 @@ fn a_merge_turn_shows_only_where_the_owner_merges() -> Outcome {
 
 /// test_a_merge_turn_shows_in_merge_not_stale_whatever_case_github_spells_its_repo_in
 #[test]
-fn a_merge_turn_shows_in_merge_not_stale_whatever_case_github_spells_its_repo_in() -> Outcome {
+fn a_merge_turn_shows_in_merge_not_stale_whatever_case_github_spells_its_repo_in()
+-> Outcome {
     let mut case = Case::new();
     case.to_merge()?;
     let github_url = URL.replace("company", "Company");
@@ -408,7 +609,11 @@ fn a_review_request_carries_the_open_task_that_links_it_whatever_the_case() -> O
         hit(&URL.replace("company", "Company"), 1.0, 1.0),
         hit(REVIEW_NEW, 1.0, 1.0),
     ]);
-    case.found(SearchKind::Prs, &format!("--review-requested={OWNER_LOGIN}"), review);
+    case.found(
+        SearchKind::Prs,
+        &format!("--review-requested={OWNER_LOGIN}"),
+        review,
+    );
     let needs = case.needs()?;
     let [tagged, untagged] = needs.review.as_slice() else {
         return Err(format!("two review requests: {:?}", needs.review).into());
@@ -426,9 +631,14 @@ fn a_review_request_carries_the_open_task_that_links_it_whatever_the_case() -> O
 ///
 /// And an open task that links the same PR names it in the done task's place.
 #[test]
-fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -> Outcome {
+fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -> Outcome
+{
     let mut case = Case::new();
-    case.by("manager", step(Step::Done, "stopped: the review was sent"), None)?;
+    case.by(
+        "manager",
+        step(Step::Done, "stopped: the review was sent"),
+        None,
+    )?;
     case.found(
         SearchKind::Prs,
         &format!("--review-requested={OWNER_LOGIN}"),
@@ -438,15 +648,18 @@ fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -
     let [item] = needs.review.as_slice() else {
         return Err(format!("one review request: {:?}", needs.review).into());
     };
-    assert_eq!(owning_task(item), case.task);
-    let again = case.folder.create("Review again", &session("local_manager")).id;
+    assert_eq!(item.owning_task(), case.task);
+    let again = case
+        .folder
+        .create("Review again", &session("local_manager"))
+        .id;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     case.on(&again, "developer", linked, None)?;
     let needs = case.needs()?;
-    let tasks: Vec<&str> = needs.review.iter().map(owning_task).collect();
+    let tasks: Vec<&str> = needs.review.iter().map(Item::owning_task).collect();
     assert_eq!(tasks, [again.as_str()]);
     Ok(())
 }
@@ -457,7 +670,10 @@ fn a_merge_turn_on_a_link_the_store_spells_in_capitals_shows_in_merge() -> Outco
     let mut case = Case::new();
     let spelt = "https://github.com/Ada/Company/pull/12";
     case.link(spelt)?;
-    case.approve(spelt, &["developer", "peer", "security-auditor", "team-lead"])?;
+    case.approve(
+        spelt,
+        &["developer", "peer", "security-auditor", "team-lead"],
+    )?;
     let github = spelt.to_lowercase();
     case.found(
         SearchKind::Prs,
@@ -465,7 +681,11 @@ fn a_merge_turn_on_a_link_the_store_spells_in_capitals_shows_in_merge() -> Outco
         hits([hit(&github, 1.0, 0.2)]),
     );
     let needs = case.needs()?;
-    let merge: Vec<(&str, &str)> = needs.merge.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
+    let merge: Vec<(&str, &str)> = needs
+        .merge
+        .iter()
+        .map(|i| (i.url.as_str(), i.owning_task()))
+        .collect();
     assert_eq!(merge, [(github.as_str(), case.task.as_str())]);
     Ok(())
 }
@@ -476,7 +696,11 @@ fn a_merge_turn_shows_only_while_its_pr_is_open_on_github() -> Outcome {
     let mut case = Case::new();
     case.to_merge()?;
     // The store still says merge, but GitHub lists no open PR 9: it was merged and `co task sync` has not run.
-    case.found(SearchKind::Prs, &format!("--author={APP_LOGIN}"), Vec::new());
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        Vec::new(),
+    );
     assert!(case.needs()?.merge.is_empty());
     Ok(())
 }
@@ -504,14 +728,22 @@ mod approved_ours {
         let mut case = Case::new();
         case.to_merge()?;
         case.github.states.insert(URL.into(), PrState::Open);
-        assert!(case.after(SignedDuration::from_secs(29 * 60 + 54))?.approved.is_empty());
+        assert!(
+            case.after(SignedDuration::from_secs(29 * 60 + 54))?
+                .approved
+                .is_empty()
+        );
         let needs = case.after(SignedDuration::from_mins(30))?;
         let [row] = needs.approved.as_slice() else {
             return Err(format!("one approved: {:?}", needs.approved).into());
         };
         assert_eq!(
             (row.pr.to_string(), row.task.as_str(), row.leads.clone()),
-            (URL.to_owned(), case.task.as_str(), vec!["dry-team-lead".to_owned()])
+            (
+                URL.to_owned(),
+                case.task.as_str(),
+                vec!["dry-team-lead".to_owned()]
+            )
         );
         let shown = format!(
             "\nApproved, ours: the lead's merge\n  {URL}  {}  dry-team-lead  30 min\n",
@@ -521,7 +753,9 @@ mod approved_ours {
         for state in [PrState::Merged, PrState::Closed] {
             case.github.states.insert(URL.into(), state);
             assert!(
-                case.after(SignedDuration::from_mins(30))?.approved.is_empty(),
+                case.after(SignedDuration::from_mins(30))?
+                    .approved
+                    .is_empty(),
                 "{state}"
             );
         }
@@ -534,11 +768,19 @@ mod approved_ours {
         let mut case = Case::new();
         case.approve(URL, &["developer", "peer", "team-lead"])?;
         case.github.states.insert(URL.into(), PrState::Open);
-        assert!(case.after(SignedDuration::from_mins(60))?.approved.is_empty());
+        assert!(
+            case.after(SignedDuration::from_mins(60))?
+                .approved
+                .is_empty()
+        );
         case.approve(URL, &["security-auditor"])?;
         assert_eq!(case.after(SignedDuration::from_mins(60))?.approved.len(), 1);
         case.verdict("architect", URL, Decision::Changes, &[])?;
-        assert!(case.after(SignedDuration::from_mins(60))?.approved.is_empty());
+        assert!(
+            case.after(SignedDuration::from_mins(60))?
+                .approved
+                .is_empty()
+        );
         Ok(())
     }
 
@@ -553,11 +795,16 @@ mod approved_ours {
             subject: subject(URL),
             sha: commit_id(&"c".repeat(40)),
             role: "developer".into(),
-            required: vec![vec!["developer".to_owned()], vec!["manager".to_owned()]].into(),
+            required: vec![vec!["developer".to_owned()], vec!["manager".to_owned()]]
+                .into(),
             name: String::new(),
         };
         case.by("peer", pushed, Some("reading the push"))?;
-        assert!(case.after(SignedDuration::from_mins(60))?.approved.is_empty());
+        assert!(
+            case.after(SignedDuration::from_mins(60))?
+                .approved
+                .is_empty()
+        );
         Ok(())
     }
 
@@ -565,7 +812,16 @@ mod approved_ours {
     #[test]
     fn one_a_person_merges_shows_in_merge_alone_and_a_stale_one_here_too() -> Outcome {
         let mut case = Case::new();
-        case.approve(URL, &["developer", "peer", "security-auditor", "team-lead", "manager"])?;
+        case.approve(
+            URL,
+            &[
+                "developer",
+                "peer",
+                "security-auditor",
+                "team-lead",
+                "manager",
+            ],
+        )?;
         case.github.states.insert(URL.into(), PrState::Open);
         case.found(
             SearchKind::Prs,
@@ -585,7 +841,8 @@ mod approved_ours {
             (vec![URL], 0, 0)
         );
         let needs = case.needs_at(now, Table::Company)?;
-        let approved: Vec<String> = needs.approved.iter().map(|a| a.pr.to_string()).collect();
+        let approved: Vec<String> =
+            needs.approved.iter().map(|a| a.pr.to_string()).collect();
         assert_eq!(
             (urls(&needs.merge), approved, urls(&needs.stale)),
             (vec![], vec![URL.to_owned()], vec![URL])
@@ -616,7 +873,8 @@ mod approved_ours {
 
     /// test_the_leads_merges_list_oldest_first_with_their_wait
     ///
-    /// Breaks: `Approved::listed` newest first, or no hours in the wait, and A, B and C swap or lose their wait.
+    /// Breaks: `Approved::listed` newest first, or no hours in the wait, or minutes behind full hours, and A, B and C swap or
+    /// lose their wait.
     #[test]
     fn the_leads_merges_list_oldest_first_with_their_wait() -> Outcome {
         let mut case = Case::new();
@@ -624,7 +882,7 @@ mod approved_ours {
         for url in [b, c] {
             case.link(url)?;
         }
-        for (url, time) in [(a, "05:00"), (c, "05:25"), (b, "06:30")] {
+        for (url, time) in [(a, "05:00"), (c, "05:10"), (b, "06:30")] {
             case.at(&format!("2026-12-18T{time}:00+00:00"));
             case.approve(url, &["developer", "peer", "security-auditor", "team-lead"])?;
         }
@@ -632,13 +890,14 @@ mod approved_ours {
             case.github.states.insert(url.into(), PrState::Open);
         }
         let needs = case.needs_at(at("2026-12-18T07:10:00+00:00"), Table::Company)?;
-        let listed: Vec<String> = needs.approved.iter().map(|m| m.pr.to_string()).collect();
+        let listed: Vec<String> =
+            needs.approved.iter().map(|m| m.pr.to_string()).collect();
         assert_eq!(listed, [a, c, b]);
         let text = needs.text();
         let task = &case.task;
         let shown = format!(
             "\nApproved, ours: the lead's merge\n  {a}  {task}  dry-team-lead  2 h 10 min\n  {c}  {task}  dry-team-lead  \
-             1 h 45 min\n  {b}  {task}  dry-team-lead  40 min\n"
+             2 h\n  {b}  {task}  dry-team-lead  40 min\n"
         );
         assert!(text.contains(&shown), "{text}");
         assert!(text.contains(" · 3 approved · "), "{text}");
@@ -653,14 +912,25 @@ mod waits_on_the_owner {
 
     impl Case {
         /// What shows under Merge where `owners` are the PRs the owner merges.
-        fn under_merge(&self, owners: &[&str]) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+        fn under_merge(
+            &self,
+            owners: &[&str],
+        ) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+            let asks = Asks {
+                github: &self.github,
+                accounts: &self.accounts,
+                owners: &|pr| Ok(owners.contains(&pr.to_string().as_str())),
+            };
             let reads = Reads {
                 store: &self.store,
-                github: &self.github,
-                accounts: &ACCOUNTS,
+                github: &asks,
             };
-            let needs = Needs::of(&reads, at(NOW), |pr, _| Ok(owners.contains(&pr.to_string().as_str())))?;
-            Ok(needs.merge.iter().map(|i| (i.url.clone(), i.blocker())).collect())
+            let needs = Needs::of(&reads, at(NOW))?;
+            Ok(needs
+                .merge
+                .iter()
+                .map(|i| (i.url.clone(), i.blocker()))
+                .collect())
         }
     }
 
@@ -678,7 +948,12 @@ mod waits_on_the_owner {
     #[test]
     fn the_owners_own_pr_github_holds_for_an_approval_shows_under_merge() -> Outcome {
         let mut case = case()?;
-        case.merge_state(URL, MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired), None);
+        case.merge_state(
+            URL,
+            MergeStatus::Blocked,
+            Some(ReviewDecision::ReviewRequired),
+            None,
+        );
         assert_eq!(
             case.under_merge(&[URL])?,
             [(URL.to_owned(), "needs an approval".to_owned())]
@@ -692,8 +967,16 @@ mod waits_on_the_owner {
     fn a_pr_stacked_on_one_waiting_on_the_owner_follows_it() -> Outcome {
         let mut case = case()?;
         case.link(STACKED)?;
-        case.approve(STACKED, &["developer", "peer", "security-auditor", "team-lead"])?;
-        case.merge_state(URL, MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired), None);
+        case.approve(
+            STACKED,
+            &["developer", "peer", "security-auditor", "team-lead"],
+        )?;
+        case.merge_state(
+            URL,
+            MergeStatus::Blocked,
+            Some(ReviewDecision::ReviewRequired),
+            None,
+        );
         case.merge_state(STACKED, MergeStatus::Clean, None, Some(URL));
         let both = [
             (URL.to_owned(), "needs an approval".to_owned()),
@@ -730,7 +1013,8 @@ mod waits_on_the_owner {
 
 /// test_every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it
 #[test]
-fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -> Outcome {
+fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -> Outcome
+{
     let mut case = Case::new();
     case.to_merge()?;
     let theirs = "https://github.com/acme/app/pull/145";
@@ -761,10 +1045,30 @@ fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -
             hit(parked, 3.0, 1.0).labelled(&["parked"]).by("bo"),
         ]),
     );
-    case.merge_state(red, MergeStatus::Unstable, Some(ReviewDecision::Approved), None);
-    case.merge_state(theirs, MergeStatus::Clean, Some(ReviewDecision::Approved), None);
-    case.merge_state(ours, MergeStatus::Blocked, Some(ReviewDecision::Approved), None);
-    case.merge_state(URL, MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired), None);
+    case.merge_state(
+        red,
+        MergeStatus::Unstable,
+        Some(ReviewDecision::Approved),
+        None,
+    );
+    case.merge_state(
+        theirs,
+        MergeStatus::Clean,
+        Some(ReviewDecision::Approved),
+        None,
+    );
+    case.merge_state(
+        ours,
+        MergeStatus::Blocked,
+        Some(ReviewDecision::Approved),
+        None,
+    );
+    case.merge_state(
+        URL,
+        MergeStatus::Blocked,
+        Some(ReviewDecision::ReviewRequired),
+        None,
+    );
 
     let needs = case.needs()?;
 
@@ -776,7 +1080,9 @@ fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -
         .map(|i| {
             (
                 i.url.as_str(),
-                i.owner.as_ref().map_or(i.author.clone(), |o| o.task.clone()),
+                i.owner
+                    .as_ref()
+                    .map_or(i.author.clone(), |o| o.task.clone()),
                 i.blocker(),
             )
         })
@@ -790,17 +1096,25 @@ fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -
     assert_eq!(merge, expected);
     let mut asked = case.github.batched(Batch::MergeStates);
     asked.sort();
-    let mut lower: Vec<String> = [URL, theirs, ours, red].iter().map(|u| u.to_lowercase()).collect();
+    let mut lower: Vec<String> = [URL, theirs, ours, red]
+        .iter()
+        .map(|u| u.to_lowercase())
+        .collect();
     lower.sort();
     assert_eq!(asked, lower);
     // A PR already in Merge is no review request too, nor is a parked one.
     assert!(needs.review.is_empty());
     let text = needs.text();
     assert!(
-        text.contains(&format!("Merge\n  {ours}  {OWNER_LOGIN}  a required check  title of")),
+        text.contains(&format!(
+            "Merge\n  {ours}  {OWNER_LOGIN}  a required check  title of"
+        )),
         "{text}"
     );
-    assert!(text.contains(&format!("  {red}  cy  CI red  title of")), "{text}");
+    assert!(
+        text.contains(&format!("  {red}  cy  CI red  title of")),
+        "{text}"
+    );
     Ok(())
 }
 
@@ -814,7 +1128,12 @@ fn a_draft_at_its_merge_turn_shows_with_its_authors_move() -> Outcome {
         &format!("--author={APP_LOGIN}"),
         hits([hit(URL, 1.0, 0.2).draft().by(APP)]),
     );
-    case.merge_state(URL, MergeStatus::Draft, Some(ReviewDecision::Approved), None);
+    case.merge_state(
+        URL,
+        MergeStatus::Draft,
+        Some(ReviewDecision::Approved),
+        None,
+    );
     let needs = case.needs()?;
     let merge: Vec<(&str, Option<&Blocked>)> = needs
         .merge
@@ -822,15 +1141,23 @@ fn a_draft_at_its_merge_turn_shows_with_its_authors_move() -> Outcome {
         .map(|i| (i.url.as_str(), i.blocked.as_ref()))
         .collect();
     assert_eq!(merge, [(URL, Some(&Blocked::Draft))]);
-    assert_eq!(Blocked::Draft.to_string(), "a draft: its author marks it ready");
+    assert_eq!(
+        Blocked::Draft.to_string(),
+        "a draft: its author marks it ready"
+    );
     Ok(())
 }
 
 /// test_an_approved_pr_an_open_task_links_waits_for_its_gate_turn_even_where_a_person_merges
 #[test]
-fn an_approved_pr_an_open_task_links_waits_for_its_gate_turn_even_where_a_person_merges() -> Outcome {
+fn an_approved_pr_an_open_task_links_waits_for_its_gate_turn_even_where_a_person_merges()
+-> Outcome {
     let mut case = Case::new();
-    case.found(SearchKind::Prs, "--review=approved", hits([hit(URL, 1.0, 0.2).by(APP)]));
+    case.found(
+        SearchKind::Prs,
+        "--review=approved",
+        hits([hit(URL, 1.0, 0.2).by(APP)]),
+    );
     case.found(
         SearchKind::Prs,
         &format!("--author={APP_LOGIN}"),
@@ -840,7 +1167,7 @@ fn an_approved_pr_an_open_task_links_waits_for_its_gate_turn_even_where_a_person
     assert!(case.needs()?.merge.is_empty());
     case.to_merge()?;
     let needs = case.needs()?;
-    let tasks: Vec<&str> = needs.merge.iter().map(owning_task).collect();
+    let tasks: Vec<&str> = needs.merge.iter().map(Item::owning_task).collect();
     assert_eq!(tasks, [case.task.as_str()]);
     // Labelled `parked`, it waits for someone outside: no list to merge names it.
     case.found(
@@ -886,7 +1213,10 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
     // Drafts and parked PRs are never asked about; a parked PR stays off the board, a draft stays stale.
     let mut asked_for = case.github.batched(Batch::Activity);
     asked_for.sort();
-    let mut lower: Vec<String> = [STALE_PR, OTHER_PR, URL].iter().map(|u| u.to_lowercase()).collect();
+    let mut lower: Vec<String> = [STALE_PR, OTHER_PR, URL]
+        .iter()
+        .map(|u| u.to_lowercase())
+        .collect();
     lower.sort();
     assert_eq!(asked_for, lower);
     // The App's PR waits on the owner's comment and is owned by the task that links it; the other has no owner yet.
@@ -894,8 +1224,11 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         .answer
         .iter()
         .map(|i| {
-            let a = i.asked.as_ref().map_or(("", ""), |a| (a.by.as_str(), a.url.as_str()));
-            (i.url.as_str(), owning_task(i), a.0, a.1)
+            let a = i
+                .asked
+                .as_ref()
+                .map_or(("", ""), |a| (a.by.as_str(), a.url.as_str()));
+            (i.url.as_str(), i.owning_task(), a.0, a.1)
         })
         .collect();
     assert_eq!(
@@ -905,7 +1238,11 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
             (URL, case.task.as_str(), &OWNER_LOGIN, own.url.as_str())
         ]
     );
-    let stale: Vec<(&str, &str)> = needs.stale.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
+    let stale: Vec<(&str, &str)> = needs
+        .stale
+        .iter()
+        .map(|i| (i.url.as_str(), i.owning_task()))
+        .collect();
     assert_eq!(stale, [(OTHER_PR, ""), (draft, "")]);
     let shown = format!(
         "Answer, ours\n  {STALE_PR}  no owner  bo  {}\n  {URL}  {}  {OWNER_LOGIN}  {}\n",
@@ -916,7 +1253,8 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
 }
 
 #[test]
-fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not() -> Outcome {
+fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not()
+-> Outcome {
     let case = Case::new();
     let questions = "# questions\n\n\
         ## Q1 Lamp\n\n- **Situation**: the lamp is for indoors only.\n- **Choice**: a\n- **Example**: b\n\
@@ -924,7 +1262,10 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
         ## Q2 Crates\n\n- **Situation**: no crate says which way is up.\n- **Choice**: paint an arrow on each\n\
         - **Example**: b\n- **Answer**:\n\n\
         ## Q3\n\n- **Situation**:\n- **Choice**:\n- **Example**:\n- **Answer**:\n";
-    fs::write(case.folder.root().join(&case.task).join("questions.md"), questions)?;
+    fs::write(
+        case.folder.root().join(&case.task).join("questions.md"),
+        questions,
+    )?;
     case.block("manager", "Shed door key", OWNER_WORD, "rotate it")?;
     case.block("manager", "Old question", OWNER_WORD, "drop it")?;
     case.resolve(2)?;
@@ -1001,7 +1342,10 @@ fn a_question_waits_since_its_utc_day() -> Outcome {
         since: at("2026-12-17T23:30:00-05:00"),
     }];
     let text = needs.text();
-    assert!(text.contains("\n  company  T-0001  Q1 Lamp  2026-12-18\n"), "{text}");
+    assert!(
+        text.contains("\n  company  T-0001  Q1 Lamp  2026-12-18\n"),
+        "{text}"
+    );
     Ok(())
 }
 
@@ -1017,8 +1361,16 @@ fn a_question_the_owner_answered_on_a_later_answer_line_leaves() -> Outcome {
         ## Q5 Open\n\n- **Situation**: still open.\n- **Choice**: a\n- **Example**: b\n- **Answer**:\n\
         - **Answer ({OWNER}):**\n"
     );
-    fs::write(case.folder.root().join(&case.task).join("questions.md"), questions)?;
-    let what: Vec<String> = case.needs()?.questions.into_iter().map(|q| q.what).collect();
+    fs::write(
+        case.folder.root().join(&case.task).join("questions.md"),
+        questions,
+    )?;
+    let what: Vec<String> = case
+        .needs()?
+        .questions
+        .into_iter()
+        .map(|q| q.what)
+        .collect();
     assert_eq!(what, ["Q5 Open"]);
     Ok(())
 }
@@ -1038,6 +1390,54 @@ fn a_task_belongs_to_the_project_of_its_first_repo() -> Outcome {
     assert_eq!(Project::of(&task).to_string(), "company");
     task.repos = Vec::new();
     assert_eq!(Project::of(&task), Project::Company);
+    Ok(())
+}
+
+/// A gripe that nobody answered for a week waits on the owner, from the day it opened last. Break: count from its first
+/// naming, list one that is answered, or show one of a task that is held back.
+#[test]
+fn a_gripe_open_for_a_week_shows_on_the_board() -> Outcome {
+    let case = Case::new();
+    let log = case.folder.root().join("gripes");
+    fs::create_dir_all(&log)?;
+    let line = |kind: &str, id: u32, day: &str, more: &str| {
+        let naming = format!(
+            "\"by\":\"bo\",\"text\":\"The oven queue is long\",\"row\":\"T-0001/Oven\"{more}"
+        );
+        format!(
+            "{{\"v\":1,\"kind\":\"{kind}\",\"id\":\"G-000{id}\",\"at\":\"{day}T10:00:00+00:00\",{naming}}}\n"
+        )
+    };
+    let now = Timestamp::from(at(STOPPED));
+    let ago = |days: i64| {
+        (now - SignedDuration::from_hours(24 * days))
+            .strftime("%Y-%m-%d")
+            .to_string()
+    };
+    let no = ",\"how\":\"no\",\"reason\":\"w\"";
+    let text = [
+        line("added", 1, &ago(9), ",\"minutes\":40"),
+        line("added", 2, &ago(3), ""),
+        line("added", 3, &ago(9), ""),
+        line("ended", 3, &ago(8), no),
+        line("added", 4, &ago(9), ""),
+        line("ended", 4, &ago(8), no),
+        line("again", 4, &ago(2), ",\"opens\":true"),
+    ];
+    fs::write(log.join("events.jsonl"), text.concat())?;
+    let needs = case.needs()?;
+    let ids: Vec<String> = needs
+        .gripes
+        .iter()
+        .map(|gripe| gripe.id.to_string())
+        .collect();
+    assert_eq!(ids, ["G-0001"]);
+    let text = needs.text();
+    assert!(
+        text.contains("  G-0001  named 1  40 min lost  The oven queue is long\n"),
+        "{text}"
+    );
+    assert!(needs.shown(|task| task != "T-0001").gripes.is_empty());
     Ok(())
 }
 
@@ -1086,5 +1486,64 @@ fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
     let text = needs.text();
     assert_eq!(text.matches("from outside").count(), 2, "{text}");
     assert_eq!(text.matches("title of").count(), 3, "{text}");
+    Ok(())
+}
+
+/// Breaks: print no board while one account's limit is used up; or leave out what was not read and say nothing.
+#[test]
+fn a_paused_accounts_requests_are_named_as_not_read_beside_the_board() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([
+            hit(URL, 1.0, 0.5).by(APP),
+            hit(OTHER_PR, 30.0, 20.0).by(APP),
+            hit(STALE_PR, 30.0, 20.0).by(APP),
+        ]),
+    );
+    case.merge_state(URL, MergeStatus::Clean, None, None);
+    case.github
+        .activities
+        .insert(URL.to_owned(), activity(&[note("bo", 0.5)]));
+    case.github.paused.insert("acme-labs".to_owned());
+    let needs = case.needs()?;
+    assert_eq!(urls(&needs.merge), [URL]);
+    assert_eq!(needs.unread, [OTHER_PR, STALE_PR].map(pull).into());
+    let text = needs.text();
+    let (_, said) = text
+        .split_once("Not read, so a section may lack them\n")
+        .expect("the section");
+    assert!(said.contains(OTHER_PR), "{text}");
+    Ok(())
+}
+
+/// Break: fail where whose merge it is could not be told for a used-up limit.
+#[test]
+fn a_merge_turn_of_a_paused_account_is_named_as_not_read() -> Outcome {
+    let mut case = Case::new();
+    case.to_merge()?;
+    case.found(
+        SearchKind::Prs,
+        &format!("--author={APP_LOGIN}"),
+        hits([hit(URL, 1.0, 0.5).by(APP)]),
+    );
+    case.github.paused.insert("ada".to_owned());
+    let asks = Asks {
+        github: &case.github,
+        accounts: &case.accounts,
+        owners: &|_| {
+            Err(GitHubError::Paused {
+                left: Duration::from_secs(60),
+            })
+        },
+    };
+    let reads = Reads {
+        store: &case.store,
+        github: &asks,
+    };
+    let needs = Needs::of(&reads, at(NOW))?;
+    assert_eq!((needs.merge.len(), needs.unread), (0, [pull(URL)].into()));
     Ok(())
 }

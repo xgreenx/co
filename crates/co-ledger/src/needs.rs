@@ -1,44 +1,108 @@
 //! What waits on the owner, as `co needs` prints it for the company board's "Needs you" pane: PRs a person can merge
 //! now, the company's at their merge turn and any other GitHub reports approved, each with what still blocks the
-//! button; issues with the blocking label; the owner's reminders; questions and blockers addressed to the owner; PRs that
-//! request the owner's review; our PRs that wait on our answer to a comment or have had no activity for a week, each
-//! with the task that owns it, or wait with the approvals in on their team lead's merge. GitHub is searched on
+//! button; issues with the blocking label; the owner's reminders; what cost the members time and stands open for a week;
+//! questions and blockers addressed to the owner; PRs that request the owner's review; our PRs that wait on our answer to
+//! a comment or have had no activity for a week, each with the task that owns it, or wait with the approvals in on their
+//! team lead's merge. GitHub is searched on
 //! the board's accounts.
 
 mod company;
 mod item;
 mod store;
 
-pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
-pub use store::{Approved, Project, Question};
+pub use item::{
+    Asked,
+    Blocked,
+    Item,
+    Owner,
+    Priority,
+    Title,
+};
+pub use store::{
+    Approved,
+    Project,
+    Question,
+};
 
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
-use co_core::{At, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
-use co_github::{GitHub, GitHubError, SearchKind};
-use co_store::roster::RosterError;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Said, Tasks};
-use jiff::Timestamp;
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    Refuses,
+    ScopedAnswer,
+    SubjectError,
+    company::{
+        APP_LOGIN,
+        BLOCKING_LABEL,
+        OWNER_LOGIN,
+    },
+    pattern,
+};
+use co_github::{
+    Activity,
+    Answers,
+    Beside as _,
+    GitHub,
+    GitHubError,
+    MergeState,
+    SearchKind,
+};
+use co_store::{
+    roster::RosterError,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Said,
+        Tasks,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use regex::Regex;
 use serde::Serialize;
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
-use std::thread;
+use std::{
+    collections::BTreeSet,
+    sync::LazyLock,
+    thread,
+};
 use thiserror::Error;
 
 use self::company::Company;
-use crate::log::{LogError, Version};
-use crate::reminders::{Reminder, Reminders};
+use crate::{
+    gripes::{
+        Gripe,
+        GripeId,
+        Gripes,
+        Minutes,
+    },
+    log::{
+        LogError,
+        Version,
+    },
+    reminders::{
+        Reminder,
+        Reminders,
+    },
+};
 
 /// An answer recorded on a question, below the template's empty answer line: `- **Answer (<owner>, 2026-11-26):** …`.
-pub(crate) static ANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
+pub(crate) static ANSWERED: LazyLock<Regex> =
+    pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
 /// The search for open PRs that request the owner's review, in person or through a team.
-pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
+pub static REVIEW_REQUESTED: LazyLock<String> =
+    LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
-/// Whom the company's PRs open from: one search each.
-static OURS: [&Setting; 2] = [&OWNER_LOGIN, &APP_LOGIN];
+/// Whom the company's PRs open from: one search each; none for an App the company does not have.
+static OURS: [fn() -> Option<&'static str>; 2] =
+    [|| Some(&OWNER_LOGIN), || APP_LOGIN.get()];
+/// How long a gripe may stand open before the owner hears of it.
+const GRIPES_REST: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// Every command that needs a message reads all of them; archiving the read and answered ones is due over this.
 const MESSAGES_MB: f64 = 40.0;
 
@@ -48,6 +112,14 @@ pub enum NeedsError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// Nobody asked GitHub yet.
+    #[error("GitHub has not told yet what is open: ask again in a minute")]
+    Untold,
+    /// GitHub was last read whole at this time, too long ago to pass for the present.
+    #[error(
+        "GitHub was last read whole at {0}, too long ago: ask again in a minute; the daemon's log says why a read failed"
+    )]
+    Behind(At),
     /// The store could not be read.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -68,10 +140,30 @@ impl Refuses for NeedsError {}
 pub struct Reads<'r> {
     /// The company's store.
     pub store: &'r ReadStore,
-    /// GitHub, asked from several threads at once.
-    pub github: &'r (dyn GitHub + Sync),
-    /// The accounts searched.
-    pub accounts: &'r [&'r str],
+    /// What GitHub says, asked from several threads at once.
+    pub github: &'r (dyn Tells + Sync),
+}
+
+/// Tells what GitHub says of the open PRs and issues that can wait on the owner.
+pub trait Tells {
+    /// The board's searches.
+    fn searches(&self) -> Result<Searches, NeedsError>;
+
+    /// The merge state of each of `prs`.
+    fn merge_states(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<MergeState>, GitHubError>;
+
+    /// The comments and reviews on each of `prs`.
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>, GitHubError>;
+
+    /// Whether each of `prs` is open, merged or closed.
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>, GitHubError>;
+
+    /// Whether the owner, rather than the company, merges `pr` at its merge turn, by the checks its approves say.
+    fn owner_merges(&self, pr: &PullRequestRef, said: &Said)
+    -> Result<bool, GitHubError>;
 }
 
 /// What waits on the owner at one moment, section by section.
@@ -86,6 +178,8 @@ pub struct Needs {
     pub blocking: Vec<Item>,
     /// His reminders, by due date.
     pub reminders: Vec<Reminder>,
+    /// What cost the members time and stands open for a week, the dearest first.
+    pub gripes: Vec<Gripe>,
     /// Questions and blockers addressed to the owner, by project and task.
     pub questions: Vec<Question>,
     /// PRs that request the owner's review, opened in the last 90 days.
@@ -98,6 +192,9 @@ pub struct Needs {
     pub answer: Vec<Item>,
     /// Our PRs with their approvals in, waiting on their team lead.
     pub approved: Vec<Approved>,
+    /// PRs that were not read, as those of an account whose limit of GitHub is used up: a section may lack one of them,
+    /// or what blocks it.
+    pub unread: BTreeSet<PullRequestRef>,
     /// The size of the message logs.
     pub message_bytes: u64,
 }
@@ -107,7 +204,8 @@ type Prs = Vec<(PullRequestRef, Item)>;
 
 /// The board's GitHub searches. None needs another's answer, so all five run at once: each is one `gh search` of
 /// about 1.5 s.
-struct Searches {
+#[derive(Clone, Debug, Default)]
+pub struct Searches {
     /// The company's open PRs, one list for each search of [`OURS`], in its order.
     ours: [Prs; OURS.len()],
     /// Open PRs GitHub reports approved.
@@ -119,10 +217,14 @@ struct Searches {
 }
 
 impl Searches {
-    /// Every search of `reads`, each on a thread of its own; the first error in field order, once all have ended.
-    fn of(reads: &Reads<'_>) -> Result<Searches, NeedsError> {
+    /// Every search of `accounts` on `github`, each on a thread of its own; without accounts those by the owner's login
+    /// alone. The first error in field order, once all have ended.
+    pub fn of(
+        github: &(dyn GitHub + Sync),
+        accounts: &[&str],
+    ) -> Result<Searches, NeedsError> {
         let found = |kind: SearchKind, flag: &str| -> Result<Vec<Item>, NeedsError> {
-            let hits = reads.github.search(kind, reads.accounts, &[flag])?;
+            let hits = github.search(kind, accounts, &[flag])?;
             let mut items: Vec<Item> = hits.into_iter().map(Item::from).collect();
             items.sort_by_key(Item::rank);
             Ok(items)
@@ -137,14 +239,28 @@ impl Searches {
         let prs = &prs;
         let blocking = format!("--label={BLOCKING_LABEL}");
         thread::scope(|scope| {
-            let ours = OURS.map(|login| scope.spawn(move || prs(&format!("--author={login}"))));
-            let approved = scope.spawn(|| prs(APPROVED));
-            let review = scope.spawn(|| prs(&REVIEW_REQUESTED));
-            let blocking = found(SearchKind::Issues, &blocking);
-            let [first, second] = ours.map(ScopedAnswer::joined);
+            let ours = OURS.map(|login| {
+                login()
+                    .map(|login| scope.beside(move || prs(&format!("--author={login}"))))
+            });
+            // A search without an account would be one of all of GitHub: only those by the owner's login run then.
+            let owned = !accounts.is_empty();
+            let approved = owned.then(|| scope.beside(|| prs(APPROVED)));
+            let review = scope.beside(|| prs(&REVIEW_REQUESTED));
+            let blocking = match owned {
+                true => found(SearchKind::Issues, &blocking),
+                false => Ok(Vec::new()),
+            };
+            let [first, second] =
+                ours.map(|search| search.map(ScopedAnswer::joined).transpose());
+            let [first, second] =
+                [first?.unwrap_or_default(), second?.unwrap_or_default()];
             Ok(Searches {
-                ours: [first?, second?],
-                approved: approved.joined()?,
+                ours: [first, second],
+                approved: approved
+                    .map(ScopedAnswer::joined)
+                    .transpose()?
+                    .unwrap_or_default(),
                 review: review.joined()?,
                 blocking: blocking?,
             })
@@ -153,8 +269,10 @@ impl Searches {
 }
 
 impl Needs {
-    /// It with the task and number alone of each question and blocker of a task `shows` refuses.
+    /// It with the task and number alone of each question and blocker of a task `shows` refuses, and without a gripe that
+    /// was named in one.
     pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Needs {
+        self.gripes.retain(|gripe| gripe.shows(&shows));
         let told = |question: Question| match shows(&question.task) {
             true => question,
             false => question.untold(),
@@ -163,29 +281,38 @@ impl Needs {
         self
     }
 
-    /// What waits on the owner at `now`. `owner_merges` judges whether the owner, rather than the company, merges a PR at
-    /// its merge turn, by the checks its approves say.
-    pub fn of(
-        reads: &Reads<'_>,
-        now: At,
-        owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
-    ) -> Result<Needs, NeedsError> {
-        let searches = Searches::of(reads)?;
+    /// What waits on the owner at `now`.
+    pub fn of(reads: &Reads<'_>, now: At) -> Result<Needs, NeedsError> {
+        let searches = reads.github.searches()?;
         let every = reads.store.tasks()?;
         let company = Company::of(now, searches.ours.into_iter().flatten(), &every);
         let at_merge = company.at_merge();
         let approved = company.approved(searches.approved);
-        let asked: Vec<PullRequestRef> = at_merge.prs.iter().chain(&approved).map(|(pr, _)| pr.clone()).collect();
-        let ready: Vec<PullRequestRef> = company.ready().map(|(pr, _)| pr.clone()).collect();
+        let asked: Vec<PullRequestRef> = at_merge
+            .prs
+            .iter()
+            .chain(&approved)
+            .map(|(pr, _)| pr.clone())
+            .collect();
+        let ready: Vec<PullRequestRef> =
+            company.ready().map(|(pr, _)| pr.clone()).collect();
         // Each PR's merge state and its activity need no answer of the other's: both at once.
         let (states, activity) = thread::scope(|scope| {
-            let activity = scope.spawn(|| reads.github.activity(&ready));
+            let activity = scope.beside(|| reads.github.activity(&ready));
             (reads.github.merge_states(&asked), activity.joined())
         });
-        let (states, activity) = (states?, activity?);
-        let merge = at_merge.merge(&approved, &states, owner_merges)?;
+        let (states, unsettled) = Answers::past_limit(states, &asked)?.apart();
+        let (activity, unheard) = Answers::past_limit(activity, &ready)?.apart();
+        let mut unread: BTreeSet<PullRequestRef> =
+            unsettled.prs().chain(unheard.prs()).cloned().collect();
+        let merge = at_merge.merge(
+            &approved,
+            &states,
+            |pr, said| reads.github.owner_merges(pr, said),
+            &mut unread,
+        )?;
         let waiting: BTreeSet<&PullRequestRef> = merge.iter().map(|(pr, _)| pr).collect();
-        let approved = company.unmerged(reads, &waiting)?;
+        let approved = company.unmerged(reads, &waiting, &mut unread)?;
         let answer = company.answer(&activity);
         let (review, old_review) = company.review(searches.review, &waiting);
         let shown = merge.iter().chain(&answer).map(|(pr, _)| pr).collect();
@@ -194,13 +321,31 @@ impl Needs {
             at: now,
             merge: items(merge),
             blocking: searches.blocking,
-            reminders: Reminders::of(reads.store)?.by_due().into_iter().cloned().collect(),
+            reminders: Reminders::of(reads.store)?
+                .by_due()
+                .into_iter()
+                .cloned()
+                .collect(),
+            gripes: {
+                let gripes = Gripes::of(reads.store)?;
+                let old = |gripe: &&&Gripe| {
+                    Timestamp::from(now).duration_since(gripe.opened.into())
+                        >= GRIPES_REST
+                };
+                gripes
+                    .open(reads.store)?
+                    .iter()
+                    .filter(old)
+                    .map(|gripe| (*gripe).clone())
+                    .collect()
+            },
             questions: Question::open(reads.store, &company.tasks())?,
             review,
             old_review,
             stale,
             answer: items(answer),
             approved,
+            unread,
             message_bytes: reads.store.message_bytes()?,
         })
     }
@@ -215,22 +360,43 @@ impl Needs {
         let counts = [
             (self.merge.len(), "to merge".to_owned()),
             (self.blocking.len(), "blocking".to_owned()),
-            (self.reminders.len(), plural(self.reminders.len(), "reminder")),
-            (self.questions.len(), plural(self.questions.len(), "question")),
+            (
+                self.reminders.len(),
+                plural(self.reminders.len(), "reminder"),
+            ),
+            (self.gripes.len(), plural(self.gripes.len(), "gripe")),
+            (
+                self.questions.len(),
+                plural(self.questions.len(), "question"),
+            ),
             (self.review.len(), "to review".to_owned()),
             (self.answer.len(), "to answer".to_owned()),
             (self.approved.len(), "approved".to_owned()),
             (self.stale.len(), "stale".to_owned()),
         ];
-        let summary: Vec<String> = counts.iter().map(|(n, what)| format!("{n} {what}")).collect();
+        let summary: Vec<String> = counts
+            .iter()
+            .map(|(n, what)| format!("{n} {what}"))
+            .collect();
         let mut lines = vec![format!("Needs you: {}", summary.join(" · "))];
-        let owner = |item: &Item, none: &str| item.owner.as_ref().map_or(none.to_owned(), |owner| owner.task.clone());
-        let sections: [(&str, Vec<String>); 9] = [
+        let owner = |item: &Item, none: &str| {
+            item.owner
+                .as_ref()
+                .map_or(none.to_owned(), |owner| owner.task.clone())
+        };
+        let sections: [(&str, Vec<String>); 11] = [
             (
                 "Merge",
                 self.merge
                     .iter()
-                    .map(|i| line(&[&i.url, &owner(i, &i.author), &i.blocker(), &i.title.to_string()]))
+                    .map(|i| {
+                        line(&[
+                            &i.url,
+                            &owner(i, &i.author),
+                            &i.blocker(),
+                            &i.title.to_string(),
+                        ])
+                    })
                     .collect(),
             ),
             (
@@ -245,6 +411,22 @@ impl Needs {
                 self.reminders
                     .iter()
                     .map(|r| line(&[&r.id.to_string(), &r.due.to_string(), &r.text]))
+                    .collect(),
+            ),
+            (
+                "Open for a week, of what costs the members time",
+                self.gripes
+                    .iter()
+                    .map(|gripe| {
+                        let lost =
+                            Some(gripe.minutes()).filter(|lost| *lost > Minutes(0));
+                        line(&[
+                            &gripe.id.to_string(),
+                            &format!("named {}", gripe.named.len()),
+                            &lost.map_or(String::new(), |lost| format!("{lost} lost")),
+                            gripe.text(),
+                        ])
+                    })
                     .collect(),
             ),
             (
@@ -280,7 +462,10 @@ impl Needs {
                 self.answer
                     .iter()
                     .map(|i| {
-                        let (by, url) = i.asked.as_ref().map_or((String::new(), ""), |a| (a.by.clone(), &a.url));
+                        let (by, url) = i
+                            .asked
+                            .as_ref()
+                            .map_or((String::new(), ""), |a| (a.by.clone(), &a.url));
                         line(&[&i.url, &owner(i, "no owner"), &by, url])
                     })
                     .collect(),
@@ -289,7 +474,14 @@ impl Needs {
                 "Approved, ours: the lead's merge",
                 self.approved
                     .iter()
-                    .map(|a| line(&[&a.pr.to_string(), &a.task, &a.leads.join(", "), &a.waited(self.at)]))
+                    .map(|a| {
+                        line(&[
+                            &a.pr.to_string(),
+                            &a.task,
+                            &a.leads.join(", "),
+                            &a.waited(self.at).to_string(),
+                        ])
+                    })
                     .collect(),
             ),
             (
@@ -304,6 +496,13 @@ impl Needs {
                             &i.title.to_string(),
                         ])
                     })
+                    .collect(),
+            ),
+            (
+                "Not read, so a section may lack them",
+                self.unread
+                    .iter()
+                    .map(|pr| line(&[&pr.to_string()]))
                     .collect(),
             ),
         ];
@@ -331,7 +530,11 @@ fn items(prs: Prs) -> Vec<Item> {
 
 /// A section's line: its fields that hold anything, two spaces apart, indented by two.
 fn line(fields: &[&str]) -> String {
-    let kept: Vec<&str> = fields.iter().copied().filter(|field| !field.is_empty()).collect();
+    let kept: Vec<&str> = fields
+        .iter()
+        .copied()
+        .filter(|field| !field.is_empty())
+        .collect();
     format!("  {}", kept.join("  "))
 }
 
@@ -351,12 +554,14 @@ struct Board<'n> {
     merge: Vec<item::Row<'n>>,
     blocking: Vec<item::Row<'n>>,
     reminders: &'n [Reminder],
+    gripes: Vec<GripeRow<'n>>,
     questions: Vec<store::QuestionRow<'n>>,
     review: Vec<item::Row<'n>>,
     old_review: Vec<item::Row<'n>>,
     stale: Vec<item::Row<'n>>,
     answer: Vec<item::Row<'n>>,
     approved: Vec<store::ApprovedRow<'n>>,
+    unread: Vec<String>,
     message_bytes: u64,
 }
 
@@ -369,13 +574,39 @@ impl<'n> From<&'n Needs> for Board<'n> {
             merge: rows(&needs.merge),
             blocking: rows(&needs.blocking),
             reminders: &needs.reminders,
+            gripes: needs.gripes.iter().map(GripeRow::from).collect(),
             questions: needs.questions.iter().map(Into::into).collect(),
             review: rows(&needs.review),
             old_review: rows(&needs.old_review),
             stale: rows(&needs.stale),
             answer: rows(&needs.answer),
             approved: needs.approved.iter().map(Into::into).collect(),
+            unread: needs.unread.iter().map(ToString::to_string).collect(),
             message_bytes: needs.message_bytes,
+        }
+    }
+}
+
+/// A gripe as the pane reads it.
+#[derive(Serialize)]
+struct GripeRow<'n> {
+    id: GripeId,
+    text: &'n str,
+    named: usize,
+    members: BTreeSet<&'n str>,
+    minutes: Minutes,
+    since: At,
+}
+
+impl<'n> From<&'n Gripe> for GripeRow<'n> {
+    fn from(gripe: &'n Gripe) -> Self {
+        GripeRow {
+            id: gripe.id,
+            text: gripe.text(),
+            named: gripe.named.len(),
+            members: gripe.members(),
+            minutes: gripe.minutes(),
+            since: gripe.opened,
         }
     }
 }

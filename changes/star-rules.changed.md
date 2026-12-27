@@ -1,1 +1,0 @@
-- A rule for a closed path that has a star in it holds for searches and copies too. For a `**` the daemon walks the folders below it each hour and keeps the list of the paths it closes, for its owner alone; `target`, `node_modules` and `.git` are left out of the walk.

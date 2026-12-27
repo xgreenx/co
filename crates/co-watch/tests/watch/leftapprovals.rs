@@ -1,14 +1,39 @@
 //! Approvals that a dead run left: where they are looked for, and who hears of what.
 
-use std::mem;
-use std::sync::{Arc, Mutex};
+use std::{
+    mem,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Doer, MANAGER, PrLinked, PrSettled, PrState, PullRequestRef, Sha};
+use co_core::{
+    Doer,
+    MANAGER,
+    PrLinked,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Sha,
+};
 use co_fixtures::tasks::session;
-use co_github::{Act, ActError, Acting, Before, HeldBack, Seen};
+use co_github::{
+    Act,
+    ActError,
+    Acting,
+    Before,
+    HeldBack,
+    Seen,
+};
 use co_messages::messages::record::Wake;
-use co_watch::duty::{Duty, Tell};
-use co_watch::leftapprovals::LeftApprovalsDuty;
+use co_watch::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    leftapprovals::LeftApprovalsDuty,
+};
 
 use crate::duties::Desk;
 
@@ -48,7 +73,9 @@ impl Acting for Left {
         self.looked.lock().expect("the looks").push(url.clone());
         match &*url {
             UNREAD => Err(ActError::Stands("no answer".to_owned())),
-            _ if mem::replace(&mut *self.taken.lock().expect("the approval"), true) => Ok(Vec::new()),
+            _ if mem::replace(&mut *self.taken.lock().expect("the approval"), true) => {
+                Ok(Vec::new())
+            }
             _ => Ok(vec![HEAD.parse().expect("a commit")]),
         }
     }
@@ -109,7 +136,11 @@ fn what_a_dead_run_left_is_taken_back_and_told_once() {
     let mut looked = github.looked.lock().expect("the looks").clone();
     looked.sort();
     assert_eq!(looked, [LEFT, UNREAD]);
-    let failed: Vec<bool> = duty.tried().iter().map(|one| one.failed.is_some()).collect();
+    let failed: Vec<bool> = duty
+        .tried()
+        .iter()
+        .map(|one| one.failed.is_some())
+        .collect();
     assert_eq!(failed, [false, true], "{:?}", duty.tried());
 
     assert_eq!(duty.pass(&mut (), now).expect("a pass"), []);

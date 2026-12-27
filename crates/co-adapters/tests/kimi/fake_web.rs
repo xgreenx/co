@@ -3,12 +3,21 @@
 //! `/api/v1/oauth/usage` with `$HOME/usage.json`, or 401 when the request names another token or route. `$HOME/origin`
 //! moves it: `next` takes the port given as busy; `all` names every interface.
 
-use std::env;
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
-use std::process;
+use std::{
+    env,
+    fs,
+    io::{
+        BufRead,
+        BufReader,
+        Write,
+    },
+    net::{
+        Ipv4Addr,
+        TcpListener,
+    },
+    path::PathBuf,
+    process,
+};
 
 use serde::Serialize;
 
@@ -24,7 +33,9 @@ struct Ready {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let port = match args.as_slice() {
-        [web, json, flag, port] if web == "web" && json == "--json" && flag == "--port" => {
+        [web, json, flag, port]
+            if web == "web" && json == "--json" && flag == "--port" =>
+        {
             port.parse::<u16>().expect("a port")
         }
         _ => panic!("the fake kimi serves `web --json --port <port>`, not {args:?}"),
@@ -61,7 +72,8 @@ fn main() {
             .any(|line| *line == format!("Authorization: Bearer {token}"));
     let answer = match asked {
         true => {
-            let body = fs::read_to_string(home.join("usage.json")).expect("the usage answer");
+            let body =
+                fs::read_to_string(home.join("usage.json")).expect("the usage answer");
             format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
@@ -69,5 +81,8 @@ fn main() {
         }
         false => "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_owned(),
     };
-    reader.get_mut().write_all(answer.as_bytes()).expect("the answer");
+    reader
+        .get_mut()
+        .write_all(answer.as_bytes())
+        .expect("the answer");
 }

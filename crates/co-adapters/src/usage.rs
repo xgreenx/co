@@ -1,18 +1,43 @@
 //! The plan usage a vendor CLI reports: its limits, read by running the CLI under the member's home, and the CLI
 //! process a read asks over its standard streams.
 
-use std::ffi::{OsStr, OsString};
-use std::io::{self, BufRead, BufReader, Write};
-use std::path::Path;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Write,
+    },
+    path::Path,
+    process::{
+        Child,
+        ChildStdin,
+        Command,
+        Stdio,
+    },
+    sync::mpsc::{
+        self,
+        Receiver,
+        RecvTimeoutError,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::PlanLimit;
 use thiserror::Error;
 
-use crate::{AdapterError, Vendor};
+use crate::{
+    AdapterError,
+    Vendor,
+};
 
 /// How long one usage read may take, the CLI's start included.
 pub const USAGE_WITHIN: Duration = Duration::from_secs(30);
@@ -30,7 +55,11 @@ pub struct UsageRead {
 /// A vendor's way of reading its plan's usage, which the launcher runs on a thread of its own after a turn.
 pub trait ReadUsage: Send {
     /// The plan's limits, from the CLI run with `home` as its `HOME` and `env` beside it.
-    fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError>;
+    fn read(
+        &self,
+        home: &Path,
+        env: &[(&'static str, String)],
+    ) -> Result<UsageRead, AdapterError>;
 }
 
 /// Why a usage read found no limits.
@@ -142,13 +171,15 @@ impl Asked {
     /// The next line the CLI prints before the read's deadline; an error says whether the time or the output ended.
     pub(crate) fn line(&self) -> Result<String, AdapterError> {
         let left = self.deadline.saturating_duration_since(Instant::now());
-        self.lines.recv_timeout(left).map_err(|ended| AdapterError::Usage {
-            vendor: self.vendor,
-            why: match ended {
-                RecvTimeoutError::Timeout => NoUsage::Silent,
-                RecvTimeoutError::Disconnected => NoUsage::Ended,
-            },
-        })
+        self.lines
+            .recv_timeout(left)
+            .map_err(|ended| AdapterError::Usage {
+                vendor: self.vendor,
+                why: match ended {
+                    RecvTimeoutError::Timeout => NoUsage::Silent,
+                    RecvTimeoutError::Disconnected => NoUsage::Ended,
+                },
+            })
     }
 
     /// Writes `line` and a line end to the CLI's stdin, which stays open.

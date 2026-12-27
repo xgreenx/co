@@ -1,9 +1,17 @@
 //! What a launcher hears of a vendor's recorded output.
 
-use std::fs;
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+};
 
-use co_adapters::{Adapter, Counted, Ended, Heard, Output};
+use co_adapters::{
+    Adapter,
+    Counted,
+    Ended,
+    Heard,
+    Output,
+};
 
 /// What the launcher heard, as tests compare it.
 #[derive(Debug, PartialEq)]
@@ -47,7 +55,11 @@ impl Recorded for dyn Adapter {
         let mut got = Vec::new();
         for (from, file) in files {
             let text = fs::read_to_string(folder.join(file)).expect("a recording");
-            got.extend(text.lines().filter_map(|line| self.heard(*from, line)).map(Got::of));
+            got.extend(
+                text.lines()
+                    .filter_map(|line| self.heard(*from, line))
+                    .map(Got::of),
+            );
         }
         got
     }

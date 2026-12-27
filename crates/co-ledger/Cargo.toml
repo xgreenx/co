@@ -1,6 +1,6 @@
 [package]
 name = "co-ledger"
-description = "Decisions, the owner's needs list, reminders and notes."
+description = "Decisions, the owner's needs list, reminders, notes and gripes."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true

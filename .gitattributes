@@ -1,0 +1,2 @@
+# Answers of an HTTP server, byte for byte.
+crates/co-github/tests/github/fixtures/*.http -text -whitespace

@@ -1,13 +1,29 @@
 //! What was raised in a task and waits, or waited, for a word: the blockers in its own log and the questions the
 //! company's messages hold.
 
-use std::collections::BTreeMap;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
-use co_core::{At, Blocker, Decision, PullRequestRef, QuestionId, Refusal, TaskId};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Blocker,
+    Decision,
+    PullRequestRef,
+    QuestionId,
+    Refusal,
+    TaskId,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::task::{Recorded, Task};
+use crate::task::{
+    Recorded,
+    Task,
+};
 
 /// What names a thing raised in a task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +129,9 @@ pub struct TaskQuestions {
 }
 
 impl FromIterator<(TaskId, Raised)> for TaskQuestions {
-    fn from_iter<I: IntoIterator<Item = (TaskId, Raised)>>(questions: I) -> TaskQuestions {
+    fn from_iter<I: IntoIterator<Item = (TaskId, Raised)>>(
+        questions: I,
+    ) -> TaskQuestions {
         let mut told = TaskQuestions::default();
         for (task, raised) in questions {
             told.asked.entry(task).or_default().push(raised);
@@ -125,7 +143,10 @@ impl FromIterator<(TaskId, Raised)> for TaskQuestions {
 impl TaskQuestions {
     /// The questions asked in the task `task_id`, ended or not.
     pub fn asked(&self, task_id: &str) -> impl Iterator<Item = &Raised> {
-        let of_task = self.asked.iter().filter(move |(id, _)| id.as_str() == task_id);
+        let of_task = self
+            .asked
+            .iter()
+            .filter(move |(id, _)| id.as_str() == task_id);
         of_task.flat_map(|(_, asked)| asked)
     }
 
@@ -135,7 +156,10 @@ impl TaskQuestions {
     }
 
     /// These, with how each of `answers` was answered.
-    pub fn answered(mut self, answers: impl IntoIterator<Item = (QuestionId, Answer)>) -> TaskQuestions {
+    pub fn answered(
+        mut self,
+        answers: impl IntoIterator<Item = (QuestionId, Answer)>,
+    ) -> TaskQuestions {
         self.answers.extend(answers);
         self
     }
@@ -177,14 +201,21 @@ impl TaskQuestions {
     /// Whether an open blocker or blocking question of `task` links `pr`, which waits on that word.
     pub fn blocks(&self, task: &Task, pr: &PullRequestRef) -> bool {
         let holding = self.holding(task);
-        let mut linked = holding.iter().filter_map(Raised::what).flat_map(PullRequestRef::linked);
+        let mut linked = holding
+            .iter()
+            .filter_map(Raised::what)
+            .flat_map(PullRequestRef::linked);
         linked.any(|other| other == *pr)
     }
 
     /// Whether `task` links a PR, no verdict was `changes` and nothing held its other moves, ended or not.
     pub fn quiet(&self, task: &Task) -> bool {
-        let changes = task.verdicts().any(|v| v.body.decision == Decision::Changes);
-        !task.prs.is_empty() && !changes && !self.raised(task).iter().any(|raised| raised.blocks)
+        let changes = task
+            .verdicts()
+            .any(|v| v.body.decision == Decision::Changes);
+        !task.prs.is_empty()
+            && !changes
+            && !self.raised(task).iter().any(|raised| raised.blocks)
     }
 
     /// All that was raised in `task`, ended or not: its blockers, then its questions.

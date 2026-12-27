@@ -1,19 +1,35 @@
 //! `co`'s message log, folded as it grows: each message's sender, the members that marked it read, and what its text
 //! names with whom it reached, by the message's number.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::{fs, io};
+use std::{
+    borrow::Cow,
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    fs,
+    io,
+    ops::Range,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+};
 
 use co_core::IfThere as _;
-use serde::{Deserialize, Serialize};
+use co_store::by_id::ById;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::json::object;
-use crate::lines::Reader;
-use crate::refs::refs;
+use crate::{
+    json::object,
+    lines::Reader,
+    refs::refs,
+};
 
 /// The bytes of the message log read in one piece.
 const PIECE: u64 = 16 * 1024 * 1024;
@@ -79,7 +95,9 @@ impl Interner {
 }
 
 /// A message id's number, without the `M-` and the zeros before it; kept on disk as the id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(try_from = "Cow<'_, str>", into = "String")]
 pub struct MessageNumber(u64);
 
@@ -118,7 +136,9 @@ pub(crate) struct Mail {
     read: BTreeMap<String, u64>,
     members: Interner,
     names: Interner,
-    letters: HashMap<MessageNumber, Letter>,
+    letters: ById<MessageNumber, Letter>,
+    /// The members and the names of every letter's [`Named`], one after the other.
+    named: Vec<u32>,
 }
 
 /// What the log says of one message.
@@ -129,50 +149,60 @@ struct Letter {
     named: Option<Named>,
 }
 
-/// What a message's text names, and the members it reached, in one piece of memory: a log holds one for most messages.
+/// Where [`Mail::named`] holds the members a message reached, and right behind them what its text names: a log holds
+/// one for most messages, so it takes no memory of its own.
 #[derive(Debug)]
 struct Named {
-    /// The members, then the names.
-    all: Box<[u32]>,
-    /// How many of them are members.
-    members: usize,
+    start: u32,
+    names: u32,
+    end: u32,
 }
 
 impl Named {
-    fn new(to: impl IntoIterator<Item = u32>, names: &[u32]) -> Named {
-        let mut all: Vec<u32> = to.into_iter().collect();
-        let members = all.len();
-        all.extend(names);
-        Named {
-            all: all.into(),
-            members,
-        }
+    /// The one whose members begin at `start` and names at `names`; none past the numbers it counts in.
+    fn at(start: usize, names: usize, end: usize) -> Option<Named> {
+        Some(Named {
+            start: start.try_into().ok()?,
+            names: names.try_into().ok()?,
+            end: end.try_into().ok()?,
+        })
     }
 
-    fn to(&self) -> &[u32] {
-        &self.all[..self.members]
+    fn to(&self) -> Range<usize> {
+        self.start as usize..self.names as usize
     }
 
-    fn names(&self) -> &[u32] {
-        &self.all[self.members..]
+    fn names(&self) -> Range<usize> {
+        self.names as usize..self.end as usize
     }
 }
 
 impl Mail {
     /// Folds every line the log's files hold past what was read, read with `reader`: the files sorted by name. Returns
     /// whether any grew; a folder that is not there holds none.
-    pub(crate) fn grow(&mut self, folder: &Path, reader: &mut Reader) -> io::Result<bool> {
+    pub(crate) fn grow(
+        &mut self,
+        folder: &Path,
+        reader: &mut Reader,
+    ) -> io::Result<bool> {
         let Some(entries) = fs::read_dir(folder).if_there()? else {
             return Ok(false);
         };
         let mut files = entries
             .map(|entry| Ok(entry?.path()))
             .collect::<io::Result<Vec<PathBuf>>>()?;
-        files.retain(|path| path.extension().is_some_and(|extension| extension == "jsonl"));
+        files.retain(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "jsonl")
+        });
         files.sort();
         let mut grew = false;
         for file in files {
-            let Some(name) = file.file_name().and_then(|name| name.to_str()).map(str::to_owned) else {
+            let Some(name) = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned)
+            else {
                 continue;
             };
             let Ok(size) = fs::symlink_metadata(&file).map(|meta| meta.len()) else {
@@ -203,17 +233,34 @@ impl Mail {
             return;
         };
         match line {
-            Line::Sent { id, sender, to, text } => {
+            Line::Sent {
+                id,
+                sender,
+                to,
+                text,
+            } => {
                 let Ok(number) = id.parse::<MessageNumber>() else {
                     return;
                 };
                 let sender = self.members.id(sender);
-                let names: Vec<u32> = refs(&text).into_iter().map(|name| self.names.id(name)).collect();
-                let letter = self.letters.entry(number).or_default();
+                let names: Vec<u32> = refs(&text)
+                    .into_iter()
+                    .map(|name| self.names.id(name))
+                    .collect();
+                let letter = self.letters.or_default(number);
                 letter.sender = Some(sender);
                 if !names.is_empty() {
-                    let to = to.into_iter().map(|member| self.members.id(member));
-                    letter.named = Some(Named::new(to, &names));
+                    let start = self.named.len();
+                    let more = to.len() + names.len();
+                    if self.named.capacity() - start < more {
+                        // A list that doubles would hold a room for each name a second time.
+                        self.named.reserve_exact(start / 16 + more);
+                    }
+                    self.named
+                        .extend(to.into_iter().map(|member| self.members.id(member)));
+                    let between = self.named.len();
+                    self.named.extend(names);
+                    letter.named = Named::at(start, between, self.named.len());
                 }
             }
             Line::Read { id, reader } => {
@@ -221,7 +268,7 @@ impl Mail {
                     return;
                 };
                 let reader = self.members.id(reader);
-                let readers = &mut self.letters.entry(number).or_default().readers;
+                let readers = &mut self.letters.or_default(number).readers;
                 *readers = Some(match readers {
                     None => Readers::One(reader),
                     Some(Readers::One(first)) if *first == reader => Readers::One(reader),
@@ -235,12 +282,12 @@ impl Mail {
 
     /// Who sent message `id`.
     pub(crate) fn sender(&self, id: MessageNumber) -> Option<&str> {
-        self.members.text(self.letters.get(&id)?.sender?)
+        self.members.text(self.letters.get(id)?.sender?)
     }
 
     /// The one member that marked message `id` read; none when none or several did.
     pub(crate) fn only_reader(&self, id: MessageNumber) -> Option<&str> {
-        match self.letters.get(&id)?.readers? {
+        match self.letters.get(id)?.readers? {
             Readers::One(member) => self.members.text(member),
             Readers::Several => None,
         }
@@ -252,11 +299,11 @@ impl Mail {
         let Some(named) = id
             .parse()
             .ok()
-            .and_then(|number: MessageNumber| self.letters.get(&number)?.named.as_ref())
+            .and_then(|number: MessageNumber| self.letters.get(number)?.named.as_ref())
         else {
             return Vec::new();
         };
-        let reached = named.to().iter().any(|member| {
+        let reached = self.named[named.to()].iter().any(|member| {
             self.members
                 .text(*member)
                 .is_some_and(|member| members.contains(&member))
@@ -264,8 +311,7 @@ impl Mail {
         if !reached {
             return Vec::new();
         }
-        named
-            .names()
+        self.named[named.names()]
             .iter()
             .filter_map(|name| self.names.text(*name).map(str::to_owned))
             .collect()

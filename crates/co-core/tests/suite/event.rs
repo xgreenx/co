@@ -3,7 +3,22 @@
 //! `fixtures/event/every-kind.jsonl` is one line of every kind as the live logs hold it: field order, defaults and
 //! escapes. A new kind adds its line; a line there never changes, since the logs keep it.
 
-use co_core::{Body, Decision, Event, EventError, Fix, Scope, Tags, Trigger, Verdict, json_lines};
+use std::collections::BTreeSet;
+
+use co_core::{
+    Body,
+    ChangeId,
+    Decision,
+    Event,
+    EventError,
+    Fix,
+    Scope,
+    ShapeAsked,
+    Tags,
+    Trigger,
+    Verdict,
+    json_lines,
+};
 use co_fixtures::tasks::commit_id;
 use serde::Deserialize;
 
@@ -18,14 +33,46 @@ struct Edge {
 }
 
 fn edge() -> Edge {
-    toml::from_str(include_str!("../fixtures/event/edge.toml")).expect("the fixture parses")
+    toml::from_str(include_str!("../fixtures/event/edge.toml"))
+        .expect("the fixture parses")
 }
 
 fn verdict(line: &str) -> Verdict {
-    match Event::from_json(line).expect("a line").expect("a known kind").body {
+    match Event::from_json(line)
+        .expect("a line")
+        .expect("a known kind")
+        .body
+    {
         Body::Verdict(v) => *v,
         other => panic!("not a verdict: {other:?}"),
     }
+}
+
+/// Breaks: read "none" as a proposal in any of the ways an answer writes it; or take a line from the middle for the last.
+#[test]
+fn a_shape_s_answer_proposes_what_its_last_line_names() {
+    let proposes = |answer: Option<&str>| {
+        let asked = ShapeAsked {
+            row: "Core".into(),
+            pr: None,
+            answer: answer.map(str::to_owned),
+            seconds: 90,
+        };
+        asked.proposes().map(str::to_owned)
+    };
+    for none in [
+        "Another main object: none",
+        "`Another main object: none`\n",
+        "**Another main object:** None.",
+        "Another main object: the block; falls away: a rule\nThat is all.",
+        "",
+    ] {
+        assert_eq!(proposes(Some(none)), None, "{none}");
+    }
+    assert_eq!(proposes(None), None);
+    let block = "It is large.\n\n`Another main object: the block; falls away: a rule; costs: a day`\n";
+    let object = "the block; falls away: a rule; costs: a day";
+    assert_eq!(proposes(Some(block)).as_deref(), Some(object));
 }
 
 /// Every kind reads and comes back byte for byte: field order, defaults and escapes.
@@ -33,11 +80,46 @@ fn verdict(line: &str) -> Verdict {
 fn each_kind_comes_back_as_written() {
     let text = include_str!("../fixtures/event/every-kind.jsonl");
     let lines = json_lines(text);
-    assert_eq!(lines.len(), 54);
+    assert_eq!(lines.len(), 80);
     for line in lines {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
+}
+
+/// Once a number is a change's first name, each record that may hold it does: the kinds that keep a link are those that
+/// name a pull request of GitHub's. Break: forget a kind, and a part of a change's history stays under its link.
+#[test]
+fn each_record_that_may_hold_a_change_s_number_takes_it() {
+    let number: ChangeId = "C-0001".parse().expect("a number");
+    let mut kept = BTreeSet::new();
+    for line in json_lines(include_str!("../fixtures/event/every-kind.jsonl")) {
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
+        let kind = event.body.kind();
+        let named = Event {
+            body: event.body.by_first_name(|_| Some(number)),
+            ..event
+        };
+        if named.to_json().expect("writes").contains("/pull/") {
+            kept.insert(kind);
+        }
+    }
+    let of_github = [
+        "act-granted",
+        "change-shown",
+        "finished",
+        "granted",
+        "held",
+        "merged",
+        "outside",
+        "push-counts",
+        "reviews-judged",
+    ];
+    assert_eq!(kept, BTreeSet::from(of_github));
 }
 
 /// `fixtures/event/subjects.jsonl`: a verdict and a message on each form a subject has, and a grant on a release.
@@ -46,7 +128,9 @@ fn each_kind_comes_back_as_written() {
 #[test]
 fn each_form_of_a_subject_comes_back_as_written() {
     for line in json_lines(include_str!("../fixtures/event/subjects.jsonl")) {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
 }
@@ -57,7 +141,9 @@ fn each_form_of_a_subject_comes_back_as_written() {
 #[test]
 fn a_verdict_in_a_role_no_settings_name_comes_back_as_written() {
     for line in json_lines(include_str!("../fixtures/event/unnamed-roles.jsonl")) {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
 }
@@ -98,7 +184,10 @@ fn a_line_without_a_version_is_refused() {
 /// A kind this version does not know is skipped: writers at newer commits share the log.
 #[test]
 fn an_unknown_kind_reads_as_none() {
-    assert_eq!(Event::from_json(&edge().unknown_kind).expect("a line"), None);
+    assert_eq!(
+        Event::from_json(&edge().unknown_kind).expect("a line"),
+        None
+    );
 }
 
 /// A known kind without its session is refused.
@@ -106,7 +195,10 @@ fn an_unknown_kind_reads_as_none() {
 fn a_known_kind_without_its_session_is_refused() {
     assert!(matches!(
         Event::from_json(&edge().no_session),
-        Err(EventError::Envelope { field: "session", .. })
+        Err(EventError::Envelope {
+            field: "session",
+            ..
+        })
     ));
 }
 
@@ -155,18 +247,21 @@ fn a_verdict_with_fields_nothing_reads_reads_without_them() {
     );
 }
 
-/// `Verdict.covers`: the one decision an approve names; none for two, and none on a changes verdict.
+/// Break: take the first of two decisions, or a text that is no id.
 #[test]
-fn an_approve_names_the_decision_that_covers_it() {
-    let mut v = verdict(json_lines(include_str!("../fixtures/event/unread-fields.jsonl"))[0]);
-    v.checks = vec!["build".into(), "covers:P-0002".into(), "covers:P-0002".into()];
-    assert_eq!(v.covers(), "P-0002".parse().ok());
-    v.checks.push("covers:P-0003".into());
-    assert_eq!(v.covers(), None);
-    assert!(v.claims_cover());
-    v.checks.pop();
-    v.decision = Decision::Changes;
-    assert_eq!(v.covers(), None);
+fn checks_name_the_one_decision_that_covers_a_change() {
+    let covers = |checks: &[&str]| {
+        let checks: Vec<String> =
+            checks.iter().map(|check| (*check).to_owned()).collect();
+        Verdict::covers(&checks)
+    };
+    assert_eq!(
+        covers(&["build", "covers:P-0002", "covers:P-0002"]),
+        "P-0002".parse().ok()
+    );
+    assert_eq!(covers(&["covers:P-0002", "covers:P-0003"]), None);
+    assert_eq!(covers(&["covers:the drop"]), None);
+    assert_eq!(covers(&["build"]), None);
 }
 
 /// A `covers:` check names one decision id in the form the ledger writes it; a check of another kind is not read.
@@ -186,13 +281,19 @@ fn a_covers_check_names_one_decision_id() {
         "covers:P-0002,P-0003",
         "covers:P-0002\n",
     ];
-    let checks: Vec<String> = ["build", "P-42", "cover:P-1"]
-        .into_iter()
-        .chain(named)
-        .chain(misnamed)
-        .map(str::to_owned)
-        .collect();
-    assert_eq!(Verdict::misnamed_covers(&checks), misnamed);
+    let covers = |check: &str| {
+        Verdict::covers(&["build".to_owned(), check.to_owned()]).map(|id| id.to_string())
+    };
+    for check in named {
+        assert_eq!(
+            covers(check).as_deref(),
+            check.strip_prefix(Verdict::COVERS),
+            "{check}"
+        );
+    }
+    for check in misnamed.into_iter().chain(["P-0002", "cover:P-0001"]) {
+        assert_eq!(covers(check), None, "{check:?}");
+    }
 }
 
 /// `fixtures/event/typed.jsonl`: two verdicts as the live logs hold them, a typed review of the whole change and a
@@ -222,7 +323,12 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
     );
     assert_eq!((whole.read, whole.since_base), (Some(Scope::Whole), None));
     assert_eq!(
-        (since.findings.len(), since.read, since.since_base, since.since_bytes),
+        (
+            since.findings.len(),
+            since.read,
+            since.since_base,
+            since.since_bytes
+        ),
         (0, Some(Scope::Since), Some(commit_id("abc")), 12)
     );
 }
@@ -232,7 +338,9 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
 #[test]
 fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
     let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"changes","checks":[],"note":"","required":[],"name":"","base_sha":"def0000000000000000000000000000000000000","findings":[{"where":"src/a.rs:12","trigger":"realistic","fix":"small","rule":"D-122","text":"A finding."}],"read":"since","since_base":"abc0000000000000000000000000000000000000","since_bytes":12}"#;
-    let event = Event::from_json(line).expect("reads").expect("a known kind");
+    let event = Event::from_json(line)
+        .expect("reads")
+        .expect("a known kind");
     assert_eq!(event.to_json().expect("writes"), line);
 }
 
@@ -288,7 +396,9 @@ fn a_finding_without_its_text_reads_it_empty() {
 #[test]
 fn a_typed_line_comes_back_as_written() {
     for line in json_lines(include_str!("../fixtures/event/typed.jsonl")) {
-        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        let event = Event::from_json(line)
+            .expect("reads")
+            .expect("a known kind");
         assert_eq!(event.to_json().expect("writes"), line);
     }
 }

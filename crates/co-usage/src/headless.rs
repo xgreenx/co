@@ -1,16 +1,22 @@
 //! One session of claude without a window: its command line, its environment, and the result it prints.
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    path::Path,
+};
 
-use co_core::Env;
+use co_core::{
+    Env,
+    company::claude_env,
+};
 use serde::Deserialize;
 
 use crate::tokens::Tokens;
 
 /// The switches that keep the user's own context out of a session's first request, beside `--setting-sources ""`.
-const SWITCHES: [&str; 3] = [
+const SWITCHES: [&str; 4] = [
+    "CLAUDE_CODE_DISABLE_ATTACHMENTS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
@@ -49,7 +55,10 @@ impl Headless<'_> {
             "--disable-slash-commands",
             "--no-session-persistence",
         ];
-        own.iter().chain(flags).map(|word| (*word).to_owned()).collect()
+        own.iter()
+            .chain(flags)
+            .map(|word| (*word).to_owned())
+            .collect()
     }
 
     /// Its environment: the variables of `caller` that `kept` names, and no other, with the switches that keep the
@@ -60,7 +69,28 @@ impl Headless<'_> {
             Some((name.clone(), value.clone()))
         });
         let switches = SWITCHES.map(|name| (name.into(), "1".into()));
-        Env(kept.chain(switches).collect()).attaching_nothing()
+        Env(kept.chain(switches).collect())
+    }
+}
+
+/// The environment of a claude that signs in as the user.
+pub trait SignedIn {
+    /// With the variables of `[claude.env]` in the company's settings, such as a proxy's. A `~/` at a value's start is
+    /// this environment's HOME. A claude that an API key pays for goes without them.
+    fn signed_in(self) -> Self;
+}
+
+impl SignedIn for Env {
+    fn signed_in(mut self) -> Env {
+        let home = self.0.get(OsStr::new("HOME")).cloned();
+        for (name, value) in claude_env() {
+            let value = match value.strip_prefix("~/").zip(home.as_ref()) {
+                Some((rest, home)) => Path::new(home).join(rest).into(),
+                None => value.into(),
+            };
+            self.0.insert(name.into(), value);
+        }
+        self
     }
 }
 
@@ -113,6 +143,9 @@ impl<A> HeadlessEnd<A> {
 
     /// Its web searches.
     pub fn searches(&self) -> u64 {
-        self.models.values().map(|used| used.web_search_requests).sum()
+        self.models
+            .values()
+            .map(|used| used.web_search_requests)
+            .sum()
     }
 }

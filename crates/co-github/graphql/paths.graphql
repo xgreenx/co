@@ -1,0 +1,5 @@
+# The paths of a PR's first 100 changed files, how each changed, and whether there are more. GraphQL names no old path of
+# a rename. `co daemon` asks it for all PRs whose reviewers it calls, one aliased `repository` per PR.
+fragment Paths on PullRequest {
+  files(first: 100) { nodes { path changeType } pageInfo { hasNextPage } }
+}

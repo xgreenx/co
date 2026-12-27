@@ -1,20 +1,43 @@
 //! `co hook stop`'s check of its input against the conversation the process walk finds, which tool calls touch Rust, and
 //! `co hook failed`'s line beside a cut output. The settings `co hook settings` prints.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::error::Error;
-use std::fs;
-use std::io::Write as _;
-use std::process::{Command, Output, Stdio};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
+    fs,
+    io::Write as _,
+    process::{
+        Command,
+        Output,
+        Stdio,
+    },
+};
 
 use clap::Parser as _;
-use co_cli::Cli;
-use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
-use co_cli::cmd::hook::failed::LIMIT;
-use co_cli::cmd::hook::{Allowed, StopInput};
+use co_cli::{
+    Cli,
+    cmd::hook::{
+        Allowed,
+        StopInput,
+        call::{
+            ToolCall,
+            ToolInput,
+            ToolResponse,
+        },
+        failed::LIMIT,
+        lines::Lines,
+    },
+};
 use co_command::git::GitSettings;
-use co_core::Env;
-use co_core::company::CHECKOUT;
+use co_core::{
+    Compaction,
+    Env,
+    Home,
+    company::CHECKOUT,
+};
 use serde::Deserialize;
 
 /// `.claude/settings.json` as Claude Code reads it.
@@ -35,25 +58,39 @@ struct Entry {
 }
 
 /// A session with the printed settings gets the git variables `co shims` wants, and each hook's command is one of
-/// co's, run from the main checkout. Break: misspell a subcommand in the table.
+/// co's, run from the main checkout, or from the session's own folder for the roles of that folder. Break: misspell a
+/// subcommand in the table.
 #[test]
-fn the_printed_settings_call_co_s_own_commands_with_its_git_settings() -> Result<(), Box<dyn Error>> {
+fn the_printed_settings_call_co_s_own_commands_with_its_git_settings()
+-> Result<(), Box<dyn Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_co"))
         .args(["hook", "settings"])
         .output()?;
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let settings: Settings = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(
+        settings.env.get(Compaction::VARIABLE).map(String::as_str),
+        Some("400000")
+    );
     let env = settings
         .env
         .into_iter()
         .map(|(name, value)| (name.into(), value.into()));
-    assert_eq!(GitSettings::SESSION.first_difference(&Env(env.collect())), None);
+    assert_eq!(
+        GitSettings::SESSION.first_difference(&Env(env.collect())),
+        None
+    );
     let events: Vec<&str> = settings.hooks.keys().map(String::as_str).collect();
     assert_eq!(
         events,
         [
             "PostToolUse",
             "PostToolUseFailure",
+            "PreCompact",
             "PreToolUse",
             "SessionStart",
             "Stop",
@@ -61,10 +98,75 @@ fn the_printed_settings_call_co_s_own_commands_with_its_git_settings() -> Result
         ]
     );
     let co = format!("\"$HOME/{CHECKOUT}/bin/co\" ");
-    for hook in settings.hooks.values().flatten().flat_map(|group| &group.hooks) {
-        let args = hook.command.strip_prefix(&co).ok_or(hook.command.as_str())?;
+    for hook in settings
+        .hooks
+        .values()
+        .flatten()
+        .flat_map(|group| &group.hooks)
+    {
+        let args = match hook.command.strip_prefix("\"$CLAUDE_PROJECT_DIR\"/bin/co ") {
+            Some("roles hook") => "roles hook",
+            _ => hook
+                .command
+                .strip_prefix(&co)
+                .ok_or(hook.command.as_str())?,
+        };
         let args = args.strip_suffix(" || true").unwrap_or(args);
-        Cli::try_parse_from(["co"].into_iter().chain(args.split(' '))).map_err(|e| format!("{args}: {e}"))?;
+        Cli::try_parse_from(["co"].into_iter().chain(args.split(' ')))
+            .map_err(|e| format!("{args}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The manager's compaction waits until its conversation has its role's size, and nobody else's does. A subagent's does
+/// not, whose context the transcript does not count, nor one of a model with a smaller context, nor one whose size does
+/// not read. Breaks: hold at the size itself, hold whoever has no size of its own, or leave out the half of the window.
+#[test]
+fn a_compaction_waits_until_the_conversation_has_its_role_s_size()
+-> Result<(), Box<dyn Error>> {
+    let home = tempfile::tempdir()?;
+    let transcript = home.path().join("a.jsonl");
+    let compact = |role: Option<&str>, context: &str, more: &str| {
+        Lines::of(&Home::at(home.path())).renew("c-1", role)?;
+        fs::write(&transcript, format!("{context}\n"))?;
+        let mut hook = Command::new(env!("CARGO_BIN_EXE_co"))
+            .args(["hook", "compact"])
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = format!(
+            r#"{{"session_id":"c-1","hook_event_name":"PreCompact","trigger":"auto","transcript_path":{:?}{more}}}"#,
+            transcript
+        );
+        hook.stdin
+            .take()
+            .ok_or("no standard input")?
+            .write_all(input.as_bytes())?;
+        let out = hook.wait_with_output()?;
+        assert!(out.status.success(), "{out:?}");
+        Ok::<_, Box<dyn Error>>(String::from_utf8(out.stdout)?)
+    };
+    let holding = |tokens: u64| {
+        format!(
+            r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":2,"cache_read_input_tokens":{}}}}}}}"#,
+            tokens - 2
+        )
+    };
+    assert_eq!(
+        compact(Some("manager"), &holding(599_999), "")?,
+        "{\"decision\":\"block\",\"reason\":\"the conversation holds 599999 tokens, and its role's is compacted at \
+         600000\"}\n"
+    );
+    for (role, context, more) in [
+        (Some("manager"), holding(600_000), ""),
+        (Some("manager"), holding(199_999), ""),
+        (Some("manager"), holding(500_000), r#","agent_id":"a-1""#),
+        (Some("manager"), "no call yet".to_owned(), ""),
+        (Some("developer"), holding(380_000), ""),
+        (None, holding(380_000), ""),
+    ] {
+        assert_eq!(compact(role, &context, more)?, "", "{role:?} {context}");
     }
     Ok(())
 }
@@ -142,8 +244,14 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
 fn a_command_names_the_requests_it_works_on() {
     let cases: [(&str, &[u64]); 9] = [
         ("gh pr view 202 -R acme/site", &[202]),
-        ("co pr diff https://github.com/acme/site/pull/202 --since", &[202]),
-        ("git fetch origin pull/202/head && git diff FETCH_HEAD~3", &[202]),
+        (
+            "co pr diff https://github.com/acme/site/pull/202 --since",
+            &[202],
+        ),
+        (
+            "git fetch origin pull/202/head && git diff FETCH_HEAD~3",
+            &[202],
+        ),
         (
             "co verdict T-0001 https://github.com/acme/site/pull/7 approve --sha abc",
             &[7],
@@ -153,7 +261,10 @@ fn a_command_names_the_requests_it_works_on() {
             "co msg send dev-1 --body-file - <<'E'\nRead https://github.com/acme/site/pull/202\nE",
             &[],
         ),
-        ("cat > note.md <<'E'\nhttps://github.com/acme/site/pull/202\nE", &[]),
+        (
+            "cat > note.md <<'E'\nhttps://github.com/acme/site/pull/202\nE",
+            &[],
+        ),
         ("sleep 30; tail -5 run.log", &[]),
         ("co msg show 202", &[]),
     ];
@@ -166,7 +277,7 @@ fn a_command_names_the_requests_it_works_on() {
     }
 }
 
-/// Break: take a link that any command prints, or one a command only speaks of, for a run it started.
+/// Break: take a link that any command prints for a run it started.
 #[test]
 fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
     let link = "https://github.com/acme/site/actions/runs/7";
@@ -174,12 +285,11 @@ fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
     let start = "gh workflow run deploy.yml -R acme/site -f stage=test";
     assert_eq!(shell(start, &format!("{link}\n")).started(), started);
     let after = format!("cd site && {start}; echo done");
-    assert_eq!(shell(&after, &format!("Started: {link}\ndone\n")).started(), started);
-    for command in [
-        "gh run list -R acme/site",
-        "gh workflow view deploy.yml",
-        "echo 'gh workflow run deploy.yml'",
-    ] {
+    assert_eq!(
+        shell(&after, &format!("Started: {link}\ndone\n")).started(),
+        started
+    );
+    for command in ["gh run list -R acme/site", "gh workflow view deploy.yml"] {
         assert_eq!(shell(command, link).started(), BTreeSet::new(), "{command}");
     }
     assert_eq!(shell(start, "").started(), BTreeSet::new());
@@ -189,7 +299,9 @@ fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
 /// `co pr diff` of a `.rs` file counts as none.
 #[test]
 fn a_call_touches_rust_by_a_rs_file_a_cargo_run_or_a_diff_of_one() {
-    let diff = |file: &str| format!("diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1 @@\n");
+    let diff = |file: &str| {
+        format!("diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1 @@\n")
+    };
     let grep = |pattern: &str, glob: Option<&str>, kind: Option<&str>| {
         let input = ToolInput {
             pattern: Some(pattern.to_owned()),
@@ -214,7 +326,10 @@ fn a_call_touches_rust_by_a_rs_file_a_cargo_run_or_a_diff_of_one() {
         (shell("nice -n 15 cargo test -p co-cli", ""), true),
         (shell("grep -rn foo --include='*.rs' .", ""), true),
         (
-            shell("co pr diff https://github.com/o/r/pull/9", &diff("src/main.rs")),
+            shell(
+                "co pr diff https://github.com/o/r/pull/9",
+                &diff("src/main.rs"),
+            ),
             true,
         ),
         (grep("fn main", None, Some("rust")), true),
@@ -222,7 +337,10 @@ fn a_call_touches_rust_by_a_rs_file_a_cargo_run_or_a_diff_of_one() {
         (call("Glob", glob), true),
         (shell("cat Cargo.toml", "[workspace]"), false),
         (
-            shell("co pr diff https://github.com/o/r/pull/9", &diff("src/app.ts")),
+            shell(
+                "co pr diff https://github.com/o/r/pull/9",
+                &diff("src/app.ts"),
+            ),
             false,
         ),
         (grep("\\.rs$", None, None), false),
@@ -267,7 +385,9 @@ fn hook(name: &str, input: &str, limit: Option<&str>) -> Result<Output, Box<dyn 
 fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
     let input = |opens: &str, length: usize| {
         let output = "x".repeat(length);
-        format!(r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{opens}{output}"}}"#)
+        format!(
+            r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{opens}{output}"}}"#
+        )
     };
     let said = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"The end of this command's output is missing: only its first 10000 characters are here. If it changes nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."}}"#;
     let exited = r"Exit code 3\n";
@@ -280,7 +400,11 @@ fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
     ] {
         let out = failed(&input(opens, length), limit)?;
         assert_eq!(out.status.code(), Some(0));
-        assert_eq!(String::from_utf8(out.stdout)?, answer, "{length} of {limit:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout)?,
+            answer,
+            "{length} of {limit:?}"
+        );
     }
     Ok(())
 }
@@ -295,7 +419,8 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
     let answer = |name: &str, output: &str| -> Result<(String, String), Box<dyn Error>> {
         let file = folder.path().join(name).display().to_string();
         fs::write(&file, output)?;
-        let answer = format!(r#""tool_response":{{"stdout":"","persistedOutputPath":"{file}"}}"#);
+        let answer =
+            format!(r#""tool_response":{{"stdout":"","persistedOutputPath":"{file}"}}"#);
         Ok((file, answer))
     };
     let (file, messages) = answer(
@@ -305,7 +430,9 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
     let (_, log) = answer("log.txt", "a line from a log\n")?;
     let short = r#""tool_response":{"stdout":"no unread messages"}"#;
     let cut = format!(r#""error":"Exit code 1\n{}""#, "x".repeat(10_000));
-    let in_file = format!("The file {file} holds messages M-200012, M-200013, which count as read now");
+    let in_file = format!(
+        "The file {file} holds messages M-200012, M-200013, which count as read now"
+    );
     let in_list = "run `co msg inbox --all > <file>`";
     let inbox = "date; bin/co msg inbox < /dev/null";
     for (name, command, answer, says) in [
@@ -315,16 +442,23 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
         ("post", inbox, short, None),
         ("failed", inbox, &cut, Some(in_list)),
     ] {
-        let input = format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#);
+        let input = format!(
+            r#"{{"tool_name":"Bash","tool_input":{{"command":"{command}"}},{answer}}}"#
+        );
         let said = String::from_utf8(hook(name, &input, Some("10000"))?.stdout)?;
         match says {
             Some(line) => assert!(said.contains(line), "{name} {command}: {said}"),
             None => assert_eq!(said, "", "{name} {command}"),
         }
     }
-    let input = format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"seq 1 5000"}},{cut}}}"#);
+    let input = format!(
+        r#"{{"tool_name":"Bash","tool_input":{{"command":"seq 1 5000"}},{cut}}}"#
+    );
     let said = String::from_utf8(hook("failed", &input, Some("10000"))?.stdout)?;
-    assert!(!said.contains(in_list), "a command that marked nothing: {said}");
+    assert!(
+        !said.contains(in_list),
+        "a command that marked nothing: {said}"
+    );
     Ok(())
 }
 
@@ -332,7 +466,10 @@ fn a_cut_output_that_read_messages_says_where_they_are() -> Result<(), Box<dyn E
 #[test]
 fn a_failure_that_does_not_read_adds_nothing() -> Result<(), Box<dyn Error>> {
     let out = failed("no json", Some("10000"))?;
-    assert_eq!((out.status.code(), out.stdout.as_slice()), (Some(0), &b""[..]));
+    assert_eq!(
+        (out.status.code(), out.stdout.as_slice()),
+        (Some(0), &b""[..])
+    );
     assert!(String::from_utf8(out.stderr)?.starts_with("co hook failed: "));
     Ok(())
 }

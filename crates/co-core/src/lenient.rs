@@ -1,12 +1,21 @@
 //! Fields of another program's JSON that read as absent when their shape is unexpected, and values read only from a
 //! JSON object.
 
-use std::fmt;
-use std::marker::PhantomData;
+use std::{
+    fmt,
+    marker::PhantomData,
+};
 
-use serde::Deserialize;
-use serde::de::value::MapAccessDeserializer;
-use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde::{
+    Deserialize,
+    de::{
+        Deserializer,
+        IgnoredAny,
+        MapAccess,
+        Visitor,
+        value::MapAccessDeserializer,
+    },
+};
 
 /// A field of another program's file: read when it has the expected shape, absent when it is missing, null or
 /// anything else, so a format change drops one field instead of the whole line.

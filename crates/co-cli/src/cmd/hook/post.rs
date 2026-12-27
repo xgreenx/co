@@ -2,31 +2,85 @@
 //! messages that this conversation holds no delivery of beside the prompt that starts a turn, or to the tool result the
 //! working session reads next, so a message reaches a busy session with no wake of its own. A call that finds the
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
-//! nothing, unless that ask left a delivery on its way.
+//! nothing, unless that ask left a delivery on its way. Every ten minutes such a call compares its session's settings
+//! with the main checkout's too, and asks where they differ.
 
-use std::fs;
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    fs,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::fs::MetadataExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    str::FromStr,
+    time::Duration,
+};
 
 use clap::Args;
-use co_core::daemon::{Unanswered, ask};
-use co_core::{Home, HookRoom, Refusal, Replace as _, ToolUseId};
-use co_messages::envelope::{PostAsk, PostRoute, Posted};
-use co_messages::msg::shown::Shown;
-use co_sys::{OwnFolder as _, PlainFile as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Home,
+    HookRoom,
+    Lenient,
+    Refusal,
+    Refuses,
+    Replace as _,
+    SettingsStamp,
+    ToolUseId,
+    daemon::{
+        Unanswered,
+        ask,
+    },
+};
+use co_messages::{
+    envelope::{
+        PostAsk,
+        PostRoute,
+        Posted,
+    },
+    msg::{
+        shown::Shown,
+        stamps::PATIENCE,
+    },
+};
+use co_sys::{
+    OwnFolder as _,
+    PlainFile as _,
+};
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::Context;
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::mac::Mac;
-use crate::cmd::hook::notes::{Brought, Showable};
-use crate::cmd::msg::Desk;
+use crate::{
+    Company,
+    Context,
+    cmd::{
+        hook::{
+            call::ToolCall,
+            closed::SETTINGS,
+            lines::Lines,
+            longrun::{
+                Ended,
+                LongRuns,
+            },
+            mac::Mac,
+            notes::{
+                Brought,
+                Showable,
+            },
+            refused::Gained,
+        },
+        msg::Desk,
+    },
+};
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -34,6 +88,72 @@ const DEADLINE: Duration = Duration::from_secs(2);
 const CURSORS: &str = "co/post";
 /// What separates the parts of one hook's text.
 pub(crate) const GAP: &str = "\n\n";
+
+/// What a tool-result hook adds beside its output: trigger lines, long-run questions, and a live note.
+pub(crate) struct HookAdditions<'a> {
+    /// Whose company it is.
+    pub(crate) company: &'a Company<'a>,
+    /// The home that holds what each conversation was told.
+    pub(crate) home: &'a Home,
+    /// The conversation whose tool returned.
+    pub(crate) conversation: &'a Conversation,
+    /// The tool call's id, where the hook ran for one.
+    pub(crate) call: Option<&'a ToolUseId>,
+}
+
+impl HookAdditions<'_> {
+    /// Adds the trigger lines fired by `refused` and `call`, within the room left after `added`.
+    pub(crate) fn add_lines(
+        &self,
+        refused: &[ToolCall],
+        call: Option<&ToolCall>,
+        added: &mut Vec<String>,
+    ) {
+        let calls: Vec<&ToolCall> = refused.iter().chain(call).collect();
+        let mut room = HookRoom::hook();
+        for part in added.iter() {
+            room.take(&format!("{part}{GAP}"));
+        }
+        added.extend(Lines::of(self.home).within(room).added(
+            self.company.build(),
+            self.conversation,
+            &calls,
+            &Mac::of(self.company, self.home),
+        ));
+    }
+
+    /// Adds the questions of `runs` for `ended`, returning the room still free after them.
+    pub(crate) fn add_questions(
+        &self,
+        runs: &LongRuns,
+        ended: &[Ended],
+        added: &mut Vec<String>,
+    ) -> HookRoom {
+        let mut room = HookRoom::hook();
+        for part in added.iter() {
+            room.take(&format!("{part}{GAP}"));
+        }
+        for question in runs.questions(self.company.build(), ended, room) {
+            room.take(&format!("{question}{GAP}"));
+            added.push(question);
+        }
+        room
+    }
+
+    /// Adds a live note for `steps`, within the room left after `added`.
+    pub(crate) fn add_note(&self, steps: &[Brought<'_>], added: &mut Vec<String>) {
+        let mut room = HookRoom::hook();
+        room.take(&added.join(GAP));
+        let showable = Showable {
+            company: self.company,
+            home: self.home,
+            conversation: self.conversation,
+            call: self.call,
+            room,
+        };
+        added.extend(showable.note(steps));
+    }
+}
 
 /// `co hook prompt` and `co hook post`.
 #[derive(Debug, Args)]
@@ -60,13 +180,18 @@ pub(crate) struct PostInput {
     /// The folder the session stands in.
     #[serde(default)]
     cwd: Option<String>,
+    /// How long the tool call took, in milliseconds.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    duration_ms: Option<u64>,
     /// The words of the prompt; absent after a tool.
     #[serde(default)]
     prompt: Option<String>,
 }
 
 /// What Claude Code runs a hook for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize,
+)]
 pub(crate) enum Event {
     /// A session starts, resumes, clears or compacts.
     SessionStart,
@@ -81,7 +206,11 @@ pub(crate) enum Event {
     PostToolUseFailure,
     /// A turn would end.
     Stop,
+    /// A conversation is about to be compacted.
+    PreCompact,
 }
+
+impl Refuses for Skipped {}
 
 impl PostInput {
     /// The tool call's id.
@@ -100,10 +229,16 @@ impl PostInput {
 
     /// The conversation whose main thread called the tool; none for a subagent's call or a mod's.
     pub(crate) fn conversation(&self) -> Result<Option<Conversation>, Skipped> {
-        if self.agent_id.is_some() || self.tool_use_id.as_ref().is_some_and(ToolUseId::is_mods) {
+        if self.agent_id.is_some()
+            || self.tool_use_id.as_ref().is_some_and(ToolUseId::is_mods)
+        {
             return Ok(None);
         }
-        let conversation = self.session_id.as_deref().ok_or(Skipped::Unnamed)?.parse()?;
+        let conversation = self
+            .session_id
+            .as_deref()
+            .ok_or(Skipped::Unnamed)?
+            .parse()?;
         Ok(Some(conversation))
     }
 }
@@ -123,7 +258,9 @@ impl FromStr for Conversation {
     type Err = Skipped;
 
     fn from_str(id: &str) -> Result<Conversation, Skipped> {
-        if (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        if (1..=64).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
             Ok(Conversation(id.to_owned()))
         } else {
             Err(Skipped::Named(id.chars().take(80).collect()))
@@ -131,13 +268,19 @@ impl FromStr for Conversation {
     }
 }
 
-/// How the daemon's message log and the decisions log stood at a conversation's last ask: a call that finds both so
-/// asks nothing.
+/// How the daemon's message log and the decisions log stood at a conversation's last ask, and which settings its session
+/// ran with: a call that finds all three so asks nothing, but where the main checkout has other settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Cursor {
     messages: Stand,
     /// None while there was no decision.
     decisions: Option<Stand>,
+    /// The stamp of the settings its session ran with; none where they had none.
+    #[serde(default)]
+    settings: Option<SettingsStamp>,
+    /// When its session last asked, or found the main checkout's settings to be its own.
+    #[serde(default)]
+    compared: Option<Timestamp>,
 }
 
 /// How a log stood.
@@ -180,12 +323,16 @@ impl Stand {
 }
 
 impl Cursor {
-    /// The logs `posted` names, as far as the daemon read them for its answer.
-    fn read(posted: &Posted) -> io::Result<Cursor> {
+    /// The logs `posted` names, as far as the daemon read them for its answer to `asked` at `now`.
+    fn read(posted: &Posted, asked: &PostAsk, now: Timestamp) -> io::Result<Cursor> {
         let decisions = posted.decisions.as_ref();
         Ok(Cursor {
             messages: Stand::read(&posted.log, posted.end)?,
-            decisions: decisions.map(|log| Stand::read(&log.file, log.end)).transpose()?,
+            decisions: decisions
+                .map(|log| Stand::read(&log.file, log.end))
+                .transpose()?,
+            settings: asked.settings.clone(),
+            compared: Some(now),
         })
     }
 
@@ -197,14 +344,31 @@ impl Cursor {
         serde_json::from_slice(&text).ok()
     }
 
-    /// Whether both logs stand as they stood.
-    fn holds(&self) -> bool {
-        self.messages.holds() && self.decisions.as_ref().is_none_or(Stand::holds)
+    /// Whether both logs stand as they stood, and the session runs with the settings of its last ask.
+    fn holds(&self, asked: &PostAsk) -> bool {
+        self.settings == asked.settings
+            && self.messages.holds()
+            && self.decisions.as_ref().is_none_or(Stand::holds)
     }
 
-    /// Saves the cursor at `path`.
-    fn save(&self, path: &Path) -> io::Result<()> {
-        Kept(path).replace(&serde_json::to_vec(self).map_err(io::Error::other)?)
+    /// Whether the settings have to be compared again at `now`.
+    fn is_due(&self, now: Timestamp) -> bool {
+        self.compared
+            .is_none_or(|compared| now.duration_since(compared) >= PATIENCE)
+    }
+
+    /// Saves the cursor at `path`, or says why not.
+    fn save(&self, path: &Path) {
+        let text = serde_json::to_vec(self).map_err(io::Error::other);
+        if let Err(error) = text.and_then(|text| Kept(path).replace(&text)) {
+            Cursor::unsaved(path, &error);
+        }
+    }
+
+    /// Says that no cursor stands at `path`: the next call asks again.
+    fn unsaved(path: &Path, error: &io::Error) {
+        let path = path.display();
+        writeln!(io::stderr(), "co hook post: the cursor {path}: {error}").ok();
     }
 }
 
@@ -275,8 +439,10 @@ impl Output {
 
     /// Prints it as the hook's answer.
     pub(crate) fn print(&self, ctx: &mut Context<'_>) -> Result<(), Refusal> {
-        let line = serde_json::to_string(self).map_err(|e| Refusal::new(format!("the output: {e}")))?;
-        writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the output did not print: {e}")))
+        let line = serde_json::to_string(self)
+            .map_err(|e| Refusal::new(format!("the output: {e}")))?;
+        writeln!(ctx.out, "{line}")
+            .map_err(|e| Refusal::new(format!("the output did not print: {e}")))
     }
 }
 
@@ -293,7 +459,12 @@ impl PostHook {
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let mut text = String::new();
         if let Err(e) = io::stdin().read_to_string(&mut text) {
-            writeln!(io::stderr(), "co hook post: {}; nothing is added", Skipped::Unread(e)).ok();
+            writeln!(
+                io::stderr(),
+                "co hook post: {}; nothing is added",
+                Skipped::Unread(e)
+            )
+            .ok();
             return Ok(ExitCode::SUCCESS);
         }
         self.answer(ctx, &text)
@@ -326,23 +497,28 @@ impl PostHook {
             Ok(None) => {}
             Ok(Some((conversation, input, home))) => {
                 let lines = Lines::of(&home);
-                let refused = lines.refused(&conversation, text);
-                let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-                let mut room = HookRoom::hook();
-                for part in &added {
-                    room.take(&format!("{part}{GAP}"));
+                let Gained { refused, ended } = lines.gained(&conversation, text);
+                let runs = LongRuns::of(&home, &conversation);
+                if let (Some(id), Some(call), Some(folder)) =
+                    (input.call(), &call, &input.cwd)
+                {
+                    runs.keep(
+                        id,
+                        call,
+                        folder,
+                        Duration::from_millis(input.duration_ms.unwrap_or_default()),
+                    );
                 }
-                added.extend(Lines::of(&home).within(room).added(
-                    ctx.company.build(),
-                    &conversation,
-                    &calls,
-                    &Mac::of(&ctx.company, &home),
-                ));
-                let mut room = HookRoom::hook();
-                for part in &added {
-                    room.take(&format!("{part}{GAP}"));
-                }
-                let mut steps: Vec<Brought<'_>> = input.step(call.as_ref()).into_iter().collect();
+                let additions = HookAdditions {
+                    company: &ctx.company,
+                    home: &home,
+                    conversation: &conversation,
+                    call: input.call(),
+                };
+                additions.add_lines(&refused, call.as_ref(), &mut added);
+                let mut room = additions.add_questions(&runs, &ended, &mut added);
+                let mut steps: Vec<Brought<'_>> =
+                    input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
                 let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
                 let asked = PostAsk {
@@ -350,6 +526,7 @@ impl PostHook {
                     room,
                     requests,
                     runs: call.as_ref().map(ToolCall::started).unwrap_or_default(),
+                    settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 match self.post(ctx, &conversation, &home, &asked) {
                     Ok(shown) => {
@@ -362,25 +539,25 @@ impl PostHook {
                         if !shown.is_empty() {
                             let messages = shown.to_string();
                             room.take(&format!("{messages}{GAP}"));
-                            let heard = lines.heard(ctx.company.build(), &conversation, &messages, room);
+                            let heard = lines.heard(
+                                ctx.company.build(),
+                                &conversation,
+                                &messages,
+                                room,
+                            );
                             added.push(messages);
                             added.extend(heard);
                         }
                     }
                     Err(skipped) => {
-                        writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
+                        writeln!(
+                            io::stderr(),
+                            "co hook post: {skipped}; nothing is added"
+                        )
+                        .ok();
                     }
                 }
-                let mut room = HookRoom::hook();
-                room.take(&added.join(GAP));
-                let showable = Showable {
-                    company: &ctx.company,
-                    home: &home,
-                    conversation: &conversation,
-                    call: input.call(),
-                    room,
-                };
-                added.extend(showable.note(&steps));
+                additions.add_note(&steps, &mut added);
             }
             Err(skipped) => {
                 writeln!(io::stderr(), "co hook post: {skipped}; nothing is added").ok();
@@ -393,9 +570,11 @@ impl PostHook {
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them, and so does one that started a workflow's run. The cursor saves the
-    /// lengths of both logs the daemon read for its answer, so a line appended since moves a log past it and the next
-    /// call asks again; so it does while the answer says to, which saves no cursor.
+    /// since it begins the member's asks about them, and so does one that started a workflow's run, or whose session took
+    /// other settings over. One whose session kept its settings while the main checkout's changed asks every ten minutes,
+    /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of both logs the daemon read for
+    /// its answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
+    /// says to, which saves no cursor.
     fn post(
         &self,
         ctx: &Context<'_>,
@@ -404,19 +583,31 @@ impl PostHook {
         asked: &PostAsk,
     ) -> Result<Shown, Skipped> {
         let saved = home.cache(CURSORS).join(&conversation.0);
-        if asked.requests.is_empty()
-            && asked.runs.is_empty()
-            && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds())
-        {
-            return Ok(Shown::default());
+        let now = ctx.company.now();
+        let quiet = asked.requests.is_empty() && asked.runs.is_empty();
+        let cursor = quiet.then(|| Cursor::saved(&saved)).flatten();
+        if let Some(cursor) = cursor.filter(|cursor| cursor.holds(asked)) {
+            if !cursor.is_due(now) {
+                return Ok(Shown::default());
+            }
+            let main = ctx.company.main_checkout().ok();
+            let stamp =
+                main.and_then(|main| SettingsStamp::in_file(&main.join(SETTINGS)));
+            if stamp.is_none() || stamp == asked.settings {
+                let compared = Some(now);
+                Cursor { compared, ..cursor }.save(&saved);
+                return Ok(Shown::default());
+            }
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
-        let posted = ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
-        if !posted.pending
-            && let Err(error) = Cursor::read(&posted).and_then(|cursor| cursor.save(&saved))
-        {
-            writeln!(io::stderr(), "co hook post: the cursor {}: {error}", saved.display()).ok();
+        let posted =
+            ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
+        if !posted.pending {
+            match Cursor::read(&posted, asked, now) {
+                Ok(cursor) => cursor.save(&saved),
+                Err(error) => Cursor::unsaved(&saved, &error),
+            }
         }
         Ok(posted.shown)
     }

@@ -4,8 +4,12 @@
 mod act;
 mod activity;
 mod ancestry;
+mod by_daemon;
 mod carry;
 mod carry_warnings;
+mod connection;
+mod copies;
+mod counts;
 mod doers;
 mod fake;
 mod form;
@@ -17,8 +21,12 @@ mod queries;
 mod reader;
 mod runs;
 mod touched;
+mod without_app;
 
-use co_core::{Repo, Sha};
+use co_core::{
+    Repo,
+    Sha,
+};
 
 /// The repository `name` names.
 fn repo(name: &str) -> Repo {

@@ -4,11 +4,35 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Repo, RunRef, Sha, ShortSha as _};
-use co_github::{ActionsRun, FormError, Gh, GitHub as _, GitHubError, Placed, Publication, StartForm, WorkflowRef};
+use co_core::{
+    Repo,
+    RunRef,
+    Sha,
+    ShortSha as _,
+};
+use co_github::{
+    ActionsRun,
+    FormError,
+    Gh,
+    GitHub as _,
+    GitHubError,
+    Placed,
+    Publication,
+    StartForm,
+    WorkflowRef,
+};
 
-use crate::button::{Act, Buttons, Doing, Meaning, Shown, ShownPart};
-use crate::queue::HeldPr;
+use crate::{
+    button::{
+        Act,
+        Buttons,
+        Doing,
+        Meaning,
+        Shown,
+        ShownPart,
+    },
+    queue::HeldPr,
+};
 
 /// Where a repository keeps its workflows.
 const WORKFLOWS: &str = ".github/workflows/";
@@ -138,7 +162,10 @@ impl Fixed<'_> {
             let repo = repo.clone();
             return Err(FixedError::NoBranch { repo, branch });
         };
-        let Some(text) = self.github.file_text(repo, &workflow.path(), head.as_str())? else {
+        let Some(text) = self
+            .github
+            .file_text(repo, &workflow.path(), head.as_str())?
+        else {
             let workflow = workflow.clone();
             return Err(FixedError::NoWorkflow { workflow, branch });
         };
@@ -152,7 +179,11 @@ impl Fixed<'_> {
     }
 
     /// The act that lets `run` go on as it waits now: for `environment`, or for the one it waits for where none is named.
-    pub fn approval_of(&self, run: &RunRef, environment: Option<&str>) -> Result<Act, FixedError> {
+    pub fn approval_of(
+        &self,
+        run: &RunRef,
+        environment: Option<&str>,
+    ) -> Result<Act, FixedError> {
         let mut waits = self.github.waits(run)?;
         waits.retain(|waiting| environment.is_none_or(|name| name == waiting.name));
         let names: Vec<String> = waits.into_iter().map(|waiting| waiting.name).collect();
@@ -253,6 +284,22 @@ impl Fixed<'_> {
                     stops,
                 })
             }
+            Act::Cancel { run, attempt, head } => {
+                let now = self.github.run(run)?;
+                let origin = Origin::of(&now, &run.repo);
+                let mut stops = now.moved(*attempt, head);
+                if now.completed() {
+                    stops.push(format!("The run has ended already, as {}.", now.state()));
+                }
+                let mut more = origin.facts(&now);
+                more.push(ShownPart::new("Stands", now.state()));
+                Ok(Found {
+                    more,
+                    says: None,
+                    doubts: Vec::new(),
+                    stops,
+                })
+            }
             Act::ApproveRun {
                 run,
                 attempt,
@@ -265,7 +312,9 @@ impl Fixed<'_> {
                 stops.extend(self.github.approval_stop(run, environment, true)?);
                 let (branch, mut doubts) = self.followed(&run.repo, &origin, head)?;
                 if now.event.hides_inputs() {
-                    doubts.push("GitHub doesn't tell what the run was started with.".to_owned());
+                    doubts.push(
+                        "GitHub doesn't tell what the run was started with.".to_owned(),
+                    );
                 }
                 Ok(Found {
                     more: origin.facts(&now),
@@ -315,7 +364,10 @@ impl Fixed<'_> {
                 );
                 Ok(Found {
                     more: Vec::new(),
-                    says: Some(Meaning { says, passkey: true }),
+                    says: Some(Meaning {
+                        says,
+                        passkey: true,
+                    }),
                     doubts: Vec::new(),
                     stops,
                 })

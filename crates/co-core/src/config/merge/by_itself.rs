@@ -1,23 +1,39 @@
 //! Which repositories merge a complete line by themselves, and which changes stay a person's: approvals.toml's
 //! `[gate.merge.self]`.
 
+use jiff::SignedDuration;
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::{Changed, MergeTable};
-use crate::config::{ConfigError, PathRule, Routing};
-use crate::globs::Globs;
-use crate::subject::Repo;
+use super::{
+    Changed,
+    MergeTable,
+};
+use crate::{
+    config::{
+        ConfigError,
+        PathRule,
+        Routing,
+    },
+    globs::Globs,
+    subject::Repo,
+};
 
 /// The table. Without it nothing merges by itself.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SelfMerges {
     repos: Vec<Repo>,
+    /// Whether the settings check of a merge stands for a check on GitHub, where GitHub requires none.
+    #[serde(default)]
+    settings_check: bool,
     /// The importances of routing.toml that a person merges.
     by_hand: Vec<String>,
     /// The paths that a person merges whatever their importance.
     by_hand_paths: Globs,
+    /// How long a request rests before it merges, such as `5m`: until then a member can still hold it.
+    #[serde(default)]
+    wait: SignedDuration,
     /// The jobs whose failure on the default branch keeps only some requests.
     #[serde(default)]
     after_merge: Vec<AfterMerge>,
@@ -67,22 +83,13 @@ pub enum ByHand {
 impl SelfMerges {
     /// The path rules of its importances, from `routing`. An error for an importance that is not there.
     fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
-        let unknown = self
-            .by_hand
-            .iter()
-            .filter(|name| !routing.importance.contains_key(*name));
-        let unknown: Vec<String> = unknown.cloned().collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "[gate.merge.self] by_hand importance",
-                named: unknown,
-                known: routing.importance.keys().cloned().collect(),
-            });
-        }
-        let rules = routing
-            .paths
-            .iter()
-            .filter(|rule| self.by_hand.contains(&rule.importance));
+        ConfigError::unless_known(
+            "[gate.merge.self] by_hand importance",
+            &self.by_hand,
+            routing.importance.keys(),
+        )?;
+        let paths = routing.paths.iter();
+        let rules = paths.filter(|rule| self.by_hand.contains(&rule.importance));
         self.rules = Some(rules.cloned().collect());
         Ok(())
     }
@@ -113,7 +120,11 @@ impl SelfMerges {
                 path: path.to_owned(),
                 importance: rule.importance.clone(),
             });
-            important.or_else(|| self.by_hand_paths.holds(path).then(|| ByHand::Path(path.to_owned())))
+            important.or_else(|| {
+                self.by_hand_paths
+                    .holds(path)
+                    .then(|| ByHand::Path(path.to_owned()))
+            })
         })
     }
 }
@@ -121,8 +132,16 @@ impl SelfMerges {
 impl AfterMerge {
     /// Whether it says that `job` of `repo` tests none of `files`. Files that nobody lists may be any.
     fn spares(&self, repo: &Repo, job: &str, files: &[Changed<'_>]) -> bool {
-        let tests = || files.iter().flat_map(Changed::paths).any(|path| self.paths.holds(path));
-        self.repo == *repo && self.jobs.iter().any(|name| name == job) && !files.is_empty() && !tests()
+        let tests = || {
+            files
+                .iter()
+                .flat_map(Changed::paths)
+                .any(|path| self.paths.holds(path))
+        };
+        self.repo == *repo
+            && self.jobs.iter().any(|name| name == job)
+            && !files.is_empty()
+            && !tests()
     }
 }
 
@@ -132,16 +151,40 @@ impl MergeTable {
         self.by_itself.as_ref().map_or(&[], |table| &table.repos)
     }
 
+    /// Whether the settings check of a merge stands for a check on GitHub, where GitHub requires none.
+    pub fn takes_settings_check(&self) -> bool {
+        self.by_itself
+            .as_ref()
+            .is_some_and(|table| table.settings_check)
+    }
+
+    /// How long after its line, and after the last verdict on it, a request merges by itself at the earliest.
+    pub fn wait_by_itself(&self) -> SignedDuration {
+        self.by_itself
+            .as_ref()
+            .map_or(SignedDuration::ZERO, |table| table.wait)
+    }
+
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs
     /// after a merge alone, and tests none of them.
     pub fn spares(&self, repo: &Repo, job: &str, files: &[Changed<'_>]) -> bool {
         let table = self.by_itself.as_ref();
-        table.is_some_and(|table| table.after_merge.iter().any(|row| row.spares(repo, job, files)))
+        table.is_some_and(|table| {
+            table
+                .after_merge
+                .iter()
+                .any(|row| row.spares(repo, job, files))
+        })
     }
 
     /// Reads the table's importances beside `routing`.
-    pub(crate) fn route_by_itself(&mut self, routing: &Routing) -> Result<(), ConfigError> {
-        self.by_itself.as_mut().map_or(Ok(()), |table| table.route(routing))
+    pub(crate) fn route_by_itself(
+        &mut self,
+        routing: &Routing,
+    ) -> Result<(), ConfigError> {
+        self.by_itself
+            .as_mut()
+            .map_or(Ok(()), |table| table.route(routing))
     }
 
     /// What leaves a change of `files` in `repo`, tagged with the importances `tags`, to a person, both names of a renamed

@@ -1,23 +1,61 @@
 //! `page.history`: what was done in a task, in which order and parts, and what it keeps off the page.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, PrState, Refusal};
+use co_core::{
+    Build,
+    PrState,
+    Refusal,
+    daemon::Serves as _,
+};
 use co_fixtures::tasks::linked;
 use co_ledger::decisions::Draft;
-use co_messages::button::Act;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedRunDone, Ending, Record, RunEnding};
-use co_messages::messages::room::Room;
-use co_page::history::{Ask, Done, HistoryRoute, Past, TaskHistory, What};
-use co_store::store::ReadStore;
+use co_messages::{
+    button::Act,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Awaited,
+            AwaitedDone,
+            AwaitedRunDone,
+            Ending,
+            Record,
+            RunEnding,
+        },
+        room::Room,
+    },
+};
+use co_page::{
+    history::{
+        Ask,
+        Done,
+        HistoryRoute,
+        TaskHistory,
+        What,
+    },
+    place::PartOf,
+};
 
-use crate::button::HEAD;
-use crate::day::{Page, at, created, settled};
-use crate::decisions::cart;
-use crate::waits::{details, item};
+use crate::{
+    button::HEAD,
+    day::{
+        Page,
+        at,
+        created,
+        settled,
+    },
+    decisions::cart,
+    waits::{
+        details,
+        item,
+    },
+};
 
 const DEV: &str = "local_dev";
 
@@ -26,24 +64,32 @@ fn pull(number: usize) -> String {
 }
 
 impl Page {
-    fn history(&self, ask: Ask) -> Result<Past, Refusal> {
+    fn history(&self, ask: Ask) -> Result<PartOf<Done>, Refusal> {
         self.history_with(Vec::new(), ask)
     }
 
     /// The history where the mailroom's log holds `records`.
-    fn history_with(&self, records: Vec<Record>, ask: Ask) -> Result<Past, Refusal> {
+    fn history_with(
+        &self,
+        records: Vec<Record>,
+        ask: Ask,
+    ) -> Result<PartOf<Done>, Refusal> {
         let folder = tempfile::tempdir().expect("a folder");
         let log = History {
             tasks: "0f1e2d".into(),
             log: Vec::new(),
         };
-        let room = Room::of(Mailroom::start(&folder.path().join("messages"), &log, at(0)).expect("a start"));
+        let room = Room::of(
+            Mailroom::start(&folder.path().join("messages"), &log, at(0))
+                .expect("a start"),
+        );
         room.add(records).expect("the owner's list");
         let build = self.home.path().join("build");
-        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
+        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n")
+            .expect("the projects");
         let route = TaskHistory {
             room: Arc::new(room),
-            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
+            ledger: self.ledger(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(build),
@@ -52,7 +98,7 @@ impl Page {
     }
 
     /// The newest part of the history of `task`.
-    fn past(&self, task: &str) -> Past {
+    fn past(&self, task: &str) -> PartOf<Done> {
         let task = task.parse().expect("a task");
         self.history(Ask { task, before: None }).expect("a history")
     }
@@ -64,17 +110,26 @@ impl Page {
     }
 }
 
-/// Each entry in short: a merge's link, or a decision's id with the one that replaced it.
-fn told(past: &Past) -> Vec<String> {
-    let entries = past.entries.iter().map(|done| match &done.what {
-        What::Merged { pr } => pr.to_string(),
-        What::Decided { id, replaced_by, .. } => match replaced_by {
-            Some(by) => format!("{id} by {by}"),
-            None => id.to_string(),
-        },
-        What::Asked { n, ended, .. } => format!("{n} {ended:?}"),
-    });
-    entries.collect()
+/// A part of the history in short.
+trait Told {
+    /// Each entry in short: a merge's link, or a decision's id with the one that replaced it.
+    fn told(&self) -> Vec<String>;
+}
+
+impl Told for PartOf<Done> {
+    fn told(&self) -> Vec<String> {
+        let entries = self.entries.iter().map(|done| match &done.what {
+            What::Merged { pr } => pr.to_string(),
+            What::Decided {
+                id, replaced_by, ..
+            } => match replaced_by {
+                Some(by) => format!("{id} by {by}"),
+                None => id.to_string(),
+            },
+            What::Asked { n, ended, .. } => format!("{n} {ended:?}"),
+        });
+        entries.collect()
+    }
 }
 
 /// Break: tell the oldest first, or leave out a request that another task links too.
@@ -94,8 +149,13 @@ fn merges_and_decisions_stand_newest_first_each_with_its_time() {
 
     let past = page.past("T-0001");
     assert_eq!(
-        told(&past),
-        ["P-0002".to_owned(), pull(2), pull(1), "P-0001 by P-0002".to_owned()]
+        past.told(),
+        [
+            "P-0002".to_owned(),
+            pull(2),
+            pull(1),
+            "P-0001 by P-0002".to_owned()
+        ]
     );
     let times: Vec<Option<String>> = past
         .entries
@@ -112,13 +172,20 @@ fn merges_and_decisions_stand_newest_first_each_with_its_time() {
             time("2026-12-17T09:30:00+00:00"),
         ]
     );
-    let days: Vec<String> = past.entries.iter().map(|done| done.day.to_string()).collect();
-    assert_eq!(days, ["2026-12-19", "2026-12-18", "2026-12-18", "2026-12-17"]);
+    let days: Vec<String> = past
+        .entries
+        .iter()
+        .map(|done| done.day.to_string())
+        .collect();
+    assert_eq!(
+        days,
+        ["2026-12-19", "2026-12-18", "2026-12-18", "2026-12-17"]
+    );
     assert_eq!((past.next, past.hidden), (None, 0));
-    assert_eq!(told(&page.past("T-0002")), [pull(2)]);
+    assert_eq!(page.past("T-0002").told(), [pull(2)]);
 }
 
-/// Break: count every line that a request settled, or one that was closed.
+/// Break: count every line that a request settled, one that was closed, or one of another task that a row's change joined.
 #[test]
 fn a_request_is_told_once_and_only_while_it_is_merged() {
     let page = Page::open();
@@ -128,8 +195,9 @@ fn a_request_is_told_once_and_only_while_it_is_merged() {
     page.log("T-0001", 3, DEV, settled(&pull(2), PrState::Open));
     page.log("T-0001", 4, DEV, linked(&pull(3)));
     page.log("T-0001", 4, DEV, settled(&pull(3), PrState::Closed));
+    page.log("T-0001", 4, DEV, settled(&pull(4), PrState::Merged));
     let past = page.past("T-0001");
-    assert_eq!(told(&past), [pull(1)]);
+    assert_eq!(past.told(), [pull(1)]);
     let at = past.entries[0].at.expect("a moment");
     assert_eq!(at.to_string(), "2026-12-18T00:00:05+00:00");
 }
@@ -194,13 +262,20 @@ fn what_was_asked_of_the_owner_stands_with_how_it_ended() {
     };
     let past = page.history_with(records, ask).expect("a history");
     let ran = "5 Ran { conclusion: Some(Line(\"failure\")) }".to_owned();
-    assert_eq!(told(&past), [pull(1), ran, "3 Closed".into(), "2 Merged".into()]);
+    assert_eq!(
+        past.told(),
+        [pull(1), ran, "3 Closed".into(), "2 Merged".into()]
+    );
     assert_eq!(past.hidden, 2);
     let wire = serde_json::to_string(&past.entries[2]).expect("its JSON");
     let place = r#"{"place":"2026-12-18T00:00:23/item-3","day":"2026-12-18","at":"2026-12-18T00:00:23+00:00","#;
-    let what = r#""kind":"asked","n":3,"text":"Close the old menu","ended":{"how":"closed"}}"#;
+    let what =
+        r#""kind":"asked","n":3,"text":"Close the old menu","ended":{"how":"closed"}}"#;
     assert_eq!(wire, format!("{place}{what}"));
-    assert_eq!(serde_json::from_str::<Done>(&wire).expect("it reads"), past.entries[2]);
+    assert_eq!(
+        serde_json::from_str::<Done>(&wire).expect("it reads"),
+        past.entries[2]
+    );
 }
 
 /// Break: take the place of a part's last entry into the next part, or cut two merges of one moment.
@@ -212,14 +287,14 @@ fn a_long_history_comes_in_parts() {
     }
     let first = page.past("T-0001");
     assert_eq!(first.entries.len(), HistoryRoute::MOST);
-    assert_eq!(told(&first)[0], pull(100 + HistoryRoute::MOST));
+    assert_eq!(first.told()[0], pull(100 + HistoryRoute::MOST));
     let place = first.next.expect("a next part").to_string();
     let rest = page.history(Ask {
         task: "T-0001".parse().expect("a task"),
         before: Some(place.parse().expect("a place")),
     });
     let rest = rest.expect("a history");
-    assert_eq!((told(&rest), rest.next), (vec![pull(100)], None));
+    assert_eq!((rest.told(), rest.next), (vec![pull(100)], None));
 }
 
 /// Break: end a part at its last entry, shown or not, and `next` names a request the page never shows.
@@ -235,7 +310,7 @@ fn no_part_ends_at_what_the_page_never_shows() {
     page.merges("T-0001", 1, &pull(2));
 
     let first = page.past("T-0001");
-    let mut seen = told(&first);
+    let mut seen = first.told();
     let mut hidden = first.hidden;
     let mut next = first.next;
     while let Some(place) = next {
@@ -245,11 +320,13 @@ fn no_part_ends_at_what_the_page_never_shows() {
             before: Some(place),
         };
         let part = page.history(ask).expect("a history");
-        seen.extend(told(&part));
+        seen.extend(part.told());
         hidden += part.hidden;
         next = part.next;
     }
-    let shown = (1..HistoryRoute::MOST).rev().map(|number| pull(100 + number));
+    let shown = (1..HistoryRoute::MOST)
+        .rev()
+        .map(|number| pull(100 + number));
     assert_eq!(seen, shown.chain([pull(2), pull(1)]).collect::<Vec<_>>());
     assert_eq!(hidden, 1);
 }
@@ -267,7 +344,7 @@ fn what_the_page_never_shows_is_counted_alone() {
     };
     page.says([cart(), held]);
     let past = page.past("T-0001");
-    assert_eq!((told(&past), past.hidden), (vec![pull(1)], 2));
+    assert_eq!((past.told(), past.hidden), (vec![pull(1)], 2));
 }
 
 /// Break: say that the page may not show the task, or answer an empty history for it.

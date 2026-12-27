@@ -1,52 +1,135 @@
 //! The build files: the routing table and the approvals table, checked against each other at load, the review seats,
 //! and the texts a launcher keeps as it read them at its start.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::slice;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    slice,
+    time::Duration,
+};
 use toml::de::Error as TomlError;
 
 use indexmap::IndexSet;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::{
+    Deserialize,
+    de::DeserializeOwned,
+};
 
-use crate::company::{self, OWNER_WORD};
-use crate::git_dir::GitDir;
-use crate::home::Home;
-use crate::process::{Command, CommandRunner, Done, Env, RunError};
-use crate::realpath::Realpath;
-use crate::refusal::{Refusal, Refuses};
-use crate::role::{CompanyRoles, MANAGER, RoleNames};
-use crate::sha::ORIGIN_MAIN;
-use crate::subject::Repo;
+use crate::{
+    company::{
+        self,
+        OWNER_WORD,
+        main_ref,
+    },
+    git_dir::GitDir,
+    heard::{
+        Seen,
+        heard,
+    },
+    home::Home,
+    process::{
+        Command,
+        CommandRunner,
+        Done,
+        Env,
+        RunError,
+    },
+    realpath::Realpath,
+    refusal::{
+        Refusal,
+        Refuses,
+    },
+    role::{
+        CompanyRoles,
+        MANAGER,
+        RoleNames,
+    },
+    subject::Repo,
+};
 
 mod acts;
 mod approvals;
 mod limits;
 mod merge;
+mod newer;
 mod notes;
 mod roles;
 mod routing;
-mod runs;
 
-pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
+pub use acts::{
+    Acts,
+    ActsError,
+    Doer,
+    Kind,
+    NoDoer,
+    NoProgramFile,
+    ProgramFile,
+};
 use approvals::ApprovalsFile;
-pub use approvals::{Approvals, Gate, GateName};
-pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
+pub use approvals::{
+    Approvals,
+    CredentialShapes,
+    Gate,
+    GateName,
+    PushAsked,
+};
+pub use limits::{
+    Limit,
+    Never,
+    PassedOver,
+    StaffLimits,
+    Work,
+};
 use merge::MergeFile;
 pub use merge::{
-    Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, PinnedLine, Ruling, UnknownWord,
+    Account,
+    AskedMethod,
+    ByHand,
+    ByRepoError,
+    Changed,
+    Critical,
+    HeldBy,
+    MergeTable,
+    PinnedLine,
+    Ruling,
+    UnknownWord,
+};
+pub use newer::{
+    NewerError,
+    SettingsReader,
+    Waiting,
+    WaitingKey,
 };
 pub use notes::ClosedTasks;
 use notes::NotesFile;
-pub use roles::{Effort, RoleSettings};
-use roles::{RolePrompt, Roles};
+pub use roles::{
+    Compaction,
+    Effort,
+    RoleSettings,
+};
+use roles::{
+    RolePrompt,
+    Roles,
+};
 use routing::RoutingFile;
-pub use routing::{Every, ForWhom, PathRule, Question, Route, Routing};
-pub use runs::MainRow;
+pub use routing::{
+    Designs,
+    Every,
+    ForWhom,
+    PathRule,
+    Question,
+    Route,
+    Routing,
+    ScopeRule,
+};
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
@@ -65,14 +148,14 @@ const LAUNCHER_FILES: [&str; 7] = [
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
+/// The files a service takes anew as it runs, as one set.
+pub const SET_FILES: [&str; 4] = [APPROVALS, LIMITS, Build::ROLES, ROUTING];
 /// What the members never take.
-const LIMITS: &str = "limits.toml";
+pub const LIMITS: &str = "limits.toml";
 /// The roles and gates.
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
-/// The workflow runs and the main branches that are watched.
-const RUNS: &str = "runs.toml";
 /// How long git has to name the main checkout.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -94,6 +177,14 @@ pub enum ConfigError {
         name: String,
         /// Why.
         source: Box<TomlError>,
+    },
+    /// Keys for a later version that the file may not hold so.
+    #[error("{name}: [newer]: {source}")]
+    Newer {
+        /// The file.
+        name: String,
+        /// Why.
+        source: NewerError,
     },
     /// Names no table of the files holds.
     #[error("no {what} {}; known: {}", quoted(.named), quoted(.known))]
@@ -117,7 +208,9 @@ pub enum ConfigError {
         group: Group,
     },
     /// Roles without the one every company has.
-    #[error("roles.toml has no role.manager: every company needs one, who has each duty no other role has")]
+    #[error(
+        "roles.toml has no role.manager: every company needs one, who has each duty no other role has"
+    )]
     NoManager,
     /// A setting that holds nothing where the company needs a value.
     #[error("{place} is empty")]
@@ -161,6 +254,26 @@ fn quoted(names: &[String]) -> String {
 }
 
 impl Refuses for ConfigError {}
+
+impl ConfigError {
+    /// An error with each of `names` that is none of `known`; `what` says in it what they are.
+    pub fn unless_known<'n>(
+        what: &'static str,
+        names: impl IntoIterator<Item = &'n String>,
+        known: impl IntoIterator<Item = &'n String>,
+    ) -> Result<(), ConfigError> {
+        let known: Vec<String> = known.into_iter().cloned().collect();
+        let unknown: BTreeSet<&String> = names
+            .into_iter()
+            .filter(|name| !known.contains(name))
+            .collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let named = unknown.into_iter().cloned().collect();
+        Err(ConfigError::Unknown { what, named, known })
+    }
+}
 
 /// The `build/` folder of a company checkout, with the launcher's files as it read them at its start where it
 /// pinned them.
@@ -223,12 +336,26 @@ impl Build {
         })
     }
 
-    /// `text`, the build file `name`, as a `T`.
+    /// `text`, the build file `name`, as a `T`, without the keys that only a later version knows.
     pub fn parse<T: DeserializeOwned>(name: &str, text: &str) -> Result<T, ConfigError> {
-        toml::from_str(text).map_err(|source| ConfigError::Toml {
-            name: name.to_owned(),
-            source: Box::new(source),
-        })
+        Ok(SettingsReader::here().read(name, text)?.0)
+    }
+
+    /// The keys that the build file `name` has ready for a later version than `reader`'s, as the disk holds it; none where there is no such
+    /// file. A job whose listener notes what it read is not told of this read, which decides nothing it does.
+    pub fn waiting(
+        &self,
+        name: &str,
+        reader: SettingsReader,
+    ) -> Result<Waiting, ConfigError> {
+        match Build::on_disk(name, &self.root.join(name)) {
+            Err(ConfigError::Read { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                Ok(Waiting::default())
+            }
+            text => Ok(reader.read::<toml::Table>(name, &text?)?.1),
+        }
     }
 
     /// This build with each launcher file and `docs/org.md` kept as it is now: a launcher reads the config its code
@@ -236,8 +363,13 @@ impl Build {
     /// starts the launcher again rather than keep one git was writing; `reviews.toml` alone may be missing, and is then
     /// read as it is at each use.
     pub fn pinned(&self) -> Result<Build, ConfigError> {
+        self.pinning(&LAUNCHER_FILES)
+    }
+
+    /// This build with each of `names` kept as [`Build::pinned`] keeps the launcher's.
+    pub fn pinning(&self, names: &[&str]) -> Result<Build, ConfigError> {
         let mut pinned = BTreeMap::new();
-        for name in LAUNCHER_FILES {
+        for &name in names {
             let path = self.root.join(name);
             let text = match Build::on_disk(name, &path) {
                 Err(ConfigError::Read { source, .. })
@@ -262,9 +394,20 @@ impl Build {
     pub fn text(&self, name: &str) -> Result<String, ConfigError> {
         let path = self.root.join(name);
         if let Some(text) = self.pinned.get(&path.realpath()) {
+            heard(&path, Seen::Text(text.as_bytes()));
             return Ok(text.clone());
         }
-        Build::on_disk(name, &path)
+        let read = Build::on_disk(name, &path);
+        match &read {
+            Ok(text) => heard(&path, Seen::Text(text.as_bytes())),
+            Err(ConfigError::Read { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                heard(&path, Seen::Missing)
+            }
+            Err(_) => {}
+        }
+        read
     }
 
     /// The build file `name` as a `T`, as pinned where this build pinned it.
@@ -273,22 +416,35 @@ impl Build {
     }
 
     /// The build file `name` as [`Build::read`] reads it; none where there is no such file.
-    pub fn read_if_there<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, ConfigError> {
+    pub fn read_if_there<T: DeserializeOwned>(
+        &self,
+        name: &str,
+    ) -> Result<Option<T>, ConfigError> {
         match self.read(name) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(ConfigError::Read { source, .. })
+                if source.kind() == io::ErrorKind::NotFound =>
+            {
+                Ok(None)
+            }
             read => read.map(Some),
         }
     }
 
     /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first; none without it.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        Ok(self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().roles)
+        Ok(self
+            .read_if_there::<Reviews>(REVIEWS)?
+            .unwrap_or_default()
+            .roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
     /// empty or without the file.
     pub fn review_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().task;
+        let task = self
+            .read_if_there::<Reviews>(REVIEWS)?
+            .unwrap_or_default()
+            .task;
         Ok((!task.is_empty()).then_some(task))
     }
 
@@ -309,26 +465,44 @@ impl Build {
     }
 
     /// The build file `name` as origin's main last held it.
-    pub fn read_on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
-        let argv = ["git", "show", &format!("{ORIGIN_MAIN}:./{name}")].map(String::from);
-        let command = Command::new(argv, GIT_DEADLINE)
+    pub fn read_on_main<T: DeserializeOwned>(
+        &self,
+        name: &str,
+        runner: &dyn CommandRunner,
+    ) -> Result<T, Refusal> {
+        let argv = ["show", &format!("{}:./{name}", main_ref())];
+        let command = Command::git(argv, GIT_DEADLINE)
             .cwd(&self.root)
             .env(Env::current().real().for_repo());
         let shown = runner
             .run(&command)
             .and_then(Done::checked)
-            .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+            .map_err(|error| {
+                Refusal::new(format!("{name} on main is not read: {error}"))
+            })?;
+        heard(&self.root.join(name), Seen::Main(&shown.stdout));
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
-    /// What the members never take, as `limits.toml` lists it.
+    /// What the members never take, as `limits.toml` lists it, and whether a large row waits for its design.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
-        self.read(LIMITS)
+        Ok(StaffLimits {
+            designs_first: Routing::load(self)?.designs().is_some(),
+            ..self.read(LIMITS)?
+        })
+    }
+
+    /// The limit that keeps the member `name` from every review seat, by `limits.toml` alone; none where it reviews.
+    pub fn seatless(&self, name: &str) -> Result<Option<Limit>, ConfigError> {
+        let limits: StaffLimits = self.read(LIMITS)?;
+        let mut own = limits.of(name);
+        Ok(own.find(|limit| limit.never == Never::Reviews).cloned())
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
-        let mut roles: BTreeSet<String> = self.read::<Roles>(Build::ROLES)?.role.into_keys().collect();
+        let mut roles: BTreeSet<String> =
+            self.read::<Roles>(Build::ROLES)?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
     }
@@ -336,9 +510,14 @@ impl Build {
     /// The roles the company has, the manager's among them; refused without it.
     pub fn roles(&self) -> Result<CompanyRoles, ConfigError> {
         let prompts = self.read::<Roles>(Build::ROLES)?.role;
-        let roles = prompts.iter().map(|(role, prompt)| (role.as_str(), prompt.briefed()));
+        let roles = prompts
+            .iter()
+            .map(|(role, prompt)| (role.as_str(), prompt.briefed()));
         let roles = CompanyRoles::of(roles);
-        roles.has(MANAGER).then_some(roles).ok_or(ConfigError::NoManager)
+        roles
+            .has(MANAGER)
+            .then_some(roles)
+            .ok_or(ConfigError::NoManager)
     }
 
     /// What the company calls its roles.
@@ -366,6 +545,34 @@ impl Build {
             .collect())
     }
 
+    /// When the conversations of `role` are compacted, or those of a session without one; none where `roles.toml` leaves
+    /// it to Claude Code, or is not there yet.
+    pub fn compaction(
+        &self,
+        role: Option<&str>,
+    ) -> Result<Option<Compaction>, ConfigError> {
+        let Some(roles) = self.read_if_there::<Roles>(Build::ROLES)? else {
+            return Ok(None);
+        };
+        let own = role
+            .and_then(|role| roles.role.get(role))
+            .and_then(|prompt| prompt.compact_at);
+        Ok(roles.compact_at.map(|window| Compaction {
+            window,
+            at: own.unwrap_or(window),
+        }))
+    }
+
+    /// The size at which the conversations of each role with one of its own are compacted, by role.
+    pub fn own_compactions(&self) -> Result<BTreeMap<String, u64>, ConfigError> {
+        let roles = self.read_if_there::<Roles>(Build::ROLES)?;
+        Ok(roles
+            .into_iter()
+            .flat_map(|roles| roles.role)
+            .filter_map(|(role, prompt)| Some((role, prompt.compact_at?)))
+            .collect())
+    }
+
     /// Whether the role's prompt is a company brief, not the owner's card: its member is no copy of the owner and
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
@@ -374,7 +581,10 @@ impl Build {
     }
 
     /// The company's main checkout, shared by every worktree of it: the folder that holds their git folder.
-    pub fn main_checkout(&self, runner: &impl CommandRunner) -> Result<PathBuf, RunError> {
+    pub fn main_checkout(
+        &self,
+        runner: &impl CommandRunner,
+    ) -> Result<PathBuf, RunError> {
         let common = GitDir::shared(&self.root, runner)?;
         Ok(common.parent().map_or(common.clone(), Path::to_path_buf))
     }
@@ -418,7 +628,7 @@ pub struct Config {
 impl Config {
     /// Loads and checks the tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
-        let routing = Routing::try_from(build.read::<RoutingFile>(ROUTING)?)?;
+        let routing = Routing::load(build)?;
         let mut approvals = Approvals::try_from(build.read::<ApprovalsFile>(APPROVALS)?)?;
         approvals.merge.route(&routing)?;
         let roles = build.roles()?;
@@ -435,11 +645,16 @@ impl Config {
     /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit, and with
     /// `routing`, the text of that commit's routing.toml: the paths of an importance, and which reviews a path asks for
     /// beyond those every PR needs. The reviews a PR needs are those its verdicts recorded.
-    pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
+    pub fn with_merge_gate(
+        &self,
+        approvals: &str,
+        routing: &str,
+    ) -> Result<Config, ConfigError> {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
         let (gate, mut merge) = file.gate.merge.split();
         let mut config = self.clone();
-        config.routing = Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
+        config.routing =
+            Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
         merge.route(&config.routing)?;
         config.approvals.gates.insert(GateName::Merge, gate);
         config.approvals.merge = merge;
@@ -451,7 +666,13 @@ impl Config {
     /// groups, then `tags`, the groups its team lead's tags recorded (none for a write, whose turn adds the tags
     /// standing when it is read), then the gate's own groups in the repo, without those a narrower one implies. A
     /// triage agreement is on the task's route, not on each PR.
-    pub fn required(&self, repo: &Repo, files: &[String], gate: GateName, tags: &[Group]) -> Vec<Group> {
+    pub fn required(
+        &self,
+        repo: &Repo,
+        files: &[String],
+        gate: GateName,
+        tags: &[Group],
+    ) -> Vec<Group> {
         let mut groups = self.routing.review_groups(repo.as_str(), files);
         groups.extend_from_slice(tags);
         if let Some(gate) = self.approvals.gate(gate) {
@@ -462,7 +683,12 @@ impl Config {
 
     /// The review groups every PR in `repo` needs whatever it changes, without those whose approve also meets a group a
     /// path of `files` or one of `tags` asks for: what a PR requires names the narrower of the two alone.
-    pub fn whatever_it_changes(&self, repo: &Repo, files: &[String], tags: &[&Group]) -> Vec<&Group> {
+    pub fn whatever_it_changes(
+        &self,
+        repo: &Repo,
+        files: &[String],
+        tags: &[&Group],
+    ) -> Vec<&Group> {
         let gate = self.approvals.gate(GateName::Merge);
         let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
         let paths = self.routing.path_groups(repo.as_str(), files);
@@ -478,7 +704,10 @@ impl Config {
 
     /// Refused where a review or an agreement is one that no role of the company gives.
     fn seated(&self) -> Result<(), ConfigError> {
-        let refuse = |place: String, groups: &[Group]| match groups.iter().find(|group| !self.roles.gives(group)) {
+        let refuse = |place: String, groups: &[Group]| match groups
+            .iter()
+            .find(|group| !self.roles.gives(group))
+        {
             Some(group) => Err(ConfigError::Unseated {
                 place,
                 group: group.clone(),
@@ -488,23 +717,42 @@ impl Config {
         let routing = &self.routing;
         refuse("review.always of routing.toml".to_owned(), &routing.always)?;
         for (importance, groups) in &routing.importance {
-            let path = routing.paths.iter().find(|rule| rule.importance == *importance);
+            let path = routing
+                .paths
+                .iter()
+                .find(|rule| rule.importance == *importance);
             let paths = path.map_or(String::new(), |rule| {
                 format!(", for {} in {}", rule.globs.globs.join(", "), rule.repo)
             });
-            refuse(format!("review.importance {importance} of routing.toml{paths}"), groups)?;
+            refuse(
+                format!("review.importance {importance} of routing.toml{paths}"),
+                groups,
+            )?;
         }
         for question in &routing.questions {
             let agree = question.agree.iter().filter(|role| !role.is_empty());
             let groups: Vec<Group> = agree.map(|role| vec![role.clone()]).collect();
-            refuse(format!("triage question {} of routing.toml", question.key), &groups)?;
+            refuse(
+                format!("triage question {} of routing.toml", question.key),
+                &groups,
+            )?;
         }
         for gate in self.approvals.gates.values() {
             for (repo, groups) in &gate.requires {
-                refuse(format!("gate.{} of approvals.toml, for {repo}", gate.name), groups)?;
+                refuse(
+                    format!("gate.{} of approvals.toml, for {repo}", gate.name),
+                    groups,
+                )?;
             }
         }
-        for pin in &self.approvals.merge.pins {
+        // A pin that requires no review is a group of nobody's to give.
+        for pin in self
+            .approvals
+            .merge
+            .pins
+            .iter()
+            .filter(|pin| !pin.requires.is_empty())
+        {
             refuse(
                 format!("gate.merge.pins of approvals.toml, for {}", pin.path),
                 slice::from_ref(&pin.requires),
@@ -514,7 +762,6 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
-        let roles: BTreeSet<&String> = self.approvals.roles.iter().collect();
         let routing = &self.routing;
         let mut named: BTreeSet<&String> = routing.always.iter().flatten().collect();
         named.extend(routing.importance.values().flatten().flatten());
@@ -532,27 +779,29 @@ impl Config {
             named.extend(&gate.owners);
             named.extend(gate.requires.values().flatten().flatten());
         }
-        named.extend(self.approvals.merge.pins.iter().flat_map(|pin| &pin.requires));
-        let unknown: Vec<&&String> = named.iter().filter(|r| !roles.contains(**r)).collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "role of approvals.toml",
-                named: unknown.into_iter().map(|role| (*role).clone()).collect(),
-                known: roles.into_iter().cloned().collect(),
-            });
-        }
-        if let Some(rule) = routing
-            .paths
-            .iter()
-            .find(|r| !routing.importance.contains_key(&r.importance))
-        {
-            return Err(ConfigError::Unknown {
-                what: "importance of a path rule",
-                named: vec![rule.importance.clone()],
-                known: routing.importance.keys().cloned().collect(),
-            });
-        }
-        Ok(())
+        named.extend(
+            self.approvals
+                .merge
+                .pins
+                .iter()
+                .flat_map(|pin| &pin.requires),
+        );
+        ConfigError::unless_known(
+            "role of approvals.toml",
+            named,
+            &self.approvals.roles,
+        )?;
+        let ruled = routing.paths.iter().map(|rule| &rule.importance);
+        ConfigError::unless_known(
+            "importance of a path rule",
+            ruled,
+            routing.importance.keys(),
+        )?;
+        ConfigError::unless_known(
+            "importance of a scope rule",
+            routing.scopes.iter().map(|rule| &rule.importance),
+            routing.importance.keys(),
+        )
     }
 }
 

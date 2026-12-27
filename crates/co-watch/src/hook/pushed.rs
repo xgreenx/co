@@ -1,10 +1,23 @@
 //! A push to a pull request its reviewers judged: which of their verdicts it left behind, the command that prints each
 //! one what changed since its own, once the new head's CI passed or the head runs none.
 
-use co_core::{Body, PullRequestRef, Sha, ShortSha as _};
-use co_store::task::{Carries, Task};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use co_core::{
+    Body,
+    PullRequestRef,
+    Sha,
+    ShortSha as _,
+};
+use co_store::task::{
+    Carries,
+    Task,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::Path,
+};
 
 /// A task's open PR at the head a push gave it.
 pub(crate) struct Pushed<'p> {
@@ -39,7 +52,10 @@ impl<'p> Pushed<'p> {
         let mut given = BTreeMap::new();
         for event in &task.events {
             match &event.body {
-                Body::Verdict(verdict) if verdict.beside.is_none() && verdict.subject.pull_request() == Some(url) => {
+                Body::Verdict(verdict)
+                    if verdict.beside.is_none()
+                        && verdict.subject.pull_request() == Some(url) =>
+                {
                     let here = head.is_some() && verdict.sha.as_ref() == head;
                     *given.entry(task.member_id(&event.session)).or_insert(false) |= here;
                 }
@@ -52,7 +68,9 @@ impl<'p> Pushed<'p> {
         let author = task.self_reviewer(url);
         given
             .into_iter()
-            .filter(|(member, answered)| !answered && Some(*member) != author && !gone.contains(*member))
+            .filter(|(member, answered)| {
+                !answered && Some(*member) != author && !gone.contains(*member)
+            })
             .map(|(member, _)| member)
             .collect()
     }
@@ -64,10 +82,10 @@ impl<'p> Pushed<'p> {
         reviewers: BTreeSet<&'p str>,
         carry: &mut C,
     ) -> Result<BTreeSet<&'p str>, C::Error> {
-        let ballots = self
-            .task
-            .turns(carry)
-            .ballots(&self.url.into(), Some(self.head), None)?;
+        let ballots =
+            self.task
+                .turns(carry)
+                .ballots(&self.url.into(), Some(self.head), None)?;
         let counted: BTreeSet<&str> = ballots.keys().map(|(member, _)| *member).collect();
         Ok(&reviewers - &counted)
     }

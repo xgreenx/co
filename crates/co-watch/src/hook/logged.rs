@@ -3,8 +3,14 @@
 
 use crate::hook::notices::Notify;
 use co_messages::messages::record::Wake;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    sync::Arc,
+};
 
 /// News left untold because a read or a notice failed; its warning is logged where it failed.
 #[derive(Debug)]
@@ -45,14 +51,25 @@ impl Logged {
     }
 
     /// The members told a text that opens with `opening`. Untold when the log did not read.
-    pub(crate) fn told_opening(&mut self, opening: &str) -> Result<BTreeSet<String>, Untold> {
-        let told = self.told()?.iter().filter(|(text, _)| text.starts_with(opening));
+    pub(crate) fn told_opening(
+        &mut self,
+        opening: &str,
+    ) -> Result<BTreeSet<String>, Untold> {
+        let told = self
+            .told()?
+            .iter()
+            .filter(|(text, _)| text.starts_with(opening));
         Ok(told.flat_map(|(_, to)| to.iter().cloned()).collect())
     }
 
     /// Tells `member` `text`, which reaches its session as `wake` says, unless it was told. Untold when the log did
     /// not read or take it.
-    pub(crate) fn once(&mut self, member: &str, text: &str, wake: Wake) -> Result<(), Untold> {
+    pub(crate) fn once(
+        &mut self,
+        member: &str,
+        text: &str,
+        wake: Wake,
+    ) -> Result<(), Untold> {
         if self.holds(member, text)? {
             return Ok(());
         }

@@ -1,9 +1,19 @@
 //! `co staff list`: each standing member's state and queue, whose JSON the board reads.
 
-use serde::{Deserialize, Serialize};
+use std::ops::Not;
 
-use crate::daemon::Route;
-use crate::{At, Presence, RoleNames, StoreJson};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use crate::{
+    At,
+    Presence,
+    RoleNames,
+    StoreJson,
+    daemon::Route,
+};
 
 /// `staff.list`: the staff list, which the board and each session's title read, so it names no caller.
 pub struct StaffRoute;
@@ -48,6 +58,9 @@ pub struct StaffRow {
     /// What it never takes and why, a limit each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub limits: Vec<String>,
+    /// Whether its session ran with other settings than the main checkout's when it last said so.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub older_settings: bool,
 }
 
 impl StaffList {
@@ -55,8 +68,9 @@ impl StaffList {
     pub const VERSION: u32 = 1;
 
     /// The list as `co staff list` prints it: a member a line, with its name, role, state and unread count, when
-    /// its last wake ended while the watcher's wakes run it, since when a question holds it up, what it never takes, and the role that `names` calls as
-    /// it is named, so that no message reaches either by that name.
+    /// its last wake ended while the watcher's wakes run it, since when a question holds it up, what it never takes,
+    /// whether its session has older settings, and the role that `names` calls as it is named, so that no message
+    /// reaches either by that name.
     pub fn table(&self, names: &RoleNames) -> String {
         self.staff
             .iter()
@@ -70,12 +84,13 @@ impl StaffList {
                     _ => String::new(),
                 };
                 let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();
+                let older = if m.older_settings { ", older settings at its last call" } else { "" };
                 let role = names.key(&m.name).filter(|key| *key != m.name).map(|key| {
                     format!(", role.{key} is called the same, so its name reaches nobody: call the role otherwise")
                 });
                 let clash = role.unwrap_or_default();
                 format!(
-                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}{clash}\n",
+                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}{older}{clash}\n",
                     m.name, m.role, m.state, m.unread
                 )
             })

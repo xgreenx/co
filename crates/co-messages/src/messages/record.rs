@@ -3,25 +3,66 @@
 //! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::iter;
-use std::ops::Not;
-use std::str::FromStr;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    iter,
+    ops::Not,
+    str::FromStr,
+};
 
-use co_core::details::{Details, Say};
-use co_core::{At, Lenient, OneLine as _, PullRequestRef, RunRef, Sha, StoreJson, TooLong, WordId};
-use co_github::{Act, Before, Seen};
-use co_store::{Need, Stands};
-use jiff::Timestamp;
-use serde::{Deserialize, Deserializer, Serialize};
+use co_core::{
+    At,
+    Lenient,
+    OneLine as _,
+    PullRequestRef,
+    Refuses,
+    RunRef,
+    Sha,
+    StoreJson,
+    TooLong,
+    WordId,
+    details::{
+        Details,
+        Say,
+    },
+};
+use co_github::{
+    Act,
+    Before,
+    RunStand,
+    Seen,
+};
+use co_store::{
+    Need,
+    Stands,
+};
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::files::Attached;
-use crate::messages::lists::ListLine;
-use crate::messages::questions::{self, Asked, Ended, Passed, PutToOwner};
-use crate::messages::shown::DecisionsShown;
-use crate::messages::taken::Taken;
+use crate::{
+    files::Attached,
+    messages::{
+        lists::ListLine,
+        questions::{
+            self,
+            Asked,
+            Ended,
+            Passed,
+            PutToOwner,
+        },
+        shown::DecisionsShown,
+        taken::Taken,
+    },
+};
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -243,7 +284,7 @@ pub struct Imported {
 }
 
 /// What returns a parked ask to its member's queue, written as `co msg park --until` reads it: a message's id, a pull
-/// request's link, a moment, or what a plan's row can wait for beside these.
+/// request's link, or what a plan's row can wait for beside these.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Until {
@@ -251,20 +292,23 @@ pub enum Until {
     Answer(MessageId),
     /// This pull request merged or closed, so a pull request closed unmerged never parks an ask for good.
     Settled(PullRequestRef),
-    /// This moment.
-    Time(At),
-    /// A row of a named task done, a question of a task answered, a release out or a day begun, or that it never comes.
+    /// A moment or a day, as a line of the log has it: no park takes one, and an ask with it stands in the queue.
+    Past(String),
+    /// A row of a named task done, a question of a task answered, a release out or a run of the queue over, or that it
+    /// never comes.
     Need(Need),
 }
 
 /// A text that names no event a park waits for.
 #[derive(Debug, Error)]
 #[error(
-    "{0:?} names nothing a park waits for: give a message (M-0001), a pull request's link, a time \
-         (2026-12-17T18:00:00+00:00), a day (2026-12-31), a row with its task (T-0001 Name), a question (Q-0001) or a \
-         release (release:<owner>/<repo>@<tag>)"
+    "{0:?} names nothing a park waits for: an ask waits for what `co` sees come, never for a time. Give a message \
+     (M-0001), a pull request's link, a row with its task (T-0001 Name), a question (Q-0001), a release \
+     (release:<owner>/<repo>@<tag>) or a run (run 128); with none of these, do it now, or hand it on with `co msg hand`"
 )]
-pub struct UntilError(String);
+pub struct UntilError(pub(crate) String);
+
+impl Refuses for UntilError {}
 
 impl FromStr for Until {
     type Err = UntilError;
@@ -275,10 +319,6 @@ impl FromStr for Until {
         }
         if let Ok(pr) = text.parse() {
             return Ok(Until::Settled(pr));
-        }
-        // A member types any full RFC 3339 time, such as one that ends in Z; the log holds co's own form of it.
-        if let Ok(at) = text.parse().or_else(|_| text.parse::<Timestamp>().map(At::from)) {
-            return Ok(Until::Time(at));
         }
         let need = Need::of(text.trim());
         match need.is_whole() {
@@ -293,13 +333,30 @@ impl fmt::Display for Until {
         match self {
             Until::Answer(id) => id.fmt(f),
             Until::Settled(pr) => pr.fmt(f),
-            Until::Time(at) => at.fmt(f),
+            Until::Past(text) => f.write_str(text),
             Until::Need(need) => f.write_str(&need.text),
         }
     }
 }
 
-co_core::as_text!(Until);
+impl TryFrom<String> for Until {
+    type Error = UntilError;
+
+    /// What a line of the log has: a moment or a day too, which `co msg park` refuses.
+    fn try_from(text: String) -> Result<Until, UntilError> {
+        let time = text.parse::<Timestamp>().is_ok() || text.parse::<Date>().is_ok();
+        match time {
+            true => Ok(Until::Past(text)),
+            false => text.parse(),
+        }
+    }
+}
+
+impl From<Until> for String {
+    fn from(until: Until) -> String {
+        until.to_string()
+    }
+}
 
 /// A member's park of an ask in its queue: out of the queue until an event, for a reason it gives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,7 +378,9 @@ impl From<Parked> for Record {
     fn from(parked: Parked) -> Record {
         match parked.until {
             Until::Need(_) => Record::ParkedNeed(parked),
-            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => Record::Parked(parked),
+            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => {
+                Record::Parked(parked)
+            }
         }
     }
 }
@@ -339,7 +398,7 @@ pub struct Settled {
     pub closed: bool,
 }
 
-/// The daemon's word that what an ask waits for beside a message, a pull request and a moment has come, or never does:
+/// The daemon's word that what an ask waits for beside a message and a pull request has come, or never does:
 /// each ask parked until it returns to its member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Met {
@@ -407,7 +466,8 @@ impl What {
     pub const OPENS: &str = "What:";
 
     /// A line that says it, for an author who left it out.
-    pub const EXAMPLE: &str = "What: People with a long name can use the links, which refused them until now.";
+    pub const EXAMPLE: &str =
+        "What: People with a long name can use the links, which refused them until now.";
 
     /// The first sentence behind [`What::OPENS`], read on to the next empty line or list mark; none where no line opens
     /// with it or nothing follows it there. None either for a sentence with a link, which the owner reads below it, and for
@@ -415,17 +475,28 @@ impl What {
     pub fn said(text: &str) -> Option<What> {
         let mut lines = text.lines().map(|line| line.replace("**", ""));
         let first = lines.find_map(|line| {
-            let line = line.trim_start_matches(['-', '*', ' ']).strip_prefix(What::OPENS)?;
+            let line = line
+                .trim_start_matches(['-', '*', ' '])
+                .strip_prefix(What::OPENS)?;
             Some(line.trim().to_owned())
         })?;
         let more = lines.map(|line| line.trim().to_owned());
-        let more = more.take_while(|line| !line.is_empty() && !line.starts_with("- ") && !line.starts_with("* "));
-        let whole = iter::once(first).chain(more).collect::<Vec<String>>().join(" ");
+        let more = more.take_while(|line| {
+            !line.is_empty() && !line.starts_with("- ") && !line.starts_with("* ")
+        });
+        let whole = iter::once(first)
+            .chain(more)
+            .collect::<Vec<String>>()
+            .join(" ");
         let whole = whole.trim();
-        let ends = [". ", "! ", "? "].iter().filter_map(|end| whole.find(end)).min();
+        let ends = [". ", "! ", "? "]
+            .iter()
+            .filter_map(|end| whole.find(end))
+            .min();
         let sentence = ends.map_or(whole, |end| &whole[..=end]);
         let taken = sentence.is_one_line() && TooLong::check(sentence).is_ok();
-        (taken && !sentence.is_empty() && !sentence.contains("://")).then(|| What(sentence.to_owned()))
+        (taken && !sentence.is_empty() && !sentence.contains("://"))
+            .then(|| What(sentence.to_owned()))
     }
 }
 
@@ -510,6 +581,9 @@ pub struct PrHold {
     pub at: At,
     /// Why it must not merge.
     pub reason: String,
+    /// The session of the member whose finding it stands for, by whose word alone it ends; none for the holder's own.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
 }
 
 /// The end of one member's hold of a pull request.
@@ -519,7 +593,13 @@ pub struct PrUnhold {
     pub pr: PullRequestRef,
     /// The session of the member whose hold ends.
     pub holder: String,
-    /// The session that ended it: the holder's own, or a manager's.
+    /// The session of the member whose finding that hold stood for.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
+    /// The message of that member's which let the holder end it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<MessageId>,
+    /// The session that ended it: the holder's own, the finder's, or a manager's.
     pub by: String,
     /// When.
     pub at: At,
@@ -548,7 +628,11 @@ pub struct Awaited {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Details>,
     /// What its button does; none without a button.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
 }
 
@@ -568,14 +652,18 @@ pub struct AwaitedEdited {
     /// What the owner needs to decide on it.
     pub details: Details,
     /// What its button does; none without a button, as an edit by a `co` older than buttons leaves it.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
 }
 
 impl From<Awaited> for Record {
     /// The kind every `co` that reads the log can take `item` in.
     fn from(item: Awaited) -> Record {
-        match item.recommend.is_yes_or_no() {
+        match matches!(item.recommend.as_str(), "yes" | "no") {
             true => Record::Awaited(item),
             false => Record::AwaitedChoice(item),
         }
@@ -615,23 +703,9 @@ pub struct Answers {
     pub rejected: usize,
 }
 
-/// How a workflow run stands: whether it waits for a person's approval, who approved and who rejected it, by their
-/// GitHub logins, and how it ended, once it did.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RunNow {
-    /// Whether it waits for a person's approval.
-    pub waits: bool,
-    /// Who approved one of its jobs.
-    pub approved: Vec<String>,
-    /// Who rejected one.
-    pub rejected: Vec<String>,
-    /// How it ended, in GitHub's word; none while it goes on.
-    pub ended: Option<String>,
-}
-
 impl AwaitedRun {
     /// `link` as an item added now waits on it, while it stands as `now`.
-    pub(crate) fn of(link: RunRef, now: &RunNow) -> AwaitedRun {
+    pub(crate) fn of(link: RunRef, now: &RunStand) -> AwaitedRun {
         AwaitedRun {
             link,
             before: Answers {
@@ -643,12 +717,15 @@ impl AwaitedRun {
     }
 
     /// What ends the item that waits on the run, which stands as `now`; none while it waits on.
-    pub(crate) fn ending(&self, now: &RunNow) -> Option<RunEnding> {
+    pub(crate) fn ending(&self, now: &RunStand) -> Option<RunEnding> {
         if now.waits {
             return None;
         }
-        let since = |by: &[String], before: usize| by.get(before..).and_then(<[String]>::last).cloned();
-        let rejected = since(&now.rejected, self.before.rejected).map(RunEnding::Rejected);
+        let since = |by: &[String], before: usize| {
+            by.get(before..).and_then(<[String]>::last).cloned()
+        };
+        let rejected =
+            since(&now.rejected, self.before.rejected).map(RunEnding::Rejected);
         // One that waited and goes on was let go, though GitHub may list no new approval of a run started again.
         let approved = match now.ended {
             None if self.waited => now.approved.last().cloned(),
@@ -656,7 +733,11 @@ impl AwaitedRun {
         };
         rejected
             .or_else(|| approved.map(RunEnding::Approved))
-            .or_else(|| now.ended.clone().map(RunEnding::Ended))
+            .or_else(|| {
+                now.ended
+                    .as_ref()
+                    .map(|how| RunEnding::Ended(how.to_string()))
+            })
     }
 }
 
@@ -741,6 +822,17 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// Members who hear the answer to an item of the owner's list beside those it names: they would have asked the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedJoined {
+    /// The item.
+    pub n: u32,
+    /// When.
+    pub at: At,
+    /// Their sessions.
+    pub members: Vec<String>,
+}
+
 /// An item of the owner's list that the owner put off, or took back from there.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwaitedLater {
@@ -765,7 +857,11 @@ pub struct Pressed {
     /// The browser that sent the press, by the name it gave itself.
     pub browser: String,
     /// What the button does; none for an act this co does not know, which a later one wrote.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
     /// Which of its steps this is, from 0.
     pub step: usize,
@@ -799,6 +895,41 @@ impl PressSeen {
     }
 }
 
+/// An act on GitHub that a manager ordered by a command, written down before it starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderStarted {
+    /// Its number among the orders of the log, from 1.
+    pub n: u32,
+    /// The manager who ordered it.
+    pub by: String,
+    /// The act; none for one this co does not know, which a later one wrote.
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub act: Option<Act>,
+    /// What stood on GitHub then.
+    pub before: Before,
+    /// When.
+    pub at: At,
+    /// The message that asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub re: Option<MessageId>,
+}
+
+/// What became of an order: GitHub took it, or refused it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrderEnded {
+    /// The order's number.
+    pub n: u32,
+    /// When it was read.
+    pub at: At,
+    /// What GitHub showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
 /// The merge of a complete merge line's pull request, written down before the daemon starts it by itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelfMergeStarted {
@@ -825,6 +956,9 @@ pub struct SelfMergeEnded {
     /// What GitHub showed; for an end this co does not know, that nobody can tell.
     #[serde(deserialize_with = "PressSeen::known")]
     pub seen: Seen,
+    /// Whether it may start once more at its head: GitHub refused it though nothing was missing.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub again: bool,
 }
 
 /// One line of the messages log.
@@ -870,6 +1004,12 @@ pub enum Record {
     /// How it ended.
     #[serde(rename = "self_merge_ended")]
     SelfMergeEnded(SelfMergeEnded),
+    /// A manager's order of an act on GitHub, before it starts. A `co` older than this kind passes over it.
+    #[serde(rename = "order_started")]
+    OrderStarted(OrderStarted),
+    /// What became of it.
+    #[serde(rename = "order_ended")]
+    OrderEnded(OrderEnded),
     /// A pull request held back from its merge.
     #[serde(rename = "pr_held")]
     PrHeld(PrHold),
@@ -885,6 +1025,9 @@ pub enum Record {
     /// An item on it written anew.
     #[serde(rename = "awaited_edited")]
     AwaitedEdited(AwaitedEdited),
+    /// Members who hear the answer to an item on it too. A `co` older than this kind passes over it.
+    #[serde(rename = "awaited_joined")]
+    AwaitedJoined(AwaitedJoined),
     /// An item on it put off, or taken back.
     #[serde(rename = "awaited_later")]
     AwaitedLater(AwaitedLater),

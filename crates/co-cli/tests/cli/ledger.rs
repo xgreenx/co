@@ -1,43 +1,209 @@
-//! `co decision add`, `recall`, `needs` and `remind` on a task folder: who may write, what each prints, and what the
+//! `co decision add`, `recall`, `needs`, `remind` and `gripe` on a task folder: who may write, what each prints, and what the
 //! ledger logs hold after. Python's `Cli` cases of `test_decisions` and `test_needs`.
 
-use std::cell::RefCell;
-use std::collections::BTreeSet;
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::time::Duration;
+use co_fixtures::github::APP_LOGIN;
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    error::Error,
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
+    slice,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_cli::cmd::ledger::decision::{
-    Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, ReachFlags, Recorded,
-    Replaces,
+use co_cli::cmd::{
+    hook::heard::Transcripts,
+    ledger::{
+        KeptNeeds,
+        NeedsArgs,
+        NeedsForm,
+        Office,
+        Pen,
+        RecallArgs,
+        RemindAdd,
+        RemindCommand,
+        RemindDone,
+        RemindMove,
+        TellsNeeds,
+        decision::{
+            Added,
+            DecisionAdd,
+            DecisionConfirm,
+            DecisionEnd,
+            DecisionFix,
+            DecisionList,
+            DecisionNone,
+            DecisionShow,
+            DecisionSort,
+            DecisionWork,
+            ReachFlags,
+            Recorded,
+            Replaces,
+            Worked,
+        },
+        gripes::{
+            GripeArgs,
+            GripesArgs,
+            GripesEnd,
+        },
+    },
+    memory::propose::Told,
+    msg::BodyFile,
+    note::{
+        NoteCommand,
+        NoteEnd,
+        NoteMomentArgs,
+        NoteRecheck,
+        Over,
+    },
 };
-use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
-use co_cli::cmd::msg::BodyFile;
-use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
-use co_core::NoteId;
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
-use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_core::{
-    At, Blocker, Body, Build, CompanySession, Config, Decision, Home, MergesWithoutOwner, PrLinked, Refusal, TaskId,
-    Verdict, Way,
+    Assigned,
+    At,
+    Blocker,
+    Body,
+    Build,
+    CompanySession,
+    Config,
+    Decision,
+    Home,
+    MergesWithoutOwner,
+    NoteId,
+    PrLinked,
+    Refusal,
+    ReposAdded,
+    TaskId,
+    Verdict,
+    Way,
+    company::{
+        BLOCKING_LABEL,
+        BOARD_ACCOUNTS,
+        OWNER,
+        OWNER_WORD,
+    },
+    daemon::{
+        Caller,
+        Daemon,
+        Handler as _,
+        Reply,
+        Route,
+        Unanswered,
+    },
 };
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::member_name;
-use co_fixtures::tasks::{TaskFolder, URL, pull, session, subject, verdict_of};
-use co_github::github::pull_request::{Account, Label};
-use co_github::{Association, Login, SearchHit, SearchKind};
-use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
-use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
-use co_ledger::{Day, Signature};
-use co_messages::awaited::{Item, Link, ListRoute};
-use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
-use co_messages::word::{self, ShowRoute, Word};
-use co_store::log::LogRow as _;
-use co_store::store::Writer;
-use co_store::task::{LoadError, NoCarry};
-use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use co_fixtures::{
+    github::FakeGitHub,
+    member_name,
+    tasks::{
+        TaskFolder,
+        URL,
+        pull,
+        session,
+        subject,
+        verdict_of,
+    },
+};
+use co_github::{
+    Association,
+    Login,
+    SearchHit,
+    SearchKind,
+    github::pull_request::{
+        Account,
+        Label,
+    },
+};
+use co_ledger::{
+    Day,
+    Signature,
+    decisions::{
+        self,
+        Draft,
+        Ends,
+        Ledger,
+        Level,
+        Reach,
+        Wanted,
+    },
+    notes::{
+        self,
+        Event,
+        Form,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        On,
+        Shown,
+        Source,
+        Topic,
+        Without,
+    },
+};
+use co_messages::{
+    answer::Identify,
+    awaited::{
+        Item,
+        Link,
+    },
+    envelope::{
+        Asking,
+        Envelope,
+        InboxAsk,
+        InboxRoute,
+        Kind,
+        Message,
+        Received,
+        Sender,
+    },
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+    word::{
+        self,
+        ShowRoute,
+        Word,
+    },
+};
+use co_reader::Screen;
+use co_review::new_features::Touches;
+use co_store::{
+    log::LogRow as _,
+    store::{
+        CURRENT,
+        Writer,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        TaskFile,
+        Tasks as _,
+    },
+};
+use co_watch::{
+    standings::OpenRequests,
+    waiting::{
+        Outside,
+        Waiting,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
 use crate::msg::Scripted;
 
@@ -45,6 +211,9 @@ type Outcome = Result<(), Box<dyn Error>>;
 
 /// The moment each command runs at.
 const NOW: &str = "2026-12-17T16:00:00+00:00";
+
+/// Main's head, to which a task opened now is pinned.
+const MAIN: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// A PR of a repository the owner merges, by the build's merge table.
 const INFRA: &str = "https://github.com/acme/infra/pull/46";
@@ -85,14 +254,51 @@ struct Mailbox {
 }
 
 impl Daemon for Mailbox {
-    fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
-        if route == ListRoute::NAME {
-            let listed = self.listed.as_ref().ok_or(Unanswered::NotRunning)?;
-            return Ok(to_raw_value(&Reply::Answer(listed))?);
-        }
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        _deadline: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         assert_eq!(route, InboxRoute::NAME);
-        self.asked.borrow_mut().push(serde_json::from_str(ask.get())?);
+        self.asked
+            .borrow_mut()
+            .push(serde_json::from_str(ask.get())?);
         Ok(to_raw_value(&Reply::Answer(&self.held))?)
+    }
+}
+
+/// The daemon's route of `co needs`, asked by one caller.
+struct NeedsDaemon(TellsNeeds);
+
+impl Daemon for NeedsDaemon {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
+        assert_eq!(self.0.routes(), [route]);
+        let caller = Caller {
+            pid: 1,
+            pid_version: 1,
+        };
+        Ok(to_raw_value(&self.0.handle(&caller, route, ask))?)
+    }
+}
+
+/// Every caller is the member of this key, or none is a member.
+struct Known(Option<&'static str>);
+
+impl Identify for Known {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        let key = self.0.ok_or_else(|| Refusal::new("nobody's session"))?;
+        let id = format!("local_{key}");
+        Ok(Asking {
+            name: key.parse().expect("a name"),
+            member: id.parse().expect("a session"),
+            session: id.parse().expect("a session"),
+        })
     }
 }
 
@@ -124,7 +330,11 @@ impl Desk {
     }
 
     /// What `run` prints as the member `key` is, or co's refusal.
-    fn by<T>(&self, key: &str, run: impl FnOnce(&Pen<'_>) -> Result<T, Refusal>) -> Result<T, Refusal> {
+    fn by<T>(
+        &self,
+        key: &str,
+        run: impl FnOnce(&Pen<'_>) -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
         let session = session(&format!("local_{key}"));
         let store = self.folder.store();
         let pen = Pen {
@@ -148,9 +358,14 @@ impl Desk {
     }
 
     /// As [`Desk::recorded`], with `daemon` to look a word up.
-    fn recorded_on(&self, key: &str, add: DecisionAdd, daemon: &Scripted) -> Result<Recorded, Refusal> {
+    fn recorded_on(
+        &self,
+        key: &str,
+        add: DecisionAdd,
+        daemon: &Scripted,
+    ) -> Result<Recorded, Refusal> {
         self.by(key, |office| {
-            Ok(match add.run(office, daemon)? {
+            Ok(match add.run(office, daemon, || MAIN.parse())? {
                 Added::Recorded(recorded) => *recorded,
                 Added::Asked(asked) => return Err(Refusal::new(asked.to_string())),
             })
@@ -172,8 +387,20 @@ impl Desk {
         self.recorded(key, add).map(|recorded| recorded.to_string())
     }
 
+    /// A gripe that cost 40 minutes, named on the row `row` of the task.
+    fn gripe(&self, text: &str, row: &str) -> Result<GripeArgs, Box<dyn Error>> {
+        Ok(GripeArgs {
+            text: text.to_owned(),
+            lost: Some("40m".parse()?),
+            row: Some(format!("{}/{row}", self.task).parse()?),
+            same: None,
+            new: false,
+        })
+    }
+
     fn remind(&self, key: &str, command: RemindCommand) -> Result<String, Refusal> {
         self.by(key, |office| command.run(office))
+            .map(|reminded| reminded.to_string())
     }
 
     fn recall(&self, terms: &[&str], all: bool) -> Result<String, Refusal> {
@@ -200,8 +427,33 @@ impl Desk {
     }
 
     fn needs(&self, json: bool) -> Result<String, Refusal> {
-        self.by("developer", |office| {
-            NeedsArgs { json }.run(office, &self.config.approvals.merge, &self.github, &self.mail)
+        let form = if json {
+            NeedsForm::Json
+        } else {
+            NeedsForm::Text
+        };
+        self.kept_needs()?
+            .told(Some("local_developer"), self.mail.listed.clone(), form)
+    }
+
+    /// What the daemon keeps for `co needs` once it looked at GitHub.
+    fn kept_needs(&self) -> Result<KeptNeeds, Refusal> {
+        let room = Arc::new(Room::opening());
+        let waiting = Waiting::of(
+            &BOARD_ACCOUNTS,
+            Arc::clone(&room),
+            Arc::new(OpenRequests::of(room)),
+        );
+        let store = self.folder.store();
+        waiting.look(Outside {
+            store: store.reading(),
+            merge: &self.config.approvals.merge,
+            github: &self.github,
+        })?;
+        Ok(KeptNeeds {
+            waiting: Arc::new(waiting),
+            store: Arc::clone(store.reading()),
+            build: self.folder.build().clone(),
         })
     }
 
@@ -219,16 +471,19 @@ impl Desk {
             carry: &mut NoCarry,
         };
         let body = body.into();
-        self.folder
-            .store()
-            .append(&self.task, |_| Ok::<_, LoadError>(body), writer, text)?;
+        self.folder.store().append(
+            &self.task,
+            |_| Ok::<_, LoadError>(body.clone()),
+            writer,
+            text,
+        )?;
         Ok(())
     }
 
     /// `url` linked and approved by every group it requires and by the team lead: its turn is the merge.
     fn to_merge(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.write("developer", linked, None)?;
@@ -272,7 +527,437 @@ fn decision(words: &str) -> DecisionAdd {
         words_file: None,
         word: None,
         keeps: None,
+        feature: Some(Touches(Vec::new())),
+        features: None,
+        split_file: None,
+        asked: Vec::new(),
     }
+}
+
+impl Desk {
+    /// [`decision`] with a file of one new feature, the work of `task`, built by `row`.
+    fn asks_for(&self, task: &str, row: &str) -> Result<DecisionAdd, Box<dyn Error>> {
+        let file = self.folder.root().join("features.toml");
+        let feature =
+            "area = \"Chat\"\nname = \"Files\"\nfeature = \"Pictures open in place.\"";
+        fs::write(
+            &file,
+            format!("task = {task}\n[[feature]]\n{feature}\nrow = {row}\n"),
+        )?;
+        Ok(DecisionAdd {
+            feature: None,
+            features: Some(file),
+            ..decision("Show me the pictures")
+        })
+    }
+
+    /// What the last recorded decision asks to be built.
+    fn wanted(&self) -> Result<Option<Wanted>, Box<dyn Error>> {
+        let ledger: Ledger = self.log("decisions")?.parse()?;
+        Ok(ledger
+            .history()
+            .first()
+            .and_then(|(last, _)| last.wanted.clone()))
+    }
+}
+
+/// A row that builds a feature.
+const FILEVIEW: &str = "{ word = \"Fileview\", text = \"pictures open\", owner = \"free (developer)\", files = \"page/\", \
+                        after = \"any\", points = 3 }";
+
+/// Break: record the words without an answer, or leave the question out of the line to send again.
+#[test]
+fn a_decision_that_says_not_what_to_build_records_nothing() -> Outcome {
+    let desk = Desk::open();
+    let unsaid = DecisionAdd {
+        feature: None,
+        ..decision("Show me the pictures")
+    };
+    let asked = desk
+        .add("manager", unsaid)
+        .expect_err("a question")
+        .to_string();
+    assert!(asked.starts_with("Nothing is recorded yet."), "{asked}");
+    assert!(
+        asked.trim_end().ends_with(" --replaces none --feature '…'"),
+        "{asked}"
+    );
+    assert_eq!(desk.log("decisions")?, "");
+    let unknown = DecisionAdd {
+        feature: Some(format!("{}/Talk", desk.task).parse()?),
+        ..decision("Show me the pictures")
+    };
+    let refused = desk
+        .add("manager", unknown)
+        .expect_err("no such feature")
+        .to_string();
+    assert!(
+        refused.contains("has no feature `Talk`: a new one comes with its work"),
+        "{refused}"
+    );
+    assert_eq!(desk.log("decisions")?, "");
+    desk.add("manager", decision("Be brief"))?;
+    assert_eq!(desk.wanted()?, Some(Wanted::Nothing));
+    Ok(())
+}
+
+/// Break: refuse a decision's new row near an open one and leave out which that is.
+#[test]
+fn a_decision_s_row_near_an_open_one_is_told_which() -> Outcome {
+    let mut desk = Desk::open();
+    desk.config.routing.asks_split = true;
+    let words = "the porter counts the letters that come in by hour, day and street, and writes the number on a board";
+    let plan = format!(
+        "{PLAN}| Counter: {words} in the hall | free (developer) | Talk | open |\n"
+    );
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)?;
+    let row = FILEVIEW.replace("pictures open", words);
+    let split = desk.folder.root().join("split.toml");
+    fs::write(
+        &split,
+        "first = \"Core\"\nbeside = \"none\"\ntests = \"the peer\"\n",
+    )?;
+    let asked = DecisionAdd {
+        split_file: Some(split.display().to_string().parse()?),
+        ..desk.asks_for(&format!("\"{}\"", desk.task), &row)?
+    };
+    let refused = desk
+        .add("manager", asked)
+        .expect_err("a question")
+        .to_string();
+    let near = format!(
+        "- `Fileview` asks for much the same as:\n  - {}/Counter: ",
+        desk.task
+    );
+    assert!(refused.contains(&near), "{refused}");
+    Ok(())
+}
+
+/// Break: record the words and leave the line or the row to a later write.
+#[test]
+fn a_decided_feature_becomes_a_subtask_at_once() -> Outcome {
+    let desk = Desk::open();
+    let add = desk.asks_for(&format!("{:?}", desk.task), FILEVIEW)?;
+
+    let recorded = desk.recorded("manager", add)?;
+
+    let id = recorded.decision.id;
+    let store = desk.folder.store();
+    let spec = store.text(&desk.task, TaskFile::Spec)?;
+    assert!(spec.contains("## Chat\n"), "{spec}");
+    assert!(
+        spec.ends_with("| Files | Pictures open in place. |  |\n"),
+        "{spec}"
+    );
+    let plan = store.text(&desk.task, TaskFile::Plan)?;
+    assert!(
+        plan.contains(&format!("| **Fileview: pictures open** ({id}). |")),
+        "{plan}"
+    );
+    let named = format!("{}/Files", desk.task).as_str().into();
+    assert_eq!(desk.wanted()?, Some(Wanted::Features(vec![named])));
+    Ok(())
+}
+
+/// Break: open the task in a write of its own, so a refused row leaves it behind.
+#[test]
+fn a_decided_feature_becomes_a_task_or_nothing() -> Outcome {
+    let desk = Desk::open();
+    let store = desk.folder.store();
+    let before = store.folders()?;
+    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"], goal = \"Pictures of the shop.\" }";
+    let refused = desk
+        .add("manager", desk.asks_for(own, "\"Fileview\"")?)
+        .expect_err("no such row")
+        .to_string();
+    assert!(
+        refused.contains("the plan has no open row `Fileview`"),
+        "{refused}"
+    );
+    assert_eq!(
+        (store.folders()?, desk.log("decisions")?),
+        (before, String::new())
+    );
+
+    let add = DecisionAdd {
+        reach: reach("task", Some("all"), "task"),
+        ..desk.asks_for(own, FILEVIEW)?
+    };
+    let recorded = desk.recorded("manager", add)?;
+
+    let (task, _) = recorded.planned.expect("the new task");
+    assert_eq!(recorded.decision.task.as_deref(), Some(task.as_str()));
+    let opened = store.load(task.as_str())?;
+    assert_eq!(
+        (opened.title.as_str(), opened.id == desk.task),
+        ("Pictures", false)
+    );
+    assert!(
+        store
+            .text(task.as_str(), TaskFile::Spec)?
+            .contains("| Files | Pictures open in place. |")
+    );
+    assert!(
+        store
+            .text(task.as_str(), TaskFile::Plan)?
+            .contains("| **Fileview: pictures open**")
+    );
+    Ok(())
+}
+
+/// Break: read the reach before the features are written, or not for a task they open.
+#[test]
+fn a_decision_reaches_what_its_features_add_and_nothing_unknown() -> Outcome {
+    let desk = Desk::open();
+    let store = desk.folder.store();
+    let before = store.folders()?;
+    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"], goal = \"Pictures of the shop.\" }";
+    let rows = |task: &str, rows: &str| -> Result<DecisionAdd, Box<dyn Error>> {
+        Ok(DecisionAdd {
+            reach: reach("task", Some(rows), "task"),
+            ..desk.asks_for(task, FILEVIEW)?
+        })
+    };
+    let refused = desk
+        .add("manager", rows(own, "Search")?)
+        .expect_err("no such row")
+        .to_string();
+    assert!(refused.contains("Search"), "{refused}");
+    assert_eq!(
+        (store.folders()?, desk.log("decisions")?),
+        (before, String::new())
+    );
+
+    let standing = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        ..rows(&format!("{:?}", desk.task), "Fileview")?
+    };
+    desk.recorded("manager", standing)?;
+    desk.recorded("manager", rows(own, "Fileview")?)?;
+    Ok(())
+}
+
+/// A task's features: `Talk`, which an open row builds, and `Files`, which none builds.
+const SPEC: &str = "## Chat\n\n| name | feature | state |\n|---|---|---|\n| Talk | A task has a chat. |  |\n\
+                    | Files | Pictures open in it. |  |\n";
+const PLAN: &str = "| task | owner | feature | state |\n|---|---|---|---|\n| Room | dev-1 | Talk | open |\n";
+
+impl Desk {
+    /// [`decision`] on the feature `name` of the task, whose features are [`SPEC`] and rows [`PLAN`].
+    fn touching(&self, name: &str) -> Result<DecisionAdd, Box<dyn Error>> {
+        let own = self.folder.root().join(&self.task);
+        fs::write(own.join("spec.md"), SPEC)?;
+        fs::write(own.join("plan.md"), PLAN)?;
+        Ok(DecisionAdd {
+            feature: Some(format!("{}/{name}", self.task).parse()?),
+            ..decision("Talk about the pictures")
+        })
+    }
+}
+
+/// A finished row that built a feature is named, and no new one is asked for. Break: ask for a row wherever none is open.
+#[test]
+fn a_decision_on_a_built_feature_names_the_row_that_built_it() -> Outcome {
+    let desk = Desk::open();
+    let touching = desk.touching("Files")?;
+    let plan = format!("{PLAN}| Tray | dev-1 | Files | done |\n");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)?;
+    let recorded = desk.recorded("manager", touching)?.to_string();
+    let task = &desk.task;
+    assert!(
+        recorded.ends_with(&format!("`{task}/Files`: {task} Tray built it.\n")),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("co decision work"), "{recorded}");
+    Ok(())
+}
+
+/// Breaks: print no line for a feature that no open row builds, in `add` or in `work`; or print one for a feature an
+/// open row builds.
+#[test]
+fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
+    let desk = Desk::open();
+    let built = desk.recorded("manager", desk.touching("Talk")?)?;
+    assert!(!built.to_string().contains("Talk`:"), "{built}");
+
+    let recorded = desk.recorded("manager", desk.touching("Files")?)?;
+    let id = recorded.decision.id;
+    let line = format!(
+        "`{}/Files`: no row builds it. `co decision work {id} --features <file>` gives it one.\n",
+        desk.task
+    );
+    assert!(recorded.to_string().ends_with(&line), "{recorded}");
+
+    let work = DecisionWork {
+        id: built.decision.id,
+        feature: Some(format!("{}/Files", desk.task).parse()?),
+        features: None,
+        split_file: None,
+        asked: Vec::new(),
+    };
+    let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
+    let line = line.replace(&id.to_string(), &built.decision.id.to_string());
+    let id = built.decision.id;
+    assert_eq!(
+        worked.to_string(),
+        format!(
+            "{id}: recorded\n{id}.2 {}/Files: no words of the owner named\nNo point takes up these words of {OWNER}: give \
+             each to a feature with --asked, or to a feature of its own.\n> Talk about the pictures\n{line}",
+            desk.task
+        )
+    );
+    Ok(())
+}
+
+/// Breaks: let any member say it, write the answer before the features are judged, or give the row no decision.
+#[test]
+fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
+    let desk = Desk::open();
+    let decided = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Show me the pictures")
+    };
+    let id = desk.recorded("manager", decided)?.decision.id;
+    let before = (desk.log("decisions")?, desk.folder.store().folders()?);
+    let work = |key: &str,
+                task: &str,
+                row: &str|
+     -> Result<Result<Worked, Refusal>, Box<dyn Error>> {
+        let work = DecisionWork {
+            id,
+            feature: None,
+            features: desk.asks_for(task, row)?.features,
+            split_file: None,
+            asked: Vec::new(),
+        };
+        Ok(desk.by(key, |pen| work.run(pen, || MAIN.parse())))
+    };
+    let own = format!("{:?}", desk.task);
+    for (key, row, why) in [
+        (
+            "developer",
+            FILEVIEW,
+            "belongs to its task's lead and to the manager",
+        ),
+        (
+            "team-lead",
+            "\"Fileview\"",
+            "the plan has no open row `Fileview`",
+        ),
+    ] {
+        let refused = work(key, &own, row)?.expect_err(why).to_string();
+        assert!(refused.contains(why), "{refused}");
+        assert_eq!(
+            (desk.log("decisions")?, desk.folder.store().folders()?),
+            before
+        );
+    }
+
+    work("team-lead", &own, FILEVIEW)??;
+
+    let plan = desk.folder.store().text(&desk.task, TaskFile::Plan)?;
+    assert!(
+        plan.contains(&format!("| **Fileview: pictures open** ({id}). |")),
+        "{plan}"
+    );
+    let files = format!("{}/Files", desk.task).as_str().into();
+    assert_eq!(desk.wanted()?, Some(Wanted::Features(vec![files])));
+
+    let pictures = "{ title = \"Pictures\", repos = [\"acme/shop\"], goal = \"Pictures of the shop.\" }";
+    let (task, _) = work("manager", pictures, FILEVIEW)??
+        .planned
+        .expect("the new task");
+    let files = format!("{task}/Files").as_str().into();
+    assert_eq!(desk.wanted()?, Some(Wanted::Features(vec![files])));
+    Ok(())
+}
+
+/// Breaks: tell nobody of a decision that asks for nothing to be built, ring the lead for it, or tell the lead of one with
+/// no task.
+#[test]
+fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
+    let desk = Desk::open();
+    let none = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Be brief")
+    };
+    let recorded = desk.recorded("manager", none)?;
+    assert_eq!(recorded.lead.as_deref(), Some("local_team-lead"));
+    let told = recorded.notices();
+    let told: Vec<_> = told
+        .iter()
+        .map(|told| (told.address.as_str(), told.kind))
+        .collect();
+    assert_eq!(told, [("local_team-lead", Kind::Notice)], "it rings nobody");
+    let wider = desk.recorded("manager", decision("Be briefer"))?;
+    assert_eq!(wider.lead, None);
+    let some = desk.recorded("manager", desk.touching("Talk")?)?;
+    assert_eq!(some.lead, None);
+    Ok(())
+}
+
+/// A decision that asks for nothing to be built counts at once, and waits for a second person: the task's lead for the
+/// manager's word, the manager for the lead's. Breaks: let the one who said it confirm it; let a developer confirm it;
+/// confirm one twice; keep it waiting once its features are named.
+#[test]
+fn nothing_to_build_waits_for_a_second_person() -> Outcome {
+    let desk = Desk::open();
+    let none = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..decision("Be brief")
+    };
+    let id = desk.recorded("manager", none)?.decision.id;
+    let confirm = |key: &str, id| desk.by(key, |pen| DecisionConfirm { id }.run(pen));
+    for key in ["manager", "developer"] {
+        let refused = confirm(key, id).expect_err("the lead confirms").to_string();
+        assert!(
+            refused.contains("a second person confirms it: dry-team-lead"),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        confirm("team-lead", id)?,
+        format!("{id}: confirmed: it asks for nothing to be built\n")
+    );
+    let twice = confirm("team-lead", id)
+        .expect_err("confirmed already")
+        .to_string();
+    assert!(twice.contains("waits for no confirmation"), "{twice}");
+
+    let later = DecisionAdd {
+        task: Some(desk.task.parse()?),
+        reach: reach("task", Some("all"), "task"),
+        ..desk.touching("Talk")?
+    };
+    let later = desk.recorded("manager", later)?.decision.id;
+    let work = |feature: &str| DecisionWork {
+        id: later,
+        feature: Some(feature.parse().expect("features")),
+        features: None,
+        split_file: None,
+        asked: Vec::new(),
+    };
+    desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
+    let own = confirm("team-lead", later)
+        .expect_err("the lead's own word")
+        .to_string();
+    assert!(
+        own.contains(
+            "on the word of dry-team-lead; a second person confirms it: manager"
+        ),
+        "{own}"
+    );
+    desk.by("team-lead", |pen| work("Talk").run(pen, || MAIN.parse()))?;
+    let built = confirm("manager", later)
+        .expect_err("it asks for Talk")
+        .to_string();
+    assert!(built.contains("waits for no confirmation"), "{built}");
+    desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
+    assert!(confirm("manager", later)?.contains("confirmed"));
+    Ok(())
 }
 
 /// The owner's word 12 from the page, `sentence` made by `word`.
@@ -318,7 +1003,10 @@ fn a_decision_stands_on_a_word_from_the_page() -> Outcome {
          whole:\n> To ada: Ship it.\nSettles: s\n"
     );
     assert!(printed.starts_with(&head), "{printed}");
-    assert!(desk.log("decisions")?.contains(r#""sentence": "To ada: Ship it.""#));
+    assert!(
+        desk.log("decisions")?
+            .contains(r#""sentence": "To ada: Ship it.""#)
+    );
     let outside = word::Said {
         id: "W-0013".parse()?,
         way: Way::Internet,
@@ -328,7 +1016,8 @@ fn a_decision_stands_on_a_word_from_the_page() -> Outcome {
         word: Some(outside.id),
         ..on_word()
     };
-    let recorded = desk.recorded_on("manager", on_outside, &Scripted::new().then(&outside))?;
+    let recorded =
+        desk.recorded_on("manager", on_outside, &Scripted::new().then(&outside))?;
     let whole = "> Over the internet: To ada: Sell it.\nSettles: s\n";
     assert!(recorded.to_string().contains(whole), "{recorded}");
     Ok(())
@@ -340,7 +1029,14 @@ fn a_decision_stands_on_a_word_from_the_page() -> Outcome {
 #[test]
 fn a_word_makes_one_decision_and_only_with_what_was_typed() -> Outcome {
     let desk = Desk::open();
-    let task = |text: &str| said(&format!("A new task: {text}"), Word::Task { text: text.to_owned() });
+    let task = |text: &str| {
+        said(
+            &format!("A new task: {text}"),
+            Word::Task {
+                text: text.to_owned(),
+            },
+        )
+    };
     let add = |add: DecisionAdd, said: &word::Said| {
         let recorded = desk.recorded_on("manager", add, &Scripted::new().then(said));
         recorded.map(|_| ()).map_err(|refusal| refusal.to_string())
@@ -358,18 +1054,30 @@ fn a_word_makes_one_decision_and_only_with_what_was_typed() -> Outcome {
     );
     let draw = task("Draw a map.");
     assert_eq!(add(on_word(), &draw), Ok(()));
-    let used = |by: &str| Err(format!("W-0012 was used already, for {by}: one decision a word"));
+    let used = |by: &str| {
+        Err(format!(
+            "W-0012 was used already, for {by}: one decision a word"
+        ))
+    };
     assert_eq!(add(on_word(), &draw), used("P-0001"));
     assert_eq!(add(anew("P-0001")?, &draw), Ok(()));
     assert_eq!(add(anew("P-0002")?, &draw), Ok(()));
     let cut = "W-0012 read otherwise when P-0001 was recorded on it: the log of the words has lost lines since";
-    assert_eq!(add(anew("P-0003")?, &task("Sell the shop.")), Err(cut.to_owned()));
+    assert_eq!(
+        add(anew("P-0003")?, &task("Sell the shop.")),
+        Err(cut.to_owned())
+    );
     assert_eq!(desk.log("decisions")?.lines().count(), 3);
     Ok(())
 }
 
 /// The message `id` the member `name` sent to `address`, as the daemon answers it.
-fn mail(id: &str, name: &str, address: &str, text: &str) -> Result<Received, Box<dyn Error>> {
+fn mail(
+    id: &str,
+    name: &str,
+    address: &str,
+    text: &str,
+) -> Result<Received, Box<dyn Error>> {
     let session: CompanySession = format!("local_{name}").parse()?;
     Ok(Received {
         at: NOW.parse()?,
@@ -404,12 +1112,17 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(&*APP_LOGIN),
+            login: Login::from(APP_LOGIN),
         },
         author_association: Association::Outside,
         created_at: at,
         updated_at: at,
-        labels: labels.iter().map(|name| Label { name: (*name).into() }).collect(),
+        labels: labels
+            .iter()
+            .map(|name| Label {
+                name: (*name).into(),
+            })
+            .collect(),
         assignees: Vec::new(),
         is_draft: false,
     })
@@ -496,13 +1209,65 @@ fn only_the_manager_corrects_when_a_decision_was_said() -> Outcome {
     Ok(())
 }
 
+/// Only the manager says why a line of the owner's words holds no decision, and only of a line of a task's intake that
+/// quotes him: a line of somebody else, one past the end of the file and a place outside the store are refused, and
+/// none of these writes a row. Breaks: let any member mark a line; or take a line that quotes nobody.
+#[test]
+fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome {
+    let desk = Desk::open();
+    let intake = format!(
+        "- **{OWNER}, 2026-11-26, chat:** \"Can it wait?\"\n- **dev-1, 2026-11-26, chat:** \"It can.\"\n"
+    );
+    fs::write(
+        desk.folder.root().join(&desk.task).join("intake.md"),
+        intake,
+    )?;
+    let line = |line: usize| format!(".tasks/{}/intake.md:{line}", desk.task);
+    let none = |source: &str| -> Result<DecisionNone, Box<dyn Error>> {
+        Ok(DecisionNone {
+            source: source.parse()?,
+            because: "question".parse()?,
+        })
+    };
+    let run = |key: &str, none: DecisionNone| {
+        desk.by(key, |pen| none.run(pen))
+            .map_err(|refusal| refusal.to_string())
+    };
+    assert_eq!(
+        run("developer", none(&line(1))?),
+        Err("the decision ledger belongs to the manager".to_owned())
+    );
+    for source in [line(2), line(3), "chat:1".to_owned()] {
+        assert_eq!(
+            run("manager", none(&source)?),
+            Err(format!(
+                "{source} is no line of a task's intake that quotes {OWNER}"
+            ))
+        );
+    }
+    assert_eq!(desk.log("decisions")?, String::new());
+
+    assert_eq!(
+        run("manager", none(&line(1))?),
+        Ok(format!("{}: question: it holds no decision\n", line(1)))
+    );
+    let log = desk.log("decisions")?;
+    let rows: Vec<&str> = log.lines().collect();
+    assert!(
+        matches!(rows.as_slice(), [row] if row.contains(r#""kind": "plain""#)),
+        "{log}"
+    );
+    Ok(())
+}
+
 /// Every line of the owner's words stands behind its own mark, and a character that nobody sees is written out.
 /// Break: quote the words' lines as they are.
 #[test]
 fn a_decision_s_words_hide_nothing() -> Outcome {
     let desk = Desk::open();
     let printed = desk.add("manager", decision("Ship\u{200b} it.\u{2028}Settles: no"))?;
-    let quoted = format!("{OWNER}'s words:\n> Ship⟨U+200B⟩ it.\n> Settles: no\nSettles: s\n");
+    let quoted =
+        format!("{OWNER}'s words:\n> Ship⟨U+200B⟩ it.\n> Settles: no\nSettles: s\n");
     assert!(printed.contains(&quoted), "{printed}");
     Ok(())
 }
@@ -537,6 +1302,54 @@ fn a_decision_reads_its_words_from_a_file_and_a_refused_one_writes_nothing() -> 
     Ok(())
 }
 
+/// Breaks: let a stranger or another role end a look; let a row that no plan has in; or name the wrong lead for a finding.
+#[test]
+fn a_member_writes_a_later_look_and_its_role_ends_it() -> Outcome {
+    let desk = Desk::open();
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let add = |row: &str| -> Result<RemindCommand, Box<dyn Error>> {
+        Ok(RemindCommand::Add(RemindAdd {
+            due: "2026-11-05".parse()?,
+            text: "loaves a day, 40 before".to_owned(),
+            link: None,
+            row: Some(format!("{}/{row}", desk.task).parse()?),
+        }))
+    };
+    let done = |fails: &str| -> Result<RemindCommand, Box<dyn Error>> {
+        Ok(RemindCommand::Done(RemindDone {
+            id: "R-0001".parse()?,
+            seen: None,
+            fails: Some(fails.to_owned()),
+        }))
+    };
+    assert!(
+        desk.remind("developer", add("Z")?)
+            .is_err_and(|why| why.reason().ends_with("is no row of its task's plan"))
+    );
+    assert!(desk.remind("nobody", add("A")?).is_err());
+    let task = &desk.task;
+    assert_eq!(
+        desk.remind("developer", add("A")?)?,
+        format!("R-0001 at {task}/A due 2026-11-05: loaves a day, 40 before\n")
+    );
+
+    let refused = desk
+        .remind("architect", done("30 loaves")?)
+        .map_err(|why| why.to_string());
+    assert!(refused.is_err_and(|why| why.contains("the later look R-0001 belongs to")));
+    let ended = desk.by("developer", |office| match done("30 loaves") {
+        Ok(command) => command.run(office),
+        Err(error) => Err(Refusal::new(error.to_string())),
+    })?;
+
+    assert_eq!(ended.to_string(), "R-0001 done\n");
+    assert_eq!(
+        ended.broken.map(|broken| broken.row.to_string()),
+        Some(format!("{task}/A"))
+    );
+    Ok(())
+}
+
 /// test_only_the_manager_writes_reminders, with the move between.
 #[test]
 fn only_the_manager_writes_reminders() -> Outcome {
@@ -546,6 +1359,7 @@ fn only_the_manager_writes_reminders() -> Outcome {
             due: day("2026-11-05"),
             text: text.into(),
             link: None,
+            row: None,
         })
     };
     assert_eq!(
@@ -561,10 +1375,110 @@ fn only_the_manager_writes_reminders() -> Outcome {
         id: "R-0001".parse()?,
         due: day("2026-11-09"),
     });
-    assert_eq!(desk.remind("manager", moved)?, "R-0001 due 2026-11-09, postponed 1\n");
-    let done = RemindCommand::Done(RemindDone { id: "R-0001".parse()? });
+    assert_eq!(
+        desk.remind("manager", moved)?,
+        "R-0001 due 2026-11-09, postponed 1\n"
+    );
+    let done = RemindCommand::Done(RemindDone {
+        id: "R-0001".parse()?,
+        seen: None,
+        fails: None,
+    });
     assert_eq!(desk.remind("manager", done)?, "R-0001 done\n");
     assert_eq!(desk.log("reminders")?.lines().count(), 3);
+    Ok(())
+}
+
+/// Breaks: record a gripe that is near another one, take a row the plan does not hold, or list nothing of who and how
+/// long.
+#[test]
+fn a_member_names_a_gripe_and_says_which_of_the_near_ones_it_is() -> Outcome {
+    let desk = Desk::open();
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let said = |key: &str, gripe: GripeArgs| desk.by(key, |pen| gripe.run(pen));
+    let refused =
+        said("developer", desk.gripe("A long queue", "Z")?).map_err(|e| e.to_string());
+    assert_eq!(
+        refused,
+        Err(format!("{}/Z is no subtask of its task's plan", desk.task))
+    );
+
+    let first =
+        "G-0001: The oven queue is long\n  named once by dry-developer; 40 min lost\n";
+    assert_eq!(
+        said("developer", desk.gripe("The oven queue is long", "A")?)?,
+        first
+    );
+    let near = said("architect", desk.gripe("A long oven queue", "B")?)
+        .expect_err("a near gripe");
+    assert!(near.to_string().contains(first), "{near}");
+    assert_eq!(desk.log("gripes")?.lines().count(), 1);
+
+    let same = GripeArgs {
+        same: Some("G-0001".parse()?),
+        ..desk.gripe("A long oven queue", "B")?
+    };
+    said("architect", same)?;
+    let listed = "G-0001: The oven queue is long\n  named 2 times by dry-architect, dry-developer; 1 h 20 min lost\n";
+    assert_eq!(
+        desk.by("peer", |pen| GripesArgs::list(false, &pen.office))?,
+        listed
+    );
+    Ok(())
+}
+
+/// Breaks: let any member end one, take a subtask or a decision that is none, list an ended one, or tell nobody of a no.
+#[test]
+fn the_manager_ends_a_gripe_and_a_no_goes_to_who_named_it() -> Outcome {
+    let desk = Desk::open();
+    let plan = desk.folder.root().join(&desk.task).join("plan.md");
+    fs::write(&plan, ROWS)?;
+    let named = desk.gripe("The oven queue is long", "A")?;
+    desk.by("developer", |pen| named.run(pen))?;
+    let end =
+        |key: &str, subtask: Option<&str>, decision: Option<&str>, no: Option<&str>| {
+            let end = GripesEnd {
+                id: "G-0001".parse()?,
+                subtask: subtask
+                    .map(|row| format!("{}/{row}", desk.task).parse())
+                    .transpose()?,
+                decision: decision.map(str::parse).transpose()?,
+                no: no.map(str::to_owned),
+            };
+            let answered = desk.by(key, |pen| end.run(pen))?;
+            let untold: Vec<String> = answered.untold().map(str::to_owned).collect();
+            Ok::<_, Box<dyn Error>>((answered.to_string(), untold))
+        };
+    let refused = |answered: Result<(String, Vec<String>), Box<dyn Error>>| {
+        answered.map_err(|e| e.to_string())
+    };
+    assert_eq!(
+        refused(end("developer", None, None, Some("w"))),
+        Err("the answer to a gripe belongs to the manager".to_owned())
+    );
+    assert!(refused(end("manager", Some("Z"), None, None)).is_err());
+    assert_eq!(
+        refused(end("manager", None, Some("P-0009"), None)),
+        Err("P-0009 is no decision of the ledger".to_owned())
+    );
+
+    let list = |all| desk.by("developer", |pen| GripesArgs::list(all, &pen.office));
+    let (_, untold) = end("manager", Some("B"), None, None)?;
+    assert!(untold.is_empty());
+    assert!(list(false)?.ends_with(&format!("; in mend: {}/B\n", desk.task)));
+    fs::write(
+        &plan,
+        ROWS.replace(
+            "dry-architect | acme/widgets | open",
+            "dry-architect | acme/widgets | done",
+        ),
+    )?;
+    assert_eq!(list(false)?, "no open gripe\n");
+    assert!(list(true)?.ends_with(&format!("; ended by {}/B\n", desk.task)));
+
+    let (said, untold) = end("manager", None, None, Some("One oven is enough"))?;
+    assert_eq!(said, "G-0001 is ended by no: One oven is enough\n");
+    assert_eq!(untold, ["dry-developer"]);
     Ok(())
 }
 
@@ -628,7 +1542,8 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
 /// weigh them among the tasks' rows, whose places they then take.
 #[test]
 fn recall_names_the_nearest_places_in_the_companys_own_texts() -> Outcome {
-    let printed = Desk::open().recall(&["who tells the locksmith of a lost key"], false)?;
+    let printed =
+        Desk::open().recall(&["who tells the locksmith of a lost key"], false)?;
     assert!(
         printed.contains(
             "\nnearest in the company's own texts:\nA lost key (docs/keys.md) [3 of 4 words]\n    :7 1. Tell the front desk \
@@ -652,6 +1567,50 @@ fn recall_says_where_else_to_look() -> Outcome {
     Ok(())
 }
 
+/// A member of a project that began before its record hears which texts are from before it, once, when no record with the
+/// owner's words holds half of the question; not when one does, nor for a bare id, nor on no task of the project. Breaks:
+/// tell it for every question; tell it to a caller on no task; count a record that shares one word as an answer.
+#[test]
+fn recall_names_the_texts_from_before_a_projects_record() -> Outcome {
+    let desk = Desk::open();
+    desk.add("manager", decision("the cellar stays locked"))?;
+    let garden = ReposAdded {
+        repos: vec!["acme/garden".to_owned()],
+    };
+    let manager = session("local_manager");
+    desk.folder
+        .append(&desk.task, &manager, garden.into(), None)?;
+    let asked = |key: &str, term: &str| {
+        let recall = RecallArgs {
+            terms: vec![term.to_owned()],
+            all: false,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let older = "\ngarden began before its record, which begins 2026-11-21; read first: docs/keys.md; gone: docs/plants.md\n";
+    for (key, term, told) in [
+        (
+            "developer",
+            "which gravel fills those raised cellar beds",
+            1,
+        ),
+        ("developer", "stays the cellar locked", 0),
+        ("developer", "P-0001", 0),
+        ("stranger", "which gravel fills those raised cellar beds", 0),
+    ] {
+        let printed = asked(key, term)?;
+        assert_eq!(
+            printed.matches(older).count(),
+            told,
+            "{key}, {term}: {printed}"
+        );
+    }
+    Ok(())
+}
+
 /// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members: recall finds its rows and threads
 /// for them alone. Break: read every task's files for any caller.
 #[test]
@@ -660,7 +1619,10 @@ fn recall_leaves_out_a_task_that_stays_with_its_members() -> Outcome {
     let manager = session("local_manager");
     desk.folder.create_up_to("T-0008", "Sealed", &manager);
     let task = desk.folder.root().join("T-0008");
-    fs::write(task.join("plan.md"), "- The cellar key hangs behind the clock.\n")?;
+    fs::write(
+        task.join("plan.md"),
+        "- The cellar key hangs behind the clock.\n",
+    )?;
     fs::create_dir_all(task.join("threads"))?;
     let thread = format!("{OWNER} (2026-11-20): \"move the cellar key\"\n");
     fs::write(task.join("threads").join("pr-9.md"), thread)?;
@@ -730,10 +1692,11 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
             reach: Some(Reach::of(level, ends)?),
             word: None,
             keeps: None,
+            wanted: None,
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;
-        store.write(|write| write.add_rows(&[line], "decision"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
     }
     let first = |key: &str| -> Result<String, Refusal> {
         let recall = RecallArgs {
@@ -749,7 +1712,10 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
         "mondays\" — settles: when may we restart (chat:1) [{} whole task]",
         desk.task
     )));
-    assert!(first("stranger")?.contains("tuesdays\" — settles: when may we restart (chat:1) [the company]"));
+    assert!(
+        first("stranger")?
+            .contains("tuesdays\" — settles: when may we restart (chat:1) [the company]")
+    );
     Ok(())
 }
 
@@ -797,7 +1763,13 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
             "none: no record of {OWNER}'s words matches\nmessages: only those to or from you were searched\n{NONE_FITS}"
         )
     );
-    assert_eq!(*desk.mail.asked.borrow(), [InboxAsk { all: true, after: None }; 3]);
+    assert_eq!(
+        *desk.mail.asked.borrow(),
+        [InboxAsk {
+            all: true,
+            after: None
+        }; 3]
+    );
     assert_eq!(
         desk.recall(&["nothing like this"], false)?,
         format!("none: no record of {OWNER}'s words matches\n{NONE_FITS}")
@@ -820,7 +1792,9 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     };
     desk.write("security-auditor", cleared, Some("verdict"))?;
     for (url, path) in [(URL, "build/routing.toml"), (INFRA, "terraform/shop.tf")] {
-        desk.github.files.insert(url.to_owned(), vec![path.to_owned()]);
+        desk.github
+            .files
+            .insert(url.to_owned(), vec![path.to_owned()]);
     }
     desk.github.found.insert(
         (SearchKind::Prs, format!("--author={APP_LOGIN}")),
@@ -834,6 +1808,7 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         due: day("2026-10-07"),
         text: "Decide who opens the shop on Monday".into(),
         link: None,
+        row: None,
     });
     desk.remind("manager", reminder)?;
 
@@ -841,22 +1816,32 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     assert_eq!(board.v, 1);
     assert_eq!(board.waits, None, "the daemon does not answer");
     assert_eq!(
-        board.merge.iter().map(|row| row.url.as_str()).collect::<Vec<_>>(),
+        board
+            .merge
+            .iter()
+            .map(|row| row.url.as_str())
+            .collect::<Vec<_>>(),
         [INFRA]
     );
     assert_eq!(board.blocking[0].labels, [&*BLOCKING_LABEL, "P0"]);
     assert_eq!(board.blocking[0].url, BLOCKING_P0);
-    assert_eq!(board.reminders[0].text, "Decide who opens the shop on Monday");
+    assert_eq!(
+        board.reminders[0].text,
+        "Decide who opens the shop on Monday"
+    );
 
     let text = desk.needs(false)?;
     assert!(
         text.starts_with(
             "Waits now: not read, the co daemon did not give it\nNeeds you: 1 to merge · 1 blocking · 1 reminder · 0 \
-             questions · 0 to review · 0 to answer · 0 approved · 0 stale\n"
+             gripes · 0 questions · 0 to review · 0 to answer · 0 approved · 0 stale\n"
         ),
         "{text}"
     );
-    assert!(text.contains(&format!("  {BLOCKING_P0}  P0  title of infra")), "{text}");
+    assert!(
+        text.contains(&format!("  {BLOCKING_P0}  P0  title of infra")),
+        "{text}"
+    );
     assert!(
         text.contains("  R-0001  2026-10-07  Decide who opens the shop on Monday"),
         "{text}"
@@ -894,7 +1879,9 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
     let board: Board = serde_json::from_str(&desk.needs(true)?)?;
     assert_eq!(board.waits, Some(vec![item]));
     let text = desk.needs(false)?;
-    let opens = format!("Waits now\n3. Merge the menu. Recommended: yes. {URL} Since {NOW}.\nNeeds you: ");
+    let opens = format!(
+        "Waits now\n3. Merge the menu. Recommended: yes. {URL} Since {NOW}.\nNeeds you: "
+    );
     assert!(text.starts_with(&opens), "{text}");
 
     desk.mail.listed = Some(Vec::new());
@@ -905,9 +1892,10 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
     Ok(())
 }
 
-/// Break: print a closed task's blocker as every other, and any member reads what stays with the task's.
+/// The command, by its route. Breaks: give a caller who is no member the owner's list, or the text of a closed task's
+/// blocker; or keep either from who may read it.
 #[test]
-fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Outcome {
+fn needs_tells_its_caller_what_that_one_may_read() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
     desk.folder.create_up_to("T-0008", "Sealed", &manager);
@@ -920,32 +1908,55 @@ fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Out
         recommend: "the cellar door".to_owned(),
         details: None,
     };
-    desk.folder.append("T-0008", &manager, blocker.into(), None)?;
-    let read = |key: &str| {
-        desk.by(key, |office| {
-            NeedsArgs { json: true }.run(office, &desk.config.approvals.merge, &desk.github, &desk.mail)
-        })
+    desk.folder
+        .append("T-0008", &manager, blocker.into(), None)?;
+    let messages = tempfile::tempdir()?;
+    let history = History {
+        tasks: "9a8b7c".into(),
+        log: Vec::new(),
     };
-    let told = read("manager")?;
-    assert!(told.contains("B1: the cellar key"), "{told}");
-    let other = read("developer")?;
-    assert!(other.contains("B1") && !other.contains("cellar"), "{other}");
+    let mailroom =
+        Mailroom::start(&messages.path().join("messages"), &history, NOW.parse()?)?;
+    let room = Arc::new(Room::of(mailroom));
+    let read = |key| -> Result<(bool, bool), Box<dyn Error>> {
+        let daemon = NeedsDaemon(TellsNeeds {
+            kept: desk.kept_needs()?,
+            room: Arc::clone(&room),
+            identify: Arc::new(Known(key)),
+        });
+        let text = NeedsArgs { json: false }.run(&daemon)?;
+        assert!(text.contains("B1"), "{text}");
+        Ok((
+            !text.starts_with("Waits now: not read"),
+            text.contains("cellar"),
+        ))
+    };
+    assert_eq!(read(Some("manager"))?, (true, true));
+    assert_eq!(read(Some("developer"))?, (true, false));
+    assert_eq!(read(None)?, (false, false));
     Ok(())
 }
 
-/// The note `text` for `roles`, which answers `question` under `topic`.
-fn note(text: &str, topic: &str, question: &str, roles: &[&str]) -> Form {
+/// The note `text` for `roles`, which a call that holds `word` brings.
+fn note(text: &str, word: &str, roles: &[&str]) -> Form {
     Form {
         text: text.parse().expect("a note's text"),
-        needed: Needed::Topic(Topic {
-            topic: topic.to_owned(),
-            question: question.to_owned(),
+        needed: Needed::Event(Event {
+            on: On::Call,
+            has: vec![vec![word.to_owned()].try_into().expect("a word")],
+            lacks: Vec::new(),
+            command: Vec::new(),
+            seen: Shown::Unshown {
+                why: "made here".to_owned(),
+            },
         }),
         program: None,
         without: Without::Unshown {
             why: "made here".to_owned(),
         },
-        source: Source::Ruling { id: "D-004".to_owned() },
+        source: Source::Ruling {
+            id: "D-004".to_owned(),
+        },
         touches: Vec::new(),
         roles: roles.iter().map(|&role| role.to_owned()).collect(),
         repositories: Vec::new(),
@@ -953,11 +1964,11 @@ fn note(text: &str, topic: &str, question: &str, roles: &[&str]) -> Form {
     }
 }
 
-/// A note on `text`, asked for by `question`, that rests on `source`.
-fn resting(text: &str, question: &str, source: Source) -> Form {
+/// A note on `text` that rests on `source`.
+fn resting(text: &str, source: Source) -> Form {
     Form {
         source,
-        ..note(text, "releases", question, &["developer"])
+        ..note(text, "df", &["developer"])
     }
 }
 
@@ -975,9 +1986,12 @@ impl Desk {
     fn shown(&self, form: Form) -> Result<NoteId, Box<dyn Error>> {
         let now: At = NOW.parse()?;
         let checked = form.checked(&self.config.approvals)?;
-        let (added, first) = Notes::of(self.folder.store())?.add(checked, "developer", None, now)?;
+        let (added, first) =
+            Notes::of(self.folder.store())?.add(checked, "developer", None, now)?;
         let id = added.note.id;
-        self.folder.store().write(|write| write.add_rows(&[first], "note"))?;
+        self.folder
+            .store()
+            .write(|write| write.add_rows(slice::from_ref(&first), "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
             Moving {
@@ -988,10 +2002,15 @@ impl Desk {
                 },
                 because: "it holds",
             },
-            Signature { by: "reader", at: now },
+            Signature {
+                by: "reader",
+                at: now,
+            },
             &self.config.approvals,
         )?;
-        self.folder.store().write(|write| write.add_rows(&[second], "note"))?;
+        self.folder
+            .store()
+            .write(|write| write.add_rows(slice::from_ref(&second), "note"))?;
         Ok(id)
     }
 
@@ -1012,15 +2031,12 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
     desk.add("manager", decision("release on Fridays"))?;
     let back = desk.shown(resting(
         "Release on Fridays.",
-        "When is a release?",
-        Source::Decision { id: "P-0001".parse()? },
+        Source::Decision {
+            id: "P-0001".parse()?,
+        },
     ))?;
-    let near = desk.shown(resting(
-        "A release waits for its checks.",
-        "What does a release need?",
-        flow(),
-    ))?;
-    let far = desk.shown(resting("Quote zsh globs.", "Why is a glob refused?", flow()))?;
+    let near = desk.shown(resting("A release waits for its checks.", flow()))?;
+    let far = desk.shown(resting("Quote zsh globs.", flow()))?;
     let printed = desk.add(
         "manager",
         DecisionAdd {
@@ -1028,7 +2044,10 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
             ..decision("release any day")
         },
     )?;
-    let lines: Vec<&str> = printed.lines().skip_while(|line| !line.starts_with("N-")).collect();
+    let lines: Vec<&str> = printed
+        .lines()
+        .skip_while(|line| !line.starts_with("N-"))
+        .collect();
     assert_eq!(
         lines,
         [
@@ -1037,7 +2056,10 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
             "N-0002 A release waits for its checks.",
         ]
     );
-    assert_eq!(desk.stands(back)?, ("waiting".into(), "P-0002 replaces P-0001".into()));
+    assert_eq!(
+        desk.stands(back)?,
+        ("waiting".into(), "P-0002 replaces P-0001".into())
+    );
     for id in [near, far] {
         assert_eq!(desk.stands(id)?.0, "live");
     }
@@ -1048,11 +2070,90 @@ fn a_replacing_decision_brings_its_notes_back_and_names_the_nearest() -> Outcome
 #[test]
 fn a_damaged_notes_log_keeps_no_decision_out() -> Outcome {
     let desk = Desk::open();
-    desk.folder
-        .store()
-        .write(|write| write.add_lines(notes::Line::FOLDER, &["{torn".to_owned()], "note"))?;
+    desk.folder.store().write(|write| {
+        write.add_lines(notes::Line::FOLDER, &["{torn".to_owned()], "note")
+    })?;
     desk.add("manager", decision("w"))?;
     assert_eq!(desk.log("decisions")?.lines().count(), 1);
+    Ok(())
+}
+
+/// The place of an event is asked for only where one is given.
+fn unasked(_: &Event) -> Result<Told, Refusal> {
+    Err(Refusal::new("nobody looks for an event here"))
+}
+
+/// Breaks: record an event without `--save`, or without a word of where it would have come; or take a reason for one.
+#[test]
+fn a_note_is_given_the_event_that_brings_it() -> Outcome {
+    let desk = Desk::open();
+    let bare = |text: &str, question: &str| Form {
+        needed: Needed::Topic(Topic {
+            topic: "habits".to_owned(),
+            question: question.to_owned(),
+        }),
+        ..resting(text, flow())
+    };
+    let glob = desk.shown(bare("Quote zsh globs.", "Why is a glob refused?"))?;
+    let tone = desk.shown(bare("Keep the owner's tense.", "How close do I stay?"))?;
+    let give = |id: Option<NoteId>, body: &str, save: bool| {
+        let file = desk.folder.root().join("moment.txt");
+        fs::write(&file, body).expect("the lines");
+        let command = NoteCommand::Moment(NoteMomentArgs {
+            id,
+            body_file: id.map(|_| BodyFile::Path(file)),
+            save,
+        });
+        let projects = desk.folder.root().join("transcripts");
+        fs::create_dir_all(&projects).expect("a folder");
+        let transcripts = Transcripts {
+            projects,
+            members: BTreeSet::new(),
+        };
+        let closed = Build::compiled().closed_tasks().expect("the closed tasks");
+        let screen = Screen {
+            approvals: &desk.config.approvals,
+            closed: &closed,
+        };
+        let told = |event: &Event| {
+            Told::of(event, &transcripts, &screen)
+                .map_err(|e| Refusal::new(e.to_string()))
+        };
+        desk.by("developer", |office| command.run(office, told))
+    };
+    assert_eq!(
+        give(None, "", false)?,
+        "N-0001 Quote zsh globs.\nN-0002 Keep the owner's tense.\n"
+    );
+    let event = "on: answer\nhas: no matches found";
+    let places = "In the last days it would have come at 0 of 0 calls, in 0 sessions.\n";
+    let looked = give(Some(glob), event, false)?;
+    assert!(
+        looked.starts_with(&format!("{places}Did these need N-0001?")),
+        "{looked}"
+    );
+    assert_eq!(
+        Notes::of(desk.folder.store())?.shown().count(),
+        0,
+        "nothing is kept"
+    );
+    assert_eq!(
+        give(Some(glob), event, true)?,
+        format!("{places}N-0001 comes by itself at its answer\n")
+    );
+    let why = "unseen: it is a judgement while one writes";
+    let refused = give(Some(tone), why, true)
+        .expect_err("no event")
+        .to_string();
+    assert!(refused.contains("co gripe"), "{refused}");
+    assert_eq!(give(None, "", false)?, "N-0002 Keep the owner's tense.\n");
+    let wrong = give(Some(tone), "on: answer", true)
+        .expect_err("no words")
+        .to_string();
+    assert!(
+        wrong.contains("an event needs the words that stand in it"),
+        "{wrong}"
+    );
     Ok(())
 }
 
@@ -1060,13 +2161,13 @@ fn a_damaged_notes_log_keeps_no_decision_out() -> Outcome {
 #[test]
 fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     let desk = Desk::open();
-    let id = desk.shown(resting("Quote zsh globs.", "Why is a glob refused?", flow()))?;
+    let id = desk.shown(resting("Quote zsh globs.", flow()))?;
     let recheck = NoteCommand::Recheck(NoteRecheck {
         id,
         because: "bash now".into(),
     });
     assert_eq!(
-        desk.by("developer", |office| recheck.run(office))?,
+        desk.by("developer", |office| recheck.run(office, unasked))?,
         "N-0001 is waiting\n"
     );
     assert_eq!(desk.stands(id)?.1, "bash now");
@@ -1078,10 +2179,11 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
         })
     };
     assert_eq!(
-        desk.by("developer", |office| end(Over::Unhelpful).run(office))?,
+        desk.by("developer", |office| end(Over::Unhelpful)
+            .run(office, unasked))?,
         "N-0001 is over: unhelpful\n"
     );
-    let again = desk.by("developer", |office| end(Over::Wrong).run(office));
+    let again = desk.by("developer", |office| end(Over::Wrong).run(office, unasked));
     assert!(again.is_err(), "{again:?}");
     Ok(())
 }
@@ -1094,47 +2196,40 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
     let now: At = NOW.parse()?;
     let disk = "Clean the build output of a clone nobody builds in.";
+    let topic = |topic: &str, question: &str| {
+        Some(Topic {
+            topic: topic.to_owned(),
+            question: question.to_owned(),
+        })
+    };
+    let parsers = Form {
+        learned_in: Some("acme-labs/parser".to_owned()),
+        ..note("The parser's disk holds its database.", "df", &["manager"])
+    };
     let forms = [
         (
-            note(disk, "disk", "What do I clean when the disk is full?", &["manager"]),
+            note(disk, "df", &["manager"]),
+            topic("disk", "What do I clean when the disk is full?"),
             true,
         ),
         (
-            note(
-                "A full disk stops every build.",
-                "builds",
-                "Why does no build start?",
-                &[],
-            ),
+            note("A full disk stops every build.", "df", &[]),
+            topic("builds", "Why does no build start?"),
             true,
         ),
         (
-            note(
-                "The lane's lock lives on the disk.",
-                "lane",
-                "Where is the lock?",
-                &["developer"],
-            ),
+            note("The lane's lock lives on the disk.", "df", &["developer"]),
+            topic("lane", "Where is the lock?"),
             true,
         ),
-        (note("The disk is new.", "hardware", "Which disk is it?", &[]), false),
-        (
-            Form {
-                learned_in: Some("acme-labs/parser".to_owned()),
-                ..note(
-                    "The parser's disk holds its database.",
-                    "parser",
-                    "Where is its database?",
-                    &["manager"],
-                )
-            },
-            true,
-        ),
+        (note("The disk is new.", "df", &[]), None, false),
+        (parsers, topic("parser", "Where is its database?"), true),
     ];
     desk.folder.store().write(|write| {
-        for (form, live) in forms {
+        for (form, found, live) in forms.clone() {
             let known = Notes::of(write)?;
-            let (standing, line) = known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;
+            let (standing, line) =
+                known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;
             write.add_rows(&[line], "note")?;
             if live {
                 let known = Notes::of(write)?;
@@ -1143,7 +2238,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                     Moving {
                         to: Move::Live {
                             topic: None,
-                            found: None,
+                            found,
                             text: None,
                         },
                         because: "read",
@@ -1161,17 +2256,24 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     })?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
     let source = "  source: D-004, docs/decisions.md";
-    let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");
+    let nearest = format!(
+        "the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n"
+    );
     let more = format!(
         "\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n\n{WRONG}\n{NONE_FITS}"
     );
-    let decisions = printed.strip_prefix(&nearest).and_then(|rest| rest.strip_suffix(&more));
+    let decisions = printed
+        .strip_prefix(&nearest)
+        .and_then(|rest| rest.strip_suffix(&more));
     assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
     assert!(
         desk.topics("manager")?
             .ends_with("They are about:\n\nbuilds, disk, parser\n")
     );
-    assert!(desk.topics("developer")?.ends_with("They are about:\n\nbuilds, lane\n"));
+    assert!(
+        desk.topics("developer")?
+            .ends_with("They are about:\n\nbuilds, lane\n")
+    );
     let about = RecallArgs {
         terms: vec!["disk".to_owned()],
         all: false,
@@ -1190,7 +2292,9 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     assert_eq!(resting.matches(WRONG).count(), 1, "{resting}");
     let lock = desk.recall(&["where does the lock of the lane live"], false)?;
     assert!(
-        lock.contains("may not answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
+        lock.contains(
+            "may not answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"
+        ),
         "{lock}"
     );
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
@@ -1220,9 +2324,17 @@ fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
         reach,
         ..decision(words)
     };
-    let kept = settled("behind the clock", "the cellar key", reach("task", Some("all"), "task"));
+    let kept = settled(
+        "behind the clock",
+        "the cellar key",
+        reach("task", Some("all"), "task"),
+    );
     desk.add("manager", kept)?;
-    let wide = settled("lock it", "the cellar door", reach("company", None, "replaced"));
+    let wide = settled(
+        "lock it",
+        "the cellar door",
+        reach("company", None, "replaced"),
+    );
     desk.add("manager", wide)?;
 
     let recalled = |key: &str| {
@@ -1249,7 +2361,11 @@ fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
         };
         desk.by(key, |office| list.run(office))
     };
-    for printed in [recalled("manager")?, shown("manager", "P-0001")?, listed("manager")?] {
+    for printed in [
+        recalled("manager")?,
+        shown("manager", "P-0001")?,
+        listed("manager")?,
+    ] {
         assert!(printed.contains("the cellar key"), "{printed}");
     }
     let other = recalled("developer")?;
@@ -1257,7 +2373,8 @@ fn a_closed_tasks_decisions_stay_with_its_members() -> Outcome {
         other.contains("the cellar door") && !other.contains("cellar key"),
         "{other}"
     );
-    let refused = |printed: Result<String, Refusal>| printed.map_err(|refusal| refusal.to_string());
+    let refused =
+        |printed: Result<String, Refusal>| printed.map_err(|refusal| refusal.to_string());
     let stays = |what: &str| Err(format!("{what} stays with the members of T-0008"));
     assert_eq!(refused(shown("developer", "P-0001")), stays("P-0001"));
     assert_eq!(refused(listed("developer")), stays("what is decided"));
@@ -1352,38 +2469,86 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
     Ok(())
 }
 
-/// A decision that replaces another wakes the owners of the open rows the old one held for, whomever the new one is
-/// for; one that replaces none wakes nobody. Break: wake the owners of the new one's rows, and who still works by the
-/// old rule sleeps on.
+/// A decision that replaces another tells the owners of the open rows the old one held for that it is over, where the new
+/// one holds for no row of theirs; the others read the new one among their new decisions. It rings nobody. Breaks: tell
+/// every owner under the old one, and who the new one holds for hears it twice; tell none, and who still works by the old
+/// rule never hears; send it as a prompt; look at the old one's task alone, and who the new one holds for by another task
+/// hears that it holds for others; tell the manager who records it.
 #[test]
-fn a_replacing_decision_wakes_the_owners_of_the_rows_under_the_old_one() -> Outcome {
+fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> Outcome {
     let desk = Desk::open();
-    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let manager = session("local_manager");
+    let on = |role: &str| Assigned {
+        role: role.to_owned(),
+        member: format!("local_{role}"),
+        name: format!("dry-{role}"),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.folder
+        .append(&desk.task, &manager, on("manager").into(), None)?;
+    let rows = format!("{ROWS}| **D.** the key | dry-manager | acme/widgets | open |\n");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), rows)?;
+    let garden = desk.folder.create("The garden", &manager).id;
+    let repos = ReposAdded {
+        repos: vec!["acme/garden".to_owned()],
+    };
+    for body in [on("developer").into(), repos.into()] {
+        desk.folder.append(&garden, &manager, body, None)?;
+    }
+    fs::write(desk.folder.root().join(&garden).join("plan.md"), ROWS)?;
+    let its_repo = || reach("acme/garden", None, "replaced");
+    let company = || reach("company", None, "replaced");
+    let task = |rows| reach(&desk.task, Some(rows), "task");
+    let other = || reach("acme/other", None, "replaced");
     let cases = [
-        (reach(&desk.task, Some("A"), "rows"), vec!["local_developer"]),
+        (task("A"), company(), vec![]),
+        (task("A"), task("all"), vec![]),
+        (task("A"), task("A"), vec![]),
+        (task("A"), task("B"), vec!["local_developer"]),
+        (task("all"), task("A"), vec!["local_architect"]),
         (
-            reach(&desk.task, Some("all"), "task"),
+            task("all"),
+            other(),
             vec!["local_architect", "local_developer"],
         ),
-        (reach("company", None, "replaced"), Vec::new()),
+        (task("A"), reach(&garden, Some("A"), "task"), vec![]),
+        (
+            task("A"),
+            reach(&garden, Some("B"), "task"),
+            vec!["local_developer"],
+        ),
+        (task("all"), its_repo(), vec!["local_architect"]),
+        (company(), task("A"), vec![]),
     ];
-    for (held, owners) in cases {
+    for (before, now, released) in cases {
         let old = desk.recorded(
             "manager",
             DecisionAdd {
-                reach: held,
+                reach: before,
                 ..decision("w")
             },
         )?;
-        assert_eq!(old.woken, [""; 0]);
+        assert_eq!(old.notices(), []);
+        let old = old.decision.id;
         let add = DecisionAdd {
-            reach: reach("company", None, "replaced"),
-            replaces: Some(old.decision.id.to_string().parse()?),
+            reach: now,
+            replaces: Some(old.to_string().parse()?),
             ..decision("w")
         };
-        let mut woken = desk.recorded("manager", add)?.woken;
-        woken.sort();
-        assert_eq!(woken, owners);
+        let new = desk.recorded("manager", add)?;
+        let mut told = new.notices();
+        told.sort_by(|a, b| a.address.cmp(&b.address));
+        let whom: Vec<&str> = told.iter().map(|told| told.address.as_str()).collect();
+        assert_eq!(whom, released, "{old}");
+        for told in &told {
+            assert_eq!(told.kind, Kind::Notice);
+            assert!(
+                told.text.starts_with(&format!("{old} held")),
+                "{}",
+                told.text
+            );
+        }
     }
     let unknown = DecisionAdd {
         reach: reach(&desk.task, Some("Z"), "rows"),
@@ -1430,14 +2595,74 @@ fn a_row_s_list_holds_what_holds_for_it() -> Outcome {
             id: "P-0003".parse().expect("an id"),
             why: "the app is out".into(),
         };
-        desk.by(key, |office| end.run(office)).map_err(|r| r.to_string())
+        desk.by(key, |office| end.run(office))
+            .map_err(|r| r.to_string())
     };
     assert_eq!(
         end("developer"),
         Err("the decision ledger belongs to the manager".to_owned())
     );
-    assert_eq!(end("manager"), Ok("P-0003 is over: the app is out\n".to_owned()));
+    assert_eq!(
+        end("manager"),
+        Ok("P-0003 is over: the app is out\n".to_owned())
+    );
     assert!(!desk.list(None)?.contains("keep it small"));
+    Ok(())
+}
+
+/// A gripe named on a closed task's subtask is listed and offered as a near one to its members only. Break: list the
+/// gripes, or look for near ones, without who may read their tasks.
+#[test]
+fn a_closed_tasks_gripes_stay_with_its_members() -> Outcome {
+    let desk = Desk::open();
+    desk.folder
+        .create_up_to("T-0008", "Sealed", &session("local_manager"));
+    fs::write(desk.folder.root().join("T-0008").join("plan.md"), ROWS)?;
+    let gripe = |text: &str, row: &str| -> Result<GripeArgs, Box<dyn Error>> {
+        Ok(GripeArgs {
+            row: Some(row.parse()?),
+            ..desk.gripe(text, "A")?
+        })
+    };
+    let sealed = gripe("The cellar key is lost", "T-0008/A")?;
+    desk.by("manager", |pen| sealed.run(pen))?;
+    let listed = |key: &str| desk.by(key, |pen| GripesArgs::list(false, &pen.office));
+    assert!(listed("manager")?.contains("cellar key"));
+    assert_eq!(listed("developer")?, "no open gripe\n");
+
+    let near = gripe("The cellar key is gone", "T-0008/A")?;
+    let recorded = desk.by("developer", |pen| near.run(pen))?;
+    assert!(recorded.starts_with("G-0002: "), "{recorded}");
+    Ok(())
+}
+
+/// The decisions of a task, one of them and the gripes answer from the logs they name. Break: read who the members of
+/// every task are for a task that anybody may read, and another task's unreadable log refuses all three.
+#[test]
+fn what_anybody_may_read_waits_for_no_other_tasks_log() -> Outcome {
+    let desk = Desk::open();
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let add = DecisionAdd {
+        settles: "ship A".into(),
+        reach: reach(&desk.task, Some("A"), "rows"),
+        ..decision("his words")
+    };
+    desk.add("manager", add)?;
+    let gripe = desk.gripe("The oven queue is long", "A")?;
+    desk.by("developer", |pen| gripe.run(pen))?;
+    desk.folder
+        .create_up_to("T-0002", "Shut", &session("local_manager"));
+    let log = desk.folder.root().join("T-0002").join(CURRENT);
+    fs::set_permissions(&log, Permissions::from_mode(0o000))?;
+
+    assert!(desk.list(None)?.contains("ship A"));
+    let show = DecisionShow {
+        id: "P-0001".parse()?,
+    };
+    let shown = desk.by("developer", |office| show.run(office))?;
+    assert!(shown.contains("his words"), "{shown}");
+    let gripes = desk.by("developer", |pen| GripesArgs::list(false, &pen.office))?;
+    assert!(gripes.contains("The oven queue is long"), "{gripes}");
     Ok(())
 }
 
@@ -1467,7 +2692,8 @@ fn a_file_sorts_many_decisions_or_none() -> Outcome {
             settles: None,
             file: Some(BodyFile::Path(file.clone())),
         };
-        desk.by("manager", |office| sort.run(office)).map_err(|r| r.to_string())
+        desk.by("manager", |office| sort.run(office))
+            .map_err(|r| r.to_string())
     };
     let first = line("P-0001", "\"A\"", "rows", "null", "\"ship A\"");
     let second = line("P-0002", "null", "replaced", "[\"P-0003\"]", "null");
@@ -1499,7 +2725,9 @@ fn a_decision_shows_whole() -> Outcome {
     let desk = Desk::open();
     desk.add("manager", decision("ship it\nbut only the board"))?;
     let show = || -> Result<String, Box<dyn Error>> {
-        let show = DecisionShow { id: "P-0001".parse()? };
+        let show = DecisionShow {
+            id: "P-0001".parse()?,
+        };
         Ok(desk.by("developer", |office| show.run(office))?)
     };
     let shown = show()?;
@@ -1514,5 +2742,59 @@ fn a_decision_shows_whole() -> Outcome {
     };
     desk.add("manager", replacing)?;
     assert!(show()?.ends_with("It is over: replaced by P-0002.\n"));
+    Ok(())
+}
+
+/// A decision's points hold the part of the owner's line that each answers, and what no point takes up of that line is
+/// printed, in `add` and in `work`. Breaks: look for the words in the decision's own words alone; or print nothing of
+/// the line's other sentences.
+#[test]
+fn a_decision_s_points_hold_the_owners_words_and_tell_what_none_takes_up() -> Outcome {
+    let desk = Desk::open();
+    let line = format!(
+        "- **{}, 2026-11-26, chat:** \"Pictures open in place. Talk stays short.\"\n",
+        &*OWNER
+    );
+    let own = desk.folder.root().join(&desk.task);
+    fs::write(own.join("intake.md"), line)?;
+    let added = DecisionAdd {
+        source: Some(format!(".tasks/{}/intake.md:1", desk.task).parse()?),
+        asked: vec!["Files=Pictures open  in place".parse()?],
+        ..desk.touching("Files")?
+    };
+    let added = DecisionAdd {
+        words: Some("Pictures open in place.".into()),
+        ..added
+    };
+    let recorded = desk.recorded("manager", added)?;
+    let id = recorded.decision.id;
+    let task = &desk.task;
+    let printed = recorded.to_string();
+    let untaken = format!(
+        "No point takes up these words of {}: give each to a feature with --asked, or to a feature of its own.\n> Talk stays short.\n",
+        &*OWNER
+    );
+    assert!(
+        printed.contains(&format!(
+            "Point {id}.1 {task}/Files: \"Pictures open in place\"\n"
+        )),
+        "{printed}"
+    );
+    assert!(printed.contains(&untaken), "{printed}");
+
+    let work = DecisionWork {
+        id,
+        feature: Some(format!("{task}/Files, {task}/Talk").parse()?),
+        features: None,
+        split_file: None,
+        asked: vec!["Talk=Talk stays short.".parse()?],
+    };
+    let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
+    assert_eq!(
+        worked.to_string(),
+        format!(
+            "{id}: recorded\n{id}.1 {task}/Files: \"Pictures open in place\"\n{id}.2 {task}/Talk: \"Talk stays short.\"\n`{task}/Files`: no row builds it. `co decision work {id} --features <file>` gives it one.\n"
+        )
+    );
     Ok(())
 }

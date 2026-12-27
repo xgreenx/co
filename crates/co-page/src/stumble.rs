@@ -1,19 +1,39 @@
 //! `page.stumble`: the faults that the owner's page met in a browser, told to a member once for each place.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::fs;
-use std::io;
-use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs,
+    io,
+    num::NonZeroU32,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Mutex,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{Build, Refusal, Replace as _, Sha, ShortSha as _, Whole as _};
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
+use co_core::{
+    Build,
+    Refusal,
+    Replace as _,
+    Sha,
+    ShortSha as _,
+    Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_messages::{
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
 use co_shown::PageFile;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The most places told of one commit's page.
 const PLACES: usize = 10;
@@ -120,6 +140,11 @@ pub enum Says {
     Free,
     Orbit,
     RowOrbit,
+    Cancel,
+    PlaceTask,
+    PlaceRow,
+    SetRow,
+    UnsetRow,
     Stop,
     GoOn,
     Later,
@@ -167,6 +192,7 @@ pub enum Pressed {
     Skip,
     TakeBack,
     FreeDisk,
+    MeasureDisk,
     Docker,
     SelfMerge,
     Seen,
@@ -216,7 +242,9 @@ impl From<&Stumble> for Place {
             Stumble::Promise { name, at, .. } => Place::Promise(*name, at.clone()),
             Stumble::Picture { .. } => Place::Picture,
             Stumble::Slow { press, .. } => Place::Slow(*press),
-            Stumble::Unanswered { press, says, why, .. } => Place::Unanswered(*press, *says, *why),
+            Stumble::Unanswered {
+                press, says, why, ..
+            } => Place::Unanswered(*press, *says, *why),
         }
     }
 }
@@ -319,7 +347,9 @@ impl Stumbles {
     /// `state`.
     pub fn of(build: Build, sends: WatcherSends, state: &Path) -> Stumbles {
         let path = state.join(TOLD);
-        let told = fs::read(&path).ok().and_then(|text| serde_json::from_slice(&text).ok());
+        let told = fs::read(&path)
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok());
         Stumbles {
             build,
             sends,
@@ -362,7 +392,9 @@ impl Serves for Stumbles {
         if new.is_empty() {
             return Ok(());
         }
-        let engine = engine.map(|engine| format!(" in {engine}")).unwrap_or_default();
+        let engine = engine
+            .map(|engine| format!(" in {engine}"))
+            .unwrap_or_default();
         let last = match told.places.len() {
             PLACES => "\nNo further place of this commit is told.",
             _ => "",

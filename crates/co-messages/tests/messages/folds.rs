@@ -2,34 +2,73 @@
 //! folded the plain way does: each member's unread messages and queue of asks from the genesis line on, the next id,
 //! and the message a send repeats.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    path::PathBuf,
+    time::Duration,
+};
 
 use co_core::At;
-use co_messages::messages::WATCHER;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{
-    Called, Decided, MeetingId, MessageId, Met, Parked, Read, Record, Sent, Settling, Until, Wake,
+use co_messages::messages::{
+    WATCHER,
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    record::{
+        Called,
+        Decided,
+        MeetingId,
+        MessageId,
+        Met,
+        Parked,
+        Read,
+        Record,
+        Sent,
+        Settling,
+        Until,
+        Wake,
+    },
+    room::Room,
 };
-use co_messages::messages::room::Room;
 use co_store::Stands;
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
+use rand::{
+    RngExt,
+    SeedableRng,
+    rngs::StdRng,
+};
 use tempfile::TempDir;
 
 use crate::mailroom::id;
 
 const MEMBERS: [&str; 4] = ["local_a", "local_b", "local_c", "local_d"];
-const TEXTS: [&str; 3] = ["Which base?", "PR 9 is ready.", "text naming \"local_a\" in its words"];
-const PRS: [&str; 2] = ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"];
+const TEXTS: [&str; 3] = [
+    "Which base?",
+    "PR 9 is ready.",
+    "text naming \"local_a\" in its words",
+];
+const PRS: [&str; 2] = [
+    "https://github.com/o/r/pull/1",
+    "https://github.com/o/r/pull/2",
+];
 
 fn meeting(n: u32) -> MeetingId {
     format!("G-{}", 200_000 + n).parse().expect("a meeting id")
 }
 
-fn member(rng: &mut StdRng) -> String {
-    MEMBERS[rng.random_range(0..MEMBERS.len())].to_owned()
+/// A draw among the members.
+trait PicksMember {
+    /// One of [`MEMBERS`].
+    fn member(&mut self) -> String;
+}
+
+impl PicksMember for StdRng {
+    fn member(&mut self) -> String {
+        MEMBERS[self.random_range(0..MEMBERS.len())].to_owned()
+    }
 }
 
 /// A random log, as [`Log::of`] writes it.
@@ -62,8 +101,12 @@ impl Log {
             if last > 0 && roll < 25 {
                 let ahead = rng.random_bool(0.05);
                 records.push(Record::Read(Read {
-                    id: id(if ahead { last + 1 } else { rng.random_range(1..=last) }),
-                    reader: member(&mut rng),
+                    id: id(if ahead {
+                        last + 1
+                    } else {
+                        rng.random_range(1..=last)
+                    }),
+                    reader: rng.member(),
                     at,
                 }));
                 continue;
@@ -75,7 +118,7 @@ impl Log {
                     id: meeting(called),
                     at,
                     topic: "Which base?".into(),
-                    caller: member(&mut rng),
+                    caller: rng.member(),
                     attendees: MEMBERS.iter().map(|m| m.to_string()).collect(),
                     task: None,
                 }));
@@ -84,13 +127,17 @@ impl Log {
             if last > 0 && roll < 36 {
                 let until = match rng.random_range(0..4) {
                     0 => Until::Answer(id(rng.random_range(1..=last + 1))),
-                    1 => Until::Time(at + Duration::from_secs(rng.random_range(0..=600)) - Duration::from_secs(300)),
+                    1 => Until::Past("2026-12-31".to_owned()),
                     2 => "T-0002 Menu".parse().expect("a row"),
-                    _ => Until::Settled(PRS[rng.random_range(0..PRS.len())].parse().expect("a pull request")),
+                    _ => Until::Settled(
+                        PRS[rng.random_range(0..PRS.len())]
+                            .parse()
+                            .expect("a pull request"),
+                    ),
                 };
                 records.push(Record::from(Parked {
                     id: id(rng.random_range(1..=last + 1)),
-                    by: member(&mut rng),
+                    by: rng.member(),
                     at,
                     until,
                     reason: "Waits on the base.".into(),
@@ -110,9 +157,9 @@ impl Log {
                 records.push(Record::Decided(Decided {
                     id: meeting(decided),
                     at,
-                    by: member(&mut rng),
+                    by: rng.member(),
                     decision: "Ship it.".into(),
-                    owner: member(&mut rng),
+                    owner: rng.member(),
                 }));
                 continue;
             }
@@ -121,7 +168,7 @@ impl Log {
             let sender = if rng.random_bool(0.1) {
                 WATCHER.to_owned()
             } else {
-                member(&mut rng)
+                rng.member()
             };
             let mut to: Vec<String> = MEMBERS
                 .iter()
@@ -129,7 +176,7 @@ impl Log {
                 .map(|m| m.to_string())
                 .collect();
             if to.is_empty() {
-                to.push(member(&mut rng));
+                to.push(rng.member());
             }
             records.push(Record::Sent(Sent {
                 id: id(last),
@@ -139,11 +186,14 @@ impl Log {
                 address: to[0].clone(),
                 to,
                 text: TEXTS[rng.random_range(0..TEXTS.len())].into(),
-                meeting: rng.random_bool(0.1).then(|| meeting(rng.random_range(1..=called + 1))),
+                meeting: rng
+                    .random_bool(0.1)
+                    .then(|| meeting(rng.random_range(1..=called + 1))),
                 notice: rng.random_bool(0.3),
                 no_deadline: rng.random_bool(0.05),
                 answer: rng.random_bool(0.1),
-                reply: (last > 1 && rng.random_bool(0.15)).then(|| id(rng.random_range(1..=last + 1))),
+                reply: (last > 1 && rng.random_bool(0.15))
+                    .then(|| id(rng.random_range(1..=last + 1))),
                 asks_back: false,
                 files: Vec::new(),
                 moved_from: None,
@@ -152,7 +202,10 @@ impl Log {
                 wake: [None, Some(Wake::Now), Some(Wake::Ride)][rng.random_range(0..3)],
             }));
         }
-        Log { records, last: said }
+        Log {
+            records,
+            last: said,
+        }
     }
 
     /// The log played through the daemon: the records before a random cut as the history its log starts from, the rest,
@@ -169,7 +222,8 @@ impl Log {
         };
         let folder = tempfile::tempdir().expect("a folder");
         let path = folder.path().join("messages");
-        let room = Room::of(Mailroom::start(&path, &history, self.last).expect("a start"));
+        let room =
+            Room::of(Mailroom::start(&path, &history, self.last).expect("a start"));
         let appended: Vec<Record> = self.records[cut..]
             .iter()
             .filter(|record| !matches!(record, Record::Meeting(_) | Record::Decided(_)))
@@ -231,7 +285,10 @@ impl Plain {
     }
 
     fn unread(&self, member: &str) -> Vec<MessageId> {
-        let mine = self.sent.iter().filter(|m| m.to.iter().any(|to| to == member));
+        let mine = self
+            .sent
+            .iter()
+            .filter(|m| m.to.iter().any(|to| to == member));
         ids(mine.filter(|m| !self.read.contains(&(m.id, member.to_owned()))))
     }
 }
@@ -241,7 +298,8 @@ fn ids<'a>(messages: impl IntoIterator<Item = &'a Sent>) -> Vec<MessageId> {
 }
 
 #[test]
-fn a_mailroom_finds_the_next_id_and_the_message_a_draft_repeats_as_a_walk_of_the_whole_log() {
+fn a_mailroom_finds_the_next_id_and_the_message_a_draft_repeats_as_a_walk_of_the_whole_log()
+ {
     for seed in 0..60 {
         let log = Log::of(seed, 150);
         let plain = Plain::of(&log);
@@ -266,7 +324,8 @@ fn a_mailroom_finds_the_next_id_and_the_message_a_draft_repeats_as_a_walk_of_the
                 ..m.clone()
             })
             .collect();
-        for (room, when) in [(&played.room, "appended"), (&played.reopened(), "reopened")] {
+        for (room, when) in [(&played.room, "appended"), (&played.reopened(), "reopened")]
+        {
             let case = format!("seed {seed}, history of {}, {when}", played.cut);
             assert_eq!(room.read(Mailroom::next_id), next, "next id, {case}");
             for draft in &drafts {
@@ -283,7 +342,8 @@ fn a_mailroom_finds_the_next_id_and_the_message_a_draft_repeats_as_a_walk_of_the
 }
 
 #[test]
-fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appends_and_when_reopened() {
+fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appends_and_when_reopened()
+ {
     for seed in 0..60 {
         let log = Log::of(seed, 120);
         let plain = Plain::of(&log);
@@ -293,15 +353,18 @@ fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appen
         let settled: Vec<_> = PRS[..rng.random_range(0..=PRS.len())].to_vec();
         for pr in &settled {
             let pr = pr.parse().expect("a pull request");
-            played.room.settle(&pr, log.last, Settling::Closed).expect("a settle");
+            played
+                .room
+                .settle(&pr, log.last, Settling::Closed)
+                .expect("a settle");
             queues.settled(&Until::Settled(pr));
         }
         let reopened = played.reopened();
-        let now = log.last + Duration::from_secs(rng.random_range(0..=600)) - Duration::from_secs(300);
         for member in MEMBERS.into_iter().chain([WATCHER]) {
-            let [appended, reopened] = [&played.room, &reopened].map(|room| room.read(|m| m.inbox(member).clone()));
+            let [appended, reopened] = [&played.room, &reopened]
+                .map(|room| room.read(|m| m.inbox(member).clone()));
             let case = format!(
-                "{member}, seed {seed}, history of {}, {settled:?} settled, at {now}",
+                "{member}, seed {seed}, history of {}, {settled:?} settled",
                 played.cut
             );
             // A settle adds the watcher's word to who parked until it.
@@ -309,7 +372,7 @@ fn a_mailroom_folds_each_inbox_as_the_whole_log_from_its_start_through_its_appen
                 .unread()
                 .filter(|sent| plain.sent.iter().any(|m| m.id == sent.id));
             assert_eq!(ids(logged), plain.unread(member), "unread, {case}");
-            assert_eq!(ids(appended.queue(now)), queues.queue(member, now), "queue, {case}");
+            assert_eq!(ids(appended.queue()), queues.queue(member), "queue, {case}");
             assert_eq!(appended, reopened, "reopened, {case}");
         }
     }
@@ -330,7 +393,9 @@ impl Queues {
             match record {
                 Record::Sent(sent) => {
                     if let Some(reply) = sent.reply {
-                        queues.of_member(&sent.sender).retain(|(m, _)| m.id != reply);
+                        queues
+                            .of_member(&sent.sender)
+                            .retain(|(m, _)| m.id != reply);
                     }
                     let mut named = HashSet::new();
                     for to in &sent.to {
@@ -346,11 +411,17 @@ impl Queues {
                 Record::Parked(park) | Record::ParkedNeed(park) => {
                     let answered = matches!(park.until, Until::Answer(id) if queues.answered.contains(&id));
                     let parked = (!answered).then(|| park.until.clone());
-                    if let Some(ask) = queues.of_member(&park.by).iter_mut().find(|(m, _)| m.id == park.id) {
+                    if let Some(ask) = queues
+                        .of_member(&park.by)
+                        .iter_mut()
+                        .find(|(m, _)| m.id == park.id)
+                    {
                         ask.1 = parked;
                     }
                 }
-                Record::Settled(settled) => queues.settled(&Until::Settled(settled.pr.clone())),
+                Record::Settled(settled) => {
+                    queues.settled(&Until::Settled(settled.pr.clone()))
+                }
                 Record::Met(met) => queues.settled(&met.until),
                 Record::Read(_)
                 | Record::MergeLine(_)
@@ -367,9 +438,12 @@ impl Queues {
                 | Record::SelfMergeOff(_)
                 | Record::SelfMergeStarted(_)
                 | Record::SelfMergeEnded(_)
+                | Record::OrderStarted(_)
+                | Record::OrderEnded(_)
                 | Record::Awaited(_)
                 | Record::AwaitedChoice(_)
                 | Record::AwaitedEdited(_)
+                | Record::AwaitedJoined(_)
                 | Record::AwaitedLater(_)
                 | Record::AwaitedDone(_)
                 | Record::AwaitedRunDone(_)
@@ -402,14 +476,10 @@ impl Queues {
         }
     }
 
-    fn queue(&self, member: &str, now: At) -> Vec<MessageId> {
+    fn queue(&self, member: &str) -> Vec<MessageId> {
         let asks = self.asks.get(member).map(Vec::as_slice).unwrap_or_default();
         asks.iter()
-            .filter(|(_, parked)| match parked {
-                None => true,
-                Some(Until::Time(at)) => *at <= now,
-                Some(_) => false,
-            })
+            .filter(|(_, parked)| matches!(parked, None | Some(Until::Past(_))))
             .map(|(m, _)| m.id)
             .collect()
     }

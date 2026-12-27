@@ -3,9 +3,20 @@
 use std::collections::BTreeMap;
 
 use co_core::Build;
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_messages::button::fixed::{Fixed, FixedError, Look};
-use co_messages::button::{Act, Buttons, Shown};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_messages::button::{
+    Act,
+    Buttons,
+    Shown,
+    fixed::{
+        Fixed,
+        FixedError,
+        Look,
+    },
+};
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
@@ -43,10 +54,17 @@ impl Desk {
     }
 }
 
-/// What `shown` says the act does.
-fn says(shown: &Shown) -> &str {
-    let part = shown.facts.iter().find(|part| part.name == "What it does");
-    &part.expect("each says something").text
+/// What a button shows of its act.
+trait Says {
+    /// What it says the act does.
+    fn says(&self) -> &str;
+}
+
+impl Says for Shown {
+    fn says(&self) -> &str {
+        let part = self.facts.iter().find(|part| part.name == "What it does");
+        &part.expect("each says something").text
+    }
 }
 
 /// What it says of an act that no entry covers.
@@ -123,7 +141,10 @@ fn publish() -> Act {
 fn a_start_says_what_it_does() {
     for network in ["testnet", "mainnet"] {
         let shown = Desk::open(&[commit(HEAD)]).shown(&start(network));
-        assert_eq!(says(&shown), "The network named above gets the image named above.");
+        assert_eq!(
+            shown.says(),
+            "The network named above gets the image named above."
+        );
         assert_eq!(shown.notes, Vec::<String>::new());
     }
 }
@@ -174,14 +195,20 @@ fn a_start_is_read_from_the_workflow_on_its_branch() {
         "{gone:?}"
     );
     let gone = started(&[commit(HEAD), file(None)], Some("main"));
-    assert!(matches!(gone, Err(FixedError::NoWorkflow { .. })), "{gone:?}");
+    assert!(
+        matches!(gone, Err(FixedError::NoWorkflow { .. })),
+        "{gone:?}"
+    );
 }
 
 /// Break: show the start without a look at the branch.
 #[test]
 fn a_branch_that_moved_stops_the_start() {
     let look = Desk::open(&[commit(LATER)]).look(&start("testnet"));
-    assert!(matches!(&look, Look::Stopped(why) if why.len() == 1), "{look:?}");
+    assert!(
+        matches!(&look, Look::Stopped(why) if why.len() == 1),
+        "{look:?}"
+    );
 }
 
 /// Break: compare the commit alone, and a page left open runs a third attempt.
@@ -195,7 +222,9 @@ fn a_run_is_offered_again_at_the_attempt_that_was_read() {
     let desk = Desk::open(&[ended(2), commit(HEAD)]);
     assert!(matches!(desk.look(&rerun()), Look::Stopped(why) if why.len() == 1));
     let goes_on = run_at("acme/deployment", "push", 1, "in_progress");
-    assert!(matches!(Desk::open(&[goes_on, commit(HEAD)]).look(&rerun()), Look::Stopped(why) if why.len() == 1));
+    assert!(
+        matches!(Desk::open(&[goes_on, commit(HEAD)]).look(&rerun()), Look::Stopped(why) if why.len() == 1)
+    );
 }
 
 /// Break: take any environment the run waits for.
@@ -206,7 +235,9 @@ fn an_approval_is_for_an_environment_the_run_waits_for() {
     assert!(matches!(desk.look(&approve_run("testnet")), Look::Ready(_)));
     for waits in [waits_for("mainnet", true), waits_for("testnet", false)] {
         let desk = Desk::open(&[waiting(), waits, commit(HEAD)]);
-        assert!(matches!(desk.look(&approve_run("testnet")), Look::Stopped(why) if why.len() == 1));
+        assert!(
+            matches!(desk.look(&approve_run("testnet")), Look::Stopped(why) if why.len() == 1)
+        );
     }
 }
 
@@ -223,7 +254,7 @@ fn a_run_older_than_its_branch_says_so() {
         let run = run_at("acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
         let shown = desk.shown(&approve_run("testnet"));
-        assert_eq!(says(&shown), "Testnet gets the image.");
+        assert_eq!(shown.says(), "Testnet gets the image.");
         shown.notes
     };
     assert_eq!(shown([commit(HEAD), shared(HEAD)]), Vec::<String>::new());
@@ -242,7 +273,7 @@ fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
     for [last, compare] in [[commit(LATER), shared(LATER)], [no_branch, shared(HEAD)]] {
         let run = run_at("acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
-        assert_eq!(says(&desk.shown(&approve_run("testnet"))), UNKNOWN);
+        assert_eq!(desk.shown(&approve_run("testnet")).says(), UNKNOWN);
     }
 }
 
@@ -253,7 +284,7 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
         let run = run_at("acme/deployment", event, 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]);
         let shown = desk.shown(&approve_run("testnet"));
-        assert_eq!(says(&shown), "Testnet gets the image.", "{event}");
+        assert_eq!(shown.says(), "Testnet gets the image.", "{event}");
         assert_eq!(
             shown.notes,
             ["GitHub doesn't tell what the run was started with."],
@@ -261,7 +292,7 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
         );
         let ended = run_at("acme/deployment", event, 1, "completed");
         let shown = Desk::open(&[ended, commit(HEAD)]).shown(&rerun());
-        assert_eq!(says(&shown), UNKNOWN, "{event}");
+        assert_eq!(shown.says(), UNKNOWN, "{event}");
     }
 }
 
@@ -271,11 +302,12 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
 fn a_run_from_a_fork_is_unknown() {
     let shown = |from| {
         let run = run_at(from, "pull_request", 1, "waiting");
-        Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]).shown(&approve_run("testnet"))
+        Desk::open(&[run, waits_for("testnet", true), commit(HEAD)])
+            .shown(&approve_run("testnet"))
     };
-    assert_eq!(says(&shown("acme/deployment")), "Testnet gets the image.");
+    assert_eq!(shown("acme/deployment").says(), "Testnet gets the image.");
     let fork = shown("passer-by/deployment");
-    assert_eq!(says(&fork), UNKNOWN);
+    assert_eq!(fork.says(), UNKNOWN);
     assert!(
         fork.facts
             .iter()
@@ -290,9 +322,11 @@ fn a_release_says_what_it_becomes() {
     let as_read = || draft("Seeds by weight.", r#""sha256:aa""#);
     let shown = Desk::open(&[as_read(), none(), commit(HEAD)]).shown(&publish());
     assert!(shown.passkey);
-    let says = says(&shown);
+    let says = shown.says();
     assert!(
-        says.starts_with("This publishes v1.4.0 of acme/deployment as the latest release"),
+        says.starts_with(
+            "This publishes v1.4.0 of acme/deployment as the latest release"
+        ),
         "{says}"
     );
 }
@@ -302,14 +336,33 @@ fn a_release_says_what_it_becomes() {
 fn a_draft_that_changed_is_stopped() {
     let none = || Answer::failed("gh: No commit found for SHA: tags/v1.4.0 (HTTP 422)");
     for answers in [
-        [draft("Seeds by colour.", r#""sha256:aa""#), none(), commit(HEAD)],
-        [draft("Seeds by weight.", r#""sha256:bb""#), none(), commit(HEAD)],
+        [
+            draft("Seeds by colour.", r#""sha256:aa""#),
+            none(),
+            commit(HEAD),
+        ],
+        [
+            draft("Seeds by weight.", r#""sha256:bb""#),
+            none(),
+            commit(HEAD),
+        ],
         [draft("Seeds by weight.", "null"), none(), commit(HEAD)],
-        [draft("Seeds by weight.", r#""sha256:aa""#), commit(LATER), commit(HEAD)],
-        [draft("Seeds by weight.", r#""sha256:aa""#), none(), commit(LATER)],
+        [
+            draft("Seeds by weight.", r#""sha256:aa""#),
+            commit(LATER),
+            commit(HEAD),
+        ],
+        [
+            draft("Seeds by weight.", r#""sha256:aa""#),
+            none(),
+            commit(LATER),
+        ],
     ] {
         let look = Desk::open(&answers).look(&publish());
-        assert!(matches!(&look, Look::Stopped(why) if why.len() == 1), "{look:?}");
+        assert!(
+            matches!(&look, Look::Stopped(why) if why.len() == 1),
+            "{look:?}"
+        );
     }
 }
 
@@ -317,7 +370,9 @@ fn a_draft_that_changed_is_stopped() {
 #[test]
 fn a_merge_is_none_of_the_four() {
     let approve = Act::Approve {
-        pr: "https://github.com/acme/site/pull/12".parse().expect("a pull request"),
+        pr: "https://github.com/acme/site/pull/12"
+            .parse()
+            .expect("a pull request"),
         head: HEAD.parse().expect("a sha"),
     };
     let desk = Desk::open(&[Answer::ok("{}")]);
@@ -333,8 +388,11 @@ fn a_merge_is_none_of_the_four() {
 #[test]
 fn the_act_of_a_run_is_read_as_it_stands_now() {
     let waiting = |names: &[&str]| {
-        let one =
-            |name| format!(r#"{{"environment": {{"id": 31, "name": "{name}"}}, "current_user_can_approve": true}}"#);
+        let one = |name| {
+            format!(
+                r#"{{"environment": {{"id": 31, "name": "{name}"}}, "current_user_can_approve": true}}"#
+            )
+        };
         let all: Vec<String> = names.iter().map(one).collect();
         Answer::ok(format!("[{}]", all.join(",")))
     };
@@ -354,20 +412,39 @@ fn the_act_of_a_run_is_read_as_it_stands_now() {
         environment: environment.to_owned(),
         head: HEAD.parse().expect("a sha"),
     };
-    assert_eq!(read(&["production"], None).expect("one waits"), second("production"));
+    assert_eq!(
+        read(&["production"], None).expect("one waits"),
+        second("production")
+    );
     let both = ["staging", "production"];
-    assert_eq!(read(&both, Some("production")).expect("it waits"), second("production"));
+    assert_eq!(
+        read(&both, Some("production")).expect("it waits"),
+        second("production")
+    );
     let several = read(&both, None).expect_err("two wait").to_string();
-    assert!(several.ends_with("name one: staging, production"), "{several}");
-    assert!(matches!(read(&both, Some("moon")), Err(FixedError::NotWaiting(_))));
+    assert!(
+        several.ends_with("name one: staging, production"),
+        "{several}"
+    );
+    assert!(matches!(
+        read(&both, Some("moon")),
+        Err(FixedError::NotWaiting(_))
+    ));
     assert!(matches!(read(&[], None), Err(FixedError::NotWaiting(_))));
 
-    let desk = Desk::open(&[run_at("acme/deployment", "workflow_dispatch", 1, "completed")]);
+    let desk = Desk::open(&[run_at(
+        "acme/deployment",
+        "workflow_dispatch",
+        1,
+        "completed",
+    )]);
     let github = desk.gh.gh();
     let fixed = Fixed {
         github: &github,
         buttons: &desk.buttons,
     };
-    let again = fixed.rerun_of(&RUN.parse().expect("a run")).expect("GitHub answers");
+    let again = fixed
+        .rerun_of(&RUN.parse().expect("a run"))
+        .expect("GitHub answers");
     assert_eq!(again, rerun());
 }

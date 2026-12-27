@@ -1,16 +1,26 @@
 //! One read at the daemon for all the pages that ask the same at once, as they do when a change wakes them.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::Whole as _;
 
 use co_page::follow::Marks;
 
-use crate::body::Body;
-use crate::follow::Follower;
-use crate::question::NoAnswer;
+use crate::{
+    body::Body,
+    follow::Follower,
+    question::NoAnswer,
+};
 
 /// How long a copy serves. An answer may name the time, so it grows old without a change too.
 const AGE: Duration = Duration::from_secs(2);

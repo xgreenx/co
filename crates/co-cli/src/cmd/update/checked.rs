@@ -1,15 +1,34 @@
 //! What a new binary must answer before it takes over: every command it lists, the settings and the acts.
 
-use std::fs;
-use std::io::Write;
-use std::path::Path;
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+};
 
-use co_core::company::Settings;
-use co_core::{Acts, ActsError, Build, Command, CommandRunner as _, Done, System};
-use sha2::{Digest, Sha256};
+use co_core::{
+    Acts,
+    ActsError,
+    Build,
+    Command,
+    CommandRunner as _,
+    Done,
+    System,
+    company::Settings,
+};
 use thiserror::Error;
 
-use super::{CHECK, CURRENT, CommandPath, START, Sources, Step, Stop, Tree, Update};
+use super::{
+    CHECK,
+    CURRENT,
+    CommandPath,
+    START,
+    Sources,
+    Step,
+    Stop,
+    Tree,
+    Update,
+};
 
 /// Why a new binary does not take over, said after its name.
 #[derive(Debug, Error)]
@@ -43,7 +62,13 @@ impl Update<'_> {
 
     /// Refused unless `binary` answers `--help`, `commands` and the `--help` of each command `commands` lists; a
     /// binary this update built is then removed, one an earlier update left stays for the next try.
-    pub(crate) fn serves(&self, binary: &Path, tree: &Tree, fresh: bool, err: &mut dyn Write) -> Result<(), Stop> {
+    pub(crate) fn serves(
+        &self,
+        binary: &Path,
+        tree: &Tree,
+        fresh: bool,
+        err: &mut dyn Write,
+    ) -> Result<(), Stop> {
         let Err(fault) = self.answers(binary) else {
             return Ok(());
         };
@@ -61,30 +86,49 @@ impl Update<'_> {
         ))
     }
 
-    /// The digest of the settings the services read at their start, as the commit of `sources` holds them, once `binary`
-    /// read each from the checkout; refused when one does not read. None for a binary that has no `co settings`.
-    pub(crate) fn settings(&self, binary: &Path, sources: &Sources) -> Result<Option<String>, Stop> {
-        let Sources { commit, tree, .. } = sources;
+    /// Refuses `binary` when a setting it reads at a start, as the commit of `sources` holds it, does not read. A binary
+    /// without `co settings` is taken as it is.
+    pub(crate) fn settings(&self, binary: &Path, sources: &Sources) -> Result<(), Stop> {
         let stopped = |fault: Unfit| {
             Stop::new(
-                Some(tree),
+                Some(&sources.tree),
                 Step::Settings,
-                format!("no service restarts: {} {fault}", tree.binary()),
+                format!("no service restarts: {} {fault}", sources.tree.binary()),
             )
         };
-        if !self.lists(binary, &["settings"]).map_err(stopped)? {
-            return Ok(None);
+        if self.lists(binary, &["settings"]).map_err(stopped)? {
+            self.asked(binary, vec!["settings".to_owned()])
+                .map_err(stopped)?;
         }
-        let read = self.asked(binary, vec!["settings".to_owned()]).map_err(stopped)?;
-        let files: Vec<String> = String::from_utf8_lossy(&read.stdout)
-            .lines()
-            .map(|file| format!("build/{file}"))
-            .collect();
-        let named = ["ls-tree", commit.as_str(), "--"]
-            .into_iter()
-            .chain(files.iter().map(String::as_str));
-        let held = self.printed(&named.collect::<Vec<_>>())?;
-        Ok(Some(hex::encode(Sha256::digest(held))))
+        Ok(())
+    }
+
+    /// Has `binary`, which serves, lay the hooks that git runs in the main checkout, and tells what it said of them. A
+    /// binary without `co settings lay` lays none. A hook that it could not lay stops no update: `co settings check`
+    /// names one that is missing.
+    pub(crate) fn hooks(&self, binary: &Path, err: &mut dyn Write) {
+        let lay = || {
+            if !self.lists(binary, &["settings", "lay"])? {
+                return Ok(None);
+            }
+            let checkout = self.checkout.display().to_string();
+            let args = ["settings", "lay", "--hooks", &checkout].map(str::to_owned);
+            self.asked(binary, args.into()).map(Some)
+        };
+        match lay() {
+            Ok(Some(done)) => {
+                err.write_all(&done.stderr).ok();
+            }
+            Ok(None) => {}
+            Err(fault) => {
+                writeln!(
+                    err,
+                    "co update: git's hooks are not laid: {} {fault}",
+                    binary.display()
+                )
+                .ok();
+            }
+        }
     }
 
     /// The first of `binary`'s `--help`, `commands` and each listed command's `--help` that it does not answer, as
@@ -112,7 +156,9 @@ impl Update<'_> {
     pub(crate) fn asked(&self, binary: &Path, args: Vec<String>) -> Result<Done, Unfit> {
         let asked = format!("`co {}`", args.join(" "));
         let argv = [binary.display().to_string()].into_iter().chain(args);
-        let why = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
+        let why = match System::default()
+            .run(&Command::new(argv, START).env(self.env.clone()))
+        {
             Ok(done) if done.succeeded() => return Ok(done),
             Ok(done) => {
                 let stderr = done.said();

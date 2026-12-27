@@ -1,0 +1,1006 @@
+//! Makes an index out of a SCIP file and the text of the code it was made from.
+
+use crate::{
+    Kind,
+    Place,
+    Source,
+    commands::Commands,
+    compiled::Compiled,
+    doors::{
+        Door,
+        Doors,
+    },
+    facts::{
+        Crates,
+        Joined,
+    },
+    index::{
+        Call,
+        How,
+        Index,
+        Item,
+    },
+    known::Known,
+    lines::is_public,
+    lints::Lints,
+    page::Page,
+    rules::Rules,
+    scip::{
+        self,
+        Document,
+        NotScip,
+    },
+    script,
+    symbol::Symbol,
+    testcode::TestCode,
+    texts::{
+        Files,
+        Texts,
+    },
+};
+use co_core::{
+    CommandRunner,
+    Refuses,
+    RunError,
+    Sha,
+};
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    ops::RangeInclusive,
+    path::Path,
+};
+use toml::de::Error as TomlError;
+
+/// A name that the code defines.
+#[derive(Clone, Debug)]
+struct Defined<'s> {
+    file: &'s str,
+    lines: RangeInclusive<u32>,
+    /// The line that holds the name itself.
+    line: u32,
+}
+
+impl<'s> Defined<'s> {
+    /// Puts `own`, another place of the same name, in the place of a build script's: cargo builds a package's `build.rs` as
+    /// a program of its own, and an index names both one `main`.
+    fn give_way(&mut self, own: Defined<'s>) {
+        if is_build_script(self.file) && !is_build_script(own.file) {
+            *self = own;
+        }
+    }
+}
+
+/// The names of the code and where each stands.
+pub(crate) struct Code<'s> {
+    /// What the compiler tells of it, which knows whom each call runs, through a trait too; none where an indexer read the
+    /// code, which leaves out what runs by a trait.
+    pub(crate) known: Option<&'s Known<'s>>,
+    /// What the files hold that nothing was compiled of.
+    pub(crate) texts: &'s Texts,
+    tests: TestCode<'s>,
+    pub(crate) documents: Vec<Document<'s>>,
+    defined: HashMap<&'s str, Defined<'s>>,
+    pub(crate) symbols: HashMap<&'s str, Symbol<'s>>,
+    /// The types that derive clap's traits, by the trait.
+    derives: BTreeMap<&'static str, BTreeSet<&'s str>>,
+}
+
+/// The file at the top of a repository that tells its entry points.
+const RULES: &str = "callers.toml";
+
+/// Why a commit got no index.
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    /// What the indexer wrote does not read.
+    #[error(transparent)]
+    Scip(#[from] NotScip),
+    /// Git did not give the files.
+    #[error(transparent)]
+    Git(#[from] RunError),
+    /// The entry points do not read.
+    #[error("`{RULES}` does not read: {0}")]
+    Rules(#[from] TomlError),
+}
+
+impl Refuses for BuildError {}
+
+impl Index {
+    /// The index of `commit` in `clone`, where `scip` is what the indexer wrote of it. Its `callers.toml` tells the
+    /// entry points; without one they are each `main` and each command that clap reads.
+    pub fn of(
+        clone: &Path,
+        commit: Sha,
+        scip: &[u8],
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, BuildError> {
+        let documents = scip::documents(scip)?;
+        let files = documents
+            .iter()
+            .map(|document| document.file)
+            .chain([RULES]);
+        let held = Files {
+            clone,
+            commit: &commit,
+            runner,
+        };
+        let texts = held.texts(files)?;
+        let rules = match texts.get(RULES) {
+            Some(rules) => toml::from_str(rules)?,
+            None => Rules::default(),
+        };
+        let is_script = |document: &Document<'_>| script::is_script(document.file);
+        let scripts = documents.iter().any(is_script);
+        // An index without a file was read from code too.
+        let others = !scripts || !documents.iter().all(is_script);
+        let code = Code::of(documents, None, &texts);
+        let items = Items::of(&code).with_entries(&rules);
+        let mut index = Index::new(commit, items.items);
+        let gaps = [
+            (
+                scripts,
+                "In JavaScript and TypeScript a call is missing where nothing says the type of what is called.",
+            ),
+            (
+                others,
+                "Many calls are missing: the code was read, not compiled.",
+            ),
+        ];
+        index.gaps = gaps
+            .into_iter()
+            .filter(|(there, _)| *there)
+            .map(|(_, gap)| gap.to_owned())
+            .collect();
+        Ok(index)
+    }
+
+    /// The index of `commit` in `clone`, where `compiled` are the facts of its crates.
+    pub fn of_compiled(
+        clone: &Path,
+        commit: Sha,
+        compiled: &Compiled,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, BuildError> {
+        let files = Files {
+            clone,
+            commit: &commit,
+            runner,
+        };
+        let texts = files.texts([RULES])?;
+        let mut unruled = None;
+        let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
+            None => Rules::default(),
+            // The error quotes the file.
+            Some(Err(_)) if compiled.others => {
+                unruled = Some(format!("Its {RULES} does not read."));
+                Rules::default()
+            }
+            Some(rules) => rules?,
+        };
+        let crates = Crates::of(&compiled.facts, &compiled.packages);
+        let joined = Joined::of(&compiled.facts, &crates);
+        let known = Known::of(compiled, &crates);
+        let texts = Texts::default();
+        let code = Code::of(joined.documents(), Some(&known), &texts);
+        let items = Items::of(&code).with_entries(&rules);
+        let served = items.served();
+        let mut index = Index::new(commit, items.items);
+        index
+            .items
+            .extend(compiled.left_out().into_iter().map(|(item, test)| Item {
+                name: item.name.clone(),
+                at: Place {
+                    file: item.file.clone(),
+                    line: item.line,
+                },
+                first: item.first,
+                last: item.last,
+                is_type: false,
+                test,
+                entry: None,
+                off: true,
+                tested: false,
+                callers: Vec::new(),
+            }));
+        index.lints = Some(Lints::of(&compiled.facts, &crates, &index.items, &served));
+        index.outside = Some(compiled.outside.clone());
+        index.shapes = Some(compiled.shapes());
+        let files = compiled.facts.values().flatten();
+        index.files = Some(
+            files
+                .flat_map(|facts| facts.files.iter().cloned())
+                .collect(),
+        );
+        index.gaps.extend(compiled.written.first().map(|name| {
+            format!(
+                "The calls of what a build script writes are missing, such as those of `{name}`."
+            )
+        }));
+        let no_tests = compiled.no_tests.iter().map(|(folder, unread)| {
+            let what = match folder.as_str() {
+                "" => "None of the tests was read".to_owned(),
+                folder => format!("None of the tests below `{folder}` was read"),
+            };
+            (what, unread)
+        });
+        let no_code = compiled.unread.iter().map(|(folder, unread)| {
+            (format!("The code below `{folder}` was not read"), unread)
+        });
+        for (what, unread) in no_tests.chain(no_code) {
+            index.gaps.push(format!("{what}: {}.", unread.why));
+            if unread.by_code {
+                index.unread.insert(what, unread.why.clone());
+            }
+        }
+        index.gaps.extend(unruled);
+        Ok(match compiled.others {
+            true => index.cut(),
+            false => index,
+        })
+    }
+
+    fn new(commit: Sha, items: Vec<Item>) -> Index {
+        Index {
+            commit,
+            items,
+            files: None,
+            gaps: Vec::new(),
+            unread: BTreeMap::new(),
+            outside: None,
+            lints: None,
+            shapes: None,
+            source: Source::Run,
+        }
+    }
+}
+
+impl<'s> Code<'s> {
+    fn of(
+        documents: Vec<Document<'s>>,
+        known: Option<&'s Known<'s>>,
+        texts: &'s Texts,
+    ) -> Code<'s> {
+        let mut code = Code {
+            known,
+            texts,
+            tests: TestCode::of(texts),
+            documents,
+            defined: HashMap::new(),
+            symbols: HashMap::new(),
+            derives: BTreeMap::new(),
+        };
+        for document in &code.documents {
+            for name in document
+                .names
+                .iter()
+                .filter(|name| !name.symbol.starts_with("local "))
+            {
+                if !code.symbols.contains_key(name.symbol)
+                    && let Some(symbol) = Symbol::read(name.symbol)
+                {
+                    code.symbols.insert(name.symbol, symbol);
+                }
+                if let Some(lines) = &name.defines {
+                    let own = Defined {
+                        file: document.file,
+                        lines: lines.clone(),
+                        line: name.line,
+                    };
+                    let known = code.defined.entry(name.symbol);
+                    known.or_insert_with(|| own.clone()).give_way(own);
+                }
+            }
+        }
+        for clap in ["Parser", "Subcommand"] {
+            code.derives.insert(clap, code.deriving(clap));
+        }
+        code
+    }
+
+    fn deriving(&self, wanted: &str) -> BTreeSet<&'s str> {
+        let mut found = BTreeSet::new();
+        for document in &self.documents {
+            let derived = document.names.iter().filter(|name| {
+                name.symbol.contains(" clap_derive ")
+                    && self
+                        .symbols
+                        .get(name.symbol)
+                        .is_some_and(|symbol| symbol.name() == wanted)
+            });
+            for derive in derived {
+                let around = document.names.iter().filter(|name| {
+                    name.defines
+                        .as_ref()
+                        .is_some_and(|lines| lines.contains(&derive.line))
+                        && self.symbols.get(name.symbol).is_some_and(Symbol::is_type)
+                });
+                found.extend(
+                    around
+                        .min_by_key(|name| self.length(name.symbol))
+                        .map(|name| name.symbol),
+                );
+            }
+        }
+        found
+    }
+
+    fn length(&self, symbol: &str) -> u32 {
+        self.defined.get(symbol).map_or(u32::MAX, |defined| {
+            defined.lines.end() - defined.lines.start()
+        })
+    }
+
+    /// The types that derive clap's `wanted`.
+    pub(crate) fn derives(&self, wanted: &str) -> impl Iterator<Item = &'s str> {
+        self.derives.get(wanted).into_iter().flatten().copied()
+    }
+
+    /// Whether `symbol` is defined in what serves tests alone.
+    pub(crate) fn is_test(&self, symbol: &str) -> bool {
+        match self.known {
+            Some(known) => known.is_test(symbol),
+            None => {
+                let defined = self.defined.get(symbol);
+                defined
+                    .is_some_and(|defined| self.tests.holds(defined.file, defined.line))
+            }
+        }
+    }
+
+    /// The variants of the enum `symbol`, each with its name.
+    pub(crate) fn variants(&self, symbol: &str) -> Vec<(&'s str, &'s str)> {
+        let mut variants: Vec<_> = self
+            .symbols
+            .iter()
+            .filter(|(whole, variant)| {
+                whole
+                    .strip_prefix(symbol)
+                    .is_some_and(|rest| rest.len() == variant.name().len() + 1)
+                    && variant.is_type()
+                    && self.defined.contains_key(*whole)
+            })
+            .map(|(whole, variant)| (*whole, variant.name()))
+            .collect();
+        variants.sort_unstable();
+        variants
+    }
+
+    /// The types of the code that the definition of `symbol` names.
+    pub(crate) fn types_in(&self, symbol: &str) -> impl Iterator<Item = &'s str> {
+        let defined = self.defined.get(symbol);
+        let document = defined.and_then(|defined| {
+            self.documents
+                .iter()
+                .find(|document| document.file == defined.file)
+        });
+        let names = document.map_or(&[][..], |document| &document.names);
+        names
+            .iter()
+            .filter(move |name| {
+                name.defines.is_none()
+                    && defined.is_some_and(|defined| defined.lines.contains(&name.line))
+                    && self.defined.contains_key(name.symbol)
+                    && self.symbols.get(name.symbol).is_some_and(Symbol::is_type)
+            })
+            .map(|name| name.symbol)
+    }
+
+    /// Whether `symbol` is written as `pub`.
+    pub(crate) fn is_public(&self, symbol: &str) -> bool {
+        match self.known {
+            Some(known) => known.is_public(symbol),
+            None => self.head(symbol).lines().last().is_some_and(is_public),
+        }
+    }
+
+    /// The text in the tests, without its blanks.
+    fn spoken(&self) -> String {
+        match self.known {
+            Some(known) => known.spoken.clone(),
+            None => {
+                let texts = self.texts.iter();
+                texts
+                    .filter(|(file, _)| self.tests.is_file(file))
+                    .map(|(_, text)| text.split_whitespace().collect::<String>())
+                    .collect()
+            }
+        }
+    }
+
+    /// The text of the definition of `symbol`.
+    pub(crate) fn text(&self, symbol: &str) -> String {
+        let Some(defined) = self.defined.get(symbol) else {
+            return String::new();
+        };
+        let text = self.texts.get(defined.file).map_or("", String::as_str);
+        let (first, last) = (
+            *defined.lines.start() as usize,
+            *defined.lines.end() as usize,
+        );
+        let lines: Vec<&str> = text
+            .lines()
+            .skip(first - 1)
+            .take(last + 1 - first)
+            .collect();
+        lines.join("\n")
+    }
+
+    /// The text of the definition of `symbol` down to its name, its comment and attributes included.
+    pub(crate) fn head(&self, symbol: &str) -> String {
+        let text = self.text(symbol);
+        let lines = self
+            .defined
+            .get(symbol)
+            .map_or(0, |defined| defined.line + 1 - defined.lines.start());
+        text.lines()
+            .take(lines as usize)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The text that the constant `symbol` holds.
+    fn literal(&self, symbol: &str) -> Option<String> {
+        if let Some(known) = self.known {
+            return known.text(symbol).map(str::to_owned);
+        }
+        Some(
+            self.text(symbol)
+                .split_once("= \"")?
+                .1
+                .split_once('"')?
+                .0
+                .to_owned(),
+        )
+    }
+}
+
+/// A type by its package and its bare name, as an `impl` tells it.
+type Type<'s> = (&'s str, &'s str);
+
+/// The packages that others use.
+#[derive(Default)]
+struct Uses<'s> {
+    /// Those that the code of each package uses outside its tests.
+    code: BTreeMap<&'s str, BTreeSet<&'s str>>,
+    /// Those that a test of another package uses.
+    tests: BTreeSet<&'s str>,
+}
+
+/// The items of an index in the making.
+pub(crate) struct Items<'c, 's> {
+    pub(crate) code: &'c Code<'s>,
+    pub(crate) items: Vec<Item>,
+    /// The symbol of each item.
+    symbols: Vec<&'s str>,
+    by_symbol: HashMap<&'s str, u32>,
+    /// The items that name a type, each with the line.
+    mentions: HashMap<Type<'s>, Vec<(u32, u32)>>,
+    /// The items that call a function of another repository, by its package and name.
+    outside: Vec<(u32, Type<'s>)>,
+}
+
+impl<'c, 's> Items<'c, 's> {
+    fn of(code: &'c Code<'s>) -> Items<'c, 's> {
+        let mut defined: Vec<_> = code
+            .defined
+            .iter()
+            .filter(|(symbol, defined)| {
+                // What stands at the top of a script runs as it is loaded.
+                let runs = |symbol: &Symbol<'_>| {
+                    symbol.is_module() && script::is_script(defined.file)
+                };
+                code.symbols.get(*symbol).is_some_and(|symbol| {
+                    symbol.runs() || symbol.is_whole_type() || runs(symbol)
+                })
+            })
+            .collect();
+        defined.sort_unstable_by_key(|(symbol, defined)| {
+            (defined.file, *defined.lines.start(), **symbol)
+        });
+        let mut items = Items {
+            code,
+            items: Vec::with_capacity(defined.len()),
+            symbols: Vec::with_capacity(defined.len()),
+            by_symbol: HashMap::with_capacity(defined.len()),
+            mentions: HashMap::new(),
+            outside: Vec::new(),
+        };
+        for ((symbol, defined), number) in defined.into_iter().zip(0..) {
+            items.by_symbol.insert(symbol, number);
+            items.symbols.push(symbol);
+            items.items.push(Item {
+                name: code
+                    .symbols
+                    .get(symbol)
+                    .map(Symbol::shown)
+                    .unwrap_or_default(),
+                at: Place {
+                    file: defined.file.to_owned(),
+                    line: defined.line,
+                },
+                first: *defined.lines.start(),
+                last: *defined.lines.end(),
+                is_type: code.symbols.get(symbol).is_some_and(Symbol::is_type),
+                test: code.is_test(symbol),
+                entry: None,
+                off: false,
+                tested: false,
+                callers: Vec::new(),
+            });
+        }
+        items.join_calls();
+        items.join_traits();
+        items
+    }
+
+    pub(crate) fn symbol(&self, item: u32) -> Option<&'c Symbol<'s>> {
+        self.code.symbols.get(self.symbols.get(item as usize)?)
+    }
+
+    /// Notes that `by` calls `item`, once for each line: of two calls one may go.
+    fn call(&mut self, item: u32, by: u32, line: u32, how: How) {
+        if item != by
+            && let Some(item) = self.items.get_mut(item as usize)
+            && !item
+                .callers
+                .iter()
+                .any(|known| (known.by, known.line, known.how) == (by, line, how))
+        {
+            item.callers.push(Call { by, line, how });
+        }
+    }
+
+    /// Reads who names what.
+    fn join_calls(&mut self) {
+        let code = self.code;
+        for document in &code.documents {
+            let mut within: Vec<(u32, u32, u32)> = document
+                .names
+                .iter()
+                .filter_map(|name| {
+                    let lines = name.defines.as_ref()?;
+                    let known = code.defined.get(name.symbol)?;
+                    if is_build_script(document.file) && !is_build_script(known.file) {
+                        return None;
+                    }
+                    Some((
+                        *lines.start(),
+                        *lines.end(),
+                        *self.by_symbol.get(name.symbol)?,
+                    ))
+                })
+                .collect();
+            // Of two that begin on one line the inner one comes last.
+            within.sort_unstable_by_key(|(first, last, item)| {
+                (*first, Reverse(*last), *item)
+            });
+            let text = code
+                .texts
+                .get(document.file)
+                .filter(|_| script::is_script(document.file));
+            let imports = text.map(|text| script::imports(text)).unwrap_or_default();
+            let names = document.names.iter().filter(|name| name.defines.is_none());
+            for name in names.filter(|name| !imports.contains(&name.line)) {
+                let Some(symbol) = code.symbols.get(name.symbol) else {
+                    continue;
+                };
+                let before = within.partition_point(|(first, ..)| *first <= name.line);
+                let around = within
+                    .iter()
+                    .take(before)
+                    .rev()
+                    .find(|(_, last, _)| *last >= name.line);
+                let Some((.., by)) = around.copied() else {
+                    continue;
+                };
+                if let Some(item) = self.by_symbol.get(name.symbol).copied() {
+                    let how = match symbol.is_type() {
+                        true => How::Type,
+                        false => How::Named,
+                    };
+                    self.call(item, by, name.line, how);
+                }
+                if symbol.is_type() {
+                    let mention = self
+                        .mentions
+                        .entry((symbol.package, symbol.name()))
+                        .or_default();
+                    mention.push((by, name.line));
+                } else if symbol.runs() && !self.by_symbol.contains_key(name.symbol) {
+                    self.outside.push((by, (symbol.package, symbol.name())));
+                }
+            }
+        }
+    }
+
+    /// Joins each function of an `impl` to the trait's own one, whose callers may mean it. Where the trait is another
+    /// repository's, whoever names the type may.
+    fn join_traits(&mut self) {
+        let mut own: HashMap<Type<'s>, Vec<u32>> = HashMap::new();
+        for item in self.numbers() {
+            if let Some(symbol) = self.symbol(item)
+                && let Some(within) = symbol.within()
+            {
+                own.entry((within, symbol.name())).or_default().push(item);
+            }
+        }
+        for item in self.numbers() {
+            let Some(symbol) = self.symbol(item) else {
+                continue
+            };
+            let Some((of, Some(implemented))) = symbol.implements() else {
+                continue;
+            };
+            if let Some(meant) = own.get(&(implemented, symbol.name())) {
+                for by in meant {
+                    let line = self.items.get(*by as usize).map_or(0, |by| by.at.line);
+                    self.call(item, *by, line, How::Trait);
+                }
+            } else if self.code.known.is_none()
+                || self
+                    .items
+                    .get(item as usize)
+                    .is_some_and(|item| item.callers.is_empty())
+            {
+                // The compiler knows who runs it, but for what it runs itself, as a `drop`.
+                for (by, line) in self
+                    .mentions
+                    .get(&(symbol.package, of))
+                    .cloned()
+                    .unwrap_or_default()
+                {
+                    self.call(item, by, line, How::Type);
+                }
+            }
+        }
+    }
+
+    fn numbers(&self) -> impl Iterator<Item = u32> + use<> {
+        0..u32::try_from(self.items.len()).unwrap_or(u32::MAX)
+    }
+
+    /// Marks the entry points that `rules` tell, and those that a test starts at.
+    fn with_entries(mut self, rules: &Rules) -> Self {
+        let code = self.code;
+        let commands = Commands::of(code);
+        let mut by_type: HashMap<Type<'s>, Vec<(Vec<&str>, &str)>> = HashMap::new();
+        for (symbol, words) in &commands {
+            if let Some(symbol) = code.symbols.get(symbol) {
+                let named = by_type.entry((symbol.package, symbol.name())).or_default();
+                named.push((symbol.modules(), words.as_str()));
+            }
+        }
+        // An `impl` tells the bare name of its type, which another module may use too.
+        let words_of = |of: &Type<'s>, modules: &[&str]| match by_type.get(of)?.as_slice()
+        {
+            [(_, words)] => Some(*words),
+            several => several
+                .iter()
+                .find(|(around, _)| around == modules)
+                .map(|(_, words)| *words),
+        };
+        let names = self.names();
+        let types: BTreeSet<Type<'s>> = code
+            .defined
+            .keys()
+            .filter_map(|symbol| {
+                code.symbols.get(symbol).filter(|symbol| symbol.is_type())
+            })
+            .map(|symbol| (symbol.package, symbol.name()))
+            .collect();
+        let started = self.started();
+        let spoken = code.spoken();
+        let mut said: HashMap<&str, bool> = HashMap::new();
+        let mut entries = Vec::new();
+        for item in self.numbers() {
+            let (Some(symbol), Some(known)) =
+                (self.symbol(item), self.items.get(item as usize))
+            else {
+                continue;
+            };
+            if known.test {
+                continue;
+            }
+            let implements = symbol.implements();
+            let of = match implements {
+                Some((of, _)) => Some((symbol.package, of)),
+                None => known.is_type.then(|| (symbol.package, symbol.name())),
+            };
+            if let Some(words) = of.and_then(|of| words_of(&of, &symbol.modules()))
+                && let Some(kind) = rules.command(words)
+            {
+                let tested = *said.entry(words).or_insert_with(|| {
+                    let quoted: Vec<String> =
+                        words.split(' ').map(|word| format!("\"{word}\"")).collect();
+                    let quoted = quoted.join(",");
+                    spoken.contains(&if quoted.contains(',') {
+                        quoted
+                    } else {
+                        format!("[{quoted}")
+                    })
+                });
+                let name = match words {
+                    "" => program(&known.at.file, symbol.package),
+                    words => words,
+                };
+                entries.push((item, kind, name.to_owned(), tested));
+            } else if let Some((of, Some(implemented))) = implements
+                && let Some(kind) = rules.implements(implemented)
+                && types.contains(&(symbol.package, of))
+            {
+                let of = (symbol.package, of);
+                let name = names.get(&of).cloned().unwrap_or_else(|| of.1.to_owned());
+                entries.push((item, kind, name, started.contains(&of)));
+            } else if self.is_main(item) {
+                let name = program(&known.at.file, symbol.package).to_owned();
+                entries.push((item, Kind::Command, name, true));
+            }
+        }
+        for (item, (package, name)) in &self.outside {
+            if let Some(kind) = rules.calls(package, name)
+                && let Some(known) = self.items.get(*item as usize)
+                && !known.test
+            {
+                let tested = known.callers.iter().any(|call| self.is_test(call.by));
+                entries.push((*item, kind, known.name.clone(), tested));
+            }
+        }
+        for (item, kind, name, tested) in entries {
+            self.enters(item, kind, name, tested);
+        }
+        self.cut_above_entries();
+        let doors = Doors {
+            items: &self,
+            spoken: &spoken,
+        };
+        let mut doors = doors.all();
+        let page = Page {
+            items: &self,
+            spoken: &spoken,
+        };
+        doors.extend(page.doors());
+        for Door {
+            item,
+            kind,
+            name,
+            tested,
+        } in doors
+        {
+            self.enters(item, kind, name, tested);
+        }
+        self
+    }
+
+    /// Marks an entry point, where the item is none yet.
+    fn enters(&mut self, item: u32, kind: Kind, name: String, tested: bool) {
+        if let Some(item) = self.items.get_mut(item as usize)
+            && item.entry.is_none()
+        {
+            item.entry = Some((kind, name));
+            item.tested = tested;
+        }
+    }
+
+    /// Whether a program begins at the item.
+    fn is_main(&self, item: u32) -> bool {
+        let known = self.items.get(item as usize);
+        self.symbol(item)
+            .is_some_and(|symbol| symbol.shown() == "main")
+            && known.is_some_and(|known| !known.test && !is_build_script(&known.at.file))
+    }
+
+    /// The functions outside the tests, each with its symbol.
+    pub(crate) fn functions(&self) -> impl Iterator<Item = (u32, &'s str)> {
+        self.numbers().filter_map(|number| {
+            let symbol = *self.symbols.get(number as usize)?;
+            let item = self.items.get(number as usize)?;
+            (!item.test && self.symbol(number)?.is_function()).then_some((number, symbol))
+        })
+    }
+
+    /// The function of this repository that `symbol` names.
+    pub(crate) fn function(&self, symbol: &str) -> Option<u32> {
+        let number = *self.by_symbol.get(symbol)?;
+        self.symbol(number)?.is_function().then_some(number)
+    }
+
+    /// The innermost function around the line `line` of `file`.
+    pub(crate) fn around(&self, file: &str, line: u32) -> Option<u32> {
+        let holds = self.functions().filter_map(|(number, _)| {
+            let item = self.items.get(number as usize)?;
+            (item.at.file == file && (item.first..=item.last).contains(&line))
+                .then_some((item.first, number))
+        });
+        holds.max().map(|(_, number)| number)
+    }
+
+    /// The innermost item around the line `line` of `file`.
+    pub(crate) fn innermost(&self, file: &str, line: u32) -> Option<u32> {
+        let holds = self.numbers().zip(&self.items).filter(|(_, item)| {
+            item.at.file == file && (item.first..=item.last).contains(&line)
+        });
+        let inner = holds.max_by_key(|(_, item)| (item.first, Reverse(item.last)));
+        inner.map(|(number, _)| number)
+    }
+
+    /// Whether the repository defines a type or a trait of the name `name`.
+    pub(crate) fn defines(&self, name: &str) -> bool {
+        self.numbers()
+            .filter_map(|number| self.symbol(number))
+            .any(|symbol| symbol.is_type() && symbol.name() == name)
+    }
+
+    /// Whether a test names the item, or whoever names it.
+    pub(crate) fn is_tested(&self, item: u32) -> bool {
+        let callers = |item: u32| {
+            self.items
+                .get(item as usize)
+                .map_or(&[][..], |item| &item.callers)
+        };
+        let named = |item: u32| callers(item).iter().any(|call| self.is_test(call.by));
+        named(item) || callers(item).iter().any(|call| named(call.by))
+    }
+
+    /// The packages that hold a program of the repository, or that one of these uses, and those that others use in their
+    /// tests alone.
+    pub(crate) fn used_packages(&self) -> BTreeSet<&'s str> {
+        let uses = self.uses(|_| true);
+        let mut used = self.serving(&uses.code);
+        let elsewhere: BTreeSet<&str> = uses.code.into_values().flatten().collect();
+        used.extend(
+            uses.tests
+                .into_iter()
+                .filter(|package| !elsewhere.contains(package)),
+        );
+        used
+    }
+
+    /// Which items stand in a package that holds a program of the repository, or that one of these uses. A call by a trait
+    /// counts for none: it may mean another type, and so leads to the stand-ins of tests.
+    fn served(&self) -> Vec<bool> {
+        let serving = self.serving(&self.uses(|how| how != How::Trait).code);
+        let served = self.numbers().map(|number| {
+            self.symbol(number)
+                .is_some_and(|symbol| serving.contains(symbol.package))
+        });
+        served.collect()
+    }
+
+    /// The packages that hold a program, and those that they use by `uses`, themselves or through others.
+    fn serving(&self, uses: &BTreeMap<&'s str, BTreeSet<&'s str>>) -> BTreeSet<&'s str> {
+        let programs = self.numbers().filter(|number| self.is_main(*number));
+        let mut open: Vec<&'s str> = programs
+            .filter_map(|number| Some(self.symbol(number)?.package))
+            .collect();
+        let mut serving = BTreeSet::new();
+        while let Some(package) = open.pop() {
+            if serving.insert(package) {
+                open.extend(uses.get(package).into_iter().flatten());
+            }
+        }
+        serving
+    }
+
+    /// The packages that others use, by the calls whose form `counts`.
+    fn uses(&self, counts: impl Fn(How) -> bool) -> Uses<'s> {
+        let package = |item: u32| self.symbol(item).map(|symbol| symbol.package);
+        let mut uses = Uses::default();
+        for (number, item) in self.numbers().zip(&self.items) {
+            for call in item.callers.iter().filter(|call| counts(call.how)) {
+                if let (Some(of), Some(by)) = (package(number), package(call.by))
+                    && of != by
+                {
+                    match self.is_test(call.by) {
+                        true => uses.tests.insert(of),
+                        false => uses.code.entry(by).or_default().insert(of),
+                    };
+                }
+            }
+        }
+        uses
+    }
+
+    fn is_test(&self, item: u32) -> bool {
+        self.items.get(item as usize).is_some_and(|item| item.test)
+    }
+
+    /// Takes out what hands every entry point on: the trait's own function, and the command that holds the others.
+    fn cut_above_entries(&mut self) {
+        let entries: Vec<bool> =
+            self.items.iter().map(|item| item.entry.is_some()).collect();
+        let commands: BTreeSet<Type<'s>> = self
+            .code
+            .derives("Subcommand")
+            .filter_map(|symbol| self.code.symbols.get(symbol))
+            .map(|symbol| (symbol.package, symbol.name()))
+            .collect();
+        let hands_on: Vec<bool> = self
+            .numbers()
+            .map(|item| {
+                self.symbol(item).is_some_and(|symbol| {
+                    let of = symbol.implements().map_or(symbol.name(), |(of, _)| of);
+                    commands.contains(&(symbol.package, of))
+                })
+            })
+            .collect();
+        for (item, entry) in self.items.iter_mut().zip(entries) {
+            if entry {
+                item.callers.retain(|call| {
+                    call.how != How::Trait
+                        && !hands_on.get(call.by as usize).copied().unwrap_or_default()
+                });
+            }
+        }
+    }
+
+    /// What each type calls itself: its constant `NAME`, or that of a type which it is joined to in an `impl`.
+    fn names(&self) -> HashMap<Type<'s>, String> {
+        let mut names = HashMap::new();
+        for (symbol, of) in self
+            .of_impls()
+            .filter(|(symbol, _)| symbol.ends_with("NAME."))
+        {
+            if let Some(name) = self.code.literal(symbol) {
+                names.insert(of, name);
+            }
+        }
+        let joined: Vec<_> = self
+            .of_impls()
+            .filter(|(symbol, of)| symbol.ends_with('#') && !names.contains_key(of))
+            .flat_map(|(symbol, of)| {
+                self.code.types_in(symbol).map(move |other| (of, other))
+            })
+            .collect();
+        for (of, other) in joined {
+            if let Some(other) = self.code.symbols.get(other)
+                && let Some(name) = names.get(&(other.package, other.name())).cloned()
+            {
+                names.entry(of).or_insert(name);
+            }
+        }
+        names
+    }
+
+    /// What the code defines in an `impl`, each with the type.
+    fn of_impls(&self) -> impl Iterator<Item = (&'s str, Type<'s>)> {
+        self.code.defined.keys().filter_map(|symbol| {
+            let read = self.code.symbols.get(symbol)?;
+            Some((*symbol, (read.package, read.implements()?.0)))
+        })
+    }
+
+    /// The types that a test names, or whose functions it calls.
+    fn started(&self) -> BTreeSet<Type<'s>> {
+        let named = self
+            .mentions
+            .iter()
+            .filter(|(_, by)| by.iter().any(|(by, _)| self.is_test(*by)));
+        let mut started: BTreeSet<Type<'s>> = named.map(|(of, _)| *of).collect();
+        for (number, item) in self.numbers().zip(&self.items) {
+            if item.callers.iter().any(|call| self.is_test(call.by))
+                && let Some(symbol) = self.symbol(number)
+                && let Some((of, _)) = symbol.implements()
+            {
+                started.insert((symbol.package, of));
+            }
+        }
+        started
+    }
+}
+
+/// The program that the file `file` of `package` belongs to, as cargo names it.
+pub(crate) fn program<'f>(file: &'f str, package: &'f str) -> &'f str {
+    let own = file
+        .split_once("src/bin/")
+        .and_then(|(_, rest)| rest.split(['/', '.']).next());
+    own.unwrap_or(package)
+}
+
+/// Whether `file` is a package's build script, or a module of that name.
+fn is_build_script(file: &str) -> bool {
+    file == "build.rs" || file.ends_with("/build.rs")
+}

@@ -2,7 +2,11 @@
 
 use std::path::PathBuf;
 
-use co_core::{Home, LauncherRecord, Presence};
+use co_core::{
+    Home,
+    LauncherRecord,
+    Presence,
+};
 
 /// The launchers' folders, `~/.cache/co-harness/<member name>`, one per member in another harness.
 #[derive(Clone, Debug)]

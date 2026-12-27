@@ -5,8 +5,9 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 /// Words that are not the writer's own: code, a quoted line or phrase, and a link without the punctuation after it.
-static BORROWED: LazyLock<Regex> =
-    pattern!(r#"(?m)(?s:```.*?```)|`[^`\n]*`|^\s*>.*$|"[^"\n]*"|“[^”\n]*”|https?://[^\s),;]*[^\s),;.?]"#);
+static BORROWED: LazyLock<Regex> = pattern!(
+    r#"(?m)(?s:```.*?```)|`[^`\n]*`|^\s*>.*$|"[^"\n]*"|“[^”\n]*”|https?://[^\s),;]*[^\s),;.?]"#
+);
 
 /// A sentence that ends in a question mark, a "please" anywhere, or a sentence that opens with an order to its reader,
 /// after a joining word or a clause such as "when it merged," too, or words that leave the next step to its reader.

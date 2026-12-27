@@ -1,8 +1,16 @@
 //! A log's whole lines past an offset, a piece at a time: a line still being written waits.
 
-use std::fs::File;
-use std::io::{self, ErrorKind, Read as _, Seek as _, SeekFrom};
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{
+        self,
+        ErrorKind,
+        Read as _,
+        Seek as _,
+        SeekFrom,
+    },
+    path::Path,
+};
 
 use co_sys::PlainFile as _;
 use memmap2::MmapMut;
@@ -36,7 +44,13 @@ impl Reader {
     /// written waits. Only a regular file is read, never through a link, so a FIFO or a link to a device left under a
     /// log's name reads as empty. A line longer than `limit` is skipped or, with `whole`, read on in `limit` pieces to
     /// its end.
-    pub fn read(&mut self, path: &Path, offset: u64, limit: u64, whole: bool) -> Piece<'_> {
+    pub fn read(
+        &mut self,
+        path: &Path,
+        offset: u64,
+        limit: u64,
+        whole: bool,
+    ) -> Piece<'_> {
         if self.capacity() > KEPT {
             self.pages = None;
         }
@@ -76,23 +90,34 @@ impl Reader {
 
     /// The bytes the last read filled.
     fn lines(&self) -> &[u8] {
-        self.pages.as_ref().map_or(&[], |pages| &pages[..self.filled])
+        self.pages
+            .as_ref()
+            .map_or(&[], |pages| &pages[..self.filled])
     }
 
     /// Reads `file`'s whole lines past `offset` into the pages and returns the offset after them.
-    fn fill(&mut self, file: &File, offset: u64, limit: u64, whole: bool) -> io::Result<u64> {
+    fn fill(
+        &mut self,
+        file: &File,
+        offset: u64,
+        limit: u64,
+        whole: bool,
+    ) -> io::Result<u64> {
         let meta = file.metadata()?;
         let mut file = file;
         file.seek(SeekFrom::Start(offset))?;
         let piece = usize::try_from(limit).unwrap_or(usize::MAX);
-        let left = usize::try_from(meta.len().saturating_sub(offset)).unwrap_or(usize::MAX);
+        let left =
+            usize::try_from(meta.len().saturating_sub(offset)).unwrap_or(usize::MAX);
         self.take(file, left.min(piece), piece)?;
         let full = self.filled == piece;
         if whole && full && memchr::memchr(b'\n', self.lines()).is_none() {
             loop {
                 let before = self.filled;
                 self.take(file, before.saturating_add(piece), usize::MAX)?;
-                if self.filled == before || memchr::memchr(b'\n', &self.lines()[before..]).is_some() {
+                if self.filled == before
+                    || memchr::memchr(b'\n', &self.lines()[before..]).is_some()
+                {
                     break;
                 }
             }
@@ -111,7 +136,8 @@ impl Reader {
     fn take(&mut self, mut file: &File, upto: usize, most: usize) -> io::Result<()> {
         let held = self.capacity();
         if upto > held {
-            let mut grown = MmapMut::map_anon(held.saturating_mul(2).min(most).max(upto))?;
+            let mut grown =
+                MmapMut::map_anon(held.saturating_mul(2).min(most).max(upto))?;
             grown[..self.filled].copy_from_slice(self.lines());
             self.pages = Some(grown);
         }
@@ -133,6 +159,8 @@ impl Reader {
 impl<'a> Piece<'a> {
     /// Its lines, without their ends; empty ones left out.
     pub fn each(&self) -> impl Iterator<Item = &'a [u8]> + 'a {
-        self.lines.split(|byte| *byte == b'\n').filter(|line| !line.is_empty())
+        self.lines
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
     }
 }

@@ -1,16 +1,28 @@
 //! Tasks nobody leads on: who hears of one, with what command, and how often.
 
-use std::sync::Arc;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use co_core::Paused;
-use co_fixtures::tasks::{session, step};
+use co_fixtures::tasks::{
+    session,
+    step,
+};
 use co_messages::messages::room::Part;
 use co_store::task::Step;
-use co_watch::duty::{Duty as _, Passed};
-use co_watch::leadless::Leadless;
+use co_watch::{
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    leadless::Leadless,
+};
 
 use crate::duties::Desk;
 
@@ -29,7 +41,9 @@ impl Desk {
 
     /// The manager moves the task to `to`.
     fn stepped(&self, to: Step) {
-        self.tasks.append(TASK, &session(MANAGER), step(to, ""), None).unwrap();
+        self.tasks
+            .append(TASK, &session(MANAGER), step(to, ""), None)
+            .unwrap();
     }
 
     /// The lead and the manager leave the staff; another manager stays, to hear of the task.
@@ -40,7 +54,7 @@ impl Desk {
     }
 
     /// The duty, reading this desk.
-    fn leadless(&self) -> Leadless {
+    pub(crate) fn leadless(&self) -> Leadless {
         Leadless {
             store: Arc::clone(self.store.reading()),
             room: Arc::clone(&self.room),
@@ -100,6 +114,16 @@ fn a_task_whose_lead_and_manager_left_is_told_with_the_assign_that_mends_it() {
         "{}",
         told[0].1
     );
+}
+
+/// Break: count a lead or manager whom the staff never hired as gone, and the first session of a new company, which
+/// manages its task unhired, hears that nobody leads it.
+#[test]
+fn a_task_led_by_sessions_never_hired_is_no_news() {
+    let desk = Desk::new();
+    desk.plan(&[("A. Check the alert", "dry-developer", "open")]);
+    desk.stepped(Step::Execution);
+    assert_eq!(desk.lacking(), []);
 }
 
 /// Break: drop the step from the look, and a task at its triage, which the managers lead, is told.

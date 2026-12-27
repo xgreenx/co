@@ -7,7 +7,9 @@ use co_ledger::decisions::Saying;
 fn read(line: &str) -> Option<(String, String)> {
     let mut sayings = Saying::all(&line.replace("{O}", &OWNER));
     assert!(sayings.len() < 2, "{line}");
-    sayings.pop().map(|saying| (saying.said.to_string(), saying.words))
+    sayings
+        .pop()
+        .map(|saying| (saying.said.to_string(), saying.words))
 }
 
 /// Break: take the first quote of the line, one in the head or in the brackets after it, for the owner's words, or read
@@ -36,7 +38,11 @@ fn a_line_gives_the_owners_words_and_when_they_were_said() {
             r#"Call it "Cart"."#,
         ),
     ] {
-        assert_eq!(read(line), Some((said.to_owned(), words.to_owned())), "{line}");
+        assert_eq!(
+            read(line),
+            Some((said.to_owned(), words.to_owned())),
+            "{line}"
+        );
     }
 }
 

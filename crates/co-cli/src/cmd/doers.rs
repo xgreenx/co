@@ -1,27 +1,70 @@
 //! Who does the company's acts on GitHub, for the page's buttons and for a member's command alike: both hold the same
 //! lock on a page while they start one.
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::{env, fs};
-
-use co_command::ghapp::{AppConfig, AppError, Mint as _};
-use co_command::git::GitValue;
-use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, PullRequestRef, Repo, Sha, SystemClock};
-use co_github::{
-    Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, FetchLogin, Gh, HeldBack, Mirrors, Programs, Seen,
-    Source, TakenBack,
+use std::{
+    env,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
 };
+
+use co_command::{
+    ghapp::{
+        AppConfig,
+        AppError,
+        Mint,
+        Scope,
+    },
+    git::GitValue,
+};
+use co_core::{
+    Acts,
+    ActsError,
+    Build,
+    Doer,
+    Home,
+    PullRequestRef,
+    Repo,
+    Sha,
+    SystemClock,
+};
+use co_github::{
+    Act,
+    ActError,
+    Acting,
+    AppSignIn,
+    AskAgain,
+    Before,
+    Doers,
+    FetchLogin,
+    Gh,
+    HeldBack,
+    Mirrors,
+    Programs,
+    Seen,
+    Source,
+    TakenBack,
+};
+use co_store::settings::Settings;
 use co_sys::FileLock;
+
+use crate::cmd::daemon::copies::{
+    CopyUse,
+    StateCopies,
+};
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
-/// The folder there of the copies in which git tries a revert.
-const REVERTS: &str = "reverts";
+
+/// git's credential helper that signs in as `gh` does.
+const GH_HELPER: &str = "!gh auth git-credential";
 
 /// Who signs in for the copies of the repositories that a company's daemon and commands keep.
 pub(crate) trait FetchesAs {
-    /// The App where it is installed, else whoever the home folder names.
+    /// The App where the company has one, else the login `gh` holds. git reads the home folder's `.netrc` before it asks.
     fn fetches_as(&self) -> FetchLogin;
 }
 
@@ -29,31 +72,31 @@ impl FetchesAs for Build {
     fn fetches_as(&self) -> FetchLogin {
         match AppConfig::named(self) {
             true => FetchLogin::Helper(GitValue::AppHelper.to_string()),
-            false => FetchLogin::Home,
+            false => FetchLogin::Helper(GH_HELPER.to_owned()),
         }
     }
 }
 
-/// The App `app.toml` of this build names, read at each act.
-struct Signs(Build);
+/// The App, whose token each act has by itself.
+struct Signs(Arc<dyn Mint + Send + Sync>);
 
 impl AppSignIn for Signs {
     type Error = AppError;
 
     fn token(&self, repo: &Repo) -> Result<String, AppError> {
-        self.0.token(&repo.to_string())
+        self.0.token(&repo.to_string(), Scope::Everything)
     }
 
     fn unanswered(error: &AppError) -> bool {
-        matches!(error, AppError::Curl { .. } | AppError::Unreached { .. })
+        error.unanswered()
     }
 }
 
 /// The company's doers, over the `gh` that whoever starts an act holds.
 pub struct CompanyDoers {
     github: Arc<Gh>,
-    build: Build,
-    approvals: Approvals,
+    app: Arc<dyn Mint + Send + Sync>,
+    settings: Settings,
     /// The folder of the company's own programs.
     programs: PathBuf,
     home: PathBuf,
@@ -62,11 +105,12 @@ pub struct CompanyDoers {
 }
 
 impl CompanyDoers {
-    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`.
+    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`. They
+    /// mint the App's tokens themselves.
     pub fn installed(
         github: &Arc<Gh>,
         build: &Build,
-        approvals: &Approvals,
+        settings: &Settings,
         home: &Home,
         state: &Path,
     ) -> Result<CompanyDoers, ActsError> {
@@ -75,26 +119,34 @@ impl CompanyDoers {
             .map_err(ActsError::Program)?;
         Ok(CompanyDoers {
             github: Arc::clone(github),
-            build: build.clone(),
-            approvals: approvals.clone(),
+            app: Arc::new(build.clone()),
+            settings: settings.clone(),
             programs: Acts::beside(&program),
             home: home.path().to_owned(),
             locks: state.join(LOCKS),
             copies: Mirrors {
-                folder: state.join(REVERTS),
+                folder: StateCopies::of(state.to_owned()).at(CopyUse::Reverts),
                 source: Source::github(build.fetches_as()),
             },
         })
     }
 
+    /// These doers, with the App's tokens from `app`.
+    pub fn signed_by(self, app: impl Mint + Send + Sync + 'static) -> CompanyDoers {
+        CompanyDoers {
+            app: Arc::new(app),
+            ..self
+        }
+    }
+
     fn doers(&self) -> Doers<'_, Signs, SystemClock> {
         Doers {
             github: &self.github,
-            app: Signs(self.build.clone()),
+            app: Signs(Arc::clone(&self.app)),
             programs: Programs {
                 folder: self.programs.clone(),
                 home: self.home.clone(),
-                approvals: &self.approvals,
+                approvals: self.settings.now().config.approvals.clone(),
             },
             locks: self.locks.clone(),
             again: AskAgain::default(),
@@ -112,7 +164,10 @@ impl Acting for CompanyDoers {
         let Act::Merge { pr, head, base, .. } = act else {
             return Err(ActError::NoStart);
         };
-        match self.copies.takes_back(&self.github, (pr, head), base, *back)? {
+        match self
+            .copies
+            .takes_back(&self.github, (pr, head), base, *back)?
+        {
             None => Ok(()),
             Some(why) => Err(ActError::Stands(why)),
         }

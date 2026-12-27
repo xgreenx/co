@@ -1,21 +1,67 @@
 //! Running a command with a deadline: one given up on is told to end before it is killed, so git removes its lock
 //! files, which would stop every later git.
 
-use std::fmt;
-use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, BorrowedFd};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdout, Command as Spawn, Stdio};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    io::{
+        self,
+        Read,
+    },
+    os::{
+        fd::{
+            AsRawFd,
+            BorrowedFd,
+        },
+        unix::process::{
+            CommandExt,
+            ExitStatusExt,
+        },
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        ChildStderr,
+        ChildStdout,
+        Command as Spawn,
+        Stdio,
+    },
+    sync::{
+        OnceLock,
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use command_fds::{CommandFdExt, FdMapping};
-use rustix::io::Errno;
-use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid};
+use command_fds::{
+    CommandFdExt,
+    FdMapping,
+};
+use rustix::{
+    io::Errno,
+    process::{
+        Pid as RawPid,
+        Signal,
+        WaitId,
+        WaitIdOptions,
+        kill_process,
+        kill_process_group,
+        waitid,
+    },
+};
 
-use super::Env;
+use super::{
+    Env,
+    said::{
+        Said,
+        Say,
+    },
+};
 use crate::refusal::Refuses;
 
 /// How long a command given up on has to end once told.
@@ -28,21 +74,11 @@ pub struct Command<'lock> {
     argv: Vec<String>,
     cwd: Option<PathBuf>,
     env: Option<Env>,
-    input: Option<Input>,
+    said: Option<Said>,
     held: Option<Held<'lock>>,
     /// How much of each output is read, for a guest.
     guest: Option<u64>,
     deadline: Duration,
-}
-
-/// What a command reads on its standard input. It can hold a credential, so its debug text gives its length alone.
-#[derive(Clone, PartialEq, Eq)]
-struct Input(Vec<u8>);
-
-impl fmt::Debug for Input {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Input({} bytes)", self.0.len())
-    }
 }
 
 /// A descriptor a command's child holds open, at the same number, for as long as it runs: the store lock, so a
@@ -60,16 +96,62 @@ impl Eq for Held<'_> {}
 
 impl<'lock> Command<'lock> {
     /// `argv`, given up on past `deadline`.
-    pub fn new(argv: impl IntoIterator<Item = String>, deadline: Duration) -> Command<'lock> {
+    pub fn new(
+        argv: impl IntoIterator<Item = String>,
+        deadline: Duration,
+    ) -> Command<'lock> {
         Command {
             argv: argv.into_iter().collect(),
             cwd: None,
             env: None,
-            input: None,
+            said: None,
             held: None,
             guest: None,
             deadline,
         }
+    }
+
+    /// The switches of a git that runs none of the repository's hooks and takes neither its attributes nor its settings on
+    /// changed files, line ends, signatures and upkeep. A path is a path.
+    pub const STEADY: [&'static str; 18] = [
+        // The repository's own settings by which git takes a changed file for an unchanged one.
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.trustctime=true",
+        "-c",
+        "core.checkStat=default",
+        // What is committed is the file's own bytes, whatever attributes or line ends are set: the empty tree has none.
+        "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "-c",
+        "core.attributesFile=/dev/null",
+        "-c",
+        "core.autocrlf=false",
+        // The clone's hooks would edit a write after its check, or wait for the lock it holds.
+        "-c",
+        "core.hooksPath=/dev/null",
+        // A signature asks a person for their key, and the write would hold the store until they answer.
+        "-c",
+        "commit.gpgsign=false",
+        // A path is that path, not a pattern.
+        "--literal-pathspecs",
+        // Upkeep is the publisher's: one that git starts by itself runs on in the background with the store lock.
+        "-c",
+        "maintenance.auto=false",
+    ];
+
+    /// git with `args` and the switches of [`Command::STEADY`], given up on past `deadline`.
+    pub fn steady_git(args: &[&str], deadline: Duration) -> Command<'lock> {
+        Command::git(Command::STEADY.iter().chain(args), deadline)
+    }
+
+    /// git with `args`, given up on past `deadline`.
+    pub fn git(
+        args: impl IntoIterator<Item = impl AsRef<str>>,
+        deadline: Duration,
+    ) -> Command<'lock> {
+        let args = args.into_iter().map(|arg| arg.as_ref().to_owned());
+        Command::new(["git".to_owned()].into_iter().chain(args), deadline)
     }
 
     /// Run in `cwd`.
@@ -86,7 +168,17 @@ impl<'lock> Command<'lock> {
 
     /// Run with `input` on its standard input; without, its standard input is empty.
     pub fn input(mut self, input: impl Into<Vec<u8>>) -> Command<'lock> {
-        self.input = Some(Input(input.into()));
+        self.said = Some(Said::from(input.into()));
+        self
+    }
+
+    /// Run in a talk: `next` tells what is said on its standard input by all it answered on its standard output so far,
+    /// first by nothing. It takes the place of an input.
+    pub fn talk(
+        mut self,
+        next: impl Fn(&[u8]) -> Say + Send + Sync + 'static,
+    ) -> Command<'lock> {
+        self.said = Some(Said::talk(next));
         self
     }
 
@@ -109,6 +201,12 @@ impl<'lock> Command<'lock> {
     /// Its arguments.
     pub fn argv(&self) -> &[String] {
         &self.argv
+    }
+
+    /// The same command with `argv` in place of its own.
+    pub fn with_argv(mut self, argv: impl IntoIterator<Item = String>) -> Command<'lock> {
+        self.argv = argv.into_iter().collect();
+        self
     }
 
     /// How long it may run before it is ended.
@@ -189,6 +287,14 @@ pub enum RunError {
         /// What it wrote to standard error.
         stderr: String,
     },
+    /// Git read nothing of a clone that others write, for it starts in a sandbox alone.
+    #[error("{} is not read, for git starts there in a sandbox alone: {why}", .clone.display())]
+    Unread {
+        /// The clone.
+        clone: PathBuf,
+        /// Why the sandbox did not start.
+        why: String,
+    },
     /// Waiting on it failed.
     #[error("waiting on {program} failed: {source}")]
     Wait {
@@ -228,20 +334,20 @@ impl CommandRunner for System {
             source,
         })?;
         let until = Instant::now() + command.deadline;
-        let writer = Background::start(command.input.clone().zip(child.stdin.take()).map(
-            |(Input(input), mut stdin)| {
-                // A child that exits without reading its input closes the pipe: the write's error says nothing more.
-                move || drop(stdin.write_all(&input))
-            },
-        ));
+        let said =
+            Background::start(command.said.clone().map(|said| said.to(&mut child)));
         let longest = command.guest.unwrap_or(u64::MAX);
-        let stdout = Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
-        let stderr = Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
+        let stdout =
+            Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
+        let stderr =
+            Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
         let exited = Exited::watch(&child);
         let ended = match exited.exit_within(command.deadline) {
             Some(ended) => ended,
             None => {
                 self.end(&mut child, &exited, command.guest.is_some());
+                ENDED.get().inspect(|hear| hear(child.id()));
+                drop(child.wait());
                 return Err(RunError::Timeout {
                     program,
                     deadline: command.deadline,
@@ -256,6 +362,7 @@ impl CommandRunner for System {
             // The leader is unreaped, so the group's number is still its own; the kill fails where nobody is left in it.
             kill_process_group(RawPid::from_child(&child), Signal::KILL).ok();
         }
+        ENDED.get().inspect(|hear| hear(child.id()));
         let status = child.wait().map_err(|source| RunError::Wait {
             program: program.clone(),
             source,
@@ -265,33 +372,75 @@ impl CommandRunner for System {
             program: program.clone(),
             deadline: command.deadline,
         };
-        writer.within(until).ok_or_else(timeout)?;
+        let talked = said.within(until).ok_or_else(timeout)?.flatten();
         let stdout = stdout.within(until).ok_or_else(timeout)?;
         let stderr = stderr.within(until).ok_or_else(timeout)?;
         Ok(Done {
             program,
             code: status.code(),
             signal: status.signal(),
-            stdout: stdout.unwrap_or_default(),
+            stdout: talked.or(stdout).unwrap_or_default(),
             stderr: stderr.unwrap_or_default(),
         })
     }
 }
 
+/// Hears of each command that ended, by its pid, which is still its own.
+static ENDED: OnceLock<fn(u32)> = OnceLock::new();
+
+/// Asked on the thread that runs a command: what does the work of a thread beside it, and counts it for this one.
+type Meter = fn() -> Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
+
+static BESIDE: OnceLock<Meter> = OnceLock::new();
+
 impl System {
+    /// Has `hear` told of each command that ends from now on; the first one given stays.
+    pub fn tell_ended(hear: fn(u32)) {
+        ENDED.get_or_init(|| hear);
+    }
+
+    /// Has `meter` count the threads that wait on a command or read it, from now on; the first one given stays.
+    pub fn count_beside(meter: Meter) {
+        BESIDE.get_or_init(|| meter);
+    }
+
+    /// The answer of `work`, which runs on a thread of its own and is counted before the answer comes.
+    fn beside<T: Send + 'static>(
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> mpsc::Receiver<T> {
+        let counts = BESIDE.get().map(|meter| meter());
+        let (send, answer) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut work, mut said) = (Some(work), None);
+            let mut works = || said = work.take().map(|work| work());
+            match counts {
+                Some(counts) => counts(&mut works),
+                None => works(),
+            }
+            said.map(|said| send.send(said))
+        });
+        answer
+    }
+
     fn spawn(&self, command: &Command) -> io::Result<Child> {
-        let (program, args) = command
-            .argv
-            .split_first()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "an empty argv"))?;
+        let (program, args) = command.argv.split_first().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "an empty argv")
+        })?;
         // The standard library forks for a bare name beside an environment: 32 ms with 300 MB held, 6 by a path.
         let cwd = command.cwd.as_deref().unwrap_or(Path::new(""));
         let bare = command.env.as_ref().filter(|_| !program.contains('/'));
-        let path = bare.and_then(|env| env.on_path(program, cwd).next().filter(|path| path.is_absolute()));
+        let path = bare.and_then(|env| {
+            env.on_path(program, cwd)
+                .next()
+                .filter(|path| path.is_absolute())
+        });
         let mut child = Spawn::new(path.as_deref().unwrap_or(Path::new(program)));
-        child.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+        child
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         child.arg0(program);
-        child.stdin(if command.input.is_some() {
+        child.stdin(if command.said.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -315,7 +464,7 @@ impl System {
         child.spawn()
     }
 
-    /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed; then reaps it.
+    /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed.
     fn end(&self, child: &mut Child, exited: &Exited, group: bool) {
         // The pid is still the child's, since nothing has reaped it; a kill that fails finds it gone.
         let pid = RawPid::from_child(child);
@@ -330,8 +479,6 @@ impl System {
         if group {
             kill_process_group(pid, Signal::KILL).ok();
         }
-        // Reaps it: it has exited or was killed.
-        drop(child.wait());
     }
 }
 
@@ -342,15 +489,16 @@ impl Exited {
     /// Watches `child`'s exit without reaping it.
     pub fn watch(child: &Child) -> Exited {
         let pid = RawPid::from_child(child);
-        let (send, exit) = mpsc::channel();
-        thread::spawn(move || drop(send.send(Exited::unreaped(pid))));
-        Exited(exit)
+        Exited(System::beside(move || Exited::unreaped(pid)))
     }
 
     /// Waits until `pid` exits, leaving it for `Child::wait` to reap.
     fn unreaped(pid: RawPid) -> io::Result<()> {
         loop {
-            match waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT) {
+            match waitid(
+                WaitId::Pid(pid),
+                WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+            ) {
                 Ok(_) => return Ok(()),
                 Err(Errno::INTR) => continue,
                 Err(e) => return Err(e.into()),
@@ -395,11 +543,7 @@ struct Background<T>(Option<mpsc::Receiver<T>>);
 
 impl<T: Send + 'static> Background<T> {
     fn start(work: Option<impl FnOnce() -> T + Send + 'static>) -> Background<T> {
-        Background(work.map(|work| {
-            let (send, answer) = mpsc::channel();
-            thread::spawn(move || drop(send.send(work())));
-            answer
-        }))
+        Background(work.map(System::beside))
     }
 
     /// The answer by `until`: `Some(None)` with no work, `None` past the deadline.

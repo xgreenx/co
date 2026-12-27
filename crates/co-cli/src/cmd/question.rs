@@ -1,25 +1,79 @@
 //! `co ask` and `co answer`: a question of a task, asked of the store's daemon, which carries it to who answers it.
 
-use std::fmt;
-use std::process::ExitCode;
-use std::str::FromStr;
+use std::{
+    fmt,
+    process::ExitCode,
+    str::FromStr,
+};
 
 use clap::Args;
-use co_core::daemon::{Daemon, ask};
-use co_core::details::{Choice, Draft, Say};
-use co_core::{DecisionId, MemberName, QuestionId, Refusal, WordId};
-use co_messages::question::{About, AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, Reply, Whom};
-use co_messages::queue::{QueueCheck, Stop};
+use co_core::{
+    DecisionId,
+    MemberName,
+    QuestionId,
+    Refusal,
+    TaskId,
+    WordId,
+    daemon::{
+        Daemon,
+        ask,
+    },
+    details::{
+        Choice,
+        Draft,
+        Say,
+    },
+};
+use co_ledger::{
+    Older,
+    Projects,
+};
+use co_messages::{
+    awaited::{
+        Item,
+        Join,
+        JoinRoute,
+        Others,
+    },
+    question::{
+        About,
+        AnswerRoute,
+        Answered,
+        Answering,
+        AskRoute,
+        Asking,
+        Placed,
+        Reply,
+        Whom,
+    },
+    queue::{
+        QueueCheck,
+        Stop,
+    },
+};
 
-use super::awaited::DetailsArgs;
-use super::msg::{ANSWER, Print as _};
-use crate::{Checked, Command, Context};
+use co_store::task::Tasks as _;
 
-/// Ask a question of a task. It goes to whom your role escalates to and stays in the task until it is answered; the
-/// task doesn't close before. A security hole is no question: send it as a message, to the one who mends it.
+use super::{
+    awaited::DetailsArgs,
+    msg::{
+        ANSWER,
+        Print as _,
+    },
+};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+};
+
+/// Ask a question of a subtask, a row of its task's plan. It goes to whom your role escalates to and stays in the task
+/// until it is answered; the task doesn't close before. A security hole is no question: send it as a message, to the
+/// one who mends it.
 #[derive(Debug, Args)]
 pub struct AskArgs {
-    /// The task, or its row, it is asked for: `T-0001` or `T-0001/Menu`.
+    /// The subtask it is asked for, `T-0001/Menu`; the task alone, `T-0001`, only while it has no open subtask.
     pub about: About,
     /// The question, in one line.
     pub what: String,
@@ -60,6 +114,20 @@ pub struct AskArgs {
     /// How the owner's answer is taken back, or that it can't be.
     #[arg(long)]
     pub undo: Option<String>,
+    /// What you say of the open items that may ask the same.
+    #[command(flatten)]
+    pub alike: AlikeArgs,
+}
+
+/// What an asker says of the items on the owner's list that may ask the same.
+#[derive(Debug, Default, Args)]
+pub struct AlikeArgs {
+    /// The item of the owner's list that asks the same: nothing is added, and its answer goes to you too.
+    #[arg(long, value_name = "N", conflicts_with = "unlike")]
+    pub same_as: Option<u32>,
+    /// An item of the owner's list that you read and that asks something else; once for each.
+    #[arg(long, value_name = "N")]
+    pub unlike: Vec<u32>,
 }
 
 /// Ask a question that holds its task: until the answer the task has no other move. For the rest it is `co ask`.
@@ -98,7 +166,7 @@ pub struct AnswerArgs {
     /// The question, `Q-0001`.
     pub id: QuestionId,
     /// The answer: one of its choices, or your own words.
-    #[arg(required_unless_present_any = ["up", "take_back", "decision", "word"], conflicts_with_all = ["up", "take_back", "decision", "word"])]
+    #[arg(required_unless_present_any = ["up", "take_back", "decision", "word", "same_as"], conflicts_with_all = ["up", "take_back", "decision", "word", "same_as"])]
     pub answer: Option<String>,
     /// Somebody its asker named who doesn't get the answer; once for each.
     #[arg(long, conflicts_with_all = ["up", "take_back", "decision", "word"])]
@@ -123,6 +191,10 @@ pub struct AnswerArgs {
     /// Take back your own question, or as a manager one that is with the owner; it is answered by nobody then.
     #[arg(long)]
     pub take_back: bool,
+    /// What you say of the open items that may ask the same. `--same-as` ends the question: its asker and who needs it
+    /// hear that item's answer, and what `--up` says is left out.
+    #[command(flatten)]
+    pub alike: AlikeArgs,
 }
 
 impl Command for AskArgs {
@@ -130,16 +202,37 @@ impl Command for AskArgs {
         QueueCheck::Stop(Stop::Block)
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let placed = self.put(ctx.company.daemon()?, false)?;
-        ctx.out.print(format_args!("{}\n", At(&placed)))?;
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let daemon = ctx.company.daemon()?;
+        match self.alike.same_as {
+            Some(n) => {
+                let About { task, .. } = self.about;
+                let whom: Vec<Whom> = self.needs.into_iter().chain(self.told).collect();
+                let others = (!whom.is_empty()).then_some(Others { task, whom });
+                let item = ask::<JoinRoute>(daemon, &Join { n, others }, ANSWER)?;
+                ctx.out.print(Joined(&item))?;
+            }
+            None => {
+                let task = self.about.task.clone();
+                let placed = self.put(daemon, false)?;
+                ctx.out.print(Asked::of(&placed, &task, &ctx.company))?;
+            }
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl AskArgs {
     /// Asks it of `daemon`, whose task's other moves wait for the answer where it `blocks`: where it is.
-    pub(crate) fn put(self, daemon: &dyn Daemon, blocks: bool) -> Result<Placed, Refusal> {
+    pub(crate) fn put(
+        self,
+        daemon: &dyn Daemon,
+        blocks: bool,
+    ) -> Result<Placed, Refusal> {
         let owner = Draft {
             step: self.step,
             by: self.by,
@@ -158,6 +251,7 @@ impl AskArgs {
             needs: self.needs,
             told: self.told,
             owner: (owner != Draft::default()).then(|| Box::new(owner)),
+            unlike: self.alike.unlike,
             blocks,
         };
         Ok(ask::<AskRoute>(daemon, &asking, ANSWER)?)
@@ -169,9 +263,19 @@ impl Command for BlockArgs {
         self.ask.queue()
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        if self.ask.alike.same_as.is_some() {
+            return Err(Refusal::new(
+                "a blocker holds its task with a question of its own: hear that item's answer with `co ask --same-as`",
+            ));
+        }
+        let task = self.ask.about.task.clone();
         let placed = self.ask.put(ctx.company.daemon()?, true)?;
-        ctx.out.print(format_args!("{}\n", At(&placed)))?;
+        ctx.out.print(Asked::of(&placed, &task, &ctx.company))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -181,9 +285,14 @@ impl Command for AnswerArgs {
         QueueCheck::Resolve
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let id = self.id;
-        let answered = ask::<AnswerRoute>(ctx.company.daemon()?, &self.answering()?, ANSWER)?;
+        let answered =
+            ask::<AnswerRoute>(ctx.company.daemon()?, &self.answering()?, ANSWER)?;
         ctx.out.print(format_args!("{}\n", Became(id, &answered)))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -198,11 +307,18 @@ impl AnswerArgs {
                 "what the owner needs beside a question goes with `--up \"<your advice>\"`",
             ));
         }
+        if let Some(item) = self.alike.same_as {
+            return Ok(Answering {
+                id: self.id,
+                act: Reply::Same { item },
+            });
+        }
         let act = match (self.up, self.decision, self.word) {
             (Some(advice), ..) => Reply::Up {
                 advice,
                 details: Box::new(details),
                 recommend: self.recommend,
+                unlike: self.alike.unlike,
             },
             (None, Some(decision), _) => Reply::Decision { decision },
             (None, None, Some(word)) => Reply::Word { word },
@@ -216,16 +332,73 @@ impl AnswerArgs {
     }
 }
 
+/// Where a question is that was just asked, and beside one on the owner's list where its project's older answers stand.
+struct Asked<'p> {
+    placed: &'p Placed,
+    older: Vec<Older>,
+}
+
+impl<'p> Asked<'p> {
+    /// The question `placed`, of `task`. It is asked by now, so what does not read here is told as a warning alone.
+    fn of(placed: &'p Placed, task: &TaskId, company: &Company<'_>) -> Asked<'p> {
+        let older = match placed.item {
+            Some(_) => Self::older(task, company).unwrap_or_else(|error| {
+                tracing::warn!(%task, %error, "co ask: where older answers stand was not read");
+                Vec::new()
+            }),
+            None => Vec::new(),
+        };
+        Asked { placed, older }
+    }
+
+    /// Where the older answers of `task`'s projects stand.
+    fn older(task: &TaskId, company: &Company<'_>) -> Result<Vec<Older>, Refusal> {
+        let task = company.reader()?.load(task.as_str())?;
+        let repos = task.repos.iter().map(String::as_str);
+        Ok(Projects::of(company.build())?.older(repos, company.build())?)
+    }
+}
+
+impl fmt::Display for Asked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "{}", At(self.placed))?;
+        self.older
+            .iter()
+            .try_for_each(|older| writeln!(f, "{older}"))
+    }
+}
+
 /// Where a question is.
 struct At<'p>(&'p Placed);
 
 impl fmt::Display for At<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Placed { id, to, members, item } = self.0;
+        let Placed {
+            id,
+            to,
+            members,
+            item,
+        } = self.0;
         match item {
             Some(n) => write!(f, "{id} is item {n} of the owner's list"),
             None => write!(f, "{id} is with {} ({to})", Names(members)),
         }
+    }
+}
+
+/// An item of the owner's list whose answer goes to the caller too.
+pub(crate) struct Joined<'i>(pub(crate) &'i Item);
+
+impl fmt::Display for Joined<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Item {
+            n, what, question, ..
+        } = self.0;
+        write!(f, "nothing is added: item {n} of the owner's list asks it")?;
+        if let Some(id) = question {
+            write!(f, " as {id}")?;
+        }
+        writeln!(f, ", and its answer goes to you too: {what}")
     }
 }
 
@@ -239,7 +412,9 @@ impl fmt::Display for Became<'_> {
             Answered::Passed(placed) => At(placed).fmt(f),
             Answered::Ended { heard, nobody } => {
                 write!(f, "{id} has ended; told {}", Names(heard))?;
-                nobody.iter().try_for_each(|whom| write!(f, "\n{whom} is nobody now"))
+                nobody
+                    .iter()
+                    .try_for_each(|whom| write!(f, "\n{whom} is nobody now"))
             }
         }
     }

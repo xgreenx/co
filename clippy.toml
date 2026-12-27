@@ -2,6 +2,8 @@
 too-many-arguments-threshold = 5
 # Two flags side by side swap without a word: they stand in a type that names them.
 max-fn-params-bools = 1
+# A block that stands deeper is a function of its own. Each block is a level, and so is a trait, an `impl` or a module.
+excessive-nesting-threshold = 7
 disallowed-macros = [
     { path = "serde_json::json", reason = "a serde type owns each JSON document" },
 ]

@@ -2,11 +2,20 @@
 
 use std::collections::BTreeMap;
 
-use co_core::daemon::{Route, Serves};
-use co_core::{Build, Refusal};
+use co_core::{
+    Build,
+    Refusal,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_shown::PageLook;
 use co_store::called::called;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// `page.look`: the creature, the emblem and the name of each role, and the name of each orbit.
 pub struct LookRoute;
@@ -42,7 +51,9 @@ impl Serves for Looks {
         let drawn = PageLook::of(&self.build)?;
         let roles = self.build.role_settings()?.into_keys();
         let named = roles.map(|key| (called(&key).to_string(), key));
-        let names = named.filter(|(name, key)| name != key).map(|(name, key)| (key, name));
+        let names = named
+            .filter(|(name, key)| name != key)
+            .map(|(name, key)| (key, name));
         Ok(Look {
             drawn,
             names: names.collect(),

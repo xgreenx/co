@@ -1,0 +1,131 @@
+{
+  "total_count": 6,
+  "workflow_runs": [
+    {
+      "id": 52014817815,
+      "name": "Joined",
+      "path": ".github/workflows/joined.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "head_branch": "whole-runs-at-github",
+      "head_sha": "f77ad504d8f051647a0d212bae114783dab2a4ec",
+      "created_at": "2026-12-26T21:59:39Z",
+      "run_started_at": "2026-12-26T21:59:39Z",
+      "updated_at": "2026-12-26T21:59:51Z",
+      "html_url": "https://github.com/xgreenx/co/actions/runs/52014817815",
+      "head_repository": {
+        "full_name": "xgreenx/co"
+      },
+      "repository": {
+        "full_name": "xgreenx/co"
+      }
+    },
+    {
+      "id": 52014817701,
+      "name": "CI",
+      "path": ".github/workflows/ci.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "head_branch": "whole-runs-at-github",
+      "head_sha": "f77ad504d8f051647a0d212bae114783dab2a4ec",
+      "created_at": "2026-12-26T21:59:39Z",
+      "run_started_at": "2026-12-26T21:59:39Z",
+      "updated_at": "2026-12-26T22:06:03Z",
+      "html_url": "https://github.com/xgreenx/co/actions/runs/52014817701",
+      "head_repository": {
+        "full_name": "xgreenx/co"
+      },
+      "repository": {
+        "full_name": "xgreenx/co"
+      }
+    },
+    {
+      "id": 52014817763,
+      "name": "Callers",
+      "path": ".github/workflows/callers.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "head_branch": "whole-runs-at-github",
+      "head_sha": "f77ad504d8f051647a0d212bae114783dab2a4ec",
+      "created_at": "2026-12-26T21:59:39Z",
+      "run_started_at": "2026-12-26T21:59:39Z",
+      "updated_at": "2026-12-26T22:02:33Z",
+      "html_url": "https://github.com/xgreenx/co/actions/runs/52014817763",
+      "head_repository": {
+        "full_name": "xgreenx/co"
+      },
+      "repository": {
+        "full_name": "xgreenx/co"
+      }
+    },
+    {
+      "id": 52013683523,
+      "name": "Callers",
+      "path": ".github/workflows/callers.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "skipped",
+      "run_attempt": 1,
+      "head_branch": "whole-runs-at-github",
+      "head_sha": "f77ad504d8f051647a0d212bae114783dab2a4ec",
+      "created_at": "2026-12-26T21:49:27Z",
+      "run_started_at": "2026-12-26T21:49:27Z",
+      "updated_at": "2026-12-26T21:49:28Z",
+      "html_url": "https://github.com/xgreenx/co/actions/runs/52013683523",
+      "head_repository": {
+        "full_name": "xgreenx/co"
+      },
+      "repository": {
+        "full_name": "xgreenx/co"
+      }
+    },
+    {
+      "id": 52013683548,
+      "name": "CI",
+      "path": ".github/workflows/ci.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "head_branch": "whole-runs-at-github",
+      "head_sha": "f77ad504d8f051647a0d212bae114783dab2a4ec",
+      "created_at": "2026-12-26T21:49:27Z",
+      "run_started_at": "2026-12-26T21:49:27Z",
+      "updated_at": "2026-12-26T21:49:35Z",
+      "html_url": "https://github.com/xgreenx/co/actions/runs/52013683548",
+      "head_repository": {
+        "full_name": "xgreenx/co"
+      },
+      "repository": {
+        "full_name": "xgreenx/co"
+      }
+    },
+    {
+      "id": 52013683538,
+      "name": "Joined",
+      "path": ".github/workflows/joined.yml",
+      "event": "pull_request",
+      "status": "completed",
+      "conclusion": "skipped",
+      "run_attempt": 1,
+      "head_branch": "whole-runs-at-github",
+      "head_sha": "f77ad504d8f051647a0d212bae114783dab2a4ec",
+      "created_at": "2026-12-26T21:49:27Z",
+      "run_started_at": "2026-12-26T21:49:27Z",
+      "updated_at": "2026-12-26T21:49:28Z",
+      "html_url": "https://github.com/xgreenx/co/actions/runs/52013683538",
+      "head_repository": {
+        "full_name": "xgreenx/co"
+      },
+      "repository": {
+        "full_name": "xgreenx/co"
+      }
+    }
+  ]
+}

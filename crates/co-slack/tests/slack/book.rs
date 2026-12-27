@@ -1,11 +1,21 @@
 //! The record: what a restart finds, what is kept, and what a death in the middle of a line leaves.
 
-use std::fs::{self, File};
-use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
+};
 
 use co_core::At;
-use co_slack::{Book, BookError, ChatStep, Heard};
+use co_slack::{
+    Book,
+    BookError,
+    ChatStep,
+    Heard,
+};
 use tempfile::TempDir;
 
 const MAY: &str = "2026-05-04T08:15:00+00:00";
@@ -69,7 +79,8 @@ fn a_line_that_a_death_cut_short_goes_and_the_next_one_stands_alone() {
     folder.book(MAY).take(&message, at(MAY)).expect("written");
     let mut file = File::options().append(true).open(&path).expect("the file");
     // The first of the two bytes of a letter.
-    file.write_all(b"{\"v\":1,\"words\":\"\xd0").expect("written");
+    file.write_all(b"{\"v\":1,\"words\":\"\xd0")
+        .expect("written");
 
     let mut book = folder.book(MAY);
     book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY))
@@ -84,7 +95,10 @@ fn a_line_that_is_no_record_is_told_and_nothing_is_lost_over_it() {
     let path = folder.path().join("record.jsonl");
     fs::write(&path, "{\"v\":2}\n").expect("written");
     let refused = Book::open(folder.path(), at(MAY));
-    assert!(matches!(refused, Err(BookError::Line { line: 1, .. })), "{refused:?}");
+    assert!(
+        matches!(refused, Err(BookError::Line { line: 1, .. })),
+        "{refused:?}"
+    );
     assert_eq!(fs::read_to_string(&path).expect("the file"), "{\"v\":2}\n");
 }
 
@@ -94,9 +108,11 @@ fn a_message_goes_after_thirty_days() {
     let (old, new) = (heard("1760000000.000100"), heard("1760000001.000100"));
     let mut book = folder.book(MAY);
     book.take(&old, at(MAY)).expect("written");
-    book.take(&new, at("2026-05-20T08:15:00+00:00")).expect("written");
+    book.take(&new, at("2026-05-20T08:15:00+00:00"))
+        .expect("written");
     drop(book);
-    let written = || fs::read_to_string(folder.path().join("record.jsonl")).expect("the file");
+    let written =
+        || fs::read_to_string(folder.path().join("record.jsonl")).expect("the file");
 
     drop(folder.book("2026-06-03T08:14:59+00:00"));
     assert_eq!(written().lines().count(), 2);
@@ -108,7 +124,8 @@ fn a_message_goes_after_thirty_days() {
     ));
 
     // What is written after a deletion stands in the same file.
-    book.step(&new.message(), ChatStep::Handed, at(MAY)).expect("written");
+    book.step(&new.message(), ChatStep::Handed, at(MAY))
+        .expect("written");
     assert_eq!(written().lines().count(), 2);
 }
 
@@ -125,10 +142,12 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     let mut book = folder.book("2026-05-20T08:15:00+00:00");
     assert!(!book.take(&message, at(MAY)).expect("read").is_fresh());
     assert_eq!(book.unfinished().count(), 0);
-    let answered = book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY));
+    let answered =
+        book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY));
     assert!(matches!(answered, Err(BookError::Unheard)), "{answered:?}");
     assert!(!book.forget(&message.message()).expect("nothing to write"));
-    let written = || fs::read_to_string(folder.path().join("record.jsonl")).expect("the file");
+    let written =
+        || fs::read_to_string(folder.path().join("record.jsonl")).expect("the file");
     for gone in ["U0ADA", "Why", "thread"] {
         assert!(!written().contains(gone), "{gone}: {}", written());
     }
@@ -150,7 +169,10 @@ fn a_deletion_the_disk_refuses_is_refused_each_time() {
     fs::create_dir_all(taken.join("in-it")).expect("a folder");
     for _ in 0..2 {
         let refused = book.forget(&message.message());
-        assert!(matches!(refused, Err(BookError::Disk { .. })), "{refused:?}");
+        assert!(
+            matches!(refused, Err(BookError::Disk { .. })),
+            "{refused:?}"
+        );
     }
     fs::remove_dir_all(&taken).expect("gone");
     assert!(book.forget(&message.message()).expect("written"));
@@ -162,21 +184,31 @@ fn a_clock_set_back_parts_no_message() {
     let (old, message) = (heard("1760000000.000100"), heard("1760000001.000100"));
     let mut book = folder.book(MAY);
     book.take(&old, at(MAY)).expect("written");
-    book.take(&message, at("2026-05-20T08:15:00+00:00")).expect("written");
+    book.take(&message, at("2026-05-20T08:15:00+00:00"))
+        .expect("written");
     let before = at("2026-05-20T08:14:00+00:00");
     book.step(&message.message(), ChatStep::Done { answer: None }, before)
         .expect("written");
     drop(book);
     // The first opening writes the file anew, the second reads that.
     drop(folder.book("2026-06-03T08:15:00+00:00"));
-    assert_eq!(folder.book("2026-06-03T08:15:00+00:00").unfinished().count(), 0);
+    assert_eq!(
+        folder
+            .book("2026-06-03T08:15:00+00:00")
+            .unfinished()
+            .count(),
+        0
+    );
 }
 
 #[test]
 fn one_program_at_a_time_holds_the_record() {
     let folder = TempDir::new().expect("a folder");
     let first = folder.book(MAY);
-    assert!(matches!(Book::open(folder.path(), at(MAY)), Err(BookError::Held(_))));
+    assert!(matches!(
+        Book::open(folder.path(), at(MAY)),
+        Err(BookError::Held(_))
+    ));
     drop(first);
     folder.book(MAY);
 }

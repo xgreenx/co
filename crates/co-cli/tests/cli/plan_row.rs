@@ -1,0 +1,226 @@
+//! `co plan row`: one row of a plan is changed or added over the plan as it stands, by the checks of the whole file.
+
+use crate::company::Desk;
+
+const HEAD: &str = "# The plan\n\n| task | owner | files it owns | after | points | state |\n|---|---|---|---|---|---|\n";
+const FEE: &str = "| **Fee:** what a sale costs \\| in cents | free (developer) | `fee.rs` |  | 3 | open |\n";
+const PAGE: &str = "| Page: its part | dry-developer | `page.rs` | Fee | 2 | open |\n";
+const TAIL: &str = "\nA word on the whole plan.\n";
+
+/// A desk whose task has two rows.
+struct TwoRows(Desk);
+
+impl TwoRows {
+    fn new() -> TwoRows {
+        let desk = Desk::new();
+        desk.plans(&[HEAD, FEE, PAGE, TAIL].concat());
+        TwoRows(desk)
+    }
+
+    /// The same, where a repository holds designs.
+    fn designing() -> TwoRows {
+        let desk = TwoRows::new();
+        desk.0.routes(
+            "[[review.path]]",
+            "[[review.path]]\nrepo = \"acme/designs\"\nglobs = [\"designs/**\"]\nimportance = \"security\"\n\n[[review.path]]",
+        );
+        desk
+    }
+
+    /// `co plan row <task>/<row> <args>` by `key`: why it is refused.
+    fn row(&self, key: &str, row: &str, args: &[&str]) -> Option<String> {
+        let row = format!("{}/{row}", self.0.task());
+        let line = [&["plan", "row", &row][..], args].concat();
+        self.0.runs(key, &line).err().map(|why| why.to_string())
+    }
+}
+
+/// Breaks: write another row too, or the bars of a cell anew; or put the text behind another cell.
+#[test]
+fn the_cells_of_one_row_change_and_every_other_line_stays() {
+    let desk = TwoRows::new();
+    let args = [
+        "--set",
+        "points=5",
+        "--set",
+        "Files=`fee.rs`, `rate.rs`",
+        "--add",
+        "Rates | too.",
+    ];
+    assert_eq!(desk.row("team-lead", "Fee", &args), None);
+    let fee = "| **Fee:** what a sale costs \\| in cents Rates \\| too. | free (developer) | `fee.rs`, `rate.rs` |  | 5 | open |\n";
+    assert_eq!(desk.0.plan(), [HEAD, fee, PAGE, TAIL].concat());
+
+    assert_eq!(
+        desk.row(
+            "team-lead",
+            "Page",
+            &["--set", "after=", "--set", "state=held (until run 128)"]
+        ),
+        None
+    );
+    let page =
+        "| Page: its part | dry-developer | `page.rs` |  | 2 | held (until run 128) |\n";
+    assert_eq!(desk.0.plan(), [HEAD, fee, page, TAIL].concat());
+}
+
+/// Breaks: write the row at the end; leave its state empty; or take a name the plan has.
+#[test]
+fn a_new_row_stands_open_below_the_one_named() {
+    let desk = TwoRows::new();
+    let args = [
+        "--below",
+        "Fee",
+        "--add",
+        "what a buyer sees.",
+        "--set",
+        "owner=free (developer)",
+        "--set",
+        "points=1",
+    ];
+    assert_eq!(desk.row("team-lead", "Menu", &args), None);
+    let menu = "| Menu: what a buyer sees. | free (developer) |  |  | 1 | open |\n";
+    let stands = [HEAD, FEE, menu, PAGE, TAIL].concat();
+    assert_eq!(desk.0.plan(), stands);
+    let why = desk.row("team-lead", "Menu", &args).expect("a refusal");
+    assert!(why.contains("has a row `Menu`"), "{why}");
+    assert_eq!(desk.0.plan(), stands);
+}
+
+/// Breaks: write past the checks of the whole file; let any member write; or guess a row or a column.
+#[test]
+fn what_the_whole_file_may_not_say_no_row_says() {
+    let desk = TwoRows::new();
+    let before = desk.0.plan();
+    for (key, name, args, told) in [
+        (
+            "team-lead",
+            "Fee",
+            &["--set", "state=done"][..],
+            "co finish",
+        ),
+        ("team-lead", "Fee", &["--set", "after=Nobody"], "Nobody"),
+        ("team-lead", "Fee", &["--set", "points=4"], "points"),
+        (
+            "team-lead",
+            "Fee",
+            &["--set", "colour=blue"],
+            "files it owns",
+        ),
+        ("team-lead", "Till", &["--set", "points=2"], "0 rows `Till`"),
+        (
+            "team-lead",
+            "Menu",
+            &["--below", "Till", "--add", "a menu"],
+            "0 rows `Till`",
+        ),
+        (
+            "developer",
+            "Fee",
+            &["--set", "points=2"],
+            "manager or team-lead",
+        ),
+    ] {
+        let why = desk.row(key, name, args).expect("a refusal");
+        assert!(why.contains(told), "{args:?}: {why}");
+        assert_eq!(desk.0.plan(), before, "{args:?}");
+    }
+}
+
+/// Break: write the row past the question on the split of the work.
+#[test]
+fn a_row_split_anew_answers_for_it() {
+    let desk = TwoRows::new();
+    desk.0.routes("asks_split = false", "asks_split = true");
+    let before = desk.0.plan();
+    let why = desk
+        .row("team-lead", "Fee", &["--set", "points=5"])
+        .expect("a refusal");
+    assert!(why.contains("--split-file"), "{why}");
+    assert_eq!(desk.0.plan(), before);
+    assert_eq!(desk.row("team-lead", "Fee", &["--add", "In cents."]), None);
+    let split = desk.0.saved(
+        "split.md",
+        "first = \"Fee\"\nbeside = \"nothing\"\ntests = \"dry-peer\"\n",
+    );
+    assert_eq!(
+        desk.row(
+            "team-lead",
+            "Fee",
+            &["--set", "points=5", "--split-file", &split]
+        ),
+        None
+    );
+}
+
+/// Breaks: write a row of 13 points and ask nobody to design it, or do so where the heading has a capital; ask it of one of
+/// 8, of one that somebody builds, or where no repository holds designs; or write the row before a role is refused.
+#[test]
+fn a_large_row_names_who_designs_it() {
+    let desk = TwoRows::new();
+    let large = ["--set", "points=13"];
+    let roled = [&large[..], &["--role", "architect"]].concat();
+    let before = desk.0.plan();
+    let why = desk.row("team-lead", "Fee", &roled).expect("a refusal");
+    assert!(why.contains("no repository for designs"), "{why}");
+    assert_eq!(desk.0.plan(), before);
+    assert_eq!(desk.row("team-lead", "Fee", &large), None);
+
+    let desk = TwoRows::designing();
+    let before = desk.0.plan();
+    for large in [large, ["--set", "Points=13"]] {
+        let why = desk.row("team-lead", "Page", &large).expect("a refusal");
+        assert!(why.contains("--role architect"), "{why}");
+        assert_eq!(desk.0.plan(), before);
+    }
+    let small = ["--set", "points=8"];
+    assert_eq!(desk.row("team-lead", "Page", &small), None);
+    let built = PAGE.replace(
+        "dry-developer",
+        "dry-developer (took; was free (developer))",
+    );
+    desk.0.plans(&[HEAD, FEE, &built, TAIL].concat());
+    assert_eq!(desk.row("team-lead", "Page", &large), None);
+}
+
+/// No command of a test reaches GitHub, so the design stops there, behind the row. Breaks: open no design; or write the row
+/// before a role that writes none is refused.
+#[test]
+fn a_large_row_is_written_and_then_its_design_opens() {
+    let desk = TwoRows::designing();
+    let roled = |role| ["--set", "points=13", "--role", role];
+    let before = desk.0.plan();
+    let why = desk.row("team-lead", "Page", &roled("cook"));
+    let why = why.expect("a refusal");
+    assert!(why.contains("\"cook\" is no role"), "{why}");
+    assert_eq!(desk.0.plan(), before);
+
+    let why = desk.row("team-lead", "Page", &roled("architect"));
+    let why = why.expect("no GitHub");
+    assert!(
+        why.contains("is written and its design is not open"),
+        "{why}"
+    );
+    let large = PAGE.replace("| 2 |", "| 13 |");
+    assert_eq!(desk.0.plan(), [HEAD, FEE, &large, TAIL].concat());
+}
+
+/// Breaks: ask for a second design of a row whose design is open, or merged; or write the row before a role is refused there.
+#[test]
+fn a_row_with_a_design_is_asked_for_no_other() {
+    const DESIGN: &str = "https://github.com/acme/designs/pull/7";
+    let desk = TwoRows::designing();
+    desk.0.designed(DESIGN, "Page");
+    for (points, merged) in [("points=13", false), ("points=21", true)] {
+        if merged {
+            desk.0.settled(DESIGN);
+        }
+        let before = desk.0.plan();
+        let roled = ["--set", points, "--role", "architect"];
+        let why = desk.row("team-lead", "Page", &roled).expect("a refusal");
+        assert!(why.contains(&format!("has its design: {DESIGN}")), "{why}");
+        assert_eq!(desk.0.plan(), before);
+        assert_eq!(desk.row("team-lead", "Page", &roled[..2]), None);
+        assert_ne!(desk.0.plan(), before);
+    }
+}

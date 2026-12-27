@@ -1,3 +1,5 @@
+# The workflows whose runs deploy something: how each run ended stands in its task's log.
+
 # The workflows whose runs deploy something. How each run ended stands in the log of the task it belongs to: the task of
 # the member that started it, else the one that links the pull request its commit came with. `events` are those whose runs
 # deploy; a run of any other, such as a pull request's check, is no deployment.

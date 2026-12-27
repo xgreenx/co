@@ -1,17 +1,42 @@
 //! A woken claude's environment, an allowlist, and how a wake is known by it.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
+use std::{
+    cell::{
+        Cell,
+        RefCell,
+    },
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Write,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+};
 
-use co_core::SessionRecord;
-use co_core::{HOST_SESSION, Pid, SessionRecords, Sessions};
-use co_messages::envelope::COMPACT_WINDOW;
-use co_staff::wake::{CLAUDE_CHILD, WakeEnv};
-use co_staff::wakes::{Kernel, Processes, Wakes};
+use co_core::{
+    CLAUDE_CHILD,
+    HOST_SESSION,
+    Pid,
+    SessionRecord,
+    SessionRecords,
+    Sessions,
+};
+use co_staff::{
+    wake::WakeEnv,
+    wakes::{
+        Kernel,
+        Processes,
+        Wakes,
+    },
+};
 use co_sys::Entry;
 use tempfile::TempDir;
 
@@ -28,7 +53,7 @@ fn a_wake_keeps_where_it_runs_and_none_of_the_watchers_secrets() {
     .into_iter()
     .map(|(k, v)| (k.into(), v.into()))
     .collect();
-    let env = WakeEnv::of("local_dev2", parent);
+    let env = WakeEnv::of("local_dev2", Some(400_000), parent);
     let mut command = Command::new("/usr/bin/env");
     env.apply(&mut command);
     let out = command.output().expect("env runs");
@@ -38,13 +63,14 @@ fn a_wake_keeps_where_it_runs_and_none_of_the_watchers_secrets() {
         .filter_map(|line| line.split_once('='))
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
-    let compact = COMPACT_WINDOW.to_string();
     let expected: BTreeMap<String, String> = [
         ("HOME", "/Users/someone"),
         ("PATH", "/usr/bin:/bin"),
+        ("HTTPS_PROXY", "http://127.0.0.1:8080"),
+        ("NODE_EXTRA_CA_CERTS", "/Users/someone/.proxy/ca.pem"),
         ("CLAUDE_CODE_HOST_SESSION_ID", "local_dev2"),
         ("CO_WATCHER_WAKE", "1"),
-        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", compact.as_str()),
+        ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400000"),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -55,7 +81,7 @@ fn a_wake_keeps_where_it_runs_and_none_of_the_watchers_secrets() {
 #[test]
 fn a_wake_is_known_by_the_environment_its_claude_started_with() {
     let mut command = Command::new("/usr/bin/env");
-    WakeEnv::of("local_peer", []).apply(&mut command);
+    WakeEnv::of("local_peer", None, []).apply(&mut command);
     let mine: BTreeMap<String, String> = command
         .get_envs()
         .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
@@ -85,7 +111,9 @@ impl Records {
     }
 
     fn all(&self) -> Sessions {
-        SessionRecords(self.0.path().to_owned()).all().expect("the records")
+        SessionRecords(self.0.path().to_owned())
+            .all()
+            .expect("the records")
     }
 
     /// Records process `pid`, started at `started`, as claude records a session.
@@ -103,7 +131,8 @@ impl Records {
     /// A recorded session process: this test binary again, running `session_child`, its environment `env` or the
     /// test's own.
     fn session(&self, env: Option<WakeEnv>) -> Child {
-        let mut command = Command::new(std::env::current_exe().expect("this test binary"));
+        let mut command =
+            Command::new(std::env::current_exe().expect("this test binary"));
         command
             .args([
                 "--ignored",
@@ -129,7 +158,10 @@ impl Records {
             );
         }
         let pid = Pid(i32::try_from(child.id()).expect("a pid"));
-        self.keep(child.id(), &pid.read().expect("its process").start().started);
+        self.keep(
+            child.id(),
+            &pid.read().expect("its process").start().started,
+        );
         child
     }
 }
@@ -151,9 +183,12 @@ fn a_wake_runs_while_a_live_session_process_started_with_its_environment() {
         !wakes.runs("local_peer", &records.all()),
         "a session with no wake's environment"
     );
-    let mut woken = records.session(Some(WakeEnv::of("local_peer", [])));
+    let mut woken = records.session(Some(WakeEnv::of("local_peer", None, [])));
     assert!(wakes.runs("local_peer", &records.all()));
-    assert!(!wakes.runs("local_other", &records.all()), "another member's wake");
+    assert!(
+        !wakes.runs("local_other", &records.all()),
+        "another member's wake"
+    );
     let pid = woken.id();
     records.keep(pid, "Thu Jan  1 00:00:00 1970");
     assert!(
@@ -162,7 +197,10 @@ fn a_wake_runs_while_a_live_session_process_started_with_its_environment() {
     );
     woken.kill().expect("a kill");
     woken.wait().expect("reaped");
-    assert!(!wakes.runs("local_peer", &records.all()), "its process is gone");
+    assert!(
+        !wakes.runs("local_peer", &records.all()),
+        "its process is gone"
+    );
     plain.kill().expect("a kill");
     plain.wait().expect("reaped");
 }
@@ -203,11 +241,15 @@ fn a_process_s_environment_is_read_once_across_looks() {
     let counted = Counted::default();
     let wakes = Wakes::reading(&counted);
     let mut plain = records.session(None);
-    let mut woken = records.session(Some(WakeEnv::of("local_peer", [])));
+    let mut woken = records.session(Some(WakeEnv::of("local_peer", None, [])));
     assert!(wakes.runs("local_peer", &records.all()));
     assert!(!wakes.runs("local_other", &records.all()));
     assert!(wakes.runs("local_peer", &records.all()));
-    assert_eq!(counted.reads.get(), 2, "one read for each of the two processes");
+    assert_eq!(
+        counted.reads.get(),
+        2,
+        "one read for each of the two processes"
+    );
     for child in [&mut woken, &mut plain] {
         child.kill().expect("a kill");
         child.wait().expect("reaped");
@@ -221,11 +263,15 @@ fn an_exec_has_its_environment_read_again() {
     let records = Records::new();
     let counted = Counted::default();
     let wakes = Wakes::reading(&counted);
-    let mut woken = records.session(Some(WakeEnv::of("local_peer", [])));
+    let mut woken = records.session(Some(WakeEnv::of("local_peer", None, [])));
     assert!(wakes.runs("local_peer", &records.all()));
     *counted.name.borrow_mut() = Some("exec-ed".to_owned());
     assert!(wakes.runs("local_peer", &records.all()));
-    assert_eq!(counted.reads.get(), 2, "the new image's environment is read");
+    assert_eq!(
+        counted.reads.get(),
+        2,
+        "the new image's environment is read"
+    );
     woken.kill().expect("a kill");
     woken.wait().expect("reaped");
 }
@@ -238,7 +284,7 @@ fn an_environment_that_did_not_read_is_read_at_the_next_look() {
     let counted = Counted::default();
     counted.refused.set(1);
     let wakes = Wakes::reading(&counted);
-    let mut woken = records.session(Some(WakeEnv::of("local_peer", [])));
+    let mut woken = records.session(Some(WakeEnv::of("local_peer", None, [])));
     assert!(
         !wakes.runs("local_peer", &records.all()),
         "its environment did not read"

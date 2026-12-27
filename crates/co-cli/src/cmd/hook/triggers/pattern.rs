@@ -19,8 +19,17 @@ pub struct Pattern {
 
 impl Pattern {
     /// The pattern of these regular expressions.
-    pub fn new(find: &str, also: &[String], unless: &[String]) -> Result<Pattern, regex::Error> {
-        let all = |texts: &[String]| texts.iter().map(|text| Regex::new(text)).collect::<Result<_, _>>();
+    pub fn new(
+        find: &str,
+        also: &[String],
+        unless: &[String],
+    ) -> Result<Pattern, regex::Error> {
+        let all = |texts: &[String]| {
+            texts
+                .iter()
+                .map(|text| Regex::new(text))
+                .collect::<Result<_, _>>()
+        };
         Ok(Pattern {
             find: Regex::new(find)?,
             also: all(also)?,
@@ -30,7 +39,9 @@ impl Pattern {
 
     /// Whether `text` holds it.
     pub(crate) fn is_in(&self, text: &str) -> bool {
-        iter::once(&self.find).chain(&self.also).all(|held| held.is_match(text))
+        iter::once(&self.find)
+            .chain(&self.also)
+            .all(|held| held.is_match(text))
             && !self.unless.iter().any(|barred| barred.is_match(text))
     }
 }
@@ -65,7 +76,9 @@ impl TryFrom<Written> for Pattern {
     fn try_from(written: Written) -> Result<Pattern, regex::Error> {
         match written {
             Written::Plain(find) => Pattern::new(&find, &[], &[]),
-            Written::Narrowed(Narrowed { find, also, unless }) => Pattern::new(&find, &also, &unless),
+            Written::Narrowed(Narrowed { find, also, unless }) => {
+                Pattern::new(&find, &also, &unless)
+            }
         }
     }
 }

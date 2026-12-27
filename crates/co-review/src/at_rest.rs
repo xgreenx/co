@@ -1,19 +1,43 @@
 //! What a member that comes to rest left with nobody: a question that holds no reader, and a row it began that nothing
 //! moves on.
 
-use std::collections::{BTreeSet, HashMap};
-use std::fmt;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, TaskId};
+use co_core::{
+    At,
+    TaskId,
+    daemon::Route,
+};
 use co_messages::messages::record::MessageId;
-use co_store::Label;
-use co_store::roster::{Member, Roster};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    Label,
+    roster::{
+        Member,
+        Roster,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::free::FreeRow;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    free::FreeRow,
+};
 
 /// So long nothing already said to a member is said again: what held its row may be another thing by then.
 const SAID: SignedDuration = SignedDuration::from_hours(1);
@@ -73,7 +97,8 @@ impl Heard {
         let said = self.0.entry(given.member).or_default();
         said.unheld = given.unheld.or(said.unheld);
         said.rows.retain(|_, at| now.duration_since(*at) < SAID);
-        said.rows.extend(given.rows.into_iter().map(|row| (row, now)));
+        said.rows
+            .extend(given.rows.into_iter().map(|row| (row, now)));
     }
 }
 
@@ -122,38 +147,57 @@ impl fmt::Display for AtRest {
                  `co msg send {to} --body-file -`."
             )?;
         }
-        for FreeRow { task, row } in &self.rows {
+        for FreeRow { task, row, .. } in &self.rows {
             let label = Label::from(row.label.as_str());
             writeln!(
                 f,
                 "{task} {}, which you took, has no open request, no run and nothing it waits for: {}. Go on with it, or \
-                 say what holds it: send that as an ask, or let the row go with `co leave {task}/{} \"<question>\"`.",
+                 say what holds it: send that as an ask, or let the row go with `co leave {task}/{id} \"<question>\"`. If \
+                 you can't get to it, give it back: `co leave {task}/{id} --back \"<why>\"`.",
                 row.id(),
                 label.name,
-                row.id()
+                id = row.id()
             )?;
         }
         f.write_str("If neither fits, or a command of yours still works on it, end your turn: it ends then.")
     }
 }
 
+/// What moves a member's rows on beside its own work, so none of them is its to start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moves {
+    /// The tasks for which a run of its own waits or goes on, or a question it asked is open.
+    pub tasks: BTreeSet<TaskId>,
+    /// Whether a run of its own names no task, so it may be for any of its rows.
+    pub any: bool,
+    /// When it sent the last ask that somebody owes it an answer to.
+    pub asked: Option<At>,
+}
+
+impl Moves {
+    /// Whether it moves on `one`, which its member took at `taken`, none for a row nobody took: whoever owes the member
+    /// an answer to an ask since then does.
+    pub(crate) fn on(&self, one: &FreeRow, taken: Option<At>) -> bool {
+        let answers =
+            taken.is_some_and(|taken| self.asked.is_some_and(|asked| taken <= asked));
+        self.any || answers || self.tasks.iter().any(|task| task.as_str() == one.task)
+    }
+}
+
 impl Company<'_> {
-    /// The rows `member` took that it can work on now and that nothing moves on: none with an open request or a wait,
-    /// none of the tasks `moved`, which something else moves on, and none taken before it sent, at `asked`, the last
-    /// ask that somebody owes it an answer to.
+    /// The rows `member` took that it can work on now and that nothing moves on: none with an open request or a wait, and
+    /// none that one of `moves` is for.
     pub fn standing_still(
         &self,
         member: &Member,
         roster: &Roster,
-        moved: &BTreeSet<TaskId>,
-        asked: Option<At>,
+        moves: &Moves,
     ) -> Result<Vec<FreeRow>, CompanyError> {
-        let board = self.board(roster, self.store.now())?;
+        let board = self.board(roster)?;
         let mut rows = board.to_start(member);
         rows.retain(|begun| {
             let take = board.take(begun).filter(|take| take.name == member.name);
-            take.is_some_and(|take| asked.is_none_or(|asked| asked < take.at))
-                && !moved.iter().any(|task| task.as_str() == begun.task)
+            take.is_some_and(|take| !moves.on(begun, Some(take.at)))
         });
         Ok(rows)
     }

@@ -2,12 +2,44 @@
 
 use std::error::Error;
 
-use co_core::{Approvals, At, HookRoom, NoteId, Refusal};
-use co_ledger::notes::{
-    AnyOf, End, Ending, Event, Form, How, Known, Line, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
-    Source, Standing, State, Text, TextError, Topic, Touch, Without,
+use co_core::{
+    Approvals,
+    At,
+    HookRoom,
+    NoteId,
+    Refusal,
 };
-use co_ledger::{LogError, Signature};
+use co_ledger::{
+    LogError,
+    Signature,
+    notes::{
+        AnyOf,
+        End,
+        Ending,
+        Event,
+        Form,
+        How,
+        Known,
+        Line,
+        Move,
+        Moving,
+        Needed,
+        NoForm,
+        Notes,
+        On,
+        Place,
+        Program,
+        Shown,
+        Source,
+        Standing,
+        State,
+        Text,
+        TextError,
+        Topic,
+        Touch,
+        Without,
+    },
+};
 use co_store::log::LogRow as _;
 
 use crate::decisions::approvals;
@@ -116,7 +148,8 @@ impl Log {
 
     /// The note a change returns, its line appended; the log read again holds the same.
     fn kept(&mut self, (standing, line): (Standing, Line)) -> NoteId {
-        self.text.push_str(&format!("{}\n", line.line().expect("a line")));
+        self.text
+            .push_str(&format!("{}\n", line.line().expect("a line")));
         let id = standing.note.id;
         assert_eq!(self.notes().note(id).ok(), Some(&standing));
         id
@@ -124,7 +157,9 @@ impl Log {
 
     fn add(&mut self, form: Form) -> Result<NoteId, Refusal> {
         let checked = form.checked(&self.approvals)?;
-        let added = self.notes().add(checked, "dev-1", Some("T-0036".into()), now())?;
+        let added = self
+            .notes()
+            .add(checked, "dev-1", Some("T-0036".into()), now())?;
         Ok(self.kept(added))
     }
 
@@ -133,8 +168,17 @@ impl Log {
             to,
             because: "read against main",
         };
-        let moved = self.notes().move_to(id, moving, reader(), &self.approvals)?;
+        let moved = self
+            .notes()
+            .move_to(id, moving, reader(), &self.approvals)?;
         Ok(self.kept(moved))
+    }
+
+    fn give(&mut self, id: NoteId, event: Event) -> Result<NoteId, Refusal> {
+        let given = self
+            .notes()
+            .give_moment(id, event, reader(), &self.approvals)?;
+        Ok(self.kept(given))
     }
 
     /// A note on [`form`] that went live.
@@ -147,9 +191,12 @@ impl Log {
         self.notes().note(id).expect("the note").state
     }
 
-    /// The ids of the live notes.
+    /// The ids of the shown notes.
     fn shown(&self) -> Vec<NoteId> {
-        self.notes().live().map(|standing| standing.note.id).collect()
+        self.notes()
+            .shown()
+            .map(|standing| standing.note.id)
+            .collect()
     }
 }
 
@@ -169,35 +216,25 @@ fn a_note_is_shown_from_the_reader_s_yes_until_it_waits_or_ends() -> Outcome {
     Ok(())
 }
 
-/// Breaks: read what its writer named, or drop the topic while the note waits, and an event the reader turned down still speaks.
+/// Breaks: read what its writer named, or drop the topic while the note waits, and an event the reader turned down still
+/// speaks.
 #[test]
-fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
+fn a_note_whose_event_its_reader_turned_down_is_shown_to_nobody() -> Outcome {
     let mut log = Log::new();
     let topic = Topic {
         topic: "Merges".into(),
         question: "Who merges a pull request?".into(),
     };
-    let needed = |log: &Log, id: NoteId| log.notes().note(id).expect("the note").needed().clone();
-    let id = log.live(form())?;
-    assert_eq!(needed(&log, id), form().needed);
-    let to = Move::Live {
-        topic: Some(topic.clone()),
+    let under = |topic: Topic| Move::Live {
+        topic: Some(topic),
         found: None,
         text: None,
     };
-    log.move_to(id, to)?;
-    assert_eq!(
-        (needed(&log, id), log.shown()),
-        (Needed::Topic(topic.clone()), vec![id])
-    );
-    assert!(log.move_to(id, LIVE).is_err(), "it goes by the reader again");
+    let needed =
+        |log: &Log, id: NoteId| log.notes().note(id).expect("the note").needed().clone();
+    let id = log.live(form())?;
+    assert_eq!((needed(&log, id), log.shown()), (form().needed, vec![id]));
     log.move_to(id, Move::Waiting)?;
-    log.move_to(id, LIVE)?;
-    assert_eq!(
-        needed(&log, id),
-        Needed::Topic(topic.clone()),
-        "its event stays turned down"
-    );
     let poor = [
         Topic {
             question: " ".into(),
@@ -205,22 +242,100 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
         },
         Topic {
             topic: format!("ghp_{}", "a1B2".repeat(9)),
-            ..topic
+            ..topic.clone()
         },
     ];
     for topic in poor {
-        assert!(
-            log.move_to(
-                id,
-                Move::Live {
-                    topic: Some(topic),
-                    found: None,
-                    text: None
-                }
-            )
-            .is_err()
-        );
+        assert!(log.move_to(id, under(topic)).is_err());
     }
+    log.move_to(id, under(topic.clone()))?;
+    assert_eq!(
+        (needed(&log, id), log.shown()),
+        (Needed::Topic(topic.clone()), vec![])
+    );
+    assert!(
+        log.move_to(id, LIVE).is_err(),
+        "it goes by the reader again"
+    );
+    log.move_to(id, Move::Waiting)?;
+    log.move_to(id, LIVE)?;
+    assert_eq!(
+        needed(&log, id),
+        Needed::Topic(topic),
+        "its event stays turned down"
+    );
+    Ok(())
+}
+
+/// A note under a topic is shown to nobody, whatever reason stands beside it, until a member gives it an event; its
+/// question then finds it. Breaks: show each live note; keep the event that its reader turned down; or take an event for a
+/// note that is over.
+#[test]
+fn a_note_is_shown_once_a_member_gives_it_an_event() -> Outcome {
+    let mut log = Log::new();
+    let topic = Topic {
+        topic: "Merges".into(),
+        question: "Who merges a pull request?".into(),
+    };
+    let Needed::Event(event) = form().needed else {
+        return Err("the form names an event".into());
+    };
+    let id = log.live(Form {
+        needed: Needed::Topic(topic.clone()),
+        ..form()
+    })?;
+    let hidden = |log: &Log| {
+        let notes = log.notes();
+        assert_eq!(notes.live().count(), 1, "it is not gone");
+        log.shown().is_empty()
+            && notes.answering("Who merges a pull request?").is_empty()
+            && notes.topics(&["developer"]).is_empty()
+    };
+    assert!(hidden(&log));
+    let reason = format!(
+        r#"{{"v":1,"kind":"moment","id":"{id}","at":"{}","by":"dev-1","moment":{{"kind":"unseen","why":"a judgement"}}}}"#,
+        now()
+    );
+    log.text.push_str(&format!("{reason}\n"));
+    assert!(hidden(&log), "a reason brings it to nobody");
+    log.give(id, event.clone())?;
+    let notes = log.notes();
+    let standing = notes.note(id)?;
+    assert_eq!(
+        (standing.event(), standing.topic()),
+        (Some(&event), Some(&topic))
+    );
+    let found: Vec<NoteId> = notes
+        .answering("Who merges a pull request?")
+        .iter()
+        .map(|one| one.note.id)
+        .collect();
+    assert_eq!((log.shown(), found), (vec![id], vec![id]));
+    log.move_to(id, Move::Waiting)?;
+    log.move_to(
+        id,
+        Move::Live {
+            topic: Some(topic),
+            found: None,
+            text: None,
+        },
+    )?;
+    assert!(hidden(&log), "its reader turned the event down");
+
+    let secret = AnyOf::try_from(vec![format!("ghp_{}", "a1B2".repeat(9))])?;
+    for has in [
+        Vec::new(),
+        vec![AnyOf::try_from(vec![" ".to_owned()])?],
+        vec![secret],
+    ] {
+        let poor = Event {
+            has,
+            ..event.clone()
+        };
+        assert!(log.give(id, poor.clone()).is_err(), "{poor:?}");
+    }
+    log.move_to(id, Move::Ended { why: Ending::Built })?;
+    assert!(log.give(id, event).is_err(), "it is over");
     Ok(())
 }
 
@@ -232,7 +347,9 @@ fn a_move_that_does_not_follow_the_note_s_state_is_refused() -> Outcome {
     assert!(log.move_to(id, Move::Waiting).is_err());
     log.move_to(id, LIVE)?;
     assert!(log.move_to(id, LIVE).is_err());
-    let refused = Move::Ended { why: Ending::Refused };
+    let refused = Move::Ended {
+        why: Ending::Refused,
+    };
     assert!(
         log.move_to(id, refused).is_err(),
         "the reader refuses a note that waits"
@@ -250,7 +367,12 @@ fn a_replaced_note_is_shown_until_the_new_one_is() -> Outcome {
     let mut log = Log::new();
     let old = log.live(form())?;
     let refused = log.add(touching(How::Replaces, old))?;
-    log.move_to(refused, Move::Ended { why: Ending::Refused })?;
+    log.move_to(
+        refused,
+        Move::Ended {
+            why: Ending::Refused,
+        },
+    )?;
     assert_eq!(log.shown(), [old]);
     let new = log.live(touching(How::Replaces, old))?;
     assert_eq!(log.shown(), [new]);
@@ -268,7 +390,12 @@ fn a_note_replaces_a_live_one_and_extends_one_that_is_not_over() -> Outcome {
     let waiting = log.add(form())?;
     assert!(log.add(touching(How::Replaces, waiting)).is_err());
     log.add(touching(How::Extends, waiting))?;
-    log.move_to(waiting, Move::Ended { why: Ending::Refused })?;
+    log.move_to(
+        waiting,
+        Move::Ended {
+            why: Ending::Refused,
+        },
+    )?;
     assert!(log.add(touching(How::Extends, waiting)).is_err());
     assert!(log.add(touching(How::Extends, "N-0009".parse()?)).is_err());
     let fact = Touch {
@@ -424,7 +551,11 @@ fn a_credential_in_any_field_is_refused_without_its_value() {
     let approvals = approvals();
     for form in leaks {
         let refusal = form.checked(&approvals).expect_err("a credential");
-        assert!(refusal.reason().contains("credential"), "{}", refusal.reason());
+        assert!(
+            refusal.reason().contains("credential"),
+            "{}",
+            refusal.reason()
+        );
         assert!(!refusal.reason().contains(&secret));
     }
 }
@@ -460,11 +591,18 @@ fn a_word_without_a_form_is_none() {
 /// its own.
 #[test]
 fn a_text_is_one_line_of_at_most_four_hundred_characters() -> Outcome {
-    assert_eq!("é".repeat(400).parse::<Text>()?.to_string().chars().count(), 400);
+    assert_eq!(
+        "é".repeat(400).parse::<Text>()?.to_string().chars().count(),
+        400
+    );
     assert_eq!("a".repeat(401).parse::<Text>(), Err(TextError::Long(401)));
     assert_eq!(" \n".parse::<Text>(), Err(TextError::Empty));
     for broken in ["a\nb", "a\u{1b}[1mb", "a\u{2028}b"] {
-        assert_eq!(broken.parse::<Text>(), Err(TextError::Control), "{broken:?}");
+        assert_eq!(
+            broken.parse::<Text>(),
+            Err(TextError::Control),
+            "{broken:?}"
+        );
     }
     Ok(())
 }
@@ -479,7 +617,12 @@ fn a_stored_text_reads_at_any_length_and_a_new_one_does_not() -> Outcome {
     let notes = log.notes();
     let standing = notes.note(id)?;
     assert_eq!(standing.note.form.text.to_string(), long);
-    let refusal = standing.note.form.clone().checked(&log.approvals).expect_err("401");
+    let refusal = standing
+        .note
+        .form
+        .clone()
+        .checked(&log.approvals)
+        .expect_err("401");
     assert!(refusal.reason().contains("401"), "{}", refusal.reason());
     Ok(())
 }
@@ -501,7 +644,11 @@ fn a_reason_with_a_credential_moves_nothing() -> Outcome {
         &log.approvals,
     );
     let refusal = refusal.expect_err("a credential");
-    assert!(refusal.reason().contains("credential"), "{}", refusal.reason());
+    assert!(
+        refusal.reason().contains("credential"),
+        "{}",
+        refusal.reason()
+    );
     assert!(!refusal.reason().contains(&secret));
     Ok(())
 }
@@ -516,7 +663,9 @@ fn the_notes_on_a_source_are_found_by_its_place_until_they_end() -> Outcome {
         quote: "another line".into(),
     };
     let on_flow = log.live(form())?;
-    let decided = Source::Decision { id: "P-0005".parse()? };
+    let decided = Source::Decision {
+        id: "P-0005".parse()?,
+    };
     let on_decision = log.add(Form {
         source: decided.clone(),
         ..form()
@@ -601,7 +750,9 @@ fn an_id_is_given_once() -> Outcome {
     assert_eq!(log.add(form())?.to_string(), "N-0003");
     let line = log.text.lines().next().expect("a line").to_owned();
     let twice = format!("{}{line}\n", log.text);
-    assert!(matches!(twice.parse::<Notes>(), Err(LogError::Repeated { id, .. }) if id == second.to_string()));
+    assert!(
+        matches!(twice.parse::<Notes>(), Err(LogError::Repeated { id, .. }) if id == second.to_string())
+    );
     let (notes, unread) = Notes::readable(&twice);
     assert_eq!((notes.waiting().count(), unread.len()), (2, 1));
     Ok(())
@@ -612,7 +763,12 @@ fn an_id_is_given_once() -> Outcome {
 fn a_note_s_line_keeps_its_form() -> Outcome {
     let mut log = Log::new();
     let id = log.live(form())?;
-    log.move_to(id, Move::Ended { why: Ending::Unhelpful })?;
+    log.move_to(
+        id,
+        Move::Ended {
+            why: Ending::Unhelpful,
+        },
+    )?;
     let lines: Vec<&str> = log.text.lines().collect();
     assert_eq!(
         lines,
@@ -661,7 +817,8 @@ fn a_note_goes_live_with_its_text_put_right() -> Result<(), Refusal> {
     let live = |text: &str| Move::Live {
         topic: None,
         found: None,
-        text: serde_json::from_str(&format!("{text:?}")).expect("a text as the log reads one"),
+        text: serde_json::from_str(&format!("{text:?}"))
+            .expect("a text as the log reads one"),
     };
     let long = "a".repeat(Text::LONGEST + 1);
     let token = format!("ghp_{}", "a1B2".repeat(9));
@@ -670,7 +827,8 @@ fn a_note_goes_live_with_its_text_put_right() -> Result<(), Refusal> {
     }
     log.move_to(id, live("It waits 60 s."))?;
 
-    let text = |log: &Log| Ok::<_, Refusal>(log.notes().note(id)?.note.form.text.to_string());
+    let text =
+        |log: &Log| Ok::<_, Refusal>(log.notes().note(id)?.note.form.text.to_string());
     assert_eq!(text(&log)?, "It waits 60 s.");
     log.move_to(id, Move::Waiting)?;
     log.move_to(id, LIVE)?;
@@ -689,7 +847,9 @@ fn a_question_that_is_an_id_finds_what_rests_on_it() -> Outcome {
         ..form()
     };
     let ruling = |id: &str| Source::Ruling { id: id.to_owned() };
-    let decided = Source::Decision { id: "P-0002".parse()? };
+    let decided = Source::Decision {
+        id: "P-0002".parse()?,
+    };
     let push = log.live(with("Bake once a day.", decided))?;
     let spoken = log.live(with("The oven came with P-0003.", ruling("D-001")))?;
     let ruled = log.live(with("A washed tray dries.", ruling("D-004")))?;
@@ -726,7 +886,10 @@ fn a_question_brings_the_notes_of_its_subject_alone() -> Result<(), Refusal> {
     };
     assert_eq!(found("Where do I bake bread?"), [oven]);
     assert_eq!(found("the oven"), [oven]);
-    assert_eq!(found("May example.org delivery use an older van?"), [delivery]);
+    assert_eq!(
+        found("May example.org delivery use an older van?"),
+        [delivery]
+    );
     for unknown in [
         "How long must one bake a cake?",
         "What do we check before opening?",
@@ -743,18 +906,26 @@ fn a_question_brings_the_notes_of_its_subject_alone() -> Result<(), Refusal> {
 #[test]
 fn the_topics_stay_within_one_hooks_output() -> Result<(), Refusal> {
     let mut log = Log::new();
-    let topic = |topic: String| Form {
-        needed: Needed::Topic(Topic {
+    let mut found_by = |topic: String| {
+        let id = log.add(form())?;
+        let found = Some(Topic {
             topic,
             question: "What holds here?".into(),
-        }),
-        ..form()
+        });
+        log.move_to(
+            id,
+            Move::Live {
+                topic: None,
+                found,
+                text: None,
+            },
+        )
     };
     let kept = "zebra crossings of the lane";
-    log.live(topic(kept.into()))?;
-    log.live(topic(kept.into()))?;
+    found_by(kept.into())?;
+    found_by(kept.into())?;
     for n in 0..90 {
-        log.live(topic(format!("{n} {}", "a long topic of the store ".repeat(5))))?;
+        found_by(format!("{n} {}", "a long topic of the store ".repeat(5)))?;
     }
     let topics = log.notes().topics(&["developer"]);
     let list = topics.within(HookRoom::hook());
@@ -771,6 +942,9 @@ fn the_topics_stay_within_one_hooks_output() -> Result<(), Refusal> {
         list.len()
     );
     assert_eq!(topics.within(HookRoom::endless()).split(", ").count(), 91);
-    assert_eq!(log.notes().topics(&["reviewer"]).within(HookRoom::hook()), "");
+    assert_eq!(
+        log.notes().topics(&["reviewer"]).within(HookRoom::hook()),
+        ""
+    );
     Ok(())
 }

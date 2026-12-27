@@ -1,18 +1,51 @@
 //! A personality remote with one commit, and a company checkout pinned to it, holding the
 //! sample templates and its own origin, so a fetch for a commit it lacks runs and finds nothing, as on GitHub.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    fs,
+    os::unix::fs::{
+        PermissionsExt,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+};
 
-use co_core::{Build, Sha};
-use co_fixtures::Prepared;
-use co_fixtures::github::Repo;
-use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
-use co_github::{Git, GitReads, PinState};
-use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, Pass, Personality, PinStateError, Roles, Served};
+use co_core::{
+    Build,
+    Sha,
+};
+use co_fixtures::{
+    Prepared,
+    github::Repo,
+    roles::{
+        ORG,
+        REVIEWER,
+        ROLES,
+        THINKING,
+    },
+};
+use co_github::{
+    Git,
+    GitReads,
+    PinState,
+};
+use co_roles::roles::{
+    Catalog,
+    Checkout,
+    Compose,
+    EXPORT,
+    KEEP,
+    PROMPTS,
+    Pass,
+    Personality,
+    PinStateError,
+    Roles,
+    Served,
+};
 use tempfile::TempDir;
 
 use super::fixture::Outcome;
@@ -86,6 +119,29 @@ impl Pinned {
         Ok(company)
     }
 
+    /// The same company with the texts in its own repository and no pin, and no `origin` that anything could come from.
+    pub(crate) fn unpinned() -> Outcome<Pinned> {
+        let company = Pinned::open()?;
+        for folder in ["agents", "roles"] {
+            let copied = Command::new("cp")
+                .arg("-R")
+                .arg(company.remote.join(folder))
+                .arg(&company.root)
+                .status()?;
+            assert!(copied.success(), "{folder}");
+        }
+        let pin = format!(
+            "repo = \"ada/personality\"\ncommit = \"{}\"\n",
+            company.commit
+        );
+        company.edit_roles(&pin, "")?;
+        company
+            .root
+            .commit_paths(&["agents", "roles", "build", "docs"], "texts");
+        fs::remove_dir_all(&company.remote)?;
+        Ok(company)
+    }
+
     /// The temporary folder holding the remote and the company.
     pub(crate) fn tmp(&self) -> &Path {
         self.folder.path()
@@ -137,7 +193,8 @@ impl Pinned {
         let personality = self.personality(&catalog);
         personality.sync()?;
         self.compose(&catalog).write(&personality)?;
-        self.root.commit_paths(&["build", "docs", ".claude"], message);
+        self.root
+            .commit_paths(&["build", "docs", ".claude"], message);
         Ok(self.root.head())
     }
 
@@ -146,9 +203,10 @@ impl Pinned {
         Ok(Catalog::load(&Build::at(self.root.join("build")))?)
     }
 
-    /// The personality the catalog pins, fetched from the remote.
+    /// The texts the catalog names, pinned ones fetched from the remote.
     pub(crate) fn personality(&self, catalog: &Catalog) -> Personality {
-        Personality::new(&self.root, catalog.pin.clone(), Some(self.url()))
+        Personality::new(&self.root, catalog.texts.clone(), Some(self.url()))
+            .expect("the version of the texts")
     }
 
     /// The composer of the company's files.
@@ -183,6 +241,20 @@ impl Pinned {
     /// The names in the company's `personality/`, sorted.
     pub(crate) fn exports(&self) -> Outcome<Vec<String>> {
         self.root.join(EXPORT).names()
+    }
+
+    /// The name of the one export of texts, and its file `path`.
+    pub(crate) fn exported(&self, path: &str) -> Outcome<(String, String)> {
+        let names = self.exports()?;
+        let texts: Vec<&String> = names
+            .iter()
+            .filter(|name| *name != KEEP && !name.ends_with(PROMPTS))
+            .collect();
+        let [name] = texts[..] else {
+            return Err(format!("not one export: {names:?}").into());
+        };
+        let file = self.root.join(EXPORT).join(name).join(path);
+        Ok((name.clone(), fs::read_to_string(file)?))
     }
 
     /// A folder outside the checkout with a private file, a script and a role-named file.

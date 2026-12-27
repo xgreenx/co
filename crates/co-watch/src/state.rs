@@ -1,12 +1,20 @@
 //! The watcher's state between passes, kept in one JSON file replaced whole.
 
-use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::{
+    fs,
+    io,
+    path::PathBuf,
+};
 
-use co_core::{IfThere as _, Refuses, Replace as _};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use co_core::{
+    IfThere as _,
+    Refuses,
+    Replace as _,
+};
+use serde::{
+    Serialize,
+    de::DeserializeOwned,
+};
 use thiserror::Error;
 
 /// Why the watcher's state did not read or save.
@@ -40,6 +48,14 @@ pub enum StateError {
 
 impl Refuses for StateError {}
 
+impl StateError {
+    /// Whether `line` of a log tells of a state that did not read, as [`StateError::Read`] and [`StateError::Shape`] do.
+    pub fn unread(line: &str) -> bool {
+        line.split_once("the watcher's state ")
+            .is_some_and(|(_, state)| state.contains(" does not read: "))
+    }
+}
+
 /// A state kept in the JSON file at `path`, and the state last saved there.
 #[derive(Debug)]
 pub struct StateFile<T> {
@@ -51,14 +67,39 @@ impl<T: DeserializeOwned + Default> StateFile<T> {
     /// The state saved at `path`; the default state where none was saved yet.
     pub fn open(path: PathBuf) -> Result<StateFile<T>, StateError> {
         let saved = match fs::read(&path).if_there() {
-            Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|error| StateError::Shape {
-                path: path.clone(),
-                error,
-            })?,
+            Ok(Some(bytes)) => {
+                serde_json::from_slice(&bytes).map_err(|error| StateError::Shape {
+                    path: path.clone(),
+                    error,
+                })?
+            }
             Ok(None) => T::default(),
             Err(error) => return Err(StateError::Read { path, error }),
         };
         Ok(StateFile { path, saved })
+    }
+
+    /// The state saved at `path`. A file that does not read is told to `unread`, then set aside, and the default state
+    /// takes its place.
+    pub(crate) fn open_or_set_aside(
+        path: PathBuf,
+        unread: impl FnOnce(&StateError),
+    ) -> Result<StateFile<T>, StateError> {
+        StateFile::open(path.clone()).or_else(|error| {
+            unread(&error);
+            if let Err(error) = fs::rename(&path, path.with_extension("unread")) {
+                tracing::error!(path = %path.display(), %error, "the state that does not read stands where it was");
+            }
+            StateFile::open(path)
+        })
+    }
+
+    /// The default state, which the next save writes to `path` over what stands there.
+    pub(crate) fn fresh(path: PathBuf) -> StateFile<T> {
+        StateFile {
+            path,
+            saved: T::default(),
+        }
     }
 
     /// The state last saved.
@@ -78,7 +119,8 @@ impl<T: Serialize + PartialEq + Clone> StateFile<T> {
             path: self.path.clone(),
             error,
         };
-        let text = serde_json::to_vec(state).map_err(|error| failed(io::Error::other(error)))?;
+        let text =
+            serde_json::to_vec(state).map_err(|error| failed(io::Error::other(error)))?;
         self.path.replace_with(&text).map_err(failed)?;
         self.saved = state.clone();
         Ok(true)

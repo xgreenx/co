@@ -1,13 +1,23 @@
 //! A job launchd runs in the user's GUI domain, and the process it runs for it now.
 
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    sync::LazyLock,
+    time::Duration,
+};
 
 use nix::unistd::Uid;
 use regex::Regex;
 
-use crate::pattern;
-use crate::process::{Command, CommandRunner, Done, Pid, RunError};
+use crate::{
+    pattern,
+    process::{
+        Command,
+        CommandRunner,
+        Done,
+        Pid,
+        RunError,
+    },
+};
 
 /// The program that asks launchd about a job.
 const LAUNCHCTL: &str = "/bin/launchctl";

@@ -2,13 +2,28 @@
 
 use std::collections::HashMap;
 
-use co_core::{At, PrState, Sha};
+use co_core::{
+    At,
+    PrState,
+    Sha,
+};
 use serde::Deserialize;
 
-use crate::github::graphql::{Author, Fragment, Nodes, PR_BATCH};
-use crate::github::login::Login;
-use crate::github::pull_request::{Asked, Association, Head};
-use crate::github::stamp::Stamp;
+use crate::github::{
+    graphql::{
+        Author,
+        Fragment,
+        Nodes,
+        PR_BATCH,
+    },
+    login::Login,
+    pull_request::{
+        Asked,
+        Association,
+        Head,
+    },
+    stamp::Stamp,
+};
 
 /// One PR of `head.graphql`.
 #[derive(Debug, Deserialize)]

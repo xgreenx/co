@@ -1,17 +1,37 @@
 //! The mailroom shared by the daemon's answers: a waiter wakes on the change it waits for, a deadline ends a wait that
 //! found nothing, and a read answers while an append syncs.
 
-use std::fs::File;
-use std::io;
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    fs::File,
+    io,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{At, Whole as _};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Record, Sent};
-use co_messages::messages::room::Room;
+use co_core::{
+    At,
+    Whole as _,
+};
+use co_messages::messages::{
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    record::{
+        MessageId,
+        Record,
+        Sent,
+    },
+    room::Room,
+};
 use tempfile::TempDir;
 
 const DEV: &str = "local_dev";
@@ -38,13 +58,19 @@ impl Message {
     }
 
     fn id(&self) -> MessageId {
-        format!("M-{:04}", self.0).parse().unwrap_or_else(|e| panic!("{e}"))
+        format!("M-{:04}", self.0)
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Its id, while the developer has it unread in `mailroom`.
     fn unread(&self, mailroom: &Mailroom) -> Option<MessageId> {
         let id = self.id();
-        mailroom.inbox(DEV).unread().any(|sent| sent.id == id).then_some(id)
+        mailroom
+            .inbox(DEV)
+            .unread()
+            .any(|sent| sent.id == id)
+            .then_some(id)
     }
 
     fn record(&self) -> Record {
@@ -87,8 +113,11 @@ fn mailroom() -> (TempDir, Mailroom) {
         tasks: "9a8b7c".into(),
         log: line.into_bytes(),
     };
-    let at = "2026-12-17T19:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"));
-    let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at).unwrap_or_else(|e| panic!("{e}"));
+    let at = "2026-12-17T19:00:00+00:00"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at)
+        .unwrap_or_else(|e| panic!("{e}"));
     (folder, mailroom)
 }
 
@@ -136,7 +165,9 @@ fn a_read_answers_while_an_appends_sync_is_held_and_finds_the_line_after_it() {
     });
     let read = answer.recv_timeout(BOUND);
     go.send(()).unwrap_or_else(|e| panic!("{e}"));
-    let appended = appending.join().unwrap_or_else(|_| panic!("the append panicked"));
+    let appended = appending
+        .join()
+        .unwrap_or_else(|_| panic!("the append panicked"));
     assert_eq!(
         read,
         Ok(None),
@@ -174,7 +205,10 @@ fn a_waiter_wakes_on_the_append_it_waits_for() {
         .recv_timeout(BOUND)
         .unwrap_or_else(|e| panic!("the waiter never woke: {e}"));
     assert_eq!(id, Some(Message::daemon().id()));
-    assert_eq!(room.read(|mailroom| Message(1).unread(mailroom)), Some(Message(1).id()));
+    assert_eq!(
+        room.read(|mailroom| Message(1).unread(mailroom)),
+        Some(Message(1).id())
+    );
 }
 
 #[test]
@@ -234,6 +268,8 @@ fn a_wait_lets_its_held_guard_go_before_the_mailroom_s_lock() {
     go.send(()).unwrap_or_else(|e| panic!("{e}"));
     look.recv_timeout(BOUND)
         .unwrap_or_else(|e| panic!("the look never got the lock: {e}"));
-    let id = waited.join().unwrap_or_else(|_| panic!("the waiter panicked"));
+    let id = waited
+        .join()
+        .unwrap_or_else(|_| panic!("the waiter panicked"));
     assert_eq!(id, Some(Message(1).id()));
 }

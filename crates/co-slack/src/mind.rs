@@ -1,6 +1,14 @@
 //! What a model does for the application: it says what a message wants, and answers a question.
 
-use co_reader::{Ask, AskError, Earlier, Replied, ReplyError, Shelf, SlackLevel};
+use co_reader::{
+    Ask,
+    AskError,
+    Earlier,
+    Replied,
+    ReplyError,
+    Shelf,
+    SlackLevel,
+};
 
 use crate::settings::SlackSettings;
 

@@ -4,14 +4,26 @@
 //! folder, out of every commit, or in the root of a store with no git; past [`JOURNAL_LIMIT`] bytes the next write
 //! starts it anew.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{FileStamp, IfThere as _};
+use co_core::{
+    FileStamp,
+    IfThere as _,
+};
 
-use super::files::OnDisk;
-use super::{ReadStore, Store, StoreError};
+use super::{
+    ReadStore,
+    Store,
+    StoreError,
+    files::OnDisk,
+};
 
 /// The journal's file.
 pub const JOURNAL: &str = "co-written";
@@ -52,7 +64,13 @@ impl Store {
         };
         let lines: String = folders.iter().map(|id| format!("{id}\n")).collect();
         let full = fs::metadata(&path).is_ok_and(|info| info.len() >= JOURNAL_LIMIT);
-        let file = OnDisk(&path);
+        let (Some(root), Some(name)) = (path.parent(), path.file_name()) else {
+            return Ok(());
+        };
+        let file = OnDisk {
+            root,
+            path: Path::new(name),
+        };
         let landed = match full {
             true => file.replace(lines.as_bytes()),
             false => file.append(lines.as_bytes()),

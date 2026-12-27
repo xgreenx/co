@@ -1,16 +1,32 @@
 //! `co timeout`: a command run for a limited time, as `bin/shims/timeout` hands it over.
 
-use std::ffi::OsString;
-use std::io::{self, Write as _};
-use std::process::{self, ExitCode};
+use std::{
+    ffi::OsString,
+    io::{
+        self,
+        Write as _,
+    },
+    process::{
+        self,
+        ExitCode,
+    },
+};
 
 use clap::Args;
-use co_command::shim::{Limit, StopSignal, Timeout};
+use co_command::shim::{
+    Limit,
+    StopSignal,
+    Timeout,
+};
 use co_core::Refusal;
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::roles::CHECKOUT;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::roles::CHECKOUT,
+};
 
 /// `co timeout [-k <time>] [-s <signal>] <time> <command> [<argument>]...`
 #[derive(Debug, Args)]
@@ -35,7 +51,11 @@ impl Command for TimeoutArgs {
         QueueCheck::Read
     }
 
-    fn run(self, _ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        _ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let mut words = self.command.into_iter();
         let program = words
             .next()
@@ -47,7 +67,11 @@ impl Command for TimeoutArgs {
         };
         // `bin/co` set the variable for this call alone: a co the command runs from another checkout serves its own.
         let code = timeout
-            .run(process::Command::new(program).args(words).env_remove(CHECKOUT))
+            .run(
+                process::Command::new(program)
+                    .args(words)
+                    .env_remove(CHECKOUT),
+            )
             .unwrap_or_else(|e| {
                 // Standard error may be closed; the exit code still says the command did not run.
                 writeln!(io::stderr(), "timeout: {e}").ok();

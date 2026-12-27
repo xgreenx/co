@@ -1,6 +1,9 @@
 //! Where a record holds: one repository, one project, or the company.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use thiserror::Error;
 
@@ -9,7 +12,9 @@ pub type ProjectRepos = BTreeMap<String, BTreeSet<String>>;
 
 /// A record's folder that is no layer, by its parts joined: `the root` for the knowledge root itself.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("no layer lives at {at}: records go in projects/<project>/ or repos/<owner>/<repo>/")]
+#[error(
+    "no layer lives at {at}: records go in projects/<project>/ or repos/<owner>/<repo>/"
+)]
 pub(crate) struct NoLayer {
     at: String,
 }
@@ -30,11 +35,15 @@ impl Scope {
     pub(crate) fn of(parts: &[&str]) -> Result<Scope, NoLayer> {
         match parts {
             ["projects", project] => Ok(Scope::Project((*project).to_owned())),
-            ["repos", owner, repo] => Ok(Scope::Repo(format!("{owner}/{repo}").to_lowercase())),
+            ["repos", owner, repo] => {
+                Ok(Scope::Repo(format!("{owner}/{repo}").to_lowercase()))
+            }
             [] => Err(NoLayer {
                 at: "the root".to_owned(),
             }),
-            _ => Err(NoLayer { at: parts.join("/") }),
+            _ => Err(NoLayer {
+                at: parts.join("/"),
+            }),
         }
     }
 
@@ -51,7 +60,9 @@ impl Scope {
     fn repos(&self, projects: &ProjectRepos) -> Option<BTreeSet<String>> {
         match self {
             Scope::Repo(repo) => Some(BTreeSet::from([repo.clone()])),
-            Scope::Project(project) => Some(projects.get(project).cloned().unwrap_or_default()),
+            Scope::Project(project) => {
+                Some(projects.get(project).cloned().unwrap_or_default())
+            }
             Scope::Company => None,
         }
     }

@@ -1,10 +1,24 @@
 //! Which notes members were shown, when and beside which call.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{At, Home, IfThere as _, NoteId, ToolUseId};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Home,
+    IfThere as _,
+    NoteId,
+    ToolUseId,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// One showing of a note, a line of the log at [`Showings::log`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +61,10 @@ impl Showings {
 impl From<&[u8]> for Showings {
     fn from(log: &[u8]) -> Showings {
         let mut showings = Showings::default();
-        for line in log.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        for line in log
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
             match serde_json::from_slice(line) {
                 Ok(showing) => showings.shown.push(showing),
                 Err(_) => showings.unread += 1,

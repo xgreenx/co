@@ -1,31 +1,111 @@
 //! A member's next moves on open tasks, the asks it owes an answer, the closed tasks it owes its answer on and its
 //! move PRs red at their head: what `co next` prints, each task read as the owner watch reads it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::Arc;
-
-use co_core::daemon::Route;
-use co_core::{MergeTable, Minute, PrState, PullRequestRef, Refusal, Refuses, Ruling, SubjectError, TaskId};
-use co_github::{ByPr, Gh, GitHub, KeptCarry};
-use co_messages::answer::{Answer, Asking};
-use co_messages::msg::taken::{ByMember, TakenBy, Takers};
-use co_messages::question::{RaisedRoute, Waiting, Waits};
-use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
-use co_store::raised::TaskQuestions;
-use co_store::roster::{Roster, RosterError};
-use co_store::store::{ReadStore, Snapshot, StoreError};
-use co_store::task::{
-    Ahead as _, Carries, Judge, KeptFiles, Listing, MergeState, Merger, Merges, Moves, Step, Task, TaskFile,
-    Tasks as _, Who,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    sync::Arc,
+    time::Duration,
 };
-use co_store::{Plan, Row};
+
+use co_core::{
+    Beginning as _,
+    DecisionId,
+    MANAGER,
+    Minute,
+    OneLine as _,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Refuses,
+    SubjectError,
+    TEAM_LEAD,
+    TaskId,
+    daemon::Route,
+};
+use co_github::{
+    ByPr,
+    Gh,
+};
+use co_ledger::decisions::{
+    KeptLedger,
+    Ledger,
+    Saying,
+    Source,
+};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    members::KeptStaff,
+    msg::taken::{
+        ByMember,
+        TakenBy,
+        Takers,
+    },
+    question::{
+        RaisedRoute,
+        Waiting,
+        Waits,
+    },
+    queue::{
+        HeldPr,
+        HoldsRoute,
+        Item,
+        OpenRoute,
+    },
+};
+use co_store::{
+    Row,
+    raised::TaskQuestions,
+    roster::{
+        Roster,
+        RosterError,
+    },
+    spec::{
+        Building,
+        Spec,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Carries,
+        MergeState,
+        Merger,
+        Merges,
+        Moves,
+        Step,
+        Task,
+        TaskFile,
+        Tasks as _,
+        Who,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::conflicts::{Conflicts, ConflictsTold};
-use crate::duty::Records;
+use crate::{
+    conflicts::{
+        Conflicts,
+        ConflictsTold,
+    },
+    duty::Records,
+    standings::{
+        OpenRequests,
+        PERIOD,
+        Told,
+    },
+};
 
 /// `watch.next`: what waits on the caller.
 pub struct NextRoute;
@@ -37,18 +117,14 @@ impl Route for NextRoute {
     const WRITES: bool = false;
 }
 
-/// The daemon's answer to [`NextRoute`]: its store folded at each ask, with the daemon's one carry.
+/// The daemon's answer to [`NextRoute`], from what it keeps: it asks GitHub nothing.
 pub struct Nexts {
     /// The store.
     pub store: Arc<ReadStore>,
-    /// Who merges each repo's PRs.
-    pub merge: MergeTable,
-    /// Where the merge states and CI of the caller's PRs are read.
-    pub github: Arc<dyn GitHub + Send + Sync>,
-    /// What the daemon has read of GitHub to tell which earlier verdicts count.
-    pub carry: Arc<KeptCarry>,
-    /// The files it has read of them.
-    pub files: KeptFiles,
+    /// The tasks as the daemon keeps them.
+    pub staff: Arc<KeptStaff>,
+    /// What GitHub last told of the open requests.
+    pub standings: Arc<OpenRequests>,
     /// The members' holds on pull requests.
     pub holds: Arc<dyn Answer<HoldsRoute>>,
     /// The caller's open items.
@@ -57,6 +133,8 @@ pub struct Nexts {
     pub questions: Arc<dyn Waits>,
     /// Those that hold a task's moves.
     pub raised: Arc<dyn Answer<RaisedRoute>>,
+    /// The decisions.
+    pub ledger: KeptLedger,
     /// Who has the caller's messages.
     pub taken: Arc<dyn Takers>,
     /// The duties' records, for the conflicts.
@@ -69,19 +147,20 @@ impl Answer<NextRoute> for Nexts {
         let conflicts = self.records.told::<Conflicts<Gh>>().inspect_err(|error| {
             tracing::warn!(%error, "co_watch::next::Nexts::answer: the conflicts were not read");
         });
+        let ledger = self.ledger.read().inspect_err(|error| {
+            tracing::warn!(%error, "co_watch::next::Nexts::answer: the decisions were not read");
+        });
+        let told = self.standings.told();
         let reads = Reads {
+            ledger: ledger.as_ref().ok().map(|read| &*read.ledger),
             store: &self.store,
-            merge: &self.merge,
-            github: Some(&*self.github),
-            files: &self.files,
+            staff: Some(&self.staff),
+            told: Some(&told),
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
             questions: &|tasks| self.raised.answer(asking, tasks),
         };
-        self.carry.read_ahead(&self.store)?;
-        let next = self
-            .carry
-            .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))?;
+        let next = Next::of(asking.session.as_str(), &reads, items)?;
         let next = next.asked(self.questions.waiting(asking.member.as_str()));
         Ok(Next {
             taken: self.taken.taken(asking.member.as_str())?,
@@ -208,6 +287,109 @@ impl fmt::Display for Conflicting {
     }
 }
 
+/// The features of a task that no row builds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unbuilt {
+    /// The task's id.
+    pub task: String,
+    /// Their names, in the order of its `spec.md`.
+    pub features: Vec<String>,
+}
+
+impl fmt::Display for Unbuilt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unbuilt { task, features } = self;
+        write!(
+            f,
+            "{task}: {}: give each a row that names it",
+            features.join(", ")
+        )
+    }
+}
+
+/// A decision of which nobody has said yet what it asks to be built.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unsaid {
+    /// The task that recorded it.
+    pub task: String,
+    /// The decision.
+    pub id: DecisionId,
+    /// What it settles.
+    pub settles: String,
+}
+
+impl fmt::Display for Unsaid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unsaid { task, id, settles } = self;
+        write!(
+            f,
+            "{task}: {id}: {settles}: co decision work {id} --feature <none or names>, or --features <file>"
+        )
+    }
+}
+
+/// A line of the owner's words in a task's intake that no decision holds, and of which nobody said why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undecided {
+    /// The task whose intake holds it.
+    pub task: String,
+    /// The line, as a decision cites it.
+    pub source: String,
+    /// The owner's words on it.
+    pub words: String,
+}
+
+/// How many characters of the owner's words an undecided line shows: the line in the intake holds the rest.
+const UNDECIDED_SHOWN: usize = 100;
+
+impl fmt::Display for Undecided {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Undecided {
+            task,
+            source,
+            words,
+        } = self;
+        write!(
+            f,
+            "{task}: {source}: \"{}\"",
+            words.first_words(UNDECIDED_SHOWN)
+        )
+    }
+}
+
+/// A decision that asks for nothing to be built, waiting for the member to confirm it as the second person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unconfirmed {
+    /// The task that recorded it.
+    pub task: String,
+    /// The decision.
+    pub id: DecisionId,
+    /// What it settles.
+    pub settles: String,
+    /// Who said it asks for nothing; none in a line older than the recorder.
+    pub by: Option<String>,
+}
+
+impl fmt::Display for Unconfirmed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unconfirmed {
+            task,
+            id,
+            settles,
+            by,
+        } = self;
+        let by = by
+            .as_deref()
+            .map(|by| format!(" by {by}"))
+            .unwrap_or_default();
+        write!(
+            f,
+            "{task}: {id}: {settles}: said to ask for nothing{by}; co decision confirm {id}, or co decision work {id} \
+             --features <file>"
+        )
+    }
+}
+
 /// A member's next moves, the questions and asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
@@ -235,9 +417,78 @@ pub struct Next {
     /// Whether nobody could say which requests conflict.
     #[serde(default)]
     pub conflicts_unread: bool,
+    /// How far what GitHub told is behind; none while it is fresh.
+    #[serde(default)]
+    pub behind: Option<Behind>,
+    /// Those of the tasks it leads.
+    #[serde(default)]
+    pub unbuilt: Vec<Unbuilt>,
+    /// Those of the tasks it leads.
+    #[serde(default)]
+    pub unsaid: Vec<Unsaid>,
+    /// Those it confirms as the second person: as the lead what a manager said, as a manager what the lead said.
+    #[serde(default)]
+    pub unconfirmed: Vec<Unconfirmed>,
+    /// The owner's lines in the intake of the tasks it manages that no decision holds.
+    #[serde(default)]
+    pub undecided: Vec<Undecided>,
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
+    /// The owner's hold line while one stands; none while work goes on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<String>,
+}
+
+/// How far what GitHub told of the open requests is behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    /// Nothing is read yet.
+    Starting,
+    /// The last whole read is this many minutes old.
+    Minutes(i64),
+    /// The last whole read of some of them is this many minutes old, and the others are read.
+    Part(i64),
+    /// Some of them were never read whole, and the others are read.
+    Untold,
+}
+
+impl Behind {
+    /// The age that is told: a minute past the one that every look which came through stays under.
+    const LATE: Duration = PERIOD.saturating_add(Duration::from_secs(60));
+
+    /// How far `told` is behind at `now`.
+    pub fn of(told: &Told, now: Timestamp) -> Option<Behind> {
+        let Some(at) = told.at() else {
+            return Some(Behind::Starting);
+        };
+        let late = |at: Timestamp| {
+            let age = now.duration_since(at);
+            (age.unsigned_abs() >= Behind::LATE).then(|| age.as_mins())
+        };
+        late(at)
+            .map(Behind::Minutes)
+            .or_else(|| told.lacks_some().then_some(Behind::Untold))
+            .or_else(|| late(told.oldest()?).map(Behind::Part))
+    }
+}
+
+impl fmt::Display for Behind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Behind::Starting => f.write_str(
+                "unread: the open requests on GitHub: the daemon has just started and still reads them, so a move may be \
+                 missing here",
+            ),
+            Behind::Minutes(minutes) => write!(f, "what GitHub told of the open requests is {minutes} minutes old"),
+            Behind::Part(minutes) => write!(f, "what GitHub told of some open requests is {minutes} minutes old"),
+            Behind::Untold => f.write_str(
+                "unread: some open requests on GitHub, where a limit is used up or a read failed, so a move may be missing \
+                 here",
+            ),
+        }
+    }
 }
 
 /// A PR at its merge turn that a member holds back.
@@ -258,29 +509,31 @@ pub enum NextError {
     /// The staff's roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// Nobody told the questions of the open tasks.
+    /// Nobody told the questions of the open tasks, or the tasks that the daemon keeps did not read.
     #[error(transparent)]
     Questions(#[from] Refusal),
     /// The session is no member.
-    #[error("session {0} is neither on the staff nor a member of an open task, so nothing waits on it")]
+    #[error(
+        "session {0} is neither on the staff nor a member of an open task, so nothing waits on it"
+    )]
     Stranger(String),
 }
 
 impl Refuses for NextError {}
 
-/// What `co next` reads besides the member's queue: the company's store, how each repo merges, and GitHub,
-/// none for a store whose PRs GitHub does not hold.
+/// What `co next` reads besides the member's queue: the company's store and what GitHub last told, none for a store
+/// whose PRs GitHub does not hold.
 pub struct Reads<'r> {
     /// The company's store.
     pub store: &'r ReadStore,
-    /// Who merges each repo's PRs.
-    pub merge: &'r MergeTable,
-    /// GitHub.
-    pub github: Option<&'r dyn GitHub>,
-    /// The files read of it before.
-    pub files: &'r KeptFiles,
+    /// The tasks as the daemon keeps them; none where `store` is read for them.
+    pub staff: Option<&'r KeptStaff>,
+    /// What GitHub last told of the open requests.
+    pub told: Option<&'r Told>,
     /// The requests that conflict with their base; none where the record of them did not read.
     pub conflicts: Option<&'r ConflictsTold>,
+    /// The decisions; none where they did not read.
+    pub ledger: Option<&'r Ledger>,
     /// The holds that stand on the PRs asked, or why nobody tells them.
     pub holds: &'r dyn Fn(Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal>,
     /// The questions asked in some tasks.
@@ -290,11 +543,22 @@ pub struct Reads<'r> {
 impl Reads<'_> {
     /// The requests of `task` whose conflict the author was told of and that are `member`'s to mend, or all where it leads
     /// the task.
-    fn conflicting(&self, task: &Task, member: &str, roster: &Roster) -> Vec<Conflicting> {
+    fn conflicting(
+        &self,
+        task: &Task,
+        member: &str,
+        roster: &Roster,
+    ) -> Vec<Conflicting> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
-            .unsettled()
-            .filter_map(|pr| Some((pr, self.conflicts?.of(pr)?, task.developer(pr, &roster.fired)?)))
+            .unsettled_prs()
+            .filter_map(|pr| {
+                Some((
+                    pr,
+                    self.conflicts?.of(pr)?,
+                    task.developer(pr, &roster.fired)?,
+                ))
+            })
             .filter(|(_, conflict, _)| !conflict.untold);
         conflicts
             .filter(|(.., author)| leads || *author == member)
@@ -309,34 +573,110 @@ impl Reads<'_> {
             })
             .collect()
     }
+
+    /// The decisions of `task` of which nobody has said yet what they ask to be built.
+    fn unsaid(&self, task: &Task) -> Vec<Unsaid> {
+        let decisions = self
+            .ledger
+            .into_iter()
+            .flat_map(|ledger| ledger.unsaid(&task.id));
+        decisions
+            .map(|decision| Unsaid {
+                task: task.id.clone(),
+                id: decision.id,
+                settles: decision.settles.clone(),
+            })
+            .collect()
+    }
+
+    /// The owner's lines in the intake of `task` that no decision holds and of which nobody said why; none where the
+    /// decisions did not read.
+    fn undecided(&self, task: &Task) -> Result<Vec<Undecided>, NextError> {
+        let Some(ledger) = self.ledger else {
+            return Ok(Vec::new());
+        };
+        let sayings = Saying::all(&self.store.text(&task.id, TaskFile::Intake)?);
+        let undecided = ledger.undecided(&task.id, &sayings).into_iter();
+        Ok(undecided
+            .filter_map(|saying| {
+                Some(Undecided {
+                    task: task.id.clone(),
+                    source: Source::intake(&task.id, saying.number)?.to_string(),
+                    words: saying.words.one_line(),
+                })
+            })
+            .collect())
+    }
+
+    /// The decisions of `task` that ask for nothing to be built and wait for `member`, named `name`, to confirm them:
+    /// as the task's lead, `lead` with its name, what somebody else said; as one of its managers, what the lead said,
+    /// or what another said where the task has no lead.
+    fn unconfirmed(
+        &self,
+        task: &Task,
+        member: &str,
+        name: &str,
+        lead: Option<(&str, &str)>,
+    ) -> Vec<Unconfirmed> {
+        let leads = lead.is_some_and(|(lead, _)| lead == member);
+        let manages = task.managed_by(member);
+        let lead_name = lead.map(|(_, name)| name);
+        let decisions = self
+            .ledger
+            .into_iter()
+            .flat_map(|ledger| ledger.unconfirmed(&task.id));
+        decisions
+            .filter(|(_, by)| *by != Some(name))
+            .filter(|(_, by)| match (leads, lead_name) {
+                (true, _) => true,
+                (false, Some(lead)) => manages && *by == Some(lead),
+                (false, None) => manages && by.is_some(),
+            })
+            .map(|(decision, by)| Unconfirmed {
+                task: task.id.clone(),
+                id: decision.id,
+                settles: decision.settles.clone(),
+                by: by.map(str::to_owned),
+            })
+            .collect()
+    }
 }
 
 impl Next {
-    /// What waits on `member`, a session: its moves on each open task, as the owner watch reads them, with `carry`
-    /// counting the verdicts a merge of main carried; the asks and owed answers of its `queue`; and its
-    /// move PRs whose CI at their head failed on a check that ran. A PR GitHub did not tell of is unread, never passed
-    /// or nobody's move.
-    pub fn of<C: Carries + ?Sized>(
+    /// What waits on `member`, a session: its moves on each open task, as the owner watch reads them, with the verdicts
+    /// a merge of main carried; the asks and owed answers of its `queue`; and its move PRs whose CI at their head
+    /// failed on a check that ran. A PR GitHub did not tell of is unread, never passed or nobody's move.
+    pub fn of(
         member: &str,
         reads: &Reads<'_>,
-        carry: &mut C,
         queue: Vec<Item>,
     ) -> Result<Next, NextError> {
-        let around = Around {
-            roster: Roster::of(reads.store)?,
-            snapshot: reads.store.snapshot()?,
+        let tasks = match reads.staff {
+            Some(staff) => staff.read(|index, _| index.shared())?,
+            None => reads.store.tasks()?.tasks,
         };
-        let listing = around.snapshot.tasks()?;
-        let open: Vec<&Task> = listing.iter().filter(|task| task.open()).collect();
+        let around = Around {
+            roster: reads.store.roster()?,
+            store: reads.store,
+        };
+        let open: Vec<&Task> = tasks
+            .iter()
+            .map(|task| &**task)
+            .filter(|task| task.open())
+            .collect();
         let joined = |task: &&Task| task.members.contains_key(member);
         if around.roster.by_session(member).is_none() && !open.iter().any(joined) {
             return Err(NextError::Stranger(member.to_owned()));
         }
-        carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
+        let mut carry = reads.told.map(Told::carried);
         let staffing = around.roster.staffing();
-        let merging = Merging::read(reads, member, staffing.gone, &listing, carry);
+        let merging = Merging::read(reads, member, staffing.gone, &tasks, &mut carry);
         let mut next = Next {
             conflicts_unread: reads.conflicts.is_none(),
+            behind: reads
+                .told
+                .and_then(|told| Behind::of(told, reads.store.now())),
+            hold: around.roster.hold.as_ref().map(ToString::to_string),
             ..Next::default()
         };
         for item in queue {
@@ -346,34 +686,58 @@ impl Next {
                 Item::Unread { .. } => {}
             }
         }
-        let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let ids: Vec<TaskId> = open
+            .iter()
+            .filter_map(|task| task.id.parse().ok())
+            .collect();
         let questions = (reads.questions)(ids)?;
-        let planned = open.iter().filter(|task| task.step() == Step::Execution);
-        around
-            .snapshot
-            .read_ahead(planned.map(|task| task.id.as_str()), TaskFile::Plan)?;
         for task in &open {
-            let rows = around.rows(task)?;
+            let rows = around.rows(task, member, staffing.gone)?;
             let moves = Moves {
                 staffing: &staffing,
                 rows: &rows,
                 merges: &merging,
                 questions: &questions,
             };
-            let owners = task.turns(carry).next_owners(&moves);
+            let owners = task.turns(&mut carry).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();
             next.moves.extend(on.map(|(pr, why)| Move {
                 task: task.id.clone(),
                 pr: pr.clone(),
                 why: why.iter().cloned().collect(),
             }));
-            next.conflicts.extend(reads.conflicting(task, member, &around.roster));
+            next.conflicts
+                .extend(reads.conflicting(task, member, &around.roster));
+            if task.lead(staffing.gone) == Some(member) {
+                next.unbuilt.extend(around.unbuilt(task, &tasks)?);
+                next.unsaid.extend(reads.unsaid(task));
+            }
+            let roster = &around.roster;
+            let name = roster
+                .by_session(member)
+                .map_or(member, |me| me.name.as_str());
+            let lead = task.lead(staffing.gone);
+            let lead = lead.map(|lead| {
+                (
+                    lead,
+                    roster
+                        .by_session(lead)
+                        .map_or(lead, |one| one.name.as_str()),
+                )
+            });
+            next.unconfirmed
+                .extend(reads.unconfirmed(task, member, name, lead));
             let managed = task.managed_by(member);
+            if managed {
+                next.undecided.extend(reads.undecided(task)?);
+            }
             next.held.extend(
                 merging
                     .held
                     .iter()
-                    .filter(|(pr, _)| managed || task.developer(pr, staffing.gone) == Some(member))
+                    .filter(|(pr, _)| {
+                        managed || task.developer(*pr, staffing.gone) == Some(member)
+                    })
                     .filter(|(pr, _)| task.prs.contains_key(*pr))
                     .flat_map(|(_, holds)| holds)
                     .map(|hold| Halted {
@@ -390,8 +754,12 @@ impl Next {
                 }));
             }
         }
-        if let Some(github) = reads.github {
-            next.read_ci(github);
+        if let Some(told) = reads.told {
+            next.read_ci(told);
+        }
+        // One line says it of all.
+        if next.behind == Some(Behind::Starting) {
+            next.unread.clear();
         }
         Ok(next)
     }
@@ -409,30 +777,18 @@ impl Next {
         }
     }
 
-    /// Reads CI at the head of each PR a move is on, in one batch: red where a check that ran failed, unread where
-    /// GitHub did not tell.
-    fn read_ci(&mut self, github: &dyn GitHub) {
+    /// Reads CI at the head of each PR a move is on: red where a check that ran failed, unread where GitHub did not
+    /// tell.
+    fn read_ci(&mut self, told: &Told) {
         let mut on: BTreeMap<&PullRequestRef, &str> = BTreeMap::new();
         for one in &self.moves {
             if let Some(pr) = &one.pr {
                 on.entry(pr).or_insert(one.task.as_str());
             }
         }
-        let refs: Vec<PullRequestRef> = on.keys().copied().cloned().collect();
-        let ci = if refs.is_empty() {
-            ByPr::new()
-        } else {
-            match github.checks(&refs) {
-                Ok(ci) => ci,
-                Err(error) => {
-                    tracing::warn!(%error, "co_watch::next::Next::read_ci: GitHub did not tell CI at the move PRs' heads");
-                    ByPr::new()
-                }
-            }
-        };
         let (mut red, mut unread) = (Vec::new(), Vec::new());
         for (pr, task) in on {
-            match ci.get(pr) {
+            match told.of(pr).and_then(|standing| standing.ci.as_ref()) {
                 Some(ci) if ci.red() => red.push(pr.clone()),
                 Some(_) => {}
                 None => unread.push(Unread {
@@ -451,13 +807,27 @@ impl Next {
 /// PR, or a line saying so when there is none; then one line of who has which message of its own.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
-        let none = none && self.questions.is_empty() && self.conflicts.is_empty() && self.held.is_empty();
-        let read = self.unread.is_empty() && !self.conflicts_unread;
+        let none =
+            self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
+        let none = none
+            && self.unbuilt.is_empty()
+            && self.unsaid.is_empty()
+            && self.unconfirmed.is_empty()
+            && self.undecided.is_empty();
+        let none = none
+            && self.questions.is_empty()
+            && self.conflicts.is_empty()
+            && self.held.is_empty();
+        let read =
+            self.unread.is_empty() && !self.conflicts_unread && self.behind.is_none();
         if none && self.red.is_empty() && read {
-            writeln!(f, "nothing waits on you; the watcher wakes you when something does")?;
+            writeln!(
+                f,
+                "nothing waits on you; the watcher wakes you when something does"
+            )?;
         }
-        let (late, early): (Vec<_>, Vec<_>) = self.questions.iter().partition(|question| question.late);
+        let (late, early): (Vec<_>, Vec<_>) =
+            self.questions.iter().partition(|question| question.late);
         for question in late {
             writeln!(f, "{question}")?;
         }
@@ -479,6 +849,15 @@ impl fmt::Display for Next {
                 "learned: {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
             )?;
         }
+        for unsaid in &self.unsaid {
+            writeln!(f, "what to build: {unsaid}")?;
+        }
+        for unconfirmed in &self.unconfirmed {
+            writeln!(f, "confirm: {unconfirmed}")?;
+        }
+        for unbuilt in &self.unbuilt {
+            writeln!(f, "nobody builds: {unbuilt}")?;
+        }
         for Halted { task, hold } in &self.held {
             writeln!(f, "held: {task}: {hold}")?;
         }
@@ -491,35 +870,82 @@ impl fmt::Display for Next {
         if self.conflicts_unread {
             writeln!(f, "unread: the conflicts of the open requests")?;
         }
+        if let Some(behind) = self.behind {
+            writeln!(f, "{behind}")?;
+        }
         for unread in &self.unread {
-            writeln!(f, "unread: {} {}: {}", unread.task, unread.pr, unread.unknown)?;
+            writeln!(
+                f,
+                "unread: {} {}: {}",
+                unread.task, unread.pr, unread.unknown
+            )?;
         }
         if !self.taken.is_empty() {
             writeln!(f, "taken: {}", ByMember(&self.taken))?;
+        }
+        // Last, for a long list must not push the rest out of sight.
+        for undecided in &self.undecided {
+            writeln!(f, "undecided: {undecided}")?;
+        }
+        if !self.undecided.is_empty() {
+            writeln!(
+                f,
+                "undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, \
+                 confirms P-… or rule <where>>"
+            )?;
         }
         Ok(())
     }
 }
 
-/// What a task's owners are read against besides its events: the staff's roster, the store as committed, and the
-/// build.
+/// What a task's owners are read against besides its events: the staff's roster and the files of its folder.
 struct Around<'s> {
-    roster: Roster,
-    snapshot: Snapshot<'s>,
+    roster: Arc<Roster>,
+    store: &'s ReadStore,
 }
 
 impl Around<'_> {
-    /// The open rows of a task's plan at execution; none at any other step.
-    fn rows(&self, task: &Task) -> Result<Vec<Row>, NextError> {
-        if task.step() != Step::Execution {
+    /// The open rows of a task's plan at execution when `member` can receive the idle-rows move; none otherwise.
+    fn rows(
+        &self,
+        task: &Task,
+        member: &str,
+        gone: &BTreeSet<String>,
+    ) -> Result<Vec<Row>, StoreError> {
+        if task.step() != Step::Execution
+            || !task.holding(&[TEAM_LEAD, MANAGER], gone).contains(&member)
+        {
             return Ok(Vec::new());
         }
-        Ok(Plan::from(self.snapshot.text(&task.id, TaskFile::Plan)?.as_str()).open_rows())
+        Ok(self.store.plan(&task.id)?.open_rows())
+    }
+
+    /// The features of `task`, one of `tasks`, that no row builds; none before its execution, whose plan gives them
+    /// their rows, and none of a file that does not read, which every write of it refuses.
+    fn unbuilt(
+        &self,
+        task: &Task,
+        tasks: &[Arc<Task>],
+    ) -> Result<Option<Unbuilt>, NextError> {
+        if task.step() < Step::Execution {
+            return Ok(None);
+        }
+        let spec: Spec = self
+            .store
+            .text(&task.id, TaskFile::Spec)?
+            .parse()
+            .unwrap_or_default();
+        let features =
+            Building::unbuilt(&task.id, &spec, || Ok(tasks), |id| self.store.plan(id))?;
+        Ok((!features.is_empty()).then(|| Unbuilt {
+            task: task.id.clone(),
+            features,
+        }))
     }
 }
 
-/// What GitHub and the merge table tell the owner watch: the merge state of each PR at its merge turn, read in one
-/// batch, and who merges it, by the files it changes.
+/// What GitHub and the merge table tell the owner watch: the merge state of each PR at its merge turn, and who merges
+/// it, by the files it changes.
 #[derive(Default)]
 struct Merging {
     states: ByPr<MergeState>,
@@ -532,81 +958,72 @@ struct Merging {
 }
 
 impl Merging {
-    /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without
-    /// GitHub. A PR whose turn the carry cannot tell is not at it: its task's owners tell it unread. A PR's state moves
-    /// its developer and its task's managers alone, so it is read where `member`, with the staff but `gone`, is one of
-    /// them, and its files, which tell whose merge it is, where it manages the task.
+    /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.told` has them; none without it. A PR
+    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. A PR's state moves its developer
+    /// and its task's managers alone, so it is told where `member`, with the staff but `gone`, is one of them, and whose
+    /// merge it is where it manages the task.
     fn read<C: Carries + ?Sized>(
         reads: &Reads<'_>,
         member: &str,
         gone: &BTreeSet<String>,
-        tasks: &Listing,
+        tasks: &[Arc<Task>],
         carry: &mut C,
     ) -> Merging {
         let mut merging = Merging::default();
+        let Some(told) = reads.told else {
+            return merging;
+        };
         let mut at_merge = Vec::new();
-        for task in tasks.iter().filter(|task| task.open()) {
+        for task in tasks.iter().map(|task| &**task).filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for pr in task.unsettled() {
+            for pr in task.unsettled_prs() {
                 if !managed && task.developer(pr, gone) != Some(member) {
                     continue;
                 }
-                let Ok(Some(turn)) = turns.turn(pr) else { continue };
+                let Ok(Some(turn)) = turns.turn(pr) else {
+                    continue
+                };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(pr, turn.sha.as_ref(), tasks.iter())
+                    && let Ok(said) = turns.said(
+                        pr,
+                        turn.sha.as_ref(),
+                        tasks.iter().map(|task| &**task),
+                    )
                 {
                     at_merge.push((pr.clone(), turn.sha, managed.then_some(said)));
                 }
             }
         }
-        let Some(github) = reads.github else {
-            return merging;
-        };
-        let refs: Vec<PullRequestRef> = at_merge.iter().map(|(pr, ..)| pr.clone()).collect();
-        if !refs.is_empty() {
-            match github.merge_states(&refs) {
-                Ok(states) => merging.states = states,
-                Err(error) => {
-                    tracing::warn!(%error, "co_watch::next::Merging::read: GitHub did not tell the merge states");
-                }
-            }
-        }
-        let holds = (reads.holds)(refs).inspect_err(|error| {
+        let holds = (reads.holds)(at_merge.iter().map(|(pr, ..)| pr.clone()).collect()).inspect_err(|error| {
             tracing::warn!(%error, "co_watch::next::Merging::read: the holds were not read");
         });
-        let judge = Judge {
-            table: reads.merge,
-            github,
-        };
-        let now = reads.store.now();
         for (pr, head, said) in at_merge {
-            let Some(state) = merging.state(&pr) else {
+            let merge = told.of(&pr).and_then(|standing| standing.merge.as_ref());
+            let Some(merge) = merge.filter(|merge| merge.head == head) else {
                 merging.untold.insert(pr, Unknown::Merge);
                 continue;
             };
-            if state.state != PrState::Open {
+            merging.states.insert(pr.clone(), merge.state.clone());
+            if merge.state.state != PrState::Open {
                 continue;
             }
             let Ok(holds) = &holds else {
                 merging.untold.insert(pr, Unknown::Holds);
                 continue;
             };
-            let on: Vec<HeldPr> = holds.iter().filter(|hold| hold.pr == pr).cloned().collect();
+            let on: Vec<HeldPr> =
+                holds.iter().filter(|hold| hold.pr == pr).cloned().collect();
             if !on.is_empty() {
                 merging.held.insert(pr, on);
                 continue;
             }
             let Some(said) = said else { continue };
-            match reads.files.ruling(&judge, (&pr, head.as_ref()), &said, now) {
-                Ok(Ruling::Company) => {
-                    merging.mergers.insert(pr, Merger::Manager);
+            match merge.merger.filter(|_| merge.said == said) {
+                Some(merger) => {
+                    merging.mergers.insert(pr, merger);
                 }
-                Ok(Ruling::Owner(_)) => {
-                    merging.mergers.insert(pr, Merger::Owner);
-                }
-                Err(error) => {
-                    tracing::warn!(%error, %pr, "co_watch::next::Merging::read: GitHub did not list its files");
+                None => {
                     merging.untold.insert(pr, Unknown::Files);
                 }
             }
@@ -616,8 +1033,7 @@ impl Merging {
 
     /// The PRs of `task` at their merge turn GitHub did not tell all of.
     fn unread(&self, task: &Task) -> Vec<Unread> {
-        task.prs
-            .keys()
+        task.linked_prs()
             .filter_map(|pr| Some((pr, self.untold.get(pr)?)))
             .map(|(pr, unknown)| Unread {
                 task: task.id.clone(),

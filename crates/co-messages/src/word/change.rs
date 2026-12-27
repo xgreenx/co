@@ -1,35 +1,113 @@
-//! What a word of the owner's changes: whether all work is held, the orbit of a task or of a row, the switch over its merges, its pause,
-//! how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
+//! What a word of the owner's changes: whether all work is held, the orbit of a task or of a row, the place of either in
+//! the orders, whether a row is cancelled, the switch over a task's merges, its pause, how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
 //! another word ends that. The line it writes carries the word's number.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::Arc,
+};
 
-use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    At, Body, CompanyRoles, Event, MemberName, MergesWithoutOwner, Moved, Paused, Refusal, Refuses, Resumed, Routing,
-    RowMoved, Taken, TaskId, Unplaced, WordId,
+    At,
+    Body,
+    CompanyRoles,
+    Event,
+    MemberName,
+    MergesWithoutOwner,
+    Moved,
+    Paused,
+    Refusal,
+    Refuses,
+    Resumed,
+    RowCancelled,
+    RowMoved,
+    TakeSaid,
+    Taken,
+    TaskId,
+    Unplaced,
+    WordId,
+    company::{
+        OWNER,
+        OWNER_WORD,
+    },
 };
 use co_github::NoCarry;
 use co_ledger::decisions::RowName;
-use co_store::roster::{Change, Hold, Proof, Quieted, Roster, RosterError, Session};
-use co_store::store::{Store, StoreError, Writer};
-use co_store::task::{LoadError, Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row};
+use co_store::{
+    DROPPED,
+    LastPlanned,
+    Plan,
+    Row,
+    order::{
+        Base,
+        OrderError,
+        Orders,
+        Put,
+        PutError,
+        Stamp,
+        Subtask,
+        Work,
+    },
+    roster::{
+        Change,
+        Hold,
+        Proof,
+        Quieted,
+        Roster,
+        RosterError,
+        Session,
+    },
+    settings::SettingsSet,
+    store::{
+        Store,
+        StoreError,
+        Write,
+        Writer,
+    },
+    task::{
+        LoadError,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 use thiserror::Error;
 
-use crate::awaited::{Item, NotListed};
-use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{AwaitedLater, Record};
-use crate::messages::room::{Room, Unappended};
+use crate::{
+    awaited::{
+        Item,
+        NotListed,
+    },
+    messages::{
+        mailroom::{
+            Mailroom,
+            MailroomError,
+        },
+        record::{
+            AwaitedLater,
+            Record,
+        },
+        room::{
+            Room,
+            Unappended,
+        },
+    },
+};
 
-use super::{NotSaid, Said, Word, Words};
+use super::{
+    Altered,
+    NotSaid,
+    Said,
+    Word,
+    Words,
+};
 
 /// What the owner's words changed in the store, and the only writer of such a change.
 pub struct Changes<'c> {
     /// The tasks and the staff log.
     pub store: &'c Store,
-    /// The routing, for the triage questions' words.
-    pub routing: &'c Routing,
+    /// The settings of this turn, whose routing has the triage questions' words.
+    pub settings: Arc<SettingsSet>,
     /// The mailroom, which holds the owner's list.
     pub room: &'c Room,
     /// The owner's words, which hold the one an [`Word::Undo`] names.
@@ -49,9 +127,13 @@ pub enum Applied {
         task: Box<Task>,
         /// The row, as the plan has it then; none where it closed since the word.
         row: Option<Box<Row>>,
+        /// The open rows that wait for one that the word cancelled.
+        waiting: Vec<Subtask>,
     },
     /// The task, whose log says which member was put on which row.
     Put(Box<Task>),
+    /// An order of the work.
+    Order,
     /// The item of the owner's list, as it stands then.
     Item(Box<Item>),
     /// Whether all work is held.
@@ -86,11 +168,26 @@ pub enum NotChanged {
     /// The plan was edited by hand, and a write over it would pass the edit off as planned.
     #[error("the plan of {0} is being edited")]
     Edited(TaskId),
+    /// The row has requests that are open.
+    #[error(
+        "{row} has an open request: {requests}. Once it is merged or closed, say it again"
+    )]
+    Requested {
+        /// The row's id.
+        row: String,
+        /// Their links.
+        requests: String,
+    },
+    /// The plan takes no state for the row.
+    #[error("{0}")]
+    Plan(Refusal),
     /// The word changed nothing that could be taken back.
     #[error("{0} changed nothing: it was already like that")]
     Idle(WordId),
     /// Something else changed the same thing since.
-    #[error("{by} changed it after {word}, so {word} can't be undone. Say what you want instead")]
+    #[error(
+        "{by} changed it after {word}, so {word} can't be undone. Say what you want instead"
+    )]
     Since {
         /// The word, or the one to take back.
         word: WordId,
@@ -106,9 +203,15 @@ pub enum NotChanged {
     /// The staff log does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// A line of the staff log was not written.
-    #[error("the staff log's line: {0}")]
-    Line(#[from] serde_json::Error),
+    /// The order changed after the owner read it.
+    #[error("the order changed since you read it; the list shows it as it is now")]
+    Reordered,
+    /// Nothing was put at the place.
+    #[error(transparent)]
+    Put(PutError),
+    /// The orders of the work do not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
     /// The task does not read, or its log took no line.
     #[error(transparent)]
     Task(#[from] LoadError),
@@ -127,14 +230,23 @@ impl NotChanged {
             NotChanged::Closed(_)
             | NotChanged::NoRow { .. }
             | NotChanged::NoMember(_)
+            | NotChanged::Requested { .. }
+            | NotChanged::Plan(_)
             | NotChanged::Idle(_)
             | NotChanged::Since { .. }
             | NotChanged::Lift(_)
+            | NotChanged::Reordered
+            | NotChanged::Put(
+                PutError::Closed(_) | PutError::NoRow(_) | PutError::NotSet(_),
+            )
             | NotChanged::Word(NotSaid::Gone(_)) => false,
             NotChanged::Edited(_)
             | NotChanged::Word(_)
             | NotChanged::Roster(_)
-            | NotChanged::Line(_)
+            | NotChanged::Put(
+                PutError::Order(_) | PutError::Task(_) | PutError::Store(_),
+            )
+            | NotChanged::Order(_)
             | NotChanged::Task(_)
             | NotChanged::Mailroom(_)
             | NotChanged::Store(_) => true,
@@ -144,12 +256,23 @@ impl NotChanged {
 
 impl Refuses for NotChanged {}
 
+impl From<PutError> for NotChanged {
+    fn from(error: PutError) -> NotChanged {
+        match error {
+            PutError::Order(OrderError::Moved { .. }) => NotChanged::Reordered,
+            other => NotChanged::Put(other),
+        }
+    }
+}
+
 /// What a word can change in a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Thing<'w> {
+pub(crate) enum Thing<'w> {
     Orbit,
     /// The orbit of the row with this id.
     Row(&'w RowName),
+    /// Whether the row with this id is cancelled.
+    Cancel(&'w RowName),
     Free,
     Pause,
 }
@@ -157,23 +280,10 @@ enum Thing<'w> {
 impl<'w> Thing<'w> {
     /// What `word` changes, and in which task; none for a word that changes no task's log.
     fn of(word: &'w Word) -> Option<(Thing<'w>, &'w TaskId)> {
-        match word {
-            Word::Orbit { task, .. } => Some((Thing::Orbit, task)),
-            Word::RowOrbit { task, row, .. } => Some((Thing::Row(row), task)),
-            Word::Free { task, .. } => Some((Thing::Free, task)),
-            Word::Pause { task, .. } => Some((Thing::Pause, task)),
-            Word::Answer { .. }
-            | Word::AskBack { .. }
-            | Word::Task { .. }
-            | Word::Line { .. }
-            | Word::About { .. }
-            | Word::Staff { .. }
-            | Word::Assign { .. }
-            | Word::Stop
-            | Word::GoOn
-            | Word::Later { .. }
-            | Word::Quiet { .. }
-            | Word::Undo { .. } => None,
+        let parts = word.parts();
+        match parts.alters {
+            Some(Altered::Task(thing)) => Some((thing, parts.task?)),
+            Some(Altered::Item | Altered::Builds) | None => None,
         }
     }
 
@@ -184,6 +294,9 @@ impl<'w> Thing<'w> {
             | (Thing::Free, Body::MergesWithoutOwner(_))
             | (Thing::Pause, Body::Paused(_) | Body::Resumed(_)) => true,
             (Thing::Row(row), Body::RowMoved(moved)) => moved.row == row.to_string(),
+            (Thing::Cancel(row), Body::RowCancelled(cancelled)) => {
+                cancelled.row == row.to_string()
+            }
             _ => false,
         }
     }
@@ -195,6 +308,7 @@ impl<'w> Thing<'w> {
             Body::Unplaced(unplaced) => Some(unplaced.word),
             Body::RowMoved(moved) => moved.word,
             Body::Taken(taken) => taken.word,
+            Body::RowCancelled(cancelled) => Some(cancelled.word),
             Body::MergesWithoutOwner(set) => set.word,
             Body::Paused(paused) => Some(paused.word),
             Body::Resumed(resumed) => Some(resumed.word),
@@ -232,6 +346,12 @@ impl<'w> Thing<'w> {
                 word: Some(word),
             }
             .into(),
+            Thing::Cancel(row) => RowCancelled {
+                row: row.to_string(),
+                state: None,
+                word,
+            }
+            .into(),
             Thing::Free => MergesWithoutOwner {
                 on: match before {
                     Some(Body::MergesWithoutOwner(set)) => set.on,
@@ -255,7 +375,8 @@ trait Changed {
     fn changed_by(&self, word: WordId) -> bool;
 
     /// The changes of `thing`, the last first, each with the word it came from.
-    fn changes(&self, thing: Thing<'_>) -> impl Iterator<Item = (&Event, Option<WordId>)>;
+    fn changes(&self, thing: Thing<'_>)
+    -> impl Iterator<Item = (&Event, Option<WordId>)>;
 
     /// Refuses `said` once a later word or a member has changed `thing` after it: the form of a word that changed
     /// nothing can come again, and what was said since stands.
@@ -267,12 +388,22 @@ trait Changed {
 
 impl Changed for Task {
     fn changed_by(&self, word: WordId) -> bool {
-        let mut words = self.events.iter().filter_map(|event| Thing::word(&event.body));
+        let mut words = self
+            .events
+            .iter()
+            .filter_map(|event| Thing::word(&event.body));
         words.any(|by| by == word)
     }
 
-    fn changes(&self, thing: Thing<'_>) -> impl Iterator<Item = (&Event, Option<WordId>)> {
-        let changed = self.events.iter().rev().filter(move |event| thing.changed(&event.body));
+    fn changes(
+        &self,
+        thing: Thing<'_>,
+    ) -> impl Iterator<Item = (&Event, Option<WordId>)> {
+        let changed = self
+            .events
+            .iter()
+            .rev()
+            .filter(move |event| thing.changed(&event.body));
         changed.map(|event| (event, Thing::word(&event.body)))
     }
 
@@ -280,7 +411,10 @@ impl Changed for Task {
         let by = match by {
             Some(by) => format!("{OWNER} ({by})"),
             None => {
-                let name = self.names.get(&event.session).filter(|name| !name.is_empty());
+                let name = self
+                    .names
+                    .get(&event.session)
+                    .filter(|name| !name.is_empty());
                 name.unwrap_or(&event.session).clone()
             }
         };
@@ -305,11 +439,16 @@ impl Changes<'_> {
         let Some(word) = &said.word else {
             return Ok(Applied::Nothing);
         };
+        if let Some((put, base)) = word.put() {
+            return self.put(said, put, base).map(|()| Applied::Order);
+        }
         let undone = match word {
             Word::Undo { word } => Some(self.words.get(*word)?),
             _ => None,
         };
-        let names = undone.as_ref().map_or(Some(word), |undone| undone.word.as_ref());
+        let names = undone
+            .as_ref()
+            .map_or(Some(word), |undone| undone.word.as_ref());
         match word {
             Word::Stop => return self.stop(said).map(|held| Applied::Work { held }),
             Word::GoOn => return self.go_on(said).map(|held| Applied::Work { held }),
@@ -318,21 +457,25 @@ impl Changes<'_> {
                 task,
                 row: Some(row),
             } => {
-                let task = self.put(said, member, task, row)?;
+                let task = self.assign(said, member, task, row)?;
                 return Ok(Applied::Put(Box::new(task)));
             }
             _ => {}
         }
         if let Some(Word::Later { item, until }) = names {
             let item = match &undone {
-                Some(undone) => self.put_off(said, *item, |before| Changes::back(before, undone.id)),
+                Some(undone) => {
+                    self.put_off(said, *item, |before| Changes::back(before, undone.id))
+                }
                 None => self.put_off(said, *item, |_| Ok(Some(*until))),
             };
             return Ok(Applied::Item(Box::new(item?)));
         }
         if let Some(Word::Quiet { on }) = names {
             let taken = undone.as_ref().map(|undone| undone.id);
-            return self.builds(said, *on, taken).map(|slow| Applied::Builds { slow });
+            return self
+                .builds(said, *on, taken)
+                .map(|slow| Applied::Builds { slow });
         }
         let Some((thing, id)) = names.and_then(Thing::of) else {
             return Ok(Applied::Nothing);
@@ -341,8 +484,13 @@ impl Changes<'_> {
             let task = write.load(&id.to_string())?;
             let row = match thing {
                 Thing::Row(row) => {
-                    let plan = Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str());
+                    let plan = write.plan(&task.id)?;
                     plan.unfinished_row(&row.to_string()).map(Box::new)
+                }
+                // The one a word cancels is still to be done, the one an undo gives back is not.
+                Thing::Cancel(row) => {
+                    let plan = write.plan(&task.id)?;
+                    plan.one_row(&row.to_string()).ok().map(Box::new)
                 }
                 _ => None,
             };
@@ -352,7 +500,13 @@ impl Changes<'_> {
             if !task.open() {
                 return Err(NotChanged::Closed(id.clone()));
             }
-            if let (Thing::Row(name), None) = (thing, &row) {
+            let closed = |row: &Option<Box<Row>>| {
+                row.as_ref()
+                    .is_none_or(|row| undone.is_none() && !row.unfinished())
+            };
+            if let Thing::Row(name) | Thing::Cancel(name) = thing
+                && closed(&row)
+            {
                 return Err(NotChanged::NoRow {
                     task: id.clone(),
                     row: name.clone(),
@@ -362,30 +516,60 @@ impl Changes<'_> {
                 Some(undone) => Some(thing.back(&task, undone.id, said.id)?),
                 None => {
                     task.not_overtaken(said, thing)?;
-                    word.body(&task, said.id)
+                    word.body(&task, row.as_deref(), said.id)
                 }
             };
-            let Some(body) = body else { return Ok((task, row)) };
+            let Some(body) = body else {
+                return Ok((task, row))
+            };
+            if let (Body::RowCancelled(cancelled), Some(row)) = (&body, &row) {
+                self.cancel(write, &task, row, cancelled)?;
+            }
             let writer = Writer {
                 session: &Session {
                     id: OWNER_WORD.to_owned(),
                     claude: None,
                 },
-                routing: self.routing,
+                routing: &self.settings.config.routing,
                 carry: &mut NoCarry,
             };
+            let written = Stamp {
+                at: write.now().into(),
+                by: OWNER_WORD.to_owned(),
+                base: Base::default(),
+                word: Some(said.id),
+            };
+            let orders = Orders::of(write)?;
+            if let Some(moved) = orders.moved(write, &task, &body, written)? {
+                write.add_rows(&[moved], "order")?;
+            }
             Ok::<_, NotChanged>((write.append(&task.id, body, writer, None)?, row))
         })?;
         let task = Box::new(task);
         Ok(match thing {
-            Thing::Row(_) => Applied::Row { task, row },
+            Thing::Cancel(name) if undone.is_none() => Applied::Row {
+                task,
+                row,
+                waiting: self.waiting(id, name)?,
+            },
+            Thing::Row(_) | Thing::Cancel(_) => Applied::Row {
+                task,
+                row,
+                waiting: Vec::new(),
+            },
             Thing::Orbit | Thing::Free | Thing::Pause => Applied::Task(task),
         })
     }
 
     /// Writes `name` into the plan of the task `id` as the owner of its row `row`, whoever the row was for or had it, and
     /// the take under the number of `said`. The task as it stands then.
-    fn put(&self, said: &Said, name: &MemberName, id: &TaskId, row: &RowName) -> Result<Task, NotChanged> {
+    fn assign(
+        &self,
+        said: &Said,
+        name: &MemberName,
+        id: &TaskId,
+        row: &RowName,
+    ) -> Result<Task, NotChanged> {
         self.store.write(|write| {
             let task = write.load(&id.to_string())?;
             if task.changed_by(said.id) {
@@ -416,21 +600,24 @@ impl Changes<'_> {
             };
             let member_id = task.member_of(&session).unwrap_or(&session.id).to_owned();
             let shown = task.names.get(&member_id).unwrap_or(&member.name).clone();
-            let planned = self.store.snapshot()?.planned(task.id.as_str())?;
+            let last = LastPlanned::of(self.store.reading(), &task.id)?;
             let mut found = None;
             write.replace(
                 task.id.as_str(),
                 TaskFile::Plan,
                 |text| {
-                    if text != planned {
+                    if last.refusal(text).is_some() {
                         return Err(NotChanged::Edited(id.clone()));
                     }
                     let plan = Plan::from(text);
-                    let open = plan.unfinished_row(&row_id).ok_or_else(|| NotChanged::NoRow {
-                        task: id.clone(),
-                        row: row.clone(),
+                    let open = plan.unfinished_row(&row_id).ok_or_else(|| {
+                        NotChanged::NoRow {
+                            task: id.clone(),
+                            row: row.clone(),
+                        }
                     })?;
-                    let owners = HashMap::from([(open.line.clone(), open.given_to(&shown))]);
+                    let owners =
+                        HashMap::from([(open.line.clone(), open.given_to(&shown))]);
                     found = Some(open.repos_in(&task.repos));
                     Ok(plan.with_owners(&owners))
                 },
@@ -447,16 +634,120 @@ impl Changes<'_> {
                 row: row_id,
                 repos: found.unwrap_or_default(),
                 word: Some(said.id),
+                said: TakeSaid::default(),
             };
             let writer = Writer {
                 session: &Session {
                     id: OWNER_WORD.to_owned(),
                     claude: None,
                 },
-                routing: self.routing,
+                routing: &self.settings.config.routing,
                 carry: &mut NoCarry,
             };
             Ok(write.append(&task.id, taken.into(), writer, None)?)
+        })
+    }
+
+    /// The open rows of all tasks that wait for `row` of `task`.
+    fn waiting(&self, task: &TaskId, row: &RowName) -> Result<Vec<Subtask>, NotChanged> {
+        let Work(open) = Work::of(&**self.store.reading())?;
+        let (task, row) = (task.to_string(), row.to_string());
+        let mut waiting = Vec::new();
+        for (of, rows) in &open {
+            let Ok(id) = of.id.parse::<TaskId>() else {
+                continue
+            };
+            let names = |one: &&Row| {
+                one.needs
+                    .iter()
+                    .any(|need| need.row(&of.id) == Some((&task, &row)))
+            };
+            waiting.extend(
+                rows.iter()
+                    .filter(|one| one.unfinished())
+                    .filter(names)
+                    .map(|one| Subtask {
+                        task: id.clone(),
+                        row: one.id().to_owned(),
+                    }),
+            );
+        }
+        Ok(waiting)
+    }
+
+    /// Drops `row` in the plan of `task`, or gives it the state again that it had before the cancel that `cancelled` takes
+    /// back. Refused while a request of the row is open, and where the plan was changed since.
+    fn cancel(
+        &self,
+        write: &mut Write<'_>,
+        task: &Task,
+        row: &Row,
+        cancelled: &RowCancelled,
+    ) -> Result<(), NotChanged> {
+        let name = &cancelled.row;
+        let Some(stands) = &row.state else {
+            let id = &task.id;
+            return Err(NotChanged::Plan(Refusal::new(format!(
+                "the plan of {id} has no column for the state of {name}"
+            ))));
+        };
+        let state = match cancelled.state {
+            Some(_) => {
+                let open: Vec<String> = task
+                    .open_requests_of(row.id())
+                    .map(ToString::to_string)
+                    .collect();
+                if !open.is_empty() {
+                    return Err(NotChanged::Requested {
+                        row: name.clone(),
+                        requests: open.join(", "),
+                    });
+                }
+                DROPPED
+            }
+            None => {
+                let before =
+                    task.events
+                        .iter()
+                        .rev()
+                        .find_map(|event| match &event.body {
+                            Body::RowCancelled(before) if before.row == *name => {
+                                before.state.as_deref()
+                            }
+                            _ => None,
+                        });
+                if stands != DROPPED {
+                    return Err(NotChanged::Plan(Refusal::new(format!(
+                        "the plan says `{stands}` of {name} by now, so its cancel is not taken back"
+                    ))));
+                }
+                before.unwrap_or_default()
+            }
+        };
+        let last = LastPlanned::of(self.store.reading(), &task.id)?;
+        let over = |held: &str| match last.refusal(held) {
+            Some(refusal) => Err(NotChanged::Plan(refusal)),
+            None => Ok(Plan::from(held).with_state(row, state)),
+        };
+        write.replace(&task.id, TaskFile::Plan, over, TaskFile::Plan.name())?;
+        Ok(())
+    }
+
+    /// Writes the order that `put` makes of `base` under the number of `said`; the same word again writes nothing.
+    fn put(&self, said: &Said, put: Put, base: Base) -> Result<(), NotChanged> {
+        self.store.write(|write| {
+            let orders = Orders::of(write)?;
+            if orders.changed_by(said.id) {
+                return Ok(());
+            }
+            let written = Stamp {
+                at: write.now().into(),
+                by: OWNER_WORD.to_owned(),
+                base,
+                word: Some(said.id),
+            };
+            let change = put.clone().change(write, &orders, written)?;
+            Ok(write.add_rows(&[change], "order")?)
         })
     }
 
@@ -474,6 +765,7 @@ impl Changes<'_> {
                 at: At::exact(write.now()),
                 entry,
                 words: said.sentence.clone(),
+                except: Default::default(),
             };
             write.add_rows(&[Change::from(hold)], "held")?;
             Ok(true)
@@ -492,6 +784,7 @@ impl Changes<'_> {
                 id: said.id,
                 at: said.at,
                 typed: &said.sentence,
+                prompts: &[],
             };
             let lift = roster.lift(&proof, write.now())?;
             write.add_rows(&[lift], "lifted")?;
@@ -508,7 +801,9 @@ impl Changes<'_> {
         until: impl FnOnce(&[AwaitedLater]) -> Result<Option<At>, NotChanged>,
     ) -> Result<Item, NotChanged> {
         let staged = |mailroom: &Mailroom| {
-            let item = mailroom.awaited_item(n).ok_or(NotSaid::Gone(NotListed(n)))?;
+            let item = mailroom
+                .awaited_item(n)
+                .ok_or(NotSaid::Gone(NotListed(n)))?;
             let before = mailroom.put_off(n);
             if before.iter().any(|later| later.word == said.id) {
                 return Ok((Vec::new(), ()));
@@ -532,7 +827,9 @@ impl Changes<'_> {
                 (),
             ))
         };
-        let stands = |mailroom: &Mailroom, ()| mailroom.awaited_item(n).map(|item| mailroom.item(item));
+        let stands = |mailroom: &Mailroom, ()| {
+            mailroom.awaited_item(n).map(|item| mailroom.item(item))
+        };
         let item = self.room.append(staged, stands).map_err(|e| match e {
             Unappended::Refused(refused) => refused,
             Unappended::Unlogged(error) => NotChanged::Mailroom(error),
@@ -543,8 +840,12 @@ impl Changes<'_> {
     /// When an item came back before the word `taken` put it off, which has to be the last of `before`.
     fn back(before: &[AwaitedLater], taken: WordId) -> Result<Option<At>, NotChanged> {
         match before {
-            [earlier @ .., last] if last.word == taken => Ok(earlier.last().and_then(|later| later.until)),
-            [.., last] if before.iter().any(|later| later.word == taken) => Err(Changes::since(taken, last)),
+            [earlier @ .., last] if last.word == taken => {
+                Ok(earlier.last().and_then(|later| later.until))
+            }
+            [.., last] if before.iter().any(|later| later.word == taken) => {
+                Err(Changes::since(taken, last))
+            }
             _ => Err(NotChanged::Idle(taken)),
         }
     }
@@ -559,10 +860,16 @@ impl Changes<'_> {
 
     /// Writes under the number of `said` that the builds go slowly, where `on` says so, or as they went before the word
     /// `taken`; whether they do then.
-    fn builds(&self, said: &Said, on: bool, taken: Option<WordId>) -> Result<bool, NotChanged> {
+    fn builds(
+        &self,
+        said: &Said,
+        on: bool,
+        taken: Option<WordId>,
+    ) -> Result<bool, NotChanged> {
         self.store.write(|write| {
             let quiet = Roster::of(write)?.quiet;
-            let slow = |quieted: Option<&Quieted>| quieted.is_some_and(|quieted| quieted.on);
+            let slow =
+                |quieted: Option<&Quieted>| quieted.is_some_and(|quieted| quieted.on);
             let (last, before) = (quiet.last(), quiet.iter().rev().nth(1));
             let by = |word| move |quieted: &Quieted| quieted.word == Some(word);
             if quiet.iter().any(by(said.id)) {
@@ -577,12 +884,16 @@ impl Changes<'_> {
             };
             // A press for what the log says already is written too: somebody may have set the file by hand since.
             let on = match (taken, last) {
-                (None, Some(last)) if last.word.map_or(last.at > said.at, |by| by > said.id) => {
+                (None, Some(last))
+                    if last.word.map_or(last.at > said.at, |by| by > said.id) =>
+                {
                     return Err(since(said.id, last));
                 }
                 (None, _) => on,
                 (Some(taken), Some(last)) if by(taken)(last) => slow(before),
-                (Some(taken), Some(last)) if quiet.iter().any(by(taken)) => return Err(since(taken, last)),
+                (Some(taken), Some(last)) if quiet.iter().any(by(taken)) => {
+                    return Err(since(taken, last))
+                }
                 (Some(taken), _) => return Err(NotChanged::Idle(taken)),
             };
             let quieted = Quieted {
@@ -598,9 +909,55 @@ impl Changes<'_> {
 }
 
 impl Word {
-    /// The line it writes in the log of `task`, under its number `word`; none where the task stands so already.
-    fn body(&self, task: &Task, word: WordId) -> Option<Body> {
+    /// What it puts where, and the order that the owner read; none for a word that puts nothing at a place.
+    fn put(&self) -> Option<(Put, Base)> {
+        let subtask = |task: &TaskId, row: &RowName| Subtask {
+            task: task.clone(),
+            row: row.to_string(),
+        };
+        Some(match self {
+            Word::PlaceTask { task, at, base } => {
+                let (task, at) = (task.clone(), at.get() - 1);
+                (Put::Task { task, at }, *base)
+            }
+            Word::PlaceRow {
+                task,
+                row,
+                at,
+                base,
+            } => {
+                let (row, at) = (subtask(task, row), at.get() - 1);
+                (Put::Row { row, at }, *base)
+            }
+            Word::SetRow {
+                task,
+                row,
+                at,
+                base,
+            } => {
+                let (row, at) = (subtask(task, row), at.get() - 1);
+                (Put::Set { row, at }, *base)
+            }
+            Word::UnsetRow { task, row, base } => {
+                let row = subtask(task, row);
+                (Put::Unset { row }, *base)
+            }
+            _ => return None,
+        })
+    }
+
+    /// The line it writes in the log of `task` about it or its `row`, under its number `word`; none where it stands so
+    /// already.
+    fn body(&self, task: &Task, row: Option<&Row>, word: WordId) -> Option<Body> {
         match self {
+            Word::Cancel { row: name, .. } => row.map(|row| {
+                RowCancelled {
+                    row: name.to_string(),
+                    state: Some(row.state.clone().unwrap_or_default()),
+                    word,
+                }
+                .into()
+            }),
             // A move to the orbit it stands on puts it last there.
             Word::Orbit { to, .. } => Some(
                 Moved {
@@ -625,8 +982,12 @@ impl Word {
                 }
                 .into()
             }),
-            Word::Pause { on: true, .. } => task.paused.is_none().then(|| Paused { word }.into()),
-            Word::Pause { on: false, .. } => task.paused.is_some().then(|| Resumed { word }.into()),
+            Word::Pause { on: true, .. } => {
+                task.paused.is_none().then(|| Paused { word }.into())
+            }
+            Word::Pause { on: false, .. } => {
+                task.paused.is_some().then(|| Resumed { word }.into())
+            }
             _ => None,
         }
     }

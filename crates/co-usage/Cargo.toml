@@ -16,7 +16,7 @@ test = false
 [dependencies]
 co-core.workspace = true
 co-shlex.workspace = true
-# co-store: the ask's tasks are the board's own listed tasks.
+# co-store: the ask's tasks are the board's own listed tasks; the list that holds a thing for each message.
 co-store.workspace = true
 co-sys.workspace = true
 # hex, sha2: a kept log's file names, a digest of its path.
@@ -40,7 +40,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [features]
-# test-helpers: what only the suites call: how many reads of a log a tally made, and the bytes its buffer holds.
+# test-helpers: what only the suites call: how many reads of a log and of a folder a tally made, and the bytes its buffer holds.
 test-helpers = []
 
 [dev-dependencies]

@@ -2,6 +2,10 @@
   "report": {
     "run": "https://github.com/acme/site/actions/runs/7",
     "at": "2026-05-04T08:15:00+00:00",
+    "places": [
+      "testnet",
+      "mainnet"
+    ],
     "images": [
       {
         "name": "shop",

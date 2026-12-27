@@ -1,48 +1,111 @@
 //! What the application does with a message: it asks who wrote it and who reads along, and answers, hands a task to the
 //! team, or stays silent. Everything it did stands in the record, so that a death in between repeats nothing.
 
-use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard};
-
-use co_core::{Approvals, At, Beginning as _, ChatMessage, ChatPerson, SlackPerson, Whole as _};
-use co_reader::{Ask, Earlier, Leaving, Proof, Reply};
-use jiff::{SignedDuration, Timestamp};
-
-use crate::book::{Book, BookError};
-use crate::call::{Slack, SlackCallError, SlackSelf};
-use crate::event::Heard;
-use crate::mind::{ChatQuestion, Mind};
-use crate::place::SlackPlace;
-use crate::record::{ChatRecord, ChatStep};
-use crate::room::Room;
-use crate::say::{Spot, Unsaid, Utterance};
-use crate::settings::{SlackGrant, SlackRight, SlackSettings};
-use crate::socket::ConnectionError;
-use crate::team::{
-    Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind, Team, TeamShut,
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Mutex,
+        MutexGuard,
+    },
 };
-use crate::thread::Speaker;
-use crate::words::ChatWords;
+
+use co_core::{
+    Approvals,
+    At,
+    Beginning as _,
+    ChatMessage,
+    ChatPerson,
+    SlackPerson,
+    Whole as _,
+};
+use co_reader::{
+    Ask,
+    Earlier,
+    Leaving,
+    Proof,
+    Reply,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+
+use crate::{
+    book::{
+        Book,
+        BookError,
+    },
+    call::{
+        Slack,
+        SlackCallError,
+        SlackSelf,
+    },
+    event::Heard,
+    mind::{
+        ChatQuestion,
+        Mind,
+    },
+    place::SlackPlace,
+    record::{
+        ChatRecord,
+        ChatStep,
+    },
+    room::Room,
+    say::{
+        Spot,
+        Unsaid,
+        Utterance,
+    },
+    settings::{
+        SlackGrant,
+        SlackRight,
+        SlackSettings,
+    },
+    socket::ConnectionError,
+    team::{
+        Cancelled,
+        ChatAsker,
+        ChatTask,
+        Handover,
+        News,
+        NewsId,
+        NewsKind,
+        TaskNews,
+        TaskNewsKind,
+        Team,
+        TeamShut,
+    },
+    thread::Speaker,
+    words::ChatWords,
+};
 
 const IN_CHANNEL: &str = "Please ask me in a channel.";
 const PICTURE: &str = "I can't see pictures or files. Please paste the text.";
 const EMPTY: &str = "Please write what you want in the same message as my name.";
-const WHICH: &str = "A task or a question? Please write it again, and begin a task with \"Task:\".";
-const NO_TASKS: &str = "I can answer questions here. Tasks come from the people named for that.";
+const WHICH: &str =
+    "A task or a question? Please write it again, and begin a task with \"Task:\".";
+const NO_TASKS: &str =
+    "I can answer questions here. Tasks come from the people named for that.";
 const UNKNOWN: &str = "I don't know that.";
-const SECURITY: &str = "I don't answer questions about how something could be broken into.";
+const SECURITY: &str =
+    "I don't answer questions about how something could be broken into.";
 const UNREAD: &str = "I can't read messages right now. A message that begins with \"Task:\" still arrives as a task.";
 const AWAY: &str = "I was away. Please ask again if you still want to know.";
 const STALE: &str = "I was away. Is this task still wanted? Then please send it again.";
-const HOURLY: &str = "That was the last question of yours for this hour. Please ask again later.";
+const HOURLY: &str =
+    "That was the last question of yours for this hour. Please ask again later.";
 const DAILY: &str = "I have no more answers today. Please ask again tomorrow.";
 const TAKEN: &str = "Taken as a task.";
 const PASSED_ON: &str = "Passed on.";
-const NO_MORE_TASKS: &str = "I can take no more tasks today. Please send it again tomorrow.";
-const CREDENTIAL: &str = "This holds a credential, so I passed nothing on. Please send it again without it.";
-const OVER: &str = "The task of this thread is over. Please give a new one outside the thread.";
+const NO_MORE_TASKS: &str =
+    "I can take no more tasks today. Please send it again tomorrow.";
+const CREDENTIAL: &str =
+    "This holds a credential, so I passed nothing on. Please send it again without it.";
+const OVER: &str =
+    "The task of this thread is over. Please give a new one outside the thread.";
 const NO_TASK: &str = "I know no open task in this thread.";
-const NOT_THEIRS: &str = "Only who gave this task, or who may give one here, can cancel it.";
+const NOT_THEIRS: &str =
+    "Only who gave this task, or who may give one here, can cancel it.";
 const ENDED: &str = "This task was over already.";
 const CANCELLED: &str = "The task is cancelled.";
 
@@ -104,7 +167,13 @@ fn line(text: &'static str) -> Utterance {
 
 impl<T: Team, M: Mind> Attendant<T, M> {
     /// One for the application that `slack` calls as, with its record.
-    pub fn new(slack: Slack, book: Book, team: T, mind: M, approvals: Approvals) -> Result<Self, SlackCallError> {
+    pub fn new(
+        slack: Slack,
+        book: Book,
+        team: T,
+        mind: M,
+        approvals: Approvals,
+    ) -> Result<Self, SlackCallError> {
         let own = slack.own()?;
         Ok(Attendant {
             slack,
@@ -149,7 +218,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// The answer to `heard`, as it stands in its thread now; none where nothing is said.
-    fn answered(&self, heard: &Heard, steps: &[ChatRecord], now: At) -> Result<Option<ChatMessage>, Unsettled> {
+    fn answered(
+        &self,
+        heard: &Heard,
+        steps: &[ChatRecord],
+        now: At,
+    ) -> Result<Option<ChatMessage>, Unsettled> {
         let message = heard.message();
         let spot = heard.spot();
         if Self::may_stand(steps)
@@ -183,9 +257,16 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Writes down that `message` is done. An answer to a message forgotten while it was on its way is taken back.
-    pub(crate) fn done(&self, message: &ChatMessage, answer: Option<ChatMessage>, now: At) -> Result<(), Unsettled> {
+    pub(crate) fn done(
+        &self,
+        message: &ChatMessage,
+        answer: Option<ChatMessage>,
+        now: At,
+    ) -> Result<(), Unsettled> {
         self.read.lock().whole().remove(message);
-        let done = ChatStep::Done { answer: answer.clone() };
+        let done = ChatStep::Done {
+            answer: answer.clone(),
+        };
         match (self.step(message, done, now)?, answer) {
             (false, Some(answer)) => Ok(self.take_back(message, &answer)?),
             (true, _) | (false, None) => Ok(()),
@@ -193,8 +274,15 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Takes `answer` to the forgotten `message` back. After a failure the next try to settle the message does.
-    fn take_back(&self, message: &ChatMessage, answer: &ChatMessage) -> Result<(), SlackCallError> {
-        self.back.lock().whole().insert(message.clone(), answer.clone());
+    fn take_back(
+        &self,
+        message: &ChatMessage,
+        answer: &ChatMessage,
+    ) -> Result<(), SlackCallError> {
+        self.back
+            .lock()
+            .whole()
+            .insert(message.clone(), answer.clone());
         self.unsay(answer)?;
         self.back.lock().whole().remove(message);
         Ok(())
@@ -253,7 +341,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Writes down the next `step` of `message`. Answers whether the record still holds it.
-    fn step(&self, message: &ChatMessage, step: ChatStep, now: At) -> Result<bool, BookError> {
+    fn step(
+        &self,
+        message: &ChatMessage,
+        step: ChatStep,
+        now: At,
+    ) -> Result<bool, BookError> {
         match self.book().step(message, step, now) {
             Ok(()) => Ok(true),
             Err(BookError::Unheard) => Ok(false),
@@ -264,7 +357,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     /// The application's own post at `spot`; none too where the thread is gone.
     fn posted(&self, spot: &Spot) -> Result<Option<ChatMessage>, SlackCallError> {
         match self.slack.posted(spot, &self.own) {
-            Err(SlackCallError::Refused { error, .. }) if error == "thread_not_found" => Ok(None),
+            Err(SlackCallError::Refused { error, .. }) if error == "thread_not_found" => {
+                Ok(None)
+            }
             posted => posted,
         }
     }
@@ -281,15 +376,18 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         if !room.is_closed() && *room.place() != SlackPlace::Direct {
             // Once an hour in one place, else a stranger has it speak as often as they like. `say` finds the place open
             // too, and puts the one line for such a place there.
-            let is_told = self.book().answered(&heard.conversation, Timestamp::from(now) - HOUR);
+            let is_told = self
+                .book()
+                .answered(&heard.conversation, Timestamp::from(now) - HOUR);
             return Ok((!is_told).then(|| line(UNKNOWN)));
         }
         let settings = self.team.settings()?;
-        let grant = match settings.grant(&heard.from, room.standing(&heard.from), room.place()) {
-            SlackRight::Nothing => return Ok(None),
-            SlackRight::InChannel => return Ok(Some(line(IN_CHANNEL))),
-            SlackRight::May(grant) => grant,
-        };
+        let grant =
+            match settings.grant(&heard.from, room.standing(&heard.from), room.place()) {
+                SlackRight::Nothing => return Ok(None),
+                SlackRight::InChannel => return Ok(Some(line(IN_CHANNEL))),
+                SlackRight::May(grant) => grant,
+            };
         if heard.files {
             return Ok(Some(line(PICTURE)));
         }
@@ -313,7 +411,10 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 }
                 match self.mind.sort(&heard.words, &settings) {
                     Ok(ask) => {
-                        self.read.lock().whole().insert(heard.message(), Read::Sorted(ask));
+                        self.read
+                            .lock()
+                            .whole()
+                            .insert(heard.message(), Read::Sorted(ask));
                         ask
                     }
                     Err(error) => {
@@ -326,10 +427,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         let age = Timestamp::from(now).duration_since(heard.time.into());
         let in_task = self.book().task_in(&heard.thread()).is_some();
         match ask {
-            Ask::Task | Ask::Unclear if grant.tasks && (in_task || ask == Ask::Task) => match age > DAY {
-                true => Ok(Some(line(STALE))),
-                false => self.hand(heard, &room, now),
-            },
+            Ask::Task | Ask::Unclear if grant.tasks && (in_task || ask == Ask::Task) => {
+                match age > DAY {
+                    true => Ok(Some(line(STALE))),
+                    false => self.hand(heard, &room, now),
+                }
+            }
             Ask::Unclear if grant.tasks => Ok(Some(line(WHICH))),
             Ask::Task => Ok(Some(line(NO_TASKS))),
             Ask::Cancel => self.cancel(heard, &room).map(Some),
@@ -359,8 +462,14 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 book.asked(now - DAY).count(),
             )
         };
-        let kept = if grant.tasks { 0 } else { limits.kept_for_writers };
-        let is_left = |count: usize, most: u32| u32::try_from(count).is_ok_and(|count| count < most);
+        let kept = if grant.tasks {
+            0
+        } else {
+            limits.kept_for_writers
+        };
+        let is_left = |count: usize, most: u32| {
+            u32::try_from(count).is_ok_and(|count| count < most)
+        };
         if !is_left(day, limits.day.get().saturating_sub(kept)) {
             return Some(DAILY);
         }
@@ -371,7 +480,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     fn is_news(&self, person: &SlackPerson, now: At) -> bool {
         let now = Timestamp::from(now);
         let mut told = self.told.lock().whole();
-        let is_news = told.get(person).is_none_or(|last| now.duration_since(*last) >= HOUR);
+        let is_news = told
+            .get(person)
+            .is_none_or(|last| now.duration_since(*last) >= HOUR);
         if is_news {
             told.insert(person.clone(), now);
         }
@@ -389,7 +500,12 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Hands the words of `heard` to the team, and says what became of them; none where they were forgotten.
-    fn hand(&self, heard: &Heard, room: &Room, now: At) -> Result<Option<Utterance>, Unsettled> {
+    fn hand(
+        &self,
+        heard: &Heard,
+        room: &Room,
+        now: At,
+    ) -> Result<Option<Utterance>, Unsettled> {
         let message = heard.message();
         if !self.step(&message, ChatStep::Handed, now)? {
             return Ok(None);
@@ -405,13 +521,17 @@ impl<T: Team, M: Mind> Attendant<T, M> {
                 self.step(&message, ChatStep::Tasked, now)?;
                 self.taken(&heard.words)
             }
-            Handover::Added { id: Some(id) } => self.told(&format!("Passed on to {id}."), Vec::new(), PASSED_ON),
+            Handover::Added { id: Some(id) } => {
+                self.told(&format!("Passed on to {id}."), Vec::new(), PASSED_ON)
+            }
             Handover::Added { id: None } => line(PASSED_ON),
             Handover::Over => line(OVER),
             Handover::NoRight => line(NO_TASKS),
             Handover::Credential => line(CREDENTIAL),
             Handover::TooLong { most } => {
-                let text = format!("A task has {most} characters at most. Please send it again, shorter.");
+                let text = format!(
+                    "A task has {most} characters at most. Please send it again, shorter."
+                );
                 self.told(&text, Vec::new(), "This is too long for a task.")
             }
             Handover::TooMany => line(NO_MORE_TASKS),
@@ -426,7 +546,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
 
     /// `text` with `proofs` where it may leave, else `plain`.
     fn told(&self, text: &str, proofs: Vec<Proof>, plain: &'static str) -> Utterance {
-        Leaving::of(text, proofs, [], &self.approvals).map_or_else(|_| line(plain), Utterance::Line)
+        Leaving::of(text, proofs, [], &self.approvals)
+            .map_or_else(|_| line(plain), Utterance::Line)
     }
 
     fn cancel(&self, heard: &Heard, room: &Room) -> Result<Utterance, Unsettled> {
@@ -443,14 +564,21 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// The answer to the question `heard`.
-    fn reply(&self, heard: &Heard, grant: SlackGrant, settings: &SlackSettings) -> Result<Utterance, Unsettled> {
+    fn reply(
+        &self,
+        heard: &Heard,
+        grant: SlackGrant,
+        settings: &SlackSettings,
+    ) -> Result<Utterance, Unsettled> {
         let before = self.slack.before(heard, &self.own)?;
         let thread: Vec<Earlier> = before
             .into_iter()
             .map(|remark| Earlier {
                 by: match &remark.by {
                     Speaker::Own => "you".to_owned(),
-                    Speaker::Other(person) => settings.name(person).unwrap_or("somebody").to_owned(),
+                    Speaker::Other(person) => {
+                        settings.name(person).unwrap_or("somebody").to_owned()
+                    }
                     Speaker::Program => "a program".to_owned(),
                 },
                 text: remark.words,
@@ -527,7 +655,8 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     fn news(&self, what: &TaskNewsKind) -> Option<Utterance> {
         Some(match what {
             TaskNewsKind::Opened { id } => {
-                let text = format!("It is open as {id}. I tell you here what becomes of it.");
+                let text =
+                    format!("It is open as {id}. I tell you here what becomes of it.");
                 self.told(&text, Vec::new(), "It is open.")
             }
             TaskNewsKind::RequestOpened { request } => {
@@ -548,13 +677,15 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             }
             TaskNewsKind::Done => line("It is done."),
             TaskNewsKind::Dropped => line("It is closed and was not done."),
-            TaskNewsKind::Says { words } => match Leaving::of(words, Vec::new(), [], &self.approvals) {
-                Ok(leaving) => Utterance::Answer(leaving),
-                Err(why) => {
-                    tracing::warn!(%why, "slack: a member's words stay");
-                    return None;
+            TaskNewsKind::Says { words } => {
+                match Leaving::of(words, Vec::new(), [], &self.approvals) {
+                    Ok(leaving) => Utterance::Answer(leaving),
+                    Err(why) => {
+                        tracing::warn!(%why, "slack: a member's words stay");
+                        return None;
+                    }
                 }
-            },
+            }
         })
     }
 }

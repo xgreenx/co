@@ -2,17 +2,32 @@
 //! tells little: Claude Code sets it
 //! back to the session's own checkout after each call.
 
-use std::collections::VecDeque;
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::VecDeque,
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{GitDir, Home, PullRequestRef, Repo};
+use co_core::{
+    GitDir,
+    Home,
+    PullRequestRef,
+    Repo,
+};
 
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::heard::{Tail, commands};
-use crate::cmd::hook::triggers::Told;
+use crate::cmd::hook::{
+    call::ToolCall,
+    heard::{
+        Tail,
+        commands,
+    },
+    triggers::Told,
+};
 
 /// The last calls that count. The place changes about 3.2 times in 100 calls, once in 31.
 const CALLS: usize = 31;
@@ -47,7 +62,9 @@ impl fmt::Display for Workplace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let repository = &self.repository;
         match &self.by {
-            Shown::Path(path) => write!(f, "{repository}, by your call on {}", path.display()),
+            Shown::Path(path) => {
+                write!(f, "{repository}, by your call on {}", path.display())
+            }
             Shown::Named => write!(f, "{repository}, by a call of yours that names it"),
             Shown::Task => write!(f, "{repository}, by your task's pull requests"),
             Shown::Folder => write!(f, "{repository}, by your shell's folder"),
@@ -78,15 +95,20 @@ impl Workplace {
                 last.push_back(call);
             }
         }
-        let shown = last.iter().rev().find_map(|call| Workplace::of_call(call, home));
+        let shown = last
+            .iter()
+            .rev()
+            .find_map(|call| Workplace::of_call(call, home));
         Ok(shown
             .or_else(|| {
                 let mut repositories = opened.into_iter().map(|pull| pull.repo);
                 let first = repositories.next()?;
-                repositories.all(|other| other == first).then_some(Workplace {
-                    repository: first,
-                    by: Shown::Task,
-                })
+                repositories
+                    .all(|other| other == first)
+                    .then_some(Workplace {
+                        repository: first,
+                        by: Shown::Task,
+                    })
             })
             .or_else(|| {
                 Some(Workplace {
@@ -108,7 +130,10 @@ impl Workplace {
         };
         let after = |options: &'static [&'static str]| {
             ours().flat_map(move |ran| {
-                let pairs = ran.args.windows(2).filter(|pair| options.contains(&pair[0].as_str()));
+                let pairs = ran
+                    .args
+                    .windows(2)
+                    .filter(|pair| options.contains(&pair[0].as_str()));
                 pairs.map(|pair| pair[1].as_str())
             })
         };
@@ -122,13 +147,18 @@ impl Workplace {
             .into_iter()
             .flatten()
             .map(String::as_str);
-        let by_path = named.chain(gone).chain(after(&FOLDERS)).chain(args).find_map(|path| {
-            let path = Self::path(path, home)?;
-            Some(Workplace {
-                repository: GitDir::of(path.ancestors().find(|part| part.exists())?)?.origin()?,
-                by: Shown::Path(path),
-            })
-        });
+        let by_path = named
+            .chain(gone)
+            .chain(after(&FOLDERS))
+            .chain(args)
+            .find_map(|path| {
+                let path = Self::path(path, home)?;
+                Some(Workplace {
+                    repository: GitDir::of(path.ancestors().find(|part| part.exists())?)?
+                        .origin()?,
+                    by: Shown::Path(path),
+                })
+            });
         by_path.or_else(|| {
             let repository = after(&["-R", "--repo"]).find_map(|repo| repo.parse().ok());
             let linked = || {

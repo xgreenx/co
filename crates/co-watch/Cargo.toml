@@ -14,13 +14,17 @@ layer = 5
 test = false
 
 [dependencies]
+co-callers.workspace = true
 co-core.workspace = true
 co-docker.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
+co-lints.workspace = true
 co-messages.workspace = true
 # co-reader: a visitor's report, summed up by a session with no tool.
 co-reader.workspace = true
+# co-roles: the commit the roles are written from.
+co-roles.workspace = true
 co-run.workspace = true
 co-session.workspace = true
 co-shown.workspace = true
@@ -57,10 +61,15 @@ kqueue.workspace = true
 # nix: a timer by the wall clock (EVFILT_TIMER with NOTE_ABSOLUTE), which kqueue's crate gives no time.
 nix.workspace = true
 
+[features]
+# test-helpers: what only the suites call: a stop of the duties that waits for their threads.
+test-helpers = []
+
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-github = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
+co-watch = { path = ".", features = ["test-helpers"] }
 # percent-encoding: the query strings a test reads back.
 percent-encoding.workspace = true
 tempfile.workspace = true

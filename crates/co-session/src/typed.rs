@@ -1,13 +1,19 @@
 //! What a person typed into a member's conversations, read past each transcript's place.
 
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::io;
-use std::path::PathBuf;
+use std::{
+    collections::{
+        HashMap,
+        hash_map::Entry,
+    },
+    io,
+    path::PathBuf,
+};
 
-use crate::place::Place;
-use crate::prompt::Prompted;
-use crate::transcript::Transcript;
+use crate::{
+    place::Place,
+    prompt::Prompted,
+    transcript::Transcript,
+};
 
 /// What a person typed into transcripts past each one's place, oldest first, each prompt once, and where each read
 /// stopped. A line that does not parse is passed over.
@@ -21,7 +27,11 @@ pub struct Typed {
 impl Typed {
     /// What a person typed into `transcripts` past each one's place in `places`, the whole of one with none. `co` is
     /// the path of the `co` command a summons names.
-    pub fn past(transcripts: &[Transcript], places: &HashMap<PathBuf, Place>, co: &str) -> io::Result<Self> {
+    pub fn past(
+        transcripts: &[Transcript],
+        places: &HashMap<PathBuf, Place>,
+        co: &str,
+    ) -> io::Result<Self> {
         let mut found: HashMap<String, Prompted> = HashMap::new();
         let mut reached = HashMap::new();
         for transcript in transcripts {

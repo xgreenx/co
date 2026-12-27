@@ -1,20 +1,93 @@
-//! The checks duty: runs the company's own programs in `build/checks/`, which `build/checks.toml` names, each at its
-//! pace, and sends what one prints. One that needs Docker also waits until it answers.
+//! The checks duty: runs the checks that `build/checks.toml` names, each at its pace, and sends what one says. A check is
+//! one of co's own, with the company's figures, or a program of the company's in `build/checks/`. A program that needs
+//! Docker also waits until it answers.
 
-use std::collections::{BTreeMap, HashSet};
-use std::convert::Infallible;
-use std::path::PathBuf;
-use std::time::Duration;
-use std::{fs, io};
+mod daemon_cost;
+mod deployed_image;
+mod docker_disk;
+mod docker_tests;
+mod mcp_server;
+mod role_pin;
+mod same_copy;
 
-use co_core::{Build, Command, CommandRunner, ConfigError, Env, ProgramFile, RunError};
+use std::{
+    collections::{
+        BTreeMap,
+        HashSet,
+    },
+    convert::Infallible,
+    fs,
+    io,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    ConfigError,
+    Env,
+    ProgramFile,
+    RunError,
+};
+use co_docker::{
+    Docker,
+    DockerError,
+};
+use co_github::GitHub;
 use co_messages::messages::record::Wake;
-use jiff::{Span, SpanRelativeTo, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Span,
+    SpanRelativeTo,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::dockerkeep::DockerHeard;
-use crate::duty::{Duty, News, RETRY, Tell};
-use crate::tried::Tried;
+use crate::{
+    day::DAY,
+    diskspace::Room,
+    dockerkeep::DockerHeard,
+    duty::{
+        Duty,
+        News,
+        RETRY,
+        Tell,
+    },
+    tried::Tried,
+};
+use daemon_cost::{
+    Judged,
+    Looked,
+};
+
+pub use daemon_cost::{
+    Costs,
+    DaemonCost,
+    OwnCosts,
+    Worked,
+};
+pub use deployed_image::DeployedImage;
+pub use docker_disk::DockerDisk;
+pub use docker_tests::{
+    DockerTests,
+    LabelsNow,
+    TestsError,
+    TestsOf,
+};
+pub use mcp_server::{
+    McpServer,
+    McpServerError,
+};
+pub use role_pin::{
+    RolePin,
+    RolePinError,
+};
+pub use same_copy::SameCopy;
 
 /// The table in the build folder.
 const FILE: &str = "checks.toml";
@@ -27,20 +100,120 @@ const LONGEST: usize = 4_000;
 /// The daemon's variables a check gets: whose home, where programs are, and the locale.
 const KEPT: [&str; 5] = ["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE"];
 
-/// A program of the company's own.
+/// A row of `checks.toml`.
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "Written")]
 pub struct Check {
     /// What its last run is recorded under, and its log lines name.
     pub name: String,
-    /// The program, in the folder [`PROGRAMS`].
-    pub run: ProgramFile,
+    /// What it does.
+    pub work: Work,
     /// How long after a run the next one is due.
     pub every: Every,
-    /// What has to answer before it runs; none for one that runs once it is due.
-    pub needs: Option<Needs>,
-    /// Who hears what it prints, as `co msg send` addresses them.
+    /// Who hears what it says, as `co msg send` addresses them.
     pub to: String,
+}
+
+/// What a check does.
+#[derive(Clone, Debug)]
+pub enum Work {
+    /// Runs a program of the company's, and says what it prints.
+    Run {
+        /// The program, in the folder [`PROGRAMS`].
+        program: ProgramFile,
+        /// What has to answer before it runs; none for one that runs once it is due.
+        needs: Option<Needs>,
+    },
+    /// Looks at what Docker keeps on its disk.
+    DockerDisk(DockerDisk),
+    /// Removes the containers that tests of closed tasks left.
+    DockerTests(DockerTests),
+    /// Looks at what the daemon itself costs.
+    DaemonCost(DaemonCost),
+    /// Looks whether the pin of the roles trails its branch.
+    RolePin(RolePin),
+    /// Looks whether a session gets an MCP server of this machine.
+    McpServer(Box<McpServer>),
+    /// Looks whether a deployment runs the newest image, and that one keeps up with its base.
+    DeployedImage(Box<DeployedImage>),
+    /// Looks whether a copy of files is the same as they are.
+    SameCopy(SameCopy),
+}
+
+/// A row as it is written: `run`, or the key of one of co's own checks.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Written {
+    name: String,
+    run: Option<ProgramFile>,
+    docker_disk: Option<DockerDisk>,
+    docker_tests: Option<DockerTests>,
+    daemon_cost: Option<DaemonCost>,
+    role_pin: Option<RolePin>,
+    mcp_server: Option<McpServer>,
+    deployed_image: Option<DeployedImage>,
+    same_copy: Option<SameCopy>,
+    every: Every,
+    needs: Option<Needs>,
+    to: String,
+}
+
+/// A row that names no one check.
+#[derive(Debug, thiserror::Error)]
+pub enum NoCheck {
+    /// It names none, or more than one.
+    #[error(
+        "the check {0} has to hold exactly one of `run`, `docker_disk`, `docker_tests`, `daemon_cost`, `role_pin`, \
+         `mcp_server`, `deployed_image` and `same_copy`"
+    )]
+    NotOne(String),
+    /// It says what a check of co's own needs, which that check knows itself.
+    #[error("the check {0}: `needs` goes with `run` alone")]
+    Needs(String),
+}
+
+impl TryFrom<Written> for Check {
+    type Error = NoCheck;
+
+    fn try_from(written: Written) -> Result<Check, NoCheck> {
+        let Written {
+            name,
+            run,
+            docker_disk,
+            docker_tests,
+            daemon_cost,
+            role_pin,
+            mcp_server,
+            deployed_image,
+            same_copy,
+            every,
+            needs,
+            to,
+        } = written;
+        if run.is_none() && needs.is_some() {
+            return Err(NoCheck::Needs(name));
+        }
+        let works = [
+            run.map(|program| Work::Run { program, needs }),
+            docker_disk.map(Work::DockerDisk),
+            docker_tests.map(Work::DockerTests),
+            daemon_cost.map(Work::DaemonCost),
+            role_pin.map(Work::RolePin),
+            mcp_server.map(Box::new).map(Work::McpServer),
+            deployed_image.map(Box::new).map(Work::DeployedImage),
+            same_copy.map(Work::SameCopy),
+        ];
+        let mut works = works.into_iter().flatten();
+        let (Some(work), None) = (works.next(), works.next()) else {
+            return Err(NoCheck::NotOne(name));
+        };
+        Ok(Check {
+            name,
+            work,
+            every,
+            to,
+        })
+    }
 }
 
 /// What a check that is due waits for.
@@ -71,7 +244,9 @@ impl TryFrom<String> for Every {
     type Error = NoPace;
 
     fn try_from(text: String) -> Result<Every, NoPace> {
-        let length = text.parse::<Span>()?.to_duration(SpanRelativeTo::days_are_24_hours())?;
+        let length = text
+            .parse::<Span>()?
+            .to_duration(SpanRelativeTo::days_are_24_hours())?;
         match Duration::try_from(length) {
             Ok(length) if length >= Duration::from_secs(60) => Ok(Every(length)),
             _ => Err(NoPace::Short(text)),
@@ -79,12 +254,14 @@ impl TryFrom<String> for Every {
     }
 }
 
-/// `build/checks.toml`: its rows.
+/// `build/checks.toml`: its rows, and how much free disk co asks for.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChecksFile {
     #[serde(default)]
     check: Vec<Check>,
+    #[serde(default)]
+    room: Room,
 }
 
 /// Why `build/checks.toml` gave no checks.
@@ -110,6 +287,26 @@ impl Check {
     }
 }
 
+impl Room {
+    /// `[room]` of `checks.toml` in `build`; the defaults where there is no such file or table.
+    pub fn in_build(build: &Build) -> Result<Room, ConfigError> {
+        Ok(build
+            .read_if_there::<ChecksFile>(FILE)?
+            .unwrap_or_default()
+            .room)
+    }
+
+    /// `[room]` of `checks.toml` in `build`; the defaults, said on `told`, where the file does not read. The file may be
+    /// written for the version that is about to serve.
+    pub fn for_update(build: &Build, told: &mut dyn io::Write) -> Room {
+        Room::in_build(build).unwrap_or_else(|unread| {
+            // An update goes on without its words too.
+            writeln!(told, "the free disk asked for is the default: {unread}").ok();
+            Room::default()
+        })
+    }
+}
+
 /// The duty over the company's checks.
 pub struct Checks<R> {
     /// The checks.
@@ -122,15 +319,24 @@ pub struct Checks<R> {
     env: Env,
     /// What is heard of Docker; none where nobody keeps its machine.
     docker: Option<DockerHeard>,
-    /// How long after the last pass the next check is due.
-    next: Duration,
+    /// What co's own checks look at.
+    own: OwnChecks,
+    /// When the next check is due, as the last pass saw it.
+    next: Option<Timestamp>,
     /// The checks the last pass ran.
     tried: Vec<Tried>,
 }
 
 impl<R> Checks<R> {
-    /// The duty that runs `checks` in the checkout `main` by `runner`, each with [`KEPT`] of `env`.
-    pub fn new(checks: Vec<Check>, main: PathBuf, runner: R, mut env: Env) -> Checks<R> {
+    /// The duty that runs `checks` in the checkout `main` by `runner`, each program with [`KEPT`] of `env`; co's own look
+    /// at what `own` names.
+    pub fn new(
+        checks: Vec<Check>,
+        main: PathBuf,
+        runner: R,
+        mut env: Env,
+        own: OwnChecks,
+    ) -> Checks<R> {
         env.0.retain(|name, _| KEPT.iter().any(|kept| name == kept));
         Checks {
             checks,
@@ -138,7 +344,8 @@ impl<R> Checks<R> {
             runner,
             env,
             docker: None,
-            next: RETRY,
+            own,
+            next: None,
             tried: Vec::new(),
         }
     }
@@ -151,9 +358,22 @@ impl<R> Checks<R> {
 
     /// Whether what `check` needs is there.
     fn met(&self, check: &Check) -> bool {
-        match check.needs {
-            Some(Needs::Docker) => self.docker.as_ref().is_none_or(DockerHeard::answers),
-            None => true,
+        match check.work {
+            Work::Run {
+                needs: Some(Needs::Docker),
+                ..
+            } => self.docker.as_ref().is_none_or(DockerHeard::answers),
+            // It removes, so it runs in the daemon that keeps the machine alone, never in one over a copy of the store.
+            Work::DockerTests(_) => {
+                self.docker.as_ref().is_some_and(DockerHeard::answers)
+            }
+            Work::Run { needs: None, .. }
+            | Work::DockerDisk(_)
+            | Work::DaemonCost(_)
+            | Work::RolePin(_)
+            | Work::McpServer(_)
+            | Work::DeployedImage(_)
+            | Work::SameCopy(_) => true,
         }
     }
 }
@@ -175,12 +395,112 @@ enum CheckError {
     /// It did not start, was stopped at its deadline, or ended with a failure.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// Docker answers, but not what it was asked.
+    #[error(transparent)]
+    Docker(#[from] DockerError),
+    /// The containers of closed tasks could not be told.
+    #[error(transparent)]
+    Tests(#[from] TestsError),
+    /// The daemon's own cost does not read.
+    #[error("what the daemon costs: {0}")]
+    Cost(io::Error),
+    /// Whether the roles' pin trails could not be told.
+    #[error(transparent)]
+    RolePin(#[from] RolePinError),
+    /// Whether a session gets the server could not be told.
+    #[error(transparent)]
+    McpServer(#[from] McpServerError),
+}
+
+/// What co's own checks look at.
+pub struct OwnChecks {
+    /// Whose tests leave containers.
+    pub tests: TestsOf,
+    /// What the daemon costs.
+    pub costs: Box<dyn Costs>,
+    /// The GitHub that holds what the company pins.
+    pub github: Arc<dyn GitHub + Send>,
+}
+
+/// What a run of a check came to.
+enum Found {
+    /// What it says, empty for a run that tells nothing, and what is remembered of it.
+    Said(String, Ran),
+    /// It can't tell yet, and is due once so much time has passed.
+    Later(Duration),
 }
 
 impl<R: CommandRunner> Checks<R> {
-    /// What `check` prints, cut to [`LONGEST`].
-    fn run(&self, check: &Check) -> Result<String, CheckError> {
-        let path = check.run.within(&self.main.join(PROGRAMS));
+    /// What `check` finds at `now`, after its run `last`.
+    fn found(
+        &self,
+        check: &Check,
+        last: Option<Ran>,
+        now: Timestamp,
+    ) -> Result<Found, CheckError> {
+        Ok(match &check.work {
+            Work::Run { program, .. } => {
+                Found::Said(self.printed(program)?, Ran::At(now))
+            }
+            Work::RolePin(pin) => {
+                Found::Said(pin.trailing(&self.main, &*self.own.github)?, Ran::At(now))
+            }
+            Work::McpServer(server) => {
+                let home = self.own.tests.home.path();
+                let text = server.lacking(home, &self.main, &self.runner, &self.env)?;
+                Found::Said(cut(&text), Ran::At(now))
+            }
+            Work::DeployedImage(image) => {
+                let text = image.wrong(&self.runner, &self.env, &*self.own.github, now);
+                Found::Said(cut(&text), Ran::At(now))
+            }
+            Work::SameCopy(copy) => {
+                let home = self.own.tests.home.path();
+                let text = copy.differing(home, &self.runner, &self.env, DEADLINE)?;
+                Found::Said(cut(&text), Ran::At(now))
+            }
+            Work::DockerTests(tests) => {
+                let text = tests.cleared(&self.own.tests, &self.runner, DEADLINE, now)?;
+                Found::Said(cut(&text), Ran::At(now))
+            }
+            Work::DockerDisk(disk) => {
+                let was_over = matches!(last, Some(Ran::Over { .. }));
+                let (text, over) = match Docker::of_account(&self.runner).kept()? {
+                    Some(kept) => {
+                        let passed = disk.passed(&kept).map(|passed| passed.to_string());
+                        let over = passed.is_some();
+                        (passed.filter(|_| !was_over).unwrap_or_default(), over)
+                    }
+                    // Docker is off: what was told stays told.
+                    None => (String::new(), was_over),
+                };
+                let ran = match over {
+                    true => Ran::Over { over: now },
+                    false => Ran::At(now),
+                };
+                Found::Said(text, ran)
+            }
+            Work::DaemonCost(cost) => {
+                let last = match last {
+                    Some(Ran::Judged(last)) => Some(last),
+                    Some(Ran::At(_) | Ran::Over { .. }) | None => None,
+                };
+                match cost
+                    .judged(&*self.own.costs, last, now)
+                    .map_err(CheckError::Cost)?
+                {
+                    Looked::Judged(text, judged) => {
+                        Found::Said(text, Ran::Judged(judged))
+                    }
+                    Looked::Later(left) => Found::Later(left),
+                }
+            }
+        })
+    }
+
+    /// What `program` prints, cut to [`LONGEST`].
+    fn printed(&self, program: &ProgramFile) -> Result<String, CheckError> {
+        let path = program.within(&self.main.join(PROGRAMS));
         match fs::symlink_metadata(&path) {
             Ok(found) if found.is_file() => {}
             Ok(_) => return Err(CheckError::NoFile(path)),
@@ -191,25 +511,57 @@ impl<R: CommandRunner> Checks<R> {
             .env(self.env.clone());
         let done = self.runner.run(&command)?.checked()?;
         let printed = String::from_utf8_lossy(&done.stdout);
-        let printed = printed.trim();
-        Ok(match printed.char_indices().nth(LONGEST) {
-            Some((end, _)) => format!("{}\n… cut at {LONGEST} characters", &printed[..end]),
-            None => printed.to_owned(),
-        })
+        Ok(cut(printed.trim()))
     }
 }
 
-/// When each check last ran, by its name.
+/// `text`, cut to [`LONGEST`].
+fn cut(text: &str) -> String {
+    match text.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}\n… cut at {LONGEST} characters", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// Each check's last run, by its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct ChecksTold(BTreeMap<String, Timestamp>);
+pub struct ChecksTold(BTreeMap<String, Ran>);
+
+/// A check's last run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Ran {
+    /// When it was, with nothing left to remember.
+    At(Timestamp),
+    /// When it was, with the bar it looks at passed, which is told already.
+    Over {
+        /// The moment.
+        over: Timestamp,
+    },
+    /// How the daemon stood.
+    Judged(Judged),
+}
+
+impl Ran {
+    /// When it was.
+    fn at(self) -> Timestamp {
+        match self {
+            Ran::At(at) | Ran::Over { over: at } => at,
+            Ran::Judged(judged) => judged.judged,
+        }
+    }
+}
 
 impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
-    const NAME: &'static str = "checks";
+    /// The record `checks` is that of co 0.3.0, which reads times alone in it: under a name of its own, what this duty
+    /// remembers of a bar stops no check of that version.
+    const NAME: &'static str = "company-checks";
+    const EVERY: Duration = DAY;
     type Told = ChecksTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
         self.next
     }
 
@@ -219,7 +571,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
     }
 
     /// A check that fails is logged and stays due, as does one that Docker left while it ran.
-    fn pass(&mut self, told: &mut ChecksTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut ChecksTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         told.0
             .retain(|name, _| self.checks.iter().any(|check| check.name == *name));
         let mut tells = Vec::new();
@@ -227,10 +583,10 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         let mut tried = Vec::new();
         for check in &self.checks {
             let Every(every) = check.every;
-            let since = told
-                .0
-                .get(&check.name)
-                .map(|ran| Duration::try_from(now.duration_since(*ran)).unwrap_or_default());
+            let last = told.0.get(&check.name).copied();
+            let since = last.map(|ran| {
+                Duration::try_from(now.duration_since(ran.at())).unwrap_or_default()
+            });
             if let Some(left) = since
                 .and_then(|since| every.checked_sub(since))
                 .filter(|left| !left.is_zero())
@@ -242,17 +598,24 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 // The news of it brings the next pass.
                 continue;
             }
-            let ran = self.run(check);
+            let ran = match self.found(check, last, now) {
+                Ok(Found::Later(left)) => {
+                    next = next.min(left);
+                    continue;
+                }
+                Ok(Found::Said(text, ran)) => Ok((text, ran)),
+                Err(error) => Err(error),
+            };
             tried.push(Tried {
                 what: format!("the check `{}`", check.name),
                 to: check.to.clone(),
                 failed: ran.as_ref().err().map(ToString::to_string),
             });
             match ran {
-                Ok(text) => {
+                Ok((text, ran)) => {
                     // What it needs went while it ran: it stays due.
                     if self.met(check) {
-                        told.0.insert(check.name.clone(), now);
+                        told.0.insert(check.name.clone(), ran);
                         next = next.min(every);
                     }
                     if !text.is_empty() {
@@ -265,7 +628,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 }
             }
         }
-        self.next = next;
+        self.next = (next < Duration::MAX).then(|| now + next);
         self.tried = tried;
         Ok(tells)
     }

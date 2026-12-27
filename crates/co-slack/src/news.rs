@@ -1,10 +1,18 @@
 //! Which news of the team was told last, over a restart.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{IfThere as _, Replace as _};
+use co_core::{
+    IfThere as _,
+    Replace as _,
+};
 
 use crate::team::NewsId;
 

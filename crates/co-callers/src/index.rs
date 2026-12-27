@@ -1,0 +1,246 @@
+//! The index: each piece of code that runs, and who names it.
+
+use crate::{
+    Kind,
+    Place,
+    Source,
+    lints::Lints,
+};
+use co_core::Sha;
+use co_facts::{
+    Given,
+    Shape,
+    ShapeField,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    mem,
+    ops::Not,
+};
+
+/// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
+pub(crate) const MAKER: &str = env!("CO_CALLERS_CODE");
+
+/// Who calls whom at one commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Index {
+    /// The commit.
+    pub(crate) commit: Sha,
+    /// Each function, constant and type, by its file and line.
+    pub(crate) items: Vec<Item>,
+    /// The files whose code the compiler read; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) files: Option<BTreeSet<String>>,
+    /// What is missing from it wherever a change stands, a sentence each.
+    #[serde(default)]
+    pub(crate) gaps: Vec<String>,
+    /// What the commit itself keeps the compiler from reading, a clause each, with why.
+    #[serde(default)]
+    pub(crate) unread: BTreeMap<String, String>,
+    /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
+    /// None where nothing was compiled.
+    #[serde(default)]
+    pub(crate) outside: Option<BTreeMap<String, String>>,
+    /// What the lints find in its Rust code; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) lints: Option<Lints>,
+    /// The types whose names clap or serde reads; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) shapes: Option<Vec<Shape>>,
+    /// Who made it, by the place where it was kept.
+    #[serde(skip)]
+    pub(crate) source: Source,
+}
+
+/// A function, a constant or a type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Item {
+    /// Its name below its package.
+    pub(crate) name: String,
+    /// Where its name stands.
+    pub(crate) at: Place,
+    /// Its first line, its comment's.
+    pub(crate) first: u32,
+    /// Its last line.
+    pub(crate) last: u32,
+    /// Whether it is a type or a trait, so that whoever names it may meet the change.
+    pub(crate) is_type: bool,
+    /// Whether it is a test, or serves tests alone.
+    pub(crate) test: bool,
+    /// What a person or a program knows it as.
+    pub(crate) entry: Option<(Kind, String)>,
+    /// Whether the compiler left it out: it is for another system, or under a feature that is off.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(crate) off: bool,
+    /// Whether a test starts at this entry point.
+    pub(crate) tested: bool,
+    /// Who names it.
+    pub(crate) callers: Vec<Call>,
+}
+
+/// A place that names an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Call {
+    /// The number of the item that does.
+    pub(crate) by: u32,
+    /// The line.
+    pub(crate) line: u32,
+    /// How sure it is that this item is meant.
+    pub(crate) how: How,
+}
+
+/// How a caller names an item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum How {
+    /// By itself.
+    Named,
+    /// By the trait it belongs to, so that another type may be meant.
+    Trait,
+    /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
+    Type,
+}
+
+impl How {
+    /// How far the caller stands from the item.
+    pub(crate) fn steps(self) -> u32 {
+        match self {
+            How::Named | How::Trait => 1,
+            How::Type => 3,
+        }
+    }
+
+    /// Its place among several calls of one caller: the surest first.
+    pub(crate) fn rank(self) -> (u32, bool) {
+        (self.steps(), self.unsure())
+    }
+
+    /// Whether another code may be meant.
+    pub(crate) fn unsure(self) -> bool {
+        self != How::Named
+    }
+}
+
+/// The most letters of a name that others wrote.
+const LONGEST: usize = 240;
+
+/// A text that others wrote.
+pub(crate) trait Cut {
+    /// Its letters and the signs that stand in a name, a type, a route or a path, as many as a name may have.
+    fn cut(&mut self) {
+        self.cut_to(LONGEST);
+    }
+
+    /// The same of a text that may have `most` of them.
+    fn cut_to(&mut self, most: usize);
+}
+
+impl Cut for String {
+    fn cut_to(&mut self, most: usize) {
+        let stays = |letter: &char| {
+            letter.is_alphanumeric() || (' '..='~').contains(letter) && *letter != '\\'
+        };
+        if self.chars().count() > most || !self.chars().all(|letter| stays(&letter)) {
+            *self = self.chars().filter(stays).take(most).collect();
+        }
+    }
+}
+
+/// What holds texts that others wrote.
+pub(crate) trait EachText {
+    /// Gives each of them to `mend`.
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String));
+}
+
+impl EachText for Shape {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        [&mut self.file, &mut self.name, &mut self.path]
+            .into_iter()
+            .chain(&mut self.derives)
+            .for_each(&mut *mend);
+        self.given.each_text(mend);
+        self.fields.iter_mut().for_each(|one| one.each_text(mend));
+        for variant in &mut self.variants {
+            mend(&mut variant.name);
+            variant.given.each_text(mend);
+            let fields = variant.fields.iter_mut();
+            fields.for_each(|one| one.each_text(mend));
+        }
+    }
+}
+
+impl EachText for ShapeField {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        self.name.iter_mut().for_each(&mut *mend);
+        mend(&mut self.of);
+        self.holds.iter_mut().for_each(&mut *mend);
+        self.given.each_text(mend);
+    }
+}
+
+impl EachText for Vec<Given> {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        for given in self {
+            mend(&mut given.word);
+            mend(&mut given.text);
+            given.texts.iter_mut().for_each(&mut *mend);
+            given.within.each_text(mend);
+        }
+    }
+}
+
+impl Index {
+    /// Whether the compiler did not read `file`; not where the index does not tell.
+    pub(crate) fn lacks(&self, file: &str) -> bool {
+        self.files.as_ref().is_some_and(|read| !read.contains(file))
+    }
+
+    /// The index with each name cut: other people wrote them, and members read them in a question.
+    pub(crate) fn cut(mut self) -> Index {
+        let cut = |mut name: String| {
+            name.cut();
+            name
+        };
+        for item in &mut self.items {
+            item.name.cut();
+            item.at.file.cut();
+            if let Some((_, known)) = &mut item.entry {
+                known.cut();
+            }
+        }
+        self.gaps.iter_mut().for_each(Cut::cut);
+        self.unread = mem::take(&mut self.unread)
+            .into_iter()
+            .map(|(part, why)| (cut(part), cut(why)))
+            .collect();
+        self.files = self.files.map(|files| files.into_iter().map(cut).collect());
+        self.outside = self.outside.map(|outside| {
+            let outside = outside.into_iter();
+            outside
+                .map(|(folder, package)| (cut(folder), cut(package)))
+                .collect()
+        });
+        self
+    }
+
+    /// The commit it tells of.
+    pub fn commit(&self) -> &Sha {
+        &self.commit
+    }
+
+    /// The index as a file holds it.
+    pub fn written(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+
+    /// The index that `bytes` hold.
+    pub fn read(bytes: &[u8]) -> serde_json::Result<Index> {
+        serde_json::from_slice(bytes)
+    }
+}

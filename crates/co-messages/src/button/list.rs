@@ -7,13 +7,22 @@
 use std::collections::BTreeSet;
 
 use co_core::At;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::button::{Mark, Stand};
+use crate::button::{
+    Mark,
+    Stand,
+};
 
 mod order;
 
-pub use order::{News, NotNow};
+pub use order::{
+    News,
+    NotNow,
+};
 
 /// The most items of one list.
 pub const MOST: usize = 32;

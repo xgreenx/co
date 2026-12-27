@@ -1,8 +1,15 @@
 //! The look-ups as a tool server: the Model Context Protocol over standard input and output, one message a line.
 
-use std::io::{self, BufRead, Write};
+use std::io::{
+    self,
+    BufRead,
+    Write,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
 
 use crate::look::LookError;
@@ -111,7 +118,9 @@ impl<'w> Server<'w> {
             let Some(id) = request.id else { continue };
             let said = match request.method.as_str() {
                 "initialize" => {
-                    let hello: Hello = serde_json::from_str(request.params.map_or("null", RawValue::get))?;
+                    let hello: Hello = serde_json::from_str(
+                        request.params.map_or("null", RawValue::get),
+                    )?;
                     Said::Result(Outcome::Hello {
                         protocol_version: hello.protocol_version,
                         capabilities: Capabilities { tools: Empty {} },
@@ -122,7 +131,9 @@ impl<'w> Server<'w> {
                     })
                 }
                 "tools/list" => Said::Result(Outcome::Tools { tools: looks }),
-                "tools/call" => Said::Result(self.called(request.params.map_or("null", RawValue::get))),
+                "tools/call" => Said::Result(
+                    self.called(request.params.map_or("null", RawValue::get)),
+                ),
                 "ping" => Said::Result(Outcome::Empty {}),
                 _ => Said::Error {
                     code: -32601,

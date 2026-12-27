@@ -1,17 +1,50 @@
 //! The client end of the co daemon's socket: one request line out and one reply line back, within the caller's
 //! deadline.
 
-use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::{
+    io::{
+        self,
+        ErrorKind,
+        Read,
+        Write,
+    },
+    os::unix::net::UnixStream,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::io::Errno;
+use rustix::{
+    event::{
+        PollFd,
+        PollFlags,
+        Timespec,
+        poll,
+    },
+    io::Errno,
+};
 use serde_json::value::RawValue;
 
-use super::{Daemon, RESTART, Request, Restart, Stamped, StoreId, Unanswered};
-use crate::{Deadline as _, Home, IfThere as _, Refuses};
+use super::{
+    Daemon,
+    RESTART,
+    Request,
+    Restart,
+    Stamped,
+    StoreId,
+    Unanswered,
+};
+use crate::{
+    Deadline as _,
+    Home,
+    IfThere as _,
+    Refuses,
+};
 
 /// The longest path a socket address holds without its closing NUL: `sun_path` is 104 bytes on macOS and 108 on
 /// Linux.
@@ -95,7 +128,10 @@ impl Socket {
         if len > SOCKET_PATH_MAX {
             return Err(NoSocket::TooLong { path, len });
         }
-        Ok(Socket { path, restart: RESTART })
+        Ok(Socket {
+            path,
+            restart: RESTART,
+        })
     }
 
     /// This daemon, whose restart a call waits `within` for.
@@ -113,7 +149,12 @@ impl Socket {
 }
 
 impl Daemon for Socket {
-    fn ask_line(&self, route: &str, ask: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        deadline: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         let request = Request {
             route: route.to_owned(),
             ask,
@@ -168,7 +209,9 @@ impl<'a> Call<'a> {
             deadline,
             sent: false,
         };
-        call.stream.set_nonblocking(true).map_err(|error| call.lost(&error))?;
+        call.stream
+            .set_nonblocking(true)
+            .map_err(|error| call.lost(&error))?;
         Ok(call)
     }
 
@@ -186,7 +229,11 @@ impl<'a> Call<'a> {
                     return Ok(());
                 }
                 Ok(written) => line = &line[written..],
-                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::Interrupted
+                    ) => {}
                 Err(error) => {
                     self.stopped(&error);
                     return Ok(());
@@ -207,7 +254,14 @@ impl<'a> Call<'a> {
             let read = match self.stream.read(&mut chunk) {
                 Ok(0) => return Err(self.gone()),
                 Ok(read) => &chunk[..read],
-                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue
+                }
                 Err(error) => return Err(self.lost(&error)),
             };
             match read.iter().position(|byte| *byte == b'\n') {
@@ -227,7 +281,8 @@ impl<'a> Call<'a> {
                 Some(until) => Some(until.left().ok_or_else(|| self.late())?),
                 None => None,
             };
-            let timeout = left.and_then(|left| Timespec::try_from(left.min(LONGEST_POLL)).ok());
+            let timeout =
+                left.and_then(|left| Timespec::try_from(left.min(LONGEST_POLL)).ok());
             match poll(&mut [PollFd::new(&self.stream, ready)], timeout.as_ref()) {
                 Ok(0) | Err(Errno::INTR) => {}
                 Ok(_) => return Ok(()),

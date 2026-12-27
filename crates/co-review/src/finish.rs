@@ -1,22 +1,91 @@
 //! `co finish`: a member ends a plan row with what it leaves, or its lead gives the row up.
 
-use std::collections::BTreeSet;
-use std::convert::Infallible;
-use std::fmt;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
+use std::{
+    collections::BTreeSet,
+    convert::Infallible,
+    fmt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    sync::Arc,
+};
 
-use co_core::{At, Body, DecisionId, Finished, MANAGER, PrState, PullRequestRef, Refusal, TEAM_LEAD, TaskId};
+use co_core::{
+    At,
+    Body,
+    DecisionId,
+    Finished,
+    MANAGER,
+    NamesChange,
+    PartEnd,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    TEAM_LEAD,
+    TaskId,
+};
 use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
-use co_store::called::called;
-use co_store::roster::Roster;
-use co_store::task::{Task, TaskFile, Tasks};
-use co_store::{Plan, Row, Wait, Waits};
+use co_store::{
+    LastPlanned,
+    Plan,
+    Row,
+    Wait,
+    Waits,
+    called::called,
+    order::Subtask,
+    raised::TaskQuestions,
+    roster::Roster,
+    store::Write,
+    task::{
+        Task,
+        Tasks,
+    },
+};
+use jiff::Timestamp;
 
-use crate::company::{Company, CompanyError, not_one};
-use crate::plan::{HandFile, LastPlanned, Planned};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+        NotOne as _,
+    },
+    hindsight::{
+        Met,
+        RedRun,
+        RowRuns,
+        RunsOf,
+        TellsRuns,
+        What,
+        Work,
+    },
+    plan::{
+        HandFile,
+        Planned,
+    },
+};
+
+pub(crate) mod fault;
+pub(crate) mod met;
+mod seen;
+mod whole;
+use fault::Speaker;
+use met::Asked;
+pub use met::{
+    MetAnswer,
+    MetAnswerError,
+};
+pub use seen::{
+    LiveLook,
+    LiveLookError,
+};
+pub use whole::{
+    Part,
+    PartError,
+};
 
 /// What a row leaves, by which its end is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,13 +142,42 @@ impl fmt::Display for Proof {
     }
 }
 
+/// What a member says of a row that is done.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Done<'a> {
+    /// What it leaves beside its merged pull requests.
+    pub results: &'a [Proof],
+    /// What was seen of it live.
+    pub seen: Option<&'a LiveLook>,
+    /// How the sentences of its text stand.
+    pub parts: &'a [Part],
+    /// What it says of what went wrong.
+    pub met: &'a [MetAnswer],
+    /// The machine's runs; none where nobody keeps them.
+    pub runs: Option<&'a dyn TellsRuns>,
+}
+
 /// How a row ends.
 #[derive(Clone, Copy, Debug)]
 pub enum How<'a> {
-    /// Its work is in, and leaves these beside its merged pull requests.
-    Done(&'a [Proof]),
+    /// Its work is in.
+    Done(Done<'a>),
     /// Its lead gives it up, for this reason.
     Dropped(&'a str),
+}
+
+/// How a row ends, as it is written.
+pub(crate) struct RowEnd<'e> {
+    /// The row.
+    pub(crate) row: Row,
+    /// The name of who ends it.
+    pub(crate) by: &'e str,
+    /// What the task's log keeps of it.
+    pub(crate) finished: Finished,
+    /// What the rows waited for before.
+    pub(crate) before: &'e Waits,
+    /// The open questions, read before the write.
+    pub(crate) questions: TaskQuestions,
 }
 
 /// A row that ended.
@@ -93,10 +191,17 @@ pub struct Closed {
     pub planned: Planned,
     /// What it leaves.
     pub results: Vec<String>,
-    /// The rows that can start now it is done, each with its task; of a dropped row those that waited for it, and wait on.
+    /// How each sentence of its text stands.
+    pub parts: Vec<PartEnd>,
+    /// The other rows of its owner that its merged pull requests are for and that nothing holds open.
+    pub beside: Vec<Row>,
+    /// The rows that can start now it is done, each with its task; of a dropped row those that waited for it, and wait
+    /// on.
     pub others: Vec<(String, Row)>,
     /// The open pull requests its text names and its owner did not link.
     pub named: Vec<PullRequestRef>,
+    /// The open questions read before the write, kept for post-finish checks.
+    pub questions: TaskQuestions,
 }
 
 /// What `co finish` came to.
@@ -148,7 +253,23 @@ impl fmt::Display for Closed {
             }
             return Ok(());
         }
-        writeln!(f, "{task}: row {row} is done. It leaves {}.", self.results.join(", "))?;
+        writeln!(
+            f,
+            "{task}: row {row} is done. It leaves {}.",
+            self.results.join(", ")
+        )?;
+        for PartEnd { says, row } in &self.parts {
+            if let Some(row) = row {
+                writeln!(f, "Row {row} has now: {says}")?;
+            }
+        }
+        for row in &self.beside {
+            writeln!(
+                f,
+                "Its requests are for your row {0} too. Is that done? co finish {task} {0}",
+                row.id()
+            )?;
+        }
         if !others.is_empty() {
             writeln!(
                 f,
@@ -162,7 +283,10 @@ impl fmt::Display for Closed {
                 "Its text names {pr}, open and linked by nobody in {task}: link it if it is yours."
             )?;
         }
-        Ok(())
+        writeln!(
+            f,
+            "What was bad or slow? co gripe \"<one line>\" --lost 40m"
+        )
     }
 }
 
@@ -188,69 +312,93 @@ impl Kept<'_> {
     fn waited(&self, now: impl Fn(&str, &Row) -> bool) -> Vec<(String, Row)> {
         let names = |task: &str, row: &Row| {
             let needed = self.before.needed(task, row);
-            needed
-                .iter()
-                .any(|one| one.need.row(task) == Some((self.task, self.row.id())))
+            let ended = Some((self.task, self.row.id()));
+            needed.iter().any(|one| one.need.row(task) == ended)
         };
         let rows = self
             .before
             .tasks()
             .flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)));
         rows.filter(|(_, row)| row.unfinished())
-            .filter(|(task, row)| names(task, row) && matches!(self.before.wait(task, row), Some(Wait::For(_))))
+            .filter(|(task, row)| {
+                names(task, row)
+                    && matches!(self.before.wait(task, row), Some(Wait::For(_)))
+            })
             .filter(|(task, row)| now(task, row))
             .map(|(task, row)| (task.to_owned(), row.clone()))
             .collect()
     }
 }
 
-/// The pull requests of a task that may be a row's: those linked for it, and those its owner linked for no row.
-struct Requests<'t> {
-    task: &'t Task,
-    row: &'t Row,
+/// The pull requests of a task that may be a row's: those linked for it or that it joined, and those its owner linked for
+/// no row.
+pub(crate) struct Requests<'t> {
+    pub(crate) task: &'t Task,
+    pub(crate) row: &'t Row,
     /// The owner's member id.
-    owner: &'t str,
+    pub(crate) owner: &'t str,
 }
 
 impl<'t> Requests<'t> {
-    /// Whether `pr` was linked for the row; none where its owner linked it and it names no row.
-    fn own(&self, pr: &PullRequestRef) -> Option<bool> {
-        match self.task.pr_rows.get(pr) {
-            Some(row) => Some(row == self.row.id()),
-            None if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => None,
-            None => Some(false),
+    /// Whether `pr` was linked for the row's work; none where its owner linked it and it names no row.
+    fn own(&self, pr: &impl NamesChange) -> Option<bool> {
+        if self.task.designs.contains_key(pr) {
+            return Some(false);
+        }
+        match self.task.rows_of(pr) {
+            [] if self.task.prs.get(pr).is_some_and(|by| by == self.owner) => None,
+            rows => Some(rows.iter().any(|row| row == self.row.id())),
         }
     }
 
-    /// Those the store has as open, less those that name no row where `rowless` is false.
-    fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
-        let open = self.task.unsettled_links().map(|(pr, _)| pr);
-        open.filter(move |pr| self.own(pr).unwrap_or(rowless))
+    /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
+    /// company opened holds a row only where it is linked for it: the owner linked it to review it.
+    pub(crate) fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
+        self.task.awaited_prs().filter(move |pr| {
+            let rowless = rowless && self.task.self_reviewer(*pr) == Some(self.owner);
+            self.own(*pr).unwrap_or(rowless)
+        })
     }
 
-    /// Those merged, less those an earlier row left. Of its owner's that name no row, those linked since the row was
-    /// taken and those its text names: nothing says that another is this row's.
+    /// Those merged, less those that an earlier end of the row left, or of any row where they name none. Of its owner's
+    /// that name no row, those linked since the row was taken and those its text names: nothing says that another is
+    /// this row's.
     fn merged(&self, states: &States) -> Vec<PullRequestRef> {
         let since = self.task.take_of(self.row).map(|take| take.at);
-        let named: BTreeSet<PullRequestRef> = PullRequestRef::linked(&self.row.line).collect();
-        let left: BTreeSet<&str> = self
+        let named: BTreeSet<PullRequestRef> =
+            PullRequestRef::linked(&self.row.line).collect();
+        let ends = self
             .task
             .events
             .iter()
             .filter_map(|event| match &event.body {
-                Body::Finished(finished) => Some(finished.results.iter().map(String::as_str)),
+                Body::Finished(finished) => Some(finished),
                 _ => None,
+            });
+        let left: BTreeSet<(&str, bool)> = ends
+            .flat_map(|end| {
+                let this = end.row == self.row.id();
+                end.results
+                    .iter()
+                    .map(move |result| (result.as_str(), this))
             })
-            .flatten()
             .collect();
         let mut found: Vec<PullRequestRef> = Vec::new();
         for event in &self.task.events {
-            let Body::PrLinked(linked) = &event.body else {
+            let pr = match &event.body {
+                Body::PrLinked(linked) => linked.url.pull_request(),
+                Body::PrJoined(joined) => joined.url.pull_request(),
+                _ => None,
+            };
+            let Some(pr) = pr else {
                 continue;
             };
-            let pr = &linked.url;
-            let taken = || since.is_some_and(|since| event.at >= since) || named.contains(pr);
-            let own = self.own(pr).unwrap_or_else(taken) && !left.contains(pr.to_string().as_str());
+            let taken =
+                || since.is_some_and(|since| event.at >= since) || named.contains(pr);
+            let (own, link) = (self.own(pr), pr.to_string());
+            let earlier = left.contains(&(link.as_str(), true))
+                || own.is_none() && left.contains(&(link.as_str(), false));
+            let own = own.unwrap_or_else(taken) && !earlier;
             if own && states.of(pr) == Some(PrState::Merged) && !found.contains(pr) {
                 found.push(pr.clone());
             }
@@ -266,11 +414,10 @@ struct States {
 
 impl States {
     fn read(
-        tasks: &impl Tasks,
+        tasks: &[Arc<Task>],
         github: Option<&impl GitHub>,
         asked: impl IntoIterator<Item = PullRequestRef>,
     ) -> Result<States, CompanyError> {
-        let tasks = tasks.tasks()?.tasks;
         let mut settled = Vec::new();
         let mut unknown = Vec::new();
         for pr in asked.into_iter().collect::<BTreeSet<_>>() {
@@ -280,7 +427,7 @@ impl States {
             }
         }
         if let Some(github) = github.filter(|_| !unknown.is_empty()) {
-            let read = github.pr_states(&unknown)?;
+            let read = github.pr_states(&unknown)?.whole()?;
             settled.extend(unknown.into_iter().filter_map(|pr| {
                 let state = *read.get(&pr)?;
                 Some((pr, state))
@@ -289,8 +436,11 @@ impl States {
         Ok(States { settled })
     }
 
-    fn of(&self, pr: &PullRequestRef) -> Option<PrState> {
-        self.settled.iter().find(|(one, _)| one == pr).map(|(_, state)| *state)
+    fn of(&self, pr: &impl NamesChange) -> Option<PrState> {
+        self.settled
+            .iter()
+            .find(|(one, _)| pr.is(&one.name()))
+            .map(|(_, state)| *state)
     }
 
     fn is_open(&self, pr: &PullRequestRef) -> bool {
@@ -307,13 +457,16 @@ struct Owner<'a> {
 }
 
 /// A row about to end, with what tells whether it can.
-struct Ending<'a> {
+#[derive(Clone, Copy)]
+pub(crate) struct Ending<'a> {
     task: &'a Task,
     row: &'a Row,
     /// Its owner; none where its owner cell names no member of the task or the staff.
     owner: Option<Owner<'a>>,
     states: &'a States,
     plans: &'a Waits,
+    /// The tasks whose plans those are.
+    tasks: &'a [Arc<Task>],
 }
 
 impl Ending<'_> {
@@ -330,7 +483,8 @@ impl Ending<'_> {
     /// row, but where `named` says what the row leaves and they may belong to another row.
     fn open(&self, requests: &Requests<'_>, named: bool) -> Vec<PullRequestRef> {
         let mut open: Vec<PullRequestRef> = Vec::new();
-        let in_state = PullRequestRef::linked(self.row.state.as_deref().unwrap_or_default());
+        let in_state =
+            PullRequestRef::linked(self.row.state.as_deref().unwrap_or_default());
         let theirs = requests.open(!named || !self.another()).cloned();
         for pr in in_state.chain(theirs) {
             if self.states.is_open(&pr) && !open.contains(&pr) {
@@ -359,10 +513,8 @@ impl Ending<'_> {
                 }
                 false => String::new(),
             };
-            return Err(Refusal::new(format!(
-                "row {row} of {id} has open pull requests. Each is merged or closed first:{}{or}",
-                listed(&open)
-            )));
+            let open = open_first(id, row, &open);
+            return Err(Refusal::new(format!("{open}{or}")));
         }
         let results: Vec<String> = match proofs.is_empty() {
             true => {
@@ -379,11 +531,50 @@ impl Ending<'_> {
         }
         Ok(results)
     }
+
+    /// The other open rows of its owner that a merged pull request linked for it is for too. One that waits, or has
+    /// another pull request open, is none.
+    fn beside(&self) -> Vec<Row> {
+        let Some(owner) = self.owner else {
+            return Vec::new();
+        };
+        let mut shared: BTreeSet<&str> = BTreeSet::new();
+        for (pr, rows) in &self.task.pr_rows {
+            if rows.iter().any(|row| row == self.row.id())
+                && self.states.of(pr) == Some(PrState::Merged)
+            {
+                shared.extend(rows.iter().map(String::as_str));
+            }
+        }
+        let rows = self.plans.rows(&self.task.id).iter();
+        let others = rows.filter(|other| {
+            shared.contains(other.id())
+                && other.id() != self.row.id()
+                && other.unfinished()
+                && other.state.is_some()
+                && other.owned_by(owner.name)
+                && self.plans.wait(&self.task.id, other).is_none()
+        });
+        others
+            .filter(|other| {
+                Ending {
+                    row: other,
+                    ..*self
+                }
+                .results(&[])
+                .is_ok()
+            })
+            .cloned()
+            .collect()
+    }
 }
 
-/// `prs`, one a line.
-fn listed(prs: &[PullRequestRef]) -> String {
-    prs.iter().map(|pr| format!("\n- {pr}")).collect()
+/// Why `row` of `task` does not end yet: its requests `open`, one a line.
+pub(crate) fn open_first(task: &str, row: &str, open: &[PullRequestRef]) -> String {
+    let open: String = open.iter().map(|pr| format!("\n- {pr}")).collect();
+    format!(
+        "row {row} of {task} has open pull requests. Each is merged or closed first:{open}"
+    )
 }
 
 impl Company<'_> {
@@ -395,6 +586,9 @@ impl Company<'_> {
     /// it leaves something: a merged one linked for it, one for no row that its owner linked since the take or that the
     /// row names, or what [`How::Done`] names. An owner with another row there may have one for no row open for that, so
     /// then a named result is enough. A row that is over is left as it is.
+    ///
+    /// A row that changes a program says what was seen of it live, and each sentence of the row's text is done or has
+    /// another open row; else the end is refused, with the command to send.
     pub fn finish(
         &mut self,
         task_id: &TaskId,
@@ -405,14 +599,10 @@ impl Company<'_> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let store = self.store;
         let task = store.load(task_id.as_str())?;
-        let row = Company::one_row(
-            task_id,
-            &Plan::from(store.text(&task.id, TaskFile::Plan)?.as_str()),
-            &words,
-        )?;
-        let linked = task.prs.keys().cloned();
+        let row = Company::one_row(task_id, &*store.plan(&task.id)?, &words)?;
+        let linked = task.linked_prs().chain(task.joined_prs()).cloned();
         let given = match how {
-            How::Done(proofs) => proofs,
+            How::Done(done) => done.results,
             How::Dropped(_) => &[],
         };
         let given = given.iter().filter_map(|proof| match proof {
@@ -421,25 +611,33 @@ impl Company<'_> {
         });
         let asked = linked.chain(PullRequestRef::linked(&row.line)).chain(given);
         // A row given up is asked for no proof, so it ends while GitHub is silent too.
-        let states = match how {
-            How::Done(_) if !row.closed() => States::read(&**store, github, asked)?,
-            How::Done(_) | How::Dropped(_) => States { settled: Vec::new() },
+        let (states, told) = match row.closed() {
+            true => (
+                States {
+                    settled: Vec::new(),
+                },
+                TaskQuestions::default(),
+            ),
+            false => {
+                let tasks = store.tasks()?.tasks;
+                let states = match how {
+                    How::Done(_) => States::read(&tasks, github, asked)?,
+                    How::Dropped(_) => States {
+                        settled: Vec::new(),
+                    },
+                };
+                (states, self.questions_of(&tasks)?)
+            }
         };
-        let told = self.questions_of(&store.tasks()?.tasks)?;
+        // The queue's files are read before the store is locked.
+        let runs = match how {
+            How::Done(done) if !row.closed() => self.runs(&task, &row, done)?,
+            How::Done(_) | How::Dropped(_) => RowRuns::default(),
+        };
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
-            let before = Waits::of(
-                &write.tasks()?.tasks,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
-            let row = Company::one_row(
-                task_id,
-                &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
-                &words,
-            )?;
+            let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
             let owner = self.owner_ended(&task, &staff, &row, how)?;
             if row.closed() {
                 let at = task.events.iter().rev().find_map(|event| match &event.body {
@@ -451,6 +649,18 @@ impl Company<'_> {
                 });
                 return Ok(Finish::Over { row: Box::new(row), at });
             }
+            if let (How::Done(_), Some(look)) = (how, task.open_look(row.id())) {
+                let who = look.holder.as_ref().map_or_else(
+                    || "whoever takes the look".to_owned(),
+                    |holder| holder.name.clone(),
+                );
+                return Err(Refusal::new(format!(
+                    "row {0} of {task_id} is merged, and {who} says whether it works: `co look works {task_id} {0} \
+                     \"<what it showed>\"` ends it. Its builder has nothing left to do there.",
+                    row.id()
+                ))
+                .into());
+            }
             if row.state.is_none() {
                 return Err(Refusal::new(format!(
                     "the table of row {} in {task_id}'s plan.md has no `state` column, so nothing can say it is over: \
@@ -460,9 +670,13 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let (state, results, dropped) = match how {
-                How::Done(proofs) => {
-                    for proof in proofs {
+            let tasks = write.tasks()?.tasks;
+            let before = Waits::of(&tasks, |id| write.plan(id), &told)?;
+            let own = task.member_of(&self.session).unwrap_or(&self.session.id);
+            let by = task.name_of(own, &staff).to_owned();
+            let (results, dropped, parts, beside, met) = match how {
+                How::Done(done) => {
+                    for proof in done.results {
                         self.holds(proof, &states)?;
                     }
                     let ending = Ending {
@@ -471,83 +685,218 @@ impl Company<'_> {
                         owner,
                         states: &states,
                         plans: &before,
+                        tasks: &tasks,
                     };
-                    ("done", ending.results(proofs)?, None)
+                    let results = ending.results(done.results)?;
+                    let whole = ending.whole(done)?;
+                    let asked = Asked::of(self.met(&ending, &results, &runs.red, write.now()), done.met)?;
+                    ending.told(done, &results, &whole, &asked)?;
+                    let met = {
+                        let waits = format!("row {} of {task_id} does not end yet.", row.id());
+                        let speaker = Speaker {
+                            by: &by,
+                            row: Some(Subtask {
+                                task: task_id.clone(),
+                                row: row.id().to_owned(),
+                            }),
+                            tasks: &tasks,
+                            waits: &waits,
+                        };
+                        self.said(write, &speaker, asked)?
+                    };
+                    self.count_waits(write, runs.waited)?;
+                    (results, None, whole.parts, ending.beside(), met)
                 }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
                         return Err(Refusal::new("a row is given up for a reason: --because \"<why>\"").into());
                     }
-                    ("dropped", Vec::new(), Some(because.trim().to_owned()))
+                    (
+                        Vec::new(),
+                        Some(because.trim().to_owned()),
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                    )
                 }
             };
-            for text in results.iter().chain(&dropped) {
+            let seen = match how {
+                How::Done(done) => done.seen.map(ToString::to_string),
+                How::Dropped(_) => None,
+            };
+            for text in results.iter().chain(&dropped).chain(&seen) {
                 self.clean(text)?;
             }
-            let last = LastPlanned::of(store, task_id.as_str())?;
-            let file = HandFile::Plan;
-            let (held, now) = write.replace(
-                task_id.as_str(),
-                file.file(),
-                |text| match last.refusal(text) {
-                    Some(refusal) => Err(CompanyError::from(refusal)),
-                    None => Ok(Plan::from(text).with_state(&row, state)),
-                },
-                file.name(),
-            )?;
-            let own = task.member_of(&self.session).unwrap_or(&self.session.id);
-            let by = task.name_of(own, &staff).to_owned();
-            self.end_built(write, task_id, &by, (&held, &now))?;
             let finished = Finished {
                 row: row.id().to_owned(),
-                results: results.clone(),
+                results,
                 dropped,
+                seen,
+                parts,
+                met,
             };
-            let task = self.append(write, task_id.as_str(), finished.into(), None)?;
-            self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(
-                &write.tasks()?.tasks,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
-            let kept = Kept {
-                task: task_id.as_str(),
-                row: &row,
+            let end = RowEnd {
+                row,
+                by: &by,
+                finished,
                 before: &before,
-                after: &after,
+                questions: told.clone(),
             };
-            let others = match how {
-                How::Done(_) => kept.opened(),
-                How::Dropped(_) => kept.left(),
-            };
-            let own: BTreeSet<&PullRequestRef> = task.prs.keys().collect();
+            let mut closed = self.end_row(write, task_id, end)?;
+            closed.beside = beside;
+            let own: BTreeSet<&PullRequestRef> =
+                closed.task.linked_prs().chain(closed.task.joined_prs()).collect();
             let mut named: Vec<PullRequestRef> = Vec::new();
-            for pr in PullRequestRef::linked(&row.line) {
+            for pr in PullRequestRef::linked(&closed.row.line) {
                 if states.of(&pr) == Some(PrState::Open) && !own.contains(&pr) && !named.contains(&pr) {
                     named.push(pr);
                 }
             }
-            Ok(Finish::Closed(Box::new(Closed {
-                planned: Planned {
-                    file,
-                    before: held,
-                    after: now,
-                },
-                task,
-                row,
-                results,
-                others,
-                named,
-            })))
+            closed.named = named;
+            Ok(Finish::Closed(Box::new(closed)))
         })
     }
 
+    /// Writes that a row is over, `end`, into the plan and the task's log, and tells which others that opens.
+    pub(crate) fn end_row(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &TaskId,
+        end: RowEnd<'_>,
+    ) -> Result<Closed, CompanyError> {
+        let RowEnd {
+            row,
+            by,
+            finished,
+            before,
+            questions,
+        } = end;
+        let given_up = finished.dropped.is_some();
+        let state = if given_up { "dropped" } else { "done" };
+        let (held, now) = self.write_state(write, task_id, &row, state)?;
+        self.end_built(write, task_id, by, (&held, &now))?;
+        let (results, parts) = (finished.results.clone(), finished.parts.clone());
+        let task = self.append(write, task_id.as_str(), finished.into(), None)?;
+        self.print_decisions(write, task_id.as_str())?;
+        let after = Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
+        let kept = Kept {
+            task: task_id.as_str(),
+            row: &row,
+            before,
+            after: &after,
+        };
+        let others = if given_up { kept.left() } else { kept.opened() };
+        Ok(Closed {
+            planned: Planned {
+                file: HandFile::Plan,
+                before: held,
+                after: now,
+                owes: Vec::new(),
+                lost: Vec::new(),
+            },
+            task,
+            row,
+            results,
+            parts,
+            beside: Vec::new(),
+            others,
+            named: Vec::new(),
+            questions,
+        })
+    }
+
+    /// Writes `state` into the plan's cell of `row`. Answers the plan before and after.
+    pub(crate) fn write_state(
+        &self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        row: &Row,
+        state: &str,
+    ) -> Result<(String, String), CompanyError> {
+        let last = LastPlanned::of(self.store, task.as_str())?;
+        let file = HandFile::Plan;
+        let over = |text: &str| match last.refusal(text) {
+            Some(refusal) => Err(CompanyError::from(refusal)),
+            None => Ok(Plan::from(text).with_state(row, state)),
+        };
+        write.replace(task.as_str(), file.file(), over, file.name())
+    }
+
+    /// The runs of this session's member for `row` of `task` since it was taken; none where nobody took it.
+    fn runs(
+        &self,
+        task: &Task,
+        row: &Row,
+        done: Done<'_>,
+    ) -> Result<RowRuns, CompanyError> {
+        let (Some(runs), Some(take)) = (done.runs, task.take_of(row)) else {
+            return Ok(RowRuns::default());
+        };
+        let staff = self.staff()?;
+        let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
+        let since = Timestamp::from(take.at);
+        let last = task.events.iter().rev().find(|event| {
+            matches!(&event.body, Body::Finished(end) if end.row != row.id()
+                && task.ended_for(event, &end.row) == own)
+        });
+        Ok(runs.runs(RunsOf {
+            owner: task.name_of(own, &staff),
+            task: &task.id,
+            row: row.id(),
+            since,
+            rowless_since: last.map_or(since, |end| since.max(end.at.into())),
+        }))
+    }
+
+    /// What went wrong on the way to `results`, by the reviews and the `red` runs. Nothing where another than the row's
+    /// owner ends it, who can't say why.
+    fn met(
+        &self,
+        ending: &Ending<'_>,
+        results: &[String],
+        red: &[RedRun],
+        now: Timestamp,
+    ) -> Vec<Met> {
+        let own = ending
+            .task
+            .member_of(&self.session)
+            .unwrap_or(&self.session.id);
+        if ending.owner.is_none_or(|owner| owner.id != own) {
+            return Vec::new();
+        }
+        let prs: Vec<PullRequestRef> = results
+            .iter()
+            .filter_map(|result| result.parse().ok())
+            .collect();
+        // The command goes into the task's log, which is pushed.
+        let secret = |command: &str| self.config.approvals.secret(command).is_some();
+        let work = Work {
+            task: ending.task,
+            owner: own,
+            prs: &prs,
+            red,
+            now,
+        };
+        let mut met = work.met();
+        for Met { what, .. } in &mut met {
+            if let What::Again { command, .. } = what
+                && secret(command)
+            {
+                *command = "a command that holds a credential".to_owned();
+            }
+        }
+        met
+    }
+
     /// The one row of `plan` that `words` name.
-    pub(crate) fn one_row(task_id: &TaskId, plan: &Plan, words: &[&str]) -> Result<Row, Refusal> {
+    pub(crate) fn one_row(
+        task_id: &TaskId,
+        plan: &Plan,
+        words: &[&str],
+    ) -> Result<Row, Refusal> {
         <[Row; 1]>::try_from(plan.named(words))
             .map(|[row]| row)
-            .map_err(|found| not_one(task_id, words, &found))
+            .map_err(|found| task_id.not_one(words, &found))
     }
 
     /// The member who owns `row` of `task`, none where its owner cell names no member; refused where this
@@ -560,7 +909,11 @@ impl Company<'_> {
         how: How<'_>,
     ) -> Result<Option<Owner<'t>>, CompanyError> {
         if !task.open() {
-            return Err(Refusal::new(format!("{} is closed; its rows stay as they are.", task.id)).into());
+            return Err(Refusal::new(format!(
+                "{} is closed; its rows stay as they are.",
+                task.id
+            ))
+            .into());
         }
         let in_task = task.names.iter().map(|(id, name)| Owner { id, name });
         let on_staff = staff.members().iter().map(|member| Owner {
@@ -600,11 +953,17 @@ impl Company<'_> {
         let refused = match proof {
             Proof::Request(pr) => match states.of(pr) {
                 Some(PrState::Merged) => return Ok(()),
-                Some(PrState::Closed) => format!("{pr} was closed without a merge: name what came in its place."),
+                Some(PrState::Closed) => format!(
+                    "{pr} was closed without a merge: name what came in its place."
+                ),
                 Some(PrState::Open) => format!("{pr} is not merged."),
-                None => format!("GitHub does not say how {pr} stands, so it shows nothing yet."),
+                None => format!(
+                    "GitHub does not say how {pr} stands, so it shows nothing yet."
+                ),
             },
-            Proof::File(file) if !file.is_file() => format!("no file stands at {}.", file.display()),
+            Proof::File(file) if !file.is_file() => {
+                format!("no file stands at {}.", file.display())
+            }
             Proof::Decision(id) => {
                 if Ledger::of(self.store.as_ref())?.recorded(*id).is_some() {
                     return Ok(());

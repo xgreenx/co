@@ -10,9 +10,11 @@ impl JsonLine<'_> {
     /// The line read as `T`. JavaScript writes a lone surrogate escape for a text cut inside a pair, and serde refuses
     /// it, so a line that does not parse is read once more with each one replaced.
     pub(crate) fn parse<T: DeserializeOwned>(self) -> serde_json::Result<T> {
-        serde_json::from_slice(self.0).or_else(|error| match error.is_syntax().then(|| self.unpaired()).flatten() {
-            Some(replaced) => serde_json::from_slice(&replaced),
-            None => Err(error),
+        serde_json::from_slice(self.0).or_else(|error| {
+            match error.is_syntax().then(|| self.unpaired()).flatten() {
+                Some(replaced) => serde_json::from_slice(&replaced),
+                None => Err(error),
+            }
         })
     }
 

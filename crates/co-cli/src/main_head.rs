@@ -1,16 +1,50 @@
-//! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
+//! origin's main in the main checkout, or the checkout's own in a company without a remote: the pin of a card read now, or
+//! of a task opened now.
 
-use std::fmt::Display;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fmt::Display,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Config, Env, GitDir, MainRow, ORIGIN_MAIN, Refusal, Repo, System};
-use co_github::{Git, GitReads};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Config,
+    Env,
+    GitDir,
+    Refusal,
+    Repo,
+    System,
+    WATCHER,
+    Whole as _,
+    company::main_ref,
+};
+use co_github::{
+    Git,
+    GitReads as _,
+    MainRow,
+};
 use co_page::merges::MergesAlone;
-use co_store::origin::{Origin, REWRITES};
+use co_store::settings::{
+    Settings,
+    SettingsSet,
+};
+
+use crate::{
+    cmd::update::version::Trials,
+    git_in::GitIn,
+};
 
 /// How long a fetch of main's head, or a read of it, may take.
-const FETCH: Duration = Duration::from_secs(60);
+pub(crate) const FETCH: Duration = Duration::from_secs(60);
 
 /// origin's main in the main checkout, read with the real git and gh.
 pub struct MainHead<'m> {
@@ -37,10 +71,10 @@ impl<'m> MainHead<'m> {
     /// The commit origin/main names, fetched first only when the checkout has none: a card's pin. The checkout's ref
     /// files answer it, and git only where they do not.
     pub fn pin(&self) -> Result<String, Refusal> {
-        if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(ORIGIN_MAIN)) {
+        if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(main_ref())) {
             return Ok(head.into());
         }
-        if let Ok(Some(head)) = self.git.commit(self.main, ORIGIN_MAIN) {
+        if let Ok(Some(head)) = self.git.commit(self.main, main_ref()) {
             return Ok(head.into());
         }
         self.fetched()
@@ -55,9 +89,12 @@ impl<'m> MainHead<'m> {
     /// The text of the file at `path`, from the checkout's root, in `head`, a commit of origin/main: what the working
     /// tree holds of it does not count.
     pub fn file(&self, head: &str, path: &str) -> Result<String, Refusal> {
-        let argv = ["git", "show", &format!("{head}:{path}")].map(String::from);
-        let show = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
-        let unread = |why: &dyn Display| Refusal::new(format!("cannot read {path} in origin/main: {why}"));
+        let show = Command::git(["show", &format!("{head}:{path}")], FETCH)
+            .cwd(self.main)
+            .env(self.env.clone());
+        let unread = |why: &dyn Display| {
+            Refusal::new(format!("cannot read {path} in origin/main: {why}"))
+        };
         let done = System::default().run(&show).and_then(|done| done.checked());
         let done = done.map_err(|e| unread(&e))?;
         String::from_utf8(done.stdout).map_err(|e| unread(&e))
@@ -65,11 +102,24 @@ impl<'m> MainHead<'m> {
 
     /// The files in `folder` of the checkout's root, and in the folders below it, as `head` holds them.
     pub fn files(&self, head: &str, folder: &str) -> Result<Vec<String>, Refusal> {
-        let argv = ["git", "ls-tree", "-r", "-z", "--name-only", "--full-tree", head, folder].map(String::from);
-        let list = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
-        let unread = |why: &dyn Display| Refusal::new(format!("cannot list {folder} in origin/main: {why}"));
+        let argv = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--full-tree",
+            head,
+            folder,
+        ];
+        let list = Command::git(argv, FETCH)
+            .cwd(self.main)
+            .env(self.env.clone());
+        let unread = |why: &dyn Display| {
+            Refusal::new(format!("cannot list {folder} in origin/main: {why}"))
+        };
         let done = System::default().run(&list).and_then(|done| done.checked());
-        let names = String::from_utf8(done.map_err(|e| unread(&e))?.stdout).map_err(|e| unread(&e))?;
+        let names = String::from_utf8(done.map_err(|e| unread(&e))?.stdout)
+            .map_err(|e| unread(&e))?;
         Ok(names.split_terminator('\0').map(str::to_owned).collect())
     }
 
@@ -80,10 +130,29 @@ impl<'m> MainHead<'m> {
     }
 
     /// [`MainHead::gated`] at `head`, a commit of origin/main.
-    pub(crate) fn gated_at(&self, head: &str, config: &Config) -> Result<Config, Refusal> {
+    pub(crate) fn gated_at(
+        &self,
+        head: &str,
+        config: &Config,
+    ) -> Result<Config, Refusal> {
         let approvals = self.file(head, "build/approvals.toml")?;
         let routing = self.file(head, "build/routing.toml")?;
         Ok(config.with_merge_gate(&approvals, &routing)?)
+    }
+
+    /// Whether the daemon brings the versions of co, by `version.toml` in `head`, a commit of origin/main, and so the one
+    /// whose request `linked_by` linked.
+    pub(crate) fn brings(
+        &self,
+        head: &str,
+        linked_by: Option<&str>,
+    ) -> Result<bool, Refusal> {
+        if linked_by != Some(WATCHER) {
+            return Ok(false);
+        }
+        Ok(Trials::read(&self.file(head, Trials::FILE)?)?
+            .next
+            .is_some())
     }
 
     /// The main branches whose checks `head`, a commit of origin/main, has watched.
@@ -93,63 +162,63 @@ impl<'m> MainHead<'m> {
 
     /// The commit origin/main names after a fetch now, from the company's address.
     pub fn newest(&self) -> Result<String, Refusal> {
-        let address = MainHead::address(self.main, &self.env)?;
-        let argv = [
-            "git",
-            "fetch",
-            "--quiet",
-            &address,
-            "+refs/heads/main:refs/remotes/origin/main",
-        ]
-        .map(String::from);
-        let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
-        System::default()
-            .run(&fetch)
-            .and_then(|done| done.checked())
-            .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))?;
-        let head = self.git.commit(self.main, ORIGIN_MAIN);
-        let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));
-        head.ok()
-            .flatten()
-            .map(String::from)
-            .ok_or_else(|| Refusal::new("origin/main is unreadable in the main checkout"))
-    }
-}
-
-impl MainHead<'_> {
-    /// The company's address, where the main checkout `main`'s `origin` names the same repository and none of git's
-    /// settings sends the address elsewhere, read with the git `env` finds.
-    pub(crate) fn address(main: &Path, env: &Env) -> Result<String, Refusal> {
-        let told = |args: &[&str]| -> Result<String, Refusal> {
-            let argv = ["git"].iter().chain(args).map(|&arg| arg.to_owned());
-            let git = Command::new(argv, FETCH).cwd(main).env(env.clone());
-            let done = System::default()
-                .run(&git)
-                .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))?;
-            Ok(String::from_utf8_lossy(&done.stdout).into_owned())
-        };
-        let named = told(&["config", "--get", "remote.origin.url"])?;
-        let rewrites = told(&["config", "-z", "--get-regexp", REWRITES])?;
-        let company = Origin::company(env);
-        let address = company.checked(&named)?;
-        company.unrewritten(&rewrites)?;
-        Ok(address.to_owned())
+        let head = GitIn::of(self.main, &self.env).fetched();
+        head.map(String::from)
+            .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))
     }
 }
 
 /// The settings that origin/main holds, as the daemon's page reads them.
 pub struct MainSettings {
+    env: Env,
     /// The main checkout.
-    pub main: PathBuf,
-    /// All but the merge gate, as the daemon started with it.
-    pub config: Config,
+    main: PathBuf,
+    /// All but the merge gate, as the daemon took it.
+    settings: Settings,
+    last: Mutex<Option<Alone>>,
+}
+
+/// Which repositories merge complete requests by themselves, and what says so.
+struct Alone {
+    /// The commit of origin/main whose merge gate it is.
+    pin: String,
+    /// The settings that the gate was read into.
+    set: Arc<SettingsSet>,
+    repos: Vec<Repo>,
+}
+
+impl MainSettings {
+    /// Those of the main checkout `main`, read with the tools `env` finds, their merge gate in `settings`.
+    pub fn of(env: Env, main: PathBuf, settings: Settings) -> MainSettings {
+        MainSettings {
+            env,
+            main,
+            settings,
+            last: Mutex::default(),
+        }
+    }
 }
 
 impl MergesAlone for MainSettings {
-    /// They, by the gate in the commit that origin/main names in the checkout: nothing is fetched for a look at the page.
+    /// They, by the gate in the commit that origin/main names in the checkout: nothing is fetched for a look at the page,
+    /// and the gate is read once for each commit and each set of settings. One that does not read is read again.
     fn repos(&self) -> Result<Vec<Repo>, Refusal> {
-        let main = MainHead::of(&Env::current(), &self.main);
-        let config = main.gated_at(&main.pin()?, &self.config)?;
-        Ok(config.approvals.merge.by_itself().to_vec())
+        let head = MainHead::of(&self.env, &self.main);
+        let (pin, set) = (head.pin()?, self.settings.now());
+        let mut last = self.last.lock().whole();
+        if let Some(last) = &*last
+            && last.pin == pin
+            && Arc::ptr_eq(&last.set, &set)
+        {
+            return Ok(last.repos.clone());
+        }
+        let gated = head.gated_at(&pin, &set.config)?;
+        let repos = gated.approvals.merge.by_itself().to_vec();
+        *last = Some(Alone {
+            pin,
+            set,
+            repos: repos.clone(),
+        });
+        Ok(repos)
     }
 }

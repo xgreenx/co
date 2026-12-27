@@ -1,18 +1,36 @@
 //! Everybody who touched a pull request, read whole or not at all.
 
-use co_core::{At, PullRequestRef, Sha};
-use serde::Deserialize;
+use co_core::{
+    At,
+    PullRequestRef,
+    Sha,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::github::Result;
-use crate::github::error::GitHubError;
-use crate::github::graphql::{Author, CommentRaw, Fragment, GitActor, Post};
-use crate::github::login::Login;
-use crate::github::pull_request::{Association, Note};
-use crate::github::reader::Reader;
-use crate::github::stamp::Stamp;
+use crate::github::{
+    Result,
+    error::GitHubError,
+    graphql::{
+        Author,
+        CommentRaw,
+        Fragment,
+        GitActor,
+        Post,
+    },
+    login::Login,
+    pull_request::{
+        Association,
+        Note,
+    },
+    reader::Reader,
+    stamp::Stamp,
+};
 
 /// A commit of a pull request, a merge among them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Committed {
     /// The commit.
     pub sha: Sha,
@@ -23,7 +41,7 @@ pub struct Committed {
 }
 
 /// Everybody who touched a pull request.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Touched {
     /// Its commits, oldest first.
     pub commits: Vec<Committed>,
@@ -53,10 +71,47 @@ impl<T> Whole<T> {
     }
 }
 
+/// The query for the commits of a pull request behind its first page.
+pub(crate) const COMMITS: &str = include_str!("../../graphql/commits.graphql");
+
+/// What [`COMMITS`] answers.
+#[derive(Debug, Deserialize)]
+pub(crate) struct CommitsAt {
+    node: CommitsPage,
+}
+
+/// The pull request as [`COMMITS`] reads it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommitsPage {
+    head_ref_oid: Sha,
+    commits: Paged,
+}
+
+/// A page of commits, with their number in all.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Paged {
+    #[serde(flatten)]
+    list: Whole<CommitNode>,
+    page_info: PageInfo,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PageInfo {
+    has_next_page: bool,
+    end_cursor: Option<String>,
+}
+
 /// One PR of `touched.graphql`.
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct TouchedRaw {
-    commits: Whole<CommitNode>,
+    /// Its id for GraphQL.
+    pub(crate) id: String,
+    head_ref_oid: Sha,
+    commits: Paged,
     comments: Whole<CommentRaw>,
     reviews: Whole<ReviewRaw>,
 }
@@ -102,9 +157,35 @@ impl Fragment for TouchedRaw {
 }
 
 impl TouchedRaw {
+    /// Behind which commit the next page begins; none on the last one.
+    pub(crate) fn next(&self) -> Option<&str> {
+        let page = &self.commits.page_info;
+        page.end_cursor.as_deref().filter(|_| page.has_next_page)
+    }
+
+    /// Adds the next page of the commits; an error where it adds none, or where a push came since the first page.
+    pub(crate) fn add(
+        &mut self,
+        CommitsAt { node }: CommitsAt,
+        pr: &PullRequestRef,
+    ) -> Result<()> {
+        let shown = self.commits.list.nodes.len();
+        if node.head_ref_oid != self.head_ref_oid || node.commits.list.nodes.is_empty() {
+            return Err(GitHubError::Cut {
+                what: format!("the commits of {pr}"),
+                shown,
+                all: node.commits.list.total_count,
+            });
+        }
+        self.commits.list.nodes.extend(node.commits.list.nodes);
+        self.commits.list.total_count = node.commits.list.total_count;
+        self.commits.page_info = node.commits.page_info;
+        Ok(())
+    }
+
     /// It as `pr`'s; an error where GitHub cut a list of it.
     pub(crate) fn whole(self, pr: &PullRequestRef) -> Result<Touched> {
-        let commits = self.commits.all("the commits", pr)?.into_iter();
+        let commits = self.commits.list.all("the commits", pr)?.into_iter();
         let commits = commits.map(|CommitNode { commit }| Committed {
             sha: commit.oid,
             at: commit.committed_date.0,

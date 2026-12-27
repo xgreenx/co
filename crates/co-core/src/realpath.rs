@@ -1,9 +1,15 @@
 //! A path with its links followed.
 
-use std::env;
-use std::ffi::OsString;
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::{
+    env,
+    ffi::OsString,
+    fs,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+};
 
 /// A path resolved without asking that it exists: each link is followed, to a target that does not exist too, and the
 /// rest is kept as written.

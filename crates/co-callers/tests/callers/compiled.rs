@@ -1,0 +1,1643 @@
+//! The index out of the compiler's lists. A program of two crates is compiled once with this toolchain, and each test
+//! changes a copy of it.
+
+use std::{
+    error::Error,
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    path::Path,
+    process::{
+        Command,
+        Output,
+    },
+    sync::LazyLock,
+};
+
+use co_callers::{
+    Asked,
+    Bounds,
+    Build,
+    Changed,
+    CompileError,
+    Compiler,
+    Index,
+    Reaches,
+    Whose,
+};
+use co_core::{
+    CommandRunner,
+    Done,
+    RunError,
+    SANDBOX,
+    Sha,
+    System,
+};
+use co_fixtures::github::Repo as _;
+use tempfile::TempDir;
+
+use crate::Told as _;
+
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+const LEND: &str = "mod inner;
+pub use inner::Cup;
+
+pub trait Whole {
+    fn whole(&self) -> u8;
+}
+
+impl Whole for u16 {
+    fn whole(&self) -> u8 {
+        12
+    }
+}
+
+impl Whole for u8 {
+    fn whole(&self) -> u8 {
+        10
+    }
+}
+
+pub fn add(handler: fn()) {
+    handler();
+}
+
+#[macro_export]
+macro_rules! routes {
+    ($($path:path),*) => { $( $crate::add($path); )* }
+}
+";
+
+const INNER: &str = "use std::fmt;
+
+pub struct Cup(pub u8);
+
+impl Cup {
+    pub fn sip(&self) -> u8 {
+        self.0 + 20
+    }
+}
+
+impl fmt::Display for Cup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, \"30\")
+    }
+}
+";
+
+const SHOP: &str = "use lend::{Cup, Whole};
+use std::sync::LazyLock;
+
+pub const SIZE: u8 = 40;
+pub const MOST: u8 = 41;
+pub static TABLE: [u8; 1] = [42];
+
+pub mod left {
+    pub struct Kept(pub u8);
+    impl Kept {
+        pub fn read(&self) -> u8 {
+            50
+        }
+    }
+}
+
+pub mod right {
+    pub struct Kept(pub u8);
+    impl Kept {
+        pub fn read(&self) -> u8 {
+            51
+        }
+    }
+}
+
+pub struct Sha;
+
+impl From<Sha> for String {
+    fn from(_: Sha) -> String {
+        \"60\".to_owned()
+    }
+}
+
+macro_rules! makes {
+    ($name:ident, $number:expr) => {
+        pub fn $name() -> u8 {
+            $number + plain()
+        }
+    };
+}
+
+makes!(made, 70);
+
+pub fn plain() -> u8 {
+    80
+}
+
+pub fn over_lines(
+    cup: &Cup,
+    more: u8,
+) -> u8 {
+    cup.sip() + more
+}
+
+pub fn handler() {
+    drop(90);
+}
+
+pub fn serve() {
+    lend::routes!(handler);
+}
+
+pub fn sizes(size: u8) -> u8 {
+    match size {
+        SIZE => 1,
+        _ => MOST + TABLE[0],
+    }
+}
+
+pub fn sums(one: &impl Whole) -> u8 {
+    one.whole()
+}
+
+fn make() -> Cup {
+    Cup(1)
+}
+
+pub fn shown() -> String {
+    let made = make();
+    made.to_string()
+}
+
+pub fn turned() -> String {
+    Sha.into()
+}
+
+#[cfg(target_os = \"none\")]
+pub fn elsewhere() -> u8 {
+    100
+}
+
+pub static LAZY: LazyLock<u8> = LazyLock::new(|| 130);
+
+pub fn waits_for_it() -> u8 {
+    *LAZY
+}
+
+mod apart {
+    impl super::Sha {
+        pub fn far(&self) -> u8 {
+            140
+        }
+    }
+}
+
+pub fn goes_far() -> u8 {
+    Sha.far()
+}
+
+#[derive(Clone)]
+pub struct Lid;
+
+pub fn in_closures(cups: &[Cup]) -> Vec<u8> {
+    let _lid = Lid.clone();
+    cups.iter().map(|_| (|| innermost())()).collect()
+}
+
+pub fn innermost() -> u8 {
+    150
+}
+
+pub fn plain_text() -> String {
+    String::from(\"160\")
+}
+
+pub trait Shut {
+    fn shut(self) -> u8;
+}
+
+impl<T> Shut for std::sync::LockResult<T> {
+    fn shut(self) -> u8 {
+        170
+    }
+}
+
+pub fn locks(lock: &std::sync::Mutex<u8>) -> u8 {
+    lock.lock().shut()
+}
+
+pub const LEAST: u8 = 210;
+pub const LAST: u8 = 211;
+
+pub fn between(size: u8) -> bool {
+    assert!(!matches!(size, LEAST | 1));
+    match size {
+        ..=LAST => true,
+        _ => false,
+    }
+}
+
+pub struct Holds<T>(T);
+
+impl<T> Holds<T> {
+    pub const FULL: u8 = 220;
+
+    pub fn new(one: T) -> Holds<T> {
+        drop(230);
+        Holds(one)
+    }
+
+    pub fn is_full(&self, size: u8) -> bool {
+        matches!(size, Self::FULL)
+    }
+}
+
+pub fn holds(one: impl Whole) -> bool {
+    Holds::new(one).is_full(1)
+}
+
+pub static BOTH: [&LazyLock<u8>; 1] = [&LAZY];
+
+pub fn takes_any<T>(one: impl Into<u8>, _: T) -> u8 {
+    one.into() + 190
+}
+
+pub fn gives_one(one: impl Into<u8>) -> u8 {
+    takes_any(one, 1)
+}
+
+macro_rules! handed {
+    (pub enum $args:ident { $($command:ident($of:ty)),+ }) => {
+        #[derive(Subcommand)]
+        pub enum $args { $($command($of)),+ }
+    };
+}
+
+pub mod cli {
+    use clap::{Parser, Subcommand};
+
+    #[derive(Parser)]
+    pub struct Cli {
+        area: Area,
+    }
+
+    handed! {
+        pub enum Area {
+            Wait(WaitArgs)
+        }
+    }
+
+    #[derive(Subcommand)]
+    pub enum WaitArgs {
+        Add(AddArgs),
+    }
+
+    pub struct AddArgs;
+
+    impl AddArgs {
+        pub fn run() -> u8 {
+            200
+        }
+    }
+}
+
+pub fn starts() {
+    std::thread::spawn(minds);
+}
+
+fn minds() {
+    drop(240);
+}
+
+pub fn listens() {
+    axum::Router
+        .route(\"/cups\", axum::routing::get(lists))
+        .route(
+            \"/cups/{id}\",
+            axum::routing::post(fills),
+        );
+}
+
+fn lists() {
+    drop(250);
+}
+
+fn fills() {
+    drop(251);
+}
+
+pub mod brew {
+    pub fn brew() -> u8 {
+        110
+    }
+}
+pub use brew::brew;
+
+pub use std::cmp::*;
+pub fn least(one: u8) -> u8 {
+    min(one, 120)
+}
+
+pub fn leftmost() -> u8 {
+    left::Kept(1).read()
+}
+
+pub fn depth() -> u8 {
+    240
+}
+
+pub fn unrelated(one: Option<u8>) -> u8 {
+    let depth = 3;
+    if let Some(depth) = one {
+        return depth;
+    }
+    depth
+}
+
+#[path = \"other/named.rs\"]
+pub mod placed;
+
+pub fn asks() -> u8 {
+    placed::below::deep()
+}
+
+pub fn lowest(one: u8) -> u8 {
+    one.min(130)
+}
+
+pub fn twice() -> u8 {
+    let first = lowest(1);
+    drop(first);
+    drop(7);
+    drop(8);
+    lowest(2)
+}
+";
+
+const MAIN: &str = "fn main() {
+    shop::serve();
+    shop::sizes(shop::made());
+    shop::over_lines(&lend::Cup(1), 1);
+    shop::sums(&1_u8);
+    shop::shown();
+    shop::turned();
+    shop::leftmost();
+    shop::brew();
+    shop::least(1);
+    shop::gives_one(1);
+    shop::between(1);
+    shop::holds(1_u8);
+    shop::waits_for_it();
+    shop::goes_far();
+    shop::in_closures(&[]);
+    shop::plain_text();
+    shop::locks(&std::sync::Mutex::new(1));
+    shop::starts();
+    shop::listens();
+}
+";
+
+const TEST: &str = "#[derive(clap::Parser)]
+struct Typed {
+    wait: shop::cli::WaitArgs,
+}
+
+#[test]
+fn a_plain_one_is_told() {
+    assert_eq!(shop::plain(), 80);
+}
+";
+
+/// A crate of another repository, by the name and the functions of the real one.
+const AXUM: &str = "pub struct Router;
+
+impl Router {
+    pub fn route(self, _: &str, _: ()) -> Router {
+        self
+    }
+}
+
+pub mod routing {
+    pub fn get<H>(_: H) {}
+    pub fn post<H>(_: H) {}
+}
+";
+
+/// Another one, which hands on the derives of a third.
+const CLAP: &str = "pub use clap_derive::{Parser, Subcommand};
+
+pub trait Parser {}
+pub trait Subcommand {}
+";
+
+const CLAP_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
+
+fn derived(of: &str, item: TokenStream) -> TokenStream {
+    let mut words = item.into_iter().filter_map(|word| match word {
+        TokenTree::Ident(word) => Some(word.to_string()),
+        _ => None,
+    });
+    words.find(|word| word == \"struct\" || word == \"enum\");
+    let name = words.next().unwrap();
+    let code = format!(\"#[automatically_derived] impl ::clap::{of} for {name} {{}}\");
+    code.parse().unwrap()
+}
+
+#[proc_macro_derive(Parser)]
+pub fn parser(item: TokenStream) -> TokenStream {
+    derived(\"Parser\", item)
+}
+
+#[proc_macro_derive(Subcommand)]
+pub fn subcommand(item: TokenStream) -> TokenStream {
+    derived(\"Subcommand\", item)
+}
+";
+
+const FILES: [(&str, &str); 16] = [
+    (
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lend\", \"shop\"]\nexclude = [\"axum\", \"clap\", \"clap_derive\"]\nresolver = \"3\"\n",
+    ),
+    (
+        "lend/Cargo.toml",
+        "[package]\nname = \"lend\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
+    (
+        "shop/Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\naxum = { path = \"../axum\" }\nclap = { path = \"../clap\" }\nlend = { path = \"../lend\" }\n",
+    ),
+    (
+        "axum/Cargo.toml",
+        "[package]\nname = \"axum\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
+    ("axum/src/lib.rs", AXUM),
+    (
+        "clap/Cargo.toml",
+        "[package]\nname = \"clap\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nclap_derive = { path = \"../clap_derive\" }\n",
+    ),
+    ("clap/src/lib.rs", CLAP),
+    (
+        "clap_derive/Cargo.toml",
+        "[package]\nname = \"clap_derive\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\nproc-macro = true\n",
+    ),
+    ("clap_derive/src/lib.rs", CLAP_DERIVE),
+    ("lend/src/lib.rs", LEND),
+    ("lend/src/inner.rs", INNER),
+    ("shop/src/lib.rs", SHOP),
+    ("shop/src/other/named.rs", "pub mod below;\n"),
+    (
+        "shop/src/other/below.rs",
+        "pub fn deep() -> u8 {\n    250\n}\n",
+    ),
+    ("shop/src/main.rs", MAIN),
+    ("shop/tests/plain.rs", TEST),
+];
+
+/// A folder of code that a test writes.
+pub(crate) trait Written {
+    /// Writes `text` to `file` in it.
+    fn put(&self, file: &str, text: &str) -> Outcome;
+
+    /// Writes the `Cargo.lock` of the workspace in it.
+    fn lock(&self) -> Outcome;
+}
+
+impl Written for Path {
+    fn put(&self, file: &str, text: &str) -> Outcome {
+        let path = self.join(file);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        Ok(fs::write(path, text)?)
+    }
+
+    fn lock(&self) -> Outcome {
+        let made = Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(self)
+            .output()?;
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        Ok(())
+    }
+}
+
+/// The program in a clone, with the folder of its build.
+pub(crate) struct Program {
+    clone: TempDir,
+    kept: TempDir,
+}
+
+impl Program {
+    fn new() -> Outcome<Program> {
+        Program::of(&FILES)
+    }
+
+    /// That of `files`, each with its text.
+    pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Program> {
+        let program = Program {
+            clone: tempfile::tempdir()?,
+            kept: tempfile::tempdir()?,
+        };
+        program.clone.path().init("main");
+        for (file, text) in files {
+            program.write(file, text)?;
+        }
+        program.lock()?;
+        Ok(program)
+    }
+
+    fn lock(&self) -> Outcome {
+        self.lock_in("")
+    }
+
+    /// Writes the `Cargo.lock` of the workspace in `folder`.
+    fn lock_in(&self, folder: &str) -> Outcome {
+        self.clone.path().join(folder).lock()
+    }
+
+    pub(crate) fn write(&self, file: &str, text: &str) -> Outcome {
+        self.clone.path().put(file, text)
+    }
+
+    /// `co-callers compile` of the commit `commit`.
+    fn compile(&self, commit: &str) -> Outcome<Output> {
+        Ok(self.compiling(commit).output()?)
+    }
+
+    fn compiling(&self, commit: &str) -> Command {
+        let mut compile = Command::new(env!("CARGO_BIN_EXE_co-callers"));
+        compile
+            .arg("compile")
+            .arg(self.kept.path())
+            .arg(commit)
+            .arg(self.index())
+            .current_dir(self.clone.path())
+            // As GitHub's machines have it.
+            .env("CARGO_TERM_COLOR", "always")
+            .env("RUSTC", "rustc")
+            .env("CO_CLIPPY", &*crate::CLIPPY);
+        compile
+    }
+
+    /// Its build in this process.
+    fn build(&self) -> Build<'_> {
+        Build {
+            clone: self.clone.path(),
+            folder: self.kept.path(),
+            program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy: &crate::CLIPPY,
+            compiler: Compiler::SERVES,
+            whose: Whose::Ours,
+        }
+    }
+
+    /// Why the build of `commit` gives nothing.
+    fn refused(&self, commit: &Sha) -> CompileError {
+        let made = self.build().run(commit, &System::default()).map(drop);
+        made.expect_err("it does not compile")
+    }
+
+    /// The files of the crates' facts.
+    fn facts(&self) -> Outcome<Vec<std::path::PathBuf>> {
+        let mut folders = vec![self.kept.path().join("target")];
+        let mut found = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for one in fs::read_dir(folder)? {
+                let path = one?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|ending| ending == "facts") {
+                    found.push(path);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn index(&self) -> std::path::PathBuf {
+        self.kept.path().join("index.json")
+    }
+
+    /// The clone.
+    pub(crate) fn path(&self) -> &Path {
+        self.clone.path()
+    }
+
+    /// The index of the clone as it is now.
+    pub(crate) fn indexed(&self) -> Outcome<Index> {
+        let commit = self.clone.path().commit_all("the program");
+        self.index_of(&commit.parse()?)
+    }
+
+    /// The index of `commit`.
+    pub(crate) fn index_of(&self, commit: &Sha) -> Outcome<Index> {
+        let made = self.compile(commit.as_str())?;
+        let lists: Vec<_> = fs::read_dir(self.kept.path())?
+            .flatten()
+            .map(|one| one.path())
+            .collect();
+        assert!(
+            made.status.success(),
+            "{} {lists:?}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        Ok(Index::read(&fs::read(self.index())?)?)
+    }
+}
+
+/// The index of the program, which all tests read.
+static INDEX: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let index = Program::new().and_then(|program| program.indexed());
+    let index = index.expect("the program compiles");
+    index.written().expect("an index")
+});
+
+/// What the program's index answers where `old` becomes `new` in `file`. The two make the same calls on the same lines, so
+/// that the index of the program is that of the change's head too.
+fn reaches(file: &str, old: &str, new: &str) -> Outcome<Reaches> {
+    assert_eq!(old.matches('\n').count(), new.matches('\n').count());
+    let clone = tempfile::tempdir()?;
+    clone.path().init("main");
+    for (file, text) in FILES {
+        clone.path().put(file, text)?;
+    }
+    let base = clone.path().commit_all("the program");
+    let text = fs::read_to_string(clone.path().join(file))?;
+    assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
+    clone.path().put(file, &text.replace(old, new))?;
+    let head = clone.path().commit_all("a change");
+    let own = Index::read(&INDEX)?.commit().to_string();
+    let index = String::from_utf8(INDEX.clone())?.replace(&own, &head);
+    let asked = Asked {
+        clone: clone.path(),
+        base: base.parse()?,
+        head: head.parse()?,
+    };
+    Ok(Index::read(index.as_bytes())?.reaches(&asked, None, &System::default())?)
+}
+
+/// The ways of the one name that the change changes.
+fn way(file: &str, old: &str, new: &str) -> Outcome<(String, Vec<String>)> {
+    let changed = reaches(file, old, new)?.changed;
+    let [one] = <[Changed; 1]>::try_from(changed)
+        .map_err(|changed| format!("not one name: {changed:?}"))?;
+    Ok((one.name, one.ways.iter().map(|way| way.told()).collect()))
+}
+
+fn is(name: &str, way: &str) -> (String, Vec<String>) {
+    (name.to_owned(), vec![way.to_owned()])
+}
+
+#[test]
+fn a_handler_named_in_another_crates_macro_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "drop(90)", "drop(91)")?;
+    assert_eq!(found, is("handler", "Command shop: serve < main"));
+    Ok(())
+}
+
+#[test]
+fn a_function_whose_head_stands_on_several_lines_calls() -> Outcome {
+    let found = way("lend/src/inner.rs", "self.0 + 20", "self.0 + 21")?;
+    assert_eq!(
+        found,
+        is("inner::Cup::sip", "Command shop: over_lines < main")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_function_that_a_macro_makes_calls_and_is_called() -> Outcome {
+    let found = way("shop/src/lib.rs", "    80\n", "    81\n")?;
+    assert_eq!(found, is("plain", "Command shop: made < main"));
+    let found = way("shop/src/lib.rs", "makes!(made, 70)", "makes!(made, 71)")?;
+    assert_eq!(found, is("made", "Command shop: main"));
+    let found = way("shop/src/lib.rs", "$number + plain()", "$number * plain()")?;
+    assert_eq!(found, is("makes", "Command shop: made < main"));
+    Ok(())
+}
+
+/// Break: take the types that the source names alone.
+#[test]
+fn a_type_that_a_function_holds_unnamed_reaches_it() -> Outcome {
+    let changed = reaches("lend/src/inner.rs", "\"30\"", "\"31\"")?.changed;
+    let callers: Vec<(&str, Vec<&str>)> = changed
+        .iter()
+        .map(|one| {
+            let callers = one.callers.iter().map(|caller| caller.step.name.as_str());
+            (one.name.as_str(), callers.collect())
+        })
+        .collect();
+    let [("inner::Cup::fmt", callers)] = callers.as_slice() else {
+        return Err(format!("{callers:?}").into());
+    };
+    assert!(callers.contains(&"shown"), "{callers:?}");
+    Ok(())
+}
+
+/// Break: join by the bare name of a type.
+#[test]
+fn of_two_types_of_one_name_the_right_one_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "            50\n", "            52\n")?;
+    assert_eq!(
+        found,
+        is("left::Kept::read", "Command shop: leftmost < main")
+    );
+    let found = way("shop/src/lib.rs", "            51\n", "            53\n")?;
+    assert_eq!(found, ("right::Kept::read".to_owned(), Vec::new()));
+    Ok(())
+}
+
+/// Break: look for a static's name as code alone has it, not as another static does.
+#[test]
+fn a_static_behind_a_pointer_reaches_who_reads_it() -> Outcome {
+    let changed = reaches(
+        "shop/src/lib.rs",
+        "LazyLock::new(|| 130)",
+        "LazyLock::new(|| 131)",
+    )?
+    .changed;
+    let callers = changed.iter().flat_map(|one| &one.callers);
+    let callers: Vec<&str> = callers.map(|caller| caller.step.name.as_str()).collect();
+    assert_eq!(callers, ["waits_for_it", "BOTH"]);
+    Ok(())
+}
+
+#[test]
+fn a_method_defined_apart_from_its_type_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "            140\n", "            141\n")?;
+    assert_eq!(
+        found,
+        is("apart::Sha::far", "Command shop: goes_far < main")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_call_in_a_closure_is_its_functions() -> Outcome {
+    let found = way("shop/src/lib.rs", "    150\n", "    151\n")?;
+    assert_eq!(found, is("innermost", "Command shop: in_closures < main"));
+    Ok(())
+}
+
+/// Break: look for the type by the other name that the source has for it.
+#[test]
+fn the_one_type_of_a_trait_is_meant_by_any_name() -> Outcome {
+    let (_, found) = way("shop/src/lib.rs", "        170\n", "        171\n")?;
+    assert_eq!(found, ["Command shop: locks < main"]);
+    Ok(())
+}
+
+/// Break: take what a function is generic over for its type.
+#[test]
+fn a_function_that_takes_any_type_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "one.into() + 190", "one.into() + 191")?;
+    assert_eq!(found, is("takes_any", "Command shop: gives_one < main"));
+    Ok(())
+}
+
+/// Break: take what a type is generic over for the type of an `impl`.
+#[test]
+fn a_method_of_a_type_that_takes_any_type_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "drop(230)", "drop(231)")?;
+    assert_eq!(found, is("Holds::new", "Command shop: holds < main"));
+    let found = way("shop/src/lib.rs", "FULL: u8 = 220", "FULL: u8 = 221")?;
+    assert_eq!(
+        found,
+        is("Holds::FULL", "Command shop: Holds::is_full < holds < main")
+    );
+    Ok(())
+}
+
+/// Break: name it by the parser of a test, or pass over an enum that a macro defines.
+#[test]
+fn a_command_has_all_its_words() -> Outcome {
+    let changed =
+        reaches("shop/src/lib.rs", "            200\n", "            201\n")?.changed;
+    let entries = changed
+        .iter()
+        .flat_map(|one| &one.ways)
+        .map(|way| way.entry.name.as_str());
+    assert_eq!(entries.collect::<Vec<_>>(), ["wait add"]);
+    Ok(())
+}
+
+/// Break: leave the start of a thread out with the rest of the standard library.
+#[test]
+fn what_a_thread_begins_with_is_an_entry_point() -> Outcome {
+    let (name, ways) = way("shop/src/lib.rs", "drop(240)", "drop(241)")?;
+    assert_eq!(name, "minds");
+    assert_eq!(
+        ways,
+        ["Task minds, untested: ", "Command shop: starts < main"]
+    );
+    Ok(())
+}
+
+/// Break: ask for the column of a call, which the compiler's lists leave out.
+#[test]
+fn what_a_server_is_given_is_a_route_there_too() -> Outcome {
+    for (old, new, route) in [
+        ("drop(250)", "drop(252)", "Route GET /cups, untested: "),
+        (
+            "drop(251)",
+            "drop(252)",
+            "Route POST /cups/{id}, untested: ",
+        ),
+    ] {
+        let (_, ways) = way("shop/src/lib.rs", old, new)?;
+        assert_eq!(ways.first().map(String::as_str), Some(route));
+    }
+    Ok(())
+}
+
+/// Break: follow a `use` into itself.
+#[test]
+fn a_function_named_like_its_module_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "        110\n", "        111\n")?;
+    assert_eq!(found, is("brew::brew", "Command shop: main"));
+    Ok(())
+}
+
+/// Break: look for the crate of a `use …::*` through that `use` itself.
+#[test]
+fn a_function_beside_the_names_of_another_crate_is_reached() -> Outcome {
+    let found = way("shop/src/lib.rs", "min(one, 120)", "min(one, 121)")?;
+    assert_eq!(found, is("least", "Command shop: main"));
+    Ok(())
+}
+
+/// Break: join each `String::from` to it.
+#[test]
+fn a_conversion_reaches_who_asks_for_it() -> Outcome {
+    let changed = reaches("shop/src/lib.rs", "\"60\"", "\"61\"")?.changed;
+    let callers = changed.iter().flat_map(|one| &one.callers);
+    let callers: Vec<&str> = callers.map(|caller| caller.step.name.as_str()).collect();
+    assert_eq!(callers, ["turned"]);
+    Ok(())
+}
+
+#[test]
+fn a_call_on_a_generic_type_may_mean_each_one() -> Outcome {
+    let found = way("lend/src/lib.rs", "        10\n", "        11\n")?;
+    assert_eq!(
+        found,
+        is("u8::whole", "Command shop: Whole::whole? < sums < main")
+    );
+    Ok(())
+}
+
+/// What the change of a program's one file from `old` to `new` reaches.
+fn rewritten(old: &str, new: &str) -> Outcome<Reaches> {
+    let manifest =
+        "[package]\nname = \"scale\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/main.rs", old)])?;
+    let clone = program.clone.path();
+    let base = clone.commit_all("the program").parse()?;
+    program.write("src/main.rs", new)?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone,
+        base,
+        head: index.commit().clone(),
+    };
+    Ok(index.reaches(&asked, None, &System::default())?)
+}
+
+/// Breaks: tell that nobody calls what a trait declares, where who calls its implementation is known; or leave out one that
+/// nobody calls either way.
+#[test]
+fn the_implementation_tells_who_calls_what_a_trait_declares() -> Outcome {
+    let code = |kind: &str| {
+        format!(
+            "struct Cup;\n\ntrait Weighs {{\n    fn weigh(&self) -> {kind};\n    fn idle(&self) -> {kind};\n}}\n\n\
+             impl Weighs for Cup {{\n    fn weigh(&self) -> {kind} {{\n        1\n    }}\n    \
+             fn idle(&self) -> {kind} {{\n        2\n    }}\n}}\n\nfn main() {{\n    Cup.weigh();\n}}\n"
+        )
+    };
+    let changed = rewritten(&code("u8"), &code("u16"))?.changed;
+    let told: Vec<_> = changed
+        .iter()
+        .map(|one| (one.name.as_str(), one.ways.len()))
+        .collect();
+    assert_eq!(
+        told,
+        [("Weighs::idle", 0), ("Cup::weigh", 1), ("Cup::idle", 0)]
+    );
+    Ok(())
+}
+
+/// Break: leave the constants of patterns to the compiler, which puts their values there.
+#[test]
+fn a_constant_reaches_who_reads_it() -> Outcome {
+    for (old, new, name) in [
+        ("SIZE: u8 = 40", "SIZE: u8 = 43", "SIZE"),
+        ("MOST: u8 = 41", "MOST: u8 = 43", "MOST"),
+        ("LEAST: u8 = 210", "LEAST: u8 = 212", "LEAST"),
+        ("LAST: u8 = 211", "LAST: u8 = 213", "LAST"),
+        ("[u8; 1] = [42]", "[u8; 1] = [43]", "TABLE"),
+    ] {
+        let found = way("shop/src/lib.rs", old, new)?;
+        let reads = if matches!(name, "LEAST" | "LAST") {
+            "between"
+        } else {
+            "sizes"
+        };
+        assert_eq!(found, is(name, &format!("Command shop: {reads} < main")));
+    }
+    Ok(())
+}
+
+/// What a change of one name reaches.
+trait CallersOf {
+    /// The callers of the one changed name.
+    fn callers(&self) -> Vec<&str>;
+}
+
+impl CallersOf for Reaches {
+    fn callers(&self) -> Vec<&str> {
+        let callers = self.changed.iter().flat_map(|one| &one.callers);
+        callers.map(|caller| caller.step.name.as_str()).collect()
+    }
+}
+
+/// Break: take a variable for the function that has its name.
+#[test]
+fn a_variable_calls_no_function() -> Outcome {
+    let found = reaches("shop/src/lib.rs", "    240\n", "    241\n")?;
+    assert_eq!(found.callers(), Vec::<&str>::new());
+    assert_eq!(found.changed.len(), 1);
+    Ok(())
+}
+
+/// Break: look for the modules of a file with a `path` below the module's name; or leave out one that is not there
+/// without a word.
+#[test]
+fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
+    let found = reaches("shop/src/other/below.rs", "    250\n", "    251\n")?;
+    assert_eq!(found.callers(), ["asks"]);
+    assert_eq!(found.gaps, Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: tell of a constant in the body of a test as of code that serves, and that nobody calls it; go by the words of
+/// one form of `cfg`; or pass over the `cfg` of what this build leaves out.
+#[test]
+fn what_stands_in_a_test_is_no_code_that_serves() -> Outcome {
+    let changed = |above: &str| -> Outcome<usize> {
+        let code = |lease: u8| {
+            format!(
+                "fn main() {{}}\n\n{above}\nmod tests {{\n    #[test]\n    fn it_ends() {{\n        const LEASE: u8 = \
+                 {lease};\n        assert!(LEASE > 1);\n    }}\n\n    pub const MORE: u8 = {lease};\n}}\n"
+            )
+        };
+        Ok(rewritten(&code(2), &code(3))?.changed.len())
+    };
+    for above in [
+        "#[cfg(test)]",
+        "#[cfg(all(target_pointer_width = \"64\", test))]",
+        "#[cfg(any(test, target_pointer_width = \"16\"))]",
+        "#[allow(unused)] #[cfg(test)]",
+        "#[cfg(all(test, target_pointer_width = \"16\"))]",
+        "#[cfg(any(all(test, windows), all(windows, test)))]",
+    ] {
+        assert_eq!(changed(above)?, 0, "{above}");
+    }
+    for above in ["", "#[cfg(any(test, target_pointer_width = \"64\"))]"] {
+        assert_ne!(changed(above)?, 0, "{above}");
+    }
+    assert_ne!(changed("#[cfg(any(test, windows))]\n#[cfg(windows)]")?, 0);
+    Ok(())
+}
+
+/// Breaks: pass what clippy warns of or a free function that belongs on a type; name no line of it; refuse one in a build
+/// whose word is not asked; or take the answer of such a build for this one's.
+#[test]
+fn a_crate_is_refused_for_what_clippy_and_our_lint_find() -> Outcome {
+    let manifest =
+        "[package]\nname = \"scale\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let world = tempfile::tempdir()?;
+    let checks = |code: &str, refuses: bool| -> Outcome<(bool, String)> {
+        fs::create_dir_all(world.path().join("src"))?;
+        fs::write(world.path().join("Cargo.toml"), manifest)?;
+        fs::write(world.path().join("src/main.rs"), code)?;
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../clippy/check.sh");
+        let mut check = Command::new("sh");
+        check
+            .args([script, "1.100.1", "--offline"])
+            .current_dir(world.path())
+            .env("CO_CLIPPY", &*crate::CLIPPY)
+            .env("CARGO_TARGET_DIR", world.path().join("target"));
+        if !refuses {
+            check.env("CO_REFUSES", "");
+        }
+        let done = check.output()?;
+        Ok((done.status.success(), String::from_utf8(done.stderr)?))
+    };
+    let good = "struct Cup;\nimpl Cup {\n    fn fill(&self) {}\n}\nfn main() {\n    Cup.fill();\n}\n";
+    let free = "struct Cup;\nfn fill(_cup: &Cup) {}\nfn main() {\n    fill(&Cup);\n}\n";
+    let warned =
+        "fn main() {\n    let cups = 1;\n    println!(\"{}\", cups);\n    return;\n}\n";
+    for (code, refuses, wants) in [
+        (free, false, None),
+        (
+            free,
+            true,
+            Some(["fn fill belongs on Cup", "src/main.rs:2:4"]),
+        ),
+        (good, true, None),
+        (warned, true, Some(["needless_return", "src/main.rs:4:5"])),
+    ] {
+        let (passes, told) = checks(code, refuses)?;
+        assert_eq!(passes, wants.is_none(), "{told}");
+        for part in wants.into_iter().flatten() {
+            assert!(told.contains(part), "{told}");
+        }
+    }
+    Ok(())
+}
+
+/// The system, as a program whose code is another one starts its builds.
+struct Another;
+
+impl CommandRunner for Another {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let words = ["env", "CO_MAKER=another"].map(str::to_owned);
+        let words = words.into_iter().chain(command.argv().iter().cloned());
+        System::default().run(&command.clone().with_argv(words))
+    }
+}
+
+/// The clippy of these tests, then `changes`, a command that gets the file of each crate's facts.
+fn clippy_that(changes: &str, at: &Path) -> Outcome {
+    let clippy = crate::CLIPPY.display();
+    // The system's shell hands no search path of libraries on.
+    let script = format!(
+        "#!/bin/sh\nexport DYLD_LIBRARY_PATH=\"$SYSROOT/lib\"\n'{clippy}' \"$@\" || exit\n[ ! -d \"$CARGO_TARGET_DIR\" ] || find \"$CARGO_TARGET_DIR\" -name '*.facts' -exec {changes} \\;\n"
+    );
+    fs::write(at, script)?;
+    Ok(fs::set_permissions(at, Permissions::from_mode(0o755))?)
+}
+
+/// Breaks: join what another program left of a crate that did not change since, when cargo has nothing to compile; or take
+/// the facts of a clippy of other code.
+#[test]
+fn a_program_with_other_lints_reads_the_same_commit_anew() -> Outcome {
+    let program = Program::new()?;
+    let commit: Sha = program.clone.path().commit_all("the program").parse()?;
+    let build = program.build();
+    build.run(&commit, &System::default())?;
+    let folder = tempfile::tempdir()?;
+    let other = folder.path().join("other-clippy");
+    clippy_that("sed -i.of-ours 's/\"maker\":\"/&0/' {}", &other)?;
+    let of_other = Build {
+        clippy: &other,
+        ..build
+    };
+    let left = of_other.run(&commit, &Another).map(drop);
+    assert!(
+        matches!(left, Err(CompileError::NoFacts(_))),
+        "cargo left what stood there: {left:?}"
+    );
+    build.run(&commit, &System::default())?;
+    Ok(())
+}
+
+/// Break: read facts of any size.
+#[test]
+fn facts_beyond_what_a_program_may_read_end_the_build() -> Outcome {
+    let program = Program::new()?;
+    let commit: Sha = program.clone.path().commit_all("the program").parse()?;
+    let folder = tempfile::tempdir()?;
+    let large = folder.path().join("large-clippy");
+    clippy_that("dd if=/dev/null of={} bs=1 seek=300000000 count=0", &large)?;
+    let build = Build {
+        clippy: &large,
+        ..program.build()
+    };
+    let refused = build.run(&commit, &System::default()).map(drop);
+    let refused = refused.expect_err("it reads no such file");
+    assert!(matches!(refused, CompileError::TooMuch), "{refused:?}");
+    assert!(refused.lies_in_commit(), "another try reads as much");
+    Ok(())
+}
+
+/// Break: say that nobody calls it.
+#[test]
+fn code_for_another_system_is_told_as_not_compiled() -> Outcome {
+    let off = |old: &str, new: &str| -> Outcome<Vec<bool>> {
+        let changed = reaches("shop/src/lib.rs", old, new)?.changed;
+        Ok(changed.iter().map(|one| one.off).collect())
+    };
+    assert_eq!(off("    100\n", "    101\n")?, [true]);
+    assert_eq!(off("    80\n", "    81\n")?, [false]);
+    Ok(())
+}
+
+/// Break: take another compiler. Read how it writes each kind of call, then name it in `Compiler`.
+#[test]
+fn nothing_is_missing_from_the_index_of_a_program_that_compiles() -> Outcome {
+    let gaps = reaches("shop/src/lib.rs", "    80\n", "    81\n")?.gaps;
+    assert_eq!(gaps, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: end at the first error, or tell nothing of what is left out.
+#[test]
+fn tests_that_do_not_compile_are_told_as_missing() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "shop/tests/plain.rs",
+        "#[test]\nfn broken() {\n    let _: u8 = \"\";\n}\n",
+    )?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(
+        index.contains("None of the tests was read: error[E0308]: mismatched types, at shop/tests/plain.rs:3:"),
+        "{index}"
+    );
+    Ok(())
+}
+
+/// Breaks: take a list for the crate's own that an earlier commit left; or have git write each file anew.
+#[test]
+fn the_next_commit_compiles_what_it_reaches() -> Outcome {
+    let program = Program::new()?;
+    program.indexed()?;
+    // A new clone has other times, which count for nothing.
+    let fresh = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    for (file, _) in FILES {
+        let path = program.clone.path().join(file);
+        fs::File::options()
+            .write(true)
+            .open(path)?
+            .set_modified(fresh)?;
+    }
+    let times = || -> Outcome<Vec<(String, std::time::SystemTime)>> {
+        let mut times = Vec::new();
+        for file in program.facts()? {
+            let name = file.file_name().unwrap_or_default();
+            times.push((
+                name.to_string_lossy().into_owned(),
+                file.metadata()?.modified()?,
+            ));
+        }
+        times.sort();
+        Ok(times)
+    };
+    // A cache gives the folder back as a copy: the files' times are the same, and to git each looks changed.
+    let (kept, away) = (
+        program.kept.path(),
+        program.clone.path().with_extension("away"),
+    );
+    fs::rename(kept, &away)?;
+    let copied = Command::new("cp")
+        .arg("-Rp")
+        .args([&*away, kept])
+        .status()?;
+    assert!(copied.success());
+    fs::remove_dir_all(&away)?;
+    let before = times()?;
+    program.write("shop/src/lib.rs", &SHOP.replace("    80\n", "    81\n"))?;
+    program.indexed()?;
+    let after = times()?;
+    assert_eq!(before.len(), after.len());
+    let anew = before
+        .iter()
+        .zip(&after)
+        .filter(|(before, after)| before != after);
+    let anew: Vec<&str> = anew
+        .map(|((name, _), _)| name.split('-').next().unwrap_or(name))
+        .collect();
+    assert!(
+        anew.contains(&"shop") && !anew.contains(&"lend"),
+        "{anew:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: compile the files as they lie in the clone; or set the times of its files, by which its own build goes.
+#[test]
+fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
+    let program = Program::new()?;
+    let commit = program.clone.path().commit_all("the program");
+    program.write(
+        "shop/src/main.rs",
+        "fn main() {\n    shop::plain();\n    broken(\n",
+    )?;
+    let times = || -> Outcome<Vec<std::time::SystemTime>> {
+        let path = |(file, _): &(&str, &str)| program.clone.path().join(file);
+        let times = FILES
+            .iter()
+            .map(|file| fs::metadata(path(file))?.modified());
+        Ok(times.collect::<Result<_, _>>()?)
+    };
+    let before = times()?;
+    let made = program.compile(&commit)?;
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let own = Index::read(&INDEX)?.commit().to_string();
+    let without_edit = String::from_utf8(INDEX.clone())?.replace(&own, &commit);
+    assert_eq!(fs::read_to_string(program.index())?, without_edit);
+    assert_eq!(times()?, before);
+    assert!(!program.clone.path().join("target").exists());
+    Ok(())
+}
+
+/// Break: ask cargo for the libraries of a repository that has none.
+#[test]
+fn programs_without_a_library_have_their_tests_read() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"solo\"]\nresolver = \"3\"\n",
+    )?;
+    program.write(
+        "solo/Cargo.toml",
+        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    program.write(
+        "solo/src/main.rs",
+        "fn main() {\n    plain();\n}\n\nfn plain() {}\n\n#[test]\nfn a_test() {\n    plain();\n}\n",
+    )?;
+    program.lock()?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    assert!(index.contains("\"gaps\":[]"), "{index}");
+    Ok(())
+}
+
+/// Break: tell each function that a build script writes by itself; or take those of a module for a part of the function
+/// that has its name.
+#[test]
+fn written_code_is_told_as_missing_in_one_sentence() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "shop/build.rs",
+        "fn main() {
+    let made = |n| format!(\"pub fn made_{n}() {{ crate::plain(); }}\\n\");
+    let to = std::path::PathBuf::from(std::env::var(\"OUT_DIR\").unwrap());
+    std::fs::write(to.join(\"made.rs\"), (0..5).map(made).collect::<String>()).unwrap();
+    std::fs::write(to.join(\"inner.rs\"), \"{ const INNER: () = { let _ = &crate::SIZE; }; INNER }\").unwrap();
+}
+",
+    )?;
+    // What is written into a method is the method's, also where a module has its name.
+    let made = "pub mod made {
+    include!(concat!(env!(\"OUT_DIR\"), \"/made.rs\"));
+}
+pub struct Pot;
+impl Pot {
+    pub fn made(&self) {
+        include!(concat!(env!(\"OUT_DIR\"), \"/inner.rs\"))
+    }
+}
+";
+    program.write("shop/src/lib.rs", &format!("{SHOP}\n{made}"))?;
+    let index = String::from_utf8(program.indexed()?.written()?)?;
+    let gap = "The calls of what a build script writes are missing, such as those of `shop::made::made_0`.";
+    assert_eq!(index.matches(gap).count(), 1, "{index}");
+    Ok(())
+}
+
+/// Breaks: expect a list of each crate that lies in the repository; tell of a crate that the change leaves alone; or tell
+/// nothing of one that no other uses, of a new file in one, or of lines that go; tell of a comment; or name the package
+/// around the one that holds the file.
+#[test]
+fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"shop\"]\nexclude = [\"lend\", \"alone\"]\nresolver = \"3\"\n",
+    )?;
+    program.write("alone/src/lib.rs", "pub fn alone() {\n    drop(1);\n}\n")?;
+    let package = |name: &str| {
+        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n")
+    };
+    let lend = format!(
+        "{}[dependencies]\nspoon = {{ path = \"spoon\" }}\n",
+        package("lend")
+    );
+    program.write("lend/Cargo.toml", &lend)?;
+    program.write("lend/spoon/Cargo.toml", &package("spoon"))?;
+    program.write(
+        "lend/spoon/src/lib.rs",
+        "pub fn stir() {\n    drop(1);\n}\n",
+    )?;
+    program.lock()?;
+    let base = program.clone.path().commit_all("the program");
+    let gaps = |file: &str, text: &str| -> Outcome<Vec<String>> {
+        let before = fs::read_to_string(program.clone.path().join(file)).ok();
+        program.write(file, text)?;
+        let index = program.indexed()?;
+        let asked = Asked {
+            clone: program.clone.path(),
+            base: base.parse()?,
+            head: index.commit().clone(),
+        };
+        let gaps = index.reaches(&asked, None, &System::default())?.gaps;
+        match before {
+            Some(text) => program.write(file, &text)?,
+            None => fs::remove_file(program.clone.path().join(file))?,
+        }
+        Ok(gaps)
+    };
+    let outside = ["The code of `lend` was not read: it is no member of the workspace."];
+    let inner = INNER.replace("self.0 + 20", "self.0 + 21");
+    assert_eq!(gaps("lend/src/inner.rs", &inner)?, outside);
+    assert_eq!(gaps("lend/src/new.rs", "pub fn new() {}\n")?, outside);
+    assert_eq!(
+        gaps(
+            "lend/spoon/src/lib.rs",
+            "pub fn stir() {\n    drop(2);\n}\n"
+        )?,
+        ["The code of `spoon` was not read: it is no member of the workspace."]
+    );
+    assert_eq!(
+        gaps("lend/spoon/src/lib.rs", "pub fn stir() {}\n")?,
+        ["The code of `spoon` was not read: it is no member of the workspace."],
+        "a line that goes"
+    );
+    let comment = format!("{INNER}// A word.\n");
+    assert_eq!(gaps("lend/src/inner.rs", &comment)?, Vec::<String>::new());
+    assert_eq!(
+        gaps("alone/src/lib.rs", "pub fn alone() {\n    drop(2);\n}\n")?,
+        [
+            "The code of `alone/src/lib.rs` was not read: it is in no crate that was compiled."
+        ]
+    );
+    let shop = SHOP.replace("drop(90)", "drop(91)");
+    assert_eq!(gaps("shop/src/lib.rs", &shop)?, Vec::<String>::new());
+    assert_eq!(
+        gaps("shop/src/new.rs", "pub fn new() {}\n")?,
+        [
+            "The code of `shop/src/new.rs` was not read: it is in no crate that was compiled."
+        ],
+        "no module names it"
+    );
+    // A file that goes is no gap, though nothing of it was read.
+    program.write("lend/src/inner.rs", INNER)?;
+    program.write("shop/src/lib.rs", &format!("{SHOP}\nmod spare;\n"))?;
+    program.write("shop/src/spare.rs", "pub fn spare() {\n    drop(1);\n}\n")?;
+    let base = program.clone.path().commit_all("another change");
+    program.write("shop/src/lib.rs", SHOP)?;
+    fs::remove_file(program.clone.path().join("shop/src/spare.rs"))?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone: program.clone.path(),
+        base: base.parse()?,
+        head: index.commit().clone(),
+    };
+    let gaps = index.reaches(&asked, None, &System::default())?.gaps;
+    assert_eq!(gaps, Vec::<String>::new());
+    Ok(())
+}
+
+/// Breaks: read the top's workspace alone; give no index where one below it does not compile; or tell nothing of that one.
+#[test]
+fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
+    let program = Program::new()?;
+    let alone = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n"
+        )
+    };
+    for (folder, code) in [
+        (
+            "onchain/tool",
+            "fn main() {\n    turned();\n}\n\nfn turned() {\n    drop(1);\n}\n",
+        ),
+        ("broken", "fn main() {\n    missing();\n}\n"),
+    ] {
+        let name = folder.rsplit('/').next().ok_or("a name")?;
+        program.write(&format!("{folder}/Cargo.toml"), &alone(name))?;
+        program.write(&format!("{folder}/src/main.rs"), code)?;
+        program.lock_in(folder)?;
+    }
+    let base = program.clone.path().commit_all("the program").parse()?;
+    program.write(
+        "onchain/tool/src/main.rs",
+        "fn main() {\n    turned();\n}\n\nfn turned() {\n    drop(2);\n}\n",
+    )?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone: program.clone.path(),
+        base,
+        head: index.commit().clone(),
+    };
+    let changed = index.reaches(&asked, None, &System::default())?.changed;
+    let ways: Vec<String> = changed
+        .iter()
+        .flat_map(|one| &one.ways)
+        .map(|way| way.told())
+        .collect();
+    assert_eq!(ways, ["Command tool: main"]);
+    let gaps = String::from_utf8(index.written()?)?;
+    assert!(
+        gaps.contains("The code below `broken/` was not read: error[E0425]"),
+        "{gaps}"
+    );
+    Ok(())
+}
+
+/// Break: tell the first line of cargo's error alone, which names the package and not what is wrong with it.
+#[test]
+fn a_package_that_cargo_does_not_get_is_told_with_the_cause() -> Outcome {
+    let program = Program::new()?;
+    program.write(
+        "aside/Cargo.toml",
+        "[package]\nname = \"aside\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    program.write("aside/src/lib.rs", "")?;
+    program.write(
+        "Cargo.toml",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = \"shop/src/other/below.rs\"\n[dependencies]\naside = { path = \"aside\" }\n[workspace]\n",
+    )?;
+    program.lock()?;
+    fs::remove_dir_all(program.clone.path().join("aside"))?;
+    let commit = program.clone.path().commit_all("a gap").parse()?;
+    let refused = program.refused(&commit);
+    assert!(!refused.lies_in_commit(), "a package may come back");
+    assert_eq!(
+        refused.sentence(),
+        "error: failed to load manifest for dependency `aside`: No such file or directory (os error 2)"
+    );
+    Ok(())
+}
+
+/// Breaks: take a `Cargo.lock` without a `Cargo.toml` for a workspace; or start cargo where there is none.
+#[test]
+fn code_without_a_workspace_is_told_so() -> Outcome {
+    let program = Program::new()?;
+    let why = |said: &str| -> Outcome {
+        let done = program.compile(&program.clone.path().commit_all("less"))?;
+        let told = String::from_utf8_lossy(&done.stderr).into_owned();
+        assert!(!done.status.success() && told.contains(said), "{told}");
+        assert!(!program.kept.path().join("code").exists());
+        Ok(())
+    };
+    let clone = program.clone.path();
+    fs::rename(clone.join("Cargo.lock"), clone.join("shop/src/Cargo.lock"))?;
+    why("a `Cargo.toml` and no `Cargo.lock` beside one")?;
+    for file in [
+        "Cargo.toml",
+        "lend/Cargo.toml",
+        "shop/Cargo.toml",
+        "axum/Cargo.toml",
+        "clap/Cargo.toml",
+        "clap_derive/Cargo.toml",
+    ] {
+        fs::remove_file(clone.join(file))?;
+    }
+    why("holds no Rust code")
+}
+
+/// Breaks: write an index of nothing where the outermost workspace does not compile; or take that for a cause that passes.
+#[test]
+fn the_outermost_workspace_has_to_compile() -> Outcome {
+    let program = Program::new()?;
+    program.write("shop/src/lib.rs", "fn broken() {\n    missing();\n}\n")?;
+    let commit = program.clone.path().commit_all("a fault");
+    let done = program.compile(&commit)?;
+    let said = String::from_utf8_lossy(&done.stderr);
+    assert!(!done.status.success() && said.contains("E0425"), "{said}");
+    assert!(!program.index().exists());
+    assert!(program.refused(&commit.parse()?).lies_in_commit());
+    Ok(())
+}
+
+/// Break: let git take the repository from the names that a hook hands on.
+#[test]
+fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {
+    let program = Program::new()?;
+    program.indexed()?;
+    let clone = program.clone.path();
+    let first = clone.head();
+    program.write("shop/src/lib.rs", &SHOP.replace("    80\n", "    81\n"))?;
+    let second = clone.commit_all("another size");
+    let index = clone.join(".git/index");
+    let staged = fs::read(&index)?;
+    let mut compile = program.compiling(&first);
+    let made = compile
+        .env("GIT_DIR", clone.join(".git"))
+        .env("GIT_INDEX_FILE", &index)
+        .output()?;
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    assert_eq!(clone.head(), second);
+    assert_eq!(fs::read(&index)?, staged);
+    assert_eq!(
+        Index::read(&fs::read(program.index())?)?
+            .commit()
+            .to_string(),
+        first
+    );
+    Ok(())
+}
+
+/// Breaks: follow a link that a build left in the place of a crate's facts, or in that of a folder above them.
+#[test]
+fn a_link_on_the_way_to_the_facts_is_not_followed() -> Outcome {
+    // The file itself, its folder, and so on up to the folder of all that is built.
+    for above in 0.. {
+        let program = Program::of(&[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            ("src/lib.rs", "pub fn one() {}\n"),
+        ])?;
+        program.indexed()?;
+        let facts = program.facts()?;
+        let made = facts.first().ok_or("no facts were made")?;
+        let linked = made.ancestors().nth(above).ok_or("no folder")?;
+        if linked == program.kept.path() {
+            assert!(above > 2, "it stands in folders: {}", made.display());
+            break;
+        }
+        let outside = tempfile::tempdir()?;
+        let to = outside.path().join("moved");
+        fs::rename(linked, &to)?;
+        symlink(&to, linked)?;
+        program.write("notes.md", "Nothing of the code changes.\n")?;
+        let commit = program.clone.path().commit_all("a note").parse()?;
+        let refused = program.refused(&commit).to_string();
+        let linked = linked.display();
+        assert!(refused.contains("no facts"), "{linked}: {refused}");
+        assert!(to.exists(), "{linked}: what the link leads to is gone");
+    }
+    Ok(())
+}
+
+/// Break: take a crate that cargo calls built for one with a list.
+#[test]
+fn a_crate_without_its_list_is_built_anew() -> Outcome {
+    let program = Program::new()?;
+    program.indexed()?;
+    for file in program.facts()? {
+        fs::remove_file(file)?;
+    }
+    let commit = program.clone.path().head();
+    let refused = program.compile(&commit)?;
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        said.contains("its build is taken away, so run it again"),
+        "{said}"
+    );
+    let again = program.compile(&commit)?;
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    Ok(())
+}
+
+/// Runs what the system runs, but for the program that starts a sandbox: there is none.
+struct NoSandbox;
+
+impl CommandRunner for NoSandbox {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let command = command.clone();
+        let words: Vec<String> = command
+            .argv()
+            .iter()
+            .map(|word| word.replace(SANDBOX, "/nothing"))
+            .collect();
+        System::default().run(&command.with_argv(words))
+    }
+}
+
+/// Break: compile in the open where the sandbox does not start.
+#[test]
+fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
+    let program = Program::new()?;
+    program.write("lend/build.rs", "fn main() {}\n")?;
+    let commit = program.clone.path().commit_all("the program").parse()?;
+    let kept = program.kept.path().canonicalize()?;
+    for whose in [Whose::Fenced, Whose::Others] {
+        let build = Build {
+            clone: program.clone.path(),
+            folder: &kept,
+            program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy: &crate::CLIPPY,
+            compiler: Compiler::SERVES,
+            whose: whose(Bounds::default()),
+        };
+        let refused = build.run(&commit, &NoSandbox).map(drop);
+        let refused = refused.expect_err("no lists").to_string();
+        assert!(refused.contains("starts no sandbox here"), "{refused}");
+        assert_eq!(fs::read_dir(kept.join("target"))?.count(), 0);
+    }
+    Ok(())
+}

@@ -1,38 +1,133 @@
 //! `page.talk`: what stands in the talk of a task, in which order and parts, and what it keeps off the page.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
-
-use co_core::company::OWNER;
-use co_core::daemon::Serves as _;
-use co_core::{
-    Build, Config, DecisionId, MemberName, Presence, Refusal, StaffLimits, StaffRow, SystemClock, TaskId, Told, Way,
-    WordId,
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc,
+    },
 };
-use co_fixtures::tasks::assigned;
-use co_ledger::decisions::{Draft, Spoken};
-use co_messages::awaited::Item;
-use co_messages::button::Mark;
-use co_messages::doubles::{OpenPrs, Unasked};
-use co_messages::files::{Attached, FileKind, Sum};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::questions::{Asked, PutToOwner, Question};
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
-use co_messages::messages::room::{Part, Room};
-use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
-use co_messages::question::About;
-use co_messages::send::Sending;
-use co_messages::word::{Came, Company, Form, Word, WordMail, Worded, Words, WorkNotices};
-use co_page::talk::{Ask, Entry, Settled, Stands, Talk, TalkRoute, TaskTalk, What, WordReader};
-use co_page::waits::{OwnerWaits, WaitingItem};
-use co_shown::Line;
-use co_store::store::{ReadStore, Store};
 
-use crate::day::{Page, at};
-use crate::decisions::cart;
-use crate::members::{Staff, row};
-use crate::waits::{details, item};
+use co_core::{
+    Build,
+    DecisionId,
+    Late,
+    MemberName,
+    Presence,
+    Refusal,
+    StaffLimits,
+    StaffRow,
+    SystemClock,
+    TaskId,
+    TimePart,
+    Told,
+    Way,
+    WordId,
+    company::OWNER,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::assigned,
+};
+use co_ledger::decisions::{
+    Draft,
+    Spoken,
+};
+use co_messages::{
+    awaited::Item,
+    button::Mark,
+    doubles::{
+        OpenPrs,
+        Unasked,
+    },
+    files::{
+        Attached,
+        FileKind,
+        Sum,
+    },
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        questions::{
+            Asked,
+            PutToOwner,
+            Question,
+        },
+        record::{
+            Awaited,
+            AwaitedDone,
+            Ending,
+            MessageId,
+            Parked,
+            Record,
+            Sent,
+            Until,
+        },
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::question::{
+        Decides,
+        Deciding,
+        OwnersAnswer,
+        Questioning,
+    },
+    question::About,
+    send::Sending,
+    word::{
+        Came,
+        Company,
+        Form,
+        Word,
+        WordMail,
+        Worded,
+        Words,
+        WorkNotices,
+    },
+};
+use co_page::{
+    place::PartOf,
+    talk::{
+        Ask,
+        Entry,
+        LateRow,
+        Settled,
+        Stands,
+        TalkRoute,
+        TaskTalk,
+        What,
+        WordReader,
+    },
+    waits::{
+        OwnerWaits,
+        WaitingItem,
+    },
+};
+use co_shown::Line;
+use co_store::store::{
+    ReadStore,
+    Store,
+};
+
+use crate::{
+    day::{
+        Page,
+        at,
+    },
+    decisions::cart,
+    members::{
+        Staff,
+        row,
+    },
+    waits::{
+        details,
+        item,
+    },
+};
 
 const DEV: &str = "local_dev";
 
@@ -49,7 +144,8 @@ pub(crate) struct Everybody(pub(crate) Arc<Room>);
 
 impl Company for Everybody {
     fn item(&self, n: u32) -> Option<Item> {
-        self.0.read(|mailroom| mailroom.items().find(|item| item.n == n))
+        self.0
+            .read(|mailroom| mailroom.items().find(|item| item.n == n))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -105,30 +201,32 @@ fn saying(said: &str, words: &str) -> String {
 impl Said {
     pub(crate) fn open() -> Said {
         let page = Page::open();
-        page.log("T-0001", 1, "local_manager", assigned("developer", DEV, "dev-1"));
-        let Config { approvals, routing, .. } = Config::load(&Build::compiled()).expect("the settings");
+        page.log(
+            "T-0001",
+            1,
+            "local_manager",
+            assigned("developer", DEV, "dev-1"),
+        );
+        let settings = settings(StaffLimits::default());
         let room = page.room(Vec::new());
         let words = Arc::new(Words::open(
             &page.home.path().join("words"),
             Arc::new(Everybody(Arc::clone(&room))),
-            approvals.clone(),
+            settings.clone(),
             Arc::new(SystemClock),
         ));
         let store = Arc::new(Store::folder(page.home.path().join("tasks")));
-        let limits = Arc::new(StaffLimits::default());
         let questions = Questioning {
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: page.days.staff.clone(),
-                secrets: Arc::new(approvals),
+                secrets: Arc::new(settings.clone()),
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
                 clock: Arc::new(SystemClock),
-                limits: Arc::clone(&limits),
-                roles: Arc::new(Build::compiled().roles().expect("the roles")),
+                settings: settings.clone(),
             },
             store: Arc::clone(store.reading()),
-            routing: routing.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(Unwritten), Arc::clone(&words))),
             build: Build::compiled(),
         };
@@ -137,7 +235,7 @@ impl Said {
             words,
             room: Arc::clone(&room),
             staff: page.days.staff.clone(),
-            limits,
+            settings,
             notices: WorkNotices {
                 room,
                 staff: page.days.staff.clone(),
@@ -145,8 +243,8 @@ impl Said {
                 turn: Mutex::default(),
             },
             questions,
-            routing,
             clock: Arc::new(SystemClock),
+            wakes: mpsc::sync_channel(1).0,
         };
         Said {
             page,
@@ -159,7 +257,12 @@ impl Said {
     pub(crate) fn say(&self, n: u32, word: Word) -> WordId {
         let form = Form {
             form: format!("{n:032x}").parse().expect("a form's number"),
-            mark: self.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
+            mark: self
+                .mail
+                .words
+                .ask(word.clone(), &[])
+                .expect("a sentence")
+                .mark,
             files: Vec::new(),
             word,
         };
@@ -174,7 +277,7 @@ impl Said {
     /// The list's item `n`, as the page tells it.
     fn item(&self, n: u32) -> WaitingItem {
         let route = OwnerWaits {
-            store: Arc::new(ReadStore::folder(self.page.home.path().join("tasks"))),
+            ledger: self.page.ledger(),
             room: Arc::clone(&self.mail.room),
             words: Arc::clone(&self.mail.words),
             buttons: None,
@@ -184,7 +287,10 @@ impl Said {
             build: Build::compiled(),
         };
         let items = route.serve(()).expect("what waits").items;
-        items.into_iter().find(|item| item.n == n).expect("the item")
+        items
+            .into_iter()
+            .find(|item| item.n == n)
+            .expect("the item")
     }
 
     fn mark(&self, n: u32) -> Mark {
@@ -259,7 +365,10 @@ impl Said {
     }
 
     fn sends(&self, sent: Sent) {
-        self.mail.room.add(vec![Record::Sent(sent)]).expect("a message");
+        self.mail
+            .room
+            .add(vec![Record::Sent(sent)])
+            .expect("a message");
     }
 
     /// The developer's message to `to` that passes `item` on.
@@ -288,19 +397,23 @@ impl Said {
 
     /// What dev-1 has not read, in the order it came.
     fn unread(&self) -> Vec<MessageId> {
-        let unread = |mailroom: &Mailroom| mailroom.inbox(DEV).unread().map(|sent| sent.id).collect();
+        let unread = |mailroom: &Mailroom| {
+            mailroom.inbox(DEV).unread().map(|sent| sent.id).collect()
+        };
         self.mail.room.read(unread)
     }
 
     /// The route that answers a talk.
     pub(crate) fn route(&self) -> TaskTalk<Staff> {
         let build = self.page.home.path().join("build");
-        std::fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
+        std::fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n")
+            .expect("the projects");
         let store = Arc::new(ReadStore::folder(self.page.home.path().join("tasks")));
         TaskTalk {
             // Read anew for each route: a test's lines stand in no journal, which a kept index follows.
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
+            ledger: self.page.ledger(),
             words: Arc::clone(&self.mail.words),
             room: Arc::clone(&self.mail.room),
             at_work: self.at_work.clone(),
@@ -310,35 +423,60 @@ impl Said {
         }
     }
 
-    fn talk(&self, ask: Ask) -> Result<Talk, Refusal> {
+    fn talk(&self, ask: Ask) -> Result<PartOf<Entry>, Refusal> {
         self.route().serve(ask)
     }
 
     /// The newest part of the talk of `task`.
-    pub(crate) fn of(&self, task: &str) -> Talk {
+    pub(crate) fn of(&self, task: &str) -> PartOf<Entry> {
         let task = Some(task.parse().expect("a task"));
-        self.talk(Ask { task, before: None }).expect("a talk")
+        self.talk(Ask {
+            task,
+            row: None,
+            before: None,
+        })
+        .expect("a talk")
     }
 
     /// The newest part of the general talk.
-    fn general(&self) -> Talk {
+    fn general(&self) -> PartOf<Entry> {
         self.talk(Ask::default()).expect("a talk")
     }
 }
 
-/// The text and the decisions' ids of an entry of the owner's.
-fn heard(entry: &Entry) -> (&str, Vec<String>) {
-    let (What::Word { text, settled, .. } | What::Said { text, settled }) = &entry.what else {
-        panic!("the owner said {entry:?}")
-    };
-    (
-        text.as_str(),
-        settled.iter().map(|settled| settled.id.to_string()).collect(),
-    )
+/// An entry that the owner wrote.
+trait OfTheOwner {
+    /// Its text and the ids of its decisions.
+    fn heard(&self) -> (&str, Vec<String>);
 }
 
-fn texts(talk: &Talk) -> Vec<&str> {
-    talk.entries.iter().map(|entry| heard(entry).0).collect()
+impl OfTheOwner for Entry {
+    fn heard(&self) -> (&str, Vec<String>) {
+        let (What::Word { text, settled, .. } | What::Said { text, settled }) =
+            &self.what
+        else {
+            panic!("the owner said {self:?}")
+        };
+        (
+            text.as_str(),
+            settled
+                .iter()
+                .map(|settled| settled.id.to_string())
+                .collect(),
+        )
+    }
+}
+
+/// A part of a talk that the owner alone wrote.
+trait Texts {
+    /// The text of each entry.
+    fn texts(&self) -> Vec<&str>;
+}
+
+impl Texts for PartOf<Entry> {
+    fn texts(&self) -> Vec<&str> {
+        self.entries.iter().map(|entry| entry.heard().0).collect()
+    }
 }
 
 fn asked(member: &str) -> WordReader {
@@ -370,7 +508,12 @@ fn what_the_owner_says_to_an_item_moves_the_list() {
     for (n, word) in (1..).zip(words) {
         let form = Form {
             form: format!("{n:032x}").parse().expect("a form's number"),
-            mark: said.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
+            mark: said
+                .mail
+                .words
+                .ask(word.clone(), &[])
+                .expect("a sentence")
+                .mark,
             files: Vec::new(),
             word,
         };
@@ -389,7 +532,11 @@ fn what_the_owner_says_to_an_item_moves_the_list() {
 fn what_the_page_marks_can_be_answered_and_asked_back() {
     let words = [
         ("yes", false, "yes: the first opens"),
-        ("Blue, but only on Monday.", false, "Blue, but only on Monday."),
+        (
+            "Blue, but only on Monday.",
+            false,
+            "Blue, but only on Monday.",
+        ),
         ("Which blue?", true, "Which blue?"),
     ];
     for (text, back, heard) in words {
@@ -405,7 +552,10 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
                     .expect("an item of the list"),
             }
             let shown = said.item(1);
-            assert_eq!(shown.question, asked, "the page says whether the answer ends it");
+            assert_eq!(
+                shown.question, asked,
+                "the page says whether the answer ends it"
+            );
             let (item, mark, text) = (1, shown.mark, text.to_owned());
             let word = match back {
                 true => Word::AskBack { item, mark, text },
@@ -427,7 +577,10 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
                 way: Way::Inside,
             };
             let answer = said.mail.say(came, &form);
-            assert!(matches!(answer, Worded::Said { .. }), "{heard}, {asked}: {answer:?}");
+            assert!(
+                matches!(answer, Worded::Said { .. }),
+                "{heard}, {asked}: {answer:?}"
+            );
             let told: Vec<String> = said.mail.room.read(|mailroom| {
                 let unread = mailroom.inbox(DEV).unread();
                 unread.map(|sent| sent.text.clone()).collect()
@@ -435,7 +588,10 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
             // Whoever asked hears it. An item without a question gives its answer to who waits for it, and all else to
             // the manager alone.
             match asked {
-                true => assert!(told.iter().any(|text| text.contains(heard)), "{heard}: {told:?}"),
+                true => assert!(
+                    told.iter().any(|text| text.contains(heard)),
+                    "{heard}: {told:?}"
+                ),
                 false => assert_eq!(told.is_empty(), !ends, "{heard}: {told:?}"),
             }
         }
@@ -475,13 +631,16 @@ fn a_decision_stands_at_the_words_of_its_moment_or_brings_them() {
 
     let talk = said.of("T-0001");
 
-    let heard: Vec<_> = talk.entries.iter().map(heard).collect();
+    let heard: Vec<_> = talk.entries.iter().map(OfTheOwner::heard).collect();
     let none = Vec::<String>::new;
     assert_eq!(
         heard,
         [
             ("Ring the bell.", none()),
-            ("Tin\nwheels.", vec!["P-0002".to_owned(), "P-0003".to_owned()]),
+            (
+                "Tin\nwheels.",
+                vec!["P-0002".to_owned(), "P-0003".to_owned()]
+            ),
             ("Yes,  red. And big.", vec!["P-0001".to_owned()]),
             ("Yes, red.", none()),
             ("Tin wheels.", none()),
@@ -496,7 +655,10 @@ fn a_decision_stands_at_the_words_of_its_moment_or_brings_them() {
         when,
         [
             ("2026-12-18".to_owned(), None),
-            ("2026-12-17".to_owned(), Some("2026-12-17T10:00:00+00:00".to_owned())),
+            (
+                "2026-12-17".to_owned(),
+                Some("2026-12-17T10:00:00+00:00".to_owned())
+            ),
         ]
     );
     assert_eq!((talk.next, talk.hidden), (None, 0));
@@ -506,8 +668,11 @@ fn a_decision_stands_at_the_words_of_its_moment_or_brings_them() {
 #[test]
 fn a_replaced_decision_names_the_one_that_replaced_it() {
     let said = Said::open();
-    said.page
-        .write("T-0001", "intake.md", &saying("2026-12-17T09:30Z", "Yes, red."));
+    said.page.write(
+        "T-0001",
+        "intake.md",
+        &saying("2026-12-17T09:30Z", "Yes, red."),
+    );
     let again = |supersedes: &str, words: &str| Draft {
         supersedes: Some(supersedes.parse().expect("a decision")),
         words: words.into(),
@@ -517,13 +682,20 @@ fn a_replaced_decision_names_the_one_that_replaced_it() {
     said.page.says([cart()]);
     said.page.says([again("P-0001", "No, blue.")]);
 
-    let settled = |talk: Talk| {
-        let Some(What::Said { settled, .. }) = talk.entries.last().map(|entry| entry.what.clone()) else {
+    let settled = |talk: PartOf<Entry>| {
+        let Some(What::Said { settled, .. }) =
+            talk.entries.last().map(|entry| entry.what.clone())
+        else {
             panic!("a saying")
         };
         settled
     };
-    let [Settled { id, replaced_by, .. }] = &settled(said.of("T-0001"))[..] else {
+    let [
+        Settled {
+            id, replaced_by, ..
+        },
+    ] = &settled(said.of("T-0001"))[..]
+    else {
         panic!("one decision")
     };
     assert_eq!(
@@ -533,7 +705,7 @@ fn a_replaced_decision_names_the_one_that_replaced_it() {
 
     said.page.says([again("P-0002", "As T-0008 does.")]);
     let talk = said.of("T-0001");
-    assert_eq!((texts(&talk), talk.hidden), (vec!["Yes, red."], 2));
+    assert_eq!((talk.texts(), talk.hidden), (vec!["Yes, red."], 2));
     let [Settled { replaced_by, .. }] = &settled(talk)[..] else {
         panic!("one decision")
     };
@@ -558,7 +730,50 @@ fn a_saying_that_names_a_held_task_or_a_person_is_counted_alone() {
         ..cart()
     }]);
     let talk = said.of("T-0001");
-    assert_eq!((texts(&talk), talk.hidden), (vec!["Go on."], 4));
+    assert_eq!((talk.texts(), talk.hidden), (vec!["Go on."], 4));
+}
+
+/// Breaks: answer the whole talk, or the comments without what came back; leave the row off a comment, and the whole talk
+/// does not say where it stands; or answer a row of no task with the general talk.
+#[test]
+fn the_talk_at_a_row_is_its_comments_and_their_answers() {
+    let said = Said::open();
+    let comment = |n, row: Option<&str>, text: &str| {
+        said.say(
+            n,
+            Word::About {
+                task: task("T-0001"),
+                row: row.map(|row| row.parse().expect("a row")),
+                text: text.to_owned(),
+            },
+        )
+    };
+    comment(1, None, "how far is it?");
+    let oven = comment(2, Some("Oven"), "is it off?");
+    comment(3, Some("Door"), "is it shut?");
+    said.answer(oven, "M-0002".parse().expect("an id"), "It is.");
+    let at_oven = |task| Ask {
+        task,
+        row: Some("Oven".parse().expect("a row")),
+        before: None,
+    };
+    let talk = said.talk(at_oven(Some(task("T-0001")))).expect("a talk");
+    let [came, asked] = &talk.entries[..] else {
+        panic!("a comment and its answer: {talk:?}")
+    };
+    assert!(
+        matches!(&came.what, What::Answer { to, .. } if *to == oven),
+        "{came:?}"
+    );
+    let What::Word { id, row, .. } = &asked.what else {
+        panic!("a comment: {asked:?}")
+    };
+    assert_eq!(
+        (*id, row.as_ref().map(ToString::to_string)),
+        (oven, Some("Oven".to_owned()))
+    );
+    assert_eq!(said.of("T-0001").entries.len(), 4);
+    said.talk(at_oven(None)).expect_err("a row of no task");
 }
 
 /// Break: say that the page may not show the task, or ask nothing about it.
@@ -568,6 +783,7 @@ fn a_held_task_is_refused_like_none() {
     let refused = |id: &str| {
         let ask = Ask {
             task: Some(task(id)),
+            row: None,
             before: None,
         };
         said.talk(ask)
@@ -589,25 +805,29 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
     said.page.write("T-0001", "intake.md", &lines);
     let first = said.of("T-0001");
     assert_eq!(first.entries.len(), TalkRoute::MOST);
-    assert_eq!(texts(&first)[0], format!("line {}", TalkRoute::MOST));
+    assert_eq!(first.texts()[0], format!("line {}", TalkRoute::MOST));
     let place = first.next.expect("a next part").to_string();
     let rest = said.talk(Ask {
         task: Some(task("T-0001")),
+        row: None,
         before: Some(place.parse().expect("a place")),
     });
     let rest = rest.expect("a talk");
-    assert_eq!((texts(&rest), &rest.next), (vec!["line 0"], &None));
+    assert_eq!((rest.texts(), &rest.next), (vec!["line 0"], &None));
 }
 
-/// Break: answer the copy as read once the member read its own message, leave the answer out, or show what a parked ask
-/// waits for no more.
+/// Break: answer the copy as read once the member read its own message, leave the answer out, or show no more what a parked ask
+/// waits for.
 #[test]
 fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
     let said = Said::open();
     let id = said.write(1, "is the oven off?");
     let word = || {
         let talk = said.general();
-        let Some(What::Word { id, text, readers, .. }) = talk.entries.last().map(|entry| entry.what.clone()) else {
+        let Some(What::Word {
+            id, text, readers, ..
+        }) = talk.entries.last().map(|entry| entry.what.clone())
+        else {
             panic!("a word in {talk:?}")
         };
         (id, text.as_str().to_owned(), readers)
@@ -620,7 +840,10 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
     assert_eq!(word().2, [asked("dev-1"), manager.clone()]);
 
     let item = said.unread()[0];
-    said.mail.room.mark_read(DEV, &[item], at(30)).expect("a read");
+    said.mail
+        .room
+        .mark_read(DEV, &[item], at(30))
+        .expect("a read");
     assert_eq!(
         word().2,
         [
@@ -640,19 +863,28 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
             until,
             reason: "It bakes.".into(),
         };
-        said.mail.room.add(vec![Record::Parked(parked)]).expect("a park");
-        word().2[0].until.as_ref().map(|line| line.as_str().to_owned())
+        said.mail.room.add(vec![parked.into()]).expect("a park");
+        word().2[0]
+            .until
+            .as_ref()
+            .map(|line| line.as_str().to_owned())
     };
-    let moment = "2099-01-01T00:00:00+00:00";
-    assert_eq!(until(moment.parse().expect("a moment")).as_deref(), Some(moment));
-    assert_eq!(until("2026-01-01T00:00:00+00:00".parse().expect("a moment")), None);
+    assert_eq!(
+        until("run 128".parse().expect("a run")).as_deref(),
+        Some("run 128")
+    );
+    let past = "2099-01-01T00:00:00+00:00".to_owned();
+    assert_eq!(until(past.try_into().expect("a line of the log")), None);
 
     said.answer(id, item, "It is.\nAnd it is clean.");
     let talk = said.general();
     let What::Answer { to, by, text, .. } = &talk.entries[0].what else {
         panic!("an answer in {talk:?}")
     };
-    assert_eq!((*to, by.as_ref().map(MemberName::as_str)), (id, Some("dev-1")));
+    assert_eq!(
+        (*to, by.as_ref().map(MemberName::as_str)),
+        (id, Some("dev-1"))
+    );
     let text = text.as_ref().map(|text| text.as_str());
     assert_eq!(text, Some("It is.\nAnd it is clean."));
 }
@@ -661,12 +893,19 @@ fn a_word_shows_who_got_it_who_read_it_and_what_came_back() {
 #[test]
 fn an_ask_that_was_passed_on_shows_who_holds_it_now() {
     let said = Said::open();
-    said.page
-        .log("T-0001", 1, "local_manager", assigned("reviewer", "local_two", "rev-2"));
+    said.page.log(
+        "T-0001",
+        1,
+        "local_manager",
+        assigned("reviewer", "local_two", "rev-2"),
+    );
     said.write(1, "is the oven off?");
     said.mail.deliver().expect("it goes");
     let ask = said.unread()[0];
-    said.mail.room.mark_read(DEV, &[ask], at(30)).expect("a read");
+    said.mail
+        .room
+        .mark_read(DEV, &[ask], at(30))
+        .expect("a read");
     said.sends(said.on(ask, "local_two", "Is it?"));
 
     let talk = said.general();
@@ -682,12 +921,18 @@ fn an_ask_that_was_passed_on_shows_who_holds_it_now() {
 #[test]
 fn a_word_says_how_far_it_is_until_it_is_answered() {
     let mut said = Said::open();
-    said.page
-        .log("T-0001", 1, "local_manager", assigned("reviewer", "local_two", "rev-2"));
+    said.page.log(
+        "T-0001",
+        1,
+        "local_manager",
+        assigned("reviewer", "local_two", "rev-2"),
+    );
     let id = said.write(1, "is the oven off?");
     let stands = |said: &Said| {
         let talk = said.general();
-        let Some(What::Word { stands, .. }) = talk.entries.last().map(|entry| entry.what.clone()) else {
+        let Some(What::Word { stands, .. }) =
+            talk.entries.last().map(|entry| entry.what.clone())
+        else {
             panic!("a word in {talk:?}")
         };
         stands
@@ -700,7 +945,10 @@ fn a_word_says_how_far_it_is_until_it_is_answered() {
     assert!(sent("dev-1"));
 
     let ask = said.unread()[0];
-    said.mail.room.mark_read(DEV, &[ask], at(30)).expect("a read");
+    said.mail
+        .room
+        .mark_read(DEV, &[ask], at(30))
+        .expect("a read");
     let working = |since: u32| StaffRow {
         session: DEV.into(),
         state: Presence::Working,
@@ -724,7 +972,9 @@ fn a_word_says_how_far_it_is_until_it_is_answered() {
     assert_eq!(stands(&said), Some(taken));
 
     said.sends(said.on(ask, "local_two", "Is it?"));
-    assert!(matches!(stands(&said), Some(Stands::Sent { to, .. }) if to == name("rev-2")));
+    assert!(
+        matches!(stands(&said), Some(Stands::Sent { to, .. }) if to == name("rev-2"))
+    );
 
     said.answer(id, ask, "It is.");
     assert_eq!(stands(&said), None);
@@ -742,7 +992,9 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     said.answer(held, items[0], "Done.");
     let talk = said.general();
     assert_eq!((talk.entries.len(), talk.hidden), (2, 2));
-    assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
+    assert!(
+        matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown)
+    );
 }
 
 /// Breaks: leave the files out of the answer; judge a file's name by nothing; or show the files of a text that is held.
@@ -776,6 +1028,7 @@ fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
         let told = Told {
             text: text.into(),
             files: vec![file("oven.png"), file("T-0008.png")],
+            late: None,
         };
         said.page.log("T-0001", second, "local_dev", told.into());
         match said.of("T-0001").entries.remove(0).what {
@@ -785,6 +1038,36 @@ fn an_answer_and_a_note_show_their_files_as_they_show_their_text() {
     };
     assert_eq!(notes(50, "The oven is in."), [file("oven.png")]);
     assert_eq!(notes(51, "The oven is in, after T-0008."), []);
+}
+
+/// A note's answer to why a row's time ran out names its row as the page names every other. Break: hand the row's name on
+/// as written, so one that names what the page never shows stands in the talk.
+#[test]
+fn a_late_note_names_its_row_only_where_the_page_may_show_it() {
+    let said = Said::open();
+    let late = |second, row: &str| {
+        let told = Told {
+            text: "Reviews came late.".into(),
+            files: Vec::new(),
+            late: Some(Late {
+                row: row.to_owned(),
+                part: TimePart::Reviews,
+            }),
+        };
+        said.page.log("T-0001", second, "local_dev", told.into());
+        match said.of("T-0001").entries.remove(0).what {
+            What::Note { late, text, .. } => (
+                late.map(|LateRow { row, part }| (row.to_string(), part)),
+                text.is_some(),
+            ),
+            what => panic!("a note: {what:?}"),
+        }
+    };
+    assert_eq!(
+        late(50, "Oven"),
+        (Some(("Oven".to_owned(), TimePart::Reviews)), true)
+    );
+    assert_eq!(late(51, "T-0008-lamp"), (None, true));
 }
 
 /// Break: put a word in the general talk that is about a task or changes one, answers an item of one or asks back about it, on
@@ -818,11 +1101,15 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     said.say(5, blue);
     let about = Word::About {
         task: task("T-0001"),
+        row: None,
         text: "Is it dry?".into(),
     };
     said.say(6, about);
-    said.page
-        .write("T-0001", "intake.md", &saying("2026-12-17T09:30Z", "Yes, red."));
+    said.page.write(
+        "T-0001",
+        "intake.md",
+        &saying("2026-12-17T09:30Z", "Yes, red."),
+    );
     said.page.says([Draft {
         word: Some(Spoken {
             id: typed,
@@ -832,7 +1119,7 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
         ..cart()
     }]);
 
-    let ids = |talk: &Talk| -> Vec<u32> {
+    let ids = |talk: &PartOf<Entry>| -> Vec<u32> {
         let word = |entry: &Entry| match &entry.what {
             What::Word { id, .. } => Some(id.number()),
             What::Said { .. }
@@ -856,5 +1143,8 @@ fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     assert_eq!(ids(&said.of("T-0001")), [6, 5, 4, 2, 1], "off the list");
     let general = said.general();
     assert_eq!(ids(&general), [3]);
-    assert_eq!(heard(&general.entries[0]), ("Yes, red.", vec!["P-0001".to_owned()]));
+    assert_eq!(
+        general.entries[0].heard(),
+        ("Yes, red.", vec!["P-0001".to_owned()])
+    );
 }

@@ -1,1 +1,0 @@
-- **`co plan` types nothing `co` knows of a row:** a row it adds or changes is refused, with its line as it should read, for a state other than `open`, `held (<why>)` or the one it had, a take written by hand, an `after` name no plan has, waits that come back to the row, an owner cell no offer reaches, and a second open row of the same first word.

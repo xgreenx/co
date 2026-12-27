@@ -1,30 +1,76 @@
 //! `co memory propose`: a member's note is kept once each line it names stands where the member says, and comes back
 //! with every line that does not.
 
-use std::collections::BTreeSet;
-use std::error::Error;
-use std::fs;
-use std::io;
-use std::path::PathBuf;
-use std::thread;
-use std::time::Duration;
-
-use co_cli::cmd::hook::heard::Transcripts;
-use co_cli::cmd::hook::workplace::Shown::Named;
-use co_cli::cmd::hook::workplace::Workplace;
-use co_cli::cmd::memory::propose::{
-    Answers, Around, Checks, Desk, Field, Proposal, Sources, ToldLine, ToldLines, When, Witness,
+use co_fixtures::github::BOT_LOGIN;
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    fs,
+    io,
+    path::PathBuf,
+    thread,
+    time::Duration,
 };
-use co_core::company::BOT_LOGIN;
-use co_core::daemon::{Daemon, Unanswered};
-use co_core::{Build, ClosedTasks, Config, Refusal, RoleNames};
-use co_fixtures::github::{FakeGitHub, opened};
-use co_fixtures::tasks::TaskFolder;
+
+use co_cli::cmd::{
+    hook::{
+        heard::Transcripts,
+        workplace::{
+            Shown::Named,
+            Workplace,
+        },
+    },
+    memory::propose::{
+        Answers,
+        Around,
+        Checks,
+        Desk,
+        Field,
+        Proposal,
+        Reads,
+        Sources,
+        ToldLine,
+        ToldLines,
+        When,
+        Witness,
+    },
+};
+use co_core::{
+    Build,
+    ClosedTasks,
+    Config,
+    Refusal,
+    RoleNames,
+    daemon::{
+        Daemon,
+        Unanswered,
+    },
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        opened,
+    },
+    tasks::TaskFolder,
+};
 use co_github::Note;
-use co_ledger::Signature;
-use co_ledger::decisions::Decision;
-use co_ledger::decisions::{Ledger, Unit};
-use co_ledger::notes::{Needed, Notes, Place, Shown, Source, State, Without};
+use co_ledger::{
+    Signature,
+    decisions::{
+        Decision,
+        Ledger,
+        Unit,
+    },
+    notes::{
+        Needed,
+        Notes,
+        Place,
+        Shown,
+        Source,
+        State,
+        Without,
+    },
+};
 use co_reader::Screen;
 use co_store::log::LogRow as _;
 use serde_json::value::RawValue;
@@ -49,7 +95,12 @@ const NOW: &str = "2026-12-22T15:00:00+00:00";
 struct NoMail;
 
 impl Daemon for NoMail {
-    fn ask_line(&self, _: &str, _: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        _: &str,
+        _: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         Err(Unanswered::NotRunning)
     }
 }
@@ -71,7 +122,11 @@ impl Member {
         fs::write(home.path().join(format!("projects/-w/{ID}.jsonl")), SESSION)?;
         let mut github = FakeGitHub::new();
         let guide = "Rebase nothing.\nMerge main into\nthe branch instead.".to_owned();
-        let place = ("ada/company".to_owned(), "docs/git.md".to_owned(), "HEAD".to_owned());
+        let place = (
+            "ada/company".to_owned(),
+            "docs/git.md".to_owned(),
+            "HEAD".to_owned(),
+        );
         github.texts.insert(place, guide);
         Ok(Member {
             folder: TaskFolder::open(),
@@ -97,7 +152,9 @@ impl Member {
             },
             sources: Sources {
                 decisions: self.decisions(),
-                rulings: Unit::of_decisions_md("- **D-001 Workflows go apart** The manager pushes them.\n"),
+                rulings: Unit::of_decisions_md(
+                    "- **D-001 Workflows go apart** The manager pushes them.\n",
+                ),
                 daemon: &NoMail,
                 github: &self.github,
             },
@@ -124,7 +181,11 @@ impl Member {
             by: "dev-3".to_owned(),
             now: NOW.parse().expect("a moment"),
         };
-        let proposal = Proposal { body, task: None, save };
+        let proposal = Proposal {
+            body,
+            task: None,
+            save,
+        };
         proposal.run(&desk, &checks)
     }
 
@@ -137,7 +198,11 @@ impl Member {
                 "who pushes a workflow file",
                 None,
             ),
-            ("push that workflow file yourself", "the push of a workflow file", None),
+            (
+                "push that workflow file yourself",
+                "the push of a workflow file",
+                None,
+            ),
             ("tea at four", "when we drink tea", None),
             (
                 "no workflow file for the cellar",
@@ -157,7 +222,11 @@ impl Member {
                 supersedes: None,
                 reach: None,
                 keeps: None,
+                wanted: None,
+                parts: Default::default(),
+                named: Vec::new(),
                 word: None,
+                by: None,
                 asked: None,
             };
             decision.log_line().line().expect("a line") + "\n"
@@ -191,6 +260,11 @@ fn with(field: &str, answer: &str) -> String {
         .collect()
 }
 
+/// What a saved note's answer says after the places its event would have come at.
+fn answer(said: &str) -> &str {
+    said.find("kept ").map_or(said, |at| &said[at..])
+}
+
 fn place(entry: &str, quote: &str) -> Place {
     Place {
         session: ID.to_owned(),
@@ -205,7 +279,8 @@ fn place(entry: &str, quote: &str) -> Place {
 #[test]
 fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     let member = Member::new()?;
-    let asked = member.propose("The App can't push a change to a workflow file.", false)?;
+    let asked =
+        member.propose("The App can't push a change to a workflow file.", false)?;
     let nearest = "The decisions nearest to it:\n  P-0001 2026-12-20 - \"the manager pushes each workflow file\" — settles: who \
                    pushes a workflow file (chat:1)\n\n";
     assert!(asked.starts_with(nearest), "{asked}");
@@ -223,27 +298,75 @@ fn a_note_whose_lines_stand_waits_for_its_reader() -> Outcome {
     );
     assert_eq!(member.notes()?.waiting().count(), 0);
 
-    assert_eq!(member.propose(GOOD, true)?, KEPT);
-    let again = member.propose("The App can't push a change to a workflow file.", false)?;
+    let saved = member.propose(GOOD, true)?;
+    assert!(
+        saved.starts_with("In the last days it would have come at 1 of 4 calls"),
+        "{saved}"
+    );
+    assert_eq!(answer(&saved), KEPT);
+    let again =
+        member.propose("The App can't push a change to a workflow file.", false)?;
     assert!(
         again.starts_with("The notes nearest to it:\n  N-0001: The App can't push"),
         "{again}"
     );
     let notes = member.notes()?;
     let kept = notes.waiting().next().ok_or("no note")?;
-    assert_eq!((kept.state, kept.note.by.as_str()), (State::Waiting, "dev-3"));
+    assert_eq!(
+        (kept.state, kept.note.by.as_str()),
+        (State::Waiting, "dev-3")
+    );
     let quote = "[remote rejected] … (refusing to allow a GitHub App";
     let Needed::Event(event) = &kept.note.form.needed else {
         return Err("no event".into());
     };
     assert_eq!(event.seen, Shown::At(place("rejected", quote)));
-    assert_eq!(kept.note.form.without, Without::Harm(place("rejected", quote)));
-    assert_eq!(kept.note.form.source, Source::Ruling { id: "D-001".to_owned() });
+    assert_eq!(
+        kept.note.form.without,
+        Without::Harm(place("rejected", quote))
+    );
+    assert_eq!(
+        kept.note.form.source,
+        Source::Ruling {
+            id: "D-001".to_owned()
+        }
+    );
     assert_eq!(kept.note.form.learned_in.as_deref(), Some("ada/company"));
     let log = fs::read_to_string(member.home.path().join("proposed.jsonl"))?;
     assert_eq!(log.lines().count(), 4, "{log}");
-    assert_eq!(member.propose(GOOD, true)?, KEPT);
-    assert_eq!(member.notes()?.waiting().count(), 1, "sent again, kept once");
+    assert_eq!(answer(&member.propose(GOOD, true)?), KEPT);
+    assert_eq!(
+        member.notes()?.waiting().count(),
+        1,
+        "sent again, kept once"
+    );
+    Ok(())
+}
+
+/// A note without an event is not kept, whatever reason stands in its place, and the member is asked what co could do by
+/// itself. Break: take a topic, a message or a form that names nothing for an event.
+#[test]
+fn a_note_that_no_event_brings_is_not_kept() -> Outcome {
+    let member = Member::new()?;
+    let bare = with("on", "").replace("on: \n", "");
+    let topic = with(
+        "on",
+        "topic\ntopic: Git\nquestion: Who pushes it?\nunseen: it is a choice while one works",
+    );
+    for form in [topic, with("on", "message"), with("on", ""), bare] {
+        for save in [false, true] {
+            let refused = member
+                .propose(&form, save)
+                .expect_err("no event")
+                .to_string();
+            assert!(
+                refused.contains("Could co do the right thing by itself")
+                    && refused.contains("co gripe"),
+                "{refused}"
+            );
+        }
+    }
+    assert_eq!(member.notes()?.waiting().count(), 0);
     Ok(())
 }
 
@@ -265,10 +388,22 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
         ("without", "it took hours", "without: no step"),
         ("source", "P-0007", "source: there is no decision P-0007"),
         ("source", "D-007", "source: docs/decisions.md has no D-007"),
-        ("source", "ada/company/docs/git.md", "quote: it has no answer"),
-        ("touches", "repeats N-0001", "touches: a note that says the same"),
+        (
+            "source",
+            "ada/company/docs/git.md",
+            "quote: it has no answer",
+        ),
+        (
+            "touches",
+            "repeats N-0001",
+            "touches: a note that says the same",
+        ),
         ("touches", "replaces F7", "touches: \"F7\" is no N-… id"),
-        ("roles", "developer, plumber", "roles: there is no role \"plumber\""),
+        (
+            "roles",
+            "developer, plumber",
+            "roles: there is no role \"plumber\"",
+        ),
         (
             "repositories",
             "company",
@@ -276,7 +411,9 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
         ),
     ];
     for (field, answer, said) in wrong {
-        let refused = member.propose(&with(field, answer), true).expect_err(answer);
+        let refused = member
+            .propose(&with(field, answer), true)
+            .expect_err(answer);
         assert!(
             refused.reason().contains(&format!("\n- {said}")),
             "{field}: {answer}: {}",
@@ -284,10 +421,14 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
         );
     }
     for (path, said) in [
-        ("docs/none.md", "source: ada/company has no file docs/none.md"),
+        (
+            "docs/none.md",
+            "source: ada/company has no file docs/none.md",
+        ),
         ("docs/git.md", "quote: docs/git.md does not hold"),
     ] {
-        let other = with("source", &format!("ada/company/{path}")).replace("quote:", "quote: rebase each branch");
+        let other = with("source", &format!("ada/company/{path}"))
+            .replace("quote:", "quote: rebase each branch");
         let refused = member.propose(&other, true).expect_err(path);
         assert!(
             refused.reason().contains(&format!("\n- {said}")),
@@ -297,7 +438,12 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
     }
     let both = with("roles", "plumber").replace("D-001", "D-007");
     let refused = member.propose(&both, true).expect_err("two wrong lines");
-    assert_eq!(refused.reason().matches("\n- ").count(), 2, "{}", refused.reason());
+    assert_eq!(
+        refused.reason().matches("\n- ").count(),
+        2,
+        "{}",
+        refused.reason()
+    );
     assert_eq!(member.notes()?.waiting().count(), 0);
     Ok(())
 }
@@ -308,7 +454,9 @@ fn a_note_with_a_line_that_stands_nowhere_comes_back() -> Outcome {
 #[test]
 fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
     let link = "https://github.com/ada/company/pull/7";
-    let quoted = |link: &str| with("source", link).replace("quote:", "quote: the hook refuses a rebase");
+    let quoted = |link: &str| {
+        with("source", link).replace("quote:", "quote: the hook refuses a rebase")
+    };
     let by = |author: &str, bot: bool, member: bool| Note {
         author: author.into(),
         at: NOW.parse().expect("a moment"),
@@ -332,15 +480,17 @@ fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
     let said = "\n- source: no owner, member or collaborator of ada/company wrote these words, nor our App: check it in \
                 the code and name the file";
     assert!(refused.reason().contains(said), "{}", refused.reason());
-    let elsewhere = sent("https://github.com/eve/company/pull/7", by("eve", false, true)).expect_err("eve's own");
+    let elsewhere = sent(
+        "https://github.com/eve/company/pull/7",
+        by("eve", false, true),
+    )
+    .expect_err("eve's own");
     let said = "\n- source: eve/company is no repository of ours: check it in the code and name the file";
     assert!(elsewhere.reason().contains(said), "{}", elsewhere.reason());
-    assert_eq!(sent(link, by("bo", false, true))?, KEPT);
-    assert_eq!(
-        sent("https://github.com/acme/site/pull/7", by("bo", false, true))?,
-        KEPT
-    );
-    assert_eq!(sent(link, by(&BOT_LOGIN, true, false))?, KEPT);
+    assert_eq!(answer(&sent(link, by("bo", false, true))?), KEPT);
+    let ours = sent("https://github.com/acme/site/pull/7", by("bo", false, true))?;
+    assert_eq!(answer(&ours), KEPT);
+    assert_eq!(answer(&sent(link, by(BOT_LOGIN, true, false))?), KEPT);
     let silent = Member::new()?
         .propose(&quoted(link), true)
         .expect_err("no such pull request");
@@ -377,7 +527,10 @@ fn notes_saved_at_once_are_all_kept() -> Outcome {
 fn a_credential_is_written_nowhere() -> Outcome {
     let member = Member::new()?;
     let some = |length: usize| "a1B2c3D4e5F6".repeat(4)[..length].to_owned();
-    let tokens = [format!("npm_{}", some(36)), format!("made-up-token={}", some(20))];
+    let tokens = [
+        format!("npm_{}", some(36)),
+        format!("made-up-token={}", some(20)),
+    ];
     for token in tokens {
         let refused = member
             .propose(&format!("{GOOD}unclear: {token}\n"), true)
@@ -393,32 +546,53 @@ fn a_credential_is_written_nowhere() -> Outcome {
     Ok(())
 }
 
-/// A file's words, a search's two ends, a question and a line the writer can't show are kept as they are; the writer's
-/// own words give way to the ruling they name. Break: quote the call as if it had answered.
+/// A file's words, a search's two ends and a line the writer can't show are kept as they are; the writer's own words give
+/// way to the ruling they name. Break: quote the call as if it had answered.
 #[test]
 fn each_kind_of_line_is_kept() -> Outcome {
     let member = Member::new()?;
-    let topic = "text: Merge main instead of a rebase.\non: topic\ntopic: Git\nquestion: How does a branch follow main?\n\
-                 without: a workflow file\nwithout: refusing to allow\nsource: ada/company/docs/git.md\n\
-                 quote: merge main into the branch\ntouches: none\nroles: all\nrepositories: all\n";
-    assert_eq!(member.propose(topic, false)?, KEPT);
+    let search = with("source", "ada/company/docs/git.md")
+        .replace("quote:", "quote: merge main into the branch")
+        .replace(
+            "without: [remote rejected] … (refusing to allow a GitHub App",
+            "without: a workflow file\nwithout: refusing to allow",
+        );
+    member.propose(&search, true)?;
     let own = with("source", "session").replace("quote:", "quote: as D-001 says");
     member.propose(&own, true)?;
     let ran = with("source", "session")
         .replace("quote:", "quote: a workflow file")
-        .replace("without: [", "without: can't show it: it was in another session [");
+        .replace(
+            "without: [",
+            "without: can't show it: it was in another session [",
+        );
     member.propose(&ran, true)?;
     let notes = member.notes()?;
-    let forms: Vec<_> = notes.waiting().map(|standing| &standing.note.form).collect();
+    let forms: Vec<_> = notes
+        .waiting()
+        .map(|standing| &standing.note.form)
+        .collect();
     assert!(
         matches!(&forms[0].without, Without::Steps { count: 2, .. }),
         "{:?}",
         forms[0].without
     );
-    assert!(matches!(&forms[0].source, Source::File { path, .. } if path == "docs/git.md"));
-    assert_eq!(forms[1].source, Source::Ruling { id: "D-001".to_owned() });
-    assert_eq!(forms[2].source, Source::Session(place("searched", "a workflow file")));
-    assert!(matches!(&forms[2].without, Without::Unshown { why } if why.starts_with("it was in another session")));
+    assert!(
+        matches!(&forms[0].source, Source::File { path, .. } if path == "docs/git.md")
+    );
+    assert_eq!(
+        forms[1].source,
+        Source::Ruling {
+            id: "D-001".to_owned()
+        }
+    );
+    assert_eq!(
+        forms[2].source,
+        Source::Session(place("searched", "a workflow file"))
+    );
+    assert!(
+        matches!(&forms[2].without, Without::Unshown { why } if why.starts_with("it was in another session"))
+    );
     Ok(())
 }
 
@@ -447,14 +621,63 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
     };
     let of_developers = format!("  .claude/agents/developer.md:30: {pushes}\n");
 
-    let asked = member.propose("The App can't push a change to a workflow file.", false)?;
+    let asked =
+        member.propose("The App can't push a change to a workflow file.", false)?;
     assert!(asked.contains(&of_developers), "{asked}");
     assert!(asked.contains("  MANAGER.md:4: "), "{asked}");
 
     let told = member.propose(GOOD, false)?;
     assert!(told.contains(&of_developers), "{told}");
-    assert!(!told.contains("MANAGER.md") && !told.contains("team-lead.md"), "{told}");
-    assert_eq!(member.propose(GOOD, true)?, KEPT);
+    assert!(
+        !told.contains("MANAGER.md") && !told.contains("team-lead.md"),
+        "{told}"
+    );
+    assert_eq!(answer(&member.propose(GOOD, true)?), KEPT);
+    Ok(())
+}
+
+/// A role whose brief is a template.
+const DEVELOPER: Reads<'static> = Reads {
+    role: "developer",
+    briefed: false,
+};
+
+/// Break: read a template for the role with a brief of its own too: each look then warns that the file is missing.
+#[test]
+fn a_brief_that_a_card_holds_is_not_looked_for_among_the_templates() -> Outcome {
+    let checkout = tempfile::tempdir()?;
+    for (name, text) in [
+        (".claude/agents/smith.md", "Push nothing: hand it over."),
+        (
+            "build/templates/brief/smith.md",
+            "Push nothing: an old copy.",
+        ),
+        (
+            "build/templates/brief/developer.md",
+            "Push what you tested.",
+        ),
+    ] {
+        let path = checkout.path().join(name);
+        fs::create_dir_all(path.parent().unwrap_or(checkout.path()))?;
+        fs::write(path, text)?;
+    }
+    let smith = Reads {
+        role: "smith",
+        briefed: true,
+    };
+
+    let told = ToldLines::of(
+        &Build::at(checkout.path().join("build")),
+        [DEVELOPER, smith],
+    );
+
+    let near = told.nearest("push", &[]);
+    let places: BTreeSet<&str> = near.lines().map(|line| line.place.as_str()).collect();
+    let read = [
+        ".claude/agents/smith.md:1",
+        "build/templates/brief/developer.md:1",
+    ];
+    assert_eq!(places, BTreeSet::from(read));
     Ok(())
 }
 
@@ -468,11 +691,14 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
         fs::create_dir_all(path.parent().unwrap_or(checkout.path()))?;
         fs::write(path, text)
     };
-    write(".claude/agents/developer.md", "# Developer\n\nPush the branch once.\n")?;
+    write(
+        ".claude/agents/developer.md",
+        "# Developer\n\nPush the branch once.\n",
+    )?;
     write("docs/rules.md", "- Push nothing on a Friday.\n")?;
     let rule = |name: &str, live: bool| {
         format!(
-            "[[rule]]\nname = \"{name}\"\nwhen = [{{ command = \"git push\" }}]\n\
+            "[[rule]]\nname = \"{name}\"\nwhen = [{{ call = \"git push\" }}]\n\
              say = {{ live = {live}, line = \"Push by its full name: {name}.\" }}\n"
         )
     };
@@ -481,7 +707,7 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
         &format!("{}{}", rule("on", true), rule("off", false)),
     )?;
 
-    let told = ToldLines::of(&Build::at(checkout.path().join("build")), &["developer".to_owned()]);
+    let told = ToldLines::of(&Build::at(checkout.path().join("build")), [DEVELOPER]);
     let shown = told.nearest("push", &[]).to_string();
     let mut places: Vec<&str> = shown.lines().skip(1).collect();
     places.sort_unstable();
@@ -500,10 +726,10 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
 /// each `or` for a word of its own.
 #[test]
 fn a_word_has_the_forms_its_or_lines_give() -> Outcome {
-    let answers = Answers::from("on: answer\nhas: a GitHub App\nor: an OAuth\n  App\nhas: workflow\nseen: x\n");
-    let When::Event { event, .. } = answers.when().map_err(|wrong| wrong.to_string())? else {
-        return Err("no event".into());
-    };
+    let answers = Answers::from(
+        "on: answer\nhas: a GitHub App\nor: an OAuth\n  App\nhas: workflow\nseen: x\n",
+    );
+    let When { event, .. } = answers.when().map_err(|wrong| wrong.to_string())?;
     let forms: Vec<_> = event.has.iter().map(|any| any.forms().join("|")).collect();
     assert_eq!(forms, ["a GitHub App|an OAuth App", "workflow"]);
     let alone = Answers::from("on: answer\nhas:\nor: x\nseen: x").when();
@@ -540,9 +766,15 @@ fn a_place_with_a_credential_or_a_closed_task_is_left_out() -> Outcome {
         for before in ["git push origin lint", "[remote rejected] lint"] {
             let session = SESSION.replace(before, &format!("{before} {held}"));
             assert!(session.contains(held), "{before}");
-            fs::write(member.home.path().join(format!("projects/-w/{ID}.jsonl")), session)?;
+            fs::write(
+                member.home.path().join(format!("projects/-w/{ID}.jsonl")),
+                session,
+            )?;
             let told = member.propose(GOOD, false)?;
-            assert!(!told.to_lowercase().contains(&held.to_lowercase()), "{told}");
+            assert!(
+                !told.to_lowercase().contains(&held.to_lowercase()),
+                "{told}"
+            );
             assert!(told.contains(why) && told.contains("at 1 of"), "{told}");
         }
     }
@@ -554,7 +786,10 @@ fn a_place_with_a_credential_or_a_closed_task_is_left_out() -> Outcome {
 fn a_step_holds_every_answer_of_its_entry() -> Outcome {
     let member = Member::new()?;
     let session = SESSION.replace(r#""uuid":"echoed""#, r#""uuid":"rejected""#);
-    fs::write(member.home.path().join(format!("projects/-w/{ID}.jsonl")), session)?;
+    fs::write(
+        member.home.path().join(format!("projects/-w/{ID}.jsonl")),
+        session,
+    )?;
     let around = Around::entry(&member.projects(), ID, "rejected")?.ok_or("no step")?;
     let said = around.to_string();
     assert!(

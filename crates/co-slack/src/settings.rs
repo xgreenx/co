@@ -1,19 +1,41 @@
 //! `slack.toml`: who may ask and who may give tasks through the company's application in Slack, what an answer may
 //! draw on, and what answering may cost.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::num::{NonZeroU32, NonZeroUsize};
-use std::path::PathBuf;
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    num::{
+        NonZeroU32,
+        NonZeroUsize,
+    },
+    path::PathBuf,
+    str::FromStr,
+    time::Duration,
+};
 
-use co_core::{OneLine as _, Repo, SlackPerson, SlackWorkspace};
-use co_reader::{SlackLevel, SlackSource};
+use co_core::{
+    OneLine as _,
+    Repo,
+    SlackPerson,
+    SlackWorkspace,
+};
+use co_reader::{
+    SlackLevel,
+    SlackSource,
+};
 use jiff::fmt::serde::unsigned_duration;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use toml::de::Error as TomlError;
 
-use crate::place::{SlackChannel, SlackPlace};
+use crate::place::{
+    SlackChannel,
+    SlackPlace,
+};
 
 /// What somebody may do, each with what stands before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -226,8 +248,11 @@ impl TryFrom<SlackFile> for SlackSettings {
     type Error = Unusable;
 
     fn try_from(file: SlackFile) -> Result<SlackSettings, Unusable> {
-        let workspaces: BTreeSet<SlackWorkspace> = file.workspace.into_iter().map(|line| line.id).collect();
-        let listed = |id: String, workspace: &SlackWorkspace| match workspaces.contains(workspace) {
+        let workspaces: BTreeSet<SlackWorkspace> =
+            file.workspace.into_iter().map(|line| line.id).collect();
+        let listed = |id: String, workspace: &SlackWorkspace| match workspaces
+            .contains(workspace)
+        {
             true => Ok(()),
             false => Err(Unusable::Workspace(id)),
         };
@@ -253,7 +278,8 @@ impl TryFrom<SlackFile> for SlackSettings {
             if !own.insert(id.clone()) {
                 return Err(Unusable::Twice(id.to_string()));
             }
-            let name = name.or_else(|| people.get(&id).and_then(|named: &Named| named.name.clone()));
+            let name = name
+                .or_else(|| people.get(&id).and_then(|named: &Named| named.name.clone()));
             people.insert(id, Named { may, name });
         }
         for (person, named) in &people {
@@ -264,7 +290,9 @@ impl TryFrom<SlackFile> for SlackSettings {
                         name: name.clone(),
                     });
                 }
-                None if named.may == Right::Write => return Err(Unusable::Unnamed(person.clone())),
+                None if named.may == Right::Write => {
+                    return Err(Unusable::Unnamed(person.clone()))
+                }
                 _ => {}
             }
         }
@@ -328,8 +356,14 @@ impl SlackSettings {
     /// What `person` gets in `place`: their own line, else their group's, else the default. A channel only lowers it,
     /// one without a line to what the default says of channels, and one of a workspace that is not listed gives
     /// nothing. Nothing lifts an outsider above what outsiders may, and a direct message is for those who give tasks.
-    pub fn grant(&self, person: &SlackPerson, standing: SlackStanding, place: &SlackPlace) -> SlackRight {
-        let member = standing == SlackStanding::Member && self.workspaces.contains(person.workspace());
+    pub fn grant(
+        &self,
+        person: &SlackPerson,
+        standing: SlackStanding,
+        place: &SlackPlace,
+    ) -> SlackRight {
+        let member = standing == SlackStanding::Member
+            && self.workspaces.contains(person.workspace());
         let default = Right::from(match member {
             true => self.default.company,
             false => self.default.outside,
@@ -340,11 +374,17 @@ impl SlackSettings {
             false => named.min(default),
         };
         let (right, level) = match place {
-            SlackPlace::Channel(channel) if !self.workspaces.contains(channel.workspace()) => {
+            SlackPlace::Channel(channel)
+                if !self.workspaces.contains(channel.workspace()) =>
+            {
                 return SlackRight::Nothing;
             }
             SlackPlace::Channel(channel) => {
-                let most = self.channels.get(channel).copied().unwrap_or(self.default.channels);
+                let most = self
+                    .channels
+                    .get(channel)
+                    .copied()
+                    .unwrap_or(self.default.channels);
                 (right.min(most), SlackLevel::Company)
             }
             SlackPlace::Direct if right == Right::Write => (right, SlackLevel::Work),

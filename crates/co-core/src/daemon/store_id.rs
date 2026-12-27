@@ -1,13 +1,24 @@
 //! A company store's id, which names its daemon's socket and state.
 
-use std::fs;
-use std::io;
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io,
+    os::unix::ffi::OsStrExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use sha2::{Digest, Sha256};
+use sha2::{
+    Digest,
+    Sha256,
+};
 
-use crate::{Hex as _, Refuses};
+use crate::{
+    Hex as _,
+    Refuses,
+};
 
 /// A store's id: 32 lowercase hex digits, the first half of the SHA-256 of the store folder's real path. The id is
 /// the path's, never a file in the store: the store's folder is a published branch, so a file there would travel to

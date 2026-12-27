@@ -1,12 +1,30 @@
 //! What the application says: checked texts alone, and only where nobody else reads along.
 
-use co_core::{ChatMessage, SlackConversation, SlackIdError, SlackPerson, SlackTime, SlackWorkspace};
-use co_reader::{Leaving, Proof};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    ChatMessage,
+    SlackConversation,
+    SlackIdError,
+    SlackPerson,
+    SlackTime,
+    SlackWorkspace,
+};
+use co_reader::{
+    Leaving,
+    Proof,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::call::{Slack, SlackCallError};
-use crate::event::Mark;
-use crate::settings::SlackStanding;
+use crate::{
+    call::{
+        Slack,
+        SlackCallError,
+    },
+    event::Mark,
+    settings::SlackStanding,
+};
 
 /// What stands under each answer a model wrote.
 const NOTICE: &str = "Written by an AI. Please check it before you rely on it.";
@@ -104,26 +122,41 @@ impl Text {
 
     /// `text` with the three characters that Slack reads as marks written as it asks for them.
     fn escaped(text: &str) -> String {
-        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
     }
 }
 
 impl<'a> Post<'a> {
-    fn of(channel: &'a str, thread: Option<SlackTime>, mark: &str, utterance: &Utterance) -> Post<'a> {
+    fn of(
+        channel: &'a str,
+        thread: Option<SlackTime>,
+        mark: &str,
+        utterance: &Utterance,
+    ) -> Post<'a> {
         let leaving = utterance.leaving();
         let mut parts = vec![String::new()];
         for c in leaving.text().chars() {
             let c = Text::escaped(c.encode_utf8(&mut [0; 4]));
             match parts.last_mut() {
-                Some(part) if part.chars().count() + c.len() <= BLOCK => part.push_str(&c),
+                Some(part) if part.chars().count() + c.len() <= BLOCK => {
+                    part.push_str(&c)
+                }
                 _ => parts.push(c),
             }
         }
         let sections = parts.into_iter().map(|part| Block::Section {
             text: Text::plain(part),
         });
-        let links: Vec<Text> = leaving.proofs().iter().take(LINKS).map(Text::proof).collect();
-        let notice = matches!(utterance, Utterance::Answer(_)).then(|| vec![Text::plain(NOTICE.to_owned())]);
+        let links: Vec<Text> = leaving
+            .proofs()
+            .iter()
+            .take(LINKS)
+            .map(Text::proof)
+            .collect();
+        let notice = matches!(utterance, Utterance::Answer(_))
+            .then(|| vec![Text::plain(NOTICE.to_owned())]);
         let below = [Some(links), notice].into_iter().flatten();
         let below = below.filter(|elements| !elements.is_empty());
         Post {
@@ -155,17 +188,27 @@ impl Slack {
     }
 
     /// Says `utterance` to `person` alone, while they are a full member. `mark` names it.
-    pub fn tell(&self, person: &SlackPerson, mark: &str, utterance: &Utterance) -> Result<ChatMessage, Unsaid> {
+    pub fn tell(
+        &self,
+        person: &SlackPerson,
+        mark: &str,
+        utterance: &Utterance,
+    ) -> Result<ChatMessage, Unsaid> {
         match self.standing(person)? {
-            SlackStanding::Member => {
-                Ok(self.post(person.workspace(), &Post::of(person.user(), None, mark, utterance))?)
-            }
+            SlackStanding::Member => Ok(self.post(
+                person.workspace(),
+                &Post::of(person.user(), None, mark, utterance),
+            )?),
             SlackStanding::Outside => Err(Unsaid::Overheard),
         }
     }
 
     /// Takes the application's own post `time` in `conversation` back. One that is gone already counts as taken back.
-    pub fn unsay(&self, conversation: &SlackConversation, time: SlackTime) -> Result<(), SlackCallError> {
+    pub fn unsay(
+        &self,
+        conversation: &SlackConversation,
+        time: SlackTime,
+    ) -> Result<(), SlackCallError> {
         #[derive(Serialize)]
         struct Gone<'a> {
             channel: &'a str,
@@ -176,18 +219,30 @@ impl Slack {
         let channel = conversation.id();
         match self.write::<Deleted>("chat.delete", &Gone { channel, ts: time }) {
             Ok(Deleted {}) => Ok(()),
-            Err(SlackCallError::Refused { error, .. }) if error == "message_not_found" => Ok(()),
+            Err(SlackCallError::Refused { error, .. })
+                if error == "message_not_found" =>
+            {
+                Ok(())
+            }
             Err(error) => Err(error),
         }
     }
 
-    fn post_at(&self, spot: &Spot, utterance: &Utterance) -> Result<ChatMessage, SlackCallError> {
+    fn post_at(
+        &self,
+        spot: &Spot,
+        utterance: &Utterance,
+    ) -> Result<ChatMessage, SlackCallError> {
         let conversation = &spot.conversation;
         let post = Post::of(conversation.id(), Some(spot.thread), &spot.mark, utterance);
         self.post(conversation.workspace(), &post)
     }
 
-    fn post(&self, workspace: &SlackWorkspace, post: &Post<'_>) -> Result<ChatMessage, SlackCallError> {
+    fn post(
+        &self,
+        workspace: &SlackWorkspace,
+        post: &Post<'_>,
+    ) -> Result<ChatMessage, SlackCallError> {
         #[derive(Deserialize)]
         struct Posted {
             channel: String,
@@ -195,9 +250,11 @@ impl Slack {
         }
         let method = "chat.postMessage";
         let posted: Posted = self.write(method, post)?;
-        let conversation: Result<SlackConversation, SlackIdError> = format!("{workspace}/{}", posted.channel).parse();
+        let conversation: Result<SlackConversation, SlackIdError> =
+            format!("{workspace}/{}", posted.channel).parse();
         Ok(ChatMessage::Slack {
-            conversation: conversation.map_err(|source| SlackCallError::Id { method, source })?,
+            conversation: conversation
+                .map_err(|source| SlackCallError::Id { method, source })?,
             time: posted.ts,
         })
     }

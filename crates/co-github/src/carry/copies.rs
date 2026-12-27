@@ -1,0 +1,328 @@
+//! What two commits differ by, told from the daemon's own copies of the repositories. GitHub's compare lists at most 300
+//! files, leaves out long patches and takes from an hourly limit.
+
+use std::{
+    collections::HashMap,
+    fmt::Debug,
+    num::NonZeroUsize,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+        RwLock,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
+
+use co_core::{
+    Repo,
+    Sha,
+    Whole as _,
+};
+use lru::LruCache;
+
+use super::{
+    Compares,
+    Entered as _,
+    KEPT_PATCHES,
+};
+use crate::github::{
+    Result,
+    error::GitHubError,
+    mirror::{
+        Commits,
+        MOST_COMMITS,
+        Mirror,
+        Mirrors,
+    },
+    pull_request::Compare,
+};
+
+/// How long a fetch may take: whoever compares in that repository waits for it.
+const FETCH: Duration = Duration::from_secs(60);
+
+/// How long a repository whose fetch ran out of time is asked of GitHub alone: each fetch would wait as long again.
+const LATE_REST: Duration = Duration::from_secs(60 * 60);
+
+/// How many answers of each kind are kept: a few pairs for each open request there is.
+const KEPT: NonZeroUsize = NonZeroUsize::new(2048).expect("not zero");
+
+/// Who tells of commits in place of the GitHub at hand.
+pub trait TellsCompares: Debug + Send + Sync {
+    /// The compare of the base and the head of `pair` in `repo`.
+    fn compare(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Arc<Compare>>;
+
+    /// The same for who reads no line of any file.
+    fn listed(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Arc<Compare>>;
+
+    /// Whether the history of `newer` holds `older`.
+    fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool>;
+
+    /// The commit that the two of `pair` share.
+    fn fork(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Sha>;
+
+    /// The parents of `commit`, first parent first.
+    fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>>;
+
+    /// The commits that the head of `pair` holds and its base lacks, the oldest first; an error where they are too many for
+    /// a list.
+    fn commits(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Vec<Sha>>;
+
+    /// How many commits the head of `pair` holds that its base lacks.
+    fn ahead(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<u64>;
+
+    /// The text of each of `paths` of `repo` at `commit`; none for a file that is not there.
+    fn texts(
+        &self,
+        repo: &Repo,
+        commit: &Sha,
+        paths: &[&str],
+    ) -> Result<HashMap<String, Option<String>>>;
+}
+
+/// What git told of two commits of a repository, by the three: it never changes, so whoever asks for the same two again
+/// starts no git. The one asked for longest ago goes first.
+#[derive(Debug)]
+struct Kept<T>(Mutex<LruCache<(Repo, Sha, Sha), T>>);
+
+impl<T: Clone> Kept<T> {
+    fn new() -> Kept<T> {
+        Kept(Mutex::new(LruCache::new(KEPT)))
+    }
+
+    /// What is kept of `pair` in `repo`, else what `ask` answers, kept from then on.
+    fn or(
+        &self,
+        repo: &Repo,
+        (one, other): (&Sha, &Sha),
+        ask: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let pair = (repo.clone(), one.clone(), other.clone());
+        if let Some(kept) = self.0.enter().get(&pair) {
+            return Ok(kept.clone());
+        }
+        let told = ask()?;
+        self.0.enter().put(pair, told.clone());
+        Ok(told)
+    }
+}
+
+/// The copies of the repositories that commits are compared in. A copy that lacks one fetches it, once.
+#[derive(Debug)]
+pub struct Copies {
+    /// Nobody else fetches into them.
+    mirrors: Mirrors,
+    /// One for each repository: a fetch may make its copy anew, so it waits for whoever reads it.
+    turns: Mutex<HashMap<Repo, Arc<RwLock<()>>>>,
+    /// How long a fetch may take.
+    fetch: Duration,
+    /// When a fetch of each repository last ran out of its time.
+    late: Mutex<HashMap<Repo, Instant>>,
+    /// Each compare with its lines.
+    compares: Mutex<Compares>,
+    /// Each without them.
+    lists: Kept<Arc<Compare>>,
+    /// Whether the first holds the second.
+    holds: Kept<bool>,
+    /// The commit that the two share.
+    forks: Kept<Sha>,
+    /// The commits that the second holds and the first lacks.
+    commits: Kept<Commits>,
+    /// How many they are.
+    ahead: Kept<u64>,
+}
+
+impl Copies {
+    /// Those in `mirrors`, a folder of their own.
+    pub fn of(mirrors: Mirrors) -> Copies {
+        Copies {
+            mirrors,
+            turns: Mutex::default(),
+            fetch: FETCH,
+            late: Mutex::default(),
+            compares: Mutex::new(Compares::of(KEPT, KEPT_PATCHES)),
+            lists: Kept::new(),
+            holds: Kept::new(),
+            forks: Kept::new(),
+            commits: Kept::new(),
+            ahead: Kept::new(),
+        }
+    }
+
+    /// The same, where the compares kept hold up to `patches` bytes of patches: whoever asks for the same pairs again and
+    /// again needs room for all of them, or each look reads every pair anew.
+    pub fn holding(self, patches: usize) -> Copies {
+        Copies {
+            compares: Mutex::new(Compares::of(KEPT, patches)),
+            ..self
+        }
+    }
+
+    /// The same, whose fetches may take `fetch`.
+    #[cfg(feature = "test-helpers")]
+    pub fn fetching_within(self, fetch: Duration) -> Copies {
+        Copies { fetch, ..self }
+    }
+
+    /// The compare of the base and the head of `pair` in `repo`.
+    pub fn compared(
+        &self,
+        repo: &Repo,
+        (base, head): (&Sha, &Sha),
+    ) -> Result<Arc<Compare>> {
+        if let Some(kept) = self.kept(repo, (base, head)) {
+            return Ok(kept);
+        }
+        let told = self.told(repo, &[base, head], |copy| copy.compare(base, head))?;
+        let told = Arc::new(told);
+        let pair = (repo.clone(), base.clone(), head.clone());
+        self.compares.enter().put(pair, Ok(Arc::clone(&told)));
+        Ok(told)
+    }
+
+    /// The compare that is kept of `pair` in `repo`.
+    fn kept(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Option<Arc<Compare>> {
+        let pair = (repo.clone(), base.clone(), head.clone());
+        self.compares.enter().get(&pair)?.ok()
+    }
+
+    /// What `read` makes of the copy of `repo`, by its git folder, the commit that the two of `pair` share and what the
+    /// head changes since. The copy holds all three while it reads.
+    pub fn reading<T>(
+        &self,
+        repo: &Repo,
+        (base, head): (&Sha, &Sha),
+        read: impl Fn(&Path, &Sha, &Compare) -> T,
+    ) -> Result<T> {
+        self.told(repo, &[base, head], |copy| {
+            let Some(compare) = copy.compare(base, head)? else {
+                return Ok(None);
+            };
+            let start = compare.merge_base.parse().map_err(|_| GitHubError::Shape {
+                what: format!("the copy of {repo} for {base} and {head}"),
+                answer: format!("{} is no commit", compare.merge_base),
+            })?;
+            Ok(Some(read(copy.git_dir(), &start, &compare)))
+        })
+    }
+
+    /// What `tell` says of the commits `of` in the copy of `repo`, which fetches them once where `tell` finds one
+    /// lacking.
+    fn told<T>(
+        &self,
+        repo: &Repo,
+        of: &[&Sha],
+        tell: impl Fn(&Mirror<'_>) -> Result<Option<T>>,
+    ) -> Result<T> {
+        let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
+        let copy = self.mirrors.of(repo).within(self.fetch);
+        let reading = turn.read().whole();
+        let held = tell(&copy)?;
+        drop(reading);
+        if let Some(told) = held {
+            return Ok(told);
+        }
+        let fetching = turn.write().whole();
+        // Whoever fetched before may have brought them.
+        let brought = match tell(&copy)? {
+            Some(told) => Some(told),
+            None => {
+                self.fetch_of(repo, &copy, of)?;
+                tell(&copy)?
+            }
+        };
+        drop(fetching);
+        brought.ok_or_else(|| {
+            let of: Vec<&str> = of.iter().map(|one| one.as_str()).collect();
+            GitHubError::Shape {
+                what: format!("the copy of {repo} for {}", of.join(" and ")),
+                answer: "it lacks one after a fetch of each".to_owned(),
+            }
+        })
+    }
+}
+
+impl Copies {
+    /// Fetches `of` into `copy`, the copy of `repo`; refused without a fetch for an hour after one that ran out of time.
+    fn fetch_of(&self, repo: &Repo, copy: &Mirror<'_>, of: &[&Sha]) -> Result<()> {
+        let since = self.late.enter().get(repo).copied();
+        if let Some(left) = since.and_then(|since| LATE_REST.checked_sub(since.elapsed()))
+        {
+            return Err(GitHubError::Resting {
+                repo: repo.clone(),
+                left,
+            });
+        }
+        let fetched = copy.hold(of);
+        match &fetched {
+            Err(why) if why.late() => {
+                self.late.enter().insert(repo.clone(), Instant::now())
+            }
+            _ => self.late.enter().remove(repo),
+        };
+        fetched
+    }
+}
+
+impl TellsCompares for Copies {
+    fn compare(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Arc<Compare>> {
+        self.compared(repo, pair)
+    }
+
+    fn listed(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Arc<Compare>> {
+        if let Some(kept) = self.kept(repo, (base, head)) {
+            return Ok(kept);
+        }
+        self.lists.or(repo, (base, head), || {
+            self.told(repo, &[base, head], |copy| copy.listed(base, head))
+                .map(Arc::new)
+        })
+    }
+
+    fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
+        self.holds.or(repo, (newer, older), || {
+            self.told(repo, &[newer, older], |copy| copy.holds(newer, older))
+        })
+    }
+
+    fn fork(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Sha> {
+        self.forks.or(repo, (base, head), || {
+            self.told(repo, &[base, head], |copy| copy.shared(base, head))
+        })
+    }
+
+    fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>> {
+        self.told(repo, &[commit], |copy| copy.parents(commit))
+    }
+
+    fn commits(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Vec<Sha>> {
+        let commits = self.commits.or(repo, (base, head), || {
+            self.told(repo, &[base, head], |copy| copy.commits(base, head))
+        })?;
+        match commits {
+            Commits::Listed(commits) => Ok(commits),
+            Commits::TooMany => Err(GitHubError::TooMany {
+                what: format!("{repo} from {base} to {head}"),
+                most: MOST_COMMITS,
+            }),
+        }
+    }
+
+    fn ahead(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<u64> {
+        self.ahead.or(repo, (base, head), || {
+            self.told(repo, &[base, head], |copy| copy.ahead(base, head))
+        })
+    }
+
+    fn texts(
+        &self,
+        repo: &Repo,
+        commit: &Sha,
+        paths: &[&str],
+    ) -> Result<HashMap<String, Option<String>>> {
+        self.told(repo, &[commit], |copy| copy.texts(commit, paths))
+    }
+}

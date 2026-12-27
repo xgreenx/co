@@ -1,13 +1,24 @@
 //! What a browser shows, holds and is called at the door.
 
-use std::fmt;
-use std::fs::File;
-use std::io::{self, Read as _};
-use std::str::FromStr;
+use std::{
+    fmt,
+    fs::File,
+    io::{
+        self,
+        Read as _,
+    },
+    str::FromStr,
+};
 
 use co_core::Hex as _;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 use thiserror::Error;
 
 /// Where the random bytes come from.
@@ -47,7 +58,10 @@ impl Pass {
 
     /// What is kept of it.
     pub(crate) fn digest(&self) -> PassDigest {
-        PassDigest(hex::encode(Sha256::digest(format!("co door kept {}", self.0))))
+        PassDigest(hex::encode(Sha256::digest(format!(
+            "co door kept {}",
+            self.0
+        ))))
     }
 }
 
@@ -104,7 +118,9 @@ impl EntryCode {
         while code.len() < Self::LONG {
             let [byte] = <[u8; 1]>::random()?;
             if byte < even {
-                code.push(char::from(Self::LETTERS[usize::from(byte) % Self::LETTERS.len()]));
+                code.push(char::from(
+                    Self::LETTERS[usize::from(byte) % Self::LETTERS.len()],
+                ));
             }
         }
         Ok(EntryCode(code))
@@ -129,12 +145,15 @@ impl FromStr for EntryCode {
 
     fn from_str(text: &str) -> Result<EntryCode, NotAnEntryCode> {
         let code = match text.split_once('-') {
-            Some((first, last)) if first.len() == Self::LONG / 2 => format!("{first}{last}"),
+            Some((first, last)) if first.len() == Self::LONG / 2 => {
+                format!("{first}{last}")
+            }
             Some(_) => return Err(NotAnEntryCode),
             None => text.to_owned(),
         };
         let code = code.to_ascii_uppercase();
-        match code.len() == Self::LONG && code.bytes().all(|b| Self::LETTERS.contains(&b)) {
+        match code.len() == Self::LONG && code.bytes().all(|b| Self::LETTERS.contains(&b))
+        {
             true => Ok(EntryCode(code)),
             false => Err(NotAnEntryCode),
         }

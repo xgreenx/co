@@ -5,22 +5,48 @@
 //! retry. The daemon answers within [`WaitRoute::POLL`] with no append, so a tick notes the members' live
 //! conversations at least that often. Each tick reads the session records and the roster afresh.
 
-use std::collections::BTreeSet;
-use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    io,
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::Clock;
-use co_core::daemon::{self, Daemon, Unanswered};
-use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, Seq, WaitRoute};
+use co_core::{
+    Clock,
+    daemon::{
+        self,
+        Daemon,
+        Unanswered,
+    },
+};
+use co_messages::envelope::{
+    Due,
+    DueAsk,
+    DueRoute,
+    DueSet,
+    Seq,
+    WaitRoute,
+};
 use jiff::Timestamp;
 
-use crate::kernel::Kernel;
-use crate::ring::{Ringer, Wake};
-use crate::watcher::Input;
+use crate::{
+    kernel::Kernel,
+    ring::{
+        Ringer,
+        Wake,
+    },
+    watcher::Input,
+};
 
 /// How much longer than its `until` a `msg.due` ask waits for the answer: the trip over the socket.
 pub const GRACE: Duration = Duration::from_secs(5);
@@ -247,9 +273,12 @@ impl Ringing {
 
     /// Runs `wake` on a thread of its own, whose end the loop hears.
     fn wake(&self, wake: Wake) {
-        let (ringer, events, here) = (self.ringer.clone(), self.events.clone(), wake.clone());
-        let thread = thread::Builder::new().name(format!("co-ring-wake {}", wake.member.as_str()));
-        if let Err(error) = thread.spawn(move || Self::run_wake(&ringer, &wake, &events)) {
+        let (ringer, events, here) =
+            (self.ringer.clone(), self.events.clone(), wake.clone());
+        let thread =
+            thread::Builder::new().name(format!("co-ring-wake {}", wake.member.as_str()));
+        if let Err(error) = thread.spawn(move || Self::run_wake(&ringer, &wake, &events))
+        {
             tracing::warn!(%error, "co_watch::ringing: no thread for a wake; it runs before the next turn");
             Self::run_wake(&self.ringer, &here, &self.events);
         }
@@ -267,7 +296,11 @@ impl Ringing {
         // A loop that ended ticks no more: nothing is left to tell.
         let saved = || drop(events.send(Event::Launched));
         match ringer.run(wake, &saved) {
-            Ok(ran) => tracing::info!(member = wake.member.as_str(), ?ran, "co_watch::ringing: the wake ended"),
+            Ok(ran) => tracing::info!(
+                member = wake.member.as_str(),
+                ?ran,
+                "co_watch::ringing: the wake ended"
+            ),
             Err(error) => {
                 tracing::warn!(member = wake.member.as_str(), %error, "co_watch::ringing: the wake's end was not saved");
             }
@@ -281,7 +314,12 @@ impl Ringing {
     }
 
     /// The asker's thread: each ask it is sent, asked of `daemon`, its answer sent back.
-    fn ask(daemon: &dyn Daemon, clock: &dyn Clock, asked: &Receiver<DueAsk>, answers: &Sender<Event>) {
+    fn ask(
+        daemon: &dyn Daemon,
+        clock: &dyn Clock,
+        asked: &Receiver<DueAsk>,
+        answers: &Sender<Event>,
+    ) {
         for ask in asked {
             let left = Duration::try_from(ask.until.duration_since(clock.now()))
                 .unwrap_or_default()

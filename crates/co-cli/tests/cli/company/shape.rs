@@ -1,0 +1,204 @@
+//! `co shape` from the question to what becomes of the answer, an `sh` script standing in for claude.
+
+use std::path::Path;
+
+use co_core::{
+    TakeSaid,
+    Taken,
+};
+use co_fixtures::Program as _;
+use co_roles::roles::{
+    EXPORT,
+    PROMPTS,
+};
+use co_usage::Jobs;
+
+use super::*;
+use crate::pr::NEW;
+
+const PLAN: &str = "| row | owner | what | gives | state | points |\n|---|---|---|---|---|---|\n\
+    | Oven | dry-developer | Bread is baked at any hour. | Fresh bread. | open | 5 |\n";
+/// Keeps its arguments and the question, and answers with `answer` beside it.
+const CLAUDE: &str = r#"#!/bin/sh
+here=$(dirname "$0")
+printf '%s\n' "$@" > "$here/argv"
+cat > "$here/asked"
+cat "$here/answer"
+"#;
+/// `gh`, which knows one request.
+const GH: &str = r#"#!/bin/sh
+case "$*" in
+"pr view "*) echo '{"url":"$URL","headRefOid":"$HEAD","baseRefName":"main","baseRefOid":"$HEAD","author":{"login":"ada"},"changedFiles":1,"state":"OPEN","headRefName":"oven","isDraft":false}' ;;
+*) echo "no stand-in for gh $*" >&2; exit 1 ;;
+esac
+"#;
+
+/// What claude prints when it answers `text`.
+fn printed(text: &str) -> String {
+    format!(
+        r#"{{"type":"result","is_error":false,"result":"{text}","modelUsage":{{"claude-opus-5-5":{{"inputTokens":2,"outputTokens":40,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"webSearchRequests":0,"costUSD":0.7}}}},"total_cost_usd":0.7}}"#
+    )
+}
+
+impl Desk {
+    /// `co <args>` of the row's owner, claude being the script in `bin`.
+    fn shaped(&self, bin: &Path, args: &[impl AsRef<str>]) -> Result<String, Refusal> {
+        let mut env = self.env("developer");
+        let path = format!("{}:/bin:/usr/bin", bin.display());
+        env.0.insert("PATH".into(), path.into());
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&self.build), SystemClock),
+            out: &mut out,
+        };
+        let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+        assert_eq!(ctx.run(action(&args))?, ExitCode::SUCCESS);
+        Ok(String::from_utf8(out).expect("text"))
+    }
+}
+
+impl Desk {
+    /// The row Oven is its developer's, claude's stand-in answers `answer`, and an architect is on the staff.
+    fn with_oven(answer: &str) -> Desk {
+        let desk = Desk::new();
+        desk.plans(PLAN);
+        let taken = Taken {
+            role: "developer".into(),
+            member: "local_developer".into(),
+            name: "dry-developer".into(),
+            row: "Oven".into(),
+            repos: Vec::new(),
+            word: None,
+            said: TakeSaid::default(),
+        };
+        let by = session("local_developer");
+        let written = desk
+            .case
+            .folder
+            .append(desk.task(), &by, taken.into(), None);
+        written.expect("the take");
+        let main = desk.case.folder.suite().root();
+        git(main, &["init", "-q", "-b", "main"]);
+        git(main, &["commit", "-q", "--allow-empty", "-m", "main"]);
+        git(main, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let bin = desk.bin();
+        fs::create_dir_all(&bin).expect("a folder");
+        bin.join("claude").script(CLAUDE).expect("claude");
+        fs::write(bin.join("answer"), printed(answer)).expect("an answer");
+        desk.case.hire("arch-5", "architect");
+        desk
+    }
+
+    /// Where the programs stand, and what claude's stand-in keeps.
+    fn bin(&self) -> PathBuf {
+        self.case.home.path().join("bin")
+    }
+
+    /// The architect's card of main's newest commit is there.
+    fn with_card(self) -> Desk {
+        let main = self.case.folder.suite().root();
+        let head =
+            fs::read_to_string(main.join(".git/refs/heads/main")).expect("a commit");
+        let cards = main.join(EXPORT).join(format!("{}{PROMPTS}", head.trim()));
+        fs::create_dir_all(&cards).expect("a folder");
+        fs::write(cards.join("architect.md"), "You are an architect.").expect("a card");
+        self
+    }
+
+    /// The question about the shape in words, whose answer goes to `member`.
+    fn words_to(&self, member: &str) -> Result<String, Refusal> {
+        let words = self.saved("shape.md", "A grate that turns.");
+        let task = self.task();
+        let ask = [
+            "shape",
+            "ask",
+            task,
+            "Oven",
+            "--body-file",
+            &words,
+            "--to",
+            member,
+        ];
+        self.shaped(&self.bin(), &ask)
+    }
+}
+
+/// Breaks: ask with another card than the architect's of main's newest commit, or without saying how it gets there; keep
+/// no answer, and the same question is asked again; send the architect the shape without the answer, or somebody else both; or keep silent about a proposal that nobody settled.
+#[test]
+fn an_owner_asks_about_a_shape_and_says_what_becomes_of_the_answer() {
+    let desk = Desk::with_oven(
+        "Fine.\\nAnother main object: the fire; falls away: the night rule; costs: a day",
+    );
+    let nobody = desk.words_to("dry-developer").expect_err("a developer");
+    assert!(nobody.to_string().contains("is no architect"), "{nobody}");
+
+    let refused = desk.words_to("arch-5").expect_err("no card is there");
+    assert!(refused.to_string().contains("`co roles card`"), "{refused}");
+    let desk = desk.with_card();
+
+    let told = desk.words_to("arch-5").expect("an answer");
+    assert!(told.contains("**Another main object for"), "{told}");
+    let sent = desk.sent.inbox("arch-5").concat();
+    assert!(
+        sent.starts_with("A grate that turns.\n")
+            && sent.contains("**Another main object"),
+        "{sent}"
+    );
+    let noted =
+        |name: &str| fs::read_to_string(desk.bin().join(name)).expect("claude ran");
+    assert!(noted("argv").contains("\nYou are an architect.\n"));
+    assert!(noted("asked").contains("A grate that turns."));
+    let again = desk.words_to("arch-5").expect_err("it was asked");
+    assert!(again.to_string().contains("it is asked once"), "{again}");
+
+    let not = ["shape", "not", desk.task(), "Oven", "the fire is rented"];
+    assert_eq!(
+        desk.shaped(&desk.bin(), &not).expect("noted"),
+        "Noted: not taken.\n"
+    );
+}
+
+/// The folder of a test stands at no commit of the request. Break: ask about the code without a look at where the folder
+/// stands, and the architect judges other code.
+#[test]
+fn code_is_asked_about_only_from_a_folder_at_its_head() {
+    let desk = Desk::with_oven("Another main object: none").with_card();
+    let gh = GH.replace("$URL", NEW).replace("$HEAD", &"a".repeat(40));
+    desk.bin().join("gh").script(&gh).expect("gh");
+    let ask = ["shape", "ask", desk.task(), "Oven", "--code", NEW];
+    let refused = desk.shaped(&desk.bin(), &ask);
+    let refused = refused.expect_err("another commit").to_string();
+    assert!(
+        refused.contains(&format!("check {NEW} out here at aaaaaaa first")),
+        "{refused}"
+    );
+    assert!(!desk.bin().join("argv").exists(), "claude started");
+}
+
+/// Breaks: print or send a credential that the answer quotes, or refuse the answer for it; or lose the answer where its
+/// price can't be written down. Each time it would be paid for again.
+#[test]
+fn an_answer_that_was_paid_for_is_kept_without_its_credential() {
+    let token = format!("ghp_{}", "a".repeat(36));
+    let desk =
+        Desk::with_oven(&format!("It holds {token}\\nAnother main object: the fire"))
+            .with_card();
+    let env = desk.env("developer");
+    let company = co_cli::Company::new(&env, Build::at(&desk.build), SystemClock);
+    let members = company.members_dir().expect("the members");
+    let state = company.state_dir().expect("the state");
+    let jobs = Jobs::of(&members, &state).log("local_developer");
+    fs::create_dir_all(jobs).expect("a folder in the way of the price");
+
+    let told = desk.words_to("arch-5").expect("an answer");
+    let sent = desk.sent.inbox("arch-5").concat();
+    for text in [&told, &sent] {
+        assert!(
+            text.contains("The answer held a credential") && !text.contains(&token),
+            "{text}"
+        );
+    }
+    let again = desk.words_to("arch-5").expect_err("it was asked");
+    assert!(again.to_string().contains("it is asked once"), "{again}");
+}

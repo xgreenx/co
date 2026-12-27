@@ -1,8 +1,10 @@
 //! A child process in a session of its own.
 
-use std::io;
-use std::os::unix::process::CommandExt;
-use std::process::Command;
+use std::{
+    io,
+    os::unix::process::CommandExt,
+    process::Command,
+};
 
 /// A command whose child leads a new session, with no controlling terminal.
 pub trait NewSession {

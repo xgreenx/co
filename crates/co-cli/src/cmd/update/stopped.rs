@@ -1,18 +1,56 @@
 //! The way back: the step that stopped an update, what the managers are told of it, and their daemon's answer.
 
-use std::fmt;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fmt,
+    io::{
+        self,
+        Write,
+    },
+    os::unix::net::UnixStream,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::{NoSocket, Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Refusal, Sha};
-use co_web::{PageSocket, Served};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    IfThere as _,
+    Refusal,
+    Sha,
+    daemon::{
+        Caller,
+        NoSocket,
+        Route,
+        Socket,
+        StoreId,
+        StoreKind,
+        ask,
+    },
+};
+use co_messages::server::Peer as _;
+use co_sys::Process;
+use co_web::{
+    PageSocket,
+    Served,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::pin::PIN;
-use super::web::{Page, WEB};
-use super::{ANSWER, CURRENT, Job, Tree, Update};
+use super::{
+    ANSWER,
+    CURRENT,
+    Job,
+    Tree,
+    Update,
+    pin::PIN,
+    web::{
+        Page,
+        WEB,
+    },
+};
 
 /// The step of an update that stopped it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,8 +62,13 @@ pub enum Step {
     Uncommitted,
     /// The pin names no commit, or one GitHub did not say is on its repository's main with its checks passed.
     Unproven,
+    /// The release the pin names gave no program: it is of another commit or platform, or its file did not come.
+    Fetch,
     /// The program GitHub built has another checksum than the pin holds, fetched twice.
     Checksum,
+    /// GitHub did not prove by a signed record what built the program: it has none, one of something else, or gave no
+    /// answer.
+    Record,
     /// The disk has under the free space a build needs.
     Disk,
     /// cargo built no `co`.
@@ -77,6 +120,17 @@ impl fmt::Display for Failed {
                 "co update: {PIN} pins no commit that GitHub says is on main with its checks passed, so {tree} was \
                  not built"
             ),
+            Step::Fetch => write!(
+                f,
+                "co update: the program that {PIN} names for {tree} was not fetched, and nothing is built in its place; \
+                 the next update tries again. {PIN} without its release has it built here"
+            ),
+            Step::Record => write!(
+                f,
+                "co update: GitHub did not prove what built the program fetched for {tree}, so it was not installed and \
+                 never ran: it has no signed record of it, one of something else, or gave no answer, as the log says; \
+                 the next update tries again"
+            ),
             Step::Checksum => write!(
                 f,
                 "co update: the program fetched for {tree} is not the one whose checksum {PIN} holds, so it was not \
@@ -96,7 +150,10 @@ impl fmt::Display for Failed {
                 "co update: a file of build/ does not read with {tree}, so no service was restarted; those running \
                  keep the settings they started with"
             ),
-            Step::Page => write!(f, "co update: the page that {WEB} names was not laid beside {tree}"),
+            Step::Page => write!(
+                f,
+                "co update: the page that {WEB} names was not laid beside {tree}"
+            ),
             Step::PutBack => {
                 return write!(
                     f,
@@ -128,6 +185,78 @@ impl fmt::Display for Failed {
 pub trait Tell {
     /// Tells them of `failed`.
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal>;
+
+    /// Has the daemon that runs take the settings that stand, as one set.
+    fn take(&self) -> Result<Took, Refusal>;
+
+    /// The daemon that runs now; none where none does.
+    fn serving(&self) -> Result<Option<Serving>, Refusal>;
+}
+
+/// The process that answers at the daemon's socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Serving {
+    /// Its pid.
+    pub pid: i32,
+    /// The file it runs; none where the system doesn't tell.
+    pub program: Option<PathBuf>,
+}
+
+impl Serving {
+    /// The one that listens at `socket`, as the kernel tells it: a daemon of any version is known so.
+    pub fn at(socket: &Path) -> io::Result<Option<Serving>> {
+        let connected = UnixStream::connect(socket);
+        if let Err(error) = &connected
+            && error.kind() == io::ErrorKind::ConnectionRefused
+        {
+            return Ok(None);
+        }
+        let Some(stream) = connected.if_there()? else {
+            return Ok(None);
+        };
+        let Caller { pid, pid_version } = Caller::peer(&stream)?;
+        let process = Process(pid);
+        let program = process.file();
+        // Looked at after the program: a pid that another process took since the connect holds another version.
+        let same = process.version() == Some(pid_version);
+        Ok(same.then_some(Serving { pid, program }))
+    }
+
+    /// Whether it runs `binary`, which may be named through a link.
+    fn runs(&self, binary: &Path) -> bool {
+        let binary = binary.canonicalize();
+        binary.is_ok_and(|binary| self.program.as_deref() == Some(&binary))
+    }
+}
+
+impl Update<'_> {
+    /// Says so where the daemon that serves runs another program than `binary`: launchd restarts its own job alone, so
+    /// one started in another way goes on with what it was started on.
+    pub(crate) fn left(&self, binary: &Path, out: &mut dyn Write, err: &mut dyn Write) {
+        let serving = match self.tell.serving() {
+            Ok(serving) => serving,
+            Err(e) => {
+                writeln!(err, "co update: which daemon serves is not known: {e}").ok();
+                return;
+            }
+        };
+        let Some(old) = serving.filter(|serving| !serving.runs(binary)) else {
+            return;
+        };
+        let program = old.program.as_ref().map_or_else(
+            || "a program that the system doesn't name".to_owned(),
+            |program| program.display().to_string(),
+        );
+        let bin = binary.parent().unwrap_or(binary);
+        writeln!(
+            out,
+            "co update: the daemon still serves by {program}, as launchd did not start it: end it with `kill {}`, then \
+             start `{} daemon` in its place",
+            old.pid,
+            bin.join(CURRENT).display()
+        )
+        .ok();
+    }
 }
 
 /// The daemon of the main checkout's store, which tells them through [`FailedRoute`], and the page's server beside it.
@@ -152,6 +281,19 @@ impl Tell for CompanyDaemon {
         let socket = Socket::of(&id, StoreKind::Company)?;
         Ok(ask::<FailedRoute>(&socket, failed, ANSWER)?)
     }
+
+    fn take(&self) -> Result<Took, Refusal> {
+        let id = StoreId::of(&self.tasks)?;
+        let socket = Socket::of(&id, StoreKind::Company)?;
+        Ok(ask::<TakeSettingsRoute>(&socket, &(), ANSWER)?)
+    }
+
+    fn serving(&self) -> Result<Option<Serving>, Refusal> {
+        let id = StoreId::of(&self.tasks)?;
+        let socket = Socket::of(&id, StoreKind::Company)?;
+        let path = socket.path();
+        Serving::at(path).map_err(|e| Refusal::new(format!("{}: {e}", path.display())))
+    }
 }
 
 /// What stopped an update, and the line it writes for it.
@@ -164,7 +306,11 @@ pub(crate) struct Stop {
 
 impl Stop {
     /// `step` stopped the update of `tree` for `reason`.
-    pub(crate) fn new(tree: Option<&Tree>, step: Step, reason: impl Into<String>) -> Stop {
+    pub(crate) fn new(
+        tree: Option<&Tree>,
+        step: Step,
+        reason: impl Into<String>,
+    ) -> Stop {
         Stop {
             failed: Failed {
                 tree: tree.cloned(),
@@ -175,7 +321,10 @@ impl Stop {
     }
 
     /// The update of `tree` stopped where the file at `path` was not read or written.
-    pub(crate) fn file<'a>(tree: Option<&'a Tree>, path: &'a Path) -> impl Fn(io::Error) -> Stop + Copy + 'a {
+    pub(crate) fn file<'a>(
+        tree: Option<&'a Tree>,
+        path: &'a Path,
+    ) -> impl Fn(io::Error) -> Stop + Copy + 'a {
         move |e| Stop::new(tree, Step::Other, format!("{}: {e}", path.display()))
     }
 }
@@ -187,6 +336,67 @@ impl Update<'_> {
             writeln!(err, "co update: the managers were not told ({e})").ok();
         }
     }
+}
+
+impl Update<'_> {
+    /// Has the daemon take the settings that stand as it runs: whether it did. One that does not answer, or whose program
+    /// knows no such ask, starts anew instead. Settings that it refuses stop the update: a start would end at them too.
+    pub(crate) fn taken(
+        &self,
+        tree: &Tree,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Result<bool, Stop> {
+        match self.tell.take() {
+            Ok(Took::These(files)) => {
+                writeln!(
+                    out,
+                    "co update: the daemon goes by the new {} as it runs",
+                    files.join(", ")
+                )
+                .ok();
+                Ok(true)
+            }
+            Ok(Took::Nothing) => Ok(true),
+            Ok(Took::NeedsStart) => Ok(false),
+            Ok(Took::Refused(why)) => Err(Stop::new(
+                Some(tree),
+                Step::Settings,
+                format!("the daemon goes on by the settings it has: {why}"),
+            )),
+            Err(e) => {
+                writeln!(
+                    err,
+                    "co update: the daemon starts anew, since it took no settings as it runs ({e})"
+                )
+                .ok();
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// `settings.take`: has the daemon go by the settings that stand.
+pub struct TakeSettingsRoute;
+
+impl Route for TakeSettingsRoute {
+    const NAME: &'static str = "settings.take";
+    type Ask = ();
+    type Answer = Took;
+}
+
+/// What `settings.take` did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Took {
+    /// The daemon goes by these files as they stand now, and by the others as before.
+    These(Vec<String>),
+    /// It went by them already.
+    Nothing,
+    /// One of the changes counts only from a start on.
+    NeedsStart,
+    /// One does not read, or they do not go together: it goes by none of them, for this reason.
+    Refused(String),
 }
 
 /// `update.failed`: what stopped an update, from which the daemon words its message to the managers.

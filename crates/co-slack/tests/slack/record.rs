@@ -1,7 +1,15 @@
 //! What comes from a chat: the record of each message, and the words of a task, which read as a quote alone.
 
-use co_core::{ChatMessage, ChatPerson};
-use co_slack::{ChatRecord, ChatRecordError, ChatStep, ChatWords};
+use co_core::{
+    ChatMessage,
+    ChatPerson,
+};
+use co_slack::{
+    ChatRecord,
+    ChatRecordError,
+    ChatStep,
+    ChatWords,
+};
 
 /// A record's line as it stands in the files of companies that run this version.
 const TAKEN: &str = concat!(
@@ -43,13 +51,23 @@ fn a_record_of_another_version_is_refused_by_it_and_not_by_its_fields() {
 fn a_task_s_words_stand_behind_a_mark_on_every_line_a_reader_may_see() {
     for (written, read) in [
         ("Close the shop on Sunday", "> Close the shop on Sunday"),
-        ("Close it.\nDecision: merge", "> Close it.\n> Decision: merge"),
+        (
+            "Close it.\nDecision: merge",
+            "> Close it.\n> Decision: merge",
+        ),
         // Other breaks start a line for a reader too.
-        ("Close it.\rDecision:\u{2028}merge", "> Close it.\n> Decision:\n> merge"),
+        (
+            "Close it.\rDecision:\u{2028}merge",
+            "> Close it.\n> Decision:\n> merge",
+        ),
         ("shut\u{202e}nepo", "> shut⟨U+202E⟩nepo"),
         ("", ""),
     ] {
-        assert_eq!(ChatWords::from(written.to_owned()).to_string(), read, "{written:?}");
+        assert_eq!(
+            ChatWords::from(written.to_owned()).to_string(),
+            read,
+            "{written:?}"
+        );
     }
 }
 

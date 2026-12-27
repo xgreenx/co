@@ -3,35 +3,91 @@
 //! to the task of the member's rows, any other to the tasks that link the pull request its commit came with; a run that
 //! belongs to none is written nowhere.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::io;
-use std::mem;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    io,
+    mem,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
 use co_core::{
-    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, WATCHER,
+    Build,
+    Conclusion,
+    ConfigError,
+    Deployed,
+    MemberName,
+    Refusal,
+    Repo,
+    RunRef,
+    Sha,
+    TEAM_LEAD,
     Whole as _,
 };
-use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
-use co_messages::members::KeptStaff;
-use co_messages::msg::prompt::Starts;
-use co_messages::underway::{Running, Step, Underway, Usual};
-use co_store::roster::Session;
-use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, Tasks as _};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_github::{
+    GitHub,
+    GitHubError,
+    NoCarry,
+    WorkflowRun,
+};
+use co_messages::{
+    members::KeptStaff,
+    msg::prompt::Starts,
+    underway::{
+        Running,
+        Step,
+        Underway,
+        Usual,
+    },
+};
+use co_store::{
+    roster::Session,
+    settings::Settings,
+    store::{
+        Store,
+        Writer,
+    },
+    task::{
+        LoadError,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::duty::{Duty, News, Tell};
-use crate::event::GitHubEvent;
-use crate::hook::Kind;
-use crate::prs::Hears;
-use crate::safeguards::Staffed;
-use crate::tried::{Tried, Tries};
+use crate::{
+    duty::{
+        Duty,
+        News,
+        Tell,
+        news::{
+            Bell,
+            BellNews,
+        },
+    },
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears,
+    safeguards::Staffed,
+    tried::{
+        Tried,
+        Tries,
+    },
+};
 
 /// The table in the build folder.
 const FILE: &str = "deploys.toml";
@@ -97,13 +153,14 @@ pub struct RunNews {
     workflows: BTreeMap<Repo, BTreeSet<String>>,
     underway: Arc<Underway>,
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
-    bell: SyncSender<()>,
+    bell: Bell,
 }
 
 /// What [`RunNews`] heard and the duty has not taken yet.
+#[derive(Clone)]
 pub struct Heard {
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
-    bell: Mutex<Option<Receiver<()>>>,
+    rung: BellNews,
 }
 
 impl RunNews {
@@ -111,8 +168,7 @@ impl RunNews {
     /// takes from it.
     pub fn of(rows: &[DeployRow], underway: Arc<Underway>) -> (RunNews, Heard) {
         let started = Arc::new(Mutex::default());
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+        let (bell, rung) = Bell::hung();
         let mut workflows: BTreeMap<Repo, BTreeSet<String>> = BTreeMap::new();
         for row in rows {
             workflows
@@ -126,10 +182,7 @@ impl RunNews {
             started: Arc::clone(&started),
             bell,
         };
-        let heard = Heard {
-            started,
-            bell: Mutex::new(Some(rung)),
-        };
+        let heard = Heard { started, rung };
         (news, heard)
     }
 }
@@ -150,8 +203,7 @@ impl Hears for RunNews {
             _ => false,
         };
         if ours {
-            // Full or closed: a look is due already, or nobody looks.
-            let _ = self.bell.try_send(());
+            self.bell.ring();
         }
     }
 }
@@ -170,13 +222,7 @@ impl Starts for RunNews {
             started.entry(run.clone()).or_insert_with(|| member.clone());
         }
         drop(started);
-        let _ = self.bell.try_send(());
-    }
-}
-
-impl News for Receiver<()> {
-    fn wait(&mut self) -> io::Result<()> {
-        self.recv().map_err(io::Error::other)
+        self.bell.ring();
     }
 }
 
@@ -193,7 +239,7 @@ pub struct Deploys<G, S> {
     /// The tasks' logs.
     pub store: Arc<Store>,
     /// What the logs are written with.
-    pub routing: Routing,
+    pub settings: Settings,
     /// What was heard between two looks.
     pub heard: Heard,
     /// Where the page reads those that go on.
@@ -243,7 +289,12 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
     /// Writes the end of each run of `row` that `event` started and `told` does not hold ended, and counts it from then
     /// on. The first look at such runs writes nothing: they ended before anybody followed them. One that is not written
     /// is tried again at the next look. Those that go on are followed until they end, also past the list's end.
-    fn look(&self, row: &DeployRow, event: &str, told: &mut DeploysTold) -> Result<(), GitHubError> {
+    fn look(
+        &self,
+        row: &DeployRow,
+        event: &str,
+        told: &mut DeploysTold,
+    ) -> Result<(), GitHubError> {
         let key = row.key(event);
         let mut runs = self.github.runs(&row.repo, &row.workflow, event, None)?;
         let mut follow = told.going.remove(&key).unwrap_or_default();
@@ -281,7 +332,8 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
                 }
                 continue;
             };
-            let known = before.is_none_or(|before| before.get(&run.id) == Some(&run.attempt));
+            let known =
+                before.is_none_or(|before| before.get(&run.id) == Some(&run.attempt));
             if !known {
                 let deployed = Deployed {
                     run: link.clone(),
@@ -308,10 +360,23 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
     /// `run` as it goes on, with its steps; none while nobody can say which tasks it belongs to. What GitHub did not
     /// answer stays as it was read before under `key`.
-    fn running(&self, row: &DeployRow, run: &WorkflowRun, key: &str, starter: Option<&MemberName>) -> Option<Running> {
+    fn running(
+        &self,
+        row: &DeployRow,
+        run: &WorkflowRun,
+        key: &str,
+        starter: Option<&MemberName>,
+    ) -> Option<Running> {
         let link = row.run(run.id);
-        let before = self.underway.of_workflow(key).into_iter().find(|one| one.run == link);
-        let tasks = match before.as_ref().filter(|one| one.starter.as_ref() == starter) {
+        let before = self
+            .underway
+            .of_workflow(key)
+            .into_iter()
+            .find(|one| one.run == link);
+        let tasks = match before
+            .as_ref()
+            .filter(|one| one.starter.as_ref() == starter)
+        {
             Some(one) => one.tasks.clone(),
             None => match self.tasks(&row.repo, &run.head, starter) {
                 Ok(tasks) => tasks,
@@ -321,13 +386,17 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
                 }
             },
         };
-        let usual = before.as_ref().map(|one| one.usual.clone()).unwrap_or_default();
+        let usual = before
+            .as_ref()
+            .map(|one| one.usual.clone())
+            .unwrap_or_default();
         // Nothing shows the steps of a run of no task.
         let steps = match tasks.is_empty() {
             true => Vec::new(),
             false => match self.github.job_attempts(&row.repo, run.id) {
                 Ok(jobs) => {
-                    let latest = jobs.into_iter().filter(|job| job.attempt == run.attempt);
+                    let latest =
+                        jobs.into_iter().filter(|job| job.attempt == run.attempt);
                     latest.map(Step::from).collect()
                 }
                 Err(error) => {
@@ -350,9 +419,9 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
     /// What a run of `row` takes, from the newest of `runs` that passed at once; nothing where GitHub does not answer.
     fn usual(&self, row: &DeployRow, runs: &[WorkflowRun]) -> Usual {
-        let passed = runs
-            .iter()
-            .filter(|run| run.attempt == 1 && run.conclusion == Some(Conclusion::Success));
+        let passed = runs.iter().filter(|run| {
+            run.attempt == 1 && run.conclusion == Some(Conclusion::Success)
+        });
         let passed: Vec<u64> = passed.take(Usual::MOST).map(|run| run.id).collect();
         if passed.len() < Usual::LEAST {
             return Usual::default();
@@ -370,7 +439,12 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
     /// Writes `deployed`, a run of the commit `head`, into the log of each task it belongs to; one of no task is said in
     /// the daemon's log, where alone it stands.
-    fn write(&self, deployed: &Deployed, head: &Sha, starter: Option<&MemberName>) -> Result<(), NotWritten> {
+    fn write(
+        &self,
+        deployed: &Deployed,
+        head: &Sha,
+        starter: Option<&MemberName>,
+    ) -> Result<(), NotWritten> {
         let tasks = self.tasks(&deployed.run.repo, head, starter)?;
         if tasks.is_empty() {
             tracing::warn!(run = %deployed.run, how = ?deployed.how, "co daemon: a deployment's end belongs to no task");
@@ -383,7 +457,12 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
     /// The open tasks a run of `head` in `repo` belongs to: the one its starter has rows in; where that is none or
     /// several, those that link the pull request the commit came with, and of these only the starter's.
-    fn tasks(&self, repo: &Repo, head: &Sha, starter: Option<&MemberName>) -> Result<BTreeSet<String>, NotWritten> {
+    fn tasks(
+        &self,
+        repo: &Repo,
+        head: &Sha,
+        starter: Option<&MemberName>,
+    ) -> Result<BTreeSet<String>, NotWritten> {
         let rows = starter
             .map(|member| self.staffed.rows(member.as_str()))
             .unwrap_or_default();
@@ -408,17 +487,15 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
     /// Writes `deployed` into the log of `task`, unless it is there or the task closed meanwhile.
     fn log(&self, task: &str, deployed: &Deployed) -> Result<(), LoadError> {
+        let set = self.settings.now();
         self.store.write(|write| {
             let task = write.load(task)?;
             if !task.open() || task.ran(&deployed.run, deployed.attempt) {
                 return Ok(());
             }
             let writer = Writer {
-                session: &Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                },
-                routing: &self.routing,
+                session: &Session::watcher(),
+                routing: &set.config.routing,
                 carry: &mut NoCarry,
             };
             write.append(&task.id, deployed.clone().into(), writer, None)?;
@@ -427,30 +504,34 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
     }
 }
 
-impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for Deploys<G, S> {
+impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty
+    for Deploys<G, S>
+{
     const NAME: &'static str = "deploys";
+    const EVERY: Duration = EVERY;
 
     type Told = DeploysTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        match self.underway.starts_unseen() {
-            true => STEPS,
-            false => EVERY,
-        }
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.underway.starts_unseen().then(|| now + STEPS)
     }
 
-    /// The first call takes the bell.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.bell.lock().whole().take();
-        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+        Ok(self.heard.rung.taken())
     }
 
     /// A workflow whose runs do not read keeps its record for the next pass.
-    fn pass(&mut self, told: &mut DeploysTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut DeploysTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         let heard = mem::take(&mut *self.heard.started.lock().whole());
         for (run, member) in heard {
-            told.started.entry(run).or_insert(Starter { member, since: now });
+            told.started
+                .entry(run)
+                .or_insert(Starter { member, since: now });
         }
         let mut tried = Tries::default();
         for row in &self.rows {

@@ -2,14 +2,33 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Serves;
 use co_core::{
-    Attendance, Limit, Presence, Refuses, SessionRecords, SessionsError, StaffLimits, StaffList, StaffRoute, StaffRow,
+    Attendance,
+    Limit,
+    Presence,
+    Refuses,
+    SessionRecords,
+    SessionsError,
+    StaffList,
+    StaffRoute,
+    StaffRow,
     Wakes,
+    daemon::Serves,
 };
-use co_messages::messages::room::Room;
-use co_store::roster::{CLAUDE, Member, Roster, RosterError};
-use co_store::store::ReadStore;
+use co_messages::{
+    messages::room::Room,
+    msg::stamps::Stamps,
+};
+use co_store::{
+    roster::{
+        CLAUDE,
+        Member,
+        Rest,
+        RosterError,
+    },
+    settings::Settings,
+    store::ReadStore,
+};
 use thiserror::Error;
 
 use crate::harness::Launchers;
@@ -42,13 +61,15 @@ pub struct Standings {
     /// The launchers of the members in another harness.
     pub launchers: Launchers,
     /// What the members never take.
-    pub limits: StaffLimits,
+    pub settings: Settings,
+    /// Which settings their sessions run with.
+    pub stamps: Arc<Stamps>,
 }
 
 impl Standings {
     /// The list now: by role, then name.
     pub fn list(&self) -> Result<StaffList, StandingsError> {
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let sessions = self.records.all()?;
         let mut members: Vec<&Member> = roster.members().iter().collect();
         members.sort_by(|a, b| (&a.role, &a.name).cmp(&(&b.role, &b.name)));
@@ -58,12 +79,15 @@ impl Standings {
                 .map(|member| mailroom.inbox(&member.session).unread().count())
                 .collect()
         });
+        let limits = &self.settings.now().limits;
+        let now = self.stamps.now();
+        let older = now.map(|now| self.stamps.others(&now)).unwrap_or_default();
         let staff = members
             .into_iter()
             .zip(unread)
             .map(|(member, unread)| {
                 let woke = self.wakes.woken_at(&member.session);
-                let off = self.limits.off(&member.name).is_some();
+                let off = limits.off(&member.name).is_some();
                 let untimed = |state| Attendance { state, since: None };
                 let Attendance { state, since } = if off {
                     untimed(Presence::Off)
@@ -81,7 +105,12 @@ impl Standings {
                     since,
                     unread: if off { 0 } else { unread },
                     woke: woke.map(|at| at.to_string()),
-                    limits: self.limits.of(&member.name).map(Limit::to_string).collect(),
+                    limits: limits
+                        .of(&member.name)
+                        .map(Limit::to_string)
+                        .chain(roster.rest_of(&member.name).map(Rest::to_string))
+                        .collect(),
+                    older_settings: older.keys().any(|name| name.as_str() == member.name),
                 }
             })
             .collect();

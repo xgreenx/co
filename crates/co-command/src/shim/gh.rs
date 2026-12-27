@@ -1,21 +1,47 @@
 //! gh as its shim reads it: aliases and extensions, reads and writes, and the repository a write names.
 
-use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeMap,
+    sync::LazyLock,
+};
 
-use co_core::{Env, Kind, Repo, pattern};
+use co_core::{
+    Env,
+    Kind,
+    Repo,
+    pattern,
+};
 use regex::Regex;
 
-use super::verbs::{GH_COMMANDS, verbs};
-use super::{Shim, ShimEnv, ShimError};
-use crate::args::{ApiArgs, GhArgs};
-use crate::python::Pattern;
-use co_shlex::{LexError, Lexer};
+use super::{
+    Shim,
+    ShimEnv,
+    ShimError,
+    verbs::{
+        GH_COMMANDS,
+        verbs,
+    },
+};
+use crate::{
+    args::{
+        ApiArgs,
+        GhArgs,
+    },
+    ghapp::Scope,
+    python::Pattern,
+};
+use co_shlex::{
+    LexError,
+    Lexer,
+};
 
 /// gh commands that only read, by command and subcommand (None: every subcommand). Every other gh command writes,
 /// and a member's write runs with the App's token (build/app.md).
 const GH_READS: [(&str, Option<&[&str]>); 22] = [
-    ("pr", Some(&["view", "list", "diff", "checks", "status", "checkout"])),
+    (
+        "pr",
+        Some(&["view", "list", "diff", "checks", "status", "checkout"]),
+    ),
     ("issue", Some(&["view", "list", "status"])),
     ("repo", Some(&["view", "list", "clone"])),
     ("release", Some(&["view", "list", "download"])),
@@ -32,7 +58,10 @@ const GH_READS: [(&str, Option<&[&str]>); 22] = [
     ("auth", Some(&["status"])),
     ("config", Some(&["get", "list"])),
     ("org", Some(&["list"])),
-    ("search", Some(&["code", "commits", "issues", "prs", "repos"])),
+    (
+        "search",
+        Some(&["code", "commits", "issues", "prs", "repos"]),
+    ),
     ("status", None),
     ("version", None),
     ("help", None),
@@ -50,26 +79,32 @@ const APP_READS: [(&str, &[&str]); 3] = [
 
 /// The REST routes of one repository the App reads whole, as [`APP_READS`] says for the commands.
 static APP_ROUTE: LazyLock<Regex> = pattern!(
-    r"(?x)^/?repos/[\w.-]+/[\w.-]+/(?:
-        commits(?:/[^/?]+)? | compare/[^?]+ | contents(?:/[^?]*)? | git/[^?]+ | tags | pulls/\d+/(?:files|commits)
-        | actions/(?:runs|jobs|workflows|artifacts)(?:/[^?]*)?
-    )(?:\?.*)?$"
+    r"(?x)^repos/[\w.-]+/[\w.-]+/(?:
+        commits(?:/[^/]+)? | compare/.+ | contents(?:/.*)? | git/.+ | tags | pulls/\d+/(?:files|commits)
+        | actions/(?:runs|jobs|workflows|artifacts)(?:/.*)?
+    )$"
 );
 
 /// A link to a repository on GitHub, whole, in each form gh takes.
 static REPO_LINK: LazyLock<Regex> = LazyLock::new(|| {
-    Pattern::new(r"(?i:https?://(?:www\.)?github\.com)/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#].*)?").plain(true)
+    Pattern::new(
+        r"(?i:https?://(?:www\.)?github\.com)/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#].*)?",
+    )
+    .plain(true)
 });
 
 /// A REST route of one repository, whole.
-static REPO_ROUTE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"repos/([\w.-]+/[\w.-]+)(?:/.*)?").plain(true));
+static REPO_ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| Pattern::new(r"repos/([\w.-]+/[\w.-]+)(?:/.*)?").plain(true));
 
-/// The host and API prefix of a full `gh api` URL.
-static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"^https?://[^/]+/(?:api/v3/)?").plain(false));
+/// The route a pull request is opened at, whatever names the repository.
+static PULLS_ROUTE: LazyLock<Regex> =
+    pattern!(r"(?i)^(?:repos/[^/]+/[^/]+|repositories/[^/]+)/pulls$");
 
 /// The routes that merge a pull request, or a branch without one, whatever names the repository.
-static MERGE_ROUTE: LazyLock<Regex> =
-    pattern!(r"^(?:repos/([^/]+/[^/]+)|repositories/[^/]+)/(?:pulls/[^/]+/merge|merges)/?(?:\?.*)?$");
+static MERGE_ROUTE: LazyLock<Regex> = pattern!(
+    r"(?i)^(?:repos/([^/]+/[^/]+)|repositories/[^/]+)/(?:pulls/[^/]+/merge|merges)$"
+);
 
 /// The flags of `gh pr merge` that take no value; `-d`, `-m`, `-r` and `-s` are the short ones.
 const MERGE_BARE: [&str; 7] = [
@@ -93,6 +128,25 @@ const DOES: [(&str, Option<&str>, Doing); 6] = [
     ("issue", Some("comment"), Doing::Comment),
 ];
 
+/// The gh commands that write on issues and pull requests alone, by command and verbs. `gh pr ready` is none: GitHub
+/// has it change a branch's request only for a login that writes code.
+const TALKS: [(&str, &[&str]); 3] = [
+    (
+        "pr",
+        &[
+            "create", "edit", "comment", "review", "close", "reopen", "lock", "unlock",
+        ],
+    ),
+    (
+        "issue",
+        &[
+            "create", "edit", "comment", "close", "reopen", "pin", "unpin", "lock",
+            "unlock", "delete",
+        ],
+    ),
+    ("label", &["create", "edit", "delete", "clone"]),
+];
+
 /// What a gh call that writes does, where the company names who does it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Doing {
@@ -103,7 +157,8 @@ pub(crate) enum Doing {
 }
 
 /// A `$1` in a gh alias.
-static ALIAS_ARGUMENT: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"\$[0-9]").plain(false));
+static ALIAS_ARGUMENT: LazyLock<Regex> =
+    LazyLock::new(|| Pattern::new(r"\$[0-9]").plain(false));
 
 /// gh's configuration keys at 2.87, as `gh config --help` lists them. A host's other keys, such as `oauth_token` in
 /// `hosts.yml`, may hold the owner's credential.
@@ -149,7 +204,11 @@ impl<'a> GhCall<'a> {
             Some(at) if verbs(&args[at]).is_some() => GhCall::word(args, at + 1)?,
             _ => None,
         };
-        Ok(GhCall { args, command, verb })
+        Ok(GhCall {
+            args,
+            command,
+            verb,
+        })
     }
 
     /// Where the first word from `at` on stands; None when only flags that may stand before it are left.
@@ -258,7 +317,9 @@ impl<'a> GhCall<'a> {
         match GH_READS.iter().find(|(name, _)| *name == command) {
             None => false,
             Some((_, None)) => true,
-            Some((_, Some(reads))) => self.verb().is_some_and(|verb| reads.contains(&verb)),
+            Some((_, Some(reads))) => {
+                self.verb().is_some_and(|verb| reads.contains(&verb))
+            }
         }
     }
 
@@ -268,9 +329,28 @@ impl<'a> GhCall<'a> {
             let route = ApiArgs(self.after_command()).route();
             return route.is_some_and(|route| APP_ROUTE.is_match(&route));
         }
-        APP_READS
+        APP_READS.iter().any(|(command, verbs)| {
+            self.command() == Some(*command)
+                && self.verb().is_some_and(|v| verbs.contains(&v))
+        })
+    }
+
+    /// The account whose repositories a `gh search` names by `--owner`, the first where it names several.
+    pub(crate) fn searches(self) -> Option<&'a str> {
+        let mut args = self
+            .after_command()
             .iter()
-            .any(|(command, verbs)| self.command() == Some(*command) && self.verb().is_some_and(|v| verbs.contains(&v)))
+            .filter(|_| self.command() == Some("search"));
+        while let Some(arg) = args.next() {
+            if let Some(owners) = arg.strip_prefix("--owner") {
+                let owners = match owners.strip_prefix('=') {
+                    Some(owners) => owners,
+                    None => args.next()?,
+                };
+                return owners.split(',').next();
+            }
+        }
+        None
     }
 
     /// The `gh auth` form the call is when it prints, writes or drops the owner's credential: every form but `gh auth
@@ -337,8 +417,9 @@ impl<'a> GhCall<'a> {
             if let Some(long) = arg.strip_prefix("--") {
                 return long == "show-token" || long.starts_with("show-token=");
             }
-            arg.strip_prefix('-')
-                .is_some_and(|short| short.chars().take_while(|c| *c != 'h').any(|c| c == 't'))
+            arg.strip_prefix('-').is_some_and(|short| {
+                short.chars().take_while(|c| *c != 'h').any(|c| c == 't')
+            })
         })
     }
 
@@ -353,8 +434,34 @@ impl<'a> GhCall<'a> {
             return Some(Doing::Act(Kind::Merge));
         }
         DOES.iter()
-            .find(|(command, verb, _)| self.command() == Some(*command) && verb.is_none_or(|v| self.verb() == Some(v)))
+            .find(|(command, verb, _)| {
+                self.command() == Some(*command)
+                    && verb.is_none_or(|v| self.verb() == Some(v))
+            })
             .map(|(_, _, doing)| *doing)
+    }
+
+    /// What the token of this call, a write, has to allow.
+    pub(crate) fn scope(self) -> Scope {
+        let talks = TALKS.iter().any(|(command, verbs)| {
+            self.command() == Some(command)
+                && self.verb().is_some_and(|v| verbs.contains(&v))
+        });
+        match talks && !self.deletes_branch() {
+            true => Scope::Talk,
+            false => Scope::Everything,
+        }
+    }
+
+    /// Whether `gh pr close` may delete the branch too: `-d` may stand among other short flags.
+    fn deletes_branch(self) -> bool {
+        let deletes = |arg: &String| match arg.strip_prefix("--") {
+            Some(long) => long.starts_with("delete-branch"),
+            None => arg.starts_with('-') && arg.contains('d'),
+        };
+        self.command() == Some("pr")
+            && self.verb() == Some("close")
+            && self.after_command().iter().any(deletes)
     }
 
     /// The repository of the pull request a `gh api` call merges, which gh takes whatever `GH_REPO` says.
@@ -376,7 +483,8 @@ impl<'a> GhCall<'a> {
         let mut flags = self.args.iter().filter(|word| word.starts_with('-'));
         self.merges()
             && self.args.iter().any(|word| word == "--disable-auto")
-            && flags.all(|flag| ["--disable-auto", "-R", "--repo"].contains(&flag.as_str()))
+            && flags
+                .all(|flag| ["--disable-auto", "-R", "--repo"].contains(&flag.as_str()))
     }
 
     /// Each repository the words of the call may name, beside the one it is taken to write to; one of a `-R` as it
@@ -393,7 +501,9 @@ impl<'a> GhCall<'a> {
     /// repository in it all the same.
     pub(crate) fn strange_links(self) -> impl Iterator<Item = &'a str> {
         let address = |arg: &&str| {
-            let scheme = arg.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
+            let scheme = arg
+                .split_once("://")
+                .map(|(scheme, _)| scheme.to_ascii_lowercase());
             matches!(scheme.as_deref(), Some("http" | "https"))
         };
         let args = self.args.iter().map(String::as_str).chain(self.repos());
@@ -402,9 +512,9 @@ impl<'a> GhCall<'a> {
 
     /// The repository of each argument that is a github.com link.
     pub(crate) fn links(self) -> impl Iterator<Item = String> + 'a {
-        self.args
-            .iter()
-            .filter_map(|arg| REPO_LINK.captures(arg).map(|found| found[1].to_lowercase()))
+        self.args.iter().filter_map(|arg| {
+            REPO_LINK.captures(arg).map(|found| found[1].to_lowercase())
+        })
     }
 
     /// The repository that the route of a `gh api` call or a link among the arguments names, in lower case: gh reads
@@ -412,8 +522,18 @@ impl<'a> GhCall<'a> {
     pub(crate) fn read_repo(self) -> Option<String> {
         if self.command() == Some("api") {
             let route = ApiArgs(self.after_command()).route()?;
-            let found = REPO_ROUTE.captures(route.trim_matches('/'))?;
+            let found = REPO_ROUTE.captures(&route)?;
             return Some(found[1].to_lowercase());
+        }
+        if self.command() == Some("repo") {
+            let named = self
+                .after_command()
+                .iter()
+                .skip(1)
+                .find(|arg| !arg.starts_with('-'));
+            return named
+                .and_then(|named| GhCall::named(named))
+                .map(String::from);
         }
         GhCall::linked_repo(&GhArgs::of(self.args).rest)
     }
@@ -424,7 +544,10 @@ impl<'a> GhCall<'a> {
         let api = self.command() == Some("api");
         let GhArgs { repo, rest: args } = GhArgs::of(self.args);
         // `gh api` has no `-R`, so there it is another flag's value.
-        if let Some(repo) = repo.filter(|r| !api && !r.is_empty()).or_else(|| env.set("GH_REPO")) {
+        if let Some(repo) = repo
+            .filter(|r| !api && !r.is_empty())
+            .or_else(|| env.set("GH_REPO"))
+        {
             return Some(repo.to_lowercase());
         }
         if self.graphql() {
@@ -439,26 +562,33 @@ impl<'a> GhCall<'a> {
         GhCall::linked_repo(&args)
     }
 
-    /// The route of a `gh api` call, without the API's address and the slashes at its ends.
+    /// The route of a `gh api` call.
     fn api_route(self) -> Option<String> {
-        if self.command() != Some("api") {
-            return None;
-        }
-        let route = ApiArgs(self.after_command()).route()?;
-        Some(API_PREFIX.replace(&route, "").trim_matches('/').to_owned())
+        let api = self.command() == Some("api");
+        api.then(|| ApiArgs(self.after_command()).route()).flatten()
     }
 
     /// The repository in the route of a `gh api` call that merges, as it is written there: gh fills in `{owner}/{repo}`,
     /// and a route that gives the repository's number names none.
     pub(crate) fn merge_route(self) -> Option<String> {
-        let route = self.api_route().filter(|_| ApiArgs(self.after_command()).writes())?;
+        let route = self
+            .api_route()
+            .filter(|_| ApiArgs(self.after_command()).writes())?;
         let found = MERGE_ROUTE.captures(&route)?;
         Some(found.get(1).map_or("", |name| name.as_str()).to_owned())
     }
 
+    /// Whether the call opens a pull request over `gh api repos/<owner>/<repo>/pulls`.
+    pub(crate) fn posts_pull(self) -> bool {
+        let route = self.api_route();
+        route.is_some_and(|route| PULLS_ROUTE.is_match(&route))
+            && ApiArgs(self.after_command()).writes()
+    }
+
     /// Whether the call is a `gh api graphql`, which names no repository.
     pub(crate) fn graphql(self) -> bool {
-        self.api_route().as_deref() == Some("graphql")
+        self.api_route()
+            .is_some_and(|route| route.eq_ignore_ascii_case("graphql"))
     }
 
     /// The repository a `-R`, `GH_REPO` or a link names, with github.com before it or without.
@@ -467,7 +597,10 @@ impl<'a> GhCall<'a> {
         let text = linked
             .as_ref()
             .map_or(text, |found| found.get(1).map_or(text, |one| one.as_str()));
-        text.strip_prefix("github.com/").unwrap_or(text).parse().ok()
+        text.strip_prefix("github.com/")
+            .unwrap_or(text)
+            .parse()
+            .ok()
     }
 
     /// The repository of the first link among `args`, in lower case.
@@ -509,7 +642,8 @@ impl GhAlias {
         if ALIAS_ARGUMENT.is_match(&text) {
             return Err(ShimError::NoArgument(text));
         }
-        let mut words = Lexer::commented(&text).collect::<Result<Vec<String>, LexError>>()?;
+        let mut words =
+            Lexer::commented(&text).collect::<Result<Vec<String>, LexError>>()?;
         words.extend(unnamed);
         Ok(words)
     }
@@ -527,7 +661,11 @@ impl Shim<'_> {
             let Some(path) = call.stranger()? else {
                 return Ok(Expanded::Args(args));
             };
-            let name = path.iter().map(|at| args[*at].as_str()).collect::<Vec<_>>().join(" ");
+            let name = path
+                .iter()
+                .map(|at| args[*at].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             let mut unused = match aliases.take() {
                 Some(unused) => unused,
                 None => self.gh_aliases()?,
@@ -564,7 +702,8 @@ impl Shim<'_> {
                 continue;
             };
             let value = value.trim();
-            let value = match value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+            let value = match value.strip_prefix('\'').and_then(|v| v.strip_suffix('\''))
+            {
                 Some(quoted) if value.chars().count() > 1 => quoted.replace("''", "'"),
                 _ => value.to_owned(),
             };

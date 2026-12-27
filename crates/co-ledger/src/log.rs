@@ -1,10 +1,22 @@
 //! A ledger log outside every task, `<folder>/events.jsonl` on the tasks branch: its lines, as co writes and reads
 //! them.
 
-use co_core::{Object, Refuses, json_lines};
+use co_core::{
+    Object,
+    Refuses,
+    json_lines,
+};
 use co_store::store::StoreError;
-use serde::de::{DeserializeOwned, Error as _};
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    Serializer,
+    de::{
+        DeserializeOwned,
+        Error as _,
+    },
+};
 use serde_json::value::RawValue;
 use thiserror::Error;
 
@@ -77,7 +89,9 @@ pub(crate) trait Rows: DeserializeOwned {
         if v.is_some_and(|v| serde_json::from_str::<Version>(v.get()).is_ok()) {
             return serde_json::from_str(text).map_err(unread);
         }
-        let spelled = |id: &RawValue| serde_json::from_str(id.get()).unwrap_or_else(|_| id.get().to_owned());
+        let spelled = |id: &RawValue| {
+            serde_json::from_str(id.get()).unwrap_or_else(|_| id.get().to_owned())
+        };
         Err(LogError::Version {
             folder: Self::LOG,
             id: id.map_or("without an id".to_owned(), spelled),

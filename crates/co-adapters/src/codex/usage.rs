@@ -1,15 +1,31 @@
 //! Codex's report of its plan's usage: `codex app-server` asked over its stdio for `account/rateLimits/read`, the
 //! request its own status panel answers from. Codex signs the request with the member's sign-in in its home.
 
-use std::ffi::OsString;
-use std::path::Path;
+use std::{
+    ffi::OsString,
+    path::Path,
+};
 
-use co_core::{LimitWindow, PlanLimit};
+use co_core::{
+    LimitWindow,
+    PlanLimit,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::usage::{Asked, NoUsage, ReadUsage, UsageRead};
-use crate::{AdapterError, Vendor};
+use crate::{
+    AdapterError,
+    Vendor,
+    usage::{
+        Asked,
+        NoUsage,
+        ReadUsage,
+        UsageRead,
+    },
+};
 
 /// The request's id; the server answers it by the same.
 const READ: u32 = 1;
@@ -144,19 +160,25 @@ impl ServerUsage {
     /// One request as a line of the server's stdin.
     #[expect(clippy::expect_used, reason = "strings and numbers always serialize")]
     fn line<P: Serialize>(id: Option<u32>, method: &str, params: Option<P>) -> String {
-        serde_json::to_string(&Request { id, method, params }).expect("a request of strings and numbers serializes")
+        serde_json::to_string(&Request { id, method, params })
+            .expect("a request of strings and numbers serializes")
     }
 }
 
 impl ReadUsage for ServerUsage {
-    fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
+    fn read(
+        &self,
+        home: &Path,
+        env: &[(&'static str, String)],
+    ) -> Result<UsageRead, AdapterError> {
         let failed = |why| AdapterError::Usage {
             vendor: Vendor::Codex,
             why,
         };
         let mut argv: Vec<OsString> = vec!["app-server".into()];
         argv.extend(self.switches.iter().map(OsString::from));
-        let mut server = Asked::start(Vendor::Codex, (self.executable.as_ref(), &argv), home, env)?;
+        let mut server =
+            Asked::start(Vendor::Codex, (self.executable.as_ref(), &argv), home, env)?;
         let hello = Initialize {
             client_info: ClientInfo {
                 name: "co",
@@ -165,10 +187,16 @@ impl ReadUsage for ServerUsage {
         };
         server.write(&ServerUsage::line(Some(0), "initialize", Some(hello)))?;
         server.write(&ServerUsage::line::<()>(None, "initialized", None))?;
-        server.write(&ServerUsage::line::<()>(Some(READ), "account/rateLimits/read", None))?;
+        server.write(&ServerUsage::line::<()>(
+            Some(READ),
+            "account/rateLimits/read",
+            None,
+        ))?;
         let answer = loop {
             let line = server.line()?;
-            if serde_json::from_str::<Numbered>(&line).is_ok_and(|numbered| numbered.id == Some(READ)) {
+            if serde_json::from_str::<Numbered>(&line)
+                .is_ok_and(|numbered| numbered.id == Some(READ))
+            {
                 break line;
             }
         };

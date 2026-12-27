@@ -2,19 +2,66 @@
 
 use std::collections::BTreeMap;
 
-use co_core::company::OWNER_LOGIN;
-use co_core::details::{Details, His};
-use co_core::{MergesWithoutOwner, PrState, PullRequestRef};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL, commit_id};
-use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
-use co_messages::button::Buttons;
-use co_messages::messages::record::{ByItself, MergeLine, What};
-use co_messages::msg::merge::{Offer, Whose};
+use co_core::{
+    MergesWithoutOwner,
+    PrRow,
+    PrState,
+    PullRequestRef,
+    company::OWNER_LOGIN,
+    details::{
+        Details,
+        His,
+    },
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        HEAD,
+        URL,
+        commit_id,
+    },
+};
+use co_github::{
+    Act,
+    IssueText,
+    Login,
+    MergeMethod,
+    MergeStatus,
+    ReviewDecision,
+    RollupState,
+    Settlement,
+    Title,
+};
+use co_messages::{
+    button::Buttons,
+    messages::record::{
+        ByItself,
+        MergeLine,
+        What,
+    },
+    msg::merge::{
+        Offer,
+        Whose,
+    },
+};
+use co_review::merge::{
+    Files,
+    HeadFiles,
+};
 use co_store::roster::Change;
 
-use crate::fixture::{Desk, Outcome, Told};
-use crate::merge::{github, with};
+use crate::{
+    fixture::{
+        Checks,
+        Desk,
+        Outcome,
+        Told,
+    },
+    merge::{
+        github,
+        with,
+    },
+};
 
 /// A line of the request's author, for the commit it ends at.
 fn line() -> Outcome<MergeLine> {
@@ -70,9 +117,23 @@ impl Desk {
     }
 
     fn whose(&self, github: &FakeGitHub, line: &MergeLine) -> Outcome<Whose> {
+        self.whose_checked(
+            github,
+            &Checks::telling(Ok(Files::Clean("passes".to_owned()))),
+            line,
+        )
+    }
+
+    /// [`Desk::whose`], with the files of its merge checked by `files`.
+    fn whose_checked(
+        &self,
+        github: &FakeGitHub,
+        files: &dyn HeadFiles,
+        line: &MergeLine,
+    ) -> Outcome<Whose> {
         let mut co = self.co("manager");
         let buttons = Buttons::of(co.build)?;
-        Ok(co.whose(github, &buttons, line)?)
+        Ok(co.whose(github, &buttons, files, line)?)
     }
 
     /// What the owner gets for the line.
@@ -99,8 +160,13 @@ fn a_merge_that_waits_for_the_owners_word_alone_is_the_owners_to_press() -> Outc
     };
     assert_eq!(offer.act, merge);
     assert_eq!(offer.what, "Parcels arrive on Sundays too.");
-    let Details { why, choices, his, .. } = &offer.details;
-    assert!(why.ends_with(&format!("Its checks: passed. {URL}")), "{why}");
+    let Details {
+        why, choices, his, ..
+    } = &offer.details;
+    assert!(
+        why.ends_with(&format!("Its checks: passed. {URL}")),
+        "{why}"
+    );
     let follows = choices.first().map(|choice| &*choice.then);
     assert_eq!(
         follows,
@@ -113,8 +179,14 @@ fn a_merge_that_waits_for_the_owners_word_alone_is_the_owners_to_press() -> Outc
 /// Break: offer it all the same, and the owner has to guess what the merge is good for.
 #[test]
 fn a_line_that_does_not_say_what_gets_better_offers_nothing() -> Outcome {
-    let unsaid = MergeLine { what: None, ..line()? };
-    assert_eq!(Desk::asking()?.whose(&titled(github())?, &unsaid)?, Whose::Unsaid);
+    let unsaid = MergeLine {
+        what: None,
+        ..line()?
+    };
+    assert_eq!(
+        Desk::asking()?.whose(&titled(github())?, &unsaid)?,
+        Whose::Unsaid
+    );
     Ok(())
 }
 
@@ -151,7 +223,13 @@ fn a_request_that_the_owner_opened_is_offered_without_an_approval() -> Outcome {
         })?;
         let act = desk.offer(&titled(own)?)?.act;
         assert!(
-            matches!(act, Act::Merge { approves: false, .. }),
+            matches!(
+                act,
+                Act::Merge {
+                    approves: false,
+                    ..
+                }
+            ),
             "{by_itself}: {act:?}"
         );
     }
@@ -177,19 +255,35 @@ fn a_merge_that_waits_for_something_else_is_not_offered() -> Outcome {
         ("a check failed", red(RollupState::Failure)?),
         ("no check ran that must", with(|ci, _, _| ci.state = None)?),
         ("a draft", with(|ci, _, _| ci.draft = true)?),
-        ("a conflict", with(|_, merge, _| merge.status = MergeStatus::Dirty)?),
+        (
+            "a conflict",
+            with(|_, merge, _| merge.status = MergeStatus::Dirty)?,
+        ),
         ("merged", with(|_, merge, _| merge.state = PrState::Merged)?),
-        ("a new head", with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?),
+        (
+            "a new head",
+            with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?,
+        ),
     ];
     for (why, github) in cases {
-        assert_eq!(desk.whose(&titled(github)?, &line()?)?, Whose::NotYet, "{why}");
+        assert_eq!(
+            desk.whose(&titled(github)?, &line()?)?,
+            Whose::NotYet,
+            "{why}"
+        );
     }
     let unknown = with(|_, merge, _| merge.status = MergeStatus::Unknown)?;
     assert_eq!(desk.whose(&titled(unknown)?, &line()?)?, Whose::Untold);
 
     let github = titled(github())?;
     let lines = [
-        ("a joint one", MergeLine { joint: true, ..line()? }),
+        (
+            "a joint one",
+            MergeLine {
+                joint: true,
+                ..line()?
+            },
+        ),
         (
             "a run not named",
             MergeLine {
@@ -253,16 +347,29 @@ fn a_merge_after_another_is_offered_once_that_one_is_merged() -> Outcome {
     Ok(())
 }
 
-/// Break: leave the stop out.
+/// Breaks: leave the stop out; or let it hold a row that it leaves out.
 #[test]
-fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
-    let desk = Desk::asking()?;
-    desk.staff(Change::Held {
-        at: "2026-12-17T10:00:00+00:00".parse()?,
-        entry: "P-1".to_owned(),
-        words: "stop".to_owned(),
-    })?;
-    assert_eq!(desk.whose(&titled(github())?, &line()?)?, Whose::Untold);
+fn no_merge_is_offered_while_the_owner_stops_the_work_on_its_row() -> Outcome {
+    for (except, held) in [(None, true), (Some("Docs"), true), (Some("Fee"), false)] {
+        let desk = Desk::asking()?;
+        let fee = PrRow {
+            url: URL.parse()?,
+            row: "Fee".to_owned(),
+            beside: Vec::new(),
+        };
+        desk.write_as("developer", fee)?;
+        desk.staff(Change::Held {
+            at: "2026-12-17T10:00:00+00:00".parse()?,
+            entry: "P-1".to_owned(),
+            words: "stop".to_owned(),
+            except: except
+                .iter()
+                .map(|row| format!("{}/{row}", desk.id()))
+                .collect(),
+        })?;
+        let whose = desk.whose(&titled(github())?, &line()?)?;
+        assert_eq!(whose == Whose::Untold, held, "{except:?}: {whose:?}");
+    }
     Ok(())
 }
 
@@ -272,7 +379,12 @@ fn no_merge_is_offered_while_the_owner_stops_all_work() -> Outcome {
 fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> Outcome {
     let desk = Desk::asking()?;
     let mut github = titled(with(|ci, _, _| ci.state = None)?)?;
-    github.ci.get_mut(URL).ok_or("PR 9's checks")?.required.clear();
+    github
+        .ci
+        .get_mut(URL)
+        .ok_or("PR 9's checks")?
+        .required
+        .clear();
     let offer = desk.offer(&github)?;
     assert!(
         offer.details.why.contains("Its checks: none at this head."),
@@ -284,7 +396,35 @@ fn where_github_runs_no_check_the_runs_that_the_line_names_stand_for_them() -> O
         ..line()?
     };
     assert_eq!(desk.whose(&github, &unnamed)?, Whose::NotYet);
-    assert_eq!(desk.asking_no_run()?.whose(&github, &line()?)?, Whose::NotYet);
+    assert_eq!(
+        desk.asking_no_run()?.whose(&github, &line()?)?,
+        Whose::NotYet
+    );
+    Ok(())
+}
+
+/// Breaks: ask for a run or a check on GitHub all the same; count the settings check where it is made for another
+/// repository alone, or beside a check that GitHub requires; or tell the owner of no check at all.
+#[test]
+fn the_settings_check_stands_for_the_runs_where_none_is_asked_for() -> Outcome {
+    let desk = Desk::asking()?.asking_the_settings_check()?;
+    let mut github = titled(with(|ci, _, _| ci.state = None)?)?;
+    github
+        .ci
+        .get_mut(URL)
+        .ok_or("PR 9's checks")?
+        .required
+        .clear();
+    let why = desk.offer(&github)?.details.why;
+    let passed = "Its checks: none on GitHub, and the check of the settings passed.";
+    assert!(why.contains(passed), "{why}");
+    let elsewhere = Checks::telling(Ok(Files::Elsewhere));
+    assert_eq!(
+        desk.whose_checked(&github, &elsewhere, &line()?)?,
+        Whose::NotYet
+    );
+    github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
+    assert_eq!(desk.whose(&github, &line()?)?, Whose::NotYet);
     Ok(())
 }
 
@@ -306,5 +446,62 @@ fn a_merge_without_its_reviews_or_with_a_hold_is_not_offered() -> Outcome {
     let desk = Desk::asking()?;
     *desk.holds.0.borrow_mut() = Some(vec![Told::hold()?]);
     assert_eq!(desk.whose(&github, &line()?)?, Whose::NotYet);
+    Ok(())
+}
+
+/// The owner's list gets no merge whose files have a fault that main lacks, and one with main's own faults tells them
+/// beside the press, below the link; a check that can't be made is tried again. Breaks: offer a faulty merge; leave
+/// main's faults out of what the owner reads; or count a check not made as passed.
+#[test]
+fn the_files_of_a_merge_are_checked_before_it_is_offered() -> Outcome {
+    let desk = Desk::asking()?;
+    let github = titled(github())?;
+    let fault = "`co settings check` finds at the merge: a brief names a stale command.";
+    let faulty = Checks::telling(Ok(Files::Faulty(fault.to_owned())));
+    assert_eq!(
+        desk.whose_checked(&github, &faulty, &line()?)?,
+        Whose::Faulty(fault.to_owned())
+    );
+    let mains = "`co settings check` finds at main 0123abc, and nothing more at the merge:\n- a stale command";
+    let passes = Checks::telling(Ok(Files::Pass(mains.to_owned())));
+    let Whose::Owner(offer) = desk.whose_checked(&github, &passes, &line()?)? else {
+        return Err("a merge with main's faults alone is not offered".into());
+    };
+    let why = &offer.details.why;
+    assert!(
+        why.ends_with(&format!("Its checks: passed. {URL}\n\n{mains}")),
+        "{why}"
+    );
+    let unchecked = Checks::telling(Err("the fetch failed".to_owned()));
+    assert_eq!(
+        desk.whose_checked(&github, &unchecked, &line()?)?,
+        Whose::Untold
+    );
+    Ok(())
+}
+
+/// The files are checked last, as the check fetches and lays a tree. Break: check them before the stops.
+#[test]
+fn a_merge_kept_off_the_list_for_another_reason_lays_no_tree() -> Outcome {
+    let desk = Desk::asking()?;
+    let github = titled(github())?;
+    let checks = Checks::telling(Ok(Files::Clean("passes".to_owned())));
+    let unnamed = MergeLine {
+        unnamed: Some(vec!["cargo test".to_owned()]),
+        ..line()?
+    };
+    assert_eq!(
+        desk.whose_checked(&github, &checks, &unnamed)?,
+        Whose::NotYet
+    );
+    let unsaid = MergeLine {
+        what: None,
+        ..line()?
+    };
+    assert_eq!(
+        desk.whose_checked(&github, &checks, &unsaid)?,
+        Whose::Unsaid
+    );
+    assert_eq!(checks.asked.get(), 0);
     Ok(())
 }

@@ -1,42 +1,111 @@
 //! `co staff hold` and `co staff lift` on the command line: the owner's words checked against what a person typed into the
 //! manager's own conversation, the staff log's line that the ringer and the daemon read, and the daemon asked to tell
-//! the members. `co staff hire` and `co staff fire` write the same log.
+//! the members. `co staff hire`, `co staff fire` and `co staff persona` write the same log.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fs;
-use std::path::Path;
-use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
 use clap::Parser;
-use co_cli::Context;
-use co_cli::cmd::daemon::hearing::StoreHearing;
-use co_cli::cmd::msg::ring::Company;
-use co_cli::cmd::staff::StaffArgs;
-use co_core::SessionRecord;
-use co_core::company::OWNER;
-use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, Home, StaffLimits, SystemClock, Way, WordId};
-use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, Stopped, TaskFolder};
-use co_fixtures::transcript::StopMark;
-use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
-use co_messages::members::KeptStaff;
-use co_messages::queue::{Item, OpenRoute};
-use co_messages::word::{NotSaid, Said, ShowRoute, Word};
+use co_cli::{
+    Context,
+    cmd::{
+        daemon::hearing::StoreHearing,
+        msg::ring::Company,
+        staff::StaffArgs,
+    },
+};
+use co_core::{
+    At,
+    Build,
+    Env,
+    ForWhom,
+    Home,
+    SessionRecord,
+    StaffLimits,
+    SystemClock,
+    Way,
+    WordId,
+    company::OWNER,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    member_name,
+    tasks::{
+        AT,
+        Stopped,
+        TaskFolder,
+    },
+    transcript::StopMark,
+};
+use co_messages::{
+    envelope::{
+        HeldRoute,
+        MessageId,
+        Recipient,
+        SentTo,
+        Told,
+    },
+    members::KeptStaff,
+    queue::{
+        Item,
+        OpenRoute,
+    },
+    word::{
+        NotSaid,
+        Said,
+        ShowRoute,
+        Word,
+    },
+};
+use co_review::holds::Untold;
 use co_staff::card::Card;
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, Directory, FOLDER, Roster};
-use co_store::store::{Store, StoreError};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        Directory,
+        FOLDER,
+        Roster,
+    },
+    store::{
+        Store,
+        StoreError,
+    },
+};
 use co_watch::ring::Staff as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
-use crate::member::Member;
-use crate::ran::{Ran, short_home};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    member::Member,
+    ran::{
+        Ran,
+        short_home,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// The manager's Claude conversation.
 const CLAUDE: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
@@ -80,7 +149,8 @@ impl Case {
             let answer = match request.route.as_str() {
                 OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
                 ShowRoute::NAME => {
-                    let id: WordId = serde_json::from_str(request.ask.get()).expect("a word's number");
+                    let id: WordId =
+                        serde_json::from_str(request.ask.get()).expect("a word's number");
                     match words.iter().find(|said| said.id == id) {
                         Some(said) => Answer::of(said),
                         None => Answer::refused(&NotSaid::NoWord(id).to_string()),
@@ -146,7 +216,7 @@ impl Case {
         let line = hired.line().expect("a roster line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("hired");
     }
 
@@ -165,7 +235,11 @@ impl Case {
         let project = home.join(".claude/projects/-dev");
         fs::create_dir_all(&project).expect("a project");
         let mark = StopMark::at(Timestamp::now() - ago);
-        fs::write(project.join(format!("{DEV_CLAUDE}.jsonl")), format!("{mark}\n")).expect("a transcript");
+        fs::write(
+            project.join(format!("{DEV_CLAUDE}.jsonl")),
+            format!("{mark}\n"),
+        )
+        .expect("a transcript");
     }
 
     /// The hearing the daemon's waits use, over this case's home and store.
@@ -185,11 +259,17 @@ impl Case {
     /// The ringer's view of the company: whether it reads the owner's hold, as it does before ending each running wake.
     fn ringer_held(&self) -> Option<bool> {
         let store = Arc::new(Store::folder(self.folder.root()));
-        Company::of(
-            Arc::clone(store.reading()),
-            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-            StaffLimits::default(),
-        )
+        Company {
+            store: Arc::clone(store.reading()),
+            kept: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            limits: StaffLimits::default(),
+            fresh_start: ForWhom::default(),
+            fresh_reviews: None,
+            allowance: 5,
+            questions: Box::new(Untold),
+            stages: Box::new(Untold),
+            work: PathBuf::new(),
+        }
         .read()
         .held()
     }
@@ -214,7 +294,11 @@ fn a_hold_from_words_typed_in_the_manager_s_session_stands() {
         ),
     ]);
     assert_eq!(case.ringer_held(), Some(false));
-    let ran = case.co("manager", &["staff", "hold", "--body-file", "-"], "stop all work\n");
+    let ran = case.co(
+        "manager",
+        &["staff", "hold", "--body-file", "-"],
+        "stop all work\n",
+    );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     let hold = case.roster().hold.expect("the hold stands");
     assert_eq!(hold.entry, "0a1b2c3d-0000-4000-8000-000000000002");
@@ -258,7 +342,8 @@ fn a_hold_is_stamped_by_the_company_s_clock() {
         out: &mut Vec::new(),
     };
     let words = words.to_str().expect("a UTF-8 path");
-    let line = Line::try_parse_from(["co", "staff", "hold", "--body-file", words]).expect("the command");
+    let line = Line::try_parse_from(["co", "staff", "hold", "--body-file", words])
+        .expect("the command");
     assert_eq!(context.run(line.staff), Ok(ExitCode::SUCCESS));
     let hold = case.roster().hold.expect("the hold stands");
     assert_eq!(hold.at, AT.parse().expect("a moment"));
@@ -284,7 +369,9 @@ fn the_typed_words_are_heard_under_the_records_home() {
             .collect::<BTreeMap<_, _>>());
         let company = co_cli::Company::new(&env, Build::compiled(), SystemClock);
         let hearing = company.hearing(store.reading()).expect("a hearing");
-        let typed = hearing.typed("local_manager").expect("the manager's typed words");
+        let typed = hearing
+            .typed("local_manager")
+            .expect("the manager's typed words");
         typed.into_iter().map(|prompted| prompted.words).collect()
     };
     let home = case.home.path();
@@ -305,15 +392,22 @@ fn words_not_typed_in_the_session_are_refused() {
         "2026-12-17T10:31:00.000Z",
         "stop all work now",
     )]);
-    let ran = case.co("manager", &["staff", "hold", "--body-file", "-"], "stop all work");
+    let ran = case.co(
+        "manager",
+        &["staff", "hold", "--body-file", "-"],
+        "stop all work",
+    );
     assert_eq!(ran.code, Some(1));
     assert!(
-        ran.err
-            .contains("no prompt a person typed into your session holds exactly these words"),
+        ran.err.contains(
+            "no prompt a person typed into your session holds exactly these words"
+        ),
         "{}",
         ran.err
     );
-    let whole = format!("give the whole of {OWNER}'s message, without what the app put around it");
+    let whole = format!(
+        "give the whole of {OWNER}'s message, without what the app put around it"
+    );
     assert!(ran.err.contains(&whole), "{}", ran.err);
     assert_eq!(case.roster().hold, None);
 }
@@ -340,6 +434,7 @@ fn a_lift_clears_the_hold() {
             .to_vec(),
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         },
@@ -350,9 +445,17 @@ fn a_lift_clears_the_hold() {
         "2026-12-17T10:31:00.000Z",
         "stop all work",
     )]);
-    let held = case.co("manager", &["staff", "hold", "--body-file", "-"], "stop all work");
+    let held = case.co(
+        "manager",
+        &["staff", "hold", "--body-file", "-"],
+        "stop all work",
+    );
     assert_eq!(held.code, Some(0), "{}", held.err);
-    let refused = case.co("manager", &["staff", "lift", "--body-file", "-"], "stop all work");
+    let refused = case.co(
+        "manager",
+        &["staff", "lift", "--body-file", "-"],
+        "stop all work",
+    );
     assert_eq!(refused.code, Some(1));
     assert!(
         refused
@@ -378,7 +481,10 @@ fn a_lift_clears_the_hold() {
     );
     assert_eq!(case.roster().hold, None);
     assert_eq!(case.ringer_held(), Some(false));
-    assert_eq!(case.asked(), [HeldRoute::NAME, HeldRoute::NAME, HeldRoute::NAME]);
+    assert_eq!(
+        case.asked(),
+        [HeldRoute::NAME, HeldRoute::NAME, HeldRoute::NAME]
+    );
 }
 
 /// A lift naming a member ends a person's stop of it on words typed after the stop, and tells no one: its session
@@ -398,9 +504,16 @@ fn a_lift_of_a_member_s_stop_ends_it() {
     let typed = (Timestamp::now() - SignedDuration::from_secs(60))
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string();
-    case.conversation(&[("0a1b2c3d-0000-4000-8000-000000000003", &typed, "dev-9 go on")]);
+    case.conversation(&[(
+        "0a1b2c3d-0000-4000-8000-000000000003",
+        &typed,
+        "dev-9 go on",
+    )]);
     let developer = "local_developer".parse().expect("a session");
-    assert!(case.hearing().stop_line(&developer).is_some(), "the stop stands");
+    assert!(
+        case.hearing().stop_line(&developer).is_some(),
+        "the stop stands"
+    );
     let ran = case.co("manager", &lift, "dev-9 go on");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert_eq!(
@@ -448,17 +561,31 @@ fn a_word_from_the_page_holds_and_lifts() {
         said("W-0005", after, line("manager")),
     ];
     case.daemon_of(None, words);
-    let staff = |key: &str, act: &str, word: &str| case.co(key, &["staff", act, "--word", word], "");
+    let staff = |key: &str, act: &str, word: &str| {
+        case.co(key, &["staff", act, "--word", word], "")
+    };
     let member = staff("developer", "hold", "W-0002");
-    assert_eq!(member.err, "co: a hold belongs to the manager\n");
+    assert_eq!(
+        member.err,
+        "co: a hold belongs to the manager or the team-lead\n"
+    );
     assert_eq!(case.roster().hold, None);
     let held = staff("manager", "hold", "W-0002");
     assert_eq!((held.code, held.err.as_str()), (Some(0), ""));
     let hold = case.roster().hold.expect("a hold");
-    assert_eq!((hold.entry.as_str(), hold.words.as_str()), ("W-0002", "stop all work"));
+    assert_eq!(
+        (hold.entry.as_str(), hold.words.as_str()),
+        ("W-0002", "stop all work")
+    );
     for (word, why) in [
-        ("W-0003", "W-0003 is a line to ada: only one to the manager lifts"),
-        ("W-0004", "W-0004 was pressed, not typed: its sentence is the program's"),
+        (
+            "W-0003",
+            "W-0003 is a line to ada: only one to the manager lifts",
+        ),
+        (
+            "W-0004",
+            "W-0004 was pressed, not typed: its sentence is the program's",
+        ),
         ("W-0001", "a word lifts only what began before it"),
         ("W-0009", "we can't find W-0009 in this Mac's own log"),
     ] {
@@ -469,9 +596,43 @@ fn a_word_from_the_page_holds_and_lifts() {
     }
     assert_eq!(
         staff("developer", "lift", "W-0005").err,
-        "co: a lift belongs to the manager\n"
+        "co: a lift belongs to the manager or the team-lead\n"
     );
     let lifted = staff("manager", "lift", "W-0005");
+    assert_eq!((lifted.code, lifted.err.as_str()), (Some(0), ""));
+    assert_eq!(case.roster().hold, None);
+}
+
+/// A team lead holds all work and lifts the hold on the owner's words, as the manager does. Break: leave the hold to the
+/// manager alone, and the lead's hold is refused.
+#[test]
+fn a_team_lead_holds_and_lifts_on_the_owner_s_words() {
+    let case = Case::new();
+    let after = "2099-01-01T00:00:00+00:00";
+    let words = vec![
+        said(
+            "W-0001",
+            "2026-12-17T10:32:00+00:00",
+            Word::Task {
+                text: "stop all work".to_owned(),
+            },
+        ),
+        said(
+            "W-0002",
+            after,
+            Word::Line {
+                to: member_name("manager"),
+                text: "go on".to_owned(),
+            },
+        ),
+    ];
+    case.daemon_of(None, words);
+    let staff =
+        |act: &str, word: &str| case.co("team-lead", &["staff", act, "--word", word], "");
+    let held = staff("hold", "W-0001");
+    assert_eq!((held.code, held.err.as_str()), (Some(0), ""));
+    assert!(case.roster().hold.is_some());
+    let lifted = staff("lift", "W-0002");
     assert_eq!((lifted.code, lifted.err.as_str()), (Some(0), ""));
     assert_eq!(case.roster().hold, None);
 }
@@ -505,10 +666,17 @@ fn words_that_hold_a_credential_are_refused() {
 fn a_developer_s_hold_is_refused() {
     let case = Case::new();
     case.daemon(None);
-    let ran = case.co("developer", &["staff", "hold", "--body-file", "-"], "stop all work");
+    let ran = case.co(
+        "developer",
+        &["staff", "hold", "--body-file", "-"],
+        "stop all work",
+    );
     assert_eq!(
         (ran.code, ran.err.as_str()),
-        (Some(1), "co: a hold belongs to the manager\n")
+        (
+            Some(1),
+            "co: a hold belongs to the manager or the team-lead\n"
+        )
     );
     assert_eq!(case.roster().hold, None);
     assert_eq!(case.asked(), Vec::<String>::new());
@@ -522,14 +690,26 @@ fn a_hired_session_has_a_card_and_a_seat_until_it_is_fired() {
     case.daemon(None);
     let seats = |roster: &Roster| -> Vec<String> {
         let seating = roster.seating(&StaffLimits::default());
-        seating.sitters.into_iter().map(|sitter| sitter.name).collect()
+        seating
+            .sitters
+            .into_iter()
+            .map(|sitter| sitter.name)
+            .collect()
     };
-    let hire = ["staff", "hire", "local_fresh-1", "reviewer", "--name", "rev-7"];
+    let hire = [
+        "staff",
+        "hire",
+        "local_fresh-1",
+        "reviewer",
+        "--name",
+        "rev-7",
+    ];
     let ran = case.co("manager", &hire, "");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     assert!(
-        ran.out
-            .starts_with("hired rev-7, reviewer, session local_fresh-1. In that session, run `"),
+        ran.out.starts_with(
+            "hired rev-7, reviewer, session local_fresh-1. In that session, run `"
+        ),
         "{}",
         ran.out
     );
@@ -582,6 +762,127 @@ fn only_a_manager_hires_and_never_itself() {
     assert_eq!(case.roster().members(), []);
 }
 
+/// A manager gives a member another persona: the command prints both, and the member's card shows the new one alone.
+/// Break: write the text to the log under another name.
+#[test]
+fn a_member_s_card_shows_the_persona_its_manager_gave_it_last() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let give = ["staff", "persona", "dev-9", "--body-file", "-"];
+    let ran = case.co("manager", &give, "You test first.\n");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        ran.out,
+        "dev-9's persona was:\nnone\n\nIt is now, and dev-9 reads it at its next start:\nYou test first.\n"
+    );
+    let ran = case.co("manager", &give, "You measure first.\n");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(
+        ran.out,
+        "dev-9's persona was:\nYou test first.\n\nIt is now, and dev-9 reads it at its next start:\nYou measure first.\n"
+    );
+    let roster = case.roster();
+    let member = roster.by_session("local_developer").expect("on the staff");
+    let card = Card::of(member, case.folder.build()).expect("a card");
+    let text = card.text("0123456789abcdef0123456789abcdef01234567", "/opt/co", false);
+    assert!(text.contains("You measure first."), "{text}");
+    assert!(!text.contains("You test first."), "{text}");
+}
+
+/// Break: drop one of the checks, and the persona changes.
+#[test]
+fn a_persona_that_may_not_stand_is_refused() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let secret = format!("You sign in with ghp_{}", "a".repeat(36));
+    for (who, name, text, why) in [
+        (
+            "developer",
+            "dev-9",
+            "You test first.",
+            "a persona belongs to the manager",
+        ),
+        (
+            "manager",
+            "dev-8",
+            "You test first.",
+            "no member \"dev-8\" on the staff: `co staff list` names them",
+        ),
+        ("manager", "dev-9", " \n", "the persona is empty"),
+        (
+            "manager",
+            "dev-9",
+            secret.as_str(),
+            "the persona holds a credential (ghp_aa…); the staff log is pushed to the tasks branch.",
+        ),
+    ] {
+        let ran = case.co(who, &["staff", "persona", name, "--body-file", "-"], text);
+        assert_eq!((ran.code, ran.err), (Some(1), format!("co: {why}\n")));
+    }
+    let roster = case.roster();
+    assert_eq!(roster.member("dev-9").expect("on the staff").persona, "");
+}
+
+/// Break: write nothing at the end of a rest, and the member rests for ever; or keep it over the member's next hire.
+#[test]
+fn a_member_rests_from_the_command_until_its_end_or_its_next_hire() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let rest = ["staff", "rest", "dev-9", "--because", "its plan is used up"];
+    let ran = case.co("manager", &rest, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let roster = case.roster();
+    let told = roster.rest_of("dev-9").expect("a rest").to_string();
+    assert!(told.starts_with("at rest since "), "{told}");
+    assert!(told.ends_with(" (its plan is used up)"), "{told}");
+    let ran = case.co("manager", &["staff", "rest", "dev-9", "--end"], "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(case.roster().rest_of("dev-9"), None);
+    case.co("manager", &rest, "");
+    case.hire();
+    assert_eq!(case.roster().rest_of("dev-9"), None);
+}
+
+/// Break: drop one of the checks, and the staff log gets a line.
+#[test]
+fn a_rest_that_may_not_stand_is_refused() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let secret = format!("ghp_{}", "a".repeat(36));
+    for (who, args, why) in [
+        (
+            "developer",
+            ["dev-9", "--because", "a test"].as_slice(),
+            "a member's rest belongs to the manager or the team-lead",
+        ),
+        (
+            "manager",
+            &["dev-8", "--because", "a test"],
+            "no member \"dev-8\" on the staff: `co staff list` names them",
+        ),
+        (
+            "manager",
+            &["dev-9", "--because", " "],
+            "--because: say why the member rests",
+        ),
+        (
+            "manager",
+            &["dev-9", "--because", &secret],
+            "the words hold a credential (ghp_aa…); the staff log is pushed to the tasks branch.",
+        ),
+        ("manager", &["dev-9", "--end"], "dev-9 is not at rest"),
+    ] {
+        let args = [&["staff", "rest"], args].concat();
+        let ran = case.co(who, &args, "");
+        assert_eq!((ran.code, ran.err), (Some(1), format!("co: {why}\n")));
+    }
+    assert_eq!(case.roster().rest_of("dev-9"), None);
+}
+
 /// Break: let every member say it, or write a line that the roster doesn't read.
 #[test]
 fn only_a_manager_says_how_the_builds_go() {
@@ -597,7 +898,12 @@ fn only_a_manager_says_how_the_builds_go() {
     assert_eq!(ran.out, "this machine builds one thing at a time, slowly\n");
     let ran = case.co("manager", &["staff", "quiet", "off"], "");
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    let said: Vec<bool> = case.roster().quiet.iter().map(|quieted| quieted.on).collect();
+    let said: Vec<bool> = case
+        .roster()
+        .quiet
+        .iter()
+        .map(|quieted| quieted.on)
+        .collect();
     assert_eq!(said, [true, false]);
 }
 
@@ -607,7 +913,16 @@ fn only_a_manager_says_how_the_builds_go() {
 fn a_hire_takes_no_name_from_a_task_s_member() {
     let case = Case::new();
     case.daemon(None);
-    let hire = |session| ["staff", "hire", session, "developer", "--name", "dry-architect"];
+    let hire = |session| {
+        [
+            "staff",
+            "hire",
+            session,
+            "developer",
+            "--name",
+            "dry-architect",
+        ]
+    };
     let named = || {
         let directory = Directory::load(case.folder.store()).expect("the members");
         directory.resolve("dry-architect").expect("one member")
@@ -631,4 +946,264 @@ fn a_hire_takes_no_name_from_a_task_s_member() {
 fn a_moment_from_now() -> String {
     let later = Timestamp::now() + SignedDuration::from_secs(1);
     later.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// Words typed in a lead's own chat may be meant for its own work: a lead lifts the stop of all on a word from the page
+/// alone, as the page refuses a line to one member. Break: let a lead lift on typed words, and a "go on" about its own
+/// work ends everybody's stop.
+#[test]
+fn words_typed_to_one_lead_do_not_end_the_hold_of_all_work() {
+    let case = Case::new();
+    let after = a_moment_from_now();
+    let words = vec![
+        said(
+            "W-0001",
+            "2026-12-17T10:32:00+00:00",
+            Word::Task {
+                text: "stop all work".to_owned(),
+            },
+        ),
+        said(
+            "W-0002",
+            "2099-01-01T00:00:00+00:00",
+            Word::Line {
+                to: member_name("dry-team-lead"),
+                text: "go on".to_owned(),
+            },
+        ),
+    ];
+    case.daemon_of(None, words);
+    let held = case.co("manager", &["staff", "hold", "--word", "W-0001"], "");
+    assert_eq!((held.code, held.err.as_str()), (Some(0), ""));
+    let page = case.co("team-lead", &["staff", "lift", "--word", "W-0002"], "");
+    assert_eq!(page.code, Some(1), "a line to one lead: {}", page.out);
+    case.conversation(&[("0a1b2c3d-0000-4000-8000-000000000002", &after, "go on")]);
+    let record = case.home.path().join(".claude/sessions/1.json");
+    let lead = fs::read_to_string(&record)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .replace("local_manager", "local_team-lead");
+    fs::write(&record, lead).unwrap_or_else(|e| panic!("{e}"));
+    let chat = case.co("team-lead", &["staff", "lift", "--body-file", "-"], "go on");
+    assert_eq!(chat.code, Some(1), "{}", chat.out);
+    assert!(
+        case.roster().hold.is_some(),
+        "typed to one lead: {}",
+        chat.err
+    );
+}
+
+/// Breaks: ask for the owner's whole message; or take a decision that another replaced.
+#[test]
+fn a_decision_on_words_typed_after_the_hold_lets_a_row_go_on() {
+    let case = Case::new();
+    case.daemon(None);
+    case.conversation(&[
+        (
+            "0a1b2c3d-0000-4000-8000-000000000001",
+            "2026-12-17T10:30:00.000Z",
+            "stop all but the first",
+        ),
+        (
+            "0a1b2c3d-0000-4000-8000-000000000002",
+            "2099-01-01T00:00:00.000Z",
+            "7: the lamp goes on. And buy milk.",
+        ),
+    ]);
+    let root = case.folder.root();
+    let rows = "| task | owner | state |\n|---|---|---|\n| First | dev-1 | open |\n| Lamp | dev-1 | open |\n";
+    fs::write(root.join("T-0001/plan.md"), rows).expect("a plan");
+    let decision = |id: &str, replaces: &str| {
+        format!(
+            r#"{{"v":1,"kind":"added","id":"{id}","at":"2099-01-01T00:01:00+00:00","said":"2099-01-01T00:00Z","words":"the lamp goes on","settles":"The lamp goes on.","task":"T-0001","source":".tasks/T-0001/intake.md:1"{replaces}}}"#
+        ) + "\n"
+    };
+    fs::create_dir_all(root.join("decisions")).expect("the decisions' folder");
+    let log = decision("P-0001", "") + &decision("P-0002", r#","supersedes":"P-0001""#);
+    fs::write(root.join("decisions/events.jsonl"), log).expect("the decisions");
+
+    let hold = [
+        "staff",
+        "hold",
+        "--body-file",
+        "-",
+        "--except",
+        "T-0001/First",
+    ];
+    assert_eq!(
+        case.co("manager", &hold, "stop all but the first").code,
+        Some(0)
+    );
+    let lets = |id: &str| {
+        case.co(
+            "manager",
+            &["staff", "let", "T-0001/Lamp", "--decision", id],
+            "",
+        )
+    };
+    assert_eq!(lets("P-0001").code, Some(1));
+    let ran = lets("P-0002");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let hold = case.roster().hold.expect("the hold stands");
+    assert!(!hold.holds("T-0001", "Lamp") && !hold.holds("T-0001", "First"));
+}
+
+/// The words of a stop of all but one row.
+const STOP: &str = "stop all but the first";
+
+/// A decision as a line of the ledger tells it.
+struct Ruled<'r> {
+    said: &'r str,
+    at: &'r str,
+    words: &'r str,
+}
+
+impl Case {
+    /// The manager's conversation with [`STOP`] and then `typed`, a plan with two rows, and a daemon that has `words`.
+    fn stopped(typed: &[(&str, &str, &str)], words: Vec<Said>) -> Case {
+        let case = Case::new();
+        case.daemon_of(None, words);
+        let stop = (
+            "0a1b2c3d-0000-4000-8000-000000000001",
+            "2026-12-17T10:30:00.000Z",
+            STOP,
+        );
+        let every: Vec<_> = [stop].into_iter().chain(typed.iter().copied()).collect();
+        case.conversation(&every);
+        let rows = "| task | owner | state |\n|---|---|---|\n| First | dev-1 | open |\n| Lamp | dev-1 | open |\n";
+        fs::write(case.folder.root().join("T-0001/plan.md"), rows).expect("a plan");
+        case
+    }
+
+    /// [`Case::stopped`], with `ruled` as the ledger's one decision.
+    fn ruled(typed: &[(&str, &str, &str)], ruled: &Ruled<'_>) -> Case {
+        let case = Case::stopped(typed, Vec::new());
+        fs::create_dir_all(case.folder.root().join("decisions"))
+            .expect("the decisions' folder");
+        let Ruled { said, at, words } = ruled;
+        let line = format!(
+            r#"{{"v":1,"kind":"added","id":"P-0001","at":"{at}","said":"{said}","words":"{words}","settles":"the lamp goes on","task":"T-0001","source":"chat:20261217","supersedes":"","reach":{{"level":"company","ends":"replaced"}}}}"#
+        ) + "\n";
+        fs::write(case.folder.root().join("decisions/events.jsonl"), line)
+            .expect("the decisions");
+        case
+    }
+
+    /// The stop is written down now, long after its words.
+    fn stops(&self) {
+        let hold = [
+            "staff",
+            "hold",
+            "--body-file",
+            "-",
+            "--except",
+            "T-0001/First",
+        ];
+        assert_eq!(self.co("manager", &hold, STOP).code, Some(0));
+    }
+
+    fn lets(&self) -> Ran {
+        self.co(
+            "manager",
+            &["staff", "let", "T-0001/Lamp", "--decision", "P-0001"],
+            "",
+        )
+    }
+}
+
+/// Words that came into a running turn, as Claude Code writes them, between the stop's words and its line.
+/// Break: count from when the stop was written down.
+#[test]
+fn a_row_goes_on_by_a_decision_said_after_the_stop() {
+    let ruled = Ruled {
+        said: "2026-12-17T10:35Z",
+        at: "2026-12-17T10:36:00+00:00",
+        words: "the lamp goes on",
+    };
+    let case = Case::ruled(&[], &ruled);
+    let log = case
+        .home
+        .path()
+        .join(format!(".claude/projects/-mgr/{CLAUDE}.jsonl"));
+    let queued = r#"{"type":"attachment","uuid":"0a1b2c3d-0000-4000-8000-000000000002","timestamp":"2026-12-17T10:35:21.482Z","isSidechain":false,"attachment":{"type":"queued_command","prompt":[{"type":"text","text":"7: the lamp goes on. And buy milk."},{"type":"text","text":"<system-reminder>a note of the app</system-reminder>"}],"source_uuid":"0a1b2c3d-0000-4000-8000-000000000003","commandMode":"prompt","origin":{"kind":"human"},"timestamp":"2026-12-17T10:35:20.100Z","humanTurn":true}}"#;
+    let typed = fs::read_to_string(&log).expect("the conversation");
+    fs::write(&log, format!("{typed}{queued}\n")).expect("the conversation");
+    case.stops();
+
+    let ran = case.lets();
+
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let hold = case.roster().hold.expect("the hold stands");
+    assert!(!hold.holds("T-0001", "Lamp"));
+}
+
+/// Break: read no prompts for a word from the page, and the stop counts from its line.
+#[test]
+fn a_row_goes_on_by_a_word_from_the_page_said_after_the_stop() {
+    let word = Word::Line {
+        to: member_name("manager"),
+        text: "the lamp goes on".to_owned(),
+    };
+    let case =
+        Case::stopped(&[], vec![said("W-0001", "2026-12-17T10:35:00+00:00", word)]);
+    case.stops();
+
+    let ran = case.co(
+        "manager",
+        &["staff", "let", "T-0001/Lamp", "--word", "W-0001"],
+        "",
+    );
+
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+}
+
+/// Break: take the newest prompt that holds the decision's words, whenever the decision was said.
+#[test]
+fn no_row_goes_on_by_a_decision_said_before_the_stop() {
+    let ruled = Ruled {
+        said: "2026-12-17T10:20Z",
+        at: "2026-12-17T10:21:00+00:00",
+        words: "go on",
+    };
+    let before = (
+        "0a1b2c3d-0000-4000-8000-000000000002",
+        "2026-12-17T10:20:10.000Z",
+        "go on",
+    );
+    let later = (
+        "0a1b2c3d-0000-4000-8000-000000000003",
+        "2099-01-01T00:00:00.000Z",
+        "go on with the other house",
+    );
+    let case = Case::ruled(&[before, later], &ruled);
+    case.stops();
+
+    let ran = case.lets();
+
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+}
+
+/// Break: ask only whether another decision replaced it.
+#[test]
+fn no_row_goes_on_by_a_decision_that_has_ended() {
+    let ruled = Ruled {
+        said: "2099-01-01T00:00Z",
+        at: "2099-01-01T00:01:00+00:00",
+        words: "the lamp goes on",
+    };
+    let typed = (
+        "0a1b2c3d-0000-4000-8000-000000000002",
+        "2099-01-01T00:00:00.000Z",
+        "the lamp goes on",
+    );
+    let case = Case::ruled(&[typed], &ruled);
+    case.stops();
+    let path = case.folder.root().join("decisions/events.jsonl");
+    let ended = r#"{"v":1,"kind":"ended","id":"P-0001","why":"the lamp is sold","by":"manager","at":"2099-01-01T00:02:00+00:00"}"#;
+    let log = fs::read_to_string(&path).expect("the decisions");
+    fs::write(&path, format!("{log}{ended}\n")).expect("the decisions");
+
+    let ran = case.lets();
+
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(ran.err.contains("the lamp is sold"), "{}", ran.err);
 }

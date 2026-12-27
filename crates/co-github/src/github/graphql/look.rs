@@ -3,8 +3,21 @@
 use co_core::Sha;
 use serde::Deserialize;
 
-use crate::github::graphql::{ActivityRaw, Fragment, MergeStateRaw, Nodes, Oid};
-use crate::github::pull_request::{Base, Look, Tips};
+use crate::github::{
+    graphql::{
+        ActivityRaw,
+        Fragment,
+        MergeStateRaw,
+        Newest,
+        Nodes,
+        merge_state::MERGE_BATCH,
+    },
+    pull_request::{
+        Base,
+        Look,
+        Tips,
+    },
+};
 
 /// One PR of `look.graphql`.
 #[derive(Debug, Deserialize)]
@@ -18,17 +31,6 @@ pub(crate) struct LookRaw {
     newest: Nodes<Newest>,
 }
 
-#[derive(Debug, Deserialize)]
-struct Newest {
-    commit: NewestCommit,
-}
-
-#[derive(Debug, Deserialize)]
-struct NewestCommit {
-    oid: Sha,
-    parents: Nodes<Oid>,
-}
-
 impl Fragment for LookRaw {
     const NAME: &'static str = "Look";
     const TEXT: &'static str = concat!(
@@ -36,7 +38,7 @@ impl Fragment for LookRaw {
         include_str!("../../../graphql/activity.graphql"),
         include_str!("../../../graphql/look.graphql")
     );
-    const BATCH: usize = 1;
+    const BATCH: usize = MERGE_BATCH;
 
     fn whole(&self) -> bool {
         self.activity.whole()
@@ -46,19 +48,14 @@ impl Fragment for LookRaw {
 impl Look {
     /// From one PR of the Look fragment; None for a PR with no commit.
     pub(crate) fn of(raw: LookRaw) -> Option<Look> {
-        let newest = raw.newest.nodes.into_iter().next()?.commit;
         let base = Base {
             branch: raw.merge.base_ref_name.clone(),
             tip: raw.base_tip,
         };
         Some(Look {
+            tips: Tips::of(base, raw.newest)?,
             merge: raw.merge.into(),
             activity: raw.activity.into(),
-            tips: Tips {
-                base,
-                head: newest.oid,
-                parents: newest.parents.nodes.into_iter().map(|parent| parent.oid).collect(),
-            },
         })
     }
 }

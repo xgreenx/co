@@ -1,3 +1,8 @@
+# The owner, the company's repository, its GitHub App and its folders.
+# `program` is the repository of `co`'s own code, for `co update`.
+# `public` lists your own repositories that strangers read: what a member writes there or in `program` with `gh` first
+# passes `co names text`.
+
 # The settings every build but `co update`'s takes: the tests', the lane's, and one of a clone without a company.
 sample = true
 
@@ -12,6 +17,7 @@ public = ["ada/co", "ada/co-page"]
 # What co prints; in lower case, the word older rows hold for `owner`.
 name = "Ada"
 login = "ada"
+email = "ada@users.noreply.github.com"
 
 [app]
 # `app/<login>` in gh's answers, `<login>[bot]` in the REST API's.
@@ -27,6 +33,13 @@ work = "company-work"
 [claude]
 # What co starts as Claude Code: a name on PATH, or with a slash a path under the home folder.
 program = "claude"
+# What each claude that signs in as the user starts with, beside its caller's variables. A `~/` at a value's start is the
+# home folder.
+env = { HTTPS_PROXY = "http://127.0.0.1:8080", NODE_EXTRA_CA_CERTS = "~/.proxy/ca.pem" }
+# The model of each claude co starts, each key with its default here: `wake`, a member's session that co wakes; `read`, a
+# helper that reads, sums up and looks things up; `search`, a helper for a plain search; `judge`, the judge of a reply.
+# `co settings check` tells of a model whose price co does not know.
+# models = { wake = "claude-opus-5-6", read = "claude-sonnet-5-5", search = "claude-haiku-5-5", judge = "claude-opus-5-6" }
 
 [launchd]
 prefix = "example.co"

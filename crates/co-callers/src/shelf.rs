@@ -1,0 +1,862 @@
+//! What each commit gave, on disk: one packed file for a commit and the program that read it, with the index or why there
+//! is none.
+
+use crate::{
+    Answer,
+    Asked,
+    Find,
+    Found,
+    Index,
+    Read,
+    Source,
+    Traces,
+    Uses,
+    index::MAKER,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    IfThere as _,
+    PullRequestRef,
+    Refuses,
+    Replace as _,
+    Repo,
+    RunError,
+    Sha,
+};
+use co_sys::OwnFolder as _;
+use flate2::{
+    Compression,
+    read::GzDecoder,
+    write::GzEncoder,
+};
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Read as _,
+        Write as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
+
+/// How long a reading stays that no open request needs: the base of a branch may be as old.
+const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
+/// How many bytes all may take together before one goes that none needs.
+const MOST: u64 = 256 * 1024 * 1024;
+/// How many commits before a change's base the index may be that its lints are compared with.
+const BEHIND: &str = "--max-count=4000";
+/// How long git may take to list commits, or files of one.
+const GIT: Duration = Duration::from_secs(10);
+/// The ending of a file of traces.
+const TRACES: &str = ".json.gz";
+/// The ending of every reading's file, whoever made it.
+const ENDING: &str = ".gz";
+/// The file that names the newest commit of main.
+const MAIN: &str = "main.json";
+/// What programs before this one kept beside the indexes.
+const BEFORE: [&str; 3] = ["missing.json", "heads", "branches"];
+/// The folder of what the heads of strangers' requests gave, a folder for each request.
+const STRANGERS: &str = "strangers";
+/// Why the lints of Rust compare a head with nothing.
+const NO_BASE: &str = "no commit before the branch has an index to compare it with";
+
+/// Why a commit gives no index, whenever this program reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Why {
+    /// The repository holds no code that an index is made of: nobody has to do anything.
+    NoCode,
+    /// What stands in the way, in one sentence.
+    Hindered(String),
+}
+
+impl Display for Why {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::NoCode => f.write_str("this repository holds no Rust code"),
+            Why::Hindered(why) => f.write_str(why),
+        }
+    }
+}
+
+/// Why a commit has no index.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoIndex {
+    /// By the commit itself: no other try gives one.
+    Never(Why),
+    /// By something else, which may pass.
+    NotNow {
+        /// What, in one sentence.
+        why: String,
+        /// When it is tried again.
+        again: Timestamp,
+    },
+}
+
+impl NoIndex {
+    fn into_why(self) -> Why {
+        match self {
+            NoIndex::Never(why) => why,
+            NoIndex::NotNow { why, again } => {
+                Why::Hindered(format!("{why}; the next try is at {again:.0}"))
+            }
+        }
+    }
+}
+
+/// What a commit gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reading {
+    /// An index, which stands behind this.
+    Index {
+        /// What the commit itself keeps the compiler from reading, a clause each, with why.
+        unread: BTreeMap<String, String>,
+    },
+    /// None.
+    None(NoIndex),
+}
+
+/// The first line of a commit's file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    /// For the head of a request, the commit where its branch began, which it is compared with.
+    pub base: Option<Sha>,
+    /// What the commit gave.
+    pub reading: Reading,
+}
+
+impl Note {
+    /// Whether the commit is to be read again at `now`.
+    pub fn is_due(&self, now: Timestamp) -> bool {
+        matches!(&self.reading, Reading::None(NoIndex::NotNow { again, .. }) if *again <= now)
+    }
+
+    /// Whether an index stands behind it.
+    pub fn has_index(&self) -> bool {
+        matches!(self.reading, Reading::Index { .. })
+    }
+}
+
+/// The form of a commit's file.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Written {
+    /// The note as JSON on the first line, and the index behind it.
+    V1(Note),
+}
+
+/// The main branch of a repository.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MainBranch {
+    /// Its newest commit.
+    At(Sha),
+    /// The repository is in no project here, so nothing of it is read: why, in one sentence.
+    Unread(String),
+}
+
+/// The form of the file that tells of it.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum WrittenMain {
+    V1(MainBranch),
+}
+
+/// What a change brings by the lints of Rust, which read the index of its head.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Brought {
+    /// The lints looked.
+    Looked {
+        /// What they find.
+        finds: Vec<Find>,
+        /// The changed files that the compiler did not read, before the change or after it.
+        unread: Vec<String>,
+    },
+    /// The head or its base waits for its build: why, where one failed.
+    NotYet(Option<String>),
+    /// The head has no index or nothing to compare it with: why, in one sentence.
+    Never(String),
+}
+
+/// The file of a reading, in the order in which they were written.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Kept {
+    written: SystemTime,
+    bytes: u64,
+    path: PathBuf,
+}
+
+/// The folder of what each commit of a repository gave, a file for each. This program reads and keeps those that it made.
+#[derive(Clone, Debug)]
+pub struct Shelf {
+    folder: PathBuf,
+    /// The folder of the commits that its heads are compared with, where they are not in this one.
+    bases: Option<PathBuf>,
+    /// Who made what it holds.
+    source: Source,
+}
+
+/// Why the indexes gave no answer.
+#[derive(Debug, thiserror::Error)]
+pub enum ShelfError {
+    /// A file or the folder could not be read or written.
+    #[error("{}: {source}", .path.display())]
+    File {
+        /// Which.
+        path: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// A file is no index.
+    #[error("{} is no index: {source}", .path.display())]
+    Garbled {
+        /// Which.
+        path: PathBuf,
+        /// Why.
+        source: serde_json::Error,
+    },
+    /// Git gave no answer.
+    #[error(transparent)]
+    Git(#[from] RunError),
+}
+
+impl Refuses for ShelfError {}
+
+impl Shelf {
+    /// The indexes of `repo` below `state`: the daemon's folder, or the one of a member that made some by hand. The folder
+    /// `callers` of versions up to 0.8 is not read.
+    pub fn of(state: &Path, repo: &Repo) -> Shelf {
+        Shelf {
+            folder: state.join("indexes").join(repo.to_string()),
+            bases: None,
+            source: Source::Run,
+        }
+    }
+
+    /// What the heads of a stranger's request gave, which tells of this request alone.
+    pub fn stranger_s(&self, number: u64) -> Shelf {
+        Shelf {
+            folder: self.folder.join(STRANGERS).join(number.to_string()),
+            bases: Some(self.folder.clone()),
+            source: self.source,
+        }
+    }
+
+    /// The one that tells of `head` in request `number`: the stranger's, where this one does not know the commit.
+    pub fn telling(self, number: u64, head: &Sha) -> Result<Shelf, ShelfError> {
+        let stranger_s = self.stranger_s(number);
+        let is_stranger_s =
+            self.note(head)?.is_none() && stranger_s.note(head)?.is_some();
+        Ok(if is_stranger_s { stranger_s } else { self })
+    }
+
+    /// The one of the commits that its heads are compared with.
+    fn bases(&self) -> Shelf {
+        Shelf {
+            folder: self.bases.clone().unwrap_or_else(|| self.folder.clone()),
+            bases: None,
+            source: self.source,
+        }
+    }
+
+    /// The same indexes, as ones that a member made by hand.
+    pub fn by_hand(self) -> Shelf {
+        Shelf {
+            source: Source::Member,
+            ..self
+        }
+    }
+
+    /// Whether it has the index of `commit`.
+    pub fn holds(&self, commit: &Sha) -> Result<bool, ShelfError> {
+        Ok(self.note(commit)?.is_some_and(|note| note.has_index()))
+    }
+
+    /// What `commit` gave; none where nobody read it yet.
+    pub fn note(&self, commit: &Sha) -> Result<Option<Note>, ShelfError> {
+        let path = self.path(commit);
+        let Some(mut file) = path.unpacked()? else {
+            return Ok(None);
+        };
+        file.note(&path).map(Some)
+    }
+
+    /// Keeps `index`, that of a request's head where it is compared with `base`.
+    pub fn keep(&self, index: &Index, base: Option<&Sha>) -> Result<(), ShelfError> {
+        let reading = Reading::Index {
+            unread: index.unread.clone(),
+        };
+        self.write(index.commit(), base, reading, index.written())
+    }
+
+    /// Keeps why `commit` has no index.
+    pub fn keep_none(
+        &self,
+        commit: &Sha,
+        base: Option<&Sha>,
+        why: NoIndex,
+    ) -> Result<(), ShelfError> {
+        self.write(commit, base, Reading::None(why), Ok(Vec::new()))
+    }
+
+    fn write(
+        &self,
+        commit: &Sha,
+        base: Option<&Sha>,
+        reading: Reading,
+        index: serde_json::Result<Vec<u8>>,
+    ) -> Result<(), ShelfError> {
+        self.folder.make_own().map_err(failed(&self.folder))?;
+        let path = self.path(commit);
+        let note = Written::V1(Note {
+            base: base.cloned(),
+            reading,
+        });
+        let mut bytes = serde_json::to_vec(&note).map_err(garbled(&path))?;
+        bytes.push(b'\n');
+        bytes.extend(index.map_err(garbled(&path))?);
+        path.pack(&bytes)
+    }
+
+    /// Keeps what the main branch is.
+    pub fn keep_main(&self, main: &MainBranch) -> Result<(), ShelfError> {
+        if self.main()?.as_ref() == Some(main) {
+            return Ok(());
+        }
+        self.folder.make_own().map_err(failed(&self.folder))?;
+        let path = self.folder.join(MAIN);
+        let text =
+            serde_json::to_vec(&WrittenMain::V1(main.clone())).map_err(garbled(&path))?;
+        path.replace_with(&text).map_err(failed(&path))
+    }
+
+    /// What the main branch is; none where nobody looked yet.
+    pub fn main(&self) -> Result<Option<MainBranch>, ShelfError> {
+        let path = self.folder.join(MAIN);
+        let Some(text) = fs::read(&path).if_there().map_err(failed(&path))? else {
+            return Ok(None);
+        };
+        let WrittenMain::V1(main) =
+            serde_json::from_slice(&text).map_err(garbled(&path))?;
+        Ok(Some(main))
+    }
+
+    /// Why `commit` has no index: by its own reading, or by what holds for the whole repository. None where nobody read it
+    /// yet.
+    pub fn why(&self, commit: &Sha) -> Result<Option<Why>, ShelfError> {
+        if let Some(note) = self.note(commit)? {
+            return Ok(match note.reading {
+                Reading::Index { .. } => None,
+                Reading::None(why) => Some(why.into_why()),
+            });
+        }
+        let bases = self.bases();
+        let newest = match bases.main()? {
+            None => return Ok(None),
+            Some(MainBranch::Unread(why)) => return Ok(Some(Why::Hindered(why))),
+            Some(MainBranch::At(newest)) => bases.note(&newest)?,
+        };
+        let no_code = Reading::None(NoIndex::Never(Why::NoCode));
+        Ok(newest
+            .filter(|newest| newest.reading == no_code)
+            .map(|_| Why::NoCode))
+    }
+
+    /// Lets go of what another program made, and of the readings that are too old or beyond the room. The newest one of
+    /// main stays, and so does what the requests at `heads` need, and those of `strangers` by their numbers: their own, and
+    /// those that they are compared with.
+    pub fn keep_only(
+        &self,
+        heads: &BTreeSet<Sha>,
+        strangers: &BTreeMap<u64, Sha>,
+    ) -> Result<(), ShelfError> {
+        for name in BEFORE {
+            let path = self.folder.join(name);
+            let gone = match path.is_dir() {
+                true => fs::remove_dir_all(&path),
+                false => fs::remove_file(&path),
+            };
+            gone.if_there().map_err(failed(&path))?;
+        }
+        let ending = Shelf::ending();
+        for (name, path) in self.folder.files()? {
+            if name.ends_with(ENDING) && !name.ends_with(&ending) {
+                fs::remove_file(&path).if_there().map_err(failed(&path))?;
+            }
+        }
+        let mut needed = heads.clone();
+        for head in heads {
+            needed.extend(self.note(head)?.and_then(|note| note.base));
+        }
+        needed.extend(self.keep_strangers(strangers)?);
+        if let Some(MainBranch::At(newest)) = self.main()? {
+            needed.insert(newest);
+        }
+        let (stay, mut may_go): (Vec<_>, Vec<_>) = self
+            .kept()?
+            .into_iter()
+            .partition(|(commit, _)| needed.contains(commit));
+        let mut bytes: u64 = stay.iter().map(|(_, one)| one.bytes).sum();
+        may_go.sort_unstable_by(|(_, one), (_, other)| other.cmp(one));
+        let since = SystemTime::now().checked_sub(KEPT);
+        for (_, one) in may_go {
+            bytes += one.bytes;
+            if bytes > MOST || since.is_some_and(|since| one.written < since) {
+                fs::remove_file(&one.path)
+                    .if_there()
+                    .map_err(failed(&one.path))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets go of what the strangers' requests gave, but for the head of each that is open, and answers with the commits that
+    /// those are compared with.
+    fn keep_strangers(&self, open: &BTreeMap<u64, Sha>) -> Result<Vec<Sha>, ShelfError> {
+        let mut bases = Vec::new();
+        for (name, folder) in self.folder.join(STRANGERS).files()? {
+            let request = name.parse::<u64>().ok();
+            let head = request.and_then(|number| Some((number, open.get(&number)?)));
+            let Some((number, head)) = head else {
+                fs::remove_dir_all(&folder)
+                    .if_there()
+                    .map_err(failed(&folder))?;
+                continue;
+            };
+            let shelf = self.stranger_s(number);
+            let stays = shelf.path(head);
+            for (_, path) in folder.files()? {
+                if path != stays {
+                    fs::remove_file(&path).if_there().map_err(failed(&path))?;
+                }
+            }
+            bases.extend(shelf.note(head)?.and_then(|note| note.base));
+        }
+        Ok(bases)
+    }
+
+    /// What `asked` reaches, by the index of its head.
+    pub fn reaches(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Answer, ShelfError> {
+        let before = self.bases().read(&asked.base)?;
+        Ok(match self.read(&asked.head)? {
+            Some(index) => {
+                Answer::Reaches(index.reaches(asked, before.as_ref(), runner)?)
+            }
+            None => Answer::NoIndex {
+                head: asked.head.clone(),
+                why: self.why(&asked.head)?,
+            },
+        })
+    }
+
+    /// Where the names are used that `change` takes away or alters, by the indexes of its base, else of the nearest commit
+    /// before that, and of its head.
+    pub fn uses(
+        &self,
+        change: &Uses<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Found, ShelfError> {
+        let asked = Asked {
+            clone: change.clone,
+            base: change.base.clone(),
+            head: change.head.clone(),
+        };
+        let Some(after) = self.read(change.head)? else {
+            let why = self.why(change.head)?.map_or_else(
+                || "its last commit is not built yet".to_owned(),
+                |why| why.to_string(),
+            );
+            return Ok(change.found(Read::Not(&why), runner)?);
+        };
+        let bases = self.bases();
+        let before = match bases.read(change.base)? {
+            None => bases.before(&asked, runner)?,
+            before => before,
+        };
+        let read = match &before {
+            Some(before) => Read::Compiled {
+                before,
+                after: &after,
+            },
+            None => Read::Not(NO_BASE),
+        };
+        Ok(change.found(read, runner)?)
+    }
+
+    /// Every way between what `asked` changes and the entry points, by the same index; none without one.
+    pub fn traces(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Traces>, ShelfError> {
+        let Some(index) = self.read(&asked.head)? else {
+            return Ok(None);
+        };
+        let before = self.bases().read(&asked.base)?;
+        Ok(Some(index.traces(asked, before.as_ref(), runner)?))
+    }
+
+    /// What the change of `asked` to the files `touched` brings by the lints of Rust.
+    pub fn brings(
+        &self,
+        asked: &Asked<'_>,
+        touched: &BTreeSet<&str>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Brought, ShelfError> {
+        let waits = |note: Note| match note.reading {
+            Reading::None(why @ NoIndex::NotNow { .. }) => Some(why.into_why()),
+            _ => None,
+        };
+        let Some(head) = self.read(&asked.head)? else {
+            return Ok(match self.note(&asked.head)?.map(|note| note.reading) {
+                Some(Reading::None(NoIndex::Never(why))) => {
+                    Brought::Never(why.to_string())
+                }
+                Some(Reading::None(why)) => {
+                    Brought::NotYet(Some(why.into_why().to_string()))
+                }
+                Some(Reading::Index { .. }) => Brought::NotYet(None),
+                None => self
+                    .why(&asked.head)?
+                    .map_or(Brought::NotYet(None), |why| Brought::Never(why.to_string())),
+            });
+        };
+        let bases = self.bases();
+        let base = match bases.read(&asked.base)? {
+            None => {
+                if let Some(why) = bases.note(&asked.base)?.and_then(waits) {
+                    return Ok(Brought::NotYet(Some(format!(
+                        "the commit where the branch began: {why}"
+                    ))));
+                }
+                bases.before(asked, runner)?
+            }
+            index => index,
+        };
+        let brought = base.and_then(|base| Some((head.brings(&base, touched)?, base)));
+        let Some((mut finds, base)) = brought else {
+            return Ok(Brought::Never(NO_BASE.to_owned()));
+        };
+        // An older base has the calls that others took out since.
+        if *base.commit() != asked.base {
+            finds.retain(|find| touched.contains(find.file.as_str()));
+        }
+        let new = asked.unread_by(&base, touched, runner)?;
+        // What was not read before the change may have stood there.
+        finds.retain(|find| !new.contains(&find.file));
+        let mut unread = asked.unread_by(&head, touched, runner)?;
+        unread.extend(new);
+        Ok(Brought::Looked {
+            finds,
+            unread: unread.into_iter().collect(),
+        })
+    }
+
+    /// The index of the nearest commit before the base that has one.
+    fn before(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Index>, ShelfError> {
+        let kept = self.kept()?;
+        if kept.is_empty() {
+            return Ok(None);
+        }
+        let args = ["rev-list", BEHIND, asked.base.as_str(), "--"];
+        let before = runner
+            .run(
+                &Command::git(args, GIT)
+                    .cwd(asked.clone)
+                    .env(Env::current().real().for_repo()),
+            )?
+            .checked()?;
+        let before = String::from_utf8_lossy(&before.stdout).into_owned();
+        let mut commits = before.lines().filter_map(|line| line.parse::<Sha>().ok());
+        // Those that gave none are few.
+        commits
+            .by_ref()
+            .filter(|commit| kept.contains_key(commit))
+            .find_map(|commit| self.read(&commit).transpose())
+            .transpose()
+    }
+
+    /// The index of `commit`; none where none is kept.
+    fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
+        let path = self.path(commit);
+        let Some(mut file) = path.unpacked()? else {
+            return Ok(None);
+        };
+        if !file.note(&path)?.has_index() {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(failed(&path))?;
+        let index = Index::read(&bytes).map_err(garbled(&path))?;
+        let source = self.source;
+        Ok(Some(Index { source, ..index }))
+    }
+
+    fn path(&self, commit: &Sha) -> PathBuf {
+        self.folder.join(format!("{commit}{}", Shelf::ending()))
+    }
+
+    /// The ending of a file that this program made.
+    fn ending() -> String {
+        format!(".{MAKER}{ENDING}")
+    }
+
+    /// The files that this program made, by their commits.
+    fn kept(&self) -> Result<BTreeMap<Sha, Kept>, ShelfError> {
+        let mut kept = BTreeMap::new();
+        for (name, path) in self.folder.files()? {
+            let commit = name
+                .strip_suffix(&Shelf::ending())
+                .and_then(|commit| commit.parse::<Sha>().ok());
+            if let Some(commit) = commit
+                && let Some(about) =
+                    fs::metadata(&path).if_there().map_err(failed(&path))?
+            {
+                let kept_one = Kept {
+                    written: about.modified().map_err(failed(&path))?,
+                    bytes: about.len(),
+                    path,
+                };
+                kept.insert(commit, kept_one);
+            }
+        }
+        Ok(kept)
+    }
+}
+
+/// The traces of a pull request, one file for each head it had. They stay once it is merged, so that a later fault can be
+/// held against them.
+#[derive(Clone, Debug)]
+pub struct TraceShelf(PathBuf);
+
+impl TraceShelf {
+    /// Those of `pr` below `state`, the folder of what co keeps between runs.
+    pub fn of(state: &Path, pr: &PullRequestRef) -> TraceShelf {
+        TraceShelf(
+            state
+                .join("traces")
+                .join(pr.repo.to_string())
+                .join(pr.number.to_string()),
+        )
+    }
+
+    /// Keeps `traces` for good.
+    pub fn keep(&self, traces: &Traces) -> Result<(), ShelfError> {
+        self.0.make_own().map_err(failed(&self.0))?;
+        let path = self.path(&traces.head);
+        let bytes = traces.written().map_err(garbled(&path))?;
+        path.pack(&bytes)
+    }
+
+    /// Whether those of `head` are kept.
+    pub fn holds(&self, head: &Sha) -> Result<bool, ShelfError> {
+        let path = self.path(head);
+        path.try_exists().map_err(failed(&path))
+    }
+
+    /// Those of `head`; none where they are not kept.
+    pub fn read(&self, head: &Sha) -> Result<Option<Traces>, ShelfError> {
+        self.path(head).unpack(Traces::read)
+    }
+
+    /// Those kept last; none where none are.
+    pub fn newest(&self) -> Result<Option<Traces>, ShelfError> {
+        let mut newest: Option<(SystemTime, PathBuf)> = None;
+        for (name, path) in self.0.files()? {
+            if name.ends_with(TRACES)
+                && let Some(about) =
+                    fs::metadata(&path).if_there().map_err(failed(&path))?
+            {
+                let written = about.modified().map_err(failed(&path))?;
+                newest = newest.max(Some((written, path)));
+            }
+        }
+        Ok(newest
+            .map(|(_, path)| path.unpack(Traces::read))
+            .transpose()?
+            .flatten())
+    }
+
+    fn path(&self, head: &Sha) -> PathBuf {
+        self.0.join(format!("{head}{TRACES}"))
+    }
+}
+
+/// A packed file as it is read.
+type Unpacked = BufReader<GzDecoder<File>>;
+
+/// The first line of a reading's file.
+trait Noted {
+    /// Reads it from the file `path`.
+    fn note(&mut self, path: &Path) -> Result<Note, ShelfError>;
+}
+
+impl Noted for Unpacked {
+    fn note(&mut self, path: &Path) -> Result<Note, ShelfError> {
+        let mut line = Vec::new();
+        self.read_until(b'\n', &mut line).map_err(failed(path))?;
+        let Written::V1(note) = serde_json::from_slice(&line).map_err(garbled(path))?;
+        Ok(note)
+    }
+}
+
+/// What a change does to files that an index should tell of.
+trait Unread {
+    /// The Rust files of `touched` that stand in the commit of `index`, one of its two, and that the compiler did not read
+    /// there.
+    fn unread_by(
+        &self,
+        index: &Index,
+        touched: &BTreeSet<&str>,
+        runner: &dyn CommandRunner,
+    ) -> Result<BTreeSet<String>, ShelfError>;
+}
+
+impl Unread for Asked<'_> {
+    fn unread_by(
+        &self,
+        index: &Index,
+        touched: &BTreeSet<&str>,
+        runner: &dyn CommandRunner,
+    ) -> Result<BTreeSet<String>, ShelfError> {
+        let is_read = |file: &str| {
+            index
+                .files
+                .as_ref()
+                .is_none_or(|files| files.contains(file))
+        };
+        let missed: Vec<&str> = touched
+            .iter()
+            .copied()
+            .filter(|file| file.ends_with(".rs") && !is_read(file))
+            .collect();
+        if missed.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let commit = index.commit().as_str();
+        let words = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--full-tree",
+            commit,
+            "--",
+        ];
+        let there = runner
+            .run(
+                &Command::git(words.into_iter().chain(missed), GIT)
+                    .cwd(self.clone)
+                    .env(Env::current().real().for_repo()),
+            )?
+            .checked()?;
+        let there = String::from_utf8_lossy(&there.stdout);
+        Ok(there.split_terminator('\0').map(str::to_owned).collect())
+    }
+}
+
+/// A folder of packed files, or one of them.
+trait Packed {
+    /// What the folder holds, each with its name; nothing where there is no folder.
+    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError>;
+
+    /// Writes `bytes`.
+    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError>;
+
+    /// Opens it; none where there is no file.
+    fn unpacked(&self) -> Result<Option<Unpacked>, ShelfError>;
+
+    /// What `read` reads there; none where there is no file.
+    fn unpack<T>(
+        &self,
+        read: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+    ) -> Result<Option<T>, ShelfError>;
+}
+
+impl Packed for PathBuf {
+    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError> {
+        let Some(files) = fs::read_dir(self).if_there().map_err(failed(self))? else {
+            return Ok(Vec::new());
+        };
+        files
+            .map(|file| {
+                let file = file.map_err(failed(self))?;
+                Ok((file.file_name().to_string_lossy().into_owned(), file.path()))
+            })
+            .collect()
+    }
+
+    fn pack(&self, bytes: &[u8]) -> Result<(), ShelfError> {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+        let packed = packed.write_all(bytes).and_then(|()| packed.finish());
+        self.replace_with(&packed.map_err(failed(self))?)
+            .map_err(failed(self))
+    }
+
+    fn unpacked(&self) -> Result<Option<Unpacked>, ShelfError> {
+        let file = File::open(self).if_there().map_err(failed(self))?;
+        Ok(file.map(|file| BufReader::new(GzDecoder::new(file))))
+    }
+
+    fn unpack<T>(
+        &self,
+        read: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+    ) -> Result<Option<T>, ShelfError> {
+        let Some(mut file) = self.unpacked()? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(failed(self))?;
+        read(&bytes).map(Some).map_err(garbled(self))
+    }
+}
+
+/// The error of the file `path`.
+fn failed(path: &Path) -> impl FnOnce(io::Error) -> ShelfError {
+    let path = path.to_owned();
+    move |source| ShelfError::File { path, source }
+}
+
+/// The error of the file `path`, whose text is not what stands there.
+fn garbled(path: &Path) -> impl FnOnce(serde_json::Error) -> ShelfError {
+    let path = path.to_owned();
+    move |source| ShelfError::Garbled { path, source }
+}

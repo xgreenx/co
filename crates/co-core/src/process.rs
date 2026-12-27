@@ -10,37 +10,92 @@ mod darwin;
 mod launcher;
 #[cfg(target_os = "linux")]
 mod linux;
+mod others;
 mod own;
 mod run;
+mod said;
 mod sessions;
 mod start;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::env;
-use std::ffi::{OsStr, OsString};
-use std::fmt;
-use std::fs;
-use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    env,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fmt,
+    fs,
+    io::{
+        self,
+        Read,
+    },
+    os::unix::fs::PermissionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
 use regex::Regex;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 
-use crate::lenient::Lenient;
-use crate::pattern;
+use crate::{
+    lenient::Lenient,
+    pattern,
+};
 
-pub use launcher::{CliTokens, LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
-pub use own::{HoldError, Own, Owned};
-pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
-pub use sessions::{Attendance, Presence, Sessions, SessionsError, Wakes};
+pub use launcher::{
+    CliTokens,
+    LauncherRecord,
+    LauncherRoots,
+    LimitWindow,
+    PlanLimit,
+};
+pub use others::{
+    OthersClone,
+    SANDBOX,
+    UNSTARTED,
+};
+pub use own::{
+    HoldError,
+    Own,
+    Owned,
+};
+pub use run::{
+    Command,
+    CommandRunner,
+    Done,
+    Exited,
+    RunError,
+    System,
+};
+pub use said::Say;
+pub use sessions::{
+    Attendance,
+    Presence,
+    Sessions,
+    SessionsError,
+    Wakes,
+};
 pub use start::ProcessStart;
 
 use jiff::tz::TimeZone;
 
+/// The variable claude sets in every process it starts, so a claude started inside another one carries it.
+pub const CLAUDE_CHILD: &str = "CLAUDECODE";
+
 /// The executable of Claude Code as installed: the desktop app's, the native build, or `claude`.
-static CLAUDE_EXE: LazyLock<Regex> = pattern!(r"/\.claude/remote/ccd-cli/[^/]+$|/claude/versions/[^/]+$|/claude$");
+static CLAUDE_EXE: LazyLock<Regex> =
+    pattern!(r"/\.claude/remote/ccd-cli/[^/]+$|/claude/versions/[^/]+$|/claude$");
 
 /// The variable the desktop app starts a claude with: the member its session is.
 pub const HOST_SESSION: &str = "CLAUDE_CODE_HOST_SESSION_ID";
@@ -79,7 +134,9 @@ const REPOSITORY: [&str; 15] = [
 ];
 
 /// A process id.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct Pid(pub i32);
 
 /// A process as this user may read it.
@@ -152,11 +209,27 @@ impl Proc {
     /// Whether the executable the kernel names is Claude Code as installed, or node running the npm package.
     pub fn is_claude(&self) -> bool {
         CLAUDE_EXE.is_match(&self.exe)
-            || Path::new(&self.exe).file_name().is_some_and(|n| n == "node")
+            || Path::new(&self.exe)
+                .file_name()
+                .is_some_and(|n| n == "node")
                 && self
                     .argv
                     .get(1)
                     .is_some_and(|a| a.ends_with("@anthropic-ai/claude-code/cli.js"))
+    }
+
+    /// Whether another claude started the claude next above in `chain`, a process and its ancestors: one stands above it,
+    /// or it started with [`CLAUDE_CHILD`], which it keeps when the shell between them is gone. None where its
+    /// environment does not read, which tells neither.
+    pub fn nested(chain: &[Proc]) -> Option<bool> {
+        let mut claudes = chain.iter().filter(|proc| proc.is_claude());
+        let Some(own) = claudes.next() else {
+            return Some(false);
+        };
+        if claudes.next().is_some() {
+            return Some(true);
+        }
+        own.env.as_ref().map(|env| env.contains_key(CLAUDE_CHILD))
     }
 }
 
@@ -209,8 +282,11 @@ pub struct FormerName {
 
 impl FormerName {
     /// The names a record lists, none for a list of another shape.
-    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<FormerName>, D::Error> {
-        Lenient::deserialize(deserializer).map(|names| names.into_option().unwrap_or_default())
+    fn known<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<FormerName>, D::Error> {
+        Lenient::deserialize(deserializer)
+            .map(|names| names.into_option().unwrap_or_default())
     }
 }
 
@@ -225,10 +301,16 @@ impl SessionRecords {
     }
 
     /// The Claude conversations the records of `member`'s processes name ([`SessionRecord::conversations`]).
-    pub fn conversations_of(&self, member: &str) -> Result<BTreeSet<String>, SessionsError> {
+    pub fn conversations_of(
+        &self,
+        member: &str,
+    ) -> Result<BTreeSet<String>, SessionsError> {
         let records = self.all()?.0;
         let mine = records.iter().filter(|record| record.runs_for(member));
-        Ok(mine.flat_map(SessionRecord::conversations).map(str::to_owned).collect())
+        Ok(mine
+            .flat_map(SessionRecord::conversations)
+            .map(str::to_owned)
+            .collect())
     }
 
     /// The outermost process in `chain` that runs the claude program and whose own record names its pid and the
@@ -236,7 +318,9 @@ impl SessionRecords {
     fn outermost<'a>(&self, chain: &'a [Proc]) -> Option<(&'a Proc, SessionRecord)> {
         chain.iter().rev().find_map(|p| {
             let record = self.record(p.pid)?;
-            let own = p.is_claude() && record.pid == Some(p.pid.0) && record.started_at(p.since);
+            let own = p.is_claude()
+                && record.pid == Some(p.pid.0)
+                && record.started_at(p.since);
             own.then_some((p, record))
         })
     }
@@ -264,17 +348,9 @@ impl SessionRecords {
         Some((headless.clone(), Some(headless)))
     }
 
-    /// These records with the harness members' launchers, which name the callers no Claude Code process runs above.
-    pub fn with_launchers(self, launchers: LauncherRoots) -> Callers {
-        Callers {
-            records: self,
-            launchers,
-        }
-    }
-
-    /// The Claude conversation the outermost Claude Code process in `chain` runs: the id its `--resume` or
-    /// `--session-id` names, else its own record's; none when the two name two conversations.
-    pub fn conversation(&self, chain: &[Proc]) -> Option<String> {
+    /// The conversation of the outermost claude in `chain`: its flag's, else its record's. A `/clear` changes only the
+    /// record, a file the user can write: it then counts where `began`, the staff log's last, names the same one.
+    pub fn conversation(&self, chain: &[Proc], began: Option<&str>) -> Option<String> {
         let (p, record) = self.outermost(chain)?;
         let given = |a: &&str| !a.is_empty();
         let argv = p
@@ -283,30 +359,12 @@ impl SessionRecords {
             .or_else(|| p.flag("--session-id").filter(given));
         let recorded = record.session_id.filter(|r| !r.is_empty());
         match (argv, recorded) {
-            (Some(a), Some(r)) if a != r => None,
+            (Some(a), Some(r)) if a != r => {
+                began.is_some_and(|began| began == r).then_some(r)
+            }
             (Some(a), _) => Some(a.to_owned()),
             (None, r) => r,
         }
-    }
-}
-
-/// Who runs a process: the Claude Code session above it, else the harness member whose launcher it descends from.
-#[derive(Clone)]
-pub struct Callers {
-    /// The records Claude Code keeps of its running claudes.
-    pub records: SessionRecords,
-    /// The harness members' launchers.
-    pub launchers: LauncherRoots,
-}
-
-impl Callers {
-    /// The session id and Claude session id of `chain`'s caller: the outermost Claude Code process's
-    /// ([`SessionRecords::claude_session`]), else the session of the harness member whose launcher is an ancestor
-    /// ([`LauncherRoots::session`]), which runs no Claude conversation.
-    pub fn session(&self, chain: &[Proc]) -> Option<(String, Option<String>)> {
-        self.records
-            .claude_session(chain)
-            .or_else(|| self.launchers.session(chain).map(|id| (id, None)))
     }
 }
 
@@ -325,12 +383,6 @@ impl fmt::Debug for Env {
 }
 
 impl Env {
-    /// This environment for a claude that attaches no files.
-    pub fn attaching_nothing(mut self) -> Env {
-        self.0.insert("CLAUDE_CODE_DISABLE_ATTACHMENTS".into(), "1".into());
-        self
-    }
-
     /// This process's environment, a variable that is not UTF-8 included.
     pub fn current() -> Env {
         Env(env::vars_os().collect())
@@ -342,16 +394,14 @@ impl Env {
         self.real_with(&developer.join("usr/bin"))
     }
 
-    /// PATH without the folders that hold a company shim, which would judge co's own gh and git again; and `tools`,
+    /// PATH without the folders that hold a company shim, which would judge co's own calls again; and `tools`,
     /// where it holds a git, once and right before `/usr/bin`, so git starts without the system's stub.
     pub fn real_with(mut self, tools: &Path) -> Env {
-        let path = self
-            .0
-            .get(OsStr::new("PATH"))
-            .cloned()
-            .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        let path = self.0.get(OsStr::new("PATH")).cloned();
+        let path = path.unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
+        let shims = ["gh", "git", "cargo", "forge", "docker"];
         let mut dirs: Vec<PathBuf> = env::split_paths(&path)
-            .filter(|d| !["gh", "git"].iter().any(|t| d.join(t).is_shim()))
+            .filter(|d| !shims.iter().any(|t| d.join(t).is_shim()))
             .collect();
         let system = dirs.iter().position(|d| d == Path::new(SYSTEM_BIN));
         if let Some(system) = system
@@ -373,51 +423,72 @@ impl Env {
 
     /// The environment for a git whose repository is the folder co names, whatever the caller's names.
     pub fn for_repo(mut self) -> Env {
-        self.0.retain(|name, _| !REPOSITORY.iter().any(|r| name == r));
+        self.0
+            .retain(|name, _| !REPOSITORY.iter().any(|r| name == r));
         self
     }
 
     /// The environment for a git that reads the settings of the repository it runs in alone, none of the user's or the
     /// system's, and that asks nobody for a password.
     pub fn own_git(mut self) -> Env {
-        let kept = |name: &OsStr| !name.to_str().is_some_and(|name| name.starts_with("GIT_")) && name != "SSH_ASKPASS";
+        let kept = |name: &OsStr| {
+            !name.to_str().is_some_and(|name| name.starts_with("GIT_"))
+                && name != "SSH_ASKPASS"
+        };
         self.0.retain(|name, _| kept(name));
         let set = [
             ("GIT_CONFIG_GLOBAL", "/dev/null"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
             ("GIT_TERMINAL_PROMPT", "0"),
         ];
-        self.0.extend(set.map(|(name, value)| (name.into(), value.into())));
+        self.0
+            .extend(set.map(|(name, value)| (name.into(), value.into())));
         self
     }
 
     /// The environment for a gh that acts as its own stored login: without the tokens gh takes over it.
     pub fn without_tokens(mut self) -> Env {
-        self.0.retain(|name, _| !GH_TOKENS.iter().any(|token| name == token));
+        self.0
+            .retain(|name, _| !GH_TOKENS.iter().any(|token| name == token));
         self
     }
 
     /// The environment for a gh that acts with `token` in place of its own stored login.
     pub fn with_token(self, token: &str) -> Env {
         let mut env = self.without_tokens();
-        env.0.insert(OsString::from("GH_TOKEN"), OsString::from(token));
+        env.0
+            .insert(OsString::from("GH_TOKEN"), OsString::from(token));
         env
     }
 
     /// The first `tool` on this PATH that is not a company shim, a relative entry read from `cwd`.
     pub fn which_real(&self, tool: &str, cwd: &Path) -> Option<PathBuf> {
-        self.on_path(tool, cwd).find(|candidate| !candidate.is_shim())
+        self.on_path(tool, cwd)
+            .find(|candidate| !candidate.is_shim())
     }
 
     /// Each program `tool` on this PATH in its order, a relative entry read from `cwd`.
-    pub(crate) fn on_path(&self, tool: &str, cwd: &Path) -> impl Iterator<Item = PathBuf> {
-        let folders = self.0.get(OsStr::new("PATH")).into_iter().flat_map(env::split_paths);
+    pub(crate) fn on_path(
+        &self,
+        tool: &str,
+        cwd: &Path,
+    ) -> impl Iterator<Item = PathBuf> {
+        let folders = self
+            .0
+            .get(OsStr::new("PATH"))
+            .into_iter()
+            .flat_map(env::split_paths);
         let candidates = folders.map(move |d| {
-            cwd.join(if d.as_os_str().is_empty() { Path::new(".") } else { &d })
-                .join(tool)
+            cwd.join(if d.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                &d
+            })
+            .join(tool)
         });
         candidates.filter(|candidate| {
-            fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            fs::metadata(candidate)
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
     }
 
@@ -425,19 +496,21 @@ impl Env {
     /// that has none.
     pub fn real_tool(&self, tool: &str, cwd: &Path) -> PathBuf {
         let real = self.clone().real();
-        real.which_real(tool, cwd).unwrap_or_else(|| PathBuf::from(tool))
+        real.which_real(tool, cwd)
+            .unwrap_or_else(|| PathBuf::from(tool))
     }
 }
 
 /// A program's file.
-trait Program {
+pub trait Program {
     /// Its first bytes, 256 at most.
     fn head(&self) -> io::Result<Vec<u8>>;
 
     /// Whether it is a company shim; one this user cannot read is none.
     fn is_shim(&self) -> bool {
         let head = self.head().unwrap_or_default();
-        head.windows(SHIM_MARKER.len()).any(|bytes| bytes == SHIM_MARKER)
+        head.windows(SHIM_MARKER.len())
+            .any(|bytes| bytes == SHIM_MARKER)
     }
 }
 

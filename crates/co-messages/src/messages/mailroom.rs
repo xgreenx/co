@@ -4,49 +4,148 @@
 //! edited, added or removed outside the daemon stops the next start at that line. The chain has no key: a writer that
 //! recomputes it from the edited line on passes, and keeping other writers out of the folder is what stops one.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read as _, Write as _};
-use std::iter;
-use std::os::unix::fs::FileExt as _;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+mod merging;
 
-use crate::messages::{Came, TakenOff, WatcherNotice};
-use co_core::details::Details;
-use co_core::{
-    At, ChatTaskId, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    fmt,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Read as _,
+        Write as _,
+    },
+    iter,
+    os::unix::fs::FileExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
-use co_github::Act;
-use co_store::Need;
-use co_store::store::CURRENT;
-use co_sys::{FileLock, OwnFolder as _};
-use jiff::civil::Date;
-use sha2::{Digest, Sha256};
+
+use crate::messages::{
+    Came,
+    TakenOff,
+    WatcherNotice,
+};
+use co_core::{
+    At,
+    ChatTaskId,
+    PullRequestRef,
+    QuestionId,
+    Refuses,
+    RunRef,
+    Sha,
+    TaskId,
+    WATCHER,
+    WordId,
+    details::Details,
+};
+use co_github::{
+    Act,
+    RunStand,
+};
+use co_store::{
+    Need,
+    by_id::ById,
+    store::CURRENT,
+};
+use co_sys::{
+    FileLock,
+    OwnFolder as _,
+};
+
+use memchr::memmem::Finder;
+use sha2::{
+    Digest,
+    Sha256,
+};
 use thiserror::Error;
 
-use super::by_id::ById;
-use super::ended::{EndedBy, EndedItem};
-use super::inbox::{Ask, Inbox};
-use super::lately::Lately;
-use super::lists::KeptList;
-use super::presses::{PressedAct, Presses};
-use super::questions::{Open, Questions};
-use super::recent::Recent;
-use super::record::{
-    Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, MergeLine, Merged,
-    MessageId, Met, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling, Switch, Until, Wake,
+use super::{
+    ended::{
+        EndedBy,
+        EndedItem,
+    },
+    inbox::{
+        Ask,
+        Inbox,
+    },
+    lately::Lately,
+    lists::KeptList,
+    orders::Orders,
+    presses::{
+        PressedAct,
+        Presses,
+    },
+    questions::{
+        Open,
+        Questions,
+    },
+    recent::Recent,
+    record::{
+        Awaited,
+        AwaitedDone,
+        AwaitedJoined,
+        AwaitedLater,
+        AwaitedRunDone,
+        Ending,
+        Genesis,
+        Imported,
+        KindOf,
+        MergeLine,
+        Merged,
+        MessageId,
+        Met,
+        OrderStarted,
+        Parked,
+        Read,
+        Record,
+        RunEnded,
+        RunEnding,
+        Sent,
+        Settled,
+        Settling,
+        Switch,
+        Until,
+        Wake,
+    },
+    self_merges::SelfMerges,
+    shown::DecisionsShown,
+    stops::Stops,
+    taken::{
+        Marks,
+        Taken,
+    },
+    traffic::Traffic,
 };
-use super::self_merges::{SelfMerges, StartedMerge};
-use super::shown::DecisionsShown;
-use super::stops::Stops;
-use super::taken::{Marks, Taken};
-use super::traffic::Traffic;
-use crate::awaited::{Item, NotListed};
-use crate::envelope::{Prompting, Seq};
-use crate::files::Sum;
-use crate::queue::ReviewAsk;
+use crate::{
+    awaited::{
+        Item,
+        NotListed,
+    },
+    envelope::{
+        Prompting,
+        Seq,
+    },
+    files::Sum,
+    queue::ReviewAsk,
+};
 
 /// The genesis line, written whole before it becomes the daemon's file.
 const GENESIS: &str = "genesis.jsonl";
@@ -60,6 +159,8 @@ const CHAIN_KEY: &str = ", \"chain\": \"";
 const CHAIN_HEX: usize = 64;
 /// How long the chain's part of a line is, from its key to the line's closing brace.
 const CHAIN_PART: usize = CHAIN_KEY.len() + CHAIN_HEX + "\"}".len();
+/// How much of a file a read from its end holds at a time, in bytes.
+const BLOCK: u64 = 1 << 20;
 
 /// The messages log and every member's part of it.
 #[derive(Debug)]
@@ -113,7 +214,9 @@ pub enum MailroomError {
         source: serde_json::Error,
     },
     /// A message's line is not the one the daemon read: some hand edited it or cut the file short since.
-    #[error("{path} line {line}: not the line the daemon read; a line was edited or cut outside the daemon")]
+    #[error(
+        "{path} line {line}: not the line the daemon read; a line was edited or cut outside the daemon"
+    )]
     Rewritten {
         /// The file.
         path: PathBuf,
@@ -121,7 +224,9 @@ pub enum MailroomError {
         line: usize,
     },
     /// A line's chain is not the hash of the line before it and itself: some hand edited, added or removed a line.
-    #[error("{path} line {line}: the hash chain breaks here; a line was edited, added or removed outside the daemon")]
+    #[error(
+        "{path} line {line}: the hash chain breaks here; a line was edited, added or removed outside the daemon"
+    )]
     Broken {
         /// The file.
         path: PathBuf,
@@ -130,7 +235,9 @@ pub enum MailroomError {
     },
     /// The daemon's file is not the length this mailroom wrote: a failed write it could not cut off, or another
     /// writer. A line appended now would join the torn one, so nothing is until a start moves the tail aside.
-    #[error("{path}: holds {found} bytes, not the {wrote} this daemon wrote; restart it to move the torn tail aside")]
+    #[error(
+        "{path}: holds {found} bytes, not the {wrote} this daemon wrote; restart it to move the torn tail aside"
+    )]
     Length {
         /// The file.
         path: PathBuf,
@@ -161,7 +268,10 @@ pub enum MailroomError {
     #[error("a record is no line: {0}")]
     Json(#[from] serde_json::Error),
     /// A message the daemon appends under an id below [`MessageId::DAEMON`], the range of the lines Python logged.
-    #[error("message {id} is below {}, the daemon's first message id", MessageId::DAEMON)]
+    #[error(
+        "message {id} is below {}, the daemon's first message id",
+        MessageId::DAEMON
+    )]
     BelowFloor {
         /// The id.
         id: MessageId,
@@ -203,7 +313,11 @@ impl Mailroom {
     /// at `at`. Refused where a log is already. Each file is on disk before the next is written, and the daemon's
     /// file appears with its genesis line whole, so a start that stops anywhere leaves no log, or a log that opens.
     /// Starts take turns on the folder's lock, so two at once never mix their files.
-    pub fn start(folder: &Path, history: &History, at: At) -> Result<Mailroom, MailroomError> {
+    pub fn start(
+        folder: &Path,
+        history: &History,
+        at: At,
+    ) -> Result<Mailroom, MailroomError> {
         let started = || MailroomError::Started {
             path: folder.to_owned(),
         };
@@ -228,11 +342,15 @@ impl Mailroom {
         first.create(line.as_bytes())?;
         // A link, unlike a rename, refuses to replace a log another start put there meanwhile.
         match fs::hard_link(&first.path, &own.path) {
-            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => return Err(started()),
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(started())
+            }
             linked => linked.map_err(own.error())?,
         }
         fs::remove_file(&first.path).map_err(first.error())?;
-        File::open(folder).and_then(|dir| dir.sync_all()).map_err(in_folder)?;
+        File::open(folder)
+            .and_then(|dir| dir.sync_all())
+            .map_err(in_folder)?;
         let room = Mailroom::open(folder);
         drop(turn);
         room
@@ -283,7 +401,9 @@ impl Mailroom {
             match &record {
                 Record::Unknown => index.skips(own.kind(line, number)?),
                 Record::Imported(imported) => match own.imported(imported, number)? {
-                    Record::Unknown => index.skips(own.kind(imported.line.as_bytes(), number)?),
+                    Record::Unknown => {
+                        index.skips(own.kind(imported.line.as_bytes(), number)?)
+                    }
                     inner => index.add(&inner, at),
                 },
                 _ => index.add(&record, at),
@@ -296,7 +416,10 @@ impl Mailroom {
         if !index.unknown.kinds.is_empty() {
             tracing::warn!(folder = %folder.display(), kinds = %index.unknown, "co daemon: the log holds lines this co skips");
         }
-        let file = OpenOptions::new().append(true).open(&own.path).map_err(own.error())?;
+        let file = OpenOptions::new()
+            .append(true)
+            .open(&own.path)
+            .map_err(own.error())?;
         Ok(Mailroom {
             tail: Arc::new(Mutex::new(Tail {
                 own: own.clone(),
@@ -316,7 +439,12 @@ impl Mailroom {
 
     /// The mailroom with `sync` in place of the file's, for a test that holds an append there.
     #[cfg(feature = "test-helpers")]
-    pub fn syncing(self, sync: impl Fn(&File) -> io::Result<()> + Send + Sync + 'static) -> Mailroom {
+    pub fn syncing(
+        self,
+        sync: impl Fn(&File) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Mailroom {
+        use co_core::Whole as _;
+
         let mut tail = self.tail.lock().whole();
         tail.held = Some(HeldSync(Box::new(sync)));
         drop(tail);
@@ -329,15 +457,27 @@ impl Mailroom {
         let mut ids = HashSet::new();
         for record in records {
             match record {
-                Record::Genesis(_) => return Err(MailroomError::NoAppend { kind: "genesis" }),
-                Record::Imported(_) => return Err(MailroomError::NoAppend { kind: "imported" }),
-                Record::Meeting(_) => return Err(MailroomError::NoAppend { kind: "meeting" }),
-                Record::Decided(_) => return Err(MailroomError::NoAppend { kind: "decided" }),
-                Record::Unknown => return Err(MailroomError::NoAppend { kind: "unknown" }),
+                Record::Genesis(_) => {
+                    return Err(MailroomError::NoAppend { kind: "genesis" })
+                }
+                Record::Imported(_) => {
+                    return Err(MailroomError::NoAppend { kind: "imported" })
+                }
+                Record::Meeting(_) => {
+                    return Err(MailroomError::NoAppend { kind: "meeting" })
+                }
+                Record::Decided(_) => {
+                    return Err(MailroomError::NoAppend { kind: "decided" })
+                }
+                Record::Unknown => {
+                    return Err(MailroomError::NoAppend { kind: "unknown" })
+                }
                 Record::Sent(sent) if sent.id < MessageId::DAEMON => {
                     return Err(MailroomError::BelowFloor { id: sent.id });
                 }
-                Record::Sent(sent) if self.index.sent.holds(sent.id) || !ids.insert(sent.id) => {
+                Record::Sent(sent)
+                    if self.index.sent.holds(sent.id) || !ids.insert(sent.id) =>
+                {
                     return Err(MailroomError::Taken { id: sent.id });
                 }
                 _ => {}
@@ -374,9 +514,14 @@ impl Mailroom {
     }
 
     /// The messages that log `notices` in one append.
-    pub(crate) fn numbered(&self, notices: impl Iterator<Item = WatcherNotice>) -> Vec<Record> {
+    pub(crate) fn numbered(
+        &self,
+        notices: impl Iterator<Item = WatcherNotice>,
+    ) -> Vec<Record> {
         let numbered = notices.zip(self.next_ids());
-        numbered.map(|(notice, id)| Record::Sent(notice.sent(id))).collect()
+        numbered
+            .map(|(notice, id)| Record::Sent(notice.sent(id)))
+            .collect()
     }
 
     /// The message `draft` repeats, which a send of it answers with in its place: its sender's latest one to the same
@@ -407,7 +552,12 @@ impl Mailroom {
             .index
             .inboxes
             .iter()
-            .map(|(member, inbox)| (member.clone(), inbox.prompting().collect::<Vec<Prompting>>()))
+            .map(|(member, inbox)| {
+                (
+                    member.clone(),
+                    inbox.prompting().collect::<Vec<Prompting>>(),
+                )
+            })
             .filter(|(_, prompting)| !prompting.is_empty())
             .collect();
         due.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
@@ -426,14 +576,20 @@ impl Mailroom {
 
     /// The highest number under which something from a chat went out as a message; 0 before the first.
     pub fn last_chat(&self) -> u32 {
-        let numbers = self.index.traffic.senders().filter_map(|sender| sender.parse().ok());
+        let numbers = self
+            .index
+            .traffic
+            .senders()
+            .filter_map(|sender| sender.parse().ok());
         numbers.map(|id: ChatTaskId| id.number()).max().unwrap_or(0)
     }
 
     /// The lines of the messages a word went out as, and of the answers to it.
     pub fn word_lines(&self, word: WordId) -> (Vec<Line>, Vec<Line>) {
         let word = word.to_string();
-        let lines = |ids: &mut dyn Iterator<Item = MessageId>| ids.filter_map(|id| self.line(id)).collect();
+        let lines = |ids: &mut dyn Iterator<Item = MessageId>| {
+            ids.filter_map(|id| self.line(id)).collect()
+        };
         let traffic = &self.index.traffic;
         (
             lines(&mut traffic.sent(&word)),
@@ -449,7 +605,12 @@ impl Mailroom {
     /// What [`Room::mark_read`](super::room::Room::mark_read) appends: a read for each of `reader`'s unread messages
     /// that `ids` names, and those messages in the order logged. An id of another member's message, of one read already
     /// or of none marks nothing.
-    pub(crate) fn marking_read(&self, reader: &str, ids: &[MessageId], at: At) -> (Vec<Record>, Vec<MessageId>) {
+    pub(crate) fn marking_read(
+        &self,
+        reader: &str,
+        ids: &[MessageId],
+        at: At,
+    ) -> (Vec<Record>, Vec<MessageId>) {
         let asked: HashSet<MessageId> = ids.iter().copied().collect();
         let marked: Vec<MessageId> = self
             .inbox(reader)
@@ -505,12 +666,6 @@ impl Mailroom {
         WatcherLines(sent.into_iter().filter_map(|id| self.line(id)).collect())
     }
 
-    /// Whether an answer to `id` is logged, or to the ask a hand passed it on as: a park until one would wait for
-    /// nothing.
-    pub fn answered(&self, id: MessageId) -> bool {
-        self.index.answered.contains(&self.index.latest(id))
-    }
-
     /// The marks `sender` is shown at `now` on its messages, in the order logged.
     pub(crate) fn taken(&self, sender: &str, now: At) -> Vec<Taken> {
         self.index.taken.of(sender, now).cloned().collect()
@@ -522,11 +677,6 @@ impl Mailroom {
         self.index.asked.contains(&id)
     }
 
-    /// The ask whose answer settles `id`: `id` itself, or the last ask a chain of hands passed it on as.
-    pub fn awaited(&self, id: MessageId) -> MessageId {
-        self.index.latest(id)
-    }
-
     /// Whether the log holds the message `id`.
     pub fn holds(&self, id: MessageId) -> bool {
         self.index.sent.holds(id)
@@ -534,14 +684,15 @@ impl Mailroom {
 
     /// Whether an ask waits for `pr` to merge or close: one parked until then, or an open merge line naming it.
     pub fn waits_on(&self, pr: &PullRequestRef) -> bool {
-        self.index.waiting.contains_key(&Until::Settled(pr.clone())) || self.merge_lines(pr).next().is_some()
+        self.index.waiting.contains_key(&Until::Settled(pr.clone()))
+            || self.merge_lines(pr).next().is_some()
     }
 
     /// Each pull request an ask waits on to merge or close, in order, once each.
     pub fn waited(&self) -> Vec<PullRequestRef> {
         let parked = self.index.waiting.keys().filter_map(|until| match until {
             Until::Settled(pr) => Some(pr),
-            Until::Answer(_) | Until::Time(_) | Until::Need(_) => None,
+            Until::Answer(_) | Until::Past(_) | Until::Need(_) => None,
         });
         let merging = self
             .index
@@ -552,55 +703,22 @@ impl Mailroom {
         prs.into_iter().cloned().collect()
     }
 
-    /// The open merge lines naming `pr`, in the order sent.
-    pub fn merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
-        let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
-        lines.iter().filter(|line| !self.answered(line.id))
-    }
-
-    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one, by a notice too: its
-    /// author's line before it does not count again.
-    pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
-        let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
-        let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
-        let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
-        let stands = |id| !self.answered(id) && !self.index.noted.contains(&self.index.latest(id));
-        lasts.map(|(_, line)| line).filter(move |line| stands(line.id))
-    }
-
-    /// The last merge line of each member naming each pull request, but for an answered one.
-    pub fn last_lines(&self) -> impl Iterator<Item = &MergeLine> {
-        self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))
-    }
-
     /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
     pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
-        self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))
+        self.index
+            .offered
+            .get(pr)
+            .is_some_and(|heads| heads.contains(head))
     }
 
-    /// What keeps pull requests from merging.
-    pub(crate) fn stops(&self) -> &Stops {
-        &self.index.stops
+    /// The number of the next order of an act on GitHub.
+    pub fn next_order(&self) -> u32 {
+        self.index.orders.next()
     }
 
-    /// The merges the daemon started by itself from the UTC day `since` on, in that order.
-    pub fn self_merges_since(&self, since: Date) -> impl DoubleEndedIterator<Item = &StartedMerge> {
-        self.index.self_merges.since(since)
-    }
-
-    /// The merges the daemon started by itself whose end nobody knows yet.
-    pub fn open_self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
-        self.index.self_merges.open()
-    }
-
-    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
-    pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
-        self.index.self_merges.was_started(pr, head)
-    }
-
-    /// Whether one of those in `repo` has not ended.
-    pub fn self_merges_in(&self, repo: &Repo) -> bool {
-        self.index.self_merges.runs_in(repo)
+    /// The orders that have no end yet, the oldest first: a stop of the daemon left them so, or they go on now.
+    pub fn open_orders(&self) -> impl Iterator<Item = &OrderStarted> {
+        self.index.orders.open()
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -608,22 +726,11 @@ impl Mailroom {
         self.index.decisions_shown.get(member)
     }
 
-    /// The merge line `id`, answered or not, until its pull request's merge is logged.
-    pub fn merge_line(&self, id: MessageId) -> Option<&MergeLine> {
-        self.index.merging.values().flatten().find(|line| line.id == id)
-    }
-
-    /// Whether an answer to `id` ends a merge line: it is one, or the last ask a chain of hands passed one on as.
-    pub(crate) fn ends_merge_line(&self, id: MessageId) -> bool {
-        let mut lines = self.index.merging.values().flatten();
-        lines.any(|line| self.awaited(line.id) == id)
-    }
-
     /// Each need an ask is parked until, once each: one that a plan's row can name too.
     pub fn needs(&self) -> impl Iterator<Item = &Need> {
         self.index.waiting.keys().filter_map(|until| match until {
             Until::Need(need) => Some(need),
-            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => None,
+            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => None,
         })
     }
 
@@ -644,13 +751,23 @@ impl Mailroom {
     /// settle when an ask is parked until `pr`, which returns it to its member's queue, or when it closed with an open
     /// merge line naming it, which that ends; the merge, which answers each such line; and the notice that tells each
     /// line's author, of the newest line alone. Nothing when no ask waits on `pr`.
-    pub(crate) fn settling(&self, pr: &PullRequestRef, at: At, how: Settling) -> Vec<Record> {
+    pub(crate) fn settling(
+        &self,
+        pr: &PullRequestRef,
+        at: At,
+        how: Settling,
+    ) -> Vec<Record> {
         let closed = how == Settling::Closed;
-        let lines: BTreeMap<&str, &MergeLine> = self.merge_lines(pr).map(|line| (line.by.as_str(), line)).collect();
+        let lines: BTreeMap<&str, &MergeLine> = self
+            .merge_lines(pr)
+            .map(|line| (line.by.as_str(), line))
+            .collect();
         let mut lines: Vec<&MergeLine> = lines.into_values().collect();
         lines.sort_by_key(|line| line.id);
         let mut records = Vec::new();
-        if self.index.waiting.contains_key(&Until::Settled(pr.clone())) || closed && !lines.is_empty() {
+        if self.index.waiting.contains_key(&Until::Settled(pr.clone()))
+            || closed && !lines.is_empty()
+        {
             let pr = pr.clone();
             records.push(Record::Settled(Settled { pr, at, closed }));
         }
@@ -658,11 +775,13 @@ impl Mailroom {
             Settling::Merged(Some(merge)) if !lines.is_empty() => merge,
             Settling::Merged(_) => return records,
             Settling::Closed => {
-                records.extend(self.numbered(lines.into_iter().map(|line| line.closed(at))));
+                records
+                    .extend(self.numbered(lines.into_iter().map(|line| line.closed(at))));
                 return records;
             }
         };
-        let notices = self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
+        let notices =
+            self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
             at,
@@ -682,13 +801,21 @@ impl Mailroom {
         }
         let told = |member: &str| {
             records.iter().any(|record| match record {
-                Record::Sent(sent) => sent.answer && (sent.sender == member || sent.reaches(member) && sent.prompts()),
+                Record::Sent(sent) => {
+                    sent.answer
+                        && (sent.sender == member
+                            || sent.reaches(member) && sent.prompts())
+                }
                 Record::Taken(taken) => taken.by == member,
                 _ => false,
             })
         };
-        let comes: Vec<(Came, At)> = records.iter().flat_map(|record| self.index.comes(record)).collect();
-        let ended = |ask: &MessageId| comes.iter().any(|(came, _)| *came == Came::Answered(*ask));
+        let comes: Vec<(Came, At)> = records
+            .iter()
+            .flat_map(|record| self.index.comes(record))
+            .collect();
+        let ended =
+            |ask: &MessageId| comes.iter().any(|(came, _)| *came == Came::Answered(*ask));
         let mut returned = BTreeMap::new();
         for (came, at) in &comes {
             let until = came.until();
@@ -700,7 +827,11 @@ impl Mailroom {
                 .flatten()
                 .filter(|m| !told(m))
             {
-                let asks: Vec<MessageId> = self.inbox(member).until(&until).filter(|ask| !ended(ask)).collect();
+                let asks: Vec<MessageId> = self
+                    .inbox(member)
+                    .until(&until)
+                    .filter(|ask| !ended(ask))
+                    .collect();
                 returned.entry((member, came)).or_insert((asks, *at));
             }
         }
@@ -709,7 +840,9 @@ impl Mailroom {
             _ => None,
         });
         let last = staged.max();
-        let ids = self.next_ids().skip_while(|id| last.is_some_and(|last| *id <= last));
+        let ids = self
+            .next_ids()
+            .skip_while(|id| last.is_some_and(|last| *id <= last));
         let notices = returned
             .iter()
             .filter(|(_, (asks, _))| !asks.is_empty())
@@ -727,8 +860,12 @@ impl Mailroom {
 
     /// The open question that `ask` carries, handed on or not.
     pub fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
-        let carries = |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
-        self.questions().open().find(carries).map(|open| open.question.id)
+        let carries =
+            |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
+        self.questions()
+            .open()
+            .find(carries)
+            .map(|open| open.question.id)
     }
 
     /// The items on the owner's list, in the order added.
@@ -770,7 +907,10 @@ impl Mailroom {
             details: item.details.clone(),
             button: item.button.clone(),
             until: self.put_off(item.n).last().and_then(|later| later.until),
-            question: self.questions().on_item(item.n).map(|open| open.question.id),
+            question: self
+                .questions()
+                .on_item(item.n)
+                .map(|open| open.question.id),
         }
     }
 
@@ -790,6 +930,12 @@ impl Mailroom {
     /// state of the list from another, over a restart too.
     pub fn list_changes(&self) -> u64 {
         self.index.list_changes
+    }
+
+    /// How many messages went out as a word of the owner's or answer one: it tells one state of
+    /// [`Mailroom::word_lines`] from another.
+    pub fn word_changes(&self) -> u64 {
+        self.index.word_changes
     }
 
     /// The last press of `item`'s button, as long as the item is on the list or more is to come of the press.
@@ -823,14 +969,39 @@ impl Mailroom {
         self.awaited_item(item).map(|item| item.by.as_str())
     }
 
+    /// The sessions that hear the answer to `item` beside those it names, while it is on the owner's list.
+    pub(crate) fn joined(&self, item: u32) -> impl Iterator<Item = &str> {
+        self.index
+            .joined
+            .get(&item)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+
+    /// The sessions that hear how `item` left the owner's list: who added it, then who joined it.
+    pub(crate) fn hearers<'a>(
+        &'a self,
+        item: &'a Awaited,
+    ) -> impl Iterator<Item = &'a str> {
+        let joined = self.joined(item.n).filter(|member| *member != item.by);
+        iter::once(item.by.as_str()).chain(joined)
+    }
+
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
     }
 
     /// Refused for the first of `numbers` that no item on the owner's list has.
-    pub(crate) fn listed(&self, numbers: impl IntoIterator<Item = u32>) -> Result<(), NotListed> {
-        match numbers.into_iter().find(|n| !self.index.items.contains_key(n)) {
+    pub(crate) fn listed(
+        &self,
+        numbers: impl IntoIterator<Item = u32>,
+    ) -> Result<(), NotListed> {
+        match numbers
+            .into_iter()
+            .find(|n| !self.index.items.contains_key(n))
+        {
             Some(n) => Err(NotListed(n)),
             None => Ok(()),
         }
@@ -838,25 +1009,34 @@ impl Mailroom {
 
     /// The items on the owner's list that wait on `pr`, in the order added.
     pub fn items_on(&self, pr: &PullRequestRef) -> impl Iterator<Item = &Awaited> {
-        self.awaited_items().filter(move |item| item.link.as_ref() == Some(pr))
+        self.awaited_items()
+            .filter(move |item| item.link.as_ref() == Some(pr))
     }
 
     /// The members who read that `pr` merged from the end of their item on the owner's list.
     pub fn merge_told(&self, pr: &PullRequestRef) -> impl Iterator<Item = &str> {
-        self.index.merge_told.get(pr).into_iter().flatten().map(String::as_str)
+        self.index
+            .merge_told
+            .get(pr)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
     }
 
     /// Each workflow run an item on the owner's list waits on, or whose end the managers it was approved for wait to
     /// read.
     pub fn runs(&self) -> BTreeSet<&RunRef> {
-        let listed = self.awaited_items().filter_map(|item| Some(&item.run.as_ref()?.link));
+        let listed = self
+            .awaited_items()
+            .filter_map(|item| Some(&item.run.as_ref()?.link));
         listed.chain(self.index.approved_runs.keys()).collect()
     }
 
     /// What `run`, which stands as `now` at `at`, appends: each item it ends taken off the owner's list, and one message
-    /// to each manager who added one; then, once the run ended, one to each manager an approval was told to. An
-    /// approval's message rides, since the run goes on by itself; its end, or a rejection, wakes.
-    pub(crate) fn run_moved(&self, run: &RunRef, now: &RunNow, at: At) -> Vec<Record> {
+    /// to each manager who added one and each member who joined it; then, once the run ended, one to each manager who
+    /// added an item that an approval took off. An approval's message rides, since the run goes on by itself; its end,
+    /// or a rejection, wakes.
+    pub(crate) fn run_moved(&self, run: &RunRef, now: &RunStand, at: At) -> Vec<Record> {
         let mut records = Vec::new();
         let mut told: BTreeMap<(&str, RunEnding), Vec<&Awaited>> = BTreeMap::new();
         let mut approved: BTreeSet<&str> = self
@@ -884,7 +1064,9 @@ impl Mailroom {
             if matches!(ending, RunEnding::Approved(_)) {
                 approved.insert(&item.by);
             }
-            told.entry((item.by.as_str(), ending)).or_default().push(item);
+            for member in self.hearers(item) {
+                told.entry((member, ending.clone())).or_default().push(item);
+            }
         }
         let mut notices: Vec<WatcherNotice> = told
             .iter()
@@ -893,7 +1075,11 @@ impl Mailroom {
                     RunEnding::Approved(_) => Wake::Ride,
                     RunEnding::Rejected(_) | RunEnding::Ended(_) => Wake::Now,
                 };
-                TakenOff { by, items }.off(format!("{run} {ending}, seen at {at}"), at, wake)
+                TakenOff { by, items }.off(
+                    format!("{run} {ending}, seen at {at}"),
+                    at,
+                    wake,
+                )
             })
             .collect();
         if let Some(how) = &now.ended
@@ -902,13 +1088,16 @@ impl Mailroom {
             records.push(Record::RunEnded(RunEnded {
                 run: run.clone(),
                 at,
-                how: how.clone(),
+                how: how.to_string(),
             }));
             let by = match now.approved.last() {
                 Some(login) => format!(" It {}.", RunEnding::Approved(login.clone())),
                 None => String::new(),
             };
-            let text = format!("{run} {}, seen at {at}.{by}", RunEnding::Ended(how.clone()));
+            let text = format!(
+                "{run} {}, seen at {at}.{by}",
+                RunEnding::Ended(how.to_string())
+            );
             notices.extend(
                 approved
                     .iter()
@@ -920,11 +1109,18 @@ impl Mailroom {
     }
 
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
-    /// one message to each manager who added one; those managers. An approval ends no item added after it, nor one
-    /// whose button merges: that waits for the merge.
-    pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
+    /// one message to each manager who added one and each member who joined it. An approval ends no item added after it,
+    /// nor one whose button merges: that waits for the merge.
+    pub(crate) fn ending(
+        &self,
+        pr: &PullRequestRef,
+        ending: &Ending,
+        at: At,
+    ) -> Vec<Record> {
         let over = |item: &&Awaited| match ending {
-            Ending::Approved(_) => item.at <= at && !matches!(item.button, Some(Act::Merge { .. })),
+            Ending::Approved(_) => {
+                item.at <= at && !matches!(item.button, Some(Act::Merge { .. }))
+            }
             Ending::Merged(_) | Ending::Closed | Ending::Removed(_) => true,
         };
         let mut records = Vec::new();
@@ -935,7 +1131,9 @@ impl Mailroom {
                 at,
                 ending: ending.clone(),
             }));
-            adders.entry(&item.by).or_default().push(item);
+            for member in self.hearers(item) {
+                adders.entry(member).or_default().push(item);
+            }
         }
         let told = adders
             .iter()
@@ -944,13 +1142,15 @@ impl Mailroom {
         records
     }
 
-    /// Each member with asks in its queue at `now`, and those asks in the order logged, by member.
-    pub fn queues(&self, now: At) -> Vec<(&str, Vec<&Sent>)> {
+    /// Each member with asks in its queue, and those asks in the order logged, by member.
+    pub fn queues(&self) -> Vec<(&str, Vec<&Sent>)> {
         let mut queues: Vec<(&str, Vec<&Sent>)> = self
             .index
             .inboxes
             .iter()
-            .map(|(member, inbox)| (member.as_str(), inbox.queue(now).collect::<Vec<&Sent>>()))
+            .map(|(member, inbox)| {
+                (member.as_str(), inbox.queue().collect::<Vec<&Sent>>())
+            })
             .filter(|(_, asks)| !asks.is_empty())
             .collect();
         queues.sort_by_key(|(member, _)| *member);
@@ -966,7 +1166,9 @@ impl Mailroom {
     /// When `asker` sent the last ask that somebody owes it an answer to; none where nobody does.
     pub fn awaits(&self, asker: &str) -> Option<At> {
         let open = self.index.inboxes.values().flat_map(Inbox::open);
-        open.filter(|ask| ask.sent.sender == asker).map(|ask| ask.sent.at).max()
+        open.filter(|ask| ask.sent.sender == asker)
+            .map(|ask| ask.sent.at)
+            .max()
     }
 
     /// Each open ask with the member that owes its answer, by member.
@@ -977,6 +1179,12 @@ impl Mailroom {
             .collect();
         asks.sort_by_key(|(member, ask)| (*member, ask.sent.at));
         asks
+    }
+
+    /// Each ask that is in a member's hands, with the member and since when, by member and the time it was sent.
+    pub fn in_hands(&self) -> impl Iterator<Item = (&str, &Sent, At)> {
+        let open = self.open_asks().into_iter();
+        open.filter_map(|(member, ask)| Some((member, &ask.sent, ask.in_hands()?)))
     }
 
     /// The messages at `since` or later, in the order logged, as far back as
@@ -992,37 +1200,59 @@ impl Mailroom {
 
     /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands, and none that rides.
     pub fn gates(&self, id: MessageId) -> bool {
-        self.index.gate.as_ref().is_some_and(|gate| gate.asks.contains(&id))
+        self.index
+            .gate
+            .as_ref()
+            .is_some_and(|gate| gate.asks.contains(&id))
     }
 
     /// What turns the ask gate on from `at`, by the manager `by`: the switch, then `notices`, its list of each member's
     /// older asks; refused while it stands.
-    pub(crate) fn gating(&self, by: &str, at: At, notices: Vec<Sent>) -> Result<Vec<Record>, MailroomError> {
+    pub(crate) fn gating(
+        &self,
+        by: &str,
+        at: At,
+        notices: Vec<Sent>,
+    ) -> Result<Vec<Record>, MailroomError> {
         if let Some(since) = self.gated() {
             return Err(MailroomError::Gated { since });
         }
-        let switch = Record::Gated(Switch { by: by.to_owned(), at });
+        let switch = Record::Gated(Switch {
+            by: by.to_owned(),
+            at,
+        });
         Ok(iter::once(switch)
             .chain(notices.into_iter().map(Record::Sent))
             .collect())
     }
 
     /// What turns the ask gate off at `at`, by the manager `by`: the switch; refused while it does not stand.
-    pub(crate) fn ungating(&self, by: &str, at: At) -> Result<Vec<Record>, MailroomError> {
+    pub(crate) fn ungating(
+        &self,
+        by: &str,
+        at: At,
+    ) -> Result<Vec<Record>, MailroomError> {
         if self.index.gate.is_none() {
             return Err(MailroomError::Ungated);
         }
-        Ok(vec![Record::Ungated(Switch { by: by.to_owned(), at })])
+        Ok(vec![Record::Ungated(Switch {
+            by: by.to_owned(),
+            at,
+        })])
     }
 
-    /// The member of a role a new message goes to at `now`: a free one (nothing unread that prompts, nothing read in
+    /// The member of a role a new message goes to: a free one (nothing unread that prompts, nothing read in
     /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
     /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
     /// member stands in when none of `members` is free. None with no members.
-    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str], now: At) -> Option<&'a str> {
+    pub fn dispatch<'a>(
+        &self,
+        members: &[&'a str],
+        spare: &[&'a str],
+    ) -> Option<&'a str> {
         let load = |member: &'a str| {
             let inbox = self.inbox(member);
-            (member, (inbox.load(now), inbox.place()))
+            (member, (inbox.load(), inbox.place()))
         };
         let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
         let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
@@ -1032,7 +1262,9 @@ impl Mailroom {
                 pool = spares;
             }
         }
-        pool.into_iter().min_by_key(|(_, load)| *load).map(|(m, _)| m)
+        pool.into_iter()
+            .min_by_key(|(_, load)| *load)
+            .map(|(m, _)| m)
     }
 }
 
@@ -1075,7 +1307,7 @@ impl Written {
     /// since the fold keeps only each member's unread messages.
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
-        self.sent(|sent| {
+        self.each(|sent| {
             if sent.opens_to(member) {
                 found.push(sent);
             }
@@ -1083,10 +1315,39 @@ impl Written {
         Ok(found)
     }
 
+    /// Runs `each` on the messages to or from `member`, the newest first, one held at a time, until it returns false. It
+    /// reads no older part of the log than it needs and checks no line: [`Mailroom::line`] reads one as the fold did.
+    pub fn newest_of(
+        &self,
+        member: &str,
+        mut each: impl FnMut(Sent) -> bool,
+    ) -> Result<(), MailroomError> {
+        let name = Finder::new(member);
+        for (file, end) in [(&self.own, Some(self.end)), (&self.history, None)] {
+            let whole = file.back(end, |line| {
+                // Most lines are other members', and reading a record costs far more than finding the name.
+                if name.find(line).is_none() {
+                    return Ok(true);
+                }
+                Ok(match file.logged(line, 0)? {
+                    Record::Sent(sent) if sent.opens_to(member) => each(sent),
+                    _ => true,
+                })
+            });
+            match whole {
+                Ok(true) => {}
+                Ok(false) => break,
+                // A read from the start says which line it is.
+                Err(error) => return self.each(|_| {}).and(Err(error)),
+            }
+        }
+        Ok(())
+    }
+
     /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
     pub fn told(&self) -> Result<HashMap<String, HashSet<String>>, MailroomError> {
         let mut told: HashMap<String, HashSet<String>> = HashMap::new();
-        self.sent(|sent| {
+        self.each(|sent| {
             if sent.sender == WATCHER {
                 told.entry(sent.text).or_default().extend(sent.to);
             }
@@ -1098,7 +1359,7 @@ impl Written {
     /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
     /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
     /// file is read a line at a time, once to check it and once for its messages.
-    fn sent(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
+    pub fn each(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
         self.check()?;
         for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
             let mut number = 0;
@@ -1175,18 +1436,22 @@ impl Line {
     pub fn message(&self) -> Result<Sent, MailroomError> {
         let rewritten = || MailroomError::Rewritten {
             path: self.file.path.clone(),
-            line: self.at.number,
+            line: self.at.number as usize,
         };
-        let mut line = vec![0; self.at.len];
-        match File::open(&self.file.path).and_then(|file| file.read_exact_at(&mut line, self.at.start)) {
+        let mut line = vec![0; self.at.len as usize];
+        match File::open(&self.file.path)
+            .and_then(|file| file.read_exact_at(&mut line, self.at.start))
+        {
             Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Err(rewritten()),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                return Err(rewritten())
+            }
             Err(error) => return Err(self.file.error()(error)),
         }
-        if Sha256::digest(&line)[..] != self.at.digest {
+        if LineAt::digest(&line) != self.at.digest {
             return Err(rewritten());
         }
-        match self.file.logged(&line, self.at.number)? {
+        match self.file.logged(&line, self.at.number as usize)? {
             Record::Sent(sent) if sent.id == self.id => Ok(sent),
             _ => Err(rewritten()),
         }
@@ -1207,6 +1472,20 @@ impl WatcherLines {
         }
         Ok(heard)
     }
+
+    /// The last of its texts that `counts`, in the order logged.
+    pub fn last(
+        &self,
+        counts: impl Fn(&str) -> bool,
+    ) -> Result<Option<String>, MailroomError> {
+        for line in self.0.iter().rev() {
+            let sent = line.message()?;
+            if counts(&sent.text) {
+                return Ok(Some(sent.text));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// Which file of the log a line is in.
@@ -1218,17 +1497,18 @@ enum Part {
     Own,
 }
 
-/// Where a message's line sits in the log, and the SHA-256 of its bytes as the fold read them.
+/// Where a message's line sits in the log, and a digest of its bytes as the fold read them. The daemon holds one for
+/// every message ever sent.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LineAt {
     part: Part,
     /// Its first byte.
     start: u64,
     /// How many bytes it holds, without its end.
-    len: usize,
+    len: u32,
     /// Its number in its file, from 1.
-    number: usize,
-    digest: [u8; 32],
+    number: u32,
+    digest: [u8; 16],
 }
 
 impl LineAt {
@@ -1236,10 +1516,17 @@ impl LineAt {
         LineAt {
             part,
             start,
-            len: line.len(),
-            number,
-            digest: Sha256::digest(line).into(),
+            len: line.len().try_into().unwrap_or(u32::MAX),
+            number: number.try_into().unwrap_or(u32::MAX),
+            digest: LineAt::digest(line),
         }
+    }
+
+    /// The first 16 bytes of the line's SHA-256: enough that nobody finds another line with the same ones.
+    fn digest(line: &[u8]) -> [u8; 16] {
+        let mut first = [0; 16];
+        first.copy_from_slice(&Sha256::digest(line)[..16]);
+        first
     }
 }
 
@@ -1281,6 +1568,8 @@ struct Index {
     gate: Option<AskGate>,
     /// The merges the daemon started by itself.
     self_merges: SelfMerges,
+    /// The managers' orders of acts on GitHub.
+    orders: Orders,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1291,6 +1580,8 @@ struct Index {
     item_tasks: BTreeMap<u32, TaskId>,
     /// Each time an item on it was put off or taken back, by its number.
     later: BTreeMap<u32, Vec<AwaitedLater>>,
+    /// The sessions that joined each open item.
+    joined: BTreeMap<u32, BTreeSet<String>>,
     /// The number of the last item put on the owner's list; 0 before the first.
     last_item: u32,
     /// The last press of each item's button.
@@ -1301,6 +1592,8 @@ struct Index {
     last_list: u32,
     /// How many records changed the owner's list or a hold.
     list_changes: u64,
+    /// How many messages a word sent or got.
+    word_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
     /// to tell of its end.
     approved_runs: BTreeMap<RunRef, BTreeSet<String>>,
@@ -1313,7 +1606,7 @@ struct Index {
     /// How many records are folded, of every kind: each append and each read mark moves it.
     records: u64,
     /// Every message's id, and where its line sits in the log.
-    sent: ById<LineAt>,
+    sent: ById<MessageId, LineAt>,
     /// The highest message id logged.
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
@@ -1342,7 +1635,12 @@ impl Index {
                 let place = self.places;
                 self.sent.put(sent.id, at);
                 self.traffic.add(sent);
-                self.files.extend(sent.files.iter().map(|file| file.sum.clone()));
+                let mut named = iter::once(&sent.sender).chain(&sent.to);
+                if named.any(|name| name.parse::<WordId>().is_ok()) {
+                    self.word_changes += 1;
+                }
+                self.files
+                    .extend(sent.files.iter().map(|file| file.sum.clone()));
                 if let Some(reply) = sent.reply {
                     let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
                     self.inbox(holder).resolved(reply);
@@ -1354,7 +1652,10 @@ impl Index {
                 for (n, to) in sent.to.iter().enumerate() {
                     // A line folds once into each member it names, however often it names it.
                     // An answer to the owner's word is read on the page: no session has its inbox.
-                    if *to != sent.sender && !sent.to[..n].contains(to) && to.parse::<WordId>().is_err() {
+                    if *to != sent.sender
+                        && !sent.to[..n].contains(to)
+                        && to.parse::<WordId>().is_err()
+                    {
                         let asks = self.asking && sent.asks(to);
                         if asks {
                             self.asked.insert(sent.id);
@@ -1363,54 +1664,40 @@ impl Index {
                         inbox.got(sent, place);
                         if asks {
                             inbox.add_ask(sent);
-                            if let Some(gate) = self.gate.as_mut().filter(|_| sent.prompts()) {
+                            if let Some(gate) =
+                                self.gate.as_mut().filter(|_| sent.prompts())
+                            {
                                 gate.asks.insert(sent.id);
                             }
                         }
                     }
                 }
-                if sent.notice {
-                    self.noted.extend(sent.follows);
-                }
-                match sent.reply {
-                    Some(reply) if sent.answer => {
-                        self.answered.insert(reply);
-                    }
-                    // A hand: the handed ask is answered when the ask it logged is, so a park waits for that one.
-                    Some(reply) if self.asking => {
-                        self.handed.insert(reply, sent.id);
-                        if self.noted.contains(&reply) {
-                            self.noted.insert(sent.id);
-                        }
-                        self.passed(&Until::Answer(reply), Until::Answer(sent.id));
-                    }
-                    Some(_) | None => {}
-                }
+                self.answers(sent);
             }
             Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
-            Record::Parked(Parked { id, by, until, .. }) | Record::ParkedNeed(Parked { id, by, until, .. }) => {
+            Record::Parked(parked) | Record::ParkedNeed(parked) => {
+                let Parked {
+                    id, by, until, at, ..
+                } = parked;
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
-                    Until::Settled(_) | Until::Time(_) | Until::Need(_) => until.clone(),
+                    Until::Settled(_) | Until::Past(_) | Until::Need(_) => until.clone(),
                 };
                 self.inbox(by).park(*id, &until);
                 match &until {
-                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until),
+                    Until::Answer(answered) if self.answered.contains(answered) => {
+                        self.inbox(by).returned(&until, *at)
+                    }
                     Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
                         self.waiting.entry(until).or_default().push(by.clone());
                     }
-                    Until::Time(_) => {}
+                    Until::Past(_) => {}
                 }
             }
             Record::Settled(settled) if settled.closed => self.unmerged(&settled.pr),
             Record::Settled(_) | Record::Met(_) => {}
-            Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
-            Record::Merged(merged) => {
-                let pr = &merged.pr;
-                self.self_merges.merged(merged);
-                self.offered.remove(pr);
-                self.unmerged(pr);
-            }
+            Record::MergeLine(line) => self.asks_to_merge(line),
+            Record::Merged(merged) => self.merged(merged),
             Record::Gated(Switch { at, .. }) => {
                 self.gate = Some(AskGate {
                     since: *at,
@@ -1418,12 +1705,17 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::SelfMergeOn(_) | Record::SelfMergeOff(_) | Record::PrHeld(_) | Record::PrUnheld(_) => {
+            Record::SelfMergeOn(_)
+            | Record::SelfMergeOff(_)
+            | Record::PrHeld(_)
+            | Record::PrUnheld(_) => {
                 self.list_changes += 1;
                 self.stops.add(record);
             }
             Record::SelfMergeStarted(start) => self.self_merges.started(start),
             Record::SelfMergeEnded(ended) => self.self_merges.ended(ended),
+            Record::OrderStarted(start) => self.orders.started(start),
+            Record::OrderEnded(ended) => self.orders.ended(ended),
             Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
@@ -1441,6 +1733,14 @@ impl Index {
                 }
                 self.presses.edited(edited.n);
             }
+            Record::AwaitedJoined(AwaitedJoined { n, members, .. }) => {
+                if self.items.contains_key(n) {
+                    self.joined
+                        .entry(*n)
+                        .or_default()
+                        .extend(members.iter().cloned());
+                }
+            }
             Record::AwaitedLater(later) => {
                 self.list_changes += 1;
                 if self.items.contains_key(&later.n) {
@@ -1450,7 +1750,9 @@ impl Index {
             Record::AwaitedDone(AwaitedDone { n, at, ending }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
-                if let Some(Awaited { by, link: Some(pr), .. }) = self.ends(*n, *at, EndedBy::Item(ending.clone()))
+                if let Some(Awaited {
+                    by, link: Some(pr), ..
+                }) = self.ends(*n, *at, EndedBy::Item(ending.clone()))
                     && matches!(ending, Ending::Merged(_))
                 {
                     self.merge_told.entry(pr).or_default().insert(by);
@@ -1460,7 +1762,9 @@ impl Index {
             Record::AwaitedRunDone(AwaitedRunDone { n, at, ending }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
-                if let Some(Awaited { by, run: Some(run), .. }) = self.ends(*n, *at, EndedBy::Run(ending.clone()))
+                if let Some(Awaited {
+                    by, run: Some(run), ..
+                }) = self.ends(*n, *at, EndedBy::Run(ending.clone()))
                     && matches!(ending, RunEnding::Approved(_))
                 {
                     self.approved_runs.entry(run.link).or_default().insert(by);
@@ -1471,8 +1775,9 @@ impl Index {
                 self.list_changes += 1;
                 let by = self.items.get(&step.n).map(|item| item.by.as_str());
                 self.presses.started(step, by);
-                self.lists
-                    .retain(|_, kept| !kept.list.is_ended() || kept.act(step.n).is_none());
+                self.lists.retain(|_, kept| {
+                    !kept.list.is_ended() || kept.act(step.n).is_none()
+                });
             }
             Record::PressSeen(read) => {
                 self.list_changes += 1;
@@ -1483,7 +1788,8 @@ impl Index {
                     .and_then(PressedAct::act);
                 // A press that is done ends its item, whatever the item waits on, and its manager was told so.
                 if let Some(act) = done
-                    && let Some(Awaited { by, .. }) = self.ends(read.n, read.at, EndedBy::Press(act.clone()))
+                    && let Some(Awaited { by, .. }) =
+                        self.ends(read.n, read.at, EndedBy::Press(act.clone()))
                 {
                     match act {
                         Act::Merge { pr, .. } => {
@@ -1495,6 +1801,7 @@ impl Index {
                         Act::Approve { .. }
                         | Act::StartWorkflow { .. }
                         | Act::Rerun { .. }
+                        | Act::Cancel { .. }
                         | Act::PublishRelease { .. } => {}
                     }
                 }
@@ -1532,10 +1839,15 @@ impl Index {
                 }
             }
             Record::DecisionsShown(shown) => {
-                self.decisions_shown.insert(shown.member.clone(), shown.clone());
+                self.decisions_shown
+                    .insert(shown.member.clone(), shown.clone());
             }
             Record::Taken(taken) if taken.by == WATCHER => {
-                for inbox in self.inboxes.values_mut().filter(|inbox| inbox.ask(taken.id).is_some()) {
+                for inbox in self
+                    .inboxes
+                    .values_mut()
+                    .filter(|inbox| inbox.ask(taken.id).is_some())
+                {
                     inbox.withdrawn(taken.id);
                     self.answered.insert(taken.id);
                 }
@@ -1550,10 +1862,13 @@ impl Index {
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
-            Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) | Record::Unknown => {}
+            Record::Imported(_)
+            | Record::Meeting(_)
+            | Record::Decided(_)
+            | Record::Unknown => {}
         }
-        for (came, _) in comes {
-            self.came(&came.until());
+        for (came, at) in comes {
+            self.came(&came.until(), at);
         }
     }
 
@@ -1572,40 +1887,32 @@ impl Index {
         }
     }
 
-    /// Answers the ask `id` by what it asked for, a merge or a question's end: it leaves the queue of whoever holds it,
-    /// the last member it was handed to.
-    fn closed(&mut self, id: MessageId) {
-        let held = self.latest(id);
-        if !self.answered.insert(held) {
-            return;
-        }
-        for inbox in self.inboxes.values_mut() {
-            inbox.resolved(held);
-        }
-    }
-
-    /// Ends each merge line naming `pr`, which merged or closed.
-    fn unmerged(&mut self, pr: &PullRequestRef) {
-        for line in self.merging.remove(pr).unwrap_or_default() {
-            self.closed(line.id);
-        }
-    }
-
     /// What `record`, not folded in yet, brings that an ask can be parked until, each with when.
     fn comes(&self, record: &Record) -> Vec<(Came, At)> {
         let answered = |id| Came::Answered(self.latest(id));
-        let lines = |pr| self.merging.get(pr).into_iter().flatten().map(|line| answered(line.id));
+        let lines = |pr| {
+            self.merging
+                .get(pr)
+                .into_iter()
+                .flatten()
+                .map(|line| answered(line.id))
+        };
         match record {
-            Record::Sent(sent) if sent.answer => {
-                sent.reply.map(|id| (Came::Answered(id), sent.at)).into_iter().collect()
-            }
+            Record::Sent(sent) if sent.answer => sent
+                .reply
+                .map(|id| (Came::Answered(id), sent.at))
+                .into_iter()
+                .collect(),
             Record::Settled(Settled { pr, at, closed }) => {
                 let ended = lines(pr).filter(|_| *closed);
                 let settled = Came::Settled {
                     pr: pr.clone(),
                     closed: *closed,
                 };
-                iter::once(settled).chain(ended).map(|came| (came, *at)).collect()
+                iter::once(settled)
+                    .chain(ended)
+                    .map(|came| (came, *at))
+                    .collect()
             }
             Record::Met(Met { until, at, stands }) => {
                 let met = Came::Met {
@@ -1614,14 +1921,23 @@ impl Index {
                 };
                 vec![(met, *at)]
             }
-            Record::Merged(merged) => lines(&merged.pr).map(|came| (came, merged.at)).collect(),
+            Record::Merged(merged) => {
+                lines(&merged.pr).map(|came| (came, merged.at)).collect()
+            }
             Record::QuestionEnded(ended) => {
-                let asked = self.questions.open().find(|open| open.question.id == ended.id);
-                asked.map(|open| (answered(open.ask), ended.at)).into_iter().collect()
+                let asked = self
+                    .questions
+                    .open()
+                    .find(|open| open.question.id == ended.id);
+                asked
+                    .map(|open| (answered(open.ask), ended.at))
+                    .into_iter()
+                    .collect()
             }
             Record::Taken(taken)
                 if self.inboxes.iter().any(|(member, inbox)| {
-                    (*member == taken.by || taken.by == WATCHER) && inbox.ask(taken.id).is_some()
+                    (*member == taken.by || taken.by == WATCHER)
+                        && inbox.ask(taken.id).is_some()
                 }) =>
             {
                 vec![(Came::Answered(taken.id), taken.at)]
@@ -1630,10 +1946,10 @@ impl Index {
         }
     }
 
-    /// Returns each ask parked until `event` to its member's queue.
-    fn came(&mut self, event: &Until) {
+    /// Returns each ask parked until `event`, which came at `at`, to its member's queue.
+    fn came(&mut self, event: &Until, at: At) {
         for member in self.waiting.remove(event).unwrap_or_default() {
-            self.inbox(&member).returned(event);
+            self.inbox(&member).returned(event, at);
         }
     }
 
@@ -1641,7 +1957,10 @@ impl Index {
     fn passed(&mut self, event: &Until, instead: Until) {
         for member in self.waiting.remove(event).unwrap_or_default() {
             self.inbox(&member).reparked(event, &instead);
-            self.waiting.entry(instead.clone()).or_default().push(member);
+            self.waiting
+                .entry(instead.clone())
+                .or_default()
+                .push(member);
         }
     }
 
@@ -1650,6 +1969,8 @@ impl Index {
     fn ends(&mut self, n: u32, at: At, by: EndedBy) -> Option<Awaited> {
         let item = self.items.remove(&n)?;
         self.rewritten.remove(&n);
+        self.joined.remove(&n);
+        self.questions.item_left(n);
         if self.item_tasks.contains_key(&n) {
             let item = item.clone();
             self.ended.insert(n, EndedItem { item, at, by });
@@ -1660,7 +1981,10 @@ impl Index {
     /// Notes the head that `button` merges or approves.
     fn offers(&mut self, button: Option<&Act>) {
         if let Some(Act::Merge { pr, head, .. } | Act::Approve { pr, head }) = button {
-            self.offered.entry(pr.clone()).or_default().insert(head.clone());
+            self.offered
+                .entry(pr.clone())
+                .or_default()
+                .insert(head.clone());
         }
     }
 
@@ -1670,19 +1994,6 @@ impl Index {
             Some(task) => self.item_tasks.insert(n, task),
             None => self.item_tasks.remove(&n),
         };
-    }
-
-    /// The ask whose answer settles `id`: the last of the chain of hands from it. Each hand logs a newer id than the
-    /// ask it hands, so the chain ends; the bound keeps a log written otherwise from looping.
-    fn latest(&self, id: MessageId) -> MessageId {
-        let mut latest = id;
-        for _ in 0..=self.handed.len() {
-            match self.handed.get(&latest) {
-                Some(next) => latest = *next,
-                None => break,
-            }
-        }
-        latest
     }
 
     /// Folds the history in, a line at a time, each that is not blank; its hash. It is read as it is: a start never
@@ -1700,18 +2011,14 @@ impl Index {
                 let record = file.record(line, number)?;
                 match record {
                     Record::Unknown => self.skips(file.kind(line, number)?),
-                    record => self.add(&record, LineAt::of(Part::History, at, number, line)),
+                    record => {
+                        self.add(&record, LineAt::of(Part::History, at, number, line))
+                    }
                 }
             }
             Ok(true)
         })?;
         Ok(hex::encode(hash.finalize()))
-    }
-
-    /// Passes over a line of `kind`, which this co does not know: nothing merges by itself after it.
-    fn skips(&mut self, kind: String) {
-        self.unknown.count(kind);
-        self.stops.skipped();
     }
 }
 
@@ -1785,7 +2092,10 @@ impl Tail {
                 found,
             });
         }
-        let written = self.file.write_all(text.as_bytes()).and_then(|()| self.sync());
+        let written = self
+            .file
+            .write_all(text.as_bytes())
+            .and_then(|()| self.sync());
         if let Err(source) = written {
             // Whole lines only. A cut that fails leaves the file longer than `end`, which the next append refuses.
             if let Err(cut) = self.file.set_len(self.end) {
@@ -1800,7 +2110,10 @@ impl Tail {
         self.end += text.len() as u64;
         self.lines += records.len();
         self.chain = chain;
-        Ok(Wrote { end: self.end, lines })
+        Ok(Wrote {
+            end: self.end,
+            lines,
+        })
     }
 
     /// Puts what was written on disk.
@@ -1861,7 +2174,10 @@ impl LogFile {
 
     /// Runs `each` on every whole line, without its end, with its number from 1; how long the file is in whole lines.
     /// A last line without its end is moved aside and cut off.
-    fn lines(&self, mut each: impl FnMut(&[u8], usize) -> Result<(), MailroomError>) -> Result<u64, MailroomError> {
+    fn lines(
+        &self,
+        mut each: impl FnMut(&[u8], usize) -> Result<(), MailroomError>,
+    ) -> Result<u64, MailroomError> {
         let mut reader = BufReader::new(File::open(&self.path).map_err(self.error())?);
         let mut line = Vec::new();
         let (mut end, mut number) = (0, 0);
@@ -1906,6 +2222,43 @@ impl LogFile {
         }
     }
 
+    /// Runs `each` on every line of the file's first `end` bytes, or of all of it with no end, without its end, from the
+    /// last to the first, until it returns false. Whether it ran on all.
+    fn back(
+        &self,
+        end: Option<u64>,
+        mut each: impl FnMut(&[u8]) -> Result<bool, MailroomError>,
+    ) -> Result<bool, MailroomError> {
+        let file = File::open(&self.path).map_err(self.error())?;
+        let mut start = match end {
+            Some(end) => end,
+            None => file.metadata().map_err(self.error())?.len(),
+        };
+        // The lines' part after `start` that begins before it.
+        let mut rest = Vec::new();
+        while start > 0 {
+            let length = start.min(BLOCK);
+            start -= length;
+            let mut block = vec![0; length as usize];
+            file.read_exact_at(&mut block, start)
+                .map_err(self.error())?;
+            block.append(&mut rest);
+            let first = match block.iter().position(|byte| *byte == b'\n') {
+                _ if start == 0 => 0,
+                Some(end) => end + 1,
+                None => block.len(),
+            };
+            for line in block[first..].rsplit(|byte| *byte == b'\n') {
+                if !line.trim_ascii().is_empty() && !each(line)? {
+                    return Ok(false);
+                }
+            }
+            block.truncate(first);
+            rest = block;
+        }
+        Ok(true)
+    }
+
     /// Moves `tail`, a last line without its end, aside beside the file, and cuts the file back to `end`.
     fn cut(&self, end: u64, tail: &[u8]) -> Result<(), MailroomError> {
         let aside = LogFile {
@@ -1937,11 +2290,12 @@ impl LogFile {
 
     /// The kind line `number` names, one this co knows or not.
     fn kind(&self, line: &[u8], number: usize) -> Result<String, MailroomError> {
-        let read: KindOf = serde_json::from_slice(line).map_err(|source| MailroomError::Line {
-            path: self.path.clone(),
-            line: number,
-            source,
-        })?;
+        let read: KindOf =
+            serde_json::from_slice(line).map_err(|source| MailroomError::Line {
+                path: self.path.clone(),
+                line: number,
+                source,
+            })?;
         Ok(read.kind)
     }
 
@@ -1955,7 +2309,11 @@ impl LogFile {
 
     /// The record Python's co logged that `imported`, line `number`, keeps: refused when it is a genesis or another
     /// import, kinds only the daemon writes.
-    fn imported(&self, imported: &Imported, number: usize) -> Result<Record, MailroomError> {
+    fn imported(
+        &self,
+        imported: &Imported,
+        number: usize,
+    ) -> Result<Record, MailroomError> {
         match self.record(imported.line.as_bytes(), number)? {
             Record::Genesis(_) => Err(MailroomError::ImportKind { kind: "genesis" }),
             Record::Imported(_) => Err(MailroomError::ImportKind { kind: "imported" }),
@@ -2003,7 +2361,9 @@ impl Chain {
     /// The chain `line`, without its end, carries where the daemon writes it, when it is the one that follows `self`.
     fn follow(self, line: &[u8]) -> Option<Chain> {
         let (open, part) = line.split_at(line.len().checked_sub(CHAIN_PART)?);
-        let hex = part.strip_prefix(CHAIN_KEY.as_bytes())?.strip_suffix(b"\"}")?;
+        let hex = part
+            .strip_prefix(CHAIN_KEY.as_bytes())?
+            .strip_suffix(b"\"}")?;
         let mut carried = [0; 32];
         hex::decode_to_slice(hex, &mut carried).ok()?;
         let next = self.next(&[open, b"}"]);
@@ -2013,7 +2373,9 @@ impl Chain {
     /// The chain of the line that `parts` make up, without its own chain.
     fn next(self, parts: &[&[u8]]) -> Chain {
         let before = Sha256::new().chain_update(self.0);
-        let hash = parts.iter().fold(before, |hash, part| hash.chain_update(part));
+        let hash = parts
+            .iter()
+            .fold(before, |hash, part| hash.chain_update(part));
         Chain(hash.finalize().into())
     }
 }

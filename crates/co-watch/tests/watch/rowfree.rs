@@ -1,35 +1,112 @@
 //! The rows their member works on no more: which come free again, which stay, who hears of one and what its log keeps.
 
-use std::cell::Cell;
-use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::{
+    cell::Cell,
+    fs,
+    io::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
+};
 
 use co_core::{
-    At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, Presence, PushRef, Refusal, StaffRow, System, Taken,
-    TaskId, WATCHER,
+    At,
+    Body,
+    Build,
+    Config,
+    Event,
+    Left,
+    Paused,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    Presence,
+    PushRef,
+    Refusal,
+    StaffRow,
+    TakeSaid,
+    Taken,
+    TaskId,
+    WATCHER,
 };
-use co_fixtures::store::{Clones, git};
-use co_fixtures::tasks::{AT, pull, session, step};
-use co_messages::envelope::MessageId;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::questions::{Asked, Question};
-use co_messages::messages::record::Record;
-use co_messages::messages::taken::Taken as Marked;
-use co_messages::question::About;
-use co_run::{End, Entry, Lane, Runs, What};
-use co_store::roster::Change;
-use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
-use co_watch::duty::Passed;
-use co_watch::rowfree::{Limits, Rowfree, TakesBack};
-use co_watch::unbegun::Attendance;
-use jiff::{SignedDuration, Timestamp};
+use co_fixtures::{
+    AnySystem,
+    Program as _,
+    store::{
+        Clones,
+        git,
+    },
+    tasks::{
+        AT,
+        pull,
+        session,
+        step,
+    },
+};
+use co_messages::{
+    envelope::MessageId,
+    messages::{
+        mailroom::Mailroom,
+        questions::{
+            Asked,
+            Question,
+        },
+        record::Record,
+        taken::Taken as Marked,
+    },
+    question::About,
+};
+use co_run::{
+    End,
+    Entry,
+    Lane,
+    Runs,
+    What,
+};
+use co_store::{
+    roster::Change,
+    store::{
+        Store,
+        Writer,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        Step,
+        Task,
+        Tasks as _,
+    },
+};
+use co_sys::Used;
+use co_watch::{
+    duty::Passed,
+    rowfree::{
+        Limits,
+        Rowfree,
+        TakesBack,
+    },
+    unbegun::Attendance,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
-use crate::duties::Desk;
+use crate::{
+    duties::Desk,
+    places::Leaves as _,
+};
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of [`AT`].
 const TASK: &str = "T-0001";
@@ -37,12 +114,12 @@ const LEAD: &str = "local_team-lead";
 const PEER: &str = "local_peer";
 /// Whoever works while a test looks at the peer's row.
 const COOK: &str = "local_cook";
-/// A day after [`AT`], to the minute.
-const NOW: &str = "2026-12-18T10:00:00Z";
-/// A day after [`NOW`].
-const NEXT: &str = "2026-12-19T10:00:00Z";
+/// Four hours after [`AT`], to the minute.
+const NOW: &str = "2026-12-17T14:00:00Z";
+/// An hour after [`NOW`].
+const NEXT: &str = "2026-12-17T15:00:00Z";
 /// An hour before [`NOW`].
-const LATELY: &str = "2026-12-18T09:00:00+00:00";
+const LATELY: &str = "2026-12-17T13:00:00+00:00";
 const TAKEN: &str = "| Menu: the page | dry-peer (took; was free (developer)) | | open |";
 
 /// What the members do, as a test sets it, and whether the peer's plan is at its limit.
@@ -68,7 +145,12 @@ struct Gives {
 }
 
 impl TakesBack for Gives {
-    fn take_back(&self, task: &TaskId, taken: Option<At>, left: Left) -> Result<(), Refusal> {
+    fn take_back(
+        &self,
+        task: &TaskId,
+        taken: Option<At>,
+        left: Left,
+    ) -> Result<(), Refusal> {
         if self.refuses {
             return Err(Refusal::new("the log is held"));
         }
@@ -89,7 +171,12 @@ impl TakesBack for Gives {
             carry: &mut NoCarry,
         };
         self.store
-            .append(&id, |_| Ok::<_, LoadError>(left.into()), writer, None)
+            .append(
+                &id,
+                |_| Ok::<_, LoadError>(left.clone().into()),
+                writer,
+                None,
+            )
             .unwrap();
         Ok(())
     }
@@ -100,7 +187,7 @@ fn asks(last: &str) -> String {
     let last = At::from(last.parse::<Timestamp>().unwrap());
     format!(
         "T-0001 row `Menu`, which you took, shows no work since {last}. Do you still work on it? Then say so with `bin/co \
-         msg taken` and this message's id. Without an answer it is free again in a day."
+         msg taken` and this message's id. Without an answer it is free again in an hour."
     )
 }
 
@@ -125,6 +212,26 @@ impl Case {
         Case::taken(row, &["acme/company"])
     }
 
+    /// The row, whose one request merged since it was taken.
+    fn merged() -> Case {
+        let (case, url) = (Case::new(), pull("https://github.com/acme/company/pull/12"));
+        case.log(PrLinked {
+            url: url.clone().into(),
+            author: String::new(),
+        });
+        case.log(PrRow {
+            url: url.clone().into(),
+            row: "Menu".to_owned(),
+            beside: Vec::new(),
+        });
+        let state = PrState::Merged;
+        case.log(PrSettled {
+            url: url.into(),
+            state,
+        });
+        case
+    }
+
     /// The row, taken with work in `repos`.
     fn taken(row: &str, repos: &[&str]) -> Case {
         let desk = Desk::planned(&[]);
@@ -139,6 +246,7 @@ impl Case {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         };
         let staff = vec![
             member(PEER, "dry-peer", "developer"),
@@ -165,16 +273,19 @@ impl Case {
             row: "Menu".to_owned(),
             repos: repos.iter().map(ToString::to_string).collect(),
             word: None,
+            said: TakeSaid::default(),
         });
     }
 
     fn plan(&self, row: &str) {
-        let text = format!("| task | owner | after | state |\n|---|---|---|---|\n{row}\n");
+        let text =
+            format!("| task | owner | after | state |\n|---|---|---|---|\n{row}\n");
         fs::write(self.desk.store.root().join(TASK).join("plan.md"), text).unwrap();
     }
 
     fn cell(&self) -> String {
-        let text = fs::read_to_string(self.desk.store.root().join(TASK).join("plan.md")).unwrap();
+        let text = fs::read_to_string(self.desk.store.root().join(TASK).join("plan.md"))
+            .unwrap();
         text.lines()
             .last()
             .unwrap()
@@ -186,7 +297,10 @@ impl Case {
     }
 
     fn log(&self, body: impl Into<Body>) {
-        self.desk.tasks.append(TASK, &session(PEER), body.into(), None).unwrap();
+        self.desk
+            .tasks
+            .append(TASK, &session(PEER), body.into(), None)
+            .unwrap();
     }
 
     /// The staff list with the peer in `state`; without it for none.
@@ -207,7 +321,12 @@ impl Case {
         git(&clone, &["push", "-q", "origin", "menu"]);
         git(
             &clone,
-            &["remote", "set-url", "origin", "https://github.com/acme/company.git"],
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://github.com/acme/company.git",
+            ],
         );
         Case::touch(&clone.join(".git/logs/HEAD"), AT);
         clone
@@ -221,9 +340,15 @@ impl Case {
 
     /// A run of the peer for the task that ended then.
     fn run(&self, ended: &str) {
+        self.runs("dry-peer", AT, ended);
+    }
+
+    /// A run of `owner` for the task.
+    fn runs(&self, owner: &str, added: &str, ended: &str) {
         let what = What {
-            owner: "dry-peer".to_owned(),
+            owner: owner.to_owned(),
             task: Some(TASK.parse().unwrap()),
+            row: None,
             repo: None,
             clone: PathBuf::from("/work/menu"),
             folder: PathBuf::new(),
@@ -235,17 +360,19 @@ impl Case {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
+            in_turn: None,
+            github: None,
         };
-        let place = Runs::at(self.queue.path())
-            .unwrap()
-            .add(what, AT.parse().unwrap())
-            .unwrap();
+        let runs = Runs::at(self.queue.path()).unwrap();
+        let place = runs.add(what, added.parse().unwrap()).unwrap();
         let mut entry: Entry = place.entry().clone();
         entry.ended = Some(ended.parse().unwrap());
         entry.end = Some(End::Failed(Some(101)));
         let file = self.queue.path().join(format!("{}.json", entry.id));
         fs::write(file, serde_json::to_string(&entry).unwrap()).unwrap();
+        runs.leaves(place);
     }
 
     /// The peer's question to the lead, open since [`AT`].
@@ -272,25 +399,32 @@ impl Case {
             to: "team-lead".to_owned(),
             ask: "M-0001".parse().unwrap(),
         };
-        self.desk.room.add(vec![Record::QuestionAsked(asked)]).unwrap();
+        self.desk
+            .room
+            .add(vec![Record::QuestionAsked(asked)])
+            .unwrap();
     }
 
     /// The cook takes a step each hour up to `now`.
     fn works(&self, now: &str) {
         let now: Timestamp = now.parse().unwrap();
-        let mut log = fs::File::options()
-            .append(true)
-            .open(self.desk.store.root().join(TASK).join("events.jsonl"))
-            .unwrap();
         while self.worked.get() + SignedDuration::from_hours(1) <= now {
-            self.worked.set(self.worked.get() + SignedDuration::from_hours(1));
-            let event = Event {
-                at: self.worked.get().into(),
-                session: COOK.to_owned(),
-                body: step(Step::Execution, "on it"),
-            };
-            writeln!(log, "{}", event.to_json().unwrap()).unwrap();
+            self.worked
+                .set(self.worked.get() + SignedDuration::from_hours(1));
+            self.steps(COOK, self.worked.get());
         }
+    }
+
+    /// `member` takes a step in the task then.
+    fn steps(&self, member: &str, at: Timestamp) {
+        let log = self.desk.store.root().join(TASK).join("events.jsonl");
+        let mut log = fs::File::options().append(true).open(log).unwrap();
+        let event = Event {
+            at: at.into(),
+            session: member.to_owned(),
+            body: step(Step::Execution, "on it"),
+        };
+        writeln!(log, "{}", event.to_json().unwrap()).unwrap();
     }
 
     /// Whom a pass told, and what.
@@ -317,7 +451,7 @@ impl Case {
             },
             runs: Runs::at(self.queue.path()).unwrap(),
             work: self.clones.dir().join("work"),
-            runner: Arc::new(System::default()),
+            runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };
         let passed = self.desk.duties.turn(&mut duty);
@@ -330,8 +464,13 @@ impl Case {
 
     /// What the peer's queue asks of it.
     fn asked(&self) -> Vec<String> {
-        let now = self.desk.duties.clock.now().into();
-        let texts = |mailroom: &Mailroom| mailroom.inbox(PEER).queue(now).map(|sent| sent.text.clone()).collect();
+        let texts = |mailroom: &Mailroom| {
+            mailroom
+                .inbox(PEER)
+                .queue()
+                .map(|sent| sent.text.clone())
+                .collect()
+        };
         self.desk.room.read(texts)
     }
 
@@ -341,7 +480,7 @@ impl Case {
         let ids: Vec<MessageId> = self
             .desk
             .room
-            .read(|mailroom| mailroom.inbox(PEER).queue(at).map(|sent| sent.id).collect());
+            .read(|mailroom| mailroom.inbox(PEER).queue().map(|sent| sent.id).collect());
         let marks = ids.into_iter().map(|id| {
             Record::Taken(Marked {
                 id,
@@ -361,13 +500,13 @@ impl Case {
 
 /// Break: leave the clone, the run or the notice to the member out, or tell of the row at each pass.
 #[test]
-fn a_row_nobody_worked_on_for_a_day_is_free_again_and_its_log_keeps_what_is_known() {
+fn a_row_nobody_worked_on_is_free_again_and_its_log_keeps_what_is_known() {
     let case = Case::new();
     let clone = case.clone();
     case.run(AT);
-    assert_eq!(case.told_at("2026-12-18T09:59:00Z"), [], "a minute early");
+    assert_eq!(case.told_at("2026-12-17T13:59:00Z"), [], "a minute early");
     assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
-    assert_eq!(case.told_at("2026-12-19T09:59:00Z"), [], "a minute early");
+    assert_eq!(case.told_at("2026-12-17T14:59:00Z"), [], "a minute early");
     assert!(case.cell().starts_with("dry-peer (took"));
 
     let told = case.told_at(NEXT);
@@ -385,7 +524,10 @@ fn a_row_nobody_worked_on_for_a_day_is_free_again_and_its_log_keeps_what_is_know
     };
     assert_eq!(left.branch, Some(pushed));
     assert!(left.done.starts_with("branch `menu` at "), "{}", left.done);
-    let place = format!(", in {}; run 1 of `cargo test`: failed, exit code 101", clone.display());
+    let place = format!(
+        ", in {}; run 1 of `cargo test`: failed, exit code 101",
+        clone.display()
+    );
     assert!(left.done.ends_with(&place), "{}", left.done);
     let known = format!("What is known of the work: {}.", left.done);
     assert_eq!(
@@ -410,6 +552,33 @@ fn a_row_nobody_worked_on_for_a_day_is_free_again_and_its_log_keeps_what_is_know
     assert_eq!(case.told_at(NEXT), [], "a later pass");
 }
 
+/// Breaks, each in turn: read the queue for a row whose member took a step; go on past the run that a row asks for; or
+/// past the row's take where its member asked for none.
+#[test]
+fn a_pass_reads_the_queue_only_as_far_back_as_a_row_asks() {
+    let read = |case: &Case| {
+        case.told();
+        let before = Used::so_far().files;
+        // The store stands as the first pass read it.
+        case.told();
+        Used::so_far().files - before
+    };
+    let case = Case::new();
+    for added in ["2026-12-17T08:00:00+00:00", "2026-12-17T09:00:00+00:00", AT] {
+        case.runs("dry-cook", added, added);
+    }
+    assert_eq!(
+        read(&case),
+        2,
+        "the one since the take, and the one that shows the rest to be older"
+    );
+    case.run(AT);
+    case.runs("dry-cook", "2026-12-17T10:01:00+00:00", AT);
+    assert_eq!(read(&case), 2, "the newest one, and the member's own");
+    case.steps(PEER, LATELY.parse().unwrap());
+    assert_eq!(read(&case), 0);
+}
+
 /// Breaks, each in turn: count no answer as a sign of work; ask once alone; leave the question open where work shows.
 #[test]
 fn a_member_who_says_so_or_works_again_keeps_the_row() {
@@ -417,13 +586,16 @@ fn a_member_who_says_so_or_works_again_keeps_the_row() {
     assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
     case.answers();
     assert_eq!(case.told_at(NEXT), []);
-    assert_eq!(case.told_at("2026-12-20T09:59:00Z"), []);
-    assert_eq!(case.told_at("2026-12-20T10:00:00Z"), [(PEER.to_owned(), asks(NEXT))]);
+    assert_eq!(case.told_at("2026-12-17T18:59:00Z"), []);
+    assert_eq!(
+        case.told_at("2026-12-17T19:00:00Z"),
+        [(PEER.to_owned(), asks(NEXT))]
+    );
 
     let file = case.clone().join("menu.rs");
     fs::write(&file, "// the menu").unwrap();
-    Case::touch(&file, "2026-12-21T09:00:00Z");
-    assert_eq!(case.told_at("2026-12-21T10:00:00Z"), []);
+    Case::touch(&file, "2026-12-17T19:30:00Z");
+    assert_eq!(case.told_at("2026-12-17T20:00:00Z"), []);
     assert_eq!(case.asked(), [""; 0], "the question is taken back");
     assert!(case.cell().starts_with("dry-peer (took"));
 }
@@ -446,19 +618,23 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     let requested = Case::new();
     let request = pull("https://github.com/acme/company/pull/12");
     requested.log(PrLinked {
-        url: request.clone(),
+        url: request.clone().into(),
         author: String::new(),
     });
     requested.log(PrRow {
-        url: request,
+        url: request.into(),
         row: "Menu".to_owned(),
+        beside: Vec::new(),
     });
+
+    let merged = Case::merged();
 
     let waits = Case::with(
         "| Mark | dry-team-lead | | open |\n| Menu: the page | dry-peer (took; was free (developer)) | Mark | open |",
     );
-    let due = Case::with("| Menu: the page, due 2026-12-18 | dry-peer (took; was free (developer)) | | open |");
-    let held = Case::with("| Menu: the page | dry-peer (took; was free (developer)) | | held (the owner's word) |");
+    let held = Case::with(
+        "| Menu: the page | dry-peer (took; was free (developer)) | | held (the owner's word) |",
+    );
 
     let asked = Case::new();
     asked.ask("Which menu goes live?");
@@ -471,8 +647,8 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         ("a commit", committed),
         ("a changed file", wrote),
         ("a request", requested),
+        ("a merged request", merged),
         ("a wait", waits),
-        ("a day", due),
         ("a hold", held),
         ("a question", asked),
         ("a pause", paused),
@@ -481,6 +657,21 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         assert_eq!(case.told(), [], "{what}");
         assert!(case.cell().starts_with("dry-peer (took"), "{what}");
     }
+}
+
+/// Break: count a merge from before the take.
+#[test]
+fn a_row_taken_again_after_its_merge_is_asked_about() {
+    let case = Case::merged();
+    case.desk
+        .tasks
+        .clock()
+        .set("2026-12-17T11:00:00Z".parse().unwrap());
+    case.takes(PEER, "dry-peer", &["acme/company"]);
+    assert_eq!(
+        case.told_at(NEXT),
+        [(PEER.to_owned(), asks("2026-12-17T11:00:00Z"))]
+    );
 }
 
 /// Breaks, each in turn: leave the files beside the clones out of `over`; or count them for each row.
@@ -500,9 +691,31 @@ fn a_file_beside_the_clones_is_work_for_a_row_in_no_repository() {
 fn a_clone_that_does_not_read_keeps_the_row() {
     let case = Case::new();
     fs::remove_file(case.clone().join(".git/logs/HEAD")).unwrap();
-    fs::write(case.clones.dir().join("work/dry-peer/menu/.git/index"), "no index").unwrap();
+    fs::write(
+        case.clones.dir().join("work/dry-peer/menu/.git/index"),
+        "no index",
+    )
+    .unwrap();
     assert_eq!(case.told(), []);
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Break: ask the clone with a git that follows its settings.
+#[test]
+fn no_program_that_a_clone_names_starts_as_its_work_is_looked_at() {
+    let case = Case::new();
+    let (program, mark) = (
+        case.queue.path().join("program"),
+        case.queue.path().join("mark"),
+    );
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).unwrap();
+    git(
+        &case.clone(),
+        &["config", "core.fsmonitor", &program.to_string_lossy()],
+    );
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    assert!(!mark.exists());
 }
 
 /// Break: read what another was asked as asked of whoever has the row now.
@@ -512,7 +725,10 @@ fn a_question_ends_where_another_takes_the_row() {
     assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
     case.plan("| Menu: the page | dry-team-lead (took; was free (developer)) | | open |");
     case.takes(LEAD, "dry-team-lead", &[]);
-    assert_eq!(case.told_at("2026-12-18T11:00:00Z"), [(LEAD.to_owned(), asks(AT))]);
+    assert_eq!(
+        case.told_at("2026-12-17T14:30:00Z"),
+        [(LEAD.to_owned(), asks(AT))]
+    );
     assert_eq!(case.asked(), [""; 0]);
 }
 
@@ -525,14 +741,15 @@ fn a_row_that_could_not_be_given_back_is_given_back_by_the_next_pass() {
     assert_eq!(case.told_at(NEXT), []);
     assert_eq!(case.asked(), [asks(AT)]);
     case.refuses.set(false);
-    assert!(!case.told_at("2026-12-19T11:00:00Z").is_empty());
+    assert!(!case.told_at("2026-12-17T16:00:00Z").is_empty());
     assert_eq!(case.cell(), "free (developer)");
 }
 
-/// Breaks, each in turn: wait a day for a member who left, or for one set to off; free the row of one between two
+/// Breaks, each in turn: wait for a member who left, or for one set to off; free the row of one between two
 /// sessions as fast.
 #[test]
-fn the_row_of_a_member_who_left_or_is_off_is_free_at_once_and_one_without_a_session_keeps_it() {
+fn the_row_of_a_member_who_left_or_is_off_is_free_at_once_and_one_without_a_session_keeps_it()
+ {
     let ways = [
         (None, Some("is no longer on the staff")),
         (Some(Presence::Off), Some("is set to off")),
@@ -543,26 +760,36 @@ fn the_row_of_a_member_who_left_or_is_off_is_free_at_once_and_one_without_a_sess
         case.log(step(Step::Execution, "on it"));
         case.peer(state);
         let told = case.told_at("2026-12-17T10:05:00Z");
-        assert_eq!(case.cell() == "free (developer)", because.is_some(), "{state:?}");
+        assert_eq!(
+            case.cell() == "free (developer)",
+            because.is_some(),
+            "{state:?}"
+        );
         let to: Vec<&str> = told.iter().map(|(to, _)| to.as_str()).collect();
         // `co` refuses a message to one that is off.
         assert_eq!(to, &[LEAD][..usize::from(because.is_some())], "{state:?}");
         if let Some(because) = because {
             let text = &told.first().unwrap().1;
-            assert!(text.contains(&format!("dry-peer took it and {because}. ")), "{text}");
+            assert!(
+                text.contains(&format!("dry-peer took it and {because}. ")),
+                "{text}"
+            );
         }
     }
 }
 
-/// Breaks, each in turn: count the time in which nobody took a step; leave that time out of the question's day.
+/// Breaks, each in turn: count the time in which nobody took a step; leave that time out of the question's hour.
 #[test]
 fn time_in_which_nobody_works_counts_for_no_row() {
     let case = Case::new();
     assert_eq!(case.passes("2026-12-24T10:00:00Z"), [], "a week later");
     case.worked.set("2026-12-24T10:00:00Z".parse().unwrap());
     case.log(step(Step::Execution, "on it"));
-    assert_eq!(case.told_at("2026-12-25T10:59:00Z"), [], "a minute early");
-    assert_eq!(case.told_at("2026-12-25T11:00:00Z"), [(PEER.to_owned(), asks(AT))]);
+    assert_eq!(case.told_at("2026-12-24T14:59:00Z"), [], "a minute early");
+    assert_eq!(
+        case.told_at("2026-12-24T15:00:00Z"),
+        [(PEER.to_owned(), asks(AT))]
+    );
     assert_eq!(case.passes("2026-12-31T11:00:00Z"), []);
     assert!(case.cell().starts_with("dry-peer (took"));
 }
@@ -597,15 +824,19 @@ impl Case {
 fn time_in_which_its_member_cannot_work_counts_for_no_row() {
     for stop in [Stop::State(Presence::Stuck), Stop::Limit] {
         let case = Case::new();
-        // Ten hours at work, fourteen stopped, and fourteen at work again.
-        case.stops(stop, "2026-12-17T20:00:00Z");
-        for now in ["2026-12-17T20:00:00Z", "2026-12-18T04:00:00Z", NOW] {
+        // Two hours at work, two stopped, and two at work again.
+        case.stops(stop, "2026-12-17T12:00:00Z");
+        for now in ["2026-12-17T12:00:00Z", "2026-12-17T13:00:00Z", NOW] {
             assert_eq!(case.told_at(now), [], "{stop:?} at {now}");
         }
         case.goes_on();
-        assert_eq!(case.told_at("2026-12-18T23:59:00Z"), [], "{stop:?}, a minute early");
         assert_eq!(
-            case.told_at("2026-12-19T00:00:00Z"),
+            case.told_at("2026-12-17T15:59:00Z"),
+            [],
+            "{stop:?}, a minute early"
+        );
+        assert_eq!(
+            case.told_at("2026-12-17T16:00:00Z"),
             [(PEER.to_owned(), asks(AT))],
             "{stop:?}"
         );
@@ -626,27 +857,35 @@ fn a_member_a_day_at_a_question_keeps_its_row_and_the_lead_hears_it_once() {
     };
     case.stops(Stop::State(Presence::Stuck), AT);
     assert_eq!(case.told_at("2026-12-18T09:00:00Z"), [], "an hour early");
-    assert_eq!(case.told(), hears(AT));
+    assert_eq!(case.told_at("2026-12-18T10:00:00Z"), hears(AT));
     case.peer(Some(Presence::Working));
-    assert_eq!(case.told_at("2026-12-18T11:00:00Z"), [], "another session of it works");
+    assert_eq!(
+        case.told_at("2026-12-18T11:00:00Z"),
+        [],
+        "another session of it works"
+    );
     case.peer(Some(Presence::Stuck));
-    assert_eq!(case.told_at(NEXT), [], "once");
+    assert_eq!(case.told_at("2026-12-19T10:00:00Z"), [], "once");
     // Answered, it stands at the next one.
     case.stops(Stop::State(Presence::Stuck), "2026-12-19T09:30:00Z");
     assert_eq!(case.told_at("2026-12-20T09:00:00Z"), []);
-    assert_eq!(case.told_at("2026-12-20T10:00:00Z"), hears("2026-12-19T09:30:00+00:00"));
+    assert_eq!(
+        case.told_at("2026-12-20T10:00:00Z"),
+        hears("2026-12-19T09:30:00+00:00")
+    );
     assert!(case.cell().starts_with("dry-peer (took"));
 }
 
-/// Break: leave the holds that ended out of `look`.
+/// Break: leave the holds that ended out of `Taken::of`.
 #[test]
 fn a_hold_of_all_work_counts_for_no_row() {
     let case = Case::new();
     let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
     let held = Change::Held {
-        at: at("2026-12-17T20:00:00Z"),
+        at: at("2026-12-17T12:00:00Z"),
         entry: "entry-1".to_owned(),
         words: "Everybody stops.".to_owned(),
+        except: Default::default(),
     };
     case.desk.roster(held, "held");
     let lifted = Change::Lifted {
@@ -656,11 +895,68 @@ fn a_hold_of_all_work_counts_for_no_row() {
         stops: None,
     };
     case.desk.roster(lifted, "lifted");
-    assert_eq!(case.told_at("2026-12-18T23:59:00Z"), [], "a minute early");
-    assert_eq!(case.told_at("2026-12-19T00:00:00Z"), [(PEER.to_owned(), asks(AT))]);
+    assert_eq!(case.told_at("2026-12-17T15:59:00Z"), [], "a minute early");
+    assert_eq!(
+        case.told_at("2026-12-17T16:00:00Z"),
+        [(PEER.to_owned(), asks(AT))]
+    );
 }
 
-/// Break: count the time at a limit for the question's day.
+/// Breaks: take off the last of two holds alone; or take one off for a row that it leaves out.
+#[test]
+fn a_hold_that_ended_counts_for_the_rows_it_stopped() {
+    let holds = |case: &Case, except: &str, from: &str, to: &str| {
+        let at = |at: &str| At::from(at.parse::<Timestamp>().unwrap());
+        let held = Change::Held {
+            at: at(from),
+            entry: from.to_owned(),
+            words: "All but one stop.".to_owned(),
+            except: [format!("{TASK}/{except}")].into(),
+        };
+        case.desk.roster(held, "held");
+        let lifted = Change::Lifted {
+            at: at(to),
+            entry: to.to_owned(),
+            words: "Go on.".to_owned(),
+            stops: None,
+        };
+        case.desk.roster(lifted, "lifted");
+    };
+    let stopped = Case::new();
+    holds(
+        &stopped,
+        "Docs",
+        "2026-12-17T11:00:00Z",
+        "2026-12-17T12:00:00Z",
+    );
+    holds(
+        &stopped,
+        "Docs",
+        "2026-12-17T13:00:00Z",
+        "2026-12-17T15:00:00Z",
+    );
+    // Four hours at work and the three of both holds.
+    assert_eq!(
+        stopped.told_at("2026-12-17T16:59:00Z"),
+        [],
+        "a minute early"
+    );
+    assert_eq!(
+        stopped.told_at("2026-12-17T17:00:00Z"),
+        [(PEER.to_owned(), asks(AT))]
+    );
+
+    let left_out = Case::new();
+    holds(
+        &left_out,
+        "Menu",
+        "2026-12-17T12:00:00Z",
+        "2026-12-17T13:00:00Z",
+    );
+    assert_eq!(left_out.told(), [(PEER.to_owned(), asks(AT))]);
+}
+
+/// Break: count the time at a limit for the question's hour.
 #[test]
 fn a_question_stands_while_its_member_cannot_answer() {
     let case = Case::new();

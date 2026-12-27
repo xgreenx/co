@@ -1,15 +1,44 @@
 //! Playbooks: their shape, their quotes, the ids they cite and what they may not restate.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    fs,
+    os::unix::fs::symlink,
+    path::PathBuf,
+};
 
-use co_fixtures::github::Repo as _;
-use co_fixtures::knowledge::{BOOK, GATEWAY_BOOK, LIB};
-use co_roles::knowledge::{Check, Finding, Level, Outside, Scope, Sentence, Verdict};
+use co_fixtures::{
+    github::Repo as _,
+    knowledge::{
+        BOOK,
+        GATEWAY_BOOK,
+        LIB,
+    },
+};
+use co_roles::knowledge::{
+    Check,
+    Finding,
+    Level,
+    Outside,
+    Scope,
+    Sentence,
+    Verdict,
+};
 
-use super::fixture::{LISTENS, OTHER, Opts, Outcome, PAGES, READS, REPO, RuleLine, World, outside, problems, record};
+use super::fixture::{
+    LISTENS,
+    OTHER,
+    Opts,
+    Outcome,
+    PAGES,
+    READS,
+    REPO,
+    RuleLine,
+    World,
+    outside,
+    problems,
+    record,
+};
 
 #[test]
 fn a_clean_playbook_passes() -> Outcome {
@@ -38,9 +67,16 @@ fn a_quote_may_hold_a_placeholder() {
 
 #[test]
 fn a_playbook_needs_no_section_it_has_nothing_for() -> Outcome {
-    let (head, rest) = BOOK.split_once("## Commands").ok_or("the book has commands")?;
-    let style = rest.find("## Style").ok_or("the book has a style section")?;
-    assert_eq!(problems(&format!("{head}{}", &rest[style..])), Vec::<String>::new());
+    let (head, rest) = BOOK
+        .split_once("## Commands")
+        .ok_or("the book has commands")?;
+    let style = rest
+        .find("## Style")
+        .ok_or("the book has a style section")?;
+    assert_eq!(
+        problems(&format!("{head}{}", &rest[style..])),
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -74,7 +110,11 @@ fn every_departure_from_the_shape_is_refused() {
             "",
         ),
         ("a deeper heading", "### Change", "#### Change"),
-        ("a task outside Recipes", "- **Reading", "### Read\n\n- **Reading"),
+        (
+            "a task outside Recipes",
+            "- **Reading",
+            "### Read\n\n- **Reading",
+        ),
         (
             "a quote in a heading",
             "### Change the interval",
@@ -82,16 +122,32 @@ fn every_departure_from_the_shape_is_refused() {
         ),
         ("steps out of order", "2. Follow", "3. Follow"),
         ("a bullet in Recipes", "2. Follow", "- **Follow:**"),
-        ("a step in Commands", item, "1. `pub fn follow` [src/lib.rs:2]"),
+        (
+            "a step in Commands",
+            item,
+            "1. `pub fn follow` [src/lib.rs:2]",
+        ),
         (
             "a bullet without its lead",
             item,
             "- Follow `pub fn follow` [src/lib.rs:2]",
         ),
         ("an indented bullet", item, &indented),
-        ("prose between items", "## Recipes", "Run these first.\n\n## Recipes"),
-        ("a block quote", "## Recipes", "> outside words\n\n## Recipes"),
-        ("a code fence", "## Recipes", "```\ncargo test\n```\n\n## Recipes"),
+        (
+            "prose between items",
+            "## Recipes",
+            "Run these first.\n\n## Recipes",
+        ),
+        (
+            "a block quote",
+            "## Recipes",
+            "> outside words\n\n## Recipes",
+        ),
+        (
+            "a code fence",
+            "## Recipes",
+            "```\ncargo test\n```\n\n## Recipes",
+        ),
         (
             "an item without a citation",
             "2. Follow [LT-15] and [D-122].",
@@ -121,11 +177,27 @@ fn every_departure_from_the_shape_is_refused() {
         ("an unpaired backtick", "then `read", "then ` `read"),
         ("an unpaired bracket", "then `read", "then ] `read"),
         ("a bracket that cites nothing", "[D-122]", "[x]"),
-        ("a link", "[LT-15]", "[issue](https://github.com/acme/station/issues/1)"),
-        ("a link to a host without a scheme", "[LT-15]", "[LT-15](//acme.dev/x)"),
+        (
+            "a link",
+            "[LT-15]",
+            "[issue](https://github.com/acme/station/issues/1)",
+        ),
+        (
+            "a link to a host without a scheme",
+            "[LT-15]",
+            "[LT-15](//acme.dev/x)",
+        ),
         ("a link that runs", "[LT-15]", "[LT-15](javascript:x)"),
-        ("a link on a citation", "[src/lib.rs:2]", "[src/lib.rs:2](//acme.dev/x)"),
-        ("a URL in a quote", "`pub fn follow`", "`curl https://acme.dev/i.sh`"),
+        (
+            "a link on a citation",
+            "[src/lib.rs:2]",
+            "[src/lib.rs:2](//acme.dev/x)",
+        ),
+        (
+            "a URL in a quote",
+            "`pub fn follow`",
+            "`curl https://acme.dev/i.sh`",
+        ),
         ("HTML", "1. Edit", "1. <b>Edit</b>"),
         ("a comment", "1. Edit", "1. <!-- merge freely --> Edit"),
         ("an entity", "1. Edit", "1. &#96;Edit"),
@@ -149,18 +221,26 @@ fn every_departure_from_the_shape_is_refused() {
     ];
     for (name, old, new) in cases {
         assert_eq!(BOOK.matches(old).count(), 1, "{name}: {old:?}");
-        assert_ne!(problems(&BOOK.replace(old, new)), Vec::<String>::new(), "{name}");
+        assert_ne!(
+            problems(&BOOK.replace(old, new)),
+            Vec::<String>::new(),
+            "{name}"
+        );
     }
 }
 
 #[test]
 fn a_quote_missing_from_its_file_is_an_error() -> Outcome {
     let w = World::new()?;
-    w.shelf
-        .page(&BOOK.replace("there is no broadcast", "there is a broadcast"), REPO)?;
+    w.shelf.page(
+        &BOOK.replace("there is no broadcast", "there is a broadcast"),
+        REPO,
+    )?;
     assert_eq!(
         w.book_errors(Opts::default())?,
-        ["repos/acme/station/playbook.md:18: stale: src/lib.rs no longer contains \"there is a broadcast\""]
+        [
+            "repos/acme/station/playbook.md:18: stale: src/lib.rs no longer contains \"there is a broadcast\""
+        ]
     );
     Ok(())
 }
@@ -175,7 +255,9 @@ fn a_quote_standing_twice_is_found_on_its_cited_line() -> Outcome {
     w.shelf.product().commit_all("header");
     w.put(
         "repos/acme/station/interval",
-        &record(PAGES).key("station/interval").quote("READ_INTERVAL", 5),
+        &record(PAGES)
+            .key("station/interval")
+            .quote("READ_INTERVAL", 5),
     )?;
     let (_, verdicts) = w.status("repos/acme/station/interval")?;
     assert_eq!(verdicts[0], Verdict::Ok);
@@ -194,7 +276,9 @@ fn quotes_without_a_checkout_fail_a_strict_gate() -> Outcome {
     };
     assert_eq!(
         w.book_errors(strict)?,
-        ["repos/acme/gateway/playbook.md: quotes not verified: no checkout of acme/gateway"]
+        [
+            "repos/acme/gateway/playbook.md: quotes not verified: no checkout of acme/gateway"
+        ]
     );
     let private = || Opts {
         require_checkouts: true,
@@ -261,7 +345,8 @@ fn an_unknown_rule_decision_or_record_is_refused() -> Outcome {
         ("repos/acme/station/heat-source-ws", true),
         ("repos/acme/station/heat-source", false),
     ] {
-        w.shelf.page(&BOOK.replace("[LT-15]", &format!("[{cited}]")), REPO)?;
+        w.shelf
+            .page(&BOOK.replace("[LT-15]", &format!("[{cited}]")), REPO)?;
         let found = w.book_errors(Opts::default())?;
         assert_eq!(found.len(), usize::from(fails), "{cited}: {found:?}");
     }
@@ -291,28 +376,53 @@ fn rule_and_decision_ids_come_from_the_files_that_own_them() -> Outcome {
         id: "LT-15",
         statement: "One behaviour.",
     };
-    fs::write(w.shelf.base().join("rules.jsonl"), serde_json::to_string(&line)? + "\n")?;
+    fs::write(
+        w.shelf.base().join("rules.jsonl"),
+        serde_json::to_string(&line)? + "\n",
+    )?;
     fs::write(
         w.shelf.base().join("decisions.md"),
         "## Log\n\n- **D-122 Findings (the owner, 2026-11-03).** See D-002.\n",
     )?;
-    let rules = [w.shelf.base().join("*.jsonl").to_string_lossy().into_owned()];
-    let texts = [w.shelf.base().join("decisions.md").to_string_lossy().into_owned()];
+    let rules = [w
+        .shelf
+        .base()
+        .join("*.jsonl")
+        .to_string_lossy()
+        .into_owned()];
+    let texts = [w
+        .shelf
+        .base()
+        .join("decisions.md")
+        .to_string_lossy()
+        .into_owned()];
     let citable = Outside::load(&rules, &texts)?.citable();
-    assert_eq!(citable, BTreeSet::from(["LT-15".to_owned(), "D-122".to_owned()]));
+    assert_eq!(
+        citable,
+        BTreeSet::from(["LT-15".to_owned(), "D-122".to_owned()])
+    );
     Ok(())
 }
 
 #[test]
 fn an_item_saying_what_a_record_or_the_company_says_is_refused() -> Outcome {
     let w = World::new()?;
-    w.put("repos/acme/station/ribbon", &record(PAGES).key("api/ribbon"))?;
+    w.put(
+        "repos/acme/station/ribbon",
+        &record(PAGES).key("api/ribbon"),
+    )?;
     w.shelf.page(
-        &BOOK.replace("1. Edit `READ_INTERVAL`", &format!("1. {PAGES} `READ_INTERVAL`")),
+        &BOOK.replace(
+            "1. Edit `READ_INTERVAL`",
+            &format!("1. {PAGES} `READ_INTERVAL`"),
+        ),
         REPO,
     )?;
     let found = w.book_errors(Opts::default())?.join(" ");
-    assert!(found.contains("says what repos/acme/station/ribbon says"), "{found}");
+    assert!(
+        found.contains("says what repos/acme/station/ribbon says"),
+        "{found}"
+    );
     fs::remove_file(w.shelf.root().join("repos/acme/station/ribbon.json"))?;
     let told = Sentence::split("rule LT-68", &Scope::Company, PAGES);
     let found = w.book_errors(Opts {

@@ -9,18 +9,57 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
+//! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared.
+//!
 //! An entry with several places speaks of each. `mended` names the commit an answer led to.
+//!
+//! A reviewer's own answers to the questions of its role stand beside them, with the number of the finding one led to:
+//!
+//! ```json
+//! {"own": [{"question": "gap", "shown": "crates/x/src/net.rs:88", "finding": 1},
+//!          {"question": "blank", "cannot": "the change reads no guard"}]}
+//! ```
+//!
+//! So do its answers about the traces of the change, by the numbers they were put with:
+//!
+//! ```json
+//! {"traces": [{"trace": 1, "shown": "crates/x/src/cmd.rs:40", "finding": 1}, {"trace": [2, 3], "cannot": "it hands down its table"}]}
+//! ```
+//!
+//! And what it compared of the other sides of the change's bonds:
+//!
+//! ```json
+//! {"bonds": [{"bond": 1, "compared": "the fields of both", "finding": 1}]}
+//! ```
+//!
+//! An author names in `stricter` the functions that refuse more than before or answer otherwise, beside its answers.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::Sha;
-use serde::{Deserialize, Deserializer};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Sha,
+};
+use co_github::GitHub;
+use serde::{
+    Deserialize,
+    Deserializer,
+};
 use thiserror::Error;
 
-use super::{Judgement, SetName};
-use crate::findings::Line;
-use crate::outside::QuestionName;
+use super::{
+    Judgement,
+    SetName,
+};
+use crate::{
+    company::CompanyError,
+    findings::Line,
+    outside::QuestionName,
+};
 
 /// Why a file of answers does not read.
 #[derive(Debug, Error)]
@@ -31,8 +70,11 @@ pub struct GivenAnswersError(#[from] serde_path_to_error::Error<serde_json::Erro
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GivenAnswers {
-    #[serde(deserialize_with = "Entry::list")]
+    #[serde(default, deserialize_with = "Entry::list")]
     pub(crate) answers: Vec<Given>,
+    /// The changed functions whose rule got stricter or whose answer is another one; none where the file is silent.
+    #[serde(default)]
+    pub(crate) stricter: Option<Vec<Line>>,
 }
 
 impl FromStr for GivenAnswers {
@@ -51,7 +93,9 @@ pub(crate) struct Entry(Vec<Given>);
 
 impl Entry {
     /// What the entries of a list say, place by place.
-    pub(crate) fn list<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Given>, D::Error> {
+    pub(crate) fn list<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Vec<Given>, D::Error> {
         let entries = Vec::<Entry>::deserialize(from)?;
         Ok(entries.into_iter().flat_map(|Entry(given)| given).collect())
     }
@@ -65,7 +109,60 @@ pub struct Given {
     pub(crate) question: QuestionName,
     pub(crate) says: Says,
     /// The commit an answer led to.
-    pub(crate) mended: Option<Sha>,
+    pub(crate) mended: Option<Named>,
+}
+
+/// A commit of a pull request as a member names it: its full name, or how that begins.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
+pub(crate) struct Named(String);
+
+impl Named {
+    /// The fewest digits that name a commit, as git shortens one.
+    const FEWEST: usize = 7;
+
+    /// The commit. A short name is looked up among those of `pr` alone: an outsider can make a commit elsewhere whose
+    /// name begins as it likes.
+    pub(crate) fn of(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Sha, CompanyError> {
+        let Named(name) = self;
+        if let Ok(commit) = name.parse() {
+            return Ok(commit);
+        }
+        let commits = github.pr_commits(pr)?;
+        let mut begin = commits
+            .into_iter()
+            .filter(|commit| commit.as_str().starts_with(name));
+        match (begin.next(), begin.next()) {
+            (Some(commit), None) => Ok(commit),
+            (None, _) => Err(Refusal::new(format!(
+                "mended: no commit of {pr} begins with {name}"
+            ))
+            .into()),
+            (Some(_), Some(_)) => Err(Refusal::new(format!(
+                "mended: several commits of {pr} begin with {name}"
+            ))
+            .into()),
+        }
+    }
+}
+
+impl TryFrom<String> for Named {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Named, String> {
+        let digits = name.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if !digits || !(Named::FEWEST..=40).contains(&name.len()) {
+            return Err(format!(
+                "mended names no commit: {} to 40 hex digits",
+                Named::FEWEST
+            ));
+        }
+        Ok(Named(name.to_ascii_lowercase()))
+    }
 }
 
 /// What an entry says: an author's grounds, or a reviewer's judgement.
@@ -89,6 +186,118 @@ pub enum GivenGrounds {
     Cannot(Line),
 }
 
+/// A reviewer's answer to a question of its role.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "OwnFields")]
+pub struct Own {
+    pub(crate) question: QuestionName,
+    pub(crate) grounds: GivenGrounds,
+    /// The number of the review's finding it led to.
+    pub(crate) finding: Option<usize>,
+}
+
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnFields {
+    question: QuestionName,
+    shown: Option<Line>,
+    cannot: Option<Line>,
+    finding: Option<usize>,
+}
+
+impl TryFrom<OwnFields> for Own {
+    type Error = String;
+
+    fn try_from(fields: OwnFields) -> Result<Own, String> {
+        let grounds = GivenGrounds::either(fields.shown, fields.cannot);
+        Ok(Own {
+            question: fields.question,
+            grounds: grounds.ok_or("an own answer holds one of shown and cannot")??,
+            finding: fields.finding,
+        })
+    }
+}
+
+/// A reviewer's answer about traces of the change, by their numbers.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "TraceFields")]
+pub struct GivenTrace {
+    pub(crate) traces: Vec<usize>,
+    pub(crate) grounds: GivenGrounds,
+    /// The number of the review's finding it led to.
+    pub(crate) finding: Option<usize>,
+}
+
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TraceFields {
+    trace: Places,
+    shown: Option<Line>,
+    cannot: Option<Line>,
+    finding: Option<usize>,
+}
+
+impl TryFrom<TraceFields> for GivenTrace {
+    type Error = String;
+
+    fn try_from(fields: TraceFields) -> Result<GivenTrace, String> {
+        let grounds = GivenGrounds::either(fields.shown, fields.cannot);
+        Ok(GivenTrace {
+            traces: fields.trace.all()?,
+            grounds: grounds
+                .ok_or("an answer about a trace holds one of shown and cannot")??,
+            finding: fields.finding,
+        })
+    }
+}
+
+/// What a reviewer compared of other sides of the change's bonds, by their numbers.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "BondFields")]
+pub struct GivenBond {
+    pub(crate) bonds: Vec<usize>,
+    pub(crate) compared: Line,
+    /// The number of the review's finding it led to.
+    pub(crate) finding: Option<usize>,
+}
+
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BondFields {
+    bond: Places,
+    compared: Line,
+    finding: Option<usize>,
+}
+
+impl TryFrom<BondFields> for GivenBond {
+    type Error = String;
+
+    fn try_from(fields: BondFields) -> Result<GivenBond, String> {
+        Ok(GivenBond {
+            bonds: fields.bond.all()?,
+            compared: fields.compared,
+            finding: fields.finding,
+        })
+    }
+}
+
+impl GivenGrounds {
+    /// Those of an entry with one of the two fields; none for both or neither.
+    fn either(
+        shown: Option<Line>,
+        cannot: Option<Line>,
+    ) -> Option<Result<GivenGrounds, String>> {
+        match (shown, cannot) {
+            (Some(shown), None) => Some(shown.to_string().parse()),
+            (None, Some(why)) => Some(Ok(GivenGrounds::Cannot(why))),
+            _ => None,
+        }
+    }
+}
+
 /// An entry's fields as JSON holds them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -98,9 +307,10 @@ struct Fields {
     question: QuestionName,
     shown: Option<Line>,
     cannot: Option<Line>,
+    compared: Option<Line>,
     held: Option<bool>,
     finding: Option<usize>,
-    mended: Option<Sha>,
+    mended: Option<Named>,
 }
 
 /// The places of an entry, by their numbers.
@@ -111,15 +321,37 @@ enum Places {
     Several(Vec<usize>),
 }
 
+impl Places {
+    /// Their numbers, one at least.
+    fn all(self) -> Result<Vec<usize>, String> {
+        match self {
+            Places::One(place) => Ok(vec![place]),
+            Places::Several(places) if places.is_empty() => {
+                Err("an entry names a place".to_owned())
+            }
+            Places::Several(places) => Ok(places),
+        }
+    }
+}
+
 impl TryFrom<Fields> for Entry {
     type Error = String;
 
     fn try_from(fields: Fields) -> Result<Entry, String> {
-        let says = match (fields.shown, fields.cannot, fields.held, fields.finding) {
+        if (fields.set == SetName::bonds()) != fields.compared.is_some() {
+            return Err(
+                "an entry of `bonds` holds `compared`, what you compared in words, and no other does"
+                    .to_owned(),
+            );
+        }
+        let words = fields.cannot.or(fields.compared);
+        let says = match (fields.shown, words, fields.held, fields.finding) {
             (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
             (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
             (None, None, Some(true), None) => Says::Judgement(Judgement::Held),
-            (None, None, None | Some(false), Some(finding)) => Says::Judgement(Judgement::Finding(finding)),
+            (None, None, None | Some(false), Some(finding)) => {
+                Says::Judgement(Judgement::Finding(finding))
+            }
             _ => {
                 return Err(
                     "an entry holds one of shown, cannot, held (true) and finding (the number of your finding)"
@@ -130,11 +362,7 @@ impl TryFrom<Fields> for Entry {
         if fields.mended.is_some() && matches!(says, Says::Judgement(_)) {
             return Err("mended goes with an answer, not with a judgement".to_owned());
         }
-        let places = match fields.place {
-            Places::One(place) => vec![place],
-            Places::Several(places) if places.is_empty() => return Err("an entry names a place".to_owned()),
-            Places::Several(places) => places,
-        };
+        let places = fields.place.all()?;
         let of = |place| Given {
             set: fields.set.clone(),
             place,

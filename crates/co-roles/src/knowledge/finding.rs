@@ -1,6 +1,10 @@
 //! What a check of the knowledge found: an error that fails it, or a warning.
 
-use std::fmt::{self, Display, Formatter};
+use std::fmt::{
+    self,
+    Display,
+    Formatter,
+};
 
 /// How much a finding weighs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,7 +97,12 @@ impl Finding {
     }
 
     /// A finding of weight `level`.
-    pub fn at(level: Level, check: Check, subject: &str, message: impl Into<String>) -> Finding {
+    pub fn at(
+        level: Level,
+        check: Check,
+        subject: &str,
+        message: impl Into<String>,
+    ) -> Finding {
         Finding {
             level,
             check,
@@ -114,6 +123,10 @@ impl Display for Finding {
             Level::Error => "error",
             Level::Warning => "warning",
         };
-        write!(f, "{level} {} {}: {}", self.check, self.subject, self.message)
+        write!(
+            f,
+            "{level} {} {}: {}",
+            self.check, self.subject, self.message
+        )
     }
 }

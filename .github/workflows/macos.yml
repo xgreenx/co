@@ -3,7 +3,13 @@ name: macOS
 on:
   # No merge waits for it. A change that may break on macOS alone is pushed to a branch `macos/<name>` to be tried.
   push:
-    branches: [main, 'macos/**']
+    branches: ['macos/**']
+  # Main is tested once a run of its build has ended, however that ended, so that the build gets the macOS machine first.
+  # Such a run stands at main's newest commit and tests that, never the files of the run that started it.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -24,11 +30,66 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # Main is not tested while a run of its build goes on, whose job for the machine may come only later: that run's end starts
+  # this workflow again. Where main had no test for two hours, it is tested all the same. A commit is tested once, however
+  # many runs of the build end while it is the newest. Where GitHub does not say, the tests run.
+  due:
+    name: Whether main is tested now
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      tests: ${{ steps.due.outputs.tests }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ENDED: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Look for tests of this commit and for a build that goes on
+        id: due
+        continue-on-error: true
+        run: |
+          # Prints the job of the runs `$1` that tested something, where one did: a run that stood back passed too, but no
+          # job of it had a macOS machine.
+          tested() {
+            for run in $1; do
+              job=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs" --jq '[.jobs[]
+                | select((.name | startswith("Lints and tests on macOS")) and .runner_id > 0 and .conclusion != "cancelled").html_url][0] // ""')
+              if [ -n "$job" ]; then
+                echo "$job"
+                return
+              fi
+            done
+          }
+          stand_back() {
+            echo "::notice::$1"
+            echo "tests=no" >> "$GITHUB_OUTPUT"
+            exit
+          }
+          runs=$(gh run list --workflow macos.yml --commit "$GITHUB_SHA" --limit 30 --json databaseId \
+            --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber)).databaseId')
+          job=$(tested "$runs")
+          [ -z "$job" ] || stand_back "this commit is tested already: $job"
+          build=$(gh run list --workflow release.yml --branch main --limit 30 --json databaseId,status,url \
+            --jq '[.[] | select(.status != "completed" and .databaseId != (env.ENDED | tonumber)).url][0] // ""')
+          [ -n "$build" ] || exit 0
+          # Only a run of more than two minutes, or one that goes on, can have tested main.
+          runs=$(gh run list --workflow macos.yml --branch main --limit 100 --json databaseId,status,startedAt,updatedAt \
+            --jq '.[] | select(.databaseId != (env.GITHUB_RUN_ID | tonumber) and (.startedAt | fromdate) > now - 2 * 3600
+              and (.status != "completed" or (.updatedAt | fromdate) - (.startedAt | fromdate) > 120)).databaseId')
+          job=$(tested "$runs")
+          [ -z "$job" ] || stand_back "a build goes on, and its end starts this again: $build"
+          echo "::notice::main had no test on macOS for two hours, so it is tested beside a build: $build"
+
   # GitHub gives a job up when no macOS machine takes it within 15 minutes. Its result is `abandoned`,
   # which GitHub's documentation does not list, or `cancelled`, and it hands on no output: the next one tries again. A job
   # that had a machine is the last, whatever its result.
   macos:
     name: ${{ matrix.name }}
+    if: ${{ !cancelled() && needs.due.outputs.tests != 'no' }}
+    needs: [due]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
@@ -43,6 +104,21 @@ jobs:
             nextest: universal-apple-darwin
             sha256: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
             run: |
+              # A branch that `co run add` pushes lists the tests it wants, a line each: `suite <name>` or `name <part of
+              # a name>`. They are words of a command, and no shell reads them. Main is tested whole.
+              if [ "$GITHUB_REF" != refs/heads/main ] && [ -f macos-tests.txt ]; then
+                words=()
+                while read -r kind word || [ -n "$kind" ]; do
+                  case $kind in
+                    suite) words+=(--test "$word") ;;
+                    name) words+=("$word") ;;
+                    *) echo "::error::macos-tests.txt holds neither a suite nor a name: $kind"; exit 1 ;;
+                  esac
+                done < macos-tests.txt
+                [ ${#words[@]} -gt 0 ] || { echo "::error::macos-tests.txt names no test"; exit 1; }
+                cargo nextest run --locked --no-fail-fast "${words[@]}"
+                exit
+              fi
               cargo clippy --locked --all-targets -- -D warnings
               cargo nextest run --locked --no-fail-fast
     steps: &steps
@@ -80,6 +156,30 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/macos.yml') }}
+
+      - name: Restore our clippy
+        # It is built once for each change of it, by main, and a request takes main's.
+        id: clippy-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: co-clippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clippy/**', 'crates/co-facts/**') }}
+
+      - name: Build our clippy
+        # It links the compiler itself, whose parts the toolchain leaves out.
+        if: steps.clippy-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
+          sh clippy/fetch.sh 1.100.1
+          cd clippy/1.100.1
+          cargo build --release --locked
+
+      - name: Save our clippy
+        if: github.ref == 'refs/heads/main' && steps.clippy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
 
       - name: ${{ matrix.name }}
         run: |

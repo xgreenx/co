@@ -1,21 +1,43 @@
 //! approvals.toml: the roles, and who may ready, merge, release or push.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    iter,
+    path::PathBuf,
+    str::FromStr,
+    sync::Arc,
+};
 
-use regex::{Captures, Regex};
-use serde::{Deserialize, Serialize};
+use regex::{
+    Match,
+    Regex,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::named;
-use crate::seen::AsSeen;
+use crate::{
+    globs::Paths,
+    named,
+    seen::AsSeen,
+    subject::Repo,
+};
 
-use super::merge::{MergeRow, MergeTable};
-use super::{Build, ConfigError, Group};
+use super::{
+    Build,
+    ConfigError,
+    Group,
+    merge::{
+        MergeRow,
+        MergeTable,
+    },
+};
 
 /// A gate of approvals.toml.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum GateName {
     /// Marking a PR ready.
@@ -29,7 +51,12 @@ pub enum GateName {
 }
 
 impl GateName {
-    const ALL: [GateName; 4] = [GateName::Ready, GateName::Merge, GateName::Release, GateName::Push];
+    const ALL: [GateName; 4] = [
+        GateName::Ready,
+        GateName::Merge,
+        GateName::Release,
+        GateName::Push,
+    ];
 }
 
 crate::named!(GateName);
@@ -103,17 +130,43 @@ struct Gates {
     ready: GateRow,
     merge: MergeRow,
     release: GateRow,
-    push: GateRow,
+    push: PushRow,
 }
 
+/// `[gate.push]`: a gate, and the approve each path asks for.
 #[derive(Deserialize)]
-struct Refused {
+struct PushRow {
+    #[serde(flatten)]
+    gate: GateRow,
+    #[serde(default)]
+    asked: Vec<PushAsked>,
+}
+
+/// A row of `[[gate.push.asked]]`: a push that changes one of `globs` in one of `repos` goes once an approve of `role`
+/// at the pushed commit carries `check`, given by a member who neither pushes it nor asked for it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushAsked {
+    repos: Vec<Repo>,
+    globs: Paths,
+    /// The role whose approve it asks for.
+    pub role: String,
+    /// The check that approve carries.
+    pub check: String,
+}
+
+/// The most bytes that name a credential before its value, as `secret_access_key=` does.
+const LONGEST_NAME: usize = 64;
+
+/// The shapes of a credential that a table of approvals.toml refuses.
+#[derive(Deserialize)]
+pub struct CredentialShapes {
     refuse: Vec<String>,
 }
 
-impl Refused {
+impl CredentialShapes {
     /// Its patterns, `table` named in an error; an empty list would let every credential pass.
-    fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
+    pub fn patterns(&self, table: &str) -> Result<Arc<[Regex]>, ConfigError> {
         if self.refuse.is_empty() {
             return Err(ConfigError::Empty {
                 place: format!("[{table}] refuse"),
@@ -126,6 +179,45 @@ impl Refused {
             })
         };
         self.refuse.iter().map(compiled).collect()
+    }
+
+    /// Each credential of the kind `shape` in `text`. What a shape's `mixed` group names, when it has one, holds a digit
+    /// and a letter: a word alone is none, and another credential may begin inside it.
+    pub fn each<'t>(shape: &Regex, text: &'t str) -> impl Iterator<Item = Match<'t>> {
+        let mut from = 0;
+        iter::from_fn(move || {
+            loop {
+                text.get(from..)?;
+                let found = shape.captures_at(text, from)?;
+                let whole = found.get(0)?;
+                let first = text
+                    .get(whole.start()..)?
+                    .chars()
+                    .next()
+                    .map_or(1, char::len_utf8);
+                let next = whole.start() + first;
+                match found
+                    .name("mixed")
+                    .filter(|value| !CredentialShapes::mixed(value.as_str()))
+                {
+                    // A later start inside the word ends where it ends, no more mixed; what counts has its name near there.
+                    Some(word) => {
+                        let name = text
+                            .floor_char_boundary(word.end().saturating_sub(LONGEST_NAME));
+                        from = name.max(word.start()).max(next);
+                    }
+                    None => {
+                        from = whole.end().max(next);
+                        return Some(whole);
+                    }
+                }
+            }
+        })
+    }
+
+    fn mixed(value: &str) -> bool {
+        let has = |kind: fn(&char) -> bool| value.chars().any(|c| kind(&c));
+        has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)
     }
 }
 
@@ -140,8 +232,8 @@ pub(crate) struct ApprovalsFile {
     roles: Vec<String>,
     #[serde(default)]
     store: Store,
-    threads: Refused,
-    notes: Refused,
+    threads: CredentialShapes,
+    notes: CredentialShapes,
     gate: Gates,
 }
 
@@ -153,6 +245,8 @@ pub struct Approvals {
     pub(crate) gates: BTreeMap<GateName, Gate>,
     /// How each repository merges.
     pub merge: MergeTable,
+    /// The approve each path a reviewed push changes asks for.
+    push_asked: Vec<PushAsked>,
     /// Shared by its copies: each copy of a pattern would keep a search's memory of its own.
     secrets: Arc<[Regex]>,
     /// The kinds of credential refused in a note alone.
@@ -177,23 +271,33 @@ impl Approvals {
     /// The first credential-shaped string in a note's `text`, shortened, or none: a note is held to more kinds than a
     /// message.
     pub fn note_secret(&self, text: &str) -> Option<String> {
-        self.secret(text).or_else(|| Approvals::found(&self.note_secrets, text))
+        self.secret(text)
+            .or_else(|| Approvals::found(&self.note_secrets, text))
+    }
+
+    /// The shape by which `text` holds a credential that a note may not, as the settings write it, or none.
+    pub fn note_shape(&self, text: &str) -> Option<&str> {
+        let mut shapes = self.secrets.iter().chain(&*self.note_secrets);
+        shapes
+            .find(|shape| CredentialShapes::each(shape, text).next().is_some())
+            .map(Regex::as_str)
     }
 
     fn found(kinds: &[Regex], text: &str) -> Option<String> {
-        let found = kinds.iter().find_map(|kind| {
-            let mut all = kind.captures_iter(text).filter(Approvals::counts);
-            all.next()?.get(0)
-        })?;
-        Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
+        let found = kinds
+            .iter()
+            .find_map(|kind| CredentialShapes::each(kind, text).next())?;
+        Some(format!(
+            "{}…",
+            found.as_str().chars().take(6).collect::<String>()
+        ))
     }
 
-    /// Whether what a pattern's `mixed` group names, when it has one, holds a digit and a letter: a word alone is none.
-    fn counts(found: &Captures<'_>) -> bool {
-        found.name("mixed").is_none_or(|value| {
-            let has = |kind: fn(&char) -> bool| value.as_str().chars().any(|c| kind(&c));
-            has(char::is_ascii_digit) && has(char::is_ascii_alphabetic)
-        })
+    /// The row of `[[gate.push.asked]]` that names `path` of `repo`, the first where several do.
+    pub fn push_asked(&self, repo: &Repo, path: &str) -> Option<&PushAsked> {
+        self.push_asked
+            .iter()
+            .find(|row| row.repos.contains(repo) && row.globs.hold(path))
     }
 
     /// The gate `name`; every gate is present once loaded.
@@ -217,7 +321,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
             (GateName::Ready, ready.gate(GateName::Ready)),
             (GateName::Merge, merge_gate),
             (GateName::Release, release.gate(GateName::Release)),
-            (GateName::Push, push.gate(GateName::Push)),
+            (GateName::Push, push.gate.gate(GateName::Push)),
         ]);
         let secrets = raw.threads.patterns("threads")?;
         let note_secrets = raw.notes.patterns("notes")?;
@@ -229,6 +333,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
             roles: raw.roles,
             gates,
             merge,
+            push_asked: push.asked,
             secrets,
             note_secrets,
             writer,

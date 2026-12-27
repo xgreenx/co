@@ -1,15 +1,33 @@
 //! The connection: what comes through it, when Slack hears that it arrived, and how its end is noticed.
 
-use std::thread;
-use std::time::Duration;
+use std::{
+    thread,
+    time::Duration,
+};
 
-use co_slack::{Book, Connection, ConnectionError, Heard, Ignored, Pushed};
+use co_slack::{
+    Book,
+    Connection,
+    ConnectionError,
+    Heard,
+    Ignored,
+    Pushed,
+};
 use tungstenite::Message;
 
-use crate::made_up::{MadeUp, Reply, own};
+use crate::made_up::{
+    MadeUp,
+    Reply,
+    own,
+};
 
-const ADDRESS: Reply = Reply(200, "", r#"{"ok":true,"url":"ws://127.0.0.1:PORT/link/?ticket=1"}"#);
-const HELLO: &str = r#"{"type":"hello","connection_info":{"app_id":"A0EXAMPLE"},"num_connections":1}"#;
+const ADDRESS: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"url":"ws://127.0.0.1:PORT/link/?ticket=1"}"#,
+);
+const HELLO: &str =
+    r#"{"type":"hello","connection_info":{"app_id":"A0EXAMPLE"},"num_connections":1}"#;
 /// Longer than any test waits.
 const LONG: Duration = Duration::from_secs(60);
 
@@ -19,7 +37,9 @@ fn open() -> MadeUp {
 
 /// The frame that brings `event` in the envelope `e-1`.
 fn frame(event: &str) -> Message {
-    let payload = format!(r#"{{"type":"event_callback","team_id":"T0EXAMPLE","event_id":"Ev1","event":{event}}}"#);
+    let payload = format!(
+        r#"{{"type":"event_callback","team_id":"T0EXAMPLE","event_id":"Ev1","event":{event}}}"#
+    );
     Message::text(format!(
         r#"{{"envelope_id":"e-1","type":"events_api","accepts_response_payload":false,"payload":{payload}}}"#
     ))
@@ -180,7 +200,8 @@ fn an_address_that_leads_elsewhere_is_not_opened() {
         r#"{"ok":true,"url":"http://127.0.0.1:PORT/link/"}"#,
         r#"{"ok":true,"url":""}"#,
     ] {
-        let slack = MadeUp::with(&[("apps.connections.open", &[Reply(200, "", address)])]);
+        let slack =
+            MadeUp::with(&[("apps.connections.open", &[Reply(200, "", address)])]);
         let opened = slack.slack().connect(LONG).map(drop);
         assert!(matches!(opened, Err(ConnectionError::Address)), "{address}");
     }

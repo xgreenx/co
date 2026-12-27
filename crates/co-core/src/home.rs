@@ -1,12 +1,26 @@
 //! Where the company's files live: the user's home and what it holds.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use nix::unistd::{Uid, User};
+use nix::unistd::{
+    Uid,
+    User,
+};
 
-use crate::company::{CHECKOUT, CLAUDE_PROGRAM, WORK};
-use crate::daemon::StoreId;
+use crate::{
+    company::{
+        CHECKOUT,
+        CLAUDE_PROGRAM,
+        WORK,
+    },
+    daemon::StoreId,
+};
 
 /// A user's home folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +94,11 @@ impl Home {
         self.0.join(".claude").join("projects")
     }
 
+    /// Where Claude Code keeps what the hooks of each conversation leave for its commands, in a folder per conversation.
+    pub fn claude_session_env(&self) -> PathBuf {
+        self.0.join(".claude").join("session-env")
+    }
+
     /// The skills every Claude session of the account can load, one folder each.
     pub fn claude_skills(&self) -> PathBuf {
         self.0.join(".claude").join("skills")
@@ -123,6 +142,12 @@ impl Home {
     /// The co daemon's own folder for the store `id`: its message log and what it keeps between runs.
     pub fn state_dir(&self, id: &StoreId) -> PathBuf {
         self.state().join(id.as_str())
+    }
+
+    /// The folder of what members' commands keep for the store `id`, beside the daemon's own. It is theirs alone:
+    /// what the daemon or another session rests on lies in the daemon's.
+    pub fn members_dir(&self, id: &StoreId) -> PathBuf {
+        self.state().join("members").join(id.as_str())
     }
 
     /// The folder of the owner's words for the store `id`, with the files that came with them.

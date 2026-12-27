@@ -1,11 +1,23 @@
 //! One HTTP/1.1 request on a connection a local proxy opened: its head parsed by `httparse`, its body read to its
 //! `Content-Length`. The listener that reads it sets each deadline and size.
 
-use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream};
-use std::os::unix::net::UnixStream;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::{
+    io::{
+        self,
+        Read,
+        Write,
+    },
+    net::{
+        Shutdown,
+        TcpStream,
+    },
+    os::unix::net::UnixStream,
+    sync::Mutex,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_core::Whole as _;
 
@@ -128,7 +140,12 @@ impl<S: Stream> Connection<S> {
     /// The body: `rest`, the bytes read past the head, then the remainder up to `length`, each byte held counted in
     /// `reserved` before it is kept, so a length no sender fills holds no memory. More bytes than `length` already
     /// read refuse: one connection carries one request.
-    pub fn body(&mut self, mut rest: Vec<u8>, length: usize, reserved: &mut Reserved) -> Result<Vec<u8>, RequestError> {
+    pub fn body(
+        &mut self,
+        mut rest: Vec<u8>,
+        length: usize,
+        reserved: &mut Reserved,
+    ) -> Result<Vec<u8>, RequestError> {
         if rest.len() > length {
             return Err(RequestError::Trailing);
         }
@@ -148,10 +165,19 @@ impl<S: Stream> Connection<S> {
 
     /// Hands `into` the body as it arrives: `rest`, the bytes read past the head, then the remainder up to `length`. None
     /// of it is held.
-    pub fn body_into(&mut self, rest: &[u8], length: usize, into: &mut impl Write) -> Result<(), RequestError> {
-        let left = length.checked_sub(rest.len()).ok_or(RequestError::Trailing)?;
+    pub fn body_into(
+        &mut self,
+        rest: &[u8],
+        length: usize,
+        into: &mut impl Write,
+    ) -> Result<(), RequestError> {
+        let left = length
+            .checked_sub(rest.len())
+            .ok_or(RequestError::Trailing)?;
         into.write_all(rest).map_err(RequestError::Kept)?;
-        self.parts(left, |part| into.write_all(part).map_err(RequestError::Kept))
+        self.parts(left, |part| {
+            into.write_all(part).map_err(RequestError::Kept)
+        })
     }
 
     /// Hands `into` the next `left` bytes, each part as it arrives.
@@ -164,7 +190,9 @@ impl<S: Stream> Connection<S> {
         while left > 0 {
             let read = self.read(&mut chunk[..CHUNK.min(left)])?;
             if read == 0 {
-                return Err(RequestError::Read(io::Error::from(io::ErrorKind::UnexpectedEof)));
+                return Err(RequestError::Read(io::Error::from(
+                    io::ErrorKind::UnexpectedEof,
+                )));
             }
             into(&chunk[..read])?;
             left -= read;
@@ -173,7 +201,12 @@ impl<S: Stream> Connection<S> {
     }
 
     /// Writes `head`, then all of `body`, by `deadline`, and closes the connection's write side.
-    pub fn answer_from(&mut self, head: &[u8], body: &mut impl Read, deadline: Instant) -> io::Result<()> {
+    pub fn answer_from(
+        &mut self,
+        head: &[u8],
+        body: &mut impl Read,
+        deadline: Instant,
+    ) -> io::Result<()> {
         self.until(deadline);
         self.write_all(head)?;
         io::copy(body, self)?;
@@ -218,7 +251,10 @@ pub struct RequestHead {
 
 impl RequestHead {
     /// Reads the head off `connection`: about `max` bytes at most, and 64 headers.
-    pub fn read<S: Stream>(connection: &mut Connection<S>, max: usize) -> Result<RequestHead, RequestError> {
+    pub fn read<S: Stream>(
+        connection: &mut Connection<S>,
+        max: usize,
+    ) -> Result<RequestHead, RequestError> {
         let mut buf = Vec::with_capacity(4096);
         let mut chunk = [0; 4096];
         loop {
@@ -237,7 +273,9 @@ impl RequestHead {
                         headers: request
                             .headers
                             .iter()
-                            .map(|header| (header.name.to_ascii_lowercase(), header.value.to_vec()))
+                            .map(|header| {
+                                (header.name.to_ascii_lowercase(), header.value.to_vec())
+                            })
                             .collect(),
                         rest: buf[end..].to_vec(),
                     };
@@ -272,7 +310,10 @@ impl RequestHead {
             return Err(RequestError::Twice(name.to_owned()));
         }
         value
-            .map(|(_, value)| std::str::from_utf8(value).map_err(|_| RequestError::NotText(name.to_owned())))
+            .map(|(_, value)| {
+                std::str::from_utf8(value)
+                    .map_err(|_| RequestError::NotText(name.to_owned()))
+            })
             .transpose()
     }
 
@@ -294,7 +335,9 @@ impl RequestHead {
             return Err(RequestError::Chunked);
         }
         let length = self.one("content-length")?.ok_or(RequestError::NoLength)?;
-        let length = length.parse::<usize>().map_err(|_| RequestError::NoLength)?;
+        let length = length
+            .parse::<usize>()
+            .map_err(|_| RequestError::NoLength)?;
         if length > max {
             return Err(RequestError::TooLarge(length));
         }
@@ -319,7 +362,10 @@ impl Bodies {
 
     /// A reservation holding nothing yet.
     pub fn reserve(&self) -> Reserved<'_> {
-        Reserved { bodies: self, held: 0 }
+        Reserved {
+            bodies: self,
+            held: 0,
+        }
     }
 }
 

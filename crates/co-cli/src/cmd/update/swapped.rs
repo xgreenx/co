@@ -1,19 +1,66 @@
 //! How the new binary takes over: the link turns to it, the launchd jobs restart onto it, and what no link
 //! needs any more is removed.
 
-use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write,
+    },
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::company::LAUNCHD_PREFIX;
-use co_core::{Command, CommandRunner as _, IfThere as _, RunError, System};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner as _,
+    IfThere as _,
+    RunError,
+    System,
+    company::LAUNCHD_PREFIX,
+};
+
+use super::{
+    Found,
+    Noted,
+    Source,
+};
 use rustix::process::getuid;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use super::{CURRENT, Failed, START, Step, Stop, Tree, Update};
+use super::{
+    CURRENT,
+    Failed,
+    START,
+    Step,
+    Stop,
+    Tree,
+    Update,
+    duties::{
+        Handover,
+        Sandbox,
+    },
+};
+use crate::cmd::settings::{
+    Read,
+    Setting,
+};
 
 /// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
 /// update leaves.
@@ -64,7 +111,8 @@ pub enum Job {
 impl Job {
     /// Every job, in restart order. The daemon answers only a client of its own tree, so it restarts last: the
     /// managers hear of another job's failed restart through the daemon the update started with.
-    pub(crate) const ALL: [Job; 5] = [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
+    pub(crate) const ALL: [Job; 5] =
+        [Job::Webhook, Job::Ring, Job::Page, Job::Slack, Job::Daemon];
 
     /// Its launchd label.
     fn label(self) -> String {
@@ -78,7 +126,7 @@ impl Job {
         format!("{LAUNCHD_PREFIX}.{job}")
     }
 
-    /// Its restart marker in `bin`: written before the symlink moves or [`SETTLED`](super::SETTLED) names the changed settings, and
+    /// Its restart marker in `bin`: written before the symlink moves or once a setting it noted changed, and
     /// removed once the job restarted or launchd has it unloaded, so a restart that a kill or a failed kickstart cut is
     /// tried by the next update. It names the job's plist while an update loads the job again.
     pub(crate) fn marker(self) -> &'static str {
@@ -91,6 +139,76 @@ impl Job {
         }
     }
 
+    /// Its notes in `bin`: the settings it read since its start, each with what it found, written as it reads them.
+    pub fn notes(self) -> &'static str {
+        match self {
+            Job::Webhook => ".co-settings-webhook",
+            Job::Ring => ".co-settings-ring",
+            Job::Page => ".co-settings-page",
+            Job::Slack => ".co-settings-slack",
+            Job::Daemon => ".co-settings-daemon",
+        }
+    }
+
+    /// Begins this job's notes in the `bin` of `build`'s checkout. Notes that cannot begin are logged: with none, every
+    /// update starts the job anew.
+    pub fn begin(self, build: &Build) {
+        let file = build.checkout().join("bin").join(self.notes());
+        if let Err(error) = Noted::begin(file.clone()) {
+            tracing::warn!(file = %file.display(), %error, "co: the settings this job reads are not written down");
+        }
+    }
+
+    /// When this job reads a change of the file at `path`: only the daemon does so before its next start.
+    fn read(self, path: &Path) -> Read {
+        let its =
+            |setting: &Setting| path.ends_with(Path::new("build").join(setting.file()));
+        let setting = Setting::ALL
+            .into_iter()
+            .find(its)
+            .filter(|_| self == Job::Daemon);
+        setting.map_or(Read::AtTheStart, Setting::when_read)
+    }
+
+    /// What brings this job the settings that stand, where a find that it noted in `bin` now reads otherwise, and why;
+    /// none where each reads the same or is read at each use. A job without notes that read has to start anew. `now` says
+    /// what a read of a path from a source finds now, in the kind of the note; none where it cannot tell.
+    pub(crate) fn unsettled(
+        self,
+        bin: &Path,
+        now: impl Fn(Source, &Path, &Found) -> Option<Found>,
+    ) -> Option<Unsettled> {
+        let Some(noted) = Noted::of(&bin.join(self.notes())) else {
+            return Some(Unsettled {
+                job: self,
+                read: Read::AtTheStart,
+                why: Why::NoNotes,
+            });
+        };
+        let changed = |kind, source, read: &BTreeMap<PathBuf, BTreeSet<Found>>| {
+            let mut finds = read
+                .iter()
+                .filter(|(path, _)| self.read(path) == kind)
+                .flat_map(|(path, finds)| finds.iter().map(move |found| (path, found)));
+            finds.find_map(|(path, found)| match now(source, path, found) {
+                Some(now) if now == *found => None,
+                Some(_) => Some(Why::Changed(path.clone())),
+                None => Some(Why::Untold(path.clone())),
+            })
+        };
+        [Read::AtTheStart, Read::AsItRuns]
+            .into_iter()
+            .find_map(|read| {
+                let why = changed(read, Source::Disk, &noted.disk)
+                    .or_else(|| changed(read, Source::Main, &noted.main))?;
+                Some(Unsettled {
+                    job: self,
+                    read,
+                    why,
+                })
+            })
+    }
+
     /// This user's GUI domain, where launchd loads the job.
     fn domain() -> String {
         format!("gui/{}", getuid().as_raw())
@@ -99,6 +217,43 @@ impl Job {
     /// The job in this user's GUI domain, as `launchctl` names it.
     fn target(self) -> String {
         format!("{}/{}", Job::domain(), self.label())
+    }
+}
+
+/// A job that goes by other settings than those that stand.
+pub(crate) struct Unsettled {
+    /// The job.
+    pub(crate) job: Job,
+    /// When it reads the change by itself.
+    pub(crate) read: Read,
+    /// What shows it.
+    why: Why,
+}
+
+/// What shows that a job goes by other settings.
+enum Why {
+    /// It has no notes that read.
+    NoNotes,
+    /// This file reads otherwise than it noted.
+    Changed(PathBuf),
+    /// Neither git nor the disk told what this file holds now.
+    Untold(PathBuf),
+}
+
+impl fmt::Display for Unsettled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let job = self.job;
+        match &self.why {
+            Why::NoNotes => write!(f, "{job} has no notes of what it read"),
+            Why::Changed(path) => {
+                write!(f, "{job} read {} as it no longer is", path.display())
+            }
+            Why::Untold(path) => write!(
+                f,
+                "what {} holds now is not known, which {job} read",
+                path.display()
+            ),
+        }
     }
 }
 
@@ -127,8 +282,11 @@ impl Printed {
                 .map(str::to_owned)
         };
         Printed {
-            stale: field("properties")
-                .is_some_and(|properties| properties.split(" | ").any(|property| property == "needs LWCR update")),
+            stale: field("properties").is_some_and(|properties| {
+                properties
+                    .split(" | ")
+                    .any(|property| property == "needs LWCR update")
+            }),
             plist: field("path"),
         }
     }
@@ -143,6 +301,12 @@ enum KickError {
     /// The job's marker was not read or written.
     #[error("its marker: {0}")]
     Marker(#[from] io::Error),
+    /// launchd has to load it from its plist, and refuses that to a program inside a sandbox.
+    #[error(
+        "it has to be loaded again, which no program under a lock can do, so it stays as it is: run `co update` from a \
+         session or a terminal outside the lock"
+    )]
+    Within,
 }
 
 impl Update<'_> {
@@ -175,7 +339,13 @@ impl Update<'_> {
     /// Restarts each job whose marker stands and launchd has loaded, loads the one an update left unloaded, and
     /// removes the marker of each job restarted or not loaded. A job that did not restart keeps its marker for the next update, and the managers are told.
     /// Answers those it restarted.
-    pub(crate) fn restart(&self, bin: &Path, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) -> Vec<Job> {
+    pub(crate) fn restart(
+        &self,
+        bin: &Path,
+        tree: &Tree,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Vec<Job> {
         let mut all = Vec::new();
         for job in Job::ALL {
             let marker = bin.join(job.marker());
@@ -218,11 +388,19 @@ impl Update<'_> {
     /// Restarts `job` if launchd has it loaded: whether it restarted. A job whose pinned code requirement is stale
     /// is loaded again from its plist, as a kickstart would spawn the new binary against the old requirement and
     /// launchd would refuse it with EX_CONFIG on every respawn. `marker` names that plist from before the job is
-    /// unloaded, so the next update loads a job that this one left unloaded.
+    /// unloaded, so the next update loads a job that this one left unloaded. Where it could not be loaded again, it is not
+    /// unloaded.
     fn kick(&self, job: Job, marker: &Path) -> Result<bool, KickError> {
         let launchctl = |args: &[&str]| {
-            let argv = ["launchctl"].iter().chain(args).map(|arg| (*arg).to_owned());
+            let argv = ["launchctl"]
+                .iter()
+                .chain(args)
+                .map(|arg| (*arg).to_owned());
             System::default().run(&Command::new(argv, START).env(self.env.clone()))
+        };
+        let loads = || match Handover::sandbox()? {
+            Sandbox::Within => Err(KickError::Within),
+            Sandbox::Starts | Sandbox::Unknown => Ok(()),
         };
         let target = job.target();
         let printed = launchctl(&["print", &target])?;
@@ -231,6 +409,7 @@ impl Update<'_> {
             if plist.is_empty() {
                 return Ok(false);
             }
+            loads()?;
             launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
             return Ok(true);
         }
@@ -239,6 +418,7 @@ impl Update<'_> {
                 stale: true,
                 plist: Some(plist),
             } => {
+                loads()?;
                 fs::write(marker, &plist)?;
                 launchctl(&["bootout", &target])?.checked()?;
                 launchctl(&["bootstrap", &Job::domain(), &plist])?.checked()?;
@@ -252,7 +432,12 @@ impl Update<'_> {
 
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
     /// `previous`, with its settings, its acts and its link to a page; then each page that no link leads to.
-    pub(crate) fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
+    pub(crate) fn prune(
+        bin: &Path,
+        tree: &Tree,
+        moved: Option<Option<&Path>>,
+        err: &mut dyn Write,
+    ) {
         let entries = match fs::read_dir(bin) {
             Ok(entries) => entries,
             Err(e) => {
@@ -286,7 +471,12 @@ impl Update<'_> {
             }
         }
         if let Err(e) = Update::prune_pages(bin) {
-            writeln!(err, "co update: an old page stays in {}: {e}", bin.display()).ok();
+            writeln!(
+                err,
+                "co update: an old page stays in {}: {e}",
+                bin.display()
+            )
+            .ok();
         }
     }
 }

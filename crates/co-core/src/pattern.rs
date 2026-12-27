@@ -5,9 +5,13 @@
 #[macro_export]
 macro_rules! pattern {
     (bytes $pattern:expr) => {
-        ::std::sync::LazyLock::new(|| $crate::regex::bytes::Regex::new($pattern).expect("a valid pattern"))
+        ::std::sync::LazyLock::new(|| {
+            $crate::regex::bytes::Regex::new($pattern).expect("a valid pattern")
+        })
     };
     ($pattern:expr) => {
-        ::std::sync::LazyLock::new(|| $crate::regex::Regex::new($pattern).expect("a valid pattern"))
+        ::std::sync::LazyLock::new(|| {
+            $crate::regex::Regex::new($pattern).expect("a valid pattern")
+        })
     };
 }

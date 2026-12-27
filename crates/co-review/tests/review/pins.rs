@@ -3,23 +3,90 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{Build, Config, Critical, Group, HeldBy, Ruling, Sha};
-use co_fixtures::github::{FakeGitHub, opened};
-use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
-use co_github::{ActionsRun, Compare, Conclusion, FileDiff, JobAttempt, RunEvent, RunStatus};
-use co_review::live::{Live, Read};
-use co_store::task::{Judge, Said};
+use co_core::{
+    Build,
+    Config,
+    Critical,
+    Decision,
+    Group,
+    HeldBy,
+    PrLinked,
+    PrState,
+    Ruling,
+    Sha,
+    company::OWNER_LOGIN,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        opened,
+    },
+    tasks::{
+        HEAD,
+        REPO,
+        URL,
+        commit_id,
+        pull,
+        verdict_of,
+    },
+};
+use co_github::{
+    ActionsRun,
+    Compare,
+    Conclusion,
+    FileDiff,
+    JobAttempt,
+    Landed,
+    MergeMethod,
+    RunEvent,
+    RunStatus,
+    Settlement,
+    Title,
+};
+use co_review::{
+    live::{
+        Live,
+        Read,
+        Reads,
+    },
+    merge::{
+        MergeRequest,
+        StopKind,
+    },
+};
+use co_store::task::{
+    Judge,
+    NoReviews,
+    Said,
+    Task,
+};
 
-use crate::fixture::Outcome;
+use crate::{
+    fixture::{
+        Desk,
+        LATER,
+        Outcome,
+    },
+    merge::{
+        Merge,
+        github as merging,
+    },
+};
 
 /// A path that the sample tables take a security auditor's and an architect's review for.
-const PATH: &str = "build/company.toml";
+pub(crate) const PATH: &str = "build/company.toml";
 /// The repository whose commit the line names.
-const OF: &str = "acme/site";
+pub(crate) const OF: &str = "acme/site";
 /// The commit it named, the one it names now, and the pull request's base.
 const WAS: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
 const BASE: &str = "3333333333333333333333333333333333333333";
+/// A commit on the line's main between the one it named and the one it names now.
+const BETWEEN: &str = "4444444444444444444444444444444444444444";
+/// A request merged into the line's main.
+const MERGED: &str = "https://github.com/acme/site/pull/5";
+/// A request that no task links.
+const UNLINKED: &str = "https://github.com/ada/company/pull/77";
 const PINS: &str = r#"
 [[gate.merge.pins]]
 repo = "ada/company"
@@ -30,17 +97,20 @@ requires = ["team-lead"]
 "#;
 
 /// A pull request, and what GitHub says of the commit it names.
-struct Case {
+pub(crate) struct Case {
     files: Vec<FileDiff>,
     /// The commits that main holds, and those that the new one follows.
     main: Vec<&'static str>,
     follows: Vec<&'static str>,
     run: ActionsRun,
+    /// The merges after the named commit up to the new one, newest first: each one's request, none for a push, and
+    /// who merged it.
+    merges: Vec<(Option<&'static str>, &'static str)>,
 }
 
 impl Case {
     /// The line moves alone, to a later commit on main whose checks passed.
-    fn good() -> Case {
+    pub(crate) fn good() -> Case {
         Case {
             files: vec![FileDiff {
                 filename: PATH.to_owned(),
@@ -63,6 +133,15 @@ impl Case {
                 id: 7,
                 attempt: 1,
             },
+            merges: Vec::new(),
+        }
+    }
+
+    /// The same move over `merges`.
+    fn over(merges: Vec<(Option<&'static str>, &'static str)>) -> Case {
+        Case {
+            merges,
+            ..Case::good().in_docs()
         }
     }
 
@@ -74,18 +153,40 @@ impl Case {
     }
 
     fn github(&self) -> FakeGitHub {
-        let mut github = FakeGitHub::default();
-        let mut pr = opened(pull(URL), HEAD);
+        let mut github = merging();
+        self.tell(&mut github, URL);
+        github
+    }
+
+    /// Has `github` say this of the pull request at `url`.
+    pub(crate) fn tell(&self, github: &mut FakeGitHub, url: &str) {
+        let mut pr = opened(pull(url), HEAD);
         pr.base_sha = Some(commit_id(BASE));
-        github.prs.insert(URL.to_owned(), pr);
-        let paths = self.files.iter().map(|file| file.filename.clone()).collect();
-        github.files.insert(URL.to_owned(), paths);
+        github.prs.insert(url.to_owned(), pr);
+        let paths = self
+            .files
+            .iter()
+            .map(|file| file.filename.clone())
+            .collect();
+        github.files.insert(url.to_owned(), paths);
+        for file in &self.files {
+            github.patches.extend(
+                file.patch
+                    .clone()
+                    .map(|patch| (file.filename.clone(), patch)),
+            );
+            github.changes.insert(file.filename.clone(), file.changes);
+        }
         let compare = Compare {
             files: self.files.clone(),
             merge_base: BASE.to_owned(),
         };
-        github.compares.insert((BASE.to_owned(), HEAD.to_owned()), compare);
-        let held = |commit: &&str, head: &str| (OF.to_owned(), (*commit).to_owned(), head.to_owned());
+        github
+            .compares
+            .insert((BASE.to_owned(), HEAD.to_owned()), compare);
+        let held = |commit: &&str, head: &str| {
+            (OF.to_owned(), (*commit).to_owned(), head.to_owned())
+        };
         let main = self.main.iter().map(|commit| held(commit, "main"));
         let follows = self.follows.iter().map(|commit| held(commit, NEW));
         github.holds = main.chain(follows).collect::<BTreeSet<_>>();
@@ -104,26 +205,73 @@ impl Case {
             started: None,
             ended: None,
         };
-        github.attempts.insert((OF.to_owned(), self.run.id), vec![jobs]);
-        let runs = vec![self.run.clone()];
-        github.head_runs_at.insert((OF.to_owned(), NEW.to_owned()), runs);
         github
+            .attempts
+            .insert((OF.to_owned(), self.run.id), vec![jobs]);
+        let runs = vec![self.run.clone()];
+        github
+            .head_runs_at
+            .insert((OF.to_owned(), NEW.to_owned()), runs);
+        let commits = [NEW, BETWEEN].into_iter().map(commit_id);
+        let landed = self
+            .merges
+            .iter()
+            .zip(commits)
+            .map(|((pr, _), commit)| Landed {
+                commit,
+                pr: pr.map(pull),
+            });
+        let named = Landed {
+            commit: commit_id(WAS),
+            pr: None,
+        };
+        github
+            .merged_in
+            .insert(OF.to_owned(), landed.chain([named]).collect());
+        for (pr, by) in &self.merges {
+            let settled = Settlement {
+                state: PrState::Merged,
+                title: Title {
+                    text: "Ship".to_owned(),
+                    outside: false,
+                },
+                at: None,
+                by: (*by).to_owned(),
+                branch: "ship".to_owned(),
+                fork: false,
+                head: commit_id(HEAD),
+                commit: None,
+            };
+            github.settled.extend(pr.map(|pr| (pr.to_owned(), settled)));
+        }
     }
 
     /// The groups it needs, and whose merge it is while nobody reviewed it.
     fn stands(&self) -> Outcome<(Vec<Group>, Ruling)> {
+        self.stands_by(PINS)
+    }
+
+    /// The groups it needs under the pin table `pins`, and whose merge it is while nobody reviewed it.
+    fn stands_by(&self, pins: &str) -> Outcome<(Vec<Group>, Ruling)> {
         let build = Build::compiled();
         let config = Config::load(&build)?;
-        let approvals = build.text("approvals.toml")? + PINS;
+        let approvals = build.text("approvals.toml")? + pins;
         let config = config.with_merge_gate(&approvals, &build.text("routing.toml")?)?;
         let github = self.github();
         let head: Sha = commit_id(HEAD);
-        let live = Live::read(&github, &config, &pull(URL), Some(&head)).ok_or("no answer of GitHub")?;
+        let reads = Reads {
+            github: &github,
+            config: &config,
+            approvals: &NoReviews,
+        };
+        let live =
+            Live::read(&reads, &pull(URL), Some(&head)).ok_or("no answer of GitHub")?;
         let judge = Judge {
             table: &config.approvals.merge,
             github: &github,
         };
-        let ruling = judge.over(&pull(URL), &Said::default(), Some(&self.files))?;
+        let ruling =
+            judge.over(&pull(URL), &Said::default(), Some(&self.files), &NoReviews)?;
         let Read::Head(at) = live.read else {
             return Err("another head".into());
         };
@@ -133,13 +281,16 @@ impl Case {
 
 /// A patch that takes the commit `from` out of the line and puts in `to`.
 fn moves(from: &str, to: &str) -> String {
-    format!("@@ -1,2 +1,2 @@\n repository = \"{OF}\"\n-commit = \"{from}\"\n+commit = \"{to}\"")
+    format!(
+        "@@ -1,2 +1,2 @@\n repository = \"{OF}\"\n-commit = \"{from}\"\n+commit = \"{to}\""
+    )
 }
 
 /// Breaks: leave out a condition of `FileDiff::swapped`, of `PinMove::made`, of `Judge::pinned` or of
 /// `Commit::prove`, and its case needs the team lead alone.
 #[test]
-fn a_pinned_line_moves_on_its_own_review_only_to_a_later_commit_with_passed_checks() -> Outcome {
+fn a_pinned_line_moves_on_its_own_review_only_to_a_later_commit_with_passed_checks()
+-> Outcome {
     let (needs, ruling) = Case::good().stands()?;
     assert_eq!(needs, [["team-lead"]]);
     assert_eq!(ruling, Ruling::Company);
@@ -175,11 +326,23 @@ fn a_pinned_line_moves_on_its_own_review_only_to_a_later_commit_with_passed_chec
                 4,
             ),
         ),
-        ("another key", Case::patched(&whole.replace("commit", "repository"), 2)),
-        ("a comment behind it", Case::patched(&(whole.clone() + " # new"), 2)),
+        (
+            "another key",
+            Case::patched(&whole.replace("commit", "repository"), 2),
+        ),
+        (
+            "a comment behind it",
+            Case::patched(&(whole.clone() + " # new"), 2),
+        ),
         ("a branch's name", Case::patched(&moves(WAS, "main"), 2)),
-        ("two lines put in", Case::patched(&whole.replace("\n-", "\n+"), 2)),
-        ("a line that the patch does not show", Case::patched(&whole, 3)),
+        (
+            "two lines put in",
+            Case::patched(&whole.replace("\n-", "\n+"), 2),
+        ),
+        (
+            "a line that the patch does not show",
+            Case::patched(&whole, 3),
+        ),
         (
             "an older commit",
             Case {
@@ -205,7 +368,10 @@ fn a_pinned_line_moves_on_its_own_review_only_to_a_later_commit_with_passed_chec
             needs.contains(&vec!["security-auditor".to_owned()]),
             "{what}: {needs:?}"
         );
-        assert!(needs.contains(&vec!["developer".to_owned()]), "{what}: {needs:?}");
+        assert!(
+            needs.contains(&vec!["developer".to_owned()]),
+            "{what}: {needs:?}"
+        );
         let asked = matches!(
             &ruling,
             Ruling::Owner(Critical::Path {
@@ -215,5 +381,309 @@ fn a_pinned_line_moves_on_its_own_review_only_to_a_later_commit_with_passed_chec
         );
         assert!(asked, "{what}: {ruling:?}");
     }
+    Ok(())
+}
+
+/// Break: give `Judge::pinned` the line's empty group as it stands, and the move waits for a group nobody fills.
+#[test]
+fn a_pinned_line_that_requires_no_role_moves_on_no_review() -> Outcome {
+    let unreviewed = PINS.replace(r#"requires = ["team-lead"]"#, "requires = []");
+    let (needs, ruling) = Case::good().stands_by(&unreviewed)?;
+    assert!(needs.is_empty(), "{needs:?}");
+    assert_eq!(ruling, Ruling::Company);
+
+    let (needs, _) = Case {
+        main: vec![],
+        ..Case::good()
+    }
+    .stands_by(&unreviewed)?;
+    assert!(
+        needs.contains(&vec!["security-auditor".to_owned()]),
+        "{needs:?}"
+    );
+    Ok(())
+}
+
+/// Break: give `PinnedLine::requires` a default, and a pin whose table forgot the key moves on no review.
+#[test]
+fn a_pinned_line_without_its_roles_does_not_read() -> Outcome {
+    let build = Build::compiled();
+    let config = Config::load(&build)?;
+    let approvals =
+        build.text("approvals.toml")? + &PINS.replace("requires = [\"team-lead\"]\n", "");
+    let read = config.with_merge_gate(&approvals, &build.text("routing.toml")?);
+    let Err(error) = read else {
+        return Err("a pin without `requires` was read".into());
+    };
+    assert!(error.to_string().contains("requires"), "{error}");
+    Ok(())
+}
+
+/// A path the merge tests' table asks no test run for.
+pub(crate) const DOCS: &str = "docs/site.toml";
+
+impl Case {
+    /// The same move in [`DOCS`].
+    pub(crate) fn in_docs(mut self) -> Case {
+        self.files[0].filename = DOCS.to_owned();
+        self
+    }
+
+    /// What the review stop of PR 9's merge says on `desk`, if it has one.
+    fn unreviewed(&self, desk: &Desk) -> Outcome<Option<String>> {
+        Case::unreviewed_on(desk, &self.github())
+    }
+
+    /// The same where `github` answers.
+    fn unreviewed_on(desk: &Desk, github: &FakeGitHub) -> Outcome<Option<String>> {
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            unnamed: None,
+            read: None,
+            decision: None,
+            reverts: None,
+        };
+        let mut co = desk.co("team-lead");
+        let state = co.state(github, &request.pr)?;
+        let stops = co.stops(github, &request, &state)?;
+        let mut review = stops
+            .into_iter()
+            .filter(|stop| stop.kind == StopKind::Review);
+        Ok(review.next().map(|stop| stop.why))
+    }
+
+    /// The method PR 9 merged by when the team lead asks, having read all before `read`, or why it was refused; and
+    /// its thread.
+    fn merged(
+        &self,
+        desk: &Desk,
+        read: Option<&str>,
+    ) -> Outcome<(Result<MergeMethod, String>, String)> {
+        let github = self.github();
+        let read = read.map(str::parse).transpose()?;
+        let merged = Merge {
+            desk,
+            github: &github,
+            read,
+        }
+        .by("team-lead")?;
+        Ok((merged, desk.held(&Task::thread_path(&pull(URL)))?))
+    }
+}
+
+/// Breaks: keep `Company::stops`' review stop for a proven move that asks no role, and it asks for an approval; leave
+/// out `Company::proven`, and the thread holds no facts.
+#[test]
+fn a_pinned_line_that_asks_no_role_needs_no_approval_and_its_merge_writes_the_facts()
+-> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let case = Case::good().in_docs();
+    assert_eq!(case.unreviewed(&desk)?, None);
+    let (merged, thread) = case.merged(&desk, None)?;
+    assert!(merged.is_ok(), "{merged:?}");
+    for fact in [
+        format!("It moves the `commit` line of {DOCS} to {OF}@{NEW}"),
+        "it changes that line and nothing else".to_owned(),
+        format!("{NEW} is on main of {OF}"),
+        format!("it is only ahead of {WAS}"),
+        "every check passed there".to_owned(),
+        format!("each merge since {WAS} had its reviews"),
+    ] {
+        assert!(thread.contains(&fact), "{fact} in {thread}");
+    }
+
+    let led = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &["team-lead"])?;
+    let lacks = case
+        .unreviewed(&led)?
+        .ok_or("no review stop for the team lead's line")?;
+    assert_eq!(
+        lacks,
+        format!("{URL} has no approval of its newest version.")
+    );
+    Ok(())
+}
+
+/// Breaks: have `Company::lacks_at` tell what the approves lack alone, and the first needs one; let it judge the pinned
+/// line of a request that no task links, and the last needs none.
+#[test]
+fn a_merged_move_of_a_pinned_line_lacks_what_its_merge_asked_for() -> Outcome {
+    let lacks = |desk: &Desk, case: &Case| -> Outcome<Option<String>> {
+        let github = case.github();
+        Ok(desk
+            .co("team-lead")
+            .lacks_at(&github, &pull(URL), &commit_id(HEAD))?)
+    };
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let case = Case::good().in_docs();
+    assert_eq!(lacks(&desk, &case)?, None);
+
+    let none = "no approval of its newest version";
+    let red = Case {
+        run: ActionsRun {
+            conclusion: Some(Conclusion::Failure),
+            ..Case::good().run
+        },
+        ..Case::good().in_docs()
+    };
+    let why = lacks(&desk, &red)?.ok_or("a red commit moved on no review")?;
+    assert!(
+        why.starts_with(&format!("{none}, since its pinned line's fact fails: ")),
+        "{why}"
+    );
+
+    let led = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &["team-lead"])?;
+    assert_eq!(lacks(&led, &case)?.as_deref(), Some(none));
+
+    let github = {
+        let mut github = case.github();
+        case.tell(&mut github, UNLINKED);
+        github
+    };
+    let unlinked =
+        desk.co("team-lead")
+            .lacks_at(&github, &pull(UNLINKED), &commit_id(HEAD))?;
+    assert_eq!(unlinked.as_deref(), Some(none));
+    Ok(())
+}
+
+/// Break: drop the objections from `State::unread`, and the move merges over the developer's changes.
+#[test]
+fn a_reviewers_standing_changes_stop_a_pinned_line_that_asks_no_role_until_read()
+-> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    desk.write_as("developer", verdict_of("developer", Decision::Changes))?;
+    let desk = desk.later();
+    let (merged, thread) = Case::good().in_docs().merged(&desk, None)?;
+    let Err(why) = merged else {
+        return Err(format!("merged over the changes: {merged:?}").into());
+    };
+    assert!(why.contains("still asking for changes"), "{why}");
+    assert!(!thread.contains("every check passed there"), "{thread}");
+    let (merged, _) = Case::good().in_docs().merged(&desk, Some(LATER))?;
+    assert!(merged.is_ok(), "{merged:?}");
+    Ok(())
+}
+
+/// Break: let `Company::stops` lift the review stop on any pinned move, and each of these needs no approval.
+#[test]
+fn a_pinned_line_whose_fact_fails_needs_its_approvals_and_names_the_fact() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let red = ActionsRun {
+        conclusion: Some(Conclusion::Failure),
+        ..Case::good().run
+    };
+    for (case, fact) in [
+        (
+            Case::patched(&format!("{}\n+other = 1", moves(WAS, NEW)), 3),
+            "it changes more than the `commit` line",
+        ),
+        (
+            Case {
+                main: vec![],
+                ..Case::good()
+            },
+            "is not on its repository's main",
+        ),
+        (
+            Case {
+                follows: vec![],
+                ..Case::good()
+            },
+            "is not only ahead of",
+        ),
+        (
+            Case {
+                run: red,
+                ..Case::good()
+            },
+            "has no run of .github/workflows/ci.yml on main that ended in success",
+        ),
+    ] {
+        let lacks = case.in_docs().unreviewed(&desk)?.ok_or(fact)?;
+        assert!(
+            lacks.contains("no approval of its newest version") && lacks.contains(fact),
+            "{lacks}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: take GitHub's silence on the pinned commit for a proven move, and it needs no approval.
+#[test]
+fn a_pinned_line_needs_its_approvals_while_github_is_silent_on_its_commit() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let mut case = Case::good().in_docs();
+    case.main.clear();
+    case.follows.clear();
+    let mut github = case.github();
+    github.lacks.clear();
+    let silent = Case::unreviewed_on(&desk, &github)?.ok_or("no review stop")?;
+    assert!(
+        silent.contains("GitHub did not say whether its pinned line may move"),
+        "{silent}"
+    );
+    Ok(())
+}
+
+/// Breaks: leave out `Judge::unreviewed`, and each of these needs no approval; skip a merge on the owner's account, and
+/// the second does too.
+#[test]
+fn a_pinned_line_needs_its_approvals_over_a_merge_without_its_reviews_and_names_it()
+-> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let after = || format!("{} merged without the reviews it needed", pull(MERGED));
+    for (merges, fact) in [
+        (vec![(Some(MERGED), "dev")], after()),
+        (vec![(Some(MERGED), &*OWNER_LOGIN)], after()),
+        (
+            vec![(None, "")],
+            format!("{} came to main through no pull request", commit_id(NEW)),
+        ),
+    ] {
+        let lacks = Case::over(merges)
+            .unreviewed(&desk)?
+            .ok_or("no review stop")?;
+        assert!(
+            lacks.contains("no approval of its newest version") && lacks.contains(&fact),
+            "{lacks}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: judge the pin in `Company::state` with `NoReviews`, and it needs an approval.
+#[test]
+fn a_pinned_line_moves_on_no_review_over_merges_the_company_approved() -> Outcome {
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let linked = PrLinked {
+        url: pull(MERGED).into(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let desk = desk.approved(MERGED)?;
+    assert_eq!(
+        Case::over(vec![(Some(MERGED), "dev")]).unreviewed(&desk)?,
+        None
+    );
+    Ok(())
+}
+
+/// Break: take reviews nobody read for given, and the move over a merge needs no review where no store is at hand.
+#[test]
+fn a_pinned_line_needs_its_approvals_where_the_reviews_of_a_merge_are_not_read() -> Outcome
+{
+    let unreviewed = PINS.replace(r#"requires = ["team-lead"]"#, "requires = []");
+    let case = Case {
+        merges: vec![(Some(MERGED), "dev")],
+        ..Case::good()
+    };
+    let (needs, ruling) = case.stands_by(&unreviewed)?;
+    assert!(
+        needs.contains(&vec!["security-auditor".to_owned()]),
+        "{needs:?}"
+    );
+    assert_ne!(ruling, Ruling::Company);
     Ok(())
 }

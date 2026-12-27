@@ -1,17 +1,47 @@
 //! `page.notes`: what the members learned, and how each note reaches who needs it.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, MemberName, NoteId, Refusal};
-use co_ledger::notes::{AnyOf, Line as NoteLine, Needed, Notes, On, Showing, Showings, Standing, Topic};
+use co_core::{
+    At,
+    MemberName,
+    NoteId,
+    Refusal,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_ledger::notes::{
+    AnyOf,
+    Line as NoteLine,
+    Notes,
+    On,
+    Showing,
+    Showings,
+    Standing,
+    Topic,
+};
 use co_messages::members::KeptStaff;
-use co_shown::{Line, Screens};
-use co_store::log::LogRow as _;
-use co_store::store::ReadStore;
-use serde::{Deserialize, Serialize};
+use co_shown::{
+    Line,
+    Screens,
+};
+use co_store::{
+    log::LogRow as _,
+    store::ReadStore,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::reader::Reader;
 
@@ -51,12 +81,16 @@ pub struct LiveNote {
     pub repositories: Vec<Line>,
     /// The roles it is for; every role when empty.
     pub roles: Vec<Line>,
-    /// What brings it up by itself; none for one that waits for a question.
+    /// What brings it up; none for one that nobody is shown until it has such an event.
     pub event: Option<Trigger>,
     /// The question that finds it.
     pub question: Option<Question>,
     /// What a program would do in its place.
     pub program: Option<Line>,
+    /// Where its writer worked when it learned it, a repository or a folder.
+    pub learned_in: Option<Line>,
+    /// What says that it is true: a link, or the id of a decision; none where only the members can read it.
+    pub source: Option<Line>,
     /// How often it was shown.
     pub shown: Shown,
 }
@@ -114,8 +148,9 @@ impl Serves for LiveNotes {
     fn serve(&self, (): ()) -> Result<Learned, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let (notes, lost) = Notes::readable(&NoteLine::log_text(&*self.store)?);
-        let shown =
-            Showings::at(&self.shown).map_err(|error| Refusal::new(format!("{}: {error}", self.shown.display())))?;
+        let shown = Showings::at(&self.shown).map_err(|error| {
+            Refusal::new(format!("{}: {error}", self.shown.display()))
+        })?;
         let mut of: HashMap<NoteId, Vec<Showing>> = HashMap::new();
         for showing in shown.shown {
             of.entry(showing.note).or_default().push(showing);
@@ -125,7 +160,10 @@ impl Serves for LiveNotes {
             waiting: notes.waiting().filter(|note| !reader.holds(note)).count(),
             unread: lost.len() + shown.unread,
             notes: live
-                .filter_map(|note| reader.note(note, of.get(&note.note.id).map_or(&[][..], Vec::as_slice)))
+                .filter_map(|note| {
+                    reader
+                        .note(note, of.get(&note.note.id).map_or(&[][..], Vec::as_slice))
+                })
                 .collect(),
         })
     }
@@ -133,7 +171,10 @@ impl Serves for LiveNotes {
 
 impl From<&[Showing]> for Shown {
     fn from(showings: &[Showing]) -> Shown {
-        let members: BTreeSet<&str> = showings.iter().map(|showing| showing.member.as_str()).collect();
+        let members: BTreeSet<&str> = showings
+            .iter()
+            .map(|showing| showing.member.as_str())
+            .collect();
         Shown {
             times: showings.len(),
             members: members.len(),
@@ -151,7 +192,11 @@ impl Reader {
             .topic()
             .into_iter()
             .flat_map(|topic| [&topic.topic, &topic.question]);
-        let whole = named.iter().chain(topic).chain(&note.task).map(String::as_str);
+        let whole = named
+            .iter()
+            .chain(topic)
+            .chain(&note.task)
+            .map(String::as_str);
         self.screen.names(whole, &note.form.repos())
     }
 
@@ -165,15 +210,20 @@ impl Reader {
                 .map(|text| self.line(text, &repos))
                 .collect::<Option<Vec<_>>>()
         };
-        let words = |words: &[AnyOf]| words.iter().map(|word| lines(word.forms())).collect::<Option<Vec<_>>>();
-        let event = match standing.needed() {
-            Needed::Event(event) => Some(Trigger {
+        let words = |words: &[AnyOf]| {
+            words
+                .iter()
+                .map(|word| lines(word.forms()))
+                .collect::<Option<Vec<_>>>()
+        };
+        let event = match standing.event() {
+            Some(event) => Some(Trigger {
                 on: event.on,
                 words: words(&event.has)?,
                 lacks: lines(&event.lacks)?,
                 command: words(&event.command)?,
             }),
-            Needed::Topic(_) => None,
+            None => None,
         };
         let question = match standing.topic() {
             Some(Topic { topic, question }) => Some(Question {
@@ -182,9 +232,9 @@ impl Reader {
             }),
             None => None,
         };
-        let program = match &note.form.program {
-            Some(program) => Some(self.line(&program.does, &repos)?),
-            None => None,
+        // None where the text is held, `Some(None)` where there is none.
+        let maybe = |text: Option<&str>| {
+            text.map_or(Some(None), |text| self.line(text, &repos).map(Some))
         };
         Some(LiveNote {
             id: note.id,
@@ -195,7 +245,14 @@ impl Reader {
             roles: lines(&note.form.roles)?,
             event,
             question,
-            program,
+            program: maybe(
+                note.form
+                    .program
+                    .as_ref()
+                    .map(|program| program.does.as_str()),
+            )?,
+            learned_in: maybe(note.form.learned_in.as_deref())?,
+            source: maybe(note.form.source.found_at(note.at).as_deref())?,
             shown: showings.into(),
         })
     }

@@ -1,39 +1,64 @@
-//! `hook write`: Claude Code's PreToolUse hook. It puts a Bash or Monitor line right that zsh would misread, for the members
-//! `build/shell.toml` serves, and judges the line that runs. While `build/memory.toml` has `only_way = true`, a
-//! call that writes into the memory folder of a Claude project, `~/.claude/projects/<project>/memory`, is refused with
-//! the command that takes a note. Reading there stays free. It holds the sessions whose settings run it: the ones started in the
-//! company's checkout and its worktrees.
+//! `hook write`: Claude Code's PreToolUse hook, which judges a call before it runs. While `build/memory.toml` has
+//! `only_way = true`, a call that writes into the memory folder of a Claude project,
+//! `~/.claude/projects/<project>/memory`, is refused with the command that takes a note. Reading there stays free. It
+//! holds the sessions whose settings run it: the ones started in the company's checkout and its worktrees.
 //!
 //! While `build/shell.toml` has `closed = true`, a Bash or Monitor line that names a path `.claude/settings.json` closes is
-//! refused too. With `refuse_crashed = true` so is a command whose check begins and crashes.
+//! refused too. With `refuse_crashed = true` so is a command whose check begins and crashes. While `build/lanes.toml` has
+//! `by_hand`, a member's line that starts a build or test past the queue is refused with the command that queues it, and
+//! so is one that starts a shell's script with a build in it.
 //!
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
 //! the line sets. A script that opens a file itself is not seen.
 
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::io::{self, Read as _, Write as _};
-use std::panic::{self, AssertUnwindSafe};
-use std::path::{Component, Path, PathBuf};
-use std::process::ExitCode;
+use std::{
+    borrow::Cow,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{Refusal, ToolUseId};
+use co_core::Refusal;
 use co_memory::MemoryToml;
-use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use co_run::Lanes;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::Context;
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::closed::{Closed, Refused};
-use crate::cmd::hook::post::Event;
-use crate::cmd::hook::repaired::{self, Repaired, ShellToml};
+use crate::{
+    Context,
+    cmd::hook::{
+        call::ToolCall,
+        closed::{
+            Closed,
+            Refused,
+        },
+        pastqueue::PastQueue,
+        post::Event,
+        shelltoml::ShellToml,
+    },
+};
 use co_usage::shell::Ran;
 
 /// The Claude projects' folder under a home.
 const PROJECTS: &str = ".claude/projects";
 /// What a refused call reads.
-pub const LINE: &str = "Notes go through `co memory propose`; this folder takes no new notes.";
+pub const LINE: &str =
+    "Notes go through `co memory propose`; this folder takes no new notes.";
 
 /// What a command reads whose check crashed.
 pub const CRASHED: &str = "co could not check this command: its own check crashed, so the command did not run. Nothing says \
@@ -58,18 +83,6 @@ struct PreInput {
     /// The folder the session is in.
     #[serde(default)]
     cwd: PathBuf,
-    /// The Claude conversation.
-    #[serde(default)]
-    session_id: Option<String>,
-    /// The call's id.
-    #[serde(default)]
-    tool_use_id: Option<ToolUseId>,
-}
-
-/// What a tool is given, each field as Claude Code wrote it.
-#[derive(Debug, Deserialize)]
-struct Given {
-    tool_input: BTreeMap<String, Box<RawValue>>,
 }
 
 /// What Claude Code reads on standard output.
@@ -79,7 +92,7 @@ struct Answer {
     hook_specific_output: Decision,
 }
 
-/// A refusal, or the call as it runs. The second gives no permission: Claude Code's own rules judge the changed call.
+/// A refusal, or a word about a call that runs. The second gives no permission: Claude Code's own rules judge the call.
 #[derive(Debug, Serialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
 enum Decision {
@@ -87,12 +100,6 @@ enum Decision {
         hook_event_name: Event,
         permission_decision: &'static str,
         permission_decision_reason: Cow<'static, str>,
-    },
-    Changed {
-        hook_event_name: Event,
-        /// The whole input, as it takes the place of the old one.
-        updated_input: BTreeMap<String, Box<RawValue>>,
-        additional_context: String,
     },
     /// The call runs as it is, and the member reads something about it.
     Told {
@@ -102,102 +109,82 @@ enum Decision {
 }
 
 impl PreInput {
-    /// What the call is answered, `text` being the input as it came: its refusal, itself put right, or none.
-    fn judged(&mut self, ctx: &Context<'_>, text: &str) -> Option<Decision> {
-        let changed = self.put_right(ctx, text).unwrap_or_else(|why| {
-            goes_on(&why);
-            None
-        });
+    /// What the call is answered: its refusal, that nobody checked it for closed paths, or none.
+    fn judged(&self, ctx: &Context<'_>) -> Option<Decision> {
         let refused = self.is_refused(ctx).unwrap_or_else(|why| {
-            goes_on(&why);
+            why.goes_on();
             None
         });
         let closed = self.closed(ctx);
         let refusal = refused.or_else(|| closed.as_ref().ok()?.clone().map(Cow::Owned));
+        let refusal = refusal.or_else(|| {
+            let past = self.past_queue(ctx).unwrap_or_else(|why| {
+                why.goes_on();
+                None
+            });
+            past.map(Cow::Owned)
+        });
         match (refusal, closed) {
             (Some(why), _) => Some(Decision::Refused {
                 hook_event_name: Event::PreToolUse,
                 permission_decision: "deny",
                 permission_decision_reason: why,
             }),
-            (None, Ok(_)) => changed,
+            (None, Ok(_)) => None,
             (None, Err(why)) => {
-                goes_on(&why);
-                let told = format!("No command is checked for closed paths: {why}. Tell your lead.");
-                Some(match changed {
-                    Some(Decision::Changed {
-                        hook_event_name,
-                        updated_input,
-                        additional_context,
-                    }) => Decision::Changed {
-                        hook_event_name,
-                        updated_input,
-                        additional_context: format!("{additional_context} {told}"),
-                    },
-                    _ => Decision::Told {
-                        hook_event_name: Event::PreToolUse,
-                        additional_context: told,
-                    },
+                why.goes_on();
+                Some(Decision::Told {
+                    hook_event_name: Event::PreToolUse,
+                    additional_context: format!(
+                        "No command is checked for closed paths: {why}. Tell your lead."
+                    ),
                 })
             }
         }
     }
 
-    /// Puts the Bash line right that zsh would misread, `text` being the input as it came: the call as it runs, or none
-    /// when nothing changes.
-    fn put_right(&mut self, ctx: &Context<'_>, text: &str) -> Result<Option<Decision>, Refusal> {
-        if !SHELL.contains(&self.call.tool_name.as_str()) {
-            return Ok(None);
-        }
-        let Some(line) = self.call.tool_input.command.as_deref() else {
-            return Ok(None);
-        };
-        let call = repaired::Call {
-            line,
-            conversation: self.session_id.as_deref(),
-            id: self.tool_use_id.as_ref(),
-        };
-        let unread = |e: serde_json::Error| Refusal::new(format!("the call's input: {e}"));
-        let mut given: Given = serde_json::from_str(text).map_err(unread)?;
-        let Some((repaired, told)) = Repaired::of(&ctx.company, &call)? else {
-            return Ok(None);
-        };
-        given
-            .tool_input
-            .insert("command".to_owned(), to_raw_value(&repaired.ran).map_err(unread)?);
-        self.call.tool_input.command = Some(repaired.ran);
-        Ok(Some(Decision::Changed {
-            hook_event_name: Event::PreToolUse,
-            updated_input: given.tool_input,
-            additional_context: told,
-        }))
-    }
-
     /// Why the call may not run, when it writes into a memory folder. A switch that does not read counts as on.
-    fn is_refused(&self, ctx: &Context<'_>) -> Result<Option<Cow<'static, str>>, Refusal> {
+    fn is_refused(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Option<Cow<'static, str>>, Refusal> {
         if !self.writes_memory(ctx.company.home()?.path()) {
             return Ok(None);
         }
         Ok(match MemoryToml::of(ctx.company.build()) {
             Ok(config) => config.only_way().then_some(LINE.into()),
-            Err(why) => Some(format!("{LINE} Whether it may does not read: {why}. Tell your lead.").into()),
+            Err(why) => Some(
+                format!("{LINE} Whether it may does not read: {why}. Tell your lead.")
+                    .into(),
+            ),
         })
+    }
+
+    /// The shell command line and working folder when the call runs a shell tool.
+    fn shell(&self) -> Option<(&str, &Path)> {
+        let tool = self.call.tool_name.as_str();
+        let line = self
+            .call
+            .tool_input
+            .command
+            .as_deref()
+            .filter(|_| SHELL.contains(&tool) || tool == TERMINAL)?;
+        let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
+        Some((line, folder))
     }
 
     /// Why the call's line is refused, when it names a closed path and `build/shell.toml` has such a line refused.
     fn closed(&self, ctx: &Context<'_>) -> Result<Option<String>, Refusal> {
-        let line = self.call.tool_input.command.as_deref();
-        let tool = self.call.tool_name.as_str();
-        let Some(line) = line.filter(|_| SHELL.contains(&tool) || tool == TERMINAL) else {
+        let Some((line, folder)) = self.shell() else {
             return Ok(None);
         };
         let shell = ShellToml::of(ctx.company.build())?;
         if !shell.closed {
             return Ok(None);
         }
-        let home = ctx.company.home()?.path();
-        let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
-        let closed = Closed::of(&ctx.company.main_checkout()?, home)?.listed_in(ctx.company.state_dir().ok());
+        let (home, now) = (ctx.company.home()?.path(), ctx.company.now());
+        let closed = Closed::of(&ctx.company.main_checkout()?, home)?
+            .listed_in(ctx.company.state_dir().ok(), now);
         let Some(refused) = closed.refused(line, folder, home) else {
             return Ok(None);
         };
@@ -209,6 +196,24 @@ impl PreInput {
             Some(instead) => format!("{refused} {instead}"),
             None => refused.to_string(),
         }))
+    }
+
+    /// Why the call's line is refused, when a member starts a build or a test with it that the queue starts.
+    fn past_queue(&self, ctx: &Context<'_>) -> Result<Option<String>, Refusal> {
+        let Some((line, folder)) = self.shell() else {
+            return Ok(None);
+        };
+        let Some(lanes) = Lanes::if_there(ctx.company.build())? else {
+            return Ok(None);
+        };
+        let Some(past) = PastQueue::of(&lanes, line, ctx.company.home()?.path(), folder)
+        else {
+            return Ok(None);
+        };
+        let store = ctx.company.reader()?;
+        let member = ctx.company.staff_member(store).is_some()
+            || ctx.company.manager(store)?.is_some();
+        Ok(member.then(|| past.to_string()))
     }
 
     /// Whether the call writes into the memory folder of a Claude project under `home`.
@@ -270,10 +275,17 @@ pub(crate) fn at(home: &Path, folder: &Path, path: &str) -> PathBuf {
     whole
 }
 
-/// Says on standard error why a call is not checked, or not in whole.
-fn goes_on(why: &Refusal) {
-    // Standard error may be closed; the call goes on either way.
-    writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
+/// A reason that stops no call.
+trait GoesOn {
+    /// Says on standard error why a call is not checked, or not in whole.
+    fn goes_on(&self);
+}
+
+impl GoesOn for Refusal {
+    fn goes_on(&self) {
+        // Standard error may be closed; the call goes on either way.
+        writeln!(io::stderr(), "co hook write: {self}; the call goes on").ok();
+    }
 }
 
 impl WriteHook {
@@ -291,20 +303,22 @@ impl WriteHook {
         self.answer(ctx, &text)
     }
 
-    /// Prints the answer to the hook's input `text`: the refusal of the call, the call put right, or nothing. An input
-    /// or a setting that does not read changes and refuses nothing, with one line on standard error; `memory.toml` alone
+    /// Prints the answer to the hook's input `text`: the refusal of the call, a word about it, or nothing. An input or a
+    /// setting that does not read refuses nothing, with one line on standard error; `memory.toml` alone
     /// refuses a write into a memory folder then. A check that crashes refuses the command where the settings say so.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
-        let mut input = match serde_json::from_str::<PreInput>(text) {
+        let input = match serde_json::from_str::<PreInput>(text) {
             Ok(input) => input,
             Err(e) => {
-                goes_on(&Refusal::new(format!("standard input is no input of this hook: {e}")));
+                Refusal::new(format!("standard input is no input of this hook: {e}"))
+                    .goes_on();
                 return Ok(ExitCode::SUCCESS);
             }
         };
-        let judged = panic::catch_unwind(AssertUnwindSafe(|| input.judged(ctx, text)));
+        let judged = panic::catch_unwind(AssertUnwindSafe(|| input.judged(ctx)));
         let decision = judged.unwrap_or_else(|_| {
-            let refuses = ShellToml::of(ctx.company.build()).is_ok_and(|shell| shell.refuse_crashed);
+            let refuses = ShellToml::of(ctx.company.build())
+                .is_ok_and(|shell| shell.refuse_crashed);
             let refuses = refuses && input.call.tool_input.command.is_some();
             refuses.then_some(Decision::Refused {
                 hook_event_name: Event::PreToolUse,
@@ -313,9 +327,12 @@ impl WriteHook {
             })
         });
         if let Some(hook_specific_output) = decision {
-            let line = serde_json::to_string(&Answer { hook_specific_output })
-                .map_err(|e| Refusal::new(format!("the output: {e}")))?;
-            writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
+            let line = serde_json::to_string(&Answer {
+                hook_specific_output,
+            })
+            .map_err(|e| Refusal::new(format!("the output: {e}")))?;
+            writeln!(ctx.out, "{line}")
+                .map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
         }
         Ok(ExitCode::SUCCESS)
     }

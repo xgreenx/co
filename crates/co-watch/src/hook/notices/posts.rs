@@ -1,17 +1,35 @@
 //! Reviews and comments, those from outside the repository too, and the owner's approval of a listed pull request.
 
-use crate::event::{By, OutsidePost};
-use crate::hook::logged::Untold;
-use crate::hook::notices::told::Told;
-use crate::hook::notices::{HOUR, Teller};
+use crate::{
+    event::{
+        By,
+        OutsidePost,
+    },
+    hook::{
+        logged::Untold,
+        notices::{
+            HOUR,
+            Teller,
+            told::Told,
+        },
+    },
+};
 use co_core::PullRequestRef;
-use co_github::{Activity, GitHub, GitHubError};
+use co_github::{
+    Activity,
+    GitHub,
+    GitHubError,
+};
 use co_messages::messages::record::Ending;
 
 impl<G: GitHub> Teller<G> {
     /// Whether one of the repository's own people wrote `outside` on `pr` after all: a contributor GitHub is asked about
     /// once. A comment deleted since counts as from outside this time. Untold when GitHub gave no answer.
-    pub(crate) fn insider(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> Result<bool, Untold> {
+    pub(crate) fn insider(
+        &mut self,
+        pr: &PullRequestRef,
+        outside: &OutsidePost,
+    ) -> Result<bool, Untold> {
         let By::Contributor(id) = outside.by else {
             return Ok(false);
         };
@@ -33,10 +51,16 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells the member an open task names for `pr` where `outside` stands, unless a bot wrote it or a link of the PR
     /// was told within the [`HOUR`]. No GitHub call.
-    pub(crate) fn link(&mut self, pr: &PullRequestRef, outside: &OutsidePost) -> Result<(), Untold> {
+    pub(crate) fn link(
+        &mut self,
+        pr: &PullRequestRef,
+        outside: &OutsidePost,
+    ) -> Result<(), Untold> {
         let now = self.reads.clock.now();
         let told = self.outside.get(pr);
-        if outside.by == By::Bot || told.is_some_and(|told| now.duration_since(*told) < HOUR) {
+        if outside.by == By::Bot
+            || told.is_some_and(|told| now.duration_since(*told) < HOUR)
+        {
             return Ok(());
         }
         let url = pr.to_string();
@@ -64,7 +88,9 @@ impl<G: GitHub> Teller<G> {
         })?;
         let approval = reviews
             .into_iter()
-            .filter(|review| review.owner_approves() && review.at.is_some_and(|at| at >= since))
+            .filter(|review| {
+                review.owner_approves() && review.at.is_some_and(|at| at >= since)
+            })
             .max_by_key(|review| review.id);
         if let Some(approval) = approval {
             self.unlist(pr, &Ending::Approved(approval.author), approval.at)?;
@@ -82,7 +108,8 @@ impl<G: GitHub> Teller<G> {
         if !reviews.is_empty() {
             let activity = self.activity(pr)?;
             let answered = activity.map(|activity| activity.answered());
-            reviews.retain(|review| answered.is_some_and(|answered| review.at > answered));
+            reviews
+                .retain(|review| answered.is_some_and(|answered| review.at > answered));
         }
         let told = reviews.into_iter().chain(newest);
         Ok(told
@@ -98,7 +125,10 @@ impl<G: GitHub> Teller<G> {
     /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people
     /// wrote it, no bot, after the company's last comment and push. One the company answered stays untold after a
     /// restart empties what was told.
-    pub(crate) fn commented(&self, pr: &PullRequestRef) -> Result<Vec<Told>, GitHubError> {
+    pub(crate) fn commented(
+        &self,
+        pr: &PullRequestRef,
+    ) -> Result<Vec<Told>, GitHubError> {
         let Some(activity) = self.activity(pr)? else {
             tracing::debug!(url = %pr, "co watch.github: GitHub read no activity of it");
             return Ok(Vec::new());

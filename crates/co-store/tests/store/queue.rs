@@ -1,25 +1,87 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
-use std::convert::Infallible;
-use std::fs;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
 use co_core::{
-    Assigned, At, Body, Build, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing, Sha,
-    StaffLimits, StepTaken, Verdict,
+    Assigned,
+    At,
+    Body,
+    Build,
+    Config,
+    Created,
+    Decision,
+    PrLinked,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Routing,
+    Sha,
+    StaffLimits,
+    StepTaken,
+    Verdict,
 };
-use co_fixtures::Suite;
-use co_fixtures::clock::Hands;
-use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
-use co_fixtures::tasks::{commit_id, pull, subject};
-use co_github::carry::FRESH;
-use co_github::{Carry, Compare, KeptCarry, Known, Tips};
-use co_store::queue::{Line, Queue, Queues, Wait};
-use co_store::roster::{Seating, Session, Sitter};
-use co_store::store::{ReadStore, Store, Writer};
-use co_store::task::{Ahead as _, Carries, LoadError, NoCarry, Tasks as _};
+use co_fixtures::{
+    Suite,
+    clock::Hands,
+    github::{
+        Answer,
+        Asked,
+        FakeGitHub,
+        Read,
+        ScriptedGh,
+        TRUNK,
+        Together,
+    },
+    tasks::{
+        commit_id,
+        pull,
+        subject,
+    },
+};
+use co_github::{
+    Carry,
+    Compare,
+    Counts,
+    KeptCarry,
+    Known,
+    Part,
+    Tips,
+    carry::FRESH,
+};
+use co_store::{
+    queue::{
+        Line,
+        Queue,
+        Wait,
+    },
+    roster::{
+        Seating,
+        Session,
+        Sitter,
+    },
+    store::{
+        ReadStore,
+        Store,
+        Writer,
+    },
+    task::{
+        Ahead as _,
+        Carries,
+        LoadError,
+        NoCarry,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
 
 const REPO: &str = "ada/company";
@@ -61,15 +123,29 @@ impl Carries for MainMerge {
         })
     }
 
-    fn kept(&mut self, _url: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(
+        &mut self,
+        _url: &PullRequestRef,
+        _sha: &Sha,
+        _verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(false)
     }
 
-    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(
+        &mut self,
+        _url: &PullRequestRef,
+        _verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(
+        &mut self,
+        _url: &PullRequestRef,
+        _before: &Verdict,
+        _after: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -99,13 +175,24 @@ impl Case {
         let build = Build::compiled();
         let routing = Config::load(&build).expect("the build's config").routing;
         let manager = session("manager");
-        let writer = Writer {
+        let mut writer = Writer {
             session: &manager,
             routing: &routing,
             carry: &mut NoCarry,
         };
         let task = store
-            .create("Review queue", &[REPO.into()], writer, &build)
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: "Review queue".into(),
+                        repos: vec![REPO.into()],
+                        differs: None,
+                    },
+                    "",
+                    writer.again(),
+                    &build,
+                )
+            })
             .expect("a new task")
             .id;
         let case = Case {
@@ -125,7 +212,11 @@ impl Case {
                 member: id(who),
                 name: format!("dry-{who}"),
                 repo: None,
-                reviews: if reviews.is_empty() { String::new() } else { id(reviews) },
+                reviews: if reviews.is_empty() {
+                    String::new()
+                } else {
+                    id(reviews)
+                },
             };
             case.by("manager", assigned);
         }
@@ -148,7 +239,12 @@ impl Case {
         };
         let body = body.into();
         self.store
-            .append(&self.task, |_| Ok::<_, LoadError>(body), writer, None)
+            .append(
+                &self.task,
+                |_| Ok::<_, LoadError>(body.clone()),
+                writer,
+                None,
+            )
             .expect("a write");
         self
     }
@@ -156,7 +252,7 @@ impl Case {
     /// The author links `url`.
     fn link(self, url: &str) -> Case {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.by("developer", linked);
@@ -164,7 +260,13 @@ impl Case {
     }
 
     /// `who`'s `decision`, in the role it holds on the task, on `url` at `sha`, requiring `required`.
-    fn verdict(&self, who: &str, decision: Decision, (url, sha): (&str, &str), required: &[&[&str]]) -> &Case {
+    fn verdict(
+        &self,
+        who: &str,
+        decision: Decision,
+        (url, sha): (&str, &str),
+        required: &[&[&str]],
+    ) -> &Case {
         let task = self.store.load(&self.task).expect("the task");
         let role = task.members.get(&id(who)).expect("a member of the task");
         let verdict = Verdict {
@@ -187,6 +289,9 @@ impl Case {
             since_bytes: 0,
             unled: false,
             beside: None,
+            lifts: BTreeMap::new(),
+            back: Vec::new(),
+            taken: None,
         };
         self.by(who, verdict)
     }
@@ -198,7 +303,10 @@ impl Case {
 
     /// GitHub's word that `url` is now `state`.
     fn settled(&self, url: &str, state: PrState) -> &Case {
-        let settled = PrSettled { url: pull(url), state };
+        let settled = PrSettled {
+            url: pull(url).into(),
+            state,
+        };
         self.by("manager", settled)
     }
 
@@ -213,7 +321,7 @@ impl Case {
 
     /// The queue now, its standing members `standing`, read with `carry`.
     fn queue(&self, standing: &Seating, carry: &mut impl Carries) -> Queue {
-        Queue::of(&self.store, standing, carry).expect("the queue")
+        Queue::of(&self.store, standing, carry, &|_| false).expect("the queue")
     }
 
     /// The queue now, with no standing member and the carry of a merge of main.
@@ -257,11 +365,22 @@ fn an_approved_or_sent_back_seat_is_not_waiting() {
         line("security-auditor", &[(URL, "10:01")], 0),
     ];
     assert_eq!(case.now().lines, both);
-    case.at("10:05")
-        .verdict("peer", Decision::Approve, (URL, OLD), DEVELOPER_AND_AUDITOR);
-    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
-    case.at("10:06")
-        .verdict("security-auditor", Decision::Changes, (URL, OLD), DEVELOPER_AND_AUDITOR);
+    case.at("10:05").verdict(
+        "peer",
+        Decision::Approve,
+        (URL, OLD),
+        DEVELOPER_AND_AUDITOR,
+    );
+    assert_eq!(
+        case.now().lines,
+        [line("security-auditor", &[(URL, "10:01")], 0)]
+    );
+    case.at("10:06").verdict(
+        "security-auditor",
+        Decision::Changes,
+        (URL, OLD),
+        DEVELOPER_AND_AUDITOR,
+    );
     assert_eq!(case.now(), Queue::default());
 }
 
@@ -274,9 +393,15 @@ fn a_head_a_merge_of_main_carries_keeps_its_wait() {
     let case = Case::new();
     case.at("10:01").reviewed(URL, OLD, AUDITOR);
     case.at("10:30").reviewed(URL, MERGED, AUDITOR);
-    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
+    assert_eq!(
+        case.now().lines,
+        [line("security-auditor", &[(URL, "10:01")], 0)]
+    );
     let uncarried = case.queue(&Seating::default(), &mut NoCarry);
-    assert_eq!(uncarried.lines, [line("security-auditor", &[(URL, "10:30")], 0)]);
+    assert_eq!(
+        uncarried.lines,
+        [line("security-auditor", &[(URL, "10:30")], 0)]
+    );
 }
 
 /// GitHub does not tell what PR 9's head carries: the queue names that PR unread and still counts PR 10's seat.
@@ -298,7 +423,10 @@ fn a_pr_whose_carry_github_does_not_tell_is_unread_and_the_others_wait() {
     );
     let mut carry = Carry::new(&github, known, Carry::monotonic());
     let queue = case.queue(&Seating::default(), &mut carry);
-    assert_eq!(queue.lines, [line("security-auditor", &[(SECOND, "10:40")], 0)]);
+    assert_eq!(
+        queue.lines,
+        [line("security-auditor", &[(SECOND, "10:40")], 0)]
+    );
     assert_eq!(queue.unread, [pull(URL)]);
 }
 
@@ -324,10 +452,10 @@ fn the_bases_of_all_prs_are_one_read() {
     assert_eq!(github.pulls(), 1);
 }
 
-/// The daemon's queue reads several PRs at once: GitHub here compares only for two at the same time. Break: no read
-/// ahead, and the first compare is asked alone.
+/// A read ahead asks for several PRs at once: GitHub here compares only for two at the same time. Break: look one after
+/// the other, and the first compare is asked alone.
 #[test]
-fn a_queue_reads_several_prs_at_once() {
+fn a_read_ahead_reads_several_prs_at_once() {
     let case = Case::new().link(SECOND);
     let (base, merges) = ("3".repeat(40), ["1", "2"].map(|digit| digit.repeat(40)));
     let mut github = FakeGitHub {
@@ -341,24 +469,55 @@ fn a_queue_reads_several_prs_at_once() {
     };
     for (url, merge) in [URL, SECOND].into_iter().zip(&merges) {
         github.add(url, merge, &[]);
-        github.parents_of.insert(merge.clone(), vec![OLD.into(), base.clone()]);
+        github
+            .parents_of
+            .insert(merge.clone(), vec![OLD.into(), base.clone()]);
         case.reviewed(url, merge, AUDITOR);
     }
     let github = Arc::new(github);
-    let queues = Queues {
-        store: Arc::new(ReadStore::folder(case.suite.root().join("tasks"))),
-        carry: Arc::new(KeptCarry::new(
-            github.clone(),
-            Known::new(case.suite.root().join("known")),
-            Carry::monotonic(),
-        )),
-        limits: StaffLimits::default(),
-    };
-    let queue = queues.queue().expect("the queue");
+    let store = ReadStore::folder(case.suite.root().join("tasks"));
+    let carry = KeptCarry::new(
+        github.clone(),
+        Known::new(case.suite.root().join("known")),
+        Carry::monotonic(),
+    );
+    carry.read_ahead(&store).expect("the tasks");
+    let queue = carry
+        .lend(|carry| Queue::read(&store, &StaffLimits::default(), carry, &|_| false));
+    let queue = queue.expect("the queue");
     assert_eq!(queue.unread, []);
-    assert_eq!(queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>(), 2);
+    assert_eq!(
+        queue
+            .lines
+            .iter()
+            .map(|line| line.waiting.len())
+            .sum::<usize>(),
+        2
+    );
     let compare = Asked::Compare(REPO.to_owned(), base, merges[0].clone());
     assert_eq!(github.count(&compare), 1, "the first PR's head is compared");
+}
+
+/// The calls of a read ahead count for the part of the program that asks for it. Break: start its threads without their
+/// part.
+#[test]
+fn a_read_ahead_counts_for_the_part_that_asks_for_it() {
+    let case = Case::new();
+    case.reviewed(URL, OLD, AUDITOR);
+    let script = ScriptedGh::new(&[Answer::failed("gh: Not Found (HTTP 404)")]);
+    let counts = Counts::default();
+    let carry = KeptCarry::new(
+        Arc::new(script.gh().counted_in(counts.clone())),
+        Known::new(case.suite.root().join("known")),
+        Carry::monotonic(),
+    );
+    let part = Part::route("next");
+    part.clone()
+        .does(|| carry.read_ahead(&case.store))
+        .expect("the tasks");
+    let parts: Vec<Part> = counts.take().into_keys().map(|asked| asked.part).collect();
+    assert!(!parts.is_empty(), "GitHub is asked");
+    assert!(parts.iter().all(|one| *one == part), "{parts:?}");
 }
 
 /// A read ahead that is not due yet leaves the store alone: here a file stands where the store was, which no read of it
@@ -379,7 +538,10 @@ fn a_read_ahead_that_is_not_due_reads_no_task() {
     fs::write(&folder, "").expect("a file");
     carry.read_ahead(&case.store).expect("nothing is read");
     *now.lock().expect("no panic") = FRESH;
-    assert!(carry.read_ahead(&case.store).is_err(), "a due one reads the store");
+    assert!(
+        carry.read_ahead(&case.store).is_err(),
+        "a due one reads the store"
+    );
 }
 
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.
@@ -393,7 +555,10 @@ fn a_new_head_after_changes_waits_from_its_own_first_entry() {
         .verdict("security-auditor", Decision::Changes, (URL, OLD), AUDITOR);
     assert_eq!(case.now(), Queue::default());
     case.at("10:30").reviewed(URL, NEW, AUDITOR);
-    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:30")], 0)]);
+    assert_eq!(
+        case.now().lines,
+        [line("security-auditor", &[(URL, "10:30")], 0)]
+    );
 }
 
 /// A merged PR waits on no one; reopened, its seats wait again as they did.
@@ -406,7 +571,10 @@ fn a_merged_pr_leaves_the_queue_and_a_reopened_one_returns() {
     case.at("10:20").settled(URL, PrState::Merged);
     assert_eq!(case.now(), Queue::default());
     case.at("10:40").settled(URL, PrState::Open);
-    assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
+    assert_eq!(
+        case.now().lines,
+        [line("security-auditor", &[(URL, "10:01")], 0)]
+    );
 }
 
 /// Two PRs waiting on one seat type count two on its line, the older wait first, and the line with the oldest wait
@@ -432,8 +600,12 @@ fn two_prs_waiting_on_one_seat_type_count_two_by_the_older_wait() {
 #[test]
 fn a_seat_type_no_member_holds_counts_as_unheld() {
     let case = Case::new();
-    case.at("10:01").reviewed(URL, OLD, &[&["performance-engineer"]]);
-    assert_eq!(case.now().lines, [line("performance-engineer", &[(URL, "10:01")], 1)]);
+    case.at("10:01")
+        .reviewed(URL, OLD, &[&["performance-engineer"]]);
+    assert_eq!(
+        case.now().lines,
+        [line("performance-engineer", &[(URL, "10:01")], 1)]
+    );
     let standing = Seating {
         sitters: vec![Sitter {
             session: id("perf-1"),
@@ -443,7 +615,10 @@ fn a_seat_type_no_member_holds_counts_as_unheld() {
         limits: StaffLimits::default(),
     };
     let held = case.queue(&standing, &mut MainMerge);
-    assert_eq!(held.lines, [line("performance-engineer", &[(URL, "10:01")], 0)]);
+    assert_eq!(
+        held.lines,
+        [line("performance-engineer", &[(URL, "10:01")], 0)]
+    );
 }
 
 /// A done task's PRs wait on no one, whatever GitHub's word on them the store lacks.

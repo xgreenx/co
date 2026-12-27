@@ -1,22 +1,130 @@
 //! `co task show`: one task on one screen.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+};
 
-use crate::{Plan, Row};
-use co_core::EveryLine as _;
-use co_github::github::GitHub;
+use crate::{
+    Plan,
+    Row,
+    RowState,
+};
+use co_core::{
+    Body,
+    EveryLine as _,
+};
 
-use crate::board::Links;
-use crate::called::{self, called};
-use crate::raised::TaskQuestions;
-use crate::roster::{Directory, DirectoryError};
-use crate::store::{ReadStore, StoreError};
-use crate::task::Task;
+use crate::{
+    called::{
+        self,
+        called,
+    },
+    index::Index,
+    order::{
+        OrderError,
+        Orders,
+    },
+    raised::TaskQuestions,
+    roster::{
+        Directory,
+        DirectoryError,
+    },
+    spec::{
+        Building,
+        Spec,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        NoCarry,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 
-/// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on, its
-/// open blockers, and the open rows of the plan `co plan` last wrote, each with its owner.
+/// How many ended rows stand there with what was said at their end.
+const ENDED_SHOWN: usize = 5;
+
+/// A task's step and title, its members by role, how many of its PRs are open and whose move each of those waits on,
+/// its open blockers and how much work its subtasks are. Then the open ones, the rows of its plan,
+/// as `co order` orders them, each with its owner and its points, the last ended ones with what was said at their end,
+/// and the features of its `spec.md` that no row builds.
 pub struct Page(String);
+
+/// How much work a task's subtasks are: its open rows and the done ones, each with the sum of their points. A dropped
+/// row counts in neither.
+struct Work {
+    open: Sum,
+    done: Sum,
+}
+
+/// Rows, with the sum of their points.
+struct Sum {
+    rows: usize,
+    points: u32,
+    /// How many of the rows say no points.
+    unpointed: usize,
+}
+
+impl Work {
+    fn of(plan: &Plan) -> Work {
+        let mut done = plan.rows();
+        done.retain(|row| RowState::ended(row) == Some(RowState::Done));
+        Work {
+            open: Sum::from(&plan.open_rows()[..]),
+            done: Sum::from(&done[..]),
+        }
+    }
+}
+
+impl From<&[Row]> for Sum {
+    fn from(rows: &[Row]) -> Sum {
+        let points = rows.iter().filter_map(|row| row.points);
+        Sum {
+            rows: rows.len(),
+            points: points.map(|one| u32::from(u8::from(one))).sum(),
+            unpointed: rows.iter().filter(|row| row.points.is_none()).count(),
+        }
+    }
+}
+
+impl fmt::Display for Work {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("subtasks")?;
+        for (sum, state) in [(&self.open, "open"), (&self.done, "done")] {
+            let Sum {
+                rows,
+                points,
+                unpointed,
+            } = sum;
+            write!(f, ", {rows} {state} with {points} points")?;
+            if *unpointed > 0 {
+                write!(f, ", {unpointed} of them without points")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How far the open rows of a task are, in words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RowStages {
+    /// How many rows are at each stage.
+    pub sum: String,
+    /// How old this is, in words, where that is worth a word.
+    pub old: Option<String>,
+    /// Why some rows are missing.
+    pub untold: Option<String>,
+    /// Each row that somebody told of, by its id: its stage, what comes next and its requests.
+    pub rows: BTreeMap<String, String>,
+}
 
 /// Why a task has no page.
 #[derive(Debug, thiserror::Error)]
@@ -27,37 +135,59 @@ pub enum PageError {
     /// Its plan does not read.
     #[error(transparent)]
     Store(#[from] StoreError),
+    /// The order of its subtasks does not read.
+    #[error(transparent)]
+    Order(#[from] OrderError),
 }
 
 impl Page {
-    /// The page of `task` in `store`, its PRs' states read from `github`; without one, each PR shows by
-    /// its turn. Without `questions` it says that they are not known.
+    /// The page of `task` in `store`, using the tasks kept in `index`. Without `questions` or `stages` it says that
+    /// they are not known.
     pub fn of(
         store: &ReadStore,
+        index: &Index,
         task: &Task,
-        github: Option<&dyn GitHub>,
         questions: Option<&TaskQuestions>,
+        stages: Option<&RowStages>,
     ) -> Result<Page, PageError> {
-        let directory = Directory::load(store)?;
-        let plan = Plan::from(store.snapshot()?.planned(&task.id)?.as_str());
+        let roster = store.roster().map_err(DirectoryError::from)?;
+        let directory = Directory::of(index.tasks(), &roster);
+        let plan = store.plan(&task.id)?;
+        let orders = Orders::of(store)?;
         let mut page = format!("{}  {}  {}\n", task.id, task.step(), task.title);
         if let Some(telling) = task.telling {
             page += &format!("in a chat: {telling}\n");
         }
         let mut roles: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (member, role) in &task.members {
-            roles.entry(role).or_default().insert(directory.label(member));
+            roles
+                .entry(role)
+                .or_default()
+                .insert(directory.label(member));
         }
         page += "members\n";
         for (role, names) in roles {
             // The member that opened the task has its role's key for a name.
-            let names: Vec<String> = names.into_iter().map(|name| called(name).to_string()).collect();
+            let names: Vec<String> = names
+                .into_iter()
+                .map(|name| called(name).to_string())
+                .collect();
             page += &format!("  {}: {}\n", called(role), names.join(", "));
         }
-        let links = github.map_or_else(Links::default, |github| Links::of(github, [task]));
-        let open = links.open(task);
-        page += &format!("pull requests, {} open of {}\n", open.len(), task.prs.len());
-        page.extend(open);
+        page += &format!(
+            "pull requests, {} open of {}\n",
+            task.unsettled().count(),
+            task.prs.len()
+        );
+        let mut carry = NoCarry;
+        let mut turns = task.turns(&mut carry);
+        for pr in task.unsettled_prs() {
+            let Ok(turn) = turns.turn(pr);
+            if let Some(turn) = turn {
+                page +=
+                    &format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since);
+            }
+        }
         if questions.is_none() {
             page += "whether a question holds it is not known: the daemon did not tell\n";
         }
@@ -74,10 +204,95 @@ impl Page {
                 blocker.what().unwrap_or_default().every_line().join(" ")
             );
         }
-        let rows = plan.open_rows();
-        page += &format!("open rows, {}\n", rows.len());
+        page += &format!("{}\n", Work::of(&plan));
+        page += &match stages {
+            Some(RowStages {
+                sum, untold: None, ..
+            }) if sum.is_empty() => String::new(),
+            Some(RowStages {
+                sum, old, untold, ..
+            }) => {
+                let old = old
+                    .as_ref()
+                    .map(|old| format!(", {old}"))
+                    .unwrap_or_default();
+                let untold = untold
+                    .as_ref()
+                    .map(|why| format!("; of some it is not known: {why}"));
+                format!(
+                    "how far they are{old}: {sum}{}\n",
+                    untold.unwrap_or_default()
+                )
+            }
+            None => {
+                "how far they are is not told yet: ask again in a minute\n".to_owned()
+            }
+        };
+        let mut rows = plan.open_rows();
+        rows.sort_by(|one, other| orders.by_row(task, one, other));
         for row in rows {
-            page += &format!("  {}  {}\n", Row::cut(&row.label), called::row(&row.owner));
+            let points = row
+                .points
+                .map(|points| format!("  points {points}"))
+                .unwrap_or_default();
+            page += &format!(
+                "  {}  {}{points}\n",
+                Row::cut(&row.label),
+                called::row(&row.owner)
+            );
+            if let Some(stage) = stages.and_then(|stages| stages.rows.get(row.id())) {
+                page += &format!("    {stage}\n");
+            }
+        }
+        let mut named = BTreeSet::new();
+        let ended = task
+            .events
+            .iter()
+            .rev()
+            .filter_map(|event| match &event.body {
+                Body::Finished(end) if end.seen.is_some() || !end.parts.is_empty() => {
+                    Some(end)
+                }
+                _ => None,
+            })
+            .filter(|end| named.insert(end.row.as_str()));
+        let mut ended = ended.take(ENDED_SHOWN).peekable();
+        if ended.peek().is_some() {
+            page += "the last that ended, with what was seen of them live and how each sentence stood\n";
+        }
+        for end in ended {
+            let seen = end.seen.clone().or_else(|| task.look_tells(&end.row));
+            let seen = seen.as_deref().unwrap_or("changes no program");
+            page += &format!("  {}: {seen}\n", end.row);
+            for part in &end.parts {
+                let stands = part
+                    .row
+                    .as_ref()
+                    .map_or("done".to_owned(), |row| format!("in {row}"));
+                page += &format!("    {stands}: {}\n", Row::cut(&part.says));
+            }
+        }
+        let own = task.id.as_str();
+        let spec: Result<Spec, _> = store.text(own, TaskFile::Spec)?.parse();
+        let unread = spec.is_err();
+        let spec = spec.unwrap_or_default();
+        let features = spec.features().len();
+        if features > 0 {
+            let missing = Building::unbuilt(
+                own,
+                &spec,
+                || Ok(index.shared()),
+                |id| store.plan(id),
+            )?;
+            page += &format!(
+                "features that no row builds, {} of {features}\n",
+                missing.len()
+            );
+            if !missing.is_empty() {
+                page += &format!("  {}\n", missing.join(", "));
+            }
+        } else if unread {
+            page += "features that no row builds are not known: spec.md does not read\n";
         }
         Ok(Page(page))
     }

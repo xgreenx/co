@@ -2,13 +2,21 @@
 
 use std::fs;
 
-use co_core::{Build, RoleNames};
-use co_roles::roles::{Catalog, Members};
+use co_core::{
+    Build,
+    RoleNames,
+};
+use co_roles::roles::{
+    Catalog,
+    Members,
+};
 use co_store::task::Tasks;
 use tempfile::TempDir;
 
-use super::fixture::Outcome;
-use super::staffed::Staffed;
+use super::{
+    fixture::Outcome,
+    staffed::Staffed,
+};
 
 /// A task of this checkout's catalog and whom its members report to.
 struct Above {
@@ -35,7 +43,12 @@ impl Above {
     }
 
     /// Whom `role`'s member `name` reports to, `reports` naming one.
-    fn superior(&self, role: &str, name: &str, reports: Option<&str>) -> Outcome<Option<String>> {
+    fn superior(
+        &self,
+        role: &str,
+        name: &str,
+        reports: Option<&str>,
+    ) -> Outcome<Option<String>> {
         let members = Members {
             store: self.staffed.folder.store(),
             catalog: &self.catalog,
@@ -106,9 +119,18 @@ fn reports_names_one_known_member() -> Outcome {
     above.assign("team-lead", "local_l", "lead-9")?;
     above.assign("architect", "local_a", "arch-9")?;
     let architect = Some("arch-9".to_owned());
-    assert_eq!(above.superior("developer", "dev-9", Some("arch-9"))?, architect);
-    assert_eq!(above.superior("developer", "dev-9", Some("local_a"))?, architect);
-    assert_eq!(above.superior("developer", "dev-9", Some("designer"))?, architect);
+    assert_eq!(
+        above.superior("developer", "dev-9", Some("arch-9"))?,
+        architect
+    );
+    assert_eq!(
+        above.superior("developer", "dev-9", Some("local_a"))?,
+        architect
+    );
+    assert_eq!(
+        above.superior("developer", "dev-9", Some("designer"))?,
+        architect
+    );
     let unknown = above.refused("nobody")?;
     assert!(
         unknown.contains("no member, session name or role \"nobody\""),
@@ -131,8 +153,14 @@ fn reports_names_nobody_fired() -> Outcome {
     above.assign("architect", "local_b", "arch-8")?;
     above.staffed.fire("arch-8")?;
     let fired = above.refused("arch-8")?;
-    assert!(fired.contains("no member, session name or role \"arch-8\""), "{fired}");
+    assert!(
+        fired.contains("no member, session name or role \"arch-8\""),
+        "{fired}"
+    );
     let architect = Some("arch-9".to_owned());
-    assert_eq!(above.superior("developer", "dev-9", Some("architect"))?, architect);
+    assert_eq!(
+        above.superior("developer", "dev-9", Some("architect"))?,
+        architect
+    );
     Ok(())
 }

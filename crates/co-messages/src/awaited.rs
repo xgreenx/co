@@ -3,19 +3,42 @@
 //! approval or end. Beside the items stand the open blockers to the owner, which `co resolve` ends. Every member reads
 //! the list, and a manager follows it.
 
-use std::fmt;
-use std::ops::Not;
-use std::time::Duration;
+use std::{
+    fmt,
+    ops::Not,
+};
 
-use co_core::daemon::Route;
-use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, Sha, TaskId};
+use co_core::{
+    At,
+    PullRequestRef,
+    QuestionId,
+    Refusal,
+    Refuses,
+    RunRef,
+    Sha,
+    TaskId,
+    daemon::Route,
+    details::{
+        Details,
+        Draft,
+        Say,
+    },
+};
+use co_ledger::decisions::RowName;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::button::{Act, Mark};
-use crate::envelope::WaitRoute;
-use crate::messages::record::Awaited;
+use crate::{
+    button::{
+        Act,
+        Mark,
+    },
+    messages::record::Awaited,
+    question::Whom,
+};
 
 /// The version of the list's JSON line.
 const VERSION: u8 = 1;
@@ -38,7 +61,11 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Details>,
     /// What its button does; none without a button.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
     /// When it comes back, where the owner put it off: before that it doesn't wait on the owner. Whoever shows the list
     /// compares it with the time.
@@ -98,6 +125,13 @@ pub struct NotListed(pub u32);
 
 impl Refuses for NotListed {}
 
+/// What the owner reads of an item, after its number, that is off the list.
+pub(crate) const GONE: &str =
+    "is not on your list any more: it was answered or taken off";
+/// What the owner reads of what they answer, once it is not what they opened.
+pub(crate) const CHANGED: &str =
+    "has changed since you opened it. Close it and open it again";
+
 /// What ends an item by itself. On the wire it is its link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -120,7 +154,9 @@ impl fmt::Display for Link {
 impl Link {
     fn stands_in(&self, text: &str) -> bool {
         match self {
-            Link::PullRequest(pr) => PullRequestRef::linked(text).any(|linked| linked == *pr),
+            Link::PullRequest(pr) => {
+                PullRequestRef::linked(text).any(|linked| linked == *pr)
+            }
             Link::Run(run) => text.contains(&run.to_string()),
         }
     }
@@ -130,7 +166,9 @@ impl Item {
     /// The commit of `act`, a step of its button's, where that isn't the button's own.
     pub(crate) fn moved_to(&self, act: &Act) -> Option<Sha> {
         let named = self.button.as_ref().map(Act::head);
-        Some(act.head()).filter(|head| named != Some(*head)).cloned()
+        Some(act.head())
+            .filter(|head| named != Some(*head))
+            .cloned()
     }
 
     /// Its mark: another one as soon as any part of it is written anew. One that comes back unchanged has the mark it had.
@@ -145,12 +183,17 @@ impl Item {
     /// may be a question back, so it leaves the item open.
     pub fn offers(&self, text: &str) -> bool {
         let mut choices = self.details.iter().flat_map(|details| &details.choices);
-        self.recommend.is_given_by(text) || choices.any(|choice| choice.say.is_given_by(text))
+        self.recommend.is_given_by(text)
+            || choices.any(|choice| choice.say.is_given_by(text))
     }
 
     /// What it asks, with its link where the text holds none: a decision is found by the pull request it links.
     pub fn named(&self) -> String {
-        match self.link.as_ref().filter(|link| !link.stands_in(&self.what)) {
+        match self
+            .link
+            .as_ref()
+            .filter(|link| !link.stands_in(&self.what))
+        {
             Some(link) => format!("{} {link}", self.what),
             None => self.what.clone(),
         }
@@ -179,9 +222,14 @@ impl Link {
     /// An act that starts or publishes something ends no item by itself.
     pub(crate) fn of(button: &Act) -> Option<Link> {
         match button {
-            Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(Link::PullRequest(pr.clone())),
+            Act::Merge { pr, .. } | Act::Approve { pr, .. } => {
+                Some(Link::PullRequest(pr.clone()))
+            }
             Act::ApproveRun { run, .. } => Some(Link::Run(run.clone())),
-            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::PublishRelease { .. } => None,
+            Act::StartWorkflow { .. }
+            | Act::Rerun { .. }
+            | Act::Cancel { .. }
+            | Act::PublishRelease { .. } => None,
         }
     }
 
@@ -232,8 +280,8 @@ impl Line {
 
     /// The line, its newline included.
     pub fn to_json(&self) -> Result<String, Refusal> {
-        let line =
-            serde_json::to_string(self).map_err(|e| Refusal::new(format!("the list does not write as JSON: {e}")))?;
+        let line = serde_json::to_string(self)
+            .map_err(|e| Refusal::new(format!("the list does not write as JSON: {e}")))?;
         Ok(line + "\n")
     }
 }
@@ -261,9 +309,45 @@ pub struct Add {
     /// missing.
     #[serde(default)]
     pub details: Draft,
+    /// The row of its task that it belongs to; none for an item of no task, and of a task without open rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
     /// What its button does; none for an item without one. A daemon older than buttons refuses an item with one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,
+    /// The open items that the manager read and that ask something else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlike: Vec<u32>,
+}
+
+/// `wait.join`: a member who would ask what an item on the owner's list asks already hears that item's answer too.
+pub struct JoinRoute;
+
+impl Route for JoinRoute {
+    const NAME: &'static str = "wait.join";
+    type Ask = Join;
+    type Answer = Item;
+}
+
+/// Whom an item's answer goes to beside those it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Join {
+    /// The item's number.
+    pub n: u32,
+    /// Who hears it beside the caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<Others>,
+}
+
+/// Members whom a member of a task names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Others {
+    /// The task whose roles and rows they are named by.
+    pub task: TaskId,
+    /// The members.
+    pub whom: Vec<Whom>,
 }
 
 /// `wait.edit`: a manager writes an item on the owner's list anew, whichever manager added it.
@@ -287,6 +371,9 @@ pub struct Edit {
     pub recommend: Option<Say>,
     /// What the owner needs to decide on it.
     pub details: Draft,
+    /// The row of the task it goes to; none where the task stays, for none, and for a task without open rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
     /// What its button does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub button: Option<Act>,
@@ -312,53 +399,4 @@ impl Route for ListRoute {
     type Ask = ();
     type Answer = Vec<Item>;
     const WRITES: bool = false;
-}
-
-/// `wait.follow`: the owner's list once it differs from the one the caller holds, for a manager.
-pub struct FollowRoute;
-
-impl FollowRoute {
-    /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
-    pub const POLL: Duration = WaitRoute::POLL;
-}
-
-impl Route for FollowRoute {
-    const NAME: &'static str = "wait.follow";
-    type Ask = Follow;
-    type Answer = Followed;
-    const WRITES: bool = false;
-}
-
-/// One `wait.follow` poll.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Follow {
-    /// The [`Followed::List`] the caller holds, by its `changes`; none before its first.
-    pub known: Option<u64>,
-    /// The blockers the caller holds; none from a caller that reads the items alone.
-    #[serde(default)]
-    pub blockers: Option<Vec<BlockerRef>>,
-    /// How long it may wait, at most [`FollowRoute::POLL`].
-    pub poll: Duration,
-}
-
-/// What a `wait.follow` poll found.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Followed {
-    /// The list as it stands, which the caller does not hold.
-    List {
-        /// How often it changed since the log's start, the next poll's `known`.
-        changes: u64,
-        /// Its items, in the order added.
-        items: Vec<Item>,
-        /// The open blockers to the owner. One raised or resolved while a poll waits is in the answer at its end: the
-        /// member that writes it does so without the daemon.
-        #[serde(default)]
-        blockers: Vec<OwnersBlocker>,
-    },
-    /// The poll ended with no change.
-    Unchanged,
-    /// The caller is no manager.
-    NotManager,
 }

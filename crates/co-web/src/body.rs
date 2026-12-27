@@ -1,11 +1,18 @@
 //! The bytes of an answer, and packed for a browser that takes them so.
 
-use std::io::Write as _;
-use std::sync::OnceLock;
+use std::{
+    io::Write as _,
+    sync::OnceLock,
+};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
-use sha2::{Digest as _, Sha256};
+use flate2::{
+    Compression,
+    write::GzEncoder,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 /// The bytes of one answer. All who get it share its packed form and its tag, each made when the first asks for it.
 #[derive(Debug)]

@@ -1,17 +1,62 @@
 //! The approved PRs still open: which one is told, when and to whom, what its line says it waits for, and what keeps a
 //! line back.
 
+use co_fixtures::github::APP_LOGIN;
 use std::sync::Arc;
 
-use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
-use co_fixtures::github::{ALL_METHODS, FakeGitHub};
-use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, pull, resolved, session, subject, verdict_of};
-use co_github::{Head, Known, Login, MergeState, MergeStatus};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::{PrHold, Record, Wake};
-use co_watch::approved::Approved;
-use co_watch::duty::Passed;
+use co_core::{
+    Body,
+    Decision,
+    Group,
+    MergesWithoutOwner,
+    PrLinked,
+    PrState,
+    StaffLimits,
+    Verdict,
+    company::OWNER,
+};
+use co_fixtures::{
+    github::{
+        ALL_METHODS,
+        Batch,
+        FakeGitHub,
+    },
+    settings::settings,
+    tasks::{
+        HEAD,
+        URL,
+        blocker,
+        commit_id,
+        pull,
+        resolved,
+        session,
+        subject,
+        verdict_of,
+    },
+};
+use co_github::{
+    Head,
+    Known,
+    Login,
+    MergeState,
+    MergeStatus,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::{
+        PrHold,
+        Record,
+        Wake,
+    },
+};
+use co_watch::{
+    approved::Approved,
+    duty::{
+        Duty as _,
+        Passed,
+        RETRY,
+    },
+};
 
 use crate::duties::Desk;
 
@@ -36,7 +81,7 @@ fn open() -> Head {
         state: PrState::Open,
         draft: false,
         fork: false,
-        author: Login::from(&*APP_LOGIN),
+        author: Login::from(APP_LOGIN),
         member: false,
         base: "main".into(),
         deleted_base: None,
@@ -76,7 +121,9 @@ impl Merges {
         github.add(URL, HEAD, &[]);
         github.head_states.insert(URL.into(), open());
         github.files.insert(URL.into(), vec!["src/lib.rs".into()]);
-        github.merge_state.insert(URL.into(), state(MergeStatus::Clean));
+        github
+            .merge_state
+            .insert(URL.into(), state(MergeStatus::Clean));
         Merges {
             desk: Desk::planned(&[]),
             github: Arc::new(github),
@@ -93,7 +140,10 @@ impl Merges {
 
     fn write(&self, by: &str, body: impl Into<Body>) {
         let by = session(&format!("local_{by}"));
-        self.desk.tasks.append(TASK, &by, body.into(), None).unwrap();
+        self.desk
+            .tasks
+            .append(TASK, &by, body.into(), None)
+            .unwrap();
     }
 
     /// `by`'s verdict on PR 9, which requires a developer and the team lead.
@@ -119,16 +169,31 @@ impl Merges {
         self.github().head_states.get_mut(URL).expect("PR 9")
     }
 
-    /// One turn at `now`, as a daemon started then holds the duty: whom it told, and the lines it told each.
-    fn told(&self, now: &str) -> Vec<(String, String)> {
-        self.desk.at(now);
-        let passed = self.desk.duties.turn(&mut Approved {
+    /// The duty as a daemon has it that starts.
+    fn duty(&self) -> Approved<FakeGitHub> {
+        Approved {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
             room: Arc::clone(&self.desk.room),
-            config: Config::load(&Build::compiled()).unwrap(),
+            settings: settings(StaffLimits::default()),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
-        });
+            unread: false,
+        }
+    }
+
+    /// One turn at `now` of a daemon started then: whom it told, and the lines it told each.
+    fn told(&self, now: &str) -> Vec<(String, String)> {
+        self.told_by(&mut self.duty(), now)
+    }
+
+    /// The same of `duty`.
+    fn told_by(
+        &self,
+        duty: &mut Approved<FakeGitHub>,
+        now: &str,
+    ) -> Vec<(String, String)> {
+        self.desk.at(now);
+        let passed = self.desk.duties.turn(duty);
         let Passed::Told(ids) = passed else {
             panic!("the turn did not run")
         };
@@ -148,7 +213,10 @@ impl Merges {
         let [(_, line)] = told.as_slice() else {
             panic!("one line: {told:?}")
         };
-        let (_, waits) = line.trim_end().split_once("waits for ").expect("what it waits for");
+        let (_, waits) = line
+            .trim_end()
+            .split_once("waits for ")
+            .expect("what it waits for");
         waits.to_owned()
     }
 }
@@ -157,7 +225,8 @@ impl Merges {
 #[test]
 fn an_approved_pr_is_told_to_its_lead_a_day_later_and_then_weekly() {
     let merges = Merges::approved();
-    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for its merge line\n");
+    let line =
+        format!("- {URL} ({TASK}), approved 2026-12-17, waits for its merge line\n");
     let told = vec![(LEAD.to_owned(), line)];
     assert_eq!(merges.told(EARLY), vec![]);
     assert_eq!(merges.told(DUE), told);
@@ -165,32 +234,55 @@ fn an_approved_pr_is_told_to_its_lead_a_day_later_and_then_weekly() {
     assert_eq!(merges.told("2026-12-25T10:00:00Z"), told);
 }
 
+impl Merges {
+    /// [`OWNERS`], approved at a head that `head` tells.
+    fn of_the_owners(head: Head) -> Merges {
+        let mut merges = Merges::new();
+        merges.write(
+            "developer",
+            PrLinked {
+                url: pull(OWNERS).into(),
+                author: String::new(),
+            },
+        );
+        merges.write(
+            "team-lead",
+            Verdict {
+                subject: subject(OWNERS),
+                ..verdict_of("team-lead", Decision::Approve)
+            },
+        );
+        merges.github().add(OWNERS, HEAD, &[]);
+        merges.github().head_states.insert(OWNERS.into(), head);
+        merges
+            .github()
+            .files
+            .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
+        merges
+    }
+}
+
 /// Break: address the lead whatever repo it is, or name the merge line there.
 #[test]
 fn a_pr_the_owner_merges_is_told_to_the_managers() {
-    let mut merges = Merges::new();
-    merges.write(
-        "developer",
-        PrLinked {
-            url: pull(OWNERS),
-            author: String::new(),
-        },
-    );
-    merges.write(
-        "team-lead",
-        Verdict {
-            subject: subject(OWNERS),
-            ..verdict_of("team-lead", Decision::Approve)
-        },
-    );
-    merges.github().add(OWNERS, HEAD, &[]);
-    merges.github().head_states.insert(OWNERS.into(), open());
-    merges
-        .github()
-        .files
-        .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
-    let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let line =
+        format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let merges = Merges::of_the_owners(open());
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
+}
+
+/// Break: go by the table alone, and the managers hear that a request from outside waits for the owner's merge.
+#[test]
+fn a_pr_from_outside_waits_for_its_author_in_the_owner_s_repository_too() {
+    let theirs = Head {
+        author: "bo".into(),
+        ..open()
+    };
+    let line = format!(
+        "- {OWNERS} ({TASK}), approved 2026-12-17, waits for bo, its author, to merge it\n"
+    );
+    let merges = Merges::of_the_owners(theirs);
+    assert_eq!(merges.told(DUE), vec![(LEAD.to_owned(), line)]);
 }
 
 /// Break: judge without the tasks that link it, and its lead is asked for a merge line the merge then refuses.
@@ -203,7 +295,8 @@ fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
         word: None,
     };
     merges.write("developer", asks);
-    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let line =
+        format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 }
 
@@ -211,14 +304,16 @@ fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
 /// week passes on a guess; or judge without the checks its approves say, and the managers hear of what the auditor
 /// cleared.
 #[test]
-fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers_once_its_files_are_read() {
+fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers_once_its_files_are_read()
+ {
     let gate = || vec!["build/routing.toml".to_owned()];
     let mut merges = Merges::approved();
     merges.github().files.insert(URL.into(), gate());
     let files = std::mem::take(&mut merges.github().files);
     assert_eq!(merges.told(DUE), vec![]);
     merges.github().files = files;
-    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let line =
+        format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 
     let mut cleared = Merges::approved();
@@ -266,6 +361,7 @@ fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
         by: LEAD.into(),
         at: "2026-12-17T12:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
+        finder: None,
     };
     merges.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     let held = "the end of dry-team-lead's hold, set 2026-12-17T12:00:00+00:00: The index is missing.";
@@ -283,9 +379,9 @@ fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
         .insert(URL.into(), state(MergeStatus::Dirty));
     let next = merges.told("2026-12-25T10:00:00Z");
     assert!(
-        next[0]
-            .1
-            .contains(&format!("a merge of main, which it conflicts with and {held}")),
+        next[0].1.contains(&format!(
+            "a merge of main, which it conflicts with and {held}"
+        )),
         "{next:?}"
     );
 }
@@ -333,8 +429,10 @@ fn a_pr_pushed_since_its_approve_is_not_told() {
 #[test]
 fn a_pr_whose_carry_github_does_not_tell_is_told_at_a_later_turn() {
     let mut merges = Merges::approved();
+    merges.github().failing.insert(Batch::Tips);
     merges.github().parents_fail = true;
     assert_eq!(merges.told(DUE), vec![]);
+    merges.github().failing.clear();
     merges.github().parents_fail = false;
     assert_eq!(merges.told(DUE).len(), 1);
 }
@@ -353,7 +451,7 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
     let url = "https://github.com/acme-labs/plugins/pull/3";
     let mut merges = Merges::new();
     let linked = PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     };
     merges.write("developer", linked);
@@ -388,4 +486,42 @@ fn a_block_that_links_the_pr_keeps_its_line_back_until_it_is_resolved() {
     assert_eq!(merges.told(DUE), vec![]);
     merges.write("manager", resolved("B1"));
     assert_eq!(merges.told(DUE).len(), 1);
+}
+
+/// Breaks: tell nobody while one account's limit is used up; count the request that was not read as told; or ask about it
+/// an hour later.
+#[test]
+fn a_paused_accounts_request_is_told_later_and_the_other_now() {
+    let mut merges = Merges::approved();
+    merges.write(
+        "developer",
+        PrLinked {
+            url: pull(OWNERS).into(),
+            author: String::new(),
+        },
+    );
+    merges.write(
+        "team-lead",
+        Verdict {
+            subject: subject(OWNERS),
+            ..verdict_of("team-lead", Decision::Approve)
+        },
+    );
+    let github = merges.github();
+    github.add(OWNERS, HEAD, &[]);
+    github.head_states.insert(OWNERS.into(), open());
+    github
+        .files
+        .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
+    github.paused.insert("ada".to_owned());
+    let whom = |told: Vec<(String, String)>| {
+        told.into_iter().map(|(to, _)| to).collect::<Vec<_>>()
+    };
+    let mut duty = merges.duty();
+    assert_eq!(whom(merges.told_by(&mut duty, DUE)), [MANAGER]);
+    let now = DUE.parse().expect("a moment");
+    assert_eq!(duty.every(now), RETRY);
+    drop(duty);
+    merges.github().paused.clear();
+    assert_eq!(whom(merges.told(DUE)), [LEAD]);
 }

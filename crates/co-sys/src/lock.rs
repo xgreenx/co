@@ -1,8 +1,13 @@
 //! A lock on a file that one holder has at a time, in this process or another.
 
-use std::fs::{File, TryLockError};
-use std::io;
-use std::path::Path;
+use std::{
+    fs::{
+        File,
+        TryLockError,
+    },
+    io,
+    path::Path,
+};
 
 /// The lock of a file, held until this is dropped or the process ends.
 #[derive(Debug)]
@@ -23,7 +28,11 @@ impl FileLock {
 
     /// The file at `path`, made when missing.
     fn made(path: &Path) -> io::Result<File> {
-        File::options().create(true).truncate(false).write(true).open(path)
+        File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
     }
 
     /// The lock of `file`; none while another holder has it.

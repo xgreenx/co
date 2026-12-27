@@ -1,23 +1,69 @@
-//! `page.runs`: which tests go now, which wait and for how long, and how the last ones ended: GitHub's checks at the
-//! head of each open request, and the runs in this machine's queue.
+//! The topic `runs` of `page.stream`: which tests go now, which wait and for how long, and how the last ones ended:
+//! GitHub's checks at the head of each open request, and the runs in this machine's queue.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::slice;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, MemberName, PrState, PullRequestRef, Refusal, Repo, TaskId, Whole as _};
-use co_github::{CheckStands, Ci, HeadCheck, Outcome};
+use co_core::{
+    At,
+    Clock,
+    MemberName,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TaskId,
+    Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_github::{
+    CheckStands,
+    Ci,
+    HeadCheck,
+    Outcome,
+};
 use co_messages::members::KeptStaff;
-use co_run::{End, Entry, Runs, Seen, State};
-use co_shown::{Line, Screens};
-use jiff::{Span, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_run::{
+    End,
+    Entry,
+    Runs,
+    Seen,
+    State,
+};
+use co_shown::{
+    Line,
+    Screens,
+};
+use jiff::{
+    Span,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::link::PrLink;
-use crate::reader::Reader;
+use crate::{
+    link::PrLink,
+    reader::Reader,
+};
 
-/// `page.runs`: the tests of the last [`TestRuns::HOURS`] hours, on GitHub and here.
+/// What the topic `runs` of `page.stream` is made of: the tests of the last [`TestRuns::HOURS`] hours, on GitHub and
+/// here.
 pub struct RunsRoute;
 
 impl Route for RunsRoute {
@@ -55,13 +101,25 @@ impl TestRuns {
 
     /// The moment it goes back to at `now`.
     fn since(now: Timestamp) -> At {
-        now.checked_sub(Span::new().hours(Self::HOURS)).unwrap_or(now).into()
+        now.checked_sub(Span::new().hours(Self::HOURS))
+            .unwrap_or(now)
+            .into()
     }
 }
 
 /// An open request by its checks on GitHub.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestedRequest {
+    /// It and its checks.
+    #[serde(flatten)]
+    pub tested: Tested,
+    /// When GitHub was last asked: what came after that is not known here.
+    pub read: At,
+}
+
+/// An open request and its checks, wherever they were read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tested {
     /// It.
     pub pr: PrLink,
     /// Its title; none where the page may not show it, or the company did not open it.
@@ -70,8 +128,6 @@ pub struct TestedRequest {
     pub owner: Option<MemberName>,
     /// Its task.
     pub task: Option<TaskId>,
-    /// When GitHub was last asked: what came after that is not known here.
-    pub read: At,
     /// Whether every check that its base branch requires passed, so that what still goes holds nothing up.
     pub through: bool,
     /// Its checks; none that was skipped or given up.
@@ -178,17 +234,33 @@ pub trait KnownChecks: Send + Sync {
 
 /// The queue of this machine's runs.
 pub trait RunQueue: Send + Sync {
-    /// Its runs whose number `asked` names, each with where it stands.
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal>;
+    /// Its runs from number `from` on whose number `asked` names, each with where it stands.
+    fn runs(
+        &self,
+        from: u64,
+        asked: &dyn Fn(u64) -> bool,
+    ) -> Result<Vec<(Entry, State)>, Refusal>;
+
+    /// The number of its oldest run that is open or was added at `since` or later, by what it knows without reading the
+    /// others.
+    fn begins(&self, since: At) -> Result<u64, Refusal>;
 }
 
 impl RunQueue for Runs {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
-        let seen = self.only(asked).map_err(Refusal::of)?;
+    fn runs(
+        &self,
+        from: u64,
+        asked: &dyn Fn(u64) -> bool,
+    ) -> Result<Vec<(Entry, State)>, Refusal> {
+        let seen = self.only(from, asked).map_err(Refusal::of)?;
         Ok(seen
             .into_iter()
             .map(|Seen { entry, state, .. }| (entry, state))
             .collect())
+    }
+
+    fn begins(&self, since: At) -> Result<u64, Refusal> {
+        Runs::begins(self, since).map_err(Refusal::of)
     }
 }
 
@@ -202,7 +274,7 @@ struct Linked {
     by: String,
 }
 
-/// The daemon's answer to `page.runs`.
+/// The daemon's answer to [`RunsRoute`].
 pub struct RecentRuns {
     /// The checks on GitHub.
     checks: Arc<dyn KnownChecks>,
@@ -220,7 +292,10 @@ pub struct RecentRuns {
 /// The runs that ended.
 #[derive(Default)]
 struct Over {
-    /// Each one's number.
+    /// The number from which the queue is read: each run before it has ended and is known; none before the first ask,
+    /// which begins where [`RunQueue::begins`] says.
+    from: Option<u64>,
+    /// The number of each other one.
     ids: BTreeSet<u64>,
     /// Those that an answer may still tell of.
     recent: BTreeMap<u64, (Entry, RunEnd)>,
@@ -246,9 +321,18 @@ impl RecentRuns {
     }
 
     /// Each run that waits, runs or ended after `since`, by number, with its end.
-    fn queued(&self, queue: &dyn RunQueue, since: At) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
+    fn queued(
+        &self,
+        queue: &dyn RunQueue,
+        since: At,
+    ) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
         let mut over = self.over.lock().whole();
-        let seen = queue.runs(&|id| !over.ids.contains(&id))?;
+        let start = match over.from {
+            Some(from) => from,
+            None => queue.begins(since)?,
+        };
+        let seen = queue.runs(start, &|id| !over.ids.contains(&id))?;
+        let next = seen.iter().map(|(entry, _)| entry.id + 1).max();
         let mut open = Vec::new();
         for (entry, state) in seen {
             if state.open() {
@@ -260,9 +344,17 @@ impl RecentRuns {
                 over.recent.insert(entry.id, (entry, end));
             }
         }
+        let first = open.iter().map(|(entry, _)| entry.id).min();
+        let from = first.unwrap_or(start.max(next.unwrap_or(0)));
+        over.from = Some(from);
+        over.ids = over.ids.split_off(&from);
         over.recent.retain(|_, (_, end)| end.at >= since);
         // A long run may end after many that were asked for later.
-        let mut ends: Vec<(At, u64)> = over.recent.iter().map(|(id, (_, end))| (end.at, *id)).collect();
+        let mut ends: Vec<(At, u64)> = over
+            .recent
+            .iter()
+            .map(|(id, (_, end))| (end.at, *id))
+            .collect();
         ends.sort_unstable();
         for (_, id) in ends.iter().rev().skip(TestRuns::ENDED) {
             over.recent.remove(id);
@@ -287,7 +379,9 @@ impl Serves for RecentRuns {
         let since = TestRuns::since(self.clock.now());
         let queued = self.queue.as_deref().and_then(|queue| {
             self.queued(queue, since)
-                .inspect_err(|error| tracing::warn!(%error, "page.runs: the queue does not read"))
+                .inspect_err(
+                    |error| tracing::warn!(%error, "page.stream: the queue does not read"),
+                )
                 .ok()
         });
         let asked: BTreeSet<&TaskId> = queued
@@ -301,15 +395,20 @@ impl Serves for RecentRuns {
             let settled = index.tasks().flat_map(|task| &task.settled);
             let settled: HashSet<PullRequestRef> = settled
                 .filter(|(_, settled)| settled.body.state != PrState::Open)
-                .map(|(pr, _)| pr.clone())
+                .filter_map(|(name, _)| name.pull_request().cloned())
                 .collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
-            let titles: BTreeMap<String, String> = titled.map(|task| (task.id.clone(), task.title.clone())).collect();
+            let titles: BTreeMap<String, String> = titled
+                .map(|task| (task.id.clone(), task.title.clone()))
+                .collect();
             // The open task of a request counts before a closed one.
             let closed = index.tasks().filter(|task| !task.open());
             let mut links: HashMap<PullRequestRef, Linked> = HashMap::new();
             for task in index.open().chain(closed) {
-                for (pr, by) in task.prs.iter().filter(|(pr, _)| known.contains(pr)) {
+                let shown = task.prs.iter();
+                let shown =
+                    shown.filter_map(|(name, by)| Some((name.pull_request()?, by)));
+                for (pr, by) in shown.filter(|(pr, _)| known.contains(pr)) {
                     links.entry(pr.clone()).or_insert_with(|| Linked {
                         task: task.id.clone(),
                         title: task.title.clone(),
@@ -329,22 +428,29 @@ impl Serves for RecentRuns {
             })
             .filter(|request| {
                 request
+                    .tested
                     .checks
                     .iter()
                     .any(|check| check.ended.is_none_or(|at| at >= since))
             })
             .collect();
-        requests.sort_unstable_by(|a, b| {
-            (&a.pr.owner, &a.pr.repo, a.pr.number).cmp(&(&b.pr.owner, &b.pr.repo, b.pr.number))
-        });
+        requests.sort_unstable_by(|a, b| a.tested.pr.cmp(&b.tested.pr));
         let here = queued.map(|queued| {
             let shown = queued.into_iter().map(|(entry, end)| {
-                let title = entry.what.task.as_ref().and_then(|task| titles.get(task.as_str()));
+                let title = entry
+                    .what
+                    .task
+                    .as_ref()
+                    .and_then(|task| titles.get(task.as_str()));
                 reader.queued(entry, end, title.map(String::as_str))
             });
             shown.collect()
         });
-        Ok(TestRuns { since, requests, here })
+        Ok(TestRuns {
+            since,
+            requests,
+            here,
+        })
     }
 }
 
@@ -354,10 +460,13 @@ impl RunEnd {
     fn of(entry: &Entry, state: &State) -> Option<RunEnd> {
         let how = match state {
             State::Ended(End::Passed | End::Released) => How::Passed,
-            State::Ended(End::Failed(_) | End::Over(_)) => How::Failed,
+            State::Ended(End::Failed(_) | End::Over(_) | End::Silent(_)) => How::Failed,
             State::Ended(End::Answered(_)) => How::Answered,
-            State::Ended(End::Moved | End::Unstarted(_) | End::Refused) | State::Out { .. } => How::NotRun,
-            State::Waiting | State::AtLock | State::Running | State::Died { .. } => return None,
+            State::Ended(End::Moved | End::Unstarted(_) | End::Refused)
+            | State::Out { .. } => How::NotRun,
+            State::Waiting | State::AtLock | State::Running | State::Died { .. } => {
+                return None
+            }
         };
         let at = match state {
             State::Out { out, .. } => out.at,
@@ -369,28 +478,43 @@ impl RunEnd {
 
 impl Reader {
     /// `told` as the page shows it, a request of the task `linked`; none where it never shows the request or that task.
-    fn tested(&self, ToldChecks { pr, ci, read }: ToldChecks, linked: Option<Linked>) -> Option<TestedRequest> {
-        let texts = linked.iter().flat_map(|linked| [linked.task.as_str(), &linked.title]);
+    fn tested(
+        &self,
+        ToldChecks { pr, ci, read }: ToldChecks,
+        linked: Option<Linked>,
+    ) -> Option<TestedRequest> {
+        let texts = linked
+            .iter()
+            .flat_map(|linked| [linked.task.as_str(), &linked.title]);
         if !self.may_link(&pr) || self.screen.names(texts, slice::from_ref(&pr.repo)) {
             return None;
         }
         let repos = slice::from_ref(&pr.repo);
         let title = ci.ours().then(|| self.line(&ci.title, repos)).flatten();
-        let through = !ci.required.is_empty() && ci.required.iter().all(|name| ci.passed.contains(name));
-        let checks = ci.checks.iter().filter_map(|check| self.check(check, repos)).collect();
-        Some(TestedRequest {
+        let through = !ci.required.is_empty()
+            && ci.required.iter().all(|name| ci.passed.contains(name));
+        let checks = ci
+            .checks
+            .iter()
+            .filter_map(|check| self.check(check, repos))
+            .collect();
+        let tested = Tested {
             title,
             owner: linked.as_ref().and_then(|linked| self.named(&linked.by)),
             task: linked.and_then(|linked| linked.task.parse().ok()),
-            read,
             through,
             checks,
             pr: pr.into(),
-        })
+        };
+        Some(TestedRequest { tested, read })
     }
 
     /// `check` of a request of `repos`; none for one that ended and said nothing of the commit.
-    fn check(&self, HeadCheck { name, stands }: &HeadCheck, repos: &[Repo]) -> Option<ShownCheck> {
+    fn check(
+        &self,
+        HeadCheck { name, stands }: &HeadCheck,
+        repos: &[Repo],
+    ) -> Option<ShownCheck> {
         let (stands, since, ended) = match *stands {
             CheckStands::Waits(since) => (Stands::Waits, since, None),
             CheckStands::Runs(since) => (Stands::Runs, since, None),
@@ -416,7 +540,12 @@ impl Reader {
 
     /// The run of `entry` as the page shows it, for the task called `title`: only that it goes, where the page never
     /// shows that task or what the run says of itself.
-    fn queued(&self, entry: Entry, ended: Option<RunEnd>, title: Option<&str>) -> QueuedRun {
+    fn queued(
+        &self,
+        entry: Entry,
+        ended: Option<RunEnd>,
+        title: Option<&str>,
+    ) -> QueuedRun {
         let Entry {
             id,
             what,
@@ -434,7 +563,10 @@ impl Reader {
         ];
         let shown = !self.screen.names(texts.into_iter().flatten(), repos);
         let work = shown.then(|| RunWork {
-            repo: what.repo.as_ref().and_then(|repo| self.line(repo.name(), repos)),
+            repo: what
+                .repo
+                .as_ref()
+                .and_then(|repo| self.line(repo.name(), repos)),
             holds: what.command.is_empty(),
             command: self.line(&command, repos),
             front: what.front.as_deref().and_then(|why| self.line(why, repos)),

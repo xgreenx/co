@@ -1,9 +1,16 @@
 //! A source of the settings: the files of one repository that answers may draw on, and whose questions they answer.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{
+    Component,
+    Path,
+    PathBuf,
+};
 
 use co_core::Repo;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Files of one repository that an answer may draw on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +41,10 @@ impl SlackSource {
 
     /// The first of its paths that is none in the repository.
     pub fn stray(&self) -> Option<&Path> {
-        self.paths.iter().map(PathBuf::as_path).find(|path| !inside(path))
+        self.paths
+            .iter()
+            .map(PathBuf::as_path)
+            .find(|path| !inside(path))
     }
 }
 

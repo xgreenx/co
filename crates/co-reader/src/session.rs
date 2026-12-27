@@ -1,24 +1,55 @@
 //! One reading: a headless Claude session given the note, whose only tools are the look-ups.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Done, Env, Replace as _, RunError};
-use co_usage::{Headless, HeadlessEnd, Tokens};
-use serde::de::{DeserializeOwned, IgnoredAny};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Replace as _,
+    RunError,
+    company::OWNER,
+};
+use co_usage::{
+    Headless,
+    HeadlessEnd,
+    SignedIn as _,
+    Tokens,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::{
+        DeserializeOwned,
+        IgnoredAny,
+    },
+};
 use thiserror::Error;
 
-use crate::config::ReaderToml;
-use crate::reading::{Answer, Judged, SCHEMA, Session, Unproved};
-use crate::screen::Screen;
+use crate::{
+    config::ReaderToml,
+    reading::{
+        Answer,
+        Judged,
+        SCHEMA,
+        Session,
+        Unproved,
+    },
+    screen::Screen,
+};
 
 /// The session's whole system prompt, the owner's name written `{owner}`.
 const PROMPT: &str = include_str!("prompt.md");
@@ -32,12 +63,19 @@ const DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// The caller's variables the session keeps: its PATH, home and user, so it signs in as the user does, and its locale.
 const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
 
-/// The environment a session runs with: [`KEPT`] of `caller`, and the five-minute cache, whose writes cost 1.25 times the
-/// input and not twice: a reading's turns follow one another at once.
-pub(crate) fn bare(caller: &Env) -> Env {
-    let mut env = Headless::env(caller, &KEPT);
-    env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
-    env
+/// The surroundings of a claude without a window.
+pub(crate) trait Bare {
+    /// The environment a session runs with: [`KEPT`] of these, and the five-minute cache, whose writes cost 1.25 times the
+    /// input and not twice: a reading's turns follow one another at once.
+    fn bare(&self) -> Env;
+}
+
+impl Bare for Env {
+    fn bare(&self) -> Env {
+        let mut env = Headless::env(self, &KEPT);
+        env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
+        env
+    }
 }
 
 /// What a session that answers in a schema is held to.
@@ -116,12 +154,13 @@ impl ApiKey {
     /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
     /// sign-in, so that a refused key ends the session. It writes nowhere else.
     pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
-        let mut env = bare(caller);
+        let mut env = caller.bare();
         env.0.remove(&OsString::from("USER"));
         for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"] {
             env.0.insert(name.into(), home.into());
         }
-        env.0.insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
+        env.0
+            .insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
         env
     }
 }
@@ -139,9 +178,6 @@ pub struct Asked<'n, N> {
     /// Its text.
     #[serde(skip)]
     pub text: &'n str,
-    /// Whether it names an event.
-    #[serde(skip)]
-    pub event: bool,
     /// What we have already that is nearest to it.
     pub have: Vec<Opened>,
     /// The live notes it ends once it is live, each whole.
@@ -149,7 +185,7 @@ pub struct Asked<'n, N> {
     pub replaces: Vec<&'n N>,
     /// Its source and what shows the harm, opened: the text around each quote.
     pub opened: Vec<Opened>,
-    /// How often its event fired in the last week; none for a topic note, or when nobody counted.
+    /// How often its event fired in the last week; none when nobody counted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fired: Option<u32>,
     /// Places where it fired; the reader numbers them from 1.
@@ -233,9 +269,9 @@ impl ReadError {
     /// What the reading cost before it failed; none where claude never said.
     pub fn spent(&self) -> Option<&Tokens> {
         match self {
-            ReadError::Unserved { spent } | ReadError::Unanswered { spent, .. } | ReadError::Unproved { spent, .. } => {
-                Some(spent)
-            }
+            ReadError::Unserved { spent }
+            | ReadError::Unanswered { spent, .. }
+            | ReadError::Unproved { spent, .. } => Some(spent),
             ReadError::Json { .. } | ReadError::Run(_) => None,
         }
     }
@@ -250,7 +286,9 @@ struct Servers<'s> {
 
 /// The text of `--mcp-config` for the command line `server`, which serves the look-ups.
 pub(crate) fn served(server: &[String]) -> Result<String, serde_json::Error> {
-    let (command, args) = server.split_first().map_or(("", &[][..]), |(c, a)| (c.as_str(), a));
+    let (command, args) = server
+        .split_first()
+        .map_or(("", &[][..]), |(c, a)| (c.as_str(), a));
     serde_json::to_string(&Servers {
         mcp_servers: BTreeMap::from([(
             SERVER,
@@ -347,8 +385,13 @@ pub(crate) trait Answered {
 
 impl Answered for Done {
     fn answer<A: DeserializeOwned>(&self, work: &str) -> Result<A, Option<i32>> {
-        let ending: HeadlessEnd<A> = serde_json::from_slice(&self.stdout).map_err(|_| self.code)?;
-        tracing::info!(work, usd = ending.spent().usd, "co_reader::session: a session answered");
+        let ending: HeadlessEnd<A> =
+            serde_json::from_slice(&self.stdout).map_err(|_| self.code)?;
+        tracing::info!(
+            work,
+            usd = ending.spent().usd,
+            "co_reader::session: a session answered"
+        );
         ending.structured_output.ok_or(self.code)
     }
 }
@@ -361,14 +404,22 @@ impl<A: DeserializeOwned> Heard<A> {
             served: false,
             ending: None,
         };
-        for line in stdout.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        for line in stdout
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
             match serde_json::from_slice::<Line<A>>(line)? {
                 Line::User {
-                    message: Message {
-                        content: Content::Blocks(blocks),
-                    },
-                } => heard.answered.extend(blocks.iter().filter_map(Block::answered)),
-                Line::System { tools } => heard.served |= tools.iter().any(|tool| tool.starts_with(TOOLS)),
+                    message:
+                        Message {
+                            content: Content::Blocks(blocks),
+                        },
+                } => heard
+                    .answered
+                    .extend(blocks.iter().filter_map(Block::answered)),
+                Line::System { tools } => {
+                    heard.served |= tools.iter().any(|tool| tool.starts_with(TOOLS))
+                }
                 Line::Result(last) => heard.ending = Some(*last),
                 Line::User { .. } | Line::Other => {}
             }
@@ -412,7 +463,10 @@ impl Reader<'_> {
             answered,
             served,
             ending,
-        } = Heard::<Answer>::of(&done.stdout).map_err(|source| ReadError::Json { what: "stream", source })?;
+        } = Heard::<Answer>::of(&done.stdout).map_err(|source| ReadError::Json {
+            what: "stream",
+            source,
+        })?;
         let Some(ending) = ending else {
             done.checked()?;
             return Err(ReadError::Unanswered {
@@ -426,13 +480,14 @@ impl Reader<'_> {
         }
         let Some(answer) = ending.structured_output else {
             return Err(ReadError::Unanswered {
-                said: ending.result.unwrap_or_else(|| "claude ended without one".to_owned()),
+                said: ending
+                    .result
+                    .unwrap_or_else(|| "claude ended without one".to_owned()),
                 spent,
             });
         };
         let session = Session {
             text: asked.text,
-            event: asked.event,
             replaces: !asked.replaces.is_empty(),
             answered: &answered,
         };
@@ -469,7 +524,7 @@ impl Reader<'_> {
     }
 
     fn session(&self) -> Env {
-        bare(&self.env)
+        self.env.bare().signed_in()
     }
 }
 

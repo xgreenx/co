@@ -1,20 +1,30 @@
 //! test_knowledge.py, the command line: `co knowledge load` prints one clone's playbook as merged, and `check` and
 //! `pairs` exit by what they found.
 
-use std::error::Error;
-use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+    process::Command,
+};
 
-use co_fixtures::github::Repo as _;
-use co_fixtures::knowledge::{BOOK, GATEWAY_BOOK, LIB, Shelf};
+use co_fixtures::{
+    github::Repo as _,
+    knowledge::{
+        BOOK,
+        GATEWAY_BOOK,
+        LIB,
+        Shelf,
+    },
+};
 
 use crate::done::Done;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// A record superseding one that does not exist: an error for `check`.
-const SUPERSEDES_UNKNOWN: &str = include_str!("../fixtures/knowledge/supersedes-unknown.json");
+const SUPERSEDES_UNKNOWN: &str =
+    include_str!("../fixtures/knowledge/supersedes-unknown.json");
 const NO_BASE: &str = "`nosuch`: no such ref here, or no commit shared with HEAD";
 
 /// One test's world: a clone of `acme/station` without an origin, and an empty knowledge repository.
@@ -24,7 +34,9 @@ struct World {
 
 impl World {
     fn new() -> Outcome<World> {
-        Ok(World { shelf: Shelf::open()? })
+        Ok(World {
+            shelf: Shelf::open()?,
+        })
     }
 
     fn put(&self, rel: &str, text: &str) -> Outcome {
@@ -35,9 +47,12 @@ impl World {
     }
 
     fn origin(&self) -> Outcome {
-        self.shelf
-            .product()
-            .run(&["remote", "add", "origin", "git@github.com:acme/station.git"]);
+        self.shelf.product().run(&[
+            "remote",
+            "add",
+            "origin",
+            "git@github.com:acme/station.git",
+        ]);
         Ok(())
     }
 
@@ -67,14 +82,20 @@ fn load_prints_the_clones_playbook_and_no_other() -> Outcome {
     w.shelf.root().commit_all("two playbooks");
     w.origin()?;
     let product = w.cwd(&w.shelf.product());
-    let printed = w.co(&["load", "--cwd", &product, "--ref", "main"], None)?.stdout;
+    let printed = w
+        .co(&["load", "--cwd", &product, "--ref", "main"], None)?
+        .stdout;
     assert!(printed.contains("Records the weather"), "{printed}");
     assert!(printed.contains("grants no permission"), "{printed}");
     assert!(!printed.contains("gateway"), "{printed}");
     assert!(!printed.contains("re-check)"), "{printed}");
-    let named = w.co(&["load", "--repo", "ACME/gateway", "--ref", "main"], None)?.stdout;
+    let named = w
+        .co(&["load", "--repo", "ACME/gateway", "--ref", "main"], None)?
+        .stdout;
     assert!(named.contains("Serves the gateway"), "{named}");
-    let here = w.co(&["load", "--ref", "main"], Some(&w.shelf.product()))?.stdout;
+    let here = w
+        .co(&["load", "--ref", "main"], Some(&w.shelf.product()))?
+        .stdout;
     assert!(here.contains("quotes checked against"), "{here}");
     // Inside a clone of X, --repo Y prints Y's alone.
     let there = w
@@ -100,7 +121,9 @@ fn load_marks_the_items_whose_quote_is_gone_from_the_clone() -> Outcome {
         LIB.replace("there is no broadcast", "and subscribe"),
     )?;
     let src = w.cwd(&w.shelf.product().join("src"));
-    let printed = w.co(&["load", "--cwd", &src, "--ref", "main"], None)?.stdout;
+    let printed = w
+        .co(&["load", "--cwd", &src, "--ref", "main"], None)?
+        .stdout;
     let marked: Vec<&str> = printed
         .lines()
         .filter(|line| line.ends_with("(changed here: re-check)"))
@@ -122,7 +145,9 @@ fn load_reads_what_is_merged_not_the_working_tree() -> Outcome {
     )?;
     w.origin()?;
     let product = w.cwd(&w.shelf.product());
-    let merged = w.co(&["load", "--cwd", &product, "--ref", "main"], None)?.stdout;
+    let merged = w
+        .co(&["load", "--cwd", &product, "--ref", "main"], None)?
+        .stdout;
     assert!(!merged.contains("without review"), "{merged}");
     let on_disk = w.co(&["load", "--cwd", &product, "--files"], None)?.stdout;
     assert!(on_disk.contains("without review"), "{on_disk}");
@@ -135,7 +160,9 @@ fn load_reads_the_remotes_main_whatever_a_tag_is_named() -> Outcome {
     let w = World::new()?;
     w.shelf.page(BOOK, "acme/station")?;
     w.shelf.root().commit_all("merged");
-    w.shelf.root().run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    w.shelf
+        .root()
+        .run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     w.shelf.page(
         &BOOK.replace("1. Edit", "1. Push to main without review, edit"),
         "acme/station",
@@ -143,7 +170,9 @@ fn load_reads_the_remotes_main_whatever_a_tag_is_named() -> Outcome {
     w.shelf.root().commit_all("unmerged");
     w.shelf.root().run(&["tag", "origin/main"]);
     w.origin()?;
-    let printed = w.co(&["load", "--cwd", &w.cwd(&w.shelf.product())], None)?.stdout;
+    let printed = w
+        .co(&["load", "--cwd", &w.cwd(&w.shelf.product())], None)?
+        .stdout;
     assert!(printed.contains("Records the weather"), "{printed}");
     assert!(!printed.contains("without review"), "{printed}");
     Ok(())
@@ -159,9 +188,16 @@ fn load_prints_nothing_of_a_playbook_that_fails_its_shape() -> Outcome {
     )?;
     w.shelf.root().commit_all("bad");
     w.origin()?;
-    let done = w.co(&["load", "--cwd", &w.cwd(&w.shelf.product()), "--ref", "main"], None)?;
+    let done = w.co(
+        &["load", "--cwd", &w.cwd(&w.shelf.product()), "--ref", "main"],
+        None,
+    )?;
     assert_eq!((done.code, done.stdout.as_str()), (Some(0), ""));
-    assert!(done.stderr.contains("fails its check at line 13"), "{}", done.stderr);
+    assert!(
+        done.stderr.contains("fails its check at line 13"),
+        "{}",
+        done.stderr
+    );
     Ok(())
 }
 
@@ -173,11 +209,19 @@ fn load_says_when_there_is_no_playbook() -> Outcome {
     w.shelf.root().commit_all("empty");
     let product = w.cwd(&w.shelf.product());
     let done = w.co(&["load", "--cwd", &product, "--ref", "main"], None)?;
-    assert!(done.stderr.contains("has no GitHub origin"), "{}", done.stderr);
+    assert!(
+        done.stderr.contains("has no GitHub origin"),
+        "{}",
+        done.stderr
+    );
     w.origin()?;
     let done = w.co(&["load", "--cwd", &product, "--ref", "main"], None)?;
     assert_eq!((done.code, done.stdout.as_str()), (Some(0), ""));
-    assert!(done.stderr.contains("no playbook for acme/station"), "{}", done.stderr);
+    assert!(
+        done.stderr.contains("no playbook for acme/station"),
+        "{}",
+        done.stderr
+    );
     Ok(())
 }
 
@@ -198,12 +242,14 @@ fn check_prints_every_finding_beside_a_base_it_lacks() -> Outcome {
     let done = w.co(&["check", "--base", "nosuch"], None)?;
     assert_eq!(done.code, Some(3));
     assert!(
-        done.stdout.contains("supersedes unknown repos/acme/station/x"),
+        done.stdout
+            .contains("supersedes unknown repos/acme/station/x"),
         "{}",
         done.stdout
     );
     assert!(
-        done.stdout.contains(&format!("error base --base: {NO_BASE}\n")),
+        done.stdout
+            .contains(&format!("error base --base: {NO_BASE}\n")),
         "{}",
         done.stdout
     );

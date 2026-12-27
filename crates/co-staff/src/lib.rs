@@ -13,12 +13,14 @@
 )]
 
 pub mod agent;
+pub mod architect;
 pub mod card;
 pub mod doorbell;
 pub mod harness;
 pub mod judge;
 pub mod profile;
 pub mod servers;
+pub mod sources;
 pub mod staff;
 pub mod wake;
 pub mod wakes;

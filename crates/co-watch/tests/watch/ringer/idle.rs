@@ -1,17 +1,37 @@
 //! A live session that sits idle on what should have moved it: messages it was rung for, or a turn its plan's limit ended.
 
-use std::collections::BTreeSet;
-use std::slice::from_ref;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::{
+    collections::BTreeSet,
+    slice::from_ref,
+    sync::{
+        Arc,
+        atomic::Ordering,
+    },
+};
 
 use co_core::At;
-use co_messages::envelope::{LimitedAsk, UnheardAsk};
-use co_messages::messages::record::MessageId;
-use co_watch::ring::{IDLE_LIMIT, Ringer};
+use co_messages::{
+    envelope::{
+        LimitedAsk,
+        UnheardAsk,
+    },
+    messages::record::MessageId,
+};
+use co_watch::ring::{
+    IDLE_LIMIT,
+    Ringer,
+};
 use jiff::Timestamp;
 
-use super::{Bench, CONVERSATION, Doorbell, NEWER, PEER, id, member};
+use super::{
+    Bench,
+    CONVERSATION,
+    Doorbell,
+    NEWER,
+    PEER,
+    id,
+    member,
+};
 
 impl Bench {
     /// `local_peer`'s live session, idle since the bench started.
@@ -64,7 +84,11 @@ impl Bench {
 
     /// The plan's limit ended the last turn of `local_peer`'s session.
     fn hits_its_limit(&self) {
-        self.machine.limited.lock().unwrap().insert(CONVERSATION.to_owned());
+        self.machine
+            .limited
+            .lock()
+            .unwrap()
+            .insert(CONVERSATION.to_owned());
     }
 
     /// Another member's turn ended normally, and the loop ticks at `seconds` past the start.
@@ -76,7 +100,10 @@ impl Bench {
     /// How many times `local_peer` was told to go on.
     fn told_to_go_on(&self) -> usize {
         let limited = self.notices.limited.lock().unwrap();
-        assert!(limited.iter().all(|ask| *ask == LimitedAsk { member: member(PEER) }));
+        assert!(limited.iter().all(|ask| *ask
+            == LimitedAsk {
+                member: member(PEER)
+            }));
         limited.len()
     }
 }
@@ -144,7 +171,11 @@ fn a_session_that_may_still_hear_its_ring_is_left_alone() {
     assert_eq!(bench.rings(), 1);
     bench.machine.limited.lock().unwrap().clear();
     bench.tick_at(&ringer, 2 * limit());
-    assert_eq!(bench.rings(), 2, "idle long enough, with a plan that answers");
+    assert_eq!(
+        bench.rings(),
+        2,
+        "idle long enough, with a plan that answers"
+    );
 }
 
 /// A live session that nothing listens for takes the same steps as one that slept through its ring. Break: write no
@@ -169,7 +200,8 @@ fn a_session_nothing_listens_for_has_its_senders_told_once() {
 fn a_session_that_reads_nothing_has_its_senders_told_however_often_it_is_written_to() {
     let bench = Bench::idle_peer();
     let ringer = bench.ringer();
-    let mail = ["M-200001", "M-200002", "M-200003", "M-200004", "M-200005"].map(|id| (id, false));
+    let mail = ["M-200001", "M-200002", "M-200003", "M-200004", "M-200005"]
+        .map(|id| (id, false));
     for (at, unread) in [
         (0, 1),
         (limit() - 1, 2),
@@ -182,12 +214,19 @@ fn a_session_that_reads_nothing_has_its_senders_told_however_often_it_is_written
     }
     let first = vec![id("M-200001"), id("M-200002"), id("M-200003")];
     assert_eq!(bench.told_of(), from_ref(&first));
-    assert_eq!(bench.rings(), 4, "one for each message and a second for the first");
+    assert_eq!(
+        bench.rings(),
+        4,
+        "one for each message and a second for the first"
+    );
     for (after, unread) in [(1, 4), (limit(), 5), (limit() + 1, 5), (3 * limit(), 5)] {
         bench.mail.owes("peer", &mail[..unread]);
         bench.tick_at(&ringer, 2 * limit() + after);
     }
-    assert_eq!(bench.told_of(), [first, vec![id("M-200004"), id("M-200005")]]);
+    assert_eq!(
+        bench.told_of(),
+        [first, vec![id("M-200004"), id("M-200005")]]
+    );
 }
 
 /// Break: count every message the session was rung for as told, and one that comes with the word to the others' senders
@@ -199,7 +238,9 @@ fn a_message_that_comes_as_the_others_senders_are_told_has_its_own_word() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     bench.tick_at(&ringer, 0);
     bench.tick_at(&ringer, limit());
-    bench.mail.owes("peer", &[("M-200001", false), ("M-200002", false)]);
+    bench
+        .mail
+        .owes("peer", &[("M-200001", false), ("M-200002", false)]);
     bench.tick_at(&ringer, 2 * limit());
     bench.tick_at(&ringer, 3 * limit());
     assert_eq!(bench.told_of(), [[id("M-200001")], [id("M-200002")]]);
@@ -210,14 +251,22 @@ fn a_message_that_comes_as_the_others_senders_are_told_has_its_own_word() {
 fn a_read_starts_the_steps_over() {
     let bench = Bench::idle_peer();
     let ringer = bench.ringer();
-    bench.mail.owes("peer", &[("M-200001", false), ("M-200002", false)]);
+    bench
+        .mail
+        .owes("peer", &[("M-200001", false), ("M-200002", false)]);
     bench.tick_at(&ringer, 0);
     bench.tick_at(&ringer, limit());
-    bench.mail.owes("peer", &[("M-200002", false), ("M-200003", false)]);
+    bench
+        .mail
+        .owes("peer", &[("M-200002", false), ("M-200003", false)]);
     bench.tick_at(&ringer, 2 * limit() - 1);
     bench.tick_at(&ringer, 2 * limit());
     assert_eq!(bench.told_of(), Vec::<Vec<MessageId>>::new());
-    assert_eq!(bench.rings(), 3, "the new message's own ring, and no second yet");
+    assert_eq!(
+        bench.rings(),
+        3,
+        "the new message's own ring, and no second yet"
+    );
 }
 
 /// Senders the daemon could not tell are told at a later tick.
@@ -249,7 +298,11 @@ fn a_session_the_limit_stopped_with_nothing_due_is_told_to_go_on_once_a_plan_ans
     bench.hits_its_limit();
     bench.served_at(&ringer, limit() - 1);
     bench.tick_at(&ringer, limit());
-    assert_eq!(bench.told_to_go_on(), 0, "no turn ended since it sat idle long enough");
+    assert_eq!(
+        bench.told_to_go_on(),
+        0,
+        "no turn ended since it sat idle long enough"
+    );
     bench.served_at(&ringer, limit());
     bench.served_at(&ringer, 2 * limit());
     assert_eq!(bench.told_to_go_on(), 1, "once for this stop");
@@ -287,7 +340,11 @@ fn a_stopped_member_the_daemon_refused_to_tell_is_told_at_the_next_turn_s_end() 
     bench.notices.refuses.store(false, Ordering::SeqCst);
     bench.served_at(&ringer, limit());
     bench.served_at(&ringer, limit());
-    assert_eq!(bench.told_to_go_on(), 2, "the refused ask and the answered one");
+    assert_eq!(
+        bench.told_to_go_on(),
+        2,
+        "the refused ask and the answered one"
+    );
 }
 
 /// Two live processes of one member: it is idle since the later of their records, and in a turn while either is.

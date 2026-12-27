@@ -1,10 +1,15 @@
 //! `[speech]` of `page.toml`: the program that writes down what the owner says into the page's microphone.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::attached::Sum;
-use co_core::{Build, ConfigError};
+use co_core::{
+    Build,
+    ConfigError,
+    attached::Sum,
+};
 use jiff::fmt::serde::unsigned_duration;
 use serde::Deserialize;
 use thiserror::Error;

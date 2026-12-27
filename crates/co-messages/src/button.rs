@@ -4,24 +4,53 @@
 //! a button that does something else since carries another mark. Several pressed at once are a [`list`].
 //! What the owner says in words comes as a [`Word`], and starts no button.
 
-use std::{fmt, iter};
+use std::{
+    fmt,
+    iter,
+};
 
-use co_core::{At, TaskId};
+use co_core::{
+    At,
+    TaskId,
+};
 use co_docker::Wish;
-pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+pub use co_github::{
+    Act,
+    NotAWorkflowFile,
+    WorkflowFile,
+};
+use co_ledger::decisions::RowName;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 
-use crate::button::list::ListPress;
-use crate::files::Picked;
-use crate::queue::{HeldPr, SelfMergeSwitch};
-use crate::word::{Form, Word};
+use crate::{
+    button::list::ListPress,
+    files::Picked,
+    queue::{
+        HeldPr,
+        SelfMergeSwitch,
+    },
+    word::{
+        Form,
+        Word,
+    },
+};
 
 pub mod fixed;
 pub mod list;
 mod meaning;
 
-pub use meaning::{Buttons, Doing, Meaning};
+pub use meaning::{
+    Buttons,
+    Doing,
+    Meaning,
+};
 
 /// One line of what the owner reads: what it is, and its text as it stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +87,7 @@ impl Told for Act {
             Act::Approve { .. } => "Approve",
             Act::StartWorkflow { .. } => "Start the workflow",
             Act::Rerun { .. } => "Run it again",
+            Act::Cancel { .. } => "End the run",
             Act::ApproveRun { .. } => "Let it run",
             Act::PublishRelease { .. } => "Publish the release",
         }
@@ -72,7 +102,9 @@ impl Told for Act {
                 how,
                 approves,
             } => {
-                let approval = approves.then(|| ShownPart::new("Your approval", "this press gives it, then merges"));
+                let approval = approves.then(|| {
+                    ShownPart::new("Your approval", "this press gives it, then merges")
+                });
                 let facts = [
                     ShownPart::new("Pull request", pr),
                     ShownPart::new("Commit", head),
@@ -81,7 +113,10 @@ impl Told for Act {
                 ];
                 facts.into_iter().chain(approval).collect()
             }
-            Act::Approve { pr, head } => vec![ShownPart::new("Pull request", pr), ShownPart::new("Commit", head)],
+            Act::Approve { pr, head } => vec![
+                ShownPart::new("Pull request", pr),
+                ShownPart::new("Commit", head),
+            ],
             Act::StartWorkflow {
                 repo,
                 workflow,
@@ -103,6 +138,11 @@ impl Told for Act {
             Act::Rerun { run, attempt, head } => vec![
                 ShownPart::new("Run", run),
                 ShownPart::new("Attempt that ended", attempt),
+                ShownPart::new("Commit", head),
+            ],
+            Act::Cancel { run, attempt, head } => vec![
+                ShownPart::new("Run", run),
+                ShownPart::new("Attempt that runs", attempt),
                 ShownPart::new("Commit", head),
             ],
             Act::ApproveRun {
@@ -134,7 +174,11 @@ impl Told for Act {
                     ShownPart::new("Title", title),
                     ShownPart::new(
                         "Marked as",
-                        if *prerelease { "a pre-release" } else { "a full release" },
+                        if *prerelease {
+                            "a pre-release"
+                        } else {
+                            "a full release"
+                        },
                     ),
                     ShownPart::new("Text", text),
                 ];
@@ -180,7 +224,10 @@ impl Mark {
 
     /// The mark of a button that does `act` and whose last press failed at `failed`: another one for another act, and
     /// after a press that failed, so that the press before, sent twice, starts nothing.
-    pub(crate) fn of_button(act: &Act, failed: Option<At>) -> Result<Mark, serde_json::Error> {
+    pub(crate) fn of_button(
+        act: &Act,
+        failed: Option<At>,
+    ) -> Result<Mark, serde_json::Error> {
         Mark::of(&(act, failed))
     }
 }
@@ -203,11 +250,17 @@ impl Shown {
 
     /// `act` in words, with what else GitHub says of it in `more`, and what it does as `meaning` tells, where somebody wrote
     /// that down. An act that nobody wrote down takes the passkey.
-    pub fn of(act: Act, more: Vec<ShownPart>, meaning: Option<Meaning>, notes: Vec<String>) -> Shown {
+    pub fn of(
+        act: Act,
+        more: Vec<ShownPart>,
+        meaning: Option<Meaning>,
+        notes: Vec<String>,
+    ) -> Shown {
         let mut facts = act.facts();
         facts.extend(more);
         let Meaning { says, passkey } = meaning.unwrap_or_else(|| Meaning {
-            says: "We have no description of what this does. Ask before you press.".to_owned(),
+            says: "We have no description of what this does. Ask before you press."
+                .to_owned(),
             passkey: true,
         });
         facts.push(ShownPart::new(DOES, says));
@@ -236,7 +289,10 @@ impl Shown {
 
     /// Each text of it.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
-        let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
+        let facts = self
+            .facts
+            .iter()
+            .flat_map(|part| [part.name.as_str(), &part.text]);
         let notes = self.notes.iter().map(String::as_str);
         [self.words.as_str()].into_iter().chain(facts).chain(notes)
     }
@@ -328,6 +384,8 @@ pub enum Sent {
         /// The mark of each kind, as it was read.
         marks: Vec<Mark>,
     },
+    /// Measure the disk anew.
+    MeasureDisk,
     /// Hold the machine that Docker runs in, or let it go.
     Docker {
         /// Which of the two.
@@ -338,10 +396,13 @@ pub enum Sent {
         /// Which of the two.
         switch: SelfMergeSwitch,
     },
-    /// The talk of a task was shown up to an entry.
+    /// The talk of a task, or that at one row of its plan, was shown up to an entry.
     Seen {
         /// The task.
         task: TaskId,
+        /// The row; none for the whole talk.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// The place of the newest entry shown, as `page.talk` names it.
         place: String,
     },
@@ -368,6 +429,7 @@ impl Sent {
             | Sent::Skip { .. }
             | Sent::TakeBack { .. }
             | Sent::FreeDisk { .. }
+            | Sent::MeasureDisk
             | Sent::Docker { .. }
             | Sent::SelfMerge {
                 switch: SelfMergeSwitch::Off,
@@ -386,6 +448,7 @@ impl Sent {
             Sent::Ask { .. }
             | Sent::Word(_)
             | Sent::FreeDisk { .. }
+            | Sent::MeasureDisk
             | Sent::Docker { .. }
             | Sent::SelfMerge { .. }
             | Sent::Seen { .. }
@@ -516,11 +579,19 @@ impl Stand {
                 holds.chain(why).map(String::as_str).chain(failed).collect()
             }
             Stand::Listed { .. } => Vec::new(),
-            Stand::Pressed { link, waits, .. } => link.iter().chain(waits).map(String::as_str).collect(),
+            Stand::Pressed { link, waits, .. } => {
+                link.iter().chain(waits).map(String::as_str).collect()
+            }
             Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],
-            Stand::Failed { why, link, next, .. } => {
+            Stand::Failed {
+                why, link, next, ..
+            } => {
                 let next = next.iter().flat_map(|next| next.shown.texts());
-                [why.as_str()].into_iter().chain(link.as_deref()).chain(next).collect()
+                [why.as_str()]
+                    .into_iter()
+                    .chain(link.as_deref())
+                    .chain(next)
+                    .collect()
             }
         }
     }

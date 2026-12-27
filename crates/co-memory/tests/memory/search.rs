@@ -1,6 +1,9 @@
 //! The search's words, BM25, against searchserve.py's math.
 
-use co_memory::search::{Bm25, Terms};
+use co_memory::search::{
+    Bm25,
+    Terms,
+};
 
 #[test]
 fn terms_are_lowercase_ascii_runs_less_stop_words() {
@@ -14,7 +17,8 @@ fn terms_are_lowercase_ascii_runs_less_stop_words() {
 fn bm25_weights_are_searchserves_doubles() {
     let index = Bm25::of(["alpha beta", "alpha"]);
     let idf = (1.0_f64 + (1.0 + 0.5) / (1.0 + 0.5)).ln();
-    let expected = idf * 1.0 * (1.5 + 1.0) / (1.0 + 1.5 * (1.0 - 0.75 + 0.75 * 2.0 / 1.5));
+    let expected =
+        idf * 1.0 * (1.5 + 1.0) / (1.0 + 1.5 * (1.0 - 0.75 + 0.75 * 2.0 / 1.5));
     assert_eq!(index.scored("beta", 10), [(0, expected)]);
 }
 
@@ -36,14 +40,4 @@ fn bm25_counts_a_repeated_query_word_once() {
         index.scored("parser parser refund", 10),
         index.scored("parser refund", 10)
     );
-}
-
-#[test]
-fn an_added_passage_reweighs_every_word() {
-    let mut index = Bm25::of(["refund parser", "parser"]);
-    let before = index.scored("parser", 10);
-    index.add("parser again");
-    let rebuilt = Bm25::of(["refund parser", "parser", "parser again"]);
-    assert_ne!(index.scored("parser", 10)[..2], before[..]);
-    assert_eq!(index.scored("parser", 10), rebuilt.scored("parser", 10));
 }

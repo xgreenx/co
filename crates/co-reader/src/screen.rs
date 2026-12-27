@@ -1,6 +1,9 @@
 //! What is left out of the members' texts before another member or the reader sees them.
 
-use co_core::{Approvals, ClosedTasks};
+use co_core::{
+    Approvals,
+    ClosedTasks,
+};
 
 /// Leaves out each text that holds a credential or names a closed task. It reads whole texts: half a credential, or a
 /// text cut before the task's name, passes.
@@ -19,7 +22,9 @@ impl Screen<'_> {
             return Some(format!("(left out: it holds a credential, {leak})"));
         }
         let task = self.closed.named(text)?;
-        Some(format!("(left out: it names {task}, which stays with its members)"))
+        Some(format!(
+            "(left out: it names {task}, which stays with its members)"
+        ))
     }
 
     /// `text`, or what stands for it.

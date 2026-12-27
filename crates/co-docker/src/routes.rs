@@ -2,15 +2,34 @@
 
 use std::path::PathBuf;
 
-use co_core::daemon::Route;
-use co_core::{OneLine as _, Refusal, Refuses, TaskId};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    OneLine as _,
+    Refusal,
+    Refuses,
+    TaskId,
+    daemon::Route,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::holds::{Hold, HoldError};
-use crate::kernel::KernelSeen;
-use crate::machine::Machine;
-use crate::rules::{DockerRules, Mount};
+use crate::{
+    holds::{
+        Hold,
+        HoldError,
+    },
+    kernel::KernelSeen,
+    machine::Machine,
+    rules::{
+        DockerRules,
+        Mount,
+    },
+};
 
 /// The most characters a reason has.
 const LONGEST: usize = 200;

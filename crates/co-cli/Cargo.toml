@@ -1,7 +1,7 @@
 [package]
 name = "co-cli"
 description = "The `co` command."
-version = "0.2.0"
+version = "0.10.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -23,17 +23,20 @@ test = false
 cargo_metadata.workspace = true
 clap.workspace = true
 co-adapters.workspace = true
+co-callers.workspace = true
 co-command.workspace = true
 co-core.workspace = true
 co-disk.workspace = true
 co-docker.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
+co-lints.workspace = true
 # co-memory: the search of `co recall`, and the settings of a member's note.
 co-memory.workspace = true
 co-messages.workspace = true
 co-page.workspace = true
 co-reader.workspace = true
+co-research.workspace = true
 co-review.workspace = true
 co-roles.workspace = true
 co-run.workspace = true
@@ -48,6 +51,8 @@ co-sys.workspace = true
 co-usage.workspace = true
 co-watch.workspace = true
 co-web.workspace = true
+# flate2: the clippy that the program carries.
+flate2.workspace = true
 hex.workspace = true
 jiff.workspace = true
 # regex and toml: `build/triggers.toml`, the hook's plain trigger rules.
@@ -63,6 +68,7 @@ sha2.workspace = true
 # signal-hook: the handlers that unwind a block on SIGTERM or SIGHUP (`unwound`).
 signal-hook.workspace = true
 thiserror.workspace = true
+tempfile.workspace = true
 toml.workspace = true
 tracing-subscriber.workspace = true
 tracing.workspace = true
@@ -73,7 +79,6 @@ co-messages = { workspace = true, features = ["test-helpers"] }
 co-store = { workspace = true, features = ["named-origin"] }
 # nix: the named pipes that hold a transcript read open in the hearing tests.
 nix.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

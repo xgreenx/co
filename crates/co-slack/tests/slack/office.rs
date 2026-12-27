@@ -1,18 +1,53 @@
 //! The team and the model of the tests, and the channel they are spoken to in.
 
-use std::sync::mpsc::{Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+    mpsc::{
+        Receiver,
+        SyncSender,
+    },
+};
 
-use co_core::{Approvals, At, Build, ChatMessage, Config};
-use co_reader::{Ask, AskError, Leaving, Replied, Reply as Answer, ReplyError, Shelf};
+use co_core::{
+    Approvals,
+    At,
+    Build,
+    ChatMessage,
+    Config,
+};
+use co_reader::{
+    Ask,
+    AskError,
+    Leaving,
+    Replied,
+    Reply as Answer,
+    ReplyError,
+    Shelf,
+};
 use co_slack::{
-    Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, News, NewsId, SlackSettings,
-    Team, TeamShut,
+    Attendant,
+    Book,
+    Cancelled,
+    ChatAsker,
+    ChatQuestion,
+    ChatTask,
+    Handover,
+    Heard,
+    Mind,
+    News,
+    NewsId,
+    SlackSettings,
+    Team,
+    TeamShut,
 };
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::made_up::{MadeUp, Reply};
+use crate::made_up::{
+    MadeUp,
+    Reply,
+};
 
 pub(crate) const SETTINGS: &str = r#"
 [default]
@@ -42,7 +77,11 @@ answer_within = "3m"
 model = "a-model"
 "#;
 
-const ADDRESS: Reply = Reply(200, "", r#"{"ok":true,"url":"ws://127.0.0.1:PORT/link/?ticket=1"}"#);
+const ADDRESS: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"url":"ws://127.0.0.1:PORT/link/?ticket=1"}"#,
+);
 const OWN: Reply = Reply(
     200,
     "",
@@ -54,8 +93,16 @@ const DIRECT: Reply = Reply(
     "",
     r#"{"ok":true,"channel":{"id":"D0ADA","is_im":true,"user":"U0ADA"}}"#,
 );
-const OURS: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0CAT","U0BOT"]}"#);
-pub(crate) const WITH_A_GUEST: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0GUS","U0BOT"]}"#);
+const OURS: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"members":["U0ADA","U0CAT","U0BOT"]}"#,
+);
+pub(crate) const WITH_A_GUEST: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"members":["U0ADA","U0GUS","U0BOT"]}"#,
+);
 const USERS: Reply = Reply(
     200,
     "",
@@ -66,7 +113,11 @@ const USERS: Reply = Reply(
         {"id":"U0BOT","team_id":"T0EXAMPLE","is_bot":true}
     ]}"#,
 );
-pub(crate) const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
+pub(crate) const POSTED: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#,
+);
 pub(crate) const FAILED: Reply = Reply(500, "", "");
 /// A place whose history the application may not read.
 pub(crate) const UNREADABLE: Reply = Reply(
@@ -76,8 +127,7 @@ pub(crate) const UNREADABLE: Reply = Reply(
 );
 pub(crate) const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
 pub(crate) const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
-pub(crate) const REPLIES: &str =
-    "conversations.replies?channel=C0SHOP&ts=1760000000%2E000100&limit=200&include_all_metadata=true";
+pub(crate) const REPLIES: &str = "conversations.replies?channel=C0SHOP&ts=1760000000%2E000100&limit=200&include_all_metadata=true";
 /// The thread before anything was answered.
 pub(crate) const ASKED: Reply = Reply(
     200,
@@ -227,7 +277,9 @@ pub(crate) fn at(seconds: i64) -> At {
 
 /// The message `user` wrote `seconds` after the first one, in a thread of its own.
 pub(crate) fn heard(user: &str, words: &str, seconds: i64) -> Heard {
-    let time = format!("{}.000100", 1_760_000_000 + seconds).parse().expect("a time");
+    let time = format!("{}.000100", 1_760_000_000 + seconds)
+        .parse()
+        .expect("a time");
     Heard {
         conversation: "T0EXAMPLE/C0SHOP".parse().expect("a channel"),
         time,
@@ -240,10 +292,16 @@ pub(crate) fn heard(user: &str, words: &str, seconds: i64) -> Heard {
 
 impl MadeUp {
     /// The application with `office` behind it.
-    pub(crate) fn attendant<'o>(&self, office: &'o Office) -> Attendant<&'o Office, &'o Office> {
-        let approvals: Approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
+    pub(crate) fn attendant<'o>(
+        &self,
+        office: &'o Office,
+    ) -> Attendant<&'o Office, &'o Office> {
+        let approvals: Approvals = Config::load(&Build::compiled())
+            .expect("the build files")
+            .approvals;
         let book = Book::open(self.folder(), at(0)).expect("a record");
-        Attendant::new(self.slack(), book, office, office, approvals).expect("an application")
+        Attendant::new(self.slack(), book, office, office, approvals)
+            .expect("an application")
     }
 }
 

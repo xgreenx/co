@@ -1,19 +1,78 @@
 //! The free rows a member can take now, over every open task, as `co take` lists them and as a member whose last row
 //! ends hears them.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    fmt,
+    sync::Arc,
+};
 
-use co_core::{DecisionId, StaffLimits};
-use co_store::roster::{Member, Roster, Session};
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
-use co_store::{Label, OwnerCell, Row};
+use co_core::{
+    StaffLimits,
+    daemon::Route,
+};
+use co_store::{
+    Label,
+    OwnerCell,
+    Plan,
+    Row,
+    roster::{
+        Member,
+        Roster,
+        Session,
+    },
+    store::ReadStore,
+    task::Task,
+};
 use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::last_row::Board;
-use crate::take::{Taker, Takes as _};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    last_row::{
+        Board,
+        Open,
+    },
+    take::{
+        Taker,
+        Takes as _,
+    },
+};
+
+/// `rows.free`: what the caller can take now, from the plans the daemon keeps.
+pub struct FreeRoute;
+
+impl Route for FreeRoute {
+    const NAME: &'static str = "rows.free";
+    type Ask = ();
+    type Answer = Offered;
+    const WRITES: bool = false;
+}
+
+/// What a member can take now, as the lines it reads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offered {
+    /// Its [`FreeRows`].
+    pub free: String,
+    /// The merged pull requests it can read; empty where there are none.
+    pub unread: String,
+}
+
+impl fmt::Display for Offered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Offered { free, unread } = self;
+        writeln!(f, "{free}")?;
+        match unread.as_str() {
+            "" => Ok(()),
+            unread => writeln!(f, "{unread}"),
+        }
+    }
+}
 
 /// A row of an open task that a member can start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,9 +81,25 @@ pub struct FreeRow {
     pub task: String,
     /// The row.
     pub row: Row,
+    /// What [`Task::reopened`] says of it; none for one that somebody is about to take.
+    pub reopened: Option<String>,
 }
 
 impl FreeRow {
+    /// `row` of `task`.
+    pub fn of(task: &Task, row: &Row) -> FreeRow {
+        FreeRow {
+            task: task.id.clone(),
+            row: row.clone(),
+            reopened: task.reopened(row.id()),
+        }
+    }
+
+    /// Its task and its id.
+    pub(crate) fn id(&self) -> (String, String) {
+        (self.task.clone(), self.row.id().to_owned())
+    }
+
     /// The member its owner cell names, where nobody has begun it.
     pub(crate) fn meant_for(&self) -> Option<&str> {
         match self.row.cell() {
@@ -62,7 +137,8 @@ impl FreeRow {
     }
 }
 
-/// The command that takes it where it is free, its name and its first sentence.
+/// The command that takes it where it is free, its name, its first sentence, and what a last look found that opened it
+/// again.
 impl fmt::Display for FreeRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (id, label) = (self.row.id(), Label::from(self.row.label.as_str()));
@@ -72,8 +148,11 @@ impl fmt::Display for FreeRow {
             name => name,
         };
         write!(f, "`co take {} {id}`: {name}", self.task)?;
-        match label.says {
-            Some(says) => write!(f, ". {says}"),
+        if let Some(says) = label.says {
+            write!(f, ". {says}")?;
+        }
+        match &self.reopened {
+            Some(reopened) => write!(f, " ({reopened})"),
             None => Ok(()),
         }
     }
@@ -90,7 +169,9 @@ impl fmt::Display for FreeRows {
         }
         f.write_str("Free for you, the one to take first at the top:")?;
         self.0.iter().try_for_each(|row| match row.meant_for() {
-            Some(member) => write!(f, "\n- {row} (It names {member}, who has not begun it.)"),
+            Some(member) => {
+                write!(f, "\n- {row} (It names {member}, who has not begun it.)")
+            }
             None => write!(f, "\n- {row}"),
         })
     }
@@ -98,24 +179,38 @@ impl fmt::Display for FreeRows {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// `staff` where a take gives a row that names a member who has not begun it to the others of its role too.
-    pub(crate) fn sharing<'r>(&self, staff: &'r Roster, now: Timestamp) -> Option<&'r Roster> {
+    pub(crate) fn sharing<'r>(
+        &self,
+        staff: &'r Roster,
+        now: Timestamp,
+    ) -> Option<&'r Roster> {
         self.config.routing.frees_named_rows(now).then_some(staff)
     }
 
-    /// The rows that `co take` gives `member` now and that wait for nothing: the free ones before those that name another
-    /// member; of each, those citing a decision of `asked` first, then in the order of the company's list of tasks, each
-    /// task's as [`Task::by_row_orbit`] has them.
-    pub fn free_rows(&self, member: &Member, asked: &BTreeSet<DecisionId>) -> Result<FreeRows, CompanyError> {
+    /// What `member` can take now.
+    pub fn can_take(&self, member: &Member) -> Result<Offered, CompanyError> {
+        Ok(Offered {
+            free: self.free_rows(member)?.to_string(),
+            unread: self.unread_merges(member)?.to_string(),
+        })
+    }
+
+    /// The rows that `co take` gives `member` now, that wait for nothing and may be offered: the free ones before those that name another
+    /// member; of each, in the one order of [`co_store::order::Orders::placed_all`].
+    pub fn free_rows(&self, member: &Member) -> Result<FreeRows, CompanyError> {
         let limits = self.build.limits()?;
         let store = self.store.as_ref();
         let snapshot = store.snapshot()?;
-        // Whose the rows are says nothing of the free ones.
-        let listing = snapshot.tasks()?;
-        let told = self.questions_of(&listing.tasks)?;
-        let board = Board::of(&[], listing, |id| snapshot.planned(id), store.now(), &told)?;
-        let roster = Roster::of(store)?;
+        let open = Open::of(&snapshot)?;
+        let told = self.questions_of(open.tasks())?;
+        let roster = store.roster()?;
+        let listed = self.listed(store, &open);
+        let plan = |id: &str| Ok(Arc::new(Plan::from(snapshot.planned(id)?.as_str())));
+        let board = Board::of(self.crew(&roster), open, plan, &told)?
+            .offering(listed)
+            .told(self.stages.stages());
         let mut rows = board.free(member, &limits, self.sharing(&roster, store.now()));
-        rows.sort_by_key(|free| (free.meant_for().is_some(), !asked.iter().any(|id| free.row.cites(*id))));
+        rows.sort_by_key(|free| free.meant_for().is_some());
         Ok(FreeRows(rows))
     }
 }

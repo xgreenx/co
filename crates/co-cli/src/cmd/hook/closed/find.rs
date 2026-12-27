@@ -27,6 +27,8 @@ pub(crate) struct Find<'w, 'a> {
     pub(crate) folders: &'w [&'a str],
     /// The tests of a name or a path, each with its pattern; none where it has more than is worked out.
     pub(crate) patterns: Vec<Pattern<'a>>,
+    /// How many folders deep it deletes, where it says so and removes no folder with all in it.
+    pub(crate) deletes_to: Option<usize>,
     /// Whether it does something with what it finds, and so prints nothing by itself.
     acts: bool,
     /// Whether its `-prune` stops it.
@@ -45,7 +47,9 @@ pub(crate) struct Pattern<'a> {
 impl Pattern<'_> {
     /// Whether no name passes both: each stands for one name, and they are two.
     fn excludes(self, other: Pattern<'_>) -> bool {
-        let one = |of: Pattern<'_>| of.test == "-name" && !of.pattern.contains(['*', '?', '[', '\\']);
+        let one = |of: Pattern<'_>| {
+            of.test == "-name" && !of.pattern.contains(['*', '?', '[', '\\'])
+        };
         one(self) && one(other) && self.pattern != other.pattern
     }
 }
@@ -63,7 +67,11 @@ impl Pattern<'_> {
         }
         // A `*` of a path goes across a `/`.
         let across = |text: String| text.replace('/', ACROSS);
-        Some(Globs::try_from(vec![across(pattern)]).ok()?.holds(&across(path)))
+        Some(
+            Globs::try_from(vec![across(pattern)])
+                .ok()?
+                .holds(&across(path)),
+        )
     }
 }
 
@@ -170,6 +178,7 @@ impl<'w, 'a> Find<'w, 'a> {
             tests,
             folders,
             patterns: Vec::new(),
+            deletes_to: Find::deletes_to(tests),
             acts: false,
             stops: true,
             many: false,
@@ -206,10 +215,13 @@ impl<'w, 'a> Find<'w, 'a> {
     }
 
     /// Those tests, among the ones `usable` holds for, of which all that it shows passes one; none where it shows more.
-    pub(crate) fn keeps_to(&self, usable: impl Fn(&Pattern<'_>) -> bool) -> Vec<Pattern<'a>> {
+    pub(crate) fn keeps_to(
+        &self,
+        usable: impl Fn(&Pattern<'_>) -> bool,
+    ) -> Vec<Pattern<'a>> {
         let patterns = self.patterns.iter().copied();
-        let (mut shown, mut passed) =
-            patterns.partition::<Vec<_>, _>(|pattern| self.shows_named(Name::Passes(*pattern)));
+        let (mut shown, mut passed) = patterns
+            .partition::<Vec<_>, _>(|pattern| self.shows_named(Name::Passes(*pattern)));
         shown.retain(usable);
         // What passes one of the others is never shown.
         passed.extend(&shown);
@@ -221,15 +233,30 @@ impl<'w, 'a> Find<'w, 'a> {
 
     /// Whether it may show a file or a folder of this name.
     fn shows_named(&self, name: Name<'_>) -> bool {
-        [false, true]
-            .iter()
-            .any(|folder| self.shows(Item { folder: *folder, name }))
+        [false, true].iter().any(|folder| {
+            self.shows(Item {
+                folder: *folder,
+                name,
+            })
+        })
     }
 
     /// Whether it may show a folder.
     pub(crate) fn shows_folders(&self) -> bool {
         let name = Name::Any;
         self.many || self.shows(Item { folder: true, name })
+    }
+
+    fn deletes_to(tests: &[&str]) -> Option<usize> {
+        let itself = tests.contains(&"-delete")
+            && !RUNNERS.iter().any(|runner| tests.contains(runner));
+        let mut depths = tests
+            .windows(2)
+            .filter(|pair| pair[0] == "-maxdepth")
+            .map(|pair| pair[1].parse());
+        // Of two the last counts, and one of them may be the value of a test.
+        let depth = depths.next().filter(|_| itself)?.ok();
+        depth.filter(|_| depths.next().is_none())
     }
 
     /// Whether it may show the folder `path`.
@@ -247,7 +274,10 @@ impl<'w, 'a> Find<'w, 'a> {
     /// Whether it never shows a file that passes `pattern`.
     pub(crate) fn passes_files(&self, pattern: Pattern<'a>) -> bool {
         let name = Name::Passes(pattern);
-        !self.shows(Item { folder: false, name })
+        !self.shows(Item {
+            folder: false,
+            name,
+        })
     }
 
     /// Whether it never shows a folder that passes `pattern`, nor goes into it.
@@ -404,11 +434,15 @@ impl<'w, 'a> Walk<'w, 'a> {
                 Ends::held(from)
             }
             "-daystart" | "-follow" | "-mount" | "-noleaf" | "-xdev" => Ends::held(from),
-            "-empty" if matches!(self.item.name, Name::Is(_)) => Ends::held(from).turned(),
+            "-empty" if matches!(self.item.name, Name::Is(_)) => {
+                Ends::held(from).turned()
+            }
             "-type" => match self.value() {
                 Some(kinds) if folder && kinds.contains('d') => Ends::held(from),
                 // A file may be a link, and a link may lead to a file.
-                Some(kinds) if !folder && kinds.contains(['f', 'l']) => Ends::either(from),
+                Some(kinds) if !folder && kinds.contains(['f', 'l']) => {
+                    Ends::either(from)
+                }
                 _ => Ends::held(from).turned(),
             },
             test if NAMES.contains(&test) || PATHS.contains(&test) => {
@@ -419,13 +453,17 @@ impl<'w, 'a> Walk<'w, 'a> {
                 self.patterns.push(own);
                 match self.item.name {
                     Name::Passes(passed) if own == passed => Ends::held(from),
-                    Name::Passes(passed) if own.excludes(passed) => Ends::held(from).turned(),
+                    Name::Passes(passed) if own.excludes(passed) => {
+                        Ends::held(from).turned()
+                    }
                     Name::Is(path) => match own.passed(path) {
                         Some(true) => Ends::held(from),
                         Some(false) => Ends::held(from).turned(),
                         None => Ends::either(from),
                     },
-                    Name::Without(patterns) if patterns.contains(&own) => Ends::held(from).turned(),
+                    Name::Without(patterns) if patterns.contains(&own) => {
+                        Ends::held(from).turned()
+                    }
                     _ => Ends::either(from),
                 }
             }
@@ -433,7 +471,8 @@ impl<'w, 'a> Walk<'w, 'a> {
                 // The word behind it is its value where that is no test and no bracket.
                 let is_test = |word: &str| {
                     let letters = word.strip_prefix('-').unwrap_or_default();
-                    letters.starts_with(|c: char| c.is_ascii_alphabetic()) || matches!(word, "(" | ")" | "!" | ",")
+                    letters.starts_with(|c: char| c.is_ascii_alphabetic())
+                        || matches!(word, "(" | ")" | "!" | ",")
                 };
                 if self.rest.first().is_some_and(|word| !is_test(word)) {
                     self.value();

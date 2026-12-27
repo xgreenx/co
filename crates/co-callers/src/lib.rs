@@ -1,0 +1,119 @@
+//! Who calls a function: the ways from a changed name up to the command, hook, duty, route or button that a person or a
+//! program uses.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
+
+mod arguments;
+mod build;
+mod cases;
+mod change;
+mod commands;
+mod compiled;
+mod doors;
+mod facts;
+mod fence;
+mod fenced;
+mod graph;
+mod index;
+mod known;
+mod lines;
+mod lints;
+mod names;
+mod page;
+mod reaches;
+mod rules;
+mod scip;
+mod script;
+mod shelf;
+mod symbol;
+mod testcode;
+mod texts;
+mod toolchain;
+mod traces;
+mod uses;
+mod walk;
+mod workspaces;
+
+/// The branch that origin calls its main one, as the clone was told.
+pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+
+pub use build::BuildError;
+pub use co_facts::Find;
+pub use compiled::{
+    Build,
+    CompileError,
+    Compiled,
+    Whose,
+};
+pub use fence::{
+    Bounds,
+    FenceError,
+    STOP,
+};
+pub use fenced::FencedError;
+pub use index::Index;
+pub use names::NameKind;
+pub use reaches::{
+    Answer,
+    Asked,
+    Caller,
+    Changed,
+    Entries,
+    Entry,
+    EntryTraces,
+    Kind,
+    Place,
+    Reaches,
+    Source,
+    Step,
+    Trace,
+    WIDE,
+    Way,
+};
+pub use scip::NotScip;
+pub use shelf::{
+    Brought,
+    MainBranch,
+    NoIndex,
+    Note,
+    Reading,
+    Shelf,
+    ShelfError,
+    TraceShelf,
+    Why,
+};
+pub use texts::Files;
+pub use toolchain::{
+    CLIPPY,
+    Compiler,
+    hand_over,
+};
+pub use traces::{
+    COUNTED,
+    Count,
+    Each,
+    Pick,
+    Traces,
+};
+pub use uses::{
+    Beside,
+    FileNames,
+    Found,
+    Read,
+    TooManyNames,
+    Use,
+    Used,
+    Uses,
+};
+pub use workspaces::{
+    NoWorkspace,
+    Workspaces,
+};

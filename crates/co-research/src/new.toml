@@ -1,0 +1,43 @@
+# What you want to know, in one question.
+question = ""
+
+# All agents of a round start at once. Where something can't run beside the rest, say here why.
+# beside = ""
+
+# When a way is better than today's: its share of hits is at least so many percent points above today's, and its share of
+# false alarms at most so many. Write it before the first round.
+# [bar]
+# hits_percent = 50
+# false_alarms_percent = 0
+
+# The ways that are compared, one `[[arm]]` each. `asks` is "today", which is what co asks this role today, or a list of
+# files, one for each step: a step gets the answer of the one before. Fewer than three runs are no result.
+[[arm]]
+name = "today"
+asks = "today"
+role = "architect"
+runs = 3
+
+[[arm]]
+name = "new-way"
+asks = ["asks/new-way.md"]
+role = "architect"
+runs = 3
+
+# What they are tried on, one `[[case]]` each. `goals` says what the code has to do, without a hint of the answer.
+# `accepted` lists what the owner accepted already, or says that it is nothing. `code` is the folder that an agent reads.
+# `key` says what counts as a hit; `good = true` stands in its place where the design is right as it is. A case with
+# `decides = true` is kept back, for the ways that did best on the others.
+[[case]]
+name = "better-known"
+goals = "cases/better-known/goals.md"
+accepted = "cases/better-known/accepted.md"
+key = "cases/better-known/key.md"
+code = "cases/better-known/code"
+
+[[case]]
+name = "right-as-it-is"
+goals = "cases/right-as-it-is/goals.md"
+accepted = "cases/right-as-it-is/accepted.md"
+good = true
+code = "cases/right-as-it-is/code"

@@ -1,19 +1,52 @@
 //! The one door between the application and the team: the calls that pass it, the application's end of it, and who may
 //! knock.
 
-use std::fmt::Display;
-use std::str::FromStr as _;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    fmt::Display,
+    str::FromStr as _,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered, ask};
-use co_core::{ChatMessage, CommandRunner, LaunchdJob, Pid, Whole as _};
+use co_core::{
+    ChatMessage,
+    CommandRunner,
+    LaunchdJob,
+    Pid,
+    Whole as _,
+    daemon::{
+        Caller,
+        Daemon,
+        Handler,
+        Reply,
+        Route,
+        Unanswered,
+        ask,
+    },
+};
 use co_reader::Shelf;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
 
-use crate::settings::SlackSettings;
-use crate::team::{Cancelled, ChatAsker, ChatTask, Handover, News, NewsId, Team, TeamShut};
+use crate::{
+    settings::SlackSettings,
+    team::{
+        Cancelled,
+        ChatAsker,
+        ChatTask,
+        Handover,
+        News,
+        NewsId,
+        Team,
+        TeamShut,
+    },
+};
 
 /// How long the team has for an answer it need not wait for.
 const ANSWER: Duration = Duration::from_secs(60);
@@ -106,7 +139,11 @@ impl<D: Daemon> Door<D> {
         }
     }
 
-    fn ask<R: Route>(&self, asked: &R::Ask, deadline: Duration) -> Result<R::Answer, TeamShut> {
+    fn ask<R: Route>(
+        &self,
+        asked: &R::Ask,
+        deadline: Duration,
+    ) -> Result<R::Answer, TeamShut> {
         ask::<R>(&self.socket, asked, deadline).map_err(TeamShut::from)
     }
 }
@@ -137,7 +174,9 @@ impl<D: Daemon + Send + Sync> Team for Door<D> {
                 tracing::warn!(%error, "the settings do not read; the last that did stand");
                 Ok(Arc::clone(settings))
             }
-            (Err(error), None) => Err(TeamShut(format!("its settings do not read: {error}"))),
+            (Err(error), None) => {
+                Err(TeamShut(format!("its settings do not read: {error}")))
+            }
         }
     }
 
@@ -185,7 +224,9 @@ pub struct Doorkeeper<H, R> {
 impl<H, R: CommandRunner> Doorkeeper<H, R> {
     /// Why `caller` may not knock; none for the application.
     fn refuses(&self, caller: &Caller) -> Option<String> {
-        let refused = |why: &dyn Display| Some(format!("this door is for {} alone: {why}", self.label));
+        let refused = |why: &dyn Display| {
+            Some(format!("this door is for {} alone: {why}", self.label))
+        };
         match (LaunchdJob { label: &self.label }).pid(&self.runner) {
             Ok(Some(running)) if running == Pid(caller.pid) => None,
             Ok(Some(_)) => refused(&"launchd runs another process for it"),
@@ -200,7 +241,12 @@ impl<H: Handler, R: CommandRunner + Send + Sync> Handler for Doorkeeper<H, R> {
         self.handler.routes()
     }
 
-    fn handle(&self, caller: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+    fn handle(
+        &self,
+        caller: &Caller,
+        route: &str,
+        ask: &RawValue,
+    ) -> Reply<Box<RawValue>> {
         match self.refuses(caller) {
             Some(why) => {
                 tracing::warn!(

@@ -1,1 +1,0 @@
-- What stands beside a button, and why it can't be pressed, is said in plain words: "No approval counts for this version yet." The lines that `co pr merge` and `co pr state` share with it read the same: "no approval of its newest version by …", "these checks failed: …", "still asking for changes: …".

@@ -1,28 +1,104 @@
-//! `answers.jsonl` in a task's folder: what the author of a pull request was asked at each head, what it answered, and
-//! how a reviewer judged each answer. [`AnswerLog`] tells from it what is open at a head.
+//! `answers/<owner>-<repo>-<n>.jsonl` in a task's folder, one file for each pull request: what its author was asked at
+//! each head, what it answered, and how a reviewer judged each answer; and what each reviewer was asked for its role,
+//! with its answers. [`AnswerLog`] tells from it what is open at a head. `answers.jsonl` holds the lines that an older
+//! co wrote for all pull requests of the task; it is read for a pull request without a file of its own, and the first
+//! line written for one brings its older lines into its own file.
 
-use std::collections::{HashMap, HashSet};
-use std::fmt;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    fmt,
+};
 
-use co_core::{At, PullRequestRef, Sha, checked_text};
+use co_core::{
+    At,
+    InScope,
+    PullRequestRef,
+    RoleKey,
+    ScopeName,
+    Sha,
+    checked_text,
+};
 use co_ledger::LogError;
-use co_store::log::TaskRow;
-use co_store::task::{TaskFile, Tasks};
+use co_lints::LintName;
+use co_store::{
+    log::TaskRow,
+    store::Write,
+    task::{
+        TaskFile,
+        Tasks,
+    },
+};
 use indexmap::IndexSet;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::outside::{CallId, CallKind, OutsideCall, QuestionName};
-use crate::scope::ScopeName;
+use crate::{
+    company::CompanyError,
+    outside::{
+        CallId,
+        CallKind,
+        OutsideCall,
+        QuestionName,
+    },
+};
 
 mod asking;
+mod bonded;
 mod given;
-mod lot;
+mod linted;
+mod traces;
+mod uses;
+mod ways;
 
-pub use asking::{AskedAt, Ring, Weighed};
+pub use asking::{
+    AskedAt,
+    AskedTask,
+    ByContent,
+    Ring,
+    Weighed,
+};
+pub(crate) use bonded::Unfitting;
+pub use bonded::{
+    AskedBond,
+    AuthorsSides,
+    Compares,
+};
+use bonded::{
+    Moved,
+    SideAnswered,
+};
 pub(crate) use given::Entry;
-pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds};
-pub(crate) use lot::Half;
-pub use lot::Halves;
+pub use given::{
+    Given,
+    GivenAnswers,
+    GivenAnswersError,
+    GivenBond,
+    GivenGrounds,
+    GivenTrace,
+    Own,
+};
+pub use linted::{
+    CountsLints,
+    LintCount,
+    LintCounts,
+};
+use traces::{
+    TraceAnswered,
+    Traced,
+};
+use uses::ToldUses;
+use ways::Followed;
+pub use ways::{
+    AskedWay,
+    Callers,
+    NoCallers,
+};
 
 /// How many of the lines that put a change in a scope stand beside its questions.
 const SHOWN: usize = 3;
@@ -47,9 +123,29 @@ impl SetName {
         SetName("calls".to_owned())
     }
 
-    /// The set that stands in the place of all others in one half of a lot.
-    pub(crate) fn once_more() -> SetName {
-        SetName("once-more".to_owned())
+    /// The set asked once for each way up from the change that no test goes through.
+    pub(crate) fn ways() -> SetName {
+        SetName("ways".to_owned())
+    }
+
+    /// The set asked once for each trace of the change.
+    pub(crate) fn traces() -> SetName {
+        SetName("traces".to_owned())
+    }
+
+    /// The set asked once for each other side of a bond of the change's rows.
+    pub(crate) fn bonds() -> SetName {
+        SetName("bonds".to_owned())
+    }
+
+    /// The set asked once for each place that a lint finds: its questions have the lints' names.
+    pub(crate) fn lints() -> SetName {
+        SetName("lints".to_owned())
+    }
+
+    /// The name that the settings keep for the question which ends every review.
+    pub(crate) fn closing() -> SetName {
+        SetName("closing".to_owned())
     }
 }
 
@@ -64,8 +160,86 @@ pub struct AnswerRow {
     body: RowBody,
 }
 
+impl AnswerRow {
+    /// Who wrote it.
+    pub(crate) fn session(&self) -> &str {
+        &self.session
+    }
+
+    /// Whether this version writes its kind.
+    pub(crate) fn is_known(&self) -> bool {
+        self.body != RowBody::Unknown
+    }
+
+    /// Whether `answers.jsonl` of the task `task_id` holds it.
+    pub(crate) fn is_shared(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<bool, LogError> {
+        Ok(AnswerLog::shared(tasks, task_id)?.contains(self))
+    }
+
+    /// The role that a reviewer is asked or answers in; none in an author's line.
+    pub(crate) fn role(&self) -> Option<&RoleKey> {
+        match &self.body {
+            RowBody::ReviewAsked { role, .. }
+            | RowBody::ReviewAnswered { role, .. }
+            | RowBody::TracesPut { role, .. }
+            | RowBody::TracesAnswered { role, .. }
+            | RowBody::SidesPut { role, .. }
+            | RowBody::SidesAnswered { role, .. } => Some(role),
+            RowBody::Asked(_)
+            | RowBody::Answered { .. }
+            | RowBody::Refused(_)
+            | RowBody::Judged { .. }
+            | RowBody::Stricter { .. }
+            | RowBody::Unknown => None,
+        }
+    }
+}
+
 impl TaskRow for AnswerRow {
     const FILE: TaskFile = TaskFile::Answers;
+
+    fn file(&self) -> String {
+        AnswerLog::file(&self.url)
+    }
+}
+
+/// The name of the files of single pull requests, as an error names them.
+pub(crate) const OWN_FILES: &str = "answers/";
+
+/// Writes the lines of a pull request's questions and answers.
+pub(crate) trait AddAnswers {
+    /// Appends `rows` to their pull requests' files; `kind` names the part in the commit. The first line into the file of
+    /// a pull request brings that pull request's lines of `answers.jsonl` there before it.
+    fn add_answers(
+        &mut self,
+        task_id: &str,
+        rows: &[AnswerRow],
+        kind: &str,
+    ) -> Result<(), CompanyError>;
+}
+
+impl AddAnswers for Write<'_> {
+    fn add_answers(
+        &mut self,
+        task_id: &str,
+        rows: &[AnswerRow],
+        kind: &str,
+    ) -> Result<(), CompanyError> {
+        let urls: IndexSet<&PullRequestRef> = rows.iter().map(|row| &row.url).collect();
+        for url in urls {
+            if self.listed(&format!("{task_id}/{}", AnswerLog::file(url)))? {
+                continue;
+            }
+            let mut older = AnswerLog::shared(&*self, task_id)?;
+            older.retain(|row| row.url == *url);
+            self.add_task_rows(task_id, &older, "answers by pull request")?;
+        }
+        Ok(self.add_task_rows(task_id, rows, kind)?)
+    }
 }
 
 /// What a line records.
@@ -80,6 +254,45 @@ enum RowBody {
     Refused(Waiting),
     /// The reviewer's judgements.
     Judged { judgements: Vec<Judged> },
+    /// The questions of its role put to a reviewer, once per head.
+    #[serde(rename = "review-asked")]
+    ReviewAsked {
+        role: RoleKey,
+        questions: Vec<QuestionName>,
+    },
+    /// The reviewer's answers to them, given with its verdict.
+    #[serde(rename = "review-answered")]
+    ReviewAnswered {
+        role: RoleKey,
+        answers: Vec<OwnAnswered>,
+    },
+    /// The changed functions whose rule got stricter or whose answer is another one, by their author's word.
+    Stricter { functions: Vec<String> },
+    /// The traces of the change put to a reviewer, once per head.
+    #[serde(rename = "traces-put")]
+    TracesPut {
+        role: RoleKey,
+        #[serde(flatten)]
+        traced: Traced,
+    },
+    /// The reviewer's answers about them, given with its verdict.
+    #[serde(rename = "traces-answered")]
+    TracesAnswered {
+        role: RoleKey,
+        answers: Vec<TraceAnswered>,
+    },
+    /// The other sides of the change's bonds put to a reviewer, each at its newest commit then.
+    #[serde(rename = "sides-put")]
+    SidesPut {
+        role: RoleKey,
+        points: Vec<AskedPoint>,
+    },
+    /// What the reviewer compared of them, given with its verdict.
+    #[serde(rename = "sides-answered")]
+    SidesAnswered {
+        role: RoleKey,
+        answers: Vec<SideAnswered>,
+    },
     /// A kind of a later version.
     #[serde(other)]
     Unknown,
@@ -88,9 +301,6 @@ enum RowBody {
 /// What a change asks at one head.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 struct AskedHere {
-    /// The half of the lot the pull request is in; none where none was on when it was first asked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    half: Option<Half>,
     points: Vec<AskedPoint>,
     /// How many different questions, from the first, stand before the author at one time; none for all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +312,15 @@ struct AskedHere {
     /// The files GitHub gives no patch of, which nobody read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unread: Vec<String>,
+    /// The scopes the change is in, by which a reviewer's questions fit it; none in a line of an earlier version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scopes: Option<Vec<InScope>>,
+    /// What following the change up its callers came to; none where nobody could.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    followed: Option<Followed>,
+    /// The lints that looked at the change: every place that one of them finds is among the points.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    lints: BTreeSet<LintName>,
 }
 
 /// One place of a change and the questions it is asked.
@@ -119,6 +338,10 @@ pub struct AskedPoint {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum AskedPlace {
+    /// A way from the change up to an entry point; it holds all that a line does, so it is tried first.
+    Way(AskedWay),
+    /// The other side of a bond, tried before a line for the same reason.
+    Bond(AskedBond),
     /// A line.
     Line(AskedLine),
     /// The whole change.
@@ -153,11 +376,19 @@ pub struct AskedLine {
     pub of: CallKind,
     /// Its number.
     pub line: usize,
+    /// What a lint says of it; none for a call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
 }
 
 impl From<OutsideCall> for AskedPlace {
     fn from(OutsideCall { id, kind, line }: OutsideCall) -> AskedPlace {
-        AskedPlace::Line(AskedLine { id, of: kind, line })
+        AskedPlace::Line(AskedLine {
+            id,
+            of: kind,
+            line,
+            says: None,
+        })
     }
 }
 
@@ -165,6 +396,8 @@ impl AskedPlace {
     /// What it is known by at a later head.
     fn id(&self) -> PlaceId {
         match self {
+            AskedPlace::Way(way) => PlaceId::Line(way.id().clone()),
+            AskedPlace::Bond(bond) => PlaceId::Line(bond.id().clone()),
             AskedPlace::Line(line) => PlaceId::Line(line.id.clone()),
             AskedPlace::Change { .. } => PlaceId::Change,
         }
@@ -173,7 +406,7 @@ impl AskedPlace {
     /// The lines it keeps of those that put the change in its scopes.
     fn touched(&self) -> &[TouchedLine] {
         match self {
-            AskedPlace::Line(_) => &[],
+            AskedPlace::Way(_) | AskedPlace::Bond(_) | AskedPlace::Line(_) => &[],
             AskedPlace::Change { touched, .. } => touched,
         }
     }
@@ -189,19 +422,31 @@ impl AskedPlace {
 impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AskedPlace::Line(AskedLine { id, of, line }) => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
-            AskedPlace::Change { scopes, touched, lines } => {
+            AskedPlace::Way(way) => way.fmt(f),
+            AskedPlace::Bond(bond) => bond.fmt(f),
+            AskedPlace::Line(AskedLine { id, of, line, says }) => match says {
+                Some(says) => write!(f, "{}:{line} {says}", id.file),
+                None => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
+            },
+            AskedPlace::Change {
+                scopes,
+                touched,
+                lines,
+            } => {
                 f.write_str("the change")?;
                 if scopes.is_empty() {
                     return Ok(());
                 }
-                let scopes: Vec<String> = scopes.iter().map(ScopeName::to_string).collect();
+                let scopes: Vec<String> =
+                    scopes.iter().map(ScopeName::to_string).collect();
                 write!(f, " ({}", scopes.join(", "))?;
                 if touched.is_empty() {
                     return write!(f, ": {lines} line(s), none new)");
                 }
                 let shown = touched.len().min(SHOWN);
-                for (at, TouchedLine { id, line }) in touched.iter().take(shown).enumerate() {
+                for (at, TouchedLine { id, line }) in
+                    touched.iter().take(shown).enumerate()
+                {
                     write!(f, "{} {}", if at == 0 { ":" } else { "," }, id.file)?;
                     match line {
                         Some(line) => write!(f, ":{line}")?,
@@ -239,6 +484,13 @@ struct Question {
     question: QuestionName,
 }
 
+impl Question {
+    /// Whether a reviewer judges its answer.
+    fn is_judged(&self) -> bool {
+        [SetName::calls(), SetName::lints()].contains(&self.set)
+    }
+}
+
 /// An answer to one question.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 struct Answered {
@@ -249,6 +501,20 @@ struct Answered {
     /// The commit it led to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mended: Option<Sha>,
+    /// The commit of a bond's other side that it was compared with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compared: Option<Sha>,
+}
+
+/// A reviewer's answer to a question of its role.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+struct OwnAnswered {
+    question: QuestionName,
+    #[serde(flatten)]
+    grounds: Grounds,
+    /// The number of the review's finding it led to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    finding: Option<usize>,
 }
 
 /// What an answer rests on.
@@ -263,14 +529,16 @@ pub enum Grounds {
         /// Its number when it was given.
         line: usize,
     },
-    /// Why the question can't arise.
+    /// Why the question can't arise; about a bond, what was compared.
     Cannot(String),
 }
 
 impl fmt::Display for Grounds {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Grounds::Shown { at, line } => write!(f, "shown at {}:{line} `{}`", at.file, at.text),
+            Grounds::Shown { at, line } => {
+                write!(f, "shown at {}:{line} `{}`", at.file, at.text)
+            }
             Grounds::Cannot(why) => write!(f, "cannot: {why:?}"),
         }
     }
@@ -317,34 +585,95 @@ enum Standing {
 struct AnswerLog(Vec<AnswerRow>);
 
 impl AnswerLog {
-    /// The lines on `pr` in the file of `task_id`, without a last line cut short.
-    fn of(tasks: &(impl Tasks + ?Sized), task_id: &str, pr: &PullRequestRef) -> Result<AnswerLog, LogError> {
-        let mut rows = AnswerLog::rows(tasks, task_id)?;
+    /// The file of the lines on `pr` in its task's folder.
+    fn file(pr: &PullRequestRef) -> String {
+        format!(
+            "answers/{}-{}.jsonl",
+            pr.repo.as_str().replace('/', "-"),
+            pr.number
+        )
+    }
+
+    /// The lines on `pr` in the folder of `task_id`, without a last line cut short: its own file's, else those of
+    /// `answers.jsonl`.
+    fn of(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+        pr: &PullRequestRef,
+    ) -> Result<AnswerLog, LogError> {
+        // The other file holds every pull request of its time, so it is read only where this one has none of its own.
+        let mut rows = match tasks.read(&format!("{task_id}/{}", AnswerLog::file(pr)))? {
+            Some(own) => AnswerLog::parse(&String::from_utf8_lossy(&own), OWN_FILES)?,
+            None => AnswerLog::shared(tasks, task_id)?,
+        };
         rows.retain(|row| row.url == *pr);
         Ok(AnswerLog(rows))
     }
 
-    /// The lines on every pull request there.
-    fn rows(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<Vec<AnswerRow>, LogError> {
-        let text = tasks.text(task_id, TaskFile::Answers)?;
-        let whole = text.rfind('\n').map_or("", |end| &text[..end]);
-        let mut rows = Vec::new();
-        for (number, line) in (1..).zip(whole.lines()) {
-            rows.push(serde_json::from_str(line).map_err(|source| LogError::Unread {
-                folder: TaskFile::Answers.name(),
-                line: number,
-                source,
-            })?);
+    /// The lines on each of `prs` there, each pull request's as [`AnswerLog::of`] reads them, and the lines of
+    /// `answers.jsonl` on any other. Within a pull request they stand as they were written, which their times may not tell:
+    /// a line gets its time before it waits for its turn to be written.
+    fn rows<'p>(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+        prs: impl IntoIterator<Item = &'p PullRequestRef>,
+    ) -> Result<Vec<AnswerRow>, LogError> {
+        let prs: Vec<&PullRequestRef> = prs
+            .into_iter()
+            .collect::<IndexSet<_>>()
+            .into_iter()
+            .collect();
+        let mut paths = vec![format!("{task_id}/{}", TaskFile::Answers.name())];
+        paths.extend(
+            prs.iter()
+                .map(|pr| format!("{task_id}/{}", AnswerLog::file(pr))),
+        );
+        let mut files = tasks.read_many(&paths)?.into_iter();
+        let shared = files.next().flatten().unwrap_or_default();
+        let mut rows = AnswerLog::parse(
+            &String::from_utf8_lossy(&shared),
+            TaskFile::Answers.name(),
+        )?;
+        let mut owned = HashSet::new();
+        let mut own = Vec::new();
+        for (pr, file) in prs.into_iter().zip(files) {
+            let Some(file) = file else { continue };
+            owned.insert(pr);
+            own.extend(AnswerLog::parse(
+                &String::from_utf8_lossy(&file),
+                OWN_FILES,
+            )?);
         }
+        rows.retain(|row| !owned.contains(&row.url));
+        rows.extend(own);
         Ok(rows)
     }
 
-    /// What was asked first.
-    fn first(&self) -> Option<&AskedHere> {
-        self.0.iter().find_map(|row| match &row.body {
-            RowBody::Asked(asked) => Some(asked),
-            _ => None,
-        })
+    /// The lines of `answers.jsonl`, which an older co wrote for every pull request of the task.
+    fn shared(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+    ) -> Result<Vec<AnswerRow>, LogError> {
+        AnswerLog::parse(
+            &tasks.text(task_id, TaskFile::Answers)?,
+            TaskFile::Answers.name(),
+        )
+    }
+
+    /// The rows of `text`, without a last line cut short; `folder` names it in an error.
+    fn parse(text: &str, folder: &'static str) -> Result<Vec<AnswerRow>, LogError> {
+        let whole = text.rfind('\n').map_or("", |end| &text[..end]);
+        let mut rows = Vec::new();
+        for (number, line) in (1..).zip(whole.lines()) {
+            rows.push(
+                serde_json::from_str(line).map_err(|source| LogError::Unread {
+                    folder,
+                    line: number,
+                    source,
+                })?,
+            );
+        }
+        Ok(rows)
     }
 
     /// Each question with an answer that stands at `sha`, and whether it is judged. A new answer ends the judgement of
@@ -357,27 +686,45 @@ impl AnswerLog {
                     answers.remove(lost);
                 }),
                 RowBody::Answered { answers: given } => {
-                    answers.extend(given.iter().map(|answer| (&answer.to, (&answer.grounds, false))));
+                    answers.extend(
+                        given
+                            .iter()
+                            .map(|answer| (&answer.to, (&answer.grounds, false))),
+                    );
                 }
                 RowBody::Judged { judgements } => {
                     for judged in judgements {
                         if let Some((_, settled)) = answers.get_mut(&judged.of) {
-                            *settled = judged.judgement == Judgement::Held || row.sha == *sha;
+                            *settled =
+                                judged.judgement == Judgement::Held || row.sha == *sha;
                         }
                     }
                 }
-                RowBody::Refused(_) | RowBody::Unknown => {}
+                RowBody::Refused(_)
+                | RowBody::ReviewAsked { .. }
+                | RowBody::ReviewAnswered { .. }
+                | RowBody::Stricter { .. }
+                | RowBody::TracesPut { .. }
+                | RowBody::TracesAnswered { .. }
+                | RowBody::SidesPut { .. }
+                | RowBody::SidesAnswered { .. }
+                | RowBody::Unknown => {}
             }
         }
         answers
     }
 
-    /// What was asked at `sha`, with how each question stands; none where nobody asked there yet.
-    fn at(&self, sha: &Sha) -> Option<AskedHead> {
-        let asked = self.0.iter().rev().find_map(|row| match &row.body {
+    /// What the change was found to ask at `sha`; none where nobody asked there yet.
+    fn here(&self, sha: &Sha) -> Option<&AskedHere> {
+        self.0.iter().rev().find_map(|row| match &row.body {
             RowBody::Asked(asked) if row.sha == *sha => Some(asked),
             _ => None,
-        })?;
+        })
+    }
+
+    /// The same with how each question stands.
+    fn at(&self, sha: &Sha) -> Option<AskedHead> {
+        let asked = self.here(sha)?;
         let answers = self.answers(sha);
         let points = asked.points.iter().map(|point| {
             let stands = |name: &QuestionName| {
@@ -385,17 +732,67 @@ impl AnswerLog {
                 match answers.get(&question) {
                     None => (question, Standing::Open),
                     Some((_, true)) => (question, Standing::Judged),
-                    Some((grounds, false)) => (question, Standing::Answered((*grounds).clone())),
+                    Some((grounds, false)) => {
+                        (question, Standing::Answered((*grounds).clone()))
+                    }
                 }
             };
-            (point.place.clone(), point.questions.iter().map(stands).collect())
+            (
+                point.place.clone(),
+                point.questions.iter().map(stands).collect(),
+            )
         });
-        let names: IndexSet<&QuestionName> = asked.points.iter().flat_map(|point| &point.questions).collect();
+        // The ways have a number of their own, what the lints find is mended rather than answered, and each bond is asked.
+        let past = [SetName::ways(), SetName::lints(), SetName::bonds()];
+        let limited = asked
+            .points
+            .iter()
+            .filter(|point| !past.contains(&point.set));
+        let names: IndexSet<&QuestionName> =
+            limited.flat_map(|point| &point.questions).collect();
         let later = names.into_iter().skip(asked.limit.unwrap_or(usize::MAX));
         Some(AskedHead {
             points: points.collect(),
             later: later.cloned().collect(),
             unread: asked.unread.clone(),
+            followed: asked.followed.clone(),
+            lints: asked.lints.clone(),
+            moved: self.moved(asked),
+            marked: self.stricter().is_some(),
+        })
+    }
+
+    /// What `session` answered to the questions of its role at any head of the pull request, the newest answer of each:
+    /// one answered at an earlier head stands at a later one.
+    fn own(&self, session: &str) -> HashMap<&QuestionName, &OwnAnswered> {
+        let here = self.0.iter().filter(|row| row.session == session);
+        let answers = here.filter_map(|row| match &row.body {
+            RowBody::ReviewAnswered { answers, .. } => Some(answers),
+            _ => None,
+        });
+        answers
+            .flatten()
+            .map(|answer| (&answer.question, answer))
+            .collect()
+    }
+
+    /// The functions its author named as stricter, by its newest word; none where it said nothing.
+    fn stricter(&self) -> Option<&[String]> {
+        self.0.iter().rev().find_map(|row| match &row.body {
+            RowBody::Stricter { functions } => Some(functions.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// The traces put to `session` at `sha`; none where nobody put them yet.
+    fn traced(&self, session: &str, sha: &Sha) -> Option<&Traced> {
+        self.0.iter().rev().find_map(|row| match &row.body {
+            RowBody::TracesPut { traced, .. }
+                if row.session == session && row.sha == *sha =>
+            {
+                Some(traced)
+            }
+            _ => None,
         })
     }
 
@@ -431,6 +828,13 @@ struct AskedHead {
     /// The questions past the limit, whichever of those before them are answered.
     later: Vec<QuestionName>,
     unread: Vec<String>,
+    followed: Option<Followed>,
+    /// The lints that looked at the change.
+    lints: BTreeSet<LintName>,
+    /// The answers about bonds whose other side moved since.
+    moved: Vec<Moved>,
+    /// Whether the author said which functions got stricter.
+    marked: bool,
 }
 
 impl AskedHead {
@@ -444,23 +848,24 @@ impl AskedHead {
 
     /// Whether `question` is past the limit.
     fn is_later(&self, question: &Question) -> bool {
-        self.later.contains(&question.question)
+        question.set != SetName::lints() && self.later.contains(&question.question)
     }
 
     /// The open questions about calls that are past the limit: no approve waits for them.
     fn unasked(&self) -> IndexSet<QuestionName> {
         let mut open = self.questions(|standing| *standing == Standing::Open);
-        open.retain(|question| question.set == SetName::calls() && self.is_later(question));
+        open.retain(|question| {
+            question.set == SetName::calls() && self.is_later(question)
+        });
         open.into_iter().map(|question| question.question).collect()
     }
 
-    /// What an approve waits for, of the questions about calls within the limit: the author's answers first, then the
+    /// What waits, of the questions within the limit that `counts` takes: the author's answers first, then the
     /// reviewer's judgements; none where each is judged.
-    fn waits(&self) -> Option<Waiting> {
-        let calls = SetName::calls();
+    fn waits(&self, counts: impl Fn(&Question) -> bool) -> Option<Waiting> {
         let within = |stands: fn(&Standing) -> bool| {
             let mut open = self.questions(stands);
-            open.retain(|question| question.set == calls && !self.is_later(question));
+            open.retain(|question| counts(question) && !self.is_later(question));
             open
         };
         let unanswered = within(|standing| *standing == Standing::Open);
@@ -477,16 +882,26 @@ impl AskedHead {
             .place
             .checked_sub(1)
             .and_then(|at| self.points.get(at))
-            .ok_or_else(|| format!("{given}: the places are 1 to {}", self.points.len()))?;
+            .ok_or_else(|| {
+                format!("{given}: the places are 1 to {}", self.points.len())
+            })?;
         questions
             .iter()
-            .find(|(question, _)| question.set == given.set && question.question == given.question)
+            .find(|(question, _)| {
+                question.set == given.set && question.question == given.question
+            })
             .ok_or_else(|| {
                 let asked: Vec<String> = questions
                     .iter()
-                    .map(|(question, _)| format!("{} of {}", question.question, question.set))
+                    .map(|(question, _)| {
+                        format!("{} of {}", question.question, question.set)
+                    })
                     .collect();
-                format!("{given}: place {} is asked {}", given.place, asked.join(", "))
+                format!(
+                    "{given}: place {} is asked {}",
+                    given.place,
+                    asked.join(", ")
+                )
             })
     }
 }

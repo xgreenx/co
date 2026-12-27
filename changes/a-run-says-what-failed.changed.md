@@ -1,1 +1,0 @@
-- The notice of a run's end says how many tests ran and names up to five that failed, else the compiler's first error. A run with `--front` or `--mac` tells names alone.

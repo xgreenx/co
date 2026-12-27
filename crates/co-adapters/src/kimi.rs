@@ -3,19 +3,44 @@
 //! sign-in, its sessions and its settings in `.kimi-code` under the CLI's home; the adapter writes the card there and
 //! reads which models the sign-in lists.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fs;
-use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    io::{
+        self,
+        ErrorKind,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::IfThere as _;
-use co_core::company::OWNER;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use co_core::{
+    IfThere as _,
+    company::OWNER,
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
-use crate::usage::ReadUsage;
-use crate::{Adapter, AdapterError, Card, Conversation, Counted, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use crate::{
+    Adapter,
+    AdapterError,
+    Card,
+    Conversation,
+    Counted,
+    Ended,
+    Heard,
+    Install,
+    Output,
+    Turn,
+    Vendor,
+    Written,
+    usage::ReadUsage,
+};
 
 mod usage;
 
@@ -50,7 +75,10 @@ enum Meta {
     ResumeHint { session_id: String },
     /// A model call Kimi tries again, and why it failed.
     #[serde(rename = "turn.step.retrying")]
-    Retrying { error_name: String, error_message: String },
+    Retrying {
+        error_name: String,
+        error_message: String,
+    },
     /// Kimi's version, and any other kind.
     #[serde(other)]
     Other,
@@ -87,7 +115,10 @@ impl Kimi {
             return Heard::Lost;
         }
         match self.limited.take() {
-            Some(error) => Heard::Ended(Ended::Limited { error, refresh: None }),
+            Some(error) => Heard::Ended(Ended::Limited {
+                error,
+                refresh: None,
+            }),
             None => Heard::Ended(Ended::Failed(failure.to_owned())),
         }
     }
@@ -177,7 +208,12 @@ impl Adapter for Kimi {
     }
 
     /// Kimi's print mode asks nothing before a tool call. A resumed session keeps the card it started on.
-    fn turn(&mut self, _card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError> {
+    fn turn(
+        &mut self,
+        _card: &Card,
+        conversation: Option<&Conversation>,
+        prompt: &str,
+    ) -> Result<Turn, AdapterError> {
         self.limited = None;
         let mut argv: Vec<OsString> = vec![
             self.executable.clone().into(),
@@ -198,9 +234,13 @@ impl Adapter for Kimi {
 
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
         match from {
-            Output::Stderr => line.strip_prefix(FAILED).map(|failure| self.failed(failure)),
+            Output::Stderr => line
+                .strip_prefix(FAILED)
+                .map(|failure| self.failed(failure)),
             Output::Stdout => match serde_json::from_str::<Meta>(line) {
-                Ok(Meta::ResumeHint { session_id }) => Some(Heard::Finished(Conversation(session_id))),
+                Ok(Meta::ResumeHint { session_id }) => {
+                    Some(Heard::Finished(Conversation(session_id)))
+                }
                 Ok(Meta::Retrying {
                     error_name,
                     error_message,

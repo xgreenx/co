@@ -1,13 +1,33 @@
 //! What a run's file says of it.
 
-use std::fmt;
-use std::path::PathBuf;
+use std::{
+    fmt,
+    ops,
+    path::PathBuf,
+};
 
-use co_core::{At, ProcessStart, Repo, Sha, TaskId};
-use jiff::SignedDuration;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    ProcessStart,
+    Repo,
+    Sha,
+    TaskId,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::lanes::Lane;
+use crate::{
+    away::Host,
+    cache::SlowServer,
+    in_turn::InTurn,
+    lanes::Lane,
+};
 
 /// The version of the file.
 pub(crate) const VERSION: u32 = 1;
@@ -19,6 +39,9 @@ pub struct What {
     pub owner: String,
     /// The task it is for.
     pub task: Option<TaskId>,
+    /// The row of that task it is for, where the asker named one.
+    #[serde(default)]
+    pub row: Option<String>,
     /// The repository its clone is of.
     pub repo: Option<Repo>,
     /// The clone it was asked in.
@@ -43,9 +66,32 @@ pub struct What {
     /// Why only another machine may run it: with that one silent it waits, and never takes a turn here.
     #[serde(default)]
     pub server: Option<String>,
+    /// Whether whoever added it lets files that GitHub does not show yet stand on a public branch while it runs.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub public: bool,
+    /// Which of GitHub's machines have it: it then takes no place of its lane. Where those of Linux don't take it after all,
+    /// it waits for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<Host>,
     /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
     #[serde(default)]
     pub part: Option<SignedDuration>,
+    /// The words its command gets in turn on another machine; none for a command that runs once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_turn: Option<InTurn>,
+}
+
+impl What {
+    /// Whether it needs one of the places of the other machine.
+    pub fn takes_place_there(&self) -> bool {
+        self.lane == Lane::Away && self.github.is_none()
+    }
+
+    /// Whether it builds programs to be started.
+    pub(crate) fn builds(&self) -> bool {
+        self.command
+            .starts_with(&["cargo".to_owned(), "build".to_owned()])
+    }
 }
 
 /// A run, as its file tells of it. The file tells and never commands: the process runs what it was started with.
@@ -67,6 +113,12 @@ pub struct Entry {
     /// Which of its lane's places it took then, from 1 on.
     #[serde(default)]
     pub place: Option<usize>,
+    /// Whether it went quietly then: by itself, with one job.
+    #[serde(default)]
+    pub quiet: bool,
+    /// The server of the compiler's cache that it passed by, which would have compiled on the slow cores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slow_server: Option<SlowServer>,
     /// Its last try on another machine that ran nothing of it, while it waits for that machine to answer somebody.
     #[serde(default)]
     pub shut: Option<Shut>,
@@ -74,6 +126,20 @@ pub struct Entry {
     pub ended: Option<At>,
     /// How it ended.
     pub end: Option<End>,
+}
+
+impl Entry {
+    /// How long it took, where it is one of `what` that went its usual way to an end of its own.
+    pub(crate) fn took_as(&self, what: &What) -> Option<SignedDuration> {
+        let own = &self.what;
+        let same =
+            own.command == what.command && own.lane == what.lane && own.repo == what.repo;
+        let ended = matches!(self.end, Some(End::Passed | End::Failed(_)));
+        if !same || !ended || self.quiet {
+            return None;
+        }
+        Some(Timestamp::from(self.ended?).duration_since(self.started?.into()))
+    }
 }
 
 /// A try on another machine that was closed, silent or lost.
@@ -107,6 +173,8 @@ pub enum End {
     Released,
     /// It went alone and took longer than this, so it was ended.
     Over(SignedDuration),
+    /// It said nothing for this long, so it was ended.
+    Silent(SignedDuration),
 }
 
 impl fmt::Display for End {
@@ -115,15 +183,20 @@ impl fmt::Display for End {
             End::Passed => f.write_str("passed"),
             End::Failed(Some(code)) => write!(f, "failed, exit code {code}"),
             End::Failed(None) => f.write_str("failed, ended by a signal"),
-            End::Moved => f.write_str("not run: the clone's files changed before its turn"),
+            End::Moved => {
+                f.write_str("not run: the clone's files changed before its turn")
+            }
             End::Unstarted(why) => write!(f, "not run: {why}"),
-            End::Refused => f.write_str("not run: its script refused, and its output says why"),
+            End::Refused => {
+                f.write_str("not run: its script refused, and its output says why")
+            }
             End::Answered(answer) => write!(f, "not run: {answer}"),
             End::Released => f.write_str("released"),
             End::Over(part) => write!(
                 f,
                 "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
             ),
+            End::Silent(after) => write!(f, "ended: it said nothing for {after:#}"),
         }
     }
 }
@@ -189,7 +262,9 @@ impl fmt::Display for State {
                 write!(f, "taken out by {}: {}", out.by, out.why)?;
                 f.write_str(if *building { "; it runs on" } else { "" })
             }
-            State::Died { building: true } => f.write_str("died, and its command runs on"),
+            State::Died { building: true } => {
+                f.write_str("died, and its command runs on")
+            }
             State::Died { building: false } => f.write_str("died"),
         }
     }

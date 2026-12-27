@@ -8,8 +8,11 @@
 //! each term as a phrase and by its words: four with the owner's words, then one without.
 
 mod asker;
+mod kept;
 mod near;
 mod page;
+mod plain;
+mod point;
 mod reach;
 mod recall;
 mod said;
@@ -18,35 +21,120 @@ mod settles;
 mod source;
 mod spoken;
 mod unseen;
+mod wanted;
 
-pub use asker::Asker;
-pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
-pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
-pub use recall::{Hits, Numbered, Recall, Tier, Unit};
-pub use said::{Said, SaidError};
+pub use asker::{
+    Asker,
+    Work,
+};
+pub use kept::{
+    KeptLedger,
+    ReadLedger,
+};
+pub use page::{
+    Held,
+    Holding,
+    PAGE,
+    WORDS_DECIDE,
+};
+pub use plain::{
+    Because,
+    BecauseError,
+};
+pub use point::{
+    Part,
+    PartError,
+    Point,
+    PointId,
+};
+pub use reach::{
+    Ends,
+    EndsError,
+    Hold,
+    Level,
+    LevelError,
+    Moment,
+    Over,
+    Reach,
+    ReachError,
+    RowName,
+    RowNameError,
+};
+pub use recall::{
+    Hits,
+    Numbered,
+    Recall,
+    Tier,
+    Unit,
+};
+pub use said::{
+    Said,
+    SaidError,
+};
 pub use saying::Saying;
 pub use settles::Settles;
-pub use source::{Source, SourceError};
+pub use source::{
+    Source,
+    SourceError,
+};
 pub use spoken::Spoken;
-pub use unseen::{OwnRows, Since};
+use unseen::Told;
+pub use unseen::{
+    Heard,
+    OwnRows,
+    Since,
+};
+pub use wanted::Wanted;
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::mem;
-use std::str::FromStr;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    mem,
+    str::FromStr,
+};
 
-use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, Refuses, TaskId, WordId, blank};
-use co_store::log::LogRow;
-use co_store::store::StoreError;
-use co_store::task::{Task, Tasks};
+use co_core::{
+    Approvals,
+    At,
+    ClosedTasks,
+    DecisionId,
+    OneLine as _,
+    Refusal,
+    Refuses,
+    TaskId,
+    WordId,
+    blank,
+    company::OWNER,
+};
+use co_store::{
+    log::LogRow,
+    spec::FeatureName,
+    store::StoreError,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::log::{LogError, Rows, Version};
-use crate::signature::Signature;
-use crate::text::Words;
+use crate::{
+    log::{
+        LogError,
+        Rows,
+        Version,
+    },
+    signature::Signature,
+    text::Words,
+};
 
 /// One decision: the owner's words verbatim, when they were said, the one line it
 /// settles in a re-ask's words, the task and
@@ -77,13 +165,74 @@ pub struct Decision {
     /// What stays the owner's to decide where it holds, in one line: a question about it goes straight to the owner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keeps: Option<String>,
+    /// What the words ask to be built; none where nobody was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wanted: Option<Wanted>,
+    /// The part of the owner's words that each of its features answers, as he said them, where whoever named the
+    /// feature gave one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<FeatureName, String>,
+    /// Each feature it has asked for, in the order it was first named: a point's number is its place here, from 1. No
+    /// row holds it.
+    #[serde(skip)]
+    pub named: Vec<FeatureName>,
     /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Spoken>,
+    /// The member that recorded it; none where the owner's own answer did, and in lines written before this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// The line it was recorded with, where a later row gave it a new `settles`: often the question as it was asked,
     /// which a search finds it by. No row holds it.
     #[serde(skip)]
     pub asked: Option<String>,
+}
+
+impl Decision {
+    /// The features it asks for now, each a point with its number and the part of the owner's words it answers, by
+    /// number.
+    pub fn points(&self) -> Vec<Point<'_>> {
+        let Some(Wanted::Features(features)) = &self.wanted else {
+            return Vec::new();
+        };
+        let mut points: Vec<Point<'_>> = features
+            .iter()
+            .filter_map(|feature| {
+                let at = self.named.iter().position(|named| named == feature)?;
+                Some(Point {
+                    id: PointId {
+                        decision: self.id,
+                        number: at + 1,
+                    },
+                    feature,
+                    words: self.parts.get(feature).map(String::as_str),
+                })
+            })
+            .collect();
+        points.sort_by_key(|point| point.id.number);
+        points
+    }
+
+    /// It asking for `wanted`, with the `parts` of the owner's words that features answer where they changed: the
+    /// features it had not named before are numbered after those it had.
+    fn wanting(&mut self, wanted: Wanted, parts: BTreeMap<FeatureName, String>) {
+        if let Wanted::Features(features) = &wanted {
+            for feature in features {
+                if !self.named.contains(feature) {
+                    self.named.push(feature.clone());
+                }
+            }
+        }
+        self.parts.extend(parts);
+        self.wanted = Some(wanted);
+    }
+
+    /// The owner said the words before this moment: before the end of the minute or the day the decision names, and before
+    /// the ledger recorded it.
+    pub fn said_before(&self) -> Timestamp {
+        let recorded = Timestamp::from(self.at);
+        self.said.end().map_or(recorded, |end| end.min(recorded))
+    }
 }
 
 /// A decision as `co decision add` takes it, before it has an id.
@@ -105,6 +254,8 @@ pub struct Draft {
     pub reach: Option<Reach>,
     /// What stays the owner's to decide where it holds.
     pub keeps: Option<String>,
+    /// What the words ask to be built.
+    pub wanted: Option<Wanted>,
     /// The word from the owner's page that holds the words, looked up in this Mac's own log.
     pub word: Option<Spoken>,
 }
@@ -122,7 +273,29 @@ pub struct Sorting {
 /// store and whose store source quotes its words: the one form `Ledger::add` takes. The checks that may print the
 /// source run after the credential check.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Checked(Draft);
+pub struct Checked {
+    draft: Draft,
+    by: Option<String>,
+    parts: BTreeMap<FeatureName, String>,
+}
+
+impl Checked {
+    /// It with the parts `given` of the owner's words `said`, the whole line its source cites, that each of its
+    /// features answers. Refused where a part names a feature it does not ask for, or words that `said` does not hold.
+    pub fn answering(self, said: &str, given: &[Part]) -> Result<Checked, Refusal> {
+        let parts = point::parted(said, self.draft.wanted.as_ref(), given)?;
+        Ok(Checked { parts, ..self })
+    }
+
+    /// It as `member` records it.
+    #[must_use]
+    pub fn by(self, member: String) -> Checked {
+        Checked {
+            by: Some(member),
+            ..self
+        }
+    }
+}
 
 /// The current decisions by id, each superseded one under the id that replaced it and with the id of its successor, and
 /// how many were ever added.
@@ -133,9 +306,14 @@ pub struct Ledger {
     successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
     added: u32,
-    /// The last line that recorded or sorted each decision, from 1.
-    told: BTreeMap<DecisionId, u64>,
+    /// The last line that recorded or sorted each decision.
+    told: BTreeMap<DecisionId, Told>,
     lines: u64,
+    /// Each decision that asks for nothing to be built and waits for a second person to confirm it: who said so, none
+    /// where a line written before the recorder was kept says so.
+    nothing: BTreeMap<DecisionId, Option<String>>,
+    /// The lines of the owner's words that hold no decision, each with why; the last word on a line counts.
+    plain: BTreeMap<Source, Because>,
 }
 
 /// A line of the decisions log.
@@ -159,7 +337,7 @@ impl Rows for Line {
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Row {
     /// A decision added.
-    Added(Decision),
+    Added(Box<Decision>),
     /// When the owner said decision `id`, corrected: the decision's own row stays as written.
     Corrected { at: At, id: DecisionId, said: Said },
     /// For whom decision `id` holds and what ends it, and what it settles where its own line does not say so. The last
@@ -172,6 +350,25 @@ enum Row {
         by: String,
         at: At,
     },
+    /// What the words of decision `id` ask to be built, said after it was recorded. The last one counts.
+    Wanted {
+        id: DecisionId,
+        wanted: Wanted,
+        /// The part of the owner's words that features answer, each where it changed.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        parts: BTreeMap<FeatureName, String>,
+        by: String,
+        at: At,
+    },
+    /// That decision `id` asks for nothing to be built, confirmed by a second person.
+    Confirmed { id: DecisionId, by: String, at: At },
+    /// That the line `source` of the owner's words holds no decision, and why.
+    Plain {
+        source: Source,
+        because: Because,
+        by: String,
+        at: At,
+    },
     /// Decision `id` over, because its event happened or it fell away.
     Ended {
         id: DecisionId,
@@ -179,6 +376,9 @@ enum Row {
         by: String,
         at: At,
     },
+    /// A kind this version does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// Why a draft or a decision's source does not check against the store.
@@ -199,7 +399,7 @@ impl Decision {
     pub fn log_line(&self) -> Line {
         Line {
             v: Version,
-            row: Row::Added(self.clone()),
+            row: Row::Added(Box::new(self.clone())),
         }
     }
 
@@ -215,7 +415,8 @@ impl Decision {
 
     /// Whether it was recorded in `task` or holds for it alone.
     pub fn concerns(&self, task: &TaskId) -> bool {
-        self.task.as_deref() == Some(task.as_str()) || self.reaches_only() == Some(task.as_str())
+        self.task.as_deref() == Some(task.as_str())
+            || self.reaches_only() == Some(task.as_str())
     }
 
     /// The task of `closed` whose members alone read it; none for one that anybody may read.
@@ -242,15 +443,25 @@ impl Draft {
     /// Refused when either is empty, when the
     /// text holds a credential, when its task is no folder of `tasks` spelt as task folders are, or when its store
     /// source does not quote the words ([`Source::check`]).
-    pub fn checked(self, approvals: &Approvals, tasks: &(impl Tasks + ?Sized)) -> Result<Checked, CheckError> {
+    pub fn checked(
+        self,
+        approvals: &Approvals,
+        tasks: &(impl Tasks + ?Sized),
+    ) -> Result<Checked, CheckError> {
         let words = self.words.trim().to_owned();
         let settles = self.settles.one_line();
         if words.is_empty() || settles.is_empty() {
-            return Err(Refusal::new(format!("a decision needs {OWNER}'s words and the line it settles")).into());
+            return Err(Refusal::new(format!(
+                "a decision needs {OWNER}'s words and the line it settles"
+            ))
+            .into());
         }
         let keeps = self.keeps.as_deref().map(|keeps| keeps.one_line());
         if keeps.as_deref() == Some("") {
-            return Err(Refusal::new(format!("say what the decision keeps for {OWNER}, or leave it out")).into());
+            return Err(Refusal::new(format!(
+                "say what the decision keeps for {OWNER}, or leave it out"
+            ))
+            .into());
         }
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
         approvals.clean(&format!(
@@ -266,12 +477,17 @@ impl Draft {
             return Err(Refusal::new(format!("{task} is no task")).into());
         }
         self.source.check(tasks, &words)?;
-        Ok(Checked(Draft {
+        let draft = Draft {
             words,
             settles,
             keeps,
             ..self
-        }))
+        };
+        Ok(Checked {
+            draft,
+            by: None,
+            parts: BTreeMap::new(),
+        })
     }
 }
 
@@ -282,13 +498,24 @@ impl FromStr for Ledger {
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
-        let mut told: BTreeMap<DecisionId, u64> = BTreeMap::new();
+        let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
+        let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
+        let mut plain: BTreeMap<Source, Because> = BTreeMap::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
             match row {
                 Row::Added(decision) => {
-                    told.insert(decision.id, lines);
+                    let by = decision.by.clone();
+                    if decision.wanted == Some(Wanted::Nothing) {
+                        nothing.insert(decision.id, by.clone());
+                    }
+                    told.insert(decision.id, Told { line: lines, by });
+                    let mut decision = *decision;
+                    if let Some(wanted) = decision.wanted.take() {
+                        let parts = mem::take(&mut decision.parts);
+                        decision.wanting(wanted, parts);
+                    }
                     every.insert(decision.id, decision);
                 }
                 Row::Corrected { id, said, .. } => {
@@ -296,8 +523,15 @@ impl FromStr for Ledger {
                         decision.said = said;
                     }
                 }
-                Row::Sorted { id, reach, settles, .. } => {
-                    told.insert(id, lines);
+                Row::Sorted {
+                    id,
+                    reach,
+                    settles,
+                    by,
+                    ..
+                } => {
+                    let by = Some(by);
+                    told.insert(id, Told { line: lines, by });
                     if let Some(decision) = every.get_mut(&id) {
                         decision.reach = Some(reach);
                         if let Some(settles) = settles {
@@ -307,8 +541,37 @@ impl FromStr for Ledger {
                         ended.remove(&id);
                     }
                 }
+                Row::Wanted {
+                    id,
+                    wanted,
+                    parts,
+                    by,
+                    ..
+                } => {
+                    match wanted == Wanted::Nothing {
+                        true => nothing.insert(id, Some(by)),
+                        false => nothing.remove(&id),
+                    };
+                    if let Some(decision) = every.get_mut(&id) {
+                        decision.wanting(wanted, parts);
+                    }
+                }
+                Row::Confirmed { id, .. } => {
+                    nothing.remove(&id);
+                }
+                Row::Plain {
+                    source, because, ..
+                } => {
+                    plain.insert(source, because);
+                }
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
+                }
+                Row::Other => {
+                    tracing::warn!(
+                        row = lines,
+                        "co_ledger::decisions: a row of a kind this version does not know"
+                    );
                 }
             }
         }
@@ -322,10 +585,13 @@ impl FromStr for Ledger {
                 replaced.insert(decision.id, chain);
             }
         }
-        let successors: BTreeMap<DecisionId, DecisionId> =
-            every.values().filter_map(|d| Some((d.supersedes?, d.id))).collect();
+        let successors: BTreeMap<DecisionId, DecisionId> = every
+            .values()
+            .filter_map(|d| Some((d.supersedes?, d.id)))
+            .collect();
         #[expect(clippy::expect_used, reason = "no ledger holds 2^32 decisions")]
-        let added = u32::try_from(every.len()).expect("a ledger holds fewer than 2^32 decisions");
+        let added =
+            u32::try_from(every.len()).expect("a ledger holds fewer than 2^32 decisions");
         let current = every
             .into_iter()
             .filter(|(id, _)| !successors.contains_key(id))
@@ -338,6 +604,8 @@ impl FromStr for Ledger {
             added,
             told,
             lines,
+            nothing,
+            plain,
         })
     }
 }
@@ -393,7 +661,10 @@ impl Ledger {
             .flat_map(|head| {
                 let older = self.replaced(head.id);
                 let by = [head].into_iter().chain(older).map(Some);
-                [head].into_iter().chain(older).zip([None].into_iter().chain(by))
+                [head]
+                    .into_iter()
+                    .chain(older)
+                    .zip([None].into_iter().chain(by))
             })
             .collect();
         history.sort_by_key(|(decision, _)| Reverse(decision.id));
@@ -402,22 +673,14 @@ impl Ledger {
 
     /// Each recorded quote, folded, to the current decision that holds it or replaced the one that did.
     pub fn quotes(&self) -> HashMap<String, DecisionId> {
-        let mut held: HashMap<String, DecisionId> = self.current().map(|d| (d.words.folded(), d.id)).collect();
+        let mut held: HashMap<String, DecisionId> =
+            self.current().map(|d| (d.words.folded(), d.id)).collect();
         for (id, older) in &self.replaced {
             if self.current.contains_key(id) {
                 held.extend(older.iter().map(|o| (o.words.folded(), *id)));
             }
         }
         held
-    }
-
-    /// The ids of the current decisions the owner said between `start` and `end`, each with the ids it replaced: a row
-    /// citing a decision taken again in that time cites its ask too.
-    pub fn said_between(&self, start: Timestamp, end: Timestamp) -> BTreeSet<DecisionId> {
-        self.current()
-            .filter(|d| d.said.between(start, end))
-            .flat_map(|d| [d.id].into_iter().chain(self.replaced(d.id).iter().map(|o| o.id)))
-            .collect()
     }
 
     /// The current decisions, the one the owner said last first.
@@ -430,9 +693,15 @@ impl Ledger {
 
     /// The decision `draft` adds at `now`, and the line that records it; its id counts every decision ever added, so
     /// ids never change. A `supersedes` that is no current decision is refused.
-    pub fn add(&self, Checked(draft): Checked, now: At) -> Result<(Decision, Line), Refusal> {
-        if let Some(older) = draft.supersedes.filter(|id| !self.current.contains_key(id)) {
-            let current: Vec<String> = self.current.keys().map(ToString::to_string).collect();
+    pub fn add(
+        &self,
+        Checked { draft, by, parts }: Checked,
+        now: At,
+    ) -> Result<(Decision, Line), Refusal> {
+        if let Some(older) = draft.supersedes.filter(|id| !self.current.contains_key(id))
+        {
+            let current: Vec<String> =
+                self.current.keys().map(ToString::to_string).collect();
             let current = match current.is_empty() {
                 true => "none".to_owned(),
                 false => current.join(", "),
@@ -443,10 +712,12 @@ impl Ledger {
         }
         if let Some(word) = &draft.word {
             let older = draft.supersedes.into_iter();
-            let anew = older.flat_map(|id| self.replaced(id).iter().map(|older| older.id).chain([id]));
+            let anew = older.flat_map(|id| {
+                self.replaced(id).iter().map(|older| older.id).chain([id])
+            });
             word.unused(self.every().into_values(), &anew.collect())?;
         }
-        let decision = Decision {
+        let mut decision = Decision {
             id: DecisionId::after(self.added),
             at: now,
             said: draft.said,
@@ -457,16 +728,28 @@ impl Ledger {
             supersedes: draft.supersedes,
             reach: draft.reach,
             keeps: draft.keeps,
+            wanted: None,
+            parts: BTreeMap::new(),
+            named: Vec::new(),
             word: draft.word,
+            by,
             asked: None,
         };
+        if let Some(wanted) = draft.wanted {
+            decision.wanting(wanted, parts);
+        }
         let line = decision.log_line();
         Ok((decision, line))
     }
 
     /// Decision `id` said at `said`, corrected at `now`, and the line that records the correction. Refused when the
     /// ledger records no decision `id`, or when `said` is already its time.
-    pub fn correct(&self, id: DecisionId, said: Said, now: At) -> Result<(Decision, Line), Refusal> {
+    pub fn correct(
+        &self,
+        id: DecisionId,
+        said: Said,
+        now: At,
+    ) -> Result<(Decision, Line), Refusal> {
         let mut decision = self.known(id)?.clone();
         if decision.said == said {
             return Err(Refusal::new(format!("{id} already reads said {said}")));
@@ -497,21 +780,187 @@ impl Ledger {
                 "say what {id} settles, or leave its line as it is"
             )));
         }
-        let same = settles.as_ref().is_none_or(|settles| *settles == decision.settles);
-        if same && decision.reach.as_ref() == Some(&reach) && !self.ended.contains_key(&id) {
+        let same = settles
+            .as_ref()
+            .is_none_or(|settles| *settles == decision.settles);
+        if same
+            && decision.reach.as_ref() == Some(&reach)
+            && !self.ended.contains_key(&id)
+        {
             return Err(Refusal::new(format!(
                 "{id} already reads {}, {}",
                 reach.level(),
                 reach.ends()
             )));
         }
-        approvals.clean(&format!("{}\n{}", reach.ends(), settles.as_deref().unwrap_or_default()))?;
+        approvals.clean(&format!(
+            "{}\n{}",
+            reach.ends(),
+            settles.as_deref().unwrap_or_default()
+        ))?;
         Ok(Line {
             v: Version,
             row: Row::Sorted {
                 id,
                 reach,
                 settles,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
+        })
+    }
+
+    /// The line that says `wanted`, what the words of decision `id` ask to be built, with the parts `given` of the
+    /// owner's words `said` that its features answer, signed `signature`. `said` is the whole line its source cites.
+    /// The decision as it reads after the line, and the line. Refused when the ledger records no decision `id`, when a
+    /// part names a feature `wanted` does not hold or words that `said` does not, or when it reads so already.
+    pub fn want(
+        &self,
+        id: DecisionId,
+        (wanted, given): (Wanted, &[Part]),
+        said: &str,
+        signature: Signature<'_>,
+    ) -> Result<(Decision, Line), Refusal> {
+        let mut decision = self.known(id)?.clone();
+        let mut parts = point::parted(said, Some(&wanted), given)?;
+        parts.retain(|feature, words| decision.parts.get(feature) != Some(words));
+        if decision.wanted.as_ref() == Some(&wanted) && parts.is_empty() {
+            return Err(Refusal::new(format!("{id} says so already")));
+        }
+        decision.wanting(wanted.clone(), parts.clone());
+        let line = Line {
+            v: Version,
+            row: Row::Wanted {
+                id,
+                wanted,
+                parts,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
+        };
+        Ok((decision, line))
+    }
+
+    /// What of `said`, the owner's whole line that `decision`'s source cites, no point of it or of another decision from
+    /// that line takes up: each sentence no point touches, and the longer pieces of one that a point leaves. `decision`
+    /// counts as it is given, not as the ledger holds it.
+    pub fn untaken<'s>(&self, decision: &Decision, said: &'s str) -> Vec<&'s str> {
+        let others = self
+            .current
+            .values()
+            .filter(|other| other.source == decision.source && other.id != decision.id);
+        // The words of a feature that it no longer asks for are taken up by none.
+        let points: Vec<Point<'_>> = others
+            .chain([decision])
+            .flat_map(Decision::points)
+            .collect();
+        point::untaken(said, points.iter().filter_map(|point| point.words))
+    }
+
+    /// The decisions `task` recorded of which nobody has said yet what they ask to be built; none that is over.
+    pub fn unsaid<'l>(&'l self, task: &'l str) -> impl Iterator<Item = &'l Decision> {
+        self.current.values().filter(move |decision| {
+            decision.task.as_deref() == Some(task)
+                && decision.wanted == Some(Wanted::Unsaid)
+                && !self.ended.contains_key(&decision.id)
+        })
+    }
+
+    /// The decisions `task` recorded that ask for nothing to be built and wait for a second person to confirm it, each
+    /// with who said so: none in a line older than the recorder. None that is replaced or over.
+    pub fn unconfirmed<'l>(
+        &'l self,
+        task: &'l str,
+    ) -> impl Iterator<Item = (&'l Decision, Option<&'l str>)> {
+        self.nothing.iter().filter_map(move |(id, by)| {
+            let decision = self.current.get(id)?;
+            let open =
+                decision.task.as_deref() == Some(task) && !self.ended.contains_key(id);
+            open.then_some((decision, by.as_deref()))
+        })
+    }
+
+    /// The lines of `sayings`, the owner's words in the intake of `task`, that hold no decision and that nobody said why:
+    /// no decision cites the line or has its words there, and no line of the log calls it plain.
+    pub fn undecided<'s>(&self, task: &str, sayings: &'s [Saying]) -> Vec<&'s Saying> {
+        let every = self.every();
+        let held: BTreeSet<&Source> = every
+            .values()
+            .map(|d| &d.source)
+            .chain(self.plain.keys())
+            .collect();
+        let worded: BTreeSet<usize> = every
+            .values()
+            .filter(|decision| decision.task.as_deref() == Some(task))
+            .filter_map(|decision| Saying::of_decision(sayings, decision))
+            .collect();
+        (0..sayings.len())
+            .filter(|at| !worded.contains(at))
+            .map(|at| &sayings[at])
+            .filter(|saying| {
+                Source::intake(task, saying.number)
+                    .is_none_or(|source| !held.contains(&&source))
+            })
+            .collect()
+    }
+
+    /// The line that says the line `source` of the owner's words holds no decision, `because`, signed `signature`.
+    /// Refused where a decision cites the line, where the log says so already, or where `because` confirms a decision
+    /// the ledger does not hold.
+    pub fn plain(
+        &self,
+        source: Source,
+        because: Because,
+        signature: Signature<'_>,
+    ) -> Result<Line, Refusal> {
+        if let Some(decision) = self.every().values().find(|d| d.source == source) {
+            return Err(Refusal::new(format!("{source} holds {}", decision.id)));
+        }
+        if self.plain.get(&source) == Some(&because) {
+            return Err(Refusal::new(format!("{source} is {because} already")));
+        }
+        if let Because::Confirms(id) = &because {
+            self.known(*id)?;
+        }
+        Ok(Line {
+            v: Version,
+            row: Row::Plain {
+                source,
+                because,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
+        })
+    }
+
+    /// Who said that decision `id` asks for nothing to be built: none in a line older than the recorder. Refused unless it waits
+    /// for a second person to confirm it.
+    pub fn said_nothing(&self, id: DecisionId) -> Result<Option<&str>, Refusal> {
+        self.known(id)?;
+        if let Some(newer) = self.successors.get(&id) {
+            return Err(Refusal::new(format!("{id} is replaced by {newer}")));
+        }
+        match (self.nothing.get(&id), self.ended.get(&id)) {
+            (_, Some(why)) => Err(Refusal::new(format!("{id} is over: {why}"))),
+            (Some(by), None) => Ok(by.as_deref()),
+            (None, None) => Err(Refusal::new(format!(
+                "{id} waits for no confirmation: it asks for something to be built, or somebody confirmed it already"
+            ))),
+        }
+    }
+
+    /// The line that confirms, signed `signature`, that decision `id` asks for nothing to be built. Refused as
+    /// [`Ledger::said_nothing`] is.
+    pub fn confirm(
+        &self,
+        id: DecisionId,
+        signature: Signature<'_>,
+    ) -> Result<Line, Refusal> {
+        self.said_nothing(id)?;
+        Ok(Line {
+            v: Version,
+            row: Row::Confirmed {
+                id,
                 by: signature.by.to_owned(),
                 at: signature.at,
             },
@@ -529,7 +978,10 @@ impl Ledger {
     ) -> Result<Line, Refusal> {
         self.known(id)?;
         if let Some(new) = self.replacing(id).first() {
-            return Err(Refusal::new(format!("{id} is over: {} replaced it", new.id)));
+            return Err(Refusal::new(format!(
+                "{id} is over: {} replaced it",
+                new.id
+            )));
         }
         if let Some(why) = self.ended.get(&id) {
             return Err(Refusal::new(format!("{id} is over: {why}")));
@@ -551,7 +1003,11 @@ impl Ledger {
     }
 
     /// Whether `decision` holds at `moment`, or why it is over.
-    pub fn hold(&self, decision: &Decision, moment: &Moment<'_, impl Tasks + ?Sized>) -> Hold {
+    pub fn hold(
+        &self,
+        decision: &Decision,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Hold {
         if let Some(new) = self.successors.get(&decision.id) {
             return Hold::Over(Over::Replaced(*new));
         }
@@ -571,11 +1027,23 @@ impl Ledger {
         task: &TaskId,
         moment: &Moment<'_, impl Tasks + ?Sized>,
     ) -> Result<&Decision, Refusal> {
-        let decision = self.known(id)?;
-        let level = decision.reach.as_ref().map(Reach::level);
-        if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty()) {
-            return Err(Refusal::new(format!("{id} is no decision for the whole of {task}")));
+        let level = self.known(id)?.reach.as_ref().map(Reach::level);
+        if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty())
+        {
+            return Err(Refusal::new(format!(
+                "{id} is no decision for the whole of {task}"
+            )));
         }
+        self.in_force(id, moment)
+    }
+
+    /// The decision `id`, sorted or not; refused where it is over at `moment`.
+    pub fn in_force(
+        &self,
+        id: DecisionId,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Result<&Decision, Refusal> {
+        let decision = self.known(id)?;
         match self.hold(decision, moment) {
             Hold::Over(over) => Err(Refusal::new(format!("{id} is over: {over}"))),
             Hold::Holds | Hold::Unsorted => Ok(decision),
@@ -584,8 +1052,13 @@ impl Ledger {
 
     /// The newest decision that stands on the word `id` of the owner's page.
     pub fn on_word(&self, id: WordId) -> Option<DecisionId> {
-        let stands = |decision: &&Decision| decision.word.as_ref().is_some_and(|word| word.id == id);
-        self.every().into_values().rfind(stands).map(|decision| decision.id)
+        let stands = |decision: &&Decision| {
+            decision.word.as_ref().is_some_and(|word| word.id == id)
+        };
+        self.every()
+            .into_values()
+            .rfind(stands)
+            .map(|decision| decision.id)
     }
 
     /// Every decision ever added, by id.
@@ -602,9 +1075,12 @@ impl Ledger {
 
     /// Decision `id`, current or replaced.
     pub fn recorded(&self, id: DecisionId) -> Option<&Decision> {
-        self.current
-            .get(&id)
-            .or_else(|| self.replaced.values().flatten().find(|older| older.id == id))
+        self.current.get(&id).or_else(|| {
+            self.replaced
+                .values()
+                .flatten()
+                .find(|older| older.id == id)
+        })
     }
 }
 

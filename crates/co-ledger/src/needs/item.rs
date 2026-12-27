@@ -1,9 +1,22 @@
 //! An open PR or issue on the board, as `gh search` gives it, with the task that owns it, the comment that waits on
 //! our answer and what keeps it from merging.
 
-use co_core::{At, PullRequestRef, blank};
-use co_github::{MergeState, MergeStatus, Note, ReviewDecision, SearchHit};
-use serde::{Serialize, Serializer};
+use co_core::{
+    At,
+    PullRequestRef,
+    blank,
+};
+use co_github::{
+    MergeState,
+    MergeStatus,
+    Note,
+    ReviewDecision,
+    SearchHit,
+};
+use serde::{
+    Serialize,
+    Serializer,
+};
 use std::fmt;
 
 /// The label a person puts on a PR of ours to keep it off the board until they take it up again.
@@ -104,9 +117,15 @@ impl Blocked {
             (MergeStatus::Dirty, _) => Some(Blocked::Conflicts),
             (MergeStatus::Behind, _) => Some(Blocked::Behind),
             (MergeStatus::Draft, _) => Some(Blocked::Draft),
-            (MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired)) => Some(Blocked::NeedsApproval),
-            (MergeStatus::Blocked, Some(ReviewDecision::ChangesRequested)) => Some(Blocked::ChangesRequested),
-            (MergeStatus::Blocked, Some(ReviewDecision::Approved) | None) => Some(Blocked::RequiredCheck),
+            (MergeStatus::Blocked, Some(ReviewDecision::ReviewRequired)) => {
+                Some(Blocked::NeedsApproval)
+            }
+            (MergeStatus::Blocked, Some(ReviewDecision::ChangesRequested)) => {
+                Some(Blocked::ChangesRequested)
+            }
+            (MergeStatus::Blocked, Some(ReviewDecision::Approved) | None) => {
+                Some(Blocked::RequiredCheck)
+            }
         }
     }
 }
@@ -183,7 +202,9 @@ pub struct Item {
 impl Item {
     /// Its place on the board: P0 first, then P1, P2 and the unlabelled; oldest first within each.
     pub fn rank(&self) -> (usize, At) {
-        let place = self.priority.map_or(Priority::ALL.len(), |priority| priority as usize);
+        let place = self
+            .priority
+            .map_or(Priority::ALL.len(), |priority| priority as usize);
         (place, self.created)
     }
 
@@ -194,19 +215,25 @@ impl Item {
 
     /// What keeps it from merging now, as the board prints it; empty when nothing does.
     pub fn blocker(&self) -> String {
-        self.blocked.as_ref().map(ToString::to_string).unwrap_or_default()
+        self.blocked
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default()
     }
 
     /// Its priority label, as its line prints it; empty when it has none.
     pub(crate) fn label(&self) -> String {
-        self.priority.map(|priority| priority.to_string()).unwrap_or_default()
+        self.priority
+            .map(|priority| priority.to_string())
+            .unwrap_or_default()
     }
 }
 
 impl From<SearchHit> for Item {
     fn from(hit: SearchHit) -> Self {
         let inside = hit.opened_inside();
-        let labels: Vec<String> = hit.labels.into_iter().map(|label| label.name).collect();
+        let labels: Vec<String> =
+            hit.labels.into_iter().map(|label| label.name).collect();
         Item {
             url: hit.url,
             title: if inside {

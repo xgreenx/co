@@ -1,17 +1,38 @@
 //! A block a termination signal ends through its teardown: the default for SIGTERM and SIGHUP exits at once, so a
 //! command would leave its end unrecorded and its folders behind.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::thread::{self, JoinHandle};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    io,
+    sync::{
+        Arc,
+        Mutex,
+        OnceLock,
+        atomic::{
+            AtomicBool,
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    thread::{
+        self,
+        JoinHandle,
+    },
+};
 
 use co_core::Whole as _;
-use signal_hook::consts::{SIGHUP, SIGTERM};
-use signal_hook::flag::register_conditional_default;
-use signal_hook::iterator::{Handle, Signals};
+use signal_hook::{
+    consts::{
+        SIGHUP,
+        SIGTERM,
+    },
+    flag::register_conditional_default,
+    iterator::{
+        Handle,
+        Signals,
+    },
+};
 
 /// Whether no block holds the signals, so each acts as its default: a handler signal-hook installed stays installed
 /// once its block ends, and would otherwise swallow them.
@@ -67,7 +88,9 @@ impl Unwound {
         let outside = match OUTSIDE.get() {
             Some(outside) => outside.clone(),
             None => {
-                let outside = OUTSIDE.get_or_init(|| Arc::new(AtomicBool::new(true))).clone();
+                let outside = OUTSIDE
+                    .get_or_init(|| Arc::new(AtomicBool::new(true)))
+                    .clone();
                 for signal in Self::SIGNALS {
                     register_conditional_default(signal, outside.clone())?;
                 }
@@ -82,7 +105,11 @@ impl Unwound {
         let heard = Arc::new(Heard::default());
         let handle = signals.handle();
         let listening = heard.clone();
-        let listener = thread::spawn(move || signals.forever().for_each(|signal| listening.record(signal)));
+        let listener = thread::spawn(move || {
+            signals
+                .forever()
+                .for_each(|signal| listening.record(signal))
+        });
         Ok(Unwound(Holding {
             heard,
             handle,

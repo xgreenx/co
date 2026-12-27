@@ -2,21 +2,58 @@
 //! Each is one line of the mailroom's log, written under its lock after the check that the ask is still the
 //! member's and open, so two resolutions of one ask never both land.
 
-use co_core::company::OWNER_WORD;
-use co_core::{At, MemberName, PullRequestRef, Refusal, WordId};
-use co_store::called::called;
-use co_store::roster::Directory;
+use co_core::{
+    At,
+    MemberName,
+    PullRequestRef,
+    Refusal,
+    WordId,
+    company::OWNER_WORD,
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+};
 
-use crate::answer::{Answer, Asking};
-use crate::envelope::{Kind, MessageId, Outgoing, SentTo};
-use crate::files::Attached;
-use crate::members::Reach;
-use crate::messages::WatcherNotice;
-use crate::messages::mailroom::{Line, Mailroom};
-use crate::messages::record::{Parked, Record, Sent, Until, Wake};
-use crate::msg::answer_files::AnswerFiles;
-use crate::queue::{Resolve, ResolveRoute, Resolved};
-use crate::send::{Resolves, Sending};
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::{
+        Kind,
+        MessageId,
+        Outgoing,
+        SentTo,
+    },
+    files::Attached,
+    members::Reach,
+    messages::{
+        WatcherNotice,
+        mailroom::{
+            Line,
+            Mailroom,
+        },
+        record::{
+            Parked,
+            Record,
+            Sent,
+            Until,
+            UntilError,
+            Wake,
+        },
+    },
+    msg::answer_files::AnswerFiles,
+    queue::{
+        Resolve,
+        ResolveRoute,
+        Resolved,
+    },
+    send::{
+        Resolves,
+        Sending,
+    },
+};
 
 /// The `queue.resolve` answer.
 #[derive(Clone)]
@@ -50,7 +87,11 @@ impl Answer<ResolveRoute> for Resolving {
                     address: to,
                     text,
                     kind: match (notice, ask) {
-                        (true, true) => return Err(Refusal::new("a notice asks nothing back: send one or the other")),
+                        (true, true) => {
+                            return Err(Refusal::new(
+                                "a notice asks nothing back: send one or the other",
+                            ))
+                        }
                         (true, false) => Kind::Notice,
                         (false, true) => Kind::Ask,
                         (false, false) => Kind::Answer,
@@ -59,14 +100,27 @@ impl Answer<ResolveRoute> for Resolving {
                     merge: None,
                 };
                 match answer.address == OWNER_WORD {
-                    true => sending.to_owner(asking, item, answer, self.files.attached(&files, &sending.room)?),
+                    true => sending.to_owner(
+                        asking,
+                        item,
+                        answer,
+                        self.files.attached(&files, &sending.room)?,
+                    ),
                     false => sending.re(asking, item, answer),
                 }
             }
-            Resolve::Hand { item, to, text } => self.sending.hand(asking, item, &to, text).map(Resolved::Sent),
-            Resolve::Park { item, until, reason } => {
-                self.sending.park(asking, item, until, reason).map(Resolved::Parked)
-            }
+            Resolve::Hand { item, to, text } => self
+                .sending
+                .hand(asking, item, &to, text)
+                .map(Resolved::Sent),
+            Resolve::Park {
+                item,
+                until,
+                reason,
+            } => self
+                .sending
+                .park(asking, item, until, reason)
+                .map(Resolved::Parked),
         }
     }
 }
@@ -79,19 +133,34 @@ impl Sending {
     /// no open ask of the caller's, the same message to its address, resolving nothing: it asks nothing back where the
     /// member it goes to sent the caller `item`, and is a new message where not. One that repeats the answer `item` got
     /// is that answer.
-    fn re(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
+    fn re(
+        &self,
+        asking: &Asking,
+        item: MessageId,
+        answer: Outgoing,
+    ) -> Result<Resolved, Refusal> {
         let to = answer.address.as_str();
         let member = asking.member.as_str();
-        let sender = self
-            .room
-            .read(|mailroom| mailroom.inbox(member).ask(item).map(|ask| ask.sender.clone()));
+        let sender = self.room.read(|mailroom| {
+            mailroom
+                .inbox(member)
+                .ask(item)
+                .map(|ask| ask.sender.clone())
+        });
         if let Some(sender) = &sender {
             Reach::reads(sender)?;
         }
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let asker = match sender {
-            Some(sender) => Some(Asker { item, sender, member }.named(&answer.address, directory)?),
+            Some(sender) => Some(
+                Asker {
+                    item,
+                    sender,
+                    member,
+                }
+                .named(&answer.address, directory)?,
+            ),
             // One member's address is the one an answer has, so the same answer sent again is told as a repeat.
             None => match directory.resolve(&answer.address)?.as_slice() {
                 [one] => Some(one.clone()),
@@ -112,7 +181,7 @@ impl Sending {
             own,
             files: Vec::new(),
         });
-        let mut logged = self.send(asking, answer, resolves)?;
+        let mut logged = self.send(asking, answer, resolves, Some(reach))?;
         logged.sent.question = self.room.read(|mailroom| mailroom.question_of(item));
         Ok(match logged.resolved || own {
             true => Resolved::Sent(logged.sent),
@@ -144,7 +213,8 @@ impl Sending {
                     "{item} is no word of the owner's to you, and he reads nothing else"
                 ))
             })?;
-        if let Some(name) = self.answers_instead(asking.member.as_str(), word)? {
+        let (instead, reach) = self.answers_instead(asking.member.as_str(), word)?;
+        if let Some(name) = instead {
             return Err(Refusal::new(format!(
                 "{name} answers {word}, and the owner gets one answer: write to {name} what it should say"
             )));
@@ -155,53 +225,82 @@ impl Sending {
             own: true,
             files,
         };
-        self.send(asking, answer, Some(resolves))
+        self.send(asking, answer, Some(resolves), reach)
             .map(|logged| Resolved::Sent(logged.sent))
     }
 
     /// The name of the member whom `word` asks in `member`'s place; none where it asks `member` or nobody, or where
-    /// whom it asks left the staff or is off.
-    fn answers_instead(&self, member: &str, word: WordId) -> Result<Option<String>, Refusal> {
+    /// whom it asks left the staff or is off. Returns the staff snapshot read when it had to consult it.
+    fn answers_instead(
+        &self,
+        member: &str,
+        word: WordId,
+    ) -> Result<(Option<String>, Option<Reach>), Refusal> {
         let (sent, _) = self.room.read(|mailroom| mailroom.word_lines(word));
-        let sent = sent.iter().map(Line::message).collect::<Result<Vec<Sent>, _>>()?;
+        let sent = sent
+            .iter()
+            .map(Line::message)
+            .collect::<Result<Vec<Sent>, _>>()?;
         let asked: Vec<&str> = sent
             .iter()
             .filter(|sent| !sent.notice)
             .flat_map(|sent| sent.to.iter().map(String::as_str))
             .collect();
         if asked.contains(&member) {
-            return Ok(None);
+            return Ok((None, None));
         }
-        let directory = self.staff.reach()?.directory;
-        let answers =
-            |asked: &&str| directory.left(asked).is_none() && self.limits.off(directory.label(asked)).is_none();
-        Ok(asked
+        let reach = self.staff.reach()?;
+        let directory = &reach.directory;
+        let limits = &self.settings.now().limits;
+        let answers = |asked: &&str| {
+            directory.left(asked).is_none()
+                && limits.off(directory.label(asked)).is_none()
+        };
+        let instead = asked
             .into_iter()
             .find(answers)
-            .map(|asked| directory.label(asked).to_owned()))
+            .map(|asked| directory.label(asked).to_owned());
+        Ok((instead, Some(reach)))
     }
 
     /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
-    fn wrote(&self, asker: &str, item: MessageId, member: &str, directory: &Directory) -> Result<bool, Refusal> {
+    fn wrote(
+        &self,
+        asker: &str,
+        item: MessageId,
+        member: &str,
+        directory: &Directory,
+    ) -> Result<bool, Refusal> {
         Ok(self.room.message(item)?.is_some_and(|sent| {
-            sent.reaches(member) && (sent.sender == asker || directory.heir(&sent.sender) == asker)
+            sent.reaches(member)
+                && (sent.sender == asker || directory.heir(&sent.sender) == asker)
         }))
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
     /// Only one standing member of the staff, by name or session, takes it: never a role, the caller itself or the
     /// ask's own sender, whom an answer reaches.
-    fn hand(&self, asking: &Asking, item: MessageId, to: &MemberName, text: String) -> Result<SentTo, Refusal> {
+    fn hand(
+        &self,
+        asking: &Asking,
+        item: MessageId,
+        to: &MemberName,
+        text: String,
+    ) -> Result<SentTo, Refusal> {
         let member = asking.member.as_str();
         let to = to.as_str();
-        let sender = self
-            .room
-            .read(|mailroom| mailroom.open_ask(member, item).map(|ask| ask.sender.clone()))?;
+        let sender = self.room.read(|mailroom| {
+            mailroom
+                .open_ask(member, item)
+                .map(|ask| ask.sender.clone())
+        })?;
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
         let taker = match named.as_slice() {
-            [one] if !directory.is_role(to) && directory.staff.contains_key(one) => one.clone(),
+            [one] if !directory.is_role(to) && directory.staff.contains_key(one) => {
+                one.clone()
+            }
             _ => {
                 return Err(Refusal::new(format!(
                     "{to} names no one member of the staff: hand {item} to a member by name"
@@ -229,26 +328,29 @@ impl Sending {
             own: false,
             files: Vec::new(),
         };
-        self.send(asking, handed, Some(resolves)).map(|logged| logged.sent)
+        self.send(asking, handed, Some(resolves), Some(reach))
+            .map(|logged| logged.sent)
     }
 
-    /// The caller's ask `item` parked until `until`, for `reason`: out of its queue until the event comes. A moment
-    /// that has passed parks nothing, nor an answer that has come, nor the answer to a message that asks none or to the
+    /// The caller's ask `item` parked until `until`, for `reason`: out of its queue until the event comes. A time
+    /// parks nothing, nor an answer that has come, nor the answer to a message that asks none or to the
     /// ask itself. A pull request is read again once the park stands, so one that settled meanwhile returns the ask.
     /// What a plan's row can wait for beside these, the daemon judges once the park stands. A member that asked it hears
     /// the reason and until when, so that it goes on with something else.
-    fn park(&self, asking: &Asking, item: MessageId, until: Until, reason: String) -> Result<Until, Refusal> {
+    fn park(
+        &self,
+        asking: &Asking,
+        item: MessageId,
+        until: Until,
+        reason: String,
+    ) -> Result<Until, Refusal> {
         if reason.trim().is_empty() {
             return Err(Refusal::new("a park needs its reason: why the ask waits"));
         }
         self.check(&reason)?;
         let at = self.now();
-        if let Until::Time(moment) = until
-            && moment <= at
-        {
-            return Err(Refusal::new(format!(
-                "{moment} has passed: park {item} until a later moment"
-            )));
+        if let Until::Past(time) = until {
+            return Err(Refusal::from(UntilError(time)));
         }
         // Read before the park logs, outside the room's lock: a webhook after the park returns the ask, and the
         // daemon's start reads every PR an ask waits on.
@@ -262,8 +364,8 @@ impl Sending {
                 }
                 Err(e) => {
                     return Err(Refusal::new(format!(
-                        "{pr} did not read on GitHub, so a park until it might never return: {e}; park {item} \
-                         until a moment instead"
+                        "{pr} did not read on GitHub, so a park until it might never return: {e}; park \
+                         {item} again once GitHub answers"
                     )));
                 }
             }
@@ -280,7 +382,7 @@ impl Sending {
                 }
                 if mailroom.awaited(answered) == item {
                     return Err(Refusal::new(format!(
-                        "{item} would wait for its own answer: park it until another ask's answer, a PR or a moment"
+                        "{item} would wait for its own answer: park it until another ask's answer or a PR"
                     )));
                 }
                 if !mailroom.asks_answer(answered) {
@@ -347,7 +449,11 @@ impl Sending {
 impl Resolves {
     /// Whether the ask it names is an open one of `member`'s, which the message then resolves. An answer to any other
     /// message resolves nothing; a hand of one is refused.
-    pub(crate) fn holds(&self, mailroom: &Mailroom, member: &str) -> Result<bool, Refusal> {
+    pub(crate) fn holds(
+        &self,
+        mailroom: &Mailroom,
+        member: &str,
+    ) -> Result<bool, Refusal> {
         match mailroom.open_ask(member, self.id) {
             Err(_) if self.answers.is_some() => Ok(false),
             ask => ask.map(|_| true),
@@ -369,8 +475,8 @@ impl Asker<'_> {
             heir if heir == self.member => self.sender.as_str(),
             heir => heir,
         };
-        let left =
-            directory.former.contains_key(&self.sender) && (to == self.sender || to == directory.label(&self.sender));
+        let left = directory.former.contains_key(&self.sender)
+            && (to == self.sender || to == directory.label(&self.sender));
         if !left {
             let named = directory.resolve(to)?;
             if named != [asker] {

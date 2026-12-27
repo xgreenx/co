@@ -1,15 +1,39 @@
 //! How often GitHub is read for the checks at a PR's head, over the events of its CI.
 
-use co_core::{Clock as _, PullRequestRef, SystemClock};
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Ci, Gh};
-use co_messages::messages::room::{Part, Room};
-use co_watch::event::GitHubEvent;
-use co_watch::headchecks::HeadChecks;
-use co_watch::hook::Kind;
-use jiff::{SignedDuration, Timestamp};
-use std::slice;
-use std::sync::Arc;
+use co_core::{
+    Clock as _,
+    PullRequestRef,
+    SystemClock,
+};
+use co_fixtures::github::{
+    Answer,
+    FakeGitHub,
+    SIGNED_OFF,
+    ScriptedGh,
+    ci_at,
+};
+use co_github::{
+    Answers,
+    Ci,
+    Gh,
+};
+use co_messages::messages::room::{
+    Part,
+    Room,
+};
+use co_watch::{
+    event::GitHubEvent,
+    headchecks::HeadChecks,
+    hook::Kind,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use std::{
+    slice,
+    sync::Arc,
+};
 
 const PR: &str = "https://github.com/acme-labs/engine/pull/41";
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -17,8 +41,6 @@ const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const RUNNING: &str = include_str!("headchecks/running.json");
 const RED: &str = include_str!("headchecks/red.json");
 const ENDED: &str = include_str!("headchecks/ended.json");
-/// One check of an app passed, and no workflow was made.
-const SIGNED_OFF: &str = include_str!("headchecks/signed-off.json");
 
 /// The checks of [`PR`], and the `gh` that answers for GitHub.
 struct Asked {
@@ -33,7 +55,11 @@ impl Asked {
         let script = ScriptedGh::new(answers);
         let room = Arc::new(Room::opening());
         let checks = HeadChecks::of(Arc::new(script.gh()), Arc::clone(&room));
-        Asked { script, checks, room }
+        Asked {
+            script,
+            checks,
+            room,
+        }
     }
 
     /// GitHub announces `kind` at [`HEAD`], its CI `going` on or not.
@@ -58,7 +84,12 @@ impl Asked {
     fn running(&self) -> [Option<Vec<String>>; 2] {
         let pr = PR.parse().expect("a PR link");
         [(); 2].map(|()| {
-            let read = self.checks.read(slice::from_ref(&pr), Timestamp::UNIX_EPOCH).ok()?;
+            let read = self
+                .checks
+                .read(slice::from_ref(&pr), Timestamp::UNIX_EPOCH)
+                .ok()?
+                .whole()
+                .ok()?;
             Some(read[&pr].running.clone())
         })
     }
@@ -75,7 +106,9 @@ impl Asked {
 #[test]
 fn a_run_of_ci_is_read_at_its_start_at_the_first_red_and_at_its_end() {
     let asked = Asked::of(&[RUNNING, RED, ENDED, RUNNING].map(Answer::ok));
-    let both = |names: &[&str]| [(); 2].map(|()| Some(names.iter().map(ToString::to_string).collect::<Vec<_>>()));
+    let both = |names: &[&str]| {
+        [(); 2].map(|()| Some(names.iter().map(ToString::to_string).collect::<Vec<_>>()))
+    };
     let (goes_on, ended) = (true, false);
     for (events, running, reads) in [
         (vec![], vec!["tests", "lints"], 1),
@@ -152,8 +185,35 @@ fn a_head_without_a_workflow_is_read_again_once_its_wait_ends() {
     ] {
         let read = asked
             .checks
-            .read(slice::from_ref(&pr), now + SignedDuration::from_secs(later));
-        assert_eq!(read.expect("the checks")[&pr].running, running, "after {later} s");
+            .read(slice::from_ref(&pr), now + SignedDuration::from_secs(later))
+            .and_then(Answers::whole);
+        assert_eq!(
+            read.expect("the checks")[&pr].running,
+            running,
+            "after {later} s"
+        );
         assert_eq!(asked.reads(), reads, "after {later} s");
     }
+}
+
+/// Break: fail the read for all, or leave the request that was not read out as one that GitHub does not show.
+#[test]
+fn a_paused_accounts_checks_are_named_as_unread_beside_the_others() {
+    let elsewhere = "https://github.com/elsewhere/shop/pull/3";
+    let mut github = FakeGitHub::default();
+    for url in [PR, elsewhere] {
+        github
+            .ci
+            .insert(url.to_owned(), ci_at(HEAD, None, "work", "main"));
+    }
+    github.paused.insert("elsewhere".to_owned());
+    let checks = HeadChecks::of(Arc::new(github), Arc::new(Room::opening()));
+    let prs =
+        [PR, elsewhere].map(|url| url.parse::<PullRequestRef>().expect("a PR link"));
+    let (told, unread) = checks
+        .read(&prs, SystemClock.now())
+        .expect("a part")
+        .apart();
+    assert_eq!(told.into_keys().collect::<Vec<_>>(), prs[..1]);
+    assert_eq!(unread.prs().collect::<Vec<_>>(), [&prs[1]]);
 }

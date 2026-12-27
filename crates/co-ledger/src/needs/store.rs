@@ -1,18 +1,39 @@
 //! The board's sections the company's store answers: questions and blockers addressed to the owner, and our PRs with
 //! their approvals in.
 
-use co_core::company::BOARD_ACCOUNTS;
-use co_core::{At, PullRequestRef, pattern};
-use co_store::roster::Roster;
-use co_store::store::ReadStore;
-use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
+use co_core::{
+    At,
+    PullRequestRef,
+    company::BOARD_ACCOUNTS,
+    pattern,
+};
+use co_store::{
+    roster::Roster,
+    store::ReadStore,
+    task::{
+        NoCarry,
+        Task,
+        TaskFile,
+        Tasks,
+        Who,
+    },
+};
 use jiff::Timestamp;
-use regex::{Captures, Regex};
+use regex::{
+    Captures,
+    Regex,
+};
 use serde::Serialize;
-use std::fmt;
-use std::sync::LazyLock;
+use std::{
+    fmt,
+    sync::LazyLock,
+};
 
-use super::{ANSWERED, NeedsError};
+use super::{
+    ANSWERED,
+    NeedsError,
+};
+use crate::gripes::Minutes;
 
 /// A question's heading, which starts its section.
 static SECTION: LazyLock<Regex> = pattern!(r"(?m)^## ");
@@ -123,10 +144,14 @@ impl Question {
                 project,
                 task: task.id.clone(),
                 task_title: task.title.clone(),
-                what: section.lines().next().map_or("", |line| line.trim()).to_owned(),
+                what: section
+                    .lines()
+                    .next()
+                    .map_or("", |line| line.trim())
+                    .to_owned(),
                 situation: situation[1].trim().to_owned(),
-                choice: field(CHOICE.captures(section)),
-                example: field(EXAMPLE.captures(section)),
+                choice: CHOICE.captures(section).field(),
+                example: EXAMPLE.captures(section).field(),
                 since: At::from(added),
             });
         }
@@ -141,7 +166,8 @@ impl Question {
                 task: task.id.clone(),
                 task_title: task.title.clone(),
                 what: format!("{}: {}", blocker.body.id, blocker.body.what),
-                situation: details.map_or_else(String::new, |details| details.why.clone()),
+                situation: details
+                    .map_or_else(String::new, |details| details.why.clone()),
                 choice: choice.trim_matches([';', ' ']).to_owned(),
                 example: String::new(),
                 since: blocker.at,
@@ -151,9 +177,16 @@ impl Question {
     }
 }
 
-/// The text a line's pattern captured, trimmed; empty when the line is missing.
-fn field(found: Option<Captures<'_>>) -> String {
-    found.map_or(String::new(), |found| found[1].trim().to_owned())
+/// The one field that a pattern caught.
+trait Field {
+    /// The text a line's pattern captured, trimmed; empty when the line is missing.
+    fn field(self) -> String;
+}
+
+impl Field for Option<Captures<'_>> {
+    fn field(self) -> String {
+        self.map_or(String::new(), |found| found[1].trim().to_owned())
+    }
 }
 
 /// An open PR with every required approval in: since when nothing was written on it, and the names of the team leads
@@ -178,7 +211,7 @@ impl Approved {
     pub fn listed(tasks: &[&Task], roster: &Roster) -> Vec<Approved> {
         let mut listed = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
-            for pr in task.prs.keys() {
+            for pr in task.linked_prs() {
                 let mut carry = NoCarry;
                 let mut turns = task.turns(&mut carry);
                 let Ok(turn) = turns.turn(pr);
@@ -188,7 +221,7 @@ impl Approved {
                 let Ok(leads) = turns.leads(pr);
                 let leads = leads
                     .into_iter()
-                    .map(|member| Approved::name(task, roster, member))
+                    .map(|member| task.name_of(member, roster).to_owned())
                     .collect();
                 listed.push(Approved {
                     pr: pr.clone(),
@@ -203,26 +236,11 @@ impl Approved {
         listed
     }
 
-    /// `member`'s name on `task`, else on the staff, else its session.
-    fn name(task: &Task, roster: &Roster, member: &str) -> String {
-        match task.names.get(member).filter(|name| !name.is_empty()) {
-            Some(name) => name.clone(),
-            None => roster
-                .by_session(member)
-                .map_or(member.to_owned(), |staff| staff.name.clone()),
-        }
-    }
-
-    /// How long it has waited at `now`: "2 h 10 min", "40 min".
-    pub fn waited(&self, now: At) -> String {
-        let minutes = Timestamp::from(now)
+    /// How long it has waited at `now`.
+    pub fn waited(&self, now: At) -> Minutes {
+        Timestamp::from(now)
             .duration_since(Timestamp::from(self.since))
-            .as_mins();
-        let (hours, minutes) = (minutes.div_euclid(60), minutes.rem_euclid(60));
-        match hours {
-            0 => format!("{minutes} min"),
-            _ => format!("{hours} h {minutes} min"),
-        }
+            .into()
     }
 }
 

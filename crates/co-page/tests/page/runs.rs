@@ -1,17 +1,61 @@
-//! `page.runs`: which requests and runs it shows, what it says of a hidden one, and how often it reads a run.
+//! The topic `runs` of `page.stream`: which requests and runs it shows, what it says of a hidden one, and how often it
+//! reads a run.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{At, Clock as _, MemberName, PrState, Refusal, TaskId};
-use co_fixtures::github::ci_at;
-use co_fixtures::tasks::{HEAD, Stopped, linked};
-use co_github::{CheckStands, HeadCheck, Login, Outcome};
-use co_page::runs::{How, KnownChecks, QueuedRun, RecentRuns, RunEnd, RunQueue, Stands, TestRuns, ToldChecks};
-use co_run::{End, Entry, Lane, Out, State, What};
+use co_core::{
+    At,
+    Clock as _,
+    MemberName,
+    PrState,
+    Refusal,
+    TaskId,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    github::ci_at,
+    tasks::{
+        HEAD,
+        Stopped,
+        linked,
+    },
+};
+use co_github::{
+    CheckStands,
+    HeadCheck,
+    Login,
+    Outcome,
+};
+use co_page::runs::{
+    How,
+    KnownChecks,
+    QueuedRun,
+    RecentRuns,
+    RunEnd,
+    RunQueue,
+    Stands,
+    TestRuns,
+    ToldChecks,
+};
+use co_run::{
+    End,
+    Entry,
+    Lane,
+    Out,
+    State,
+    What,
+};
 use jiff::SignedDuration;
 
-use crate::day::{HIDDEN, OPEN, Page, settled};
+use crate::day::{
+    HIDDEN,
+    OPEN,
+    Page,
+    settled,
+};
 
 /// The moment `minutes` before the stopped clock's.
 fn ago(minutes: i64) -> At {
@@ -54,19 +98,43 @@ struct Queue {
 }
 
 impl RunQueue for Queue {
-    fn runs(&self, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
-        let runs: Vec<(Entry, State)> = self.runs.iter().filter(|run| asked(run.0.id)).cloned().collect();
+    fn runs(
+        &self,
+        from: u64,
+        asked: &dyn Fn(u64) -> bool,
+    ) -> Result<Vec<(Entry, State)>, Refusal> {
+        let named = |run: &&(Entry, State)| run.0.id >= from && asked(run.0.id);
+        let runs: Vec<(Entry, State)> = self.runs.iter().filter(named).cloned().collect();
         self.read
             .lock()
             .expect("the numbers")
             .extend(runs.iter().map(|run| run.0.id));
         Ok(runs)
     }
+
+    fn begins(&self, since: At) -> Result<u64, Refusal> {
+        let wanted =
+            |(entry, state): &&(Entry, State)| state.open() || entry.added >= since;
+        let next = self.runs.iter().map(|(entry, _)| entry.id + 1).max();
+        let begins = self
+            .runs
+            .iter()
+            .filter(wanted)
+            .map(|(entry, _)| entry.id)
+            .min();
+        Ok(begins.or(next).unwrap_or_default())
+    }
 }
 
 /// The run `id` of dev-1 for `task`, which `state` tells of, asked for an hour ago; it had its turn, and an end by
 /// itself, at `started` and `ended`.
-fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>) -> (Entry, State) {
+fn run(
+    id: u64,
+    task: &str,
+    state: State,
+    started: Option<At>,
+    ended: Option<At>,
+) -> (Entry, State) {
     let end = match &state {
         State::Ended(end) => Some(end.clone()),
         _ => None,
@@ -74,6 +142,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
     let what = What {
         owner: "dev-1".into(),
         task: Some(task.parse().expect("a task")),
+        row: None,
         repo: Some("acme/shop".parse().expect("a repository")),
         clone: "/work/shop".into(),
         folder: "".into(),
@@ -85,7 +154,10 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         alone: false,
         mac: None,
         server: None,
+        public: false,
         part: None,
+        in_turn: None,
+        github: None,
     };
     let entry = Entry {
         v: 1,
@@ -95,6 +167,8 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         process: None,
         started,
         place: None,
+        quiet: false,
+        slow_server: None,
         shut: None,
         ended,
         end,
@@ -172,7 +246,11 @@ fn an_open_request_shows_its_checks_as_last_read() {
             told(HIDDEN, 1, &goes),
             told(merged, 1, &goes),
             told("https://github.com/acme/shop/pull/11", 181, &goes),
-            told("https://github.com/acme/shop/pull/12", 1, &[("tests", over(200))]),
+            told(
+                "https://github.com/acme/shop/pull/12",
+                1,
+                &[("tests", over(200))],
+            ),
         ],
         Vec::new(),
     );
@@ -180,14 +258,20 @@ fn an_open_request_shows_its_checks_as_last_read() {
     let [request] = requests.as_slice() else {
         panic!("one request: {requests:?}")
     };
-    assert_eq!((request.pr.number, &request.read), (9, &ago(1)));
-    assert_eq!(request.owner.as_ref().map(MemberName::as_str), Some("dev-1"));
-    assert_eq!(request.task.as_ref().map(TaskId::as_str), Some("T-0001"));
+    assert_eq!((request.tested.pr.number, &request.read), (9, &ago(1)));
     assert_eq!(
-        request.title.as_ref().map(|title| title.as_str()),
+        request.tested.owner.as_ref().map(MemberName::as_str),
+        Some("dev-1")
+    );
+    assert_eq!(
+        request.tested.task.as_ref().map(TaskId::as_str),
+        Some("T-0001")
+    );
+    assert_eq!(
+        request.tested.title.as_ref().map(|title| title.as_str()),
         Some("Show this year's prices")
     );
-    let shown = request.checks.iter().map(|check| {
+    let shown = request.tested.checks.iter().map(|check| {
         let name = check.name.as_ref().map(|name| name.as_str());
         (name, check.stands, check.since, check.ended)
     });
@@ -213,8 +297,8 @@ fn a_request_is_through_once_what_its_base_requires_passed() {
         told.ci.opener = Login::from("someone");
         let tests = page.tests(vec![told], Vec::new());
         let request = tests.answer().requests.remove(0);
-        assert_eq!(request.title, None);
-        request.through
+        assert_eq!(request.tested.title, None);
+        request.tested.through
     };
     assert!(request(&["ci"], &["lints", "ci"]));
     assert!(!request(&["ci"], &["lints"]));
@@ -287,12 +371,26 @@ fn a_run_tells_how_it_ended() {
         over(4, End::Answered("passed on GitHub".into()), 10),
         over(5, End::Moved, 9),
         run(6, "T-0001", out, None, None),
-        run(7, "T-0001", State::Died { building: false }, Some(ago(7)), None),
+        run(
+            7,
+            "T-0001",
+            State::Died { building: false },
+            Some(ago(7)),
+            None,
+        ),
     ];
     let tests = page.tests(Vec::new(), runs);
     let here = tests.here();
     let ends = here.into_iter().map(|run| (run.id, run.ended));
-    let end = |id, how, minutes| (id, Some(RunEnd { at: ago(minutes), how }));
+    let end = |id, how, minutes| {
+        (
+            id,
+            Some(RunEnd {
+                at: ago(minutes),
+                how,
+            }),
+        )
+    };
     assert_eq!(
         Vec::from_iter(ends),
         [
@@ -310,7 +408,15 @@ fn a_run_tells_how_it_ended() {
 #[test]
 fn the_newest_ends_are_told() {
     let page = Page::open();
-    let over = |id| run(id, "T-0001", State::Ended(End::Passed), Some(ago(3)), Some(ago(2)));
+    let over = |id| {
+        run(
+            id,
+            "T-0001",
+            State::Ended(End::Passed),
+            Some(ago(3)),
+            Some(ago(2)),
+        )
+    };
     let last = u64::try_from(TestRuns::ENDED).expect("a number") + 3;
     let waits = run(1, "T-0001", State::Waiting, None, None);
     let long = run(
@@ -320,8 +426,16 @@ fn the_newest_ends_are_told() {
         Some(ago(50)),
         Some(ago(1)),
     );
-    let runs = [waits, long].into_iter().chain((3..=last).map(over)).collect();
-    let told: Vec<u64> = page.tests(Vec::new(), runs).here().iter().map(|run| run.id).collect();
+    let runs = [waits, long]
+        .into_iter()
+        .chain((3..=last).map(over))
+        .collect();
+    let told: Vec<u64> = page
+        .tests(Vec::new(), runs)
+        .here()
+        .iter()
+        .map(|run| run.id)
+        .collect();
     assert_eq!(told, Vec::from_iter([1, 2].into_iter().chain(5..=last)));
 }
 
@@ -331,10 +445,50 @@ fn the_newest_ends_are_told() {
 fn a_run_that_ended_is_read_once() {
     let page = Page::open();
     let runs = vec![
-        run(1, "T-0001", State::Ended(End::Passed), Some(ago(3)), Some(ago(2))),
+        run(
+            1,
+            "T-0001",
+            State::Ended(End::Passed),
+            Some(ago(3)),
+            Some(ago(2)),
+        ),
         run(2, "T-0001", State::Waiting, None, None),
     ];
     let tests = page.tests(Vec::new(), runs);
     assert_eq!(tests.answer(), tests.answer());
     assert_eq!(*tests.queue.read.lock().expect("the numbers"), [1, 2, 2]);
+}
+
+/// The first answer after a start reads no run that ended and was added before the answer's hours. Break: begin at the
+/// queue's first run.
+#[test]
+fn the_first_answer_reads_no_run_that_is_over_for_long() {
+    let page = Page::open();
+    let long_ago = |id| {
+        let (mut entry, state) = run(
+            id,
+            "T-0001",
+            State::Ended(End::Passed),
+            Some(ago(299)),
+            Some(ago(298)),
+        );
+        entry.added = ago(300);
+        (entry, state)
+    };
+    let runs = vec![
+        long_ago(1),
+        long_ago(2),
+        run(
+            3,
+            "T-0001",
+            State::Ended(End::Passed),
+            Some(ago(3)),
+            Some(ago(2)),
+        ),
+        run(4, "T-0001", State::Waiting, None, None),
+    ];
+    let tests = page.tests(Vec::new(), runs);
+    let told: Vec<u64> = tests.here().iter().map(|run| run.id).collect();
+    assert_eq!(told, [3, 4]);
+    assert_eq!(*tests.queue.read.lock().expect("the numbers"), [3, 4]);
 }

@@ -1,7 +1,9 @@
 //! What a scoped thread answered.
 
-use std::panic;
-use std::thread::ScopedJoinHandle;
+use std::{
+    panic,
+    thread::ScopedJoinHandle,
+};
 
 /// A scoped thread's answer, its panic going on in the thread that joins it.
 pub trait ScopedAnswer<T> {
@@ -11,6 +13,7 @@ pub trait ScopedAnswer<T> {
 
 impl<T> ScopedAnswer<T> for ScopedJoinHandle<'_, T> {
     fn joined(self) -> T {
-        self.join().unwrap_or_else(|panicked| panic::resume_unwind(panicked))
+        self.join()
+            .unwrap_or_else(|panicked| panic::resume_unwind(panicked))
     }
 }

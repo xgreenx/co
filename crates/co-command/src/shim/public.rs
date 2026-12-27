@@ -1,27 +1,59 @@
-//! What a gh call writes in a repository strangers read: the search `build/names.sh` runs on
-//! its words and files before gh does, and any name, id or credential it finds stops the call. A search that cannot
-//! run stops it too.
+//! What a gh call writes in a repository strangers read: its words and files are searched before gh sends them, and any
+//! name, id or credential found stops the call. A search that cannot run stops it too.
 
-use std::fs::File;
-use std::io::{Read, Seek};
-use std::path::{Path, PathBuf};
+use std::{
+    fs::File,
+    io::{
+        Read,
+        Seek,
+    },
+    path::Path,
+};
 
-use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::{Build, Command, CommandRunner, Repo, RepoError, System};
+use co_core::{
+    Build,
+    Home,
+    Repo,
+    RepoError,
+    company::PUBLIC_REPOSITORIES,
+};
 
-use super::upload::{Content, Upload};
-use super::{GhCall, Shim, ShimError, Source, TIMEOUT};
-use crate::args::{API_VALUED, Flag};
+use super::{
+    GhCall,
+    Shim,
+    ShimError,
+    Source,
+    body::Said,
+    upload::{
+        Content,
+        Upload,
+    },
+};
+use crate::{
+    args::{
+        API_VALUED,
+        Flag,
+    },
+    names::{
+        Going,
+        Names,
+    },
+};
 
 /// The repositories strangers read, and the search each text written there passes.
 #[derive(Clone, Debug)]
 pub struct Public {
     /// The repositories.
     repos: Vec<Repo>,
-    /// The program that searches: `<search> text` reads a text on standard input, exits 0 when it finds nothing and
-    /// prints what it finds.
-    search: PathBuf,
+    /// The company's settings, which hold what names it.
+    build: Build,
+    /// The owner's home, with their skills and git's settings.
+    home: Home,
 }
+
+/// The word that starts each GraphQL operation that writes. A document has no other spelling of it: GraphQL reads escapes
+/// in its texts alone.
+const MUTATION: &str = "mutation";
 
 /// The long flags of a gh command that name a file it sends the text of.
 const FILES: [&str; 3] = ["--body-file", "--notes-file", "--recover"];
@@ -37,6 +69,8 @@ struct Sent {
     words: Vec<String>,
     /// What the call reads.
     files: Vec<Source>,
+    /// What it reads as the whole body of a `gh api` call.
+    bodies: Vec<Source>,
 }
 
 impl Sent {
@@ -54,10 +88,13 @@ impl Sent {
             } else if fields {
                 sent.field(Flag::of(arg), &mut rest);
             } else if let Some(attached) = Sent::file_flag(arg) {
-                let file = attached.or_else(|| rest.next().cloned()).unwrap_or_default();
+                let file = attached
+                    .or_else(|| rest.next().cloned())
+                    .unwrap_or_default();
                 sent.files.push(Source::named(file));
             } else {
-                sent.words.push(arg.strip_prefix("-R").unwrap_or(arg).to_owned());
+                sent.words
+                    .push(arg.strip_prefix("-R").unwrap_or(arg).to_owned());
             }
         }
         sent
@@ -70,9 +107,12 @@ impl Sent {
             self.words.push(flag.name);
             return;
         }
-        let value = flag.value.or_else(|| rest.next().cloned()).unwrap_or_default();
+        let value = flag
+            .value
+            .or_else(|| rest.next().cloned())
+            .unwrap_or_default();
         match (flag.name.as_str(), value.split_once("=@")) {
-            ("--input", _) => self.files.push(Source::named(value)),
+            ("--input", _) => self.bodies.push(Source::named(value)),
             ("-F" | "--field", Some((key, file))) if !key.contains('=') => {
                 self.words.push(key.to_owned());
                 self.files.push(Source::named(file.to_owned()));
@@ -103,26 +143,24 @@ impl Sent {
 }
 
 impl Public {
-    /// `repos`, whose texts `search` reads.
-    pub fn new(repos: Vec<Repo>, search: impl Into<PathBuf>) -> Public {
-        Public {
-            repos,
-            search: search.into(),
-        }
+    /// `repos`, whose texts are searched for the company of `build`, whose owner's home is `home`.
+    pub fn new(repos: Vec<Repo>, build: Build, home: Home) -> Public {
+        Public { repos, build, home }
     }
 
-    /// Those of the company's settings, searched by the program in `build`; none where the settings list none.
-    pub fn of(build: &Build) -> Result<Option<Public>, RepoError> {
-        let repos: Vec<Repo> = PUBLIC_REPOSITORIES
+    /// Those of the company's settings, searched for the company of `build` and the owner of `home`; none where the
+    /// settings list none.
+    pub fn of(build: &Build, home: &Home) -> Result<Option<Public>, RepoError> {
+        let repos = Public::repos()?;
+        Ok((!repos.is_empty()).then(|| Public::new(repos, build.clone(), home.clone())))
+    }
+
+    /// The repositories that the company's settings list.
+    pub(crate) fn repos() -> Result<Vec<Repo>, RepoError> {
+        PUBLIC_REPOSITORIES
             .iter()
             .map(|repo| repo.parse())
-            .collect::<Result<_, _>>()?;
-        Ok((!repos.is_empty()).then(|| Public::new(repos, build.path().join("names.sh"))))
-    }
-
-    /// Whether `repo` is one of them.
-    pub(crate) fn holds(&self, repo: &Repo) -> bool {
-        self.repos.contains(repo)
+            .collect()
     }
 
     /// Whether a call that writes to `repo` writes in one of them: by its name or its link there, by a repository its
@@ -156,9 +194,8 @@ impl Shim<'_> {
     }
 
     /// Refuses `call`, a write to a repository of `public`, when the search finds something in what it sends or cannot
-    /// run. `input` is the standard input already read, else it is read from `stdin`
-    /// where the call takes it; either way
-    /// gh reads it from its start.
+    /// run. A GraphQL call that nowhere says `mutation` only reads, and shows its words to nobody. `input` is the standard
+    /// input already read, else it is read from `stdin` where the call takes it; either way gh reads it from its start.
     pub(crate) fn screen(
         &self,
         public: &Public,
@@ -167,16 +204,21 @@ impl Shim<'_> {
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
         let (sent, input) = self.sent(call, input, stdin)?;
-        let search = [public.search.display().to_string(), "text".to_owned()];
-        let command = Command::new(search, TIMEOUT).env(self.env.clone().real()).input(sent);
-        let done = System::default().run(&command)?;
-        if done.succeeded() {
+        let sent = String::from_utf8_lossy(&sent);
+        if call.graphql() && !sent.contains(MUTATION) {
             return Ok(input);
         }
-        Err(ShimError::Public { said: done.said() })
+        let names = Names::of(&public.build, &public.home, self.env.clone().real())?;
+        let finds = names.text(&sent);
+        match finds.is_empty() {
+            true => Ok(input),
+            false => Err(ShimError::Public {
+                said: names.told(&finds, Going::Said),
+            }),
+        }
     }
 
-    /// What `call` sends, its words and files, and the standard input that gh then reads: `input`, already read, or
+    /// What `call` sends, its words and files, each text of a JSON body once more as GitHub reads it, and the standard input that gh then reads: `input`, already read, or
     /// what `stdin` holds where the call takes it.
     pub(crate) fn sent(
         &self,
@@ -184,7 +226,11 @@ impl Shim<'_> {
         mut input: Option<File>,
         stdin: &mut impl Read,
     ) -> Result<(Vec<u8>, Option<File>), ShimError> {
-        let Sent { mut words, files } = Sent::of(call);
+        let Sent {
+            mut words,
+            files,
+            bodies,
+        } = Sent::of(call);
         for upload in Upload::all(call, Path::new(self.cwd)) {
             let (name, text) = match upload.content(self) {
                 Content::NoFile => (upload.word(), None),
@@ -197,26 +243,51 @@ impl Shim<'_> {
         let mut sent = words.join("\n").into_bytes();
         for file in files {
             sent.push(b'\n');
-            match file {
-                Source::Argument(said) => sent.extend(said.into_bytes()),
-                Source::File(name) => {
-                    sent.extend(
-                        self.body_file(&name)
-                            .ok_or_else(|| ShimError::Unsearched(name.clone()))?,
-                    );
-                }
-                Source::Input => {
-                    if let Some(kept) = &mut input {
-                        kept.read_to_end(&mut sent)?;
-                        kept.rewind()?;
-                    } else {
-                        let (kept, bytes) = Shim::keep(tempfile::tempfile()?, stdin)?;
-                        sent.extend(bytes);
-                        input = Some(kept);
-                    }
-                }
+            sent.extend(self.read(file, &mut input, stdin)?);
+        }
+        for body in bodies {
+            let body = self.read(body, &mut input, stdin)?;
+            match Said::of(&body) {
+                Ok(Said(texts)) => sent.extend(
+                    texts
+                        .into_iter()
+                        .flat_map(|text| [text.as_bytes(), b"\n"].concat()),
+                ),
+                // Some routes take a plain text or a file's bytes.
+                Err(_) if !call.graphql() && !Said::opens(&body) => {}
+                Err(error) => return Err(ShimError::Body(error)),
             }
+            sent.push(b'\n');
+            sent.extend(body);
         }
         Ok((sent, input))
+    }
+
+    /// The bytes of `source`; the standard input stays in `input` for gh.
+    fn read(
+        &self,
+        source: Source,
+        input: &mut Option<File>,
+        stdin: &mut impl Read,
+    ) -> Result<Vec<u8>, ShimError> {
+        match source {
+            Source::Argument(said) => Ok(said.into_bytes()),
+            Source::File(name) => {
+                self.body_file(&name).ok_or(ShimError::Unsearched(name))
+            }
+            Source::Input => match input {
+                Some(kept) => {
+                    let mut bytes = Vec::new();
+                    kept.read_to_end(&mut bytes)?;
+                    kept.rewind()?;
+                    Ok(bytes)
+                }
+                None => {
+                    let (kept, bytes) = Shim::keep(tempfile::tempfile()?, stdin)?;
+                    *input = Some(kept);
+                    Ok(bytes)
+                }
+            },
+        }
     }
 }

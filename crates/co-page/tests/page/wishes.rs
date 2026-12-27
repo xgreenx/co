@@ -1,21 +1,44 @@
 //! `page.wishes`: each wish with its state, read from the rows it names.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, Created};
-use co_page::link::PrLink;
-use co_page::plans::Progress;
-use co_page::wishes::{Kind, Wish, WishList, Wishes};
+use co_core::{
+    Build,
+    Created,
+    daemon::Serves as _,
+};
+use co_page::{
+    link::PrLink,
+    plans::Progress,
+    wishes::{
+        Kind,
+        Wish,
+        WishList,
+        Wishes,
+    },
+};
 use co_shown::Line;
 
-use crate::day::{LIST, Page, created};
-use crate::tasks::plan;
+use crate::{
+    day::{
+        LIST,
+        Page,
+        created,
+    },
+    tasks::plan,
+};
 
 /// The list's two tables, the first of actions, with the lines `actions` and `wishes`.
 fn list(actions: &[&str], wishes: &[&str]) -> String {
-    let lines = |lines: &[&str]| lines.iter().map(|line| format!("| {line} |\n")).collect::<String>();
+    let lines = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|line| format!("| {line} |\n"))
+            .collect::<String>()
+    };
     let actions = lines(actions);
     let wishes = lines(wishes);
     format!(
@@ -65,10 +88,20 @@ fn company() -> Page {
     page
 }
 
-/// The rows of `wish` with their states, then those no plan has.
-fn rows(wish: &Wish) -> (Vec<(&str, Progress)>, Vec<&str>) {
-    let rows = wish.rows.iter().map(|row| (row.row.as_str(), row.state));
-    (rows.collect(), wish.lost.iter().map(|row| row.row.as_str()).collect())
+/// What a wish names.
+trait ItsRows {
+    /// Its rows with their states, then those no plan has.
+    fn rows_and_lost(&self) -> (Vec<(&str, Progress)>, Vec<&str>);
+}
+
+impl ItsRows for Wish {
+    fn rows_and_lost(&self) -> (Vec<(&str, Progress)>, Vec<&str>) {
+        let rows = self.rows.iter().map(|row| (row.row.as_str(), row.state));
+        (
+            rows.collect(),
+            self.lost.iter().map(|row| row.row.as_str()).collect(),
+        )
+    }
 }
 
 /// Break: read the columns by their place, or take every wish for one kind.
@@ -82,17 +115,41 @@ fn a_wish_says_what_it_is_and_which_rows_make_it() {
     let [action, wish] = &wishes[..] else {
         panic!("two wishes")
     };
-    assert_eq!((unread, action.kind, wish.kind), (0, Kind::Action, Kind::Wish));
-    let text = |line: &Option<Line>| line.as_ref().map(|line| line.as_str().to_owned()).unwrap_or_default();
     assert_eq!(
-        (action.wish.as_str(), text(&action.what), text(&action.section)),
+        (unread, action.kind, wish.kind),
+        (0, Kind::Action, Kind::Wish)
+    );
+    let text = |line: &Option<Line>| {
+        line.as_ref()
+            .map(|line| line.as_str().to_owned())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        (
+            action.wish.as_str(),
+            text(&action.what),
+            text(&action.section)
+        ),
         ("Pay", "the till opens".into(), "On the page".into())
     );
     assert_eq!(
-        (wish.number, wish.wish.as_str(), text(&wish.said), text(&wish.section)),
-        (Some(7), "A shelf of books", "23 Dec".into(), "The shop".into())
+        (
+            wish.number,
+            wish.wish.as_str(),
+            text(&wish.said),
+            text(&wish.section)
+        ),
+        (
+            Some(7),
+            "A shelf of books",
+            "23 Dec".into(),
+            "The shop".into()
+        )
     );
-    assert_eq!(rows(wish), (vec![("Shelf", Progress::Waiting)], vec![]));
+    assert_eq!(
+        wish.rows_and_lost(),
+        (vec![("Shelf", Progress::Waiting)], vec![])
+    );
     let link = PrLink {
         owner: "acme".into(),
         repo: "shop".into(),
@@ -112,14 +169,27 @@ fn the_rows_tell_planned_from_in_work_alone() {
         (wish.state.as_str().to_owned(), written)
     };
     let agrees = |state: &str| (state.to_owned(), None);
-    let differs = |state: &str, written: &str| (state.to_owned(), Some(written.to_owned()));
+    let differs =
+        |state: &str, written: &str| (state.to_owned(), Some(written.to_owned()));
     assert_eq!(told("T-0001 Shelf", "planned"), agrees("planned"));
-    assert_eq!(told("T-0001 Cart, Shelf", "planned"), differs("in work", "planned"));
-    assert_eq!(told("T-0001 Till, Shelf", "planned"), differs("in work", "planned"));
-    assert_eq!(told("T-0001 Lamp", "in work"), differs("in work", "in work"));
+    assert_eq!(
+        told("T-0001 Cart, Shelf", "planned"),
+        differs("in work", "planned")
+    );
+    assert_eq!(
+        told("T-0001 Till, Shelf", "planned"),
+        differs("in work", "planned")
+    );
+    assert_eq!(
+        told("T-0001 Lamp", "in work"),
+        differs("in work", "in work")
+    );
     assert_eq!(told("T-0001 Door, Roof", "planned"), agrees("planned"));
     assert_eq!(told("T-0001 Door", "in work"), agrees("in work"));
-    assert_eq!(told("T-0001 Till, Roof", "in work"), differs("in work", "in work"));
+    assert_eq!(
+        told("T-0001 Till, Roof", "in work"),
+        differs("in work", "in work")
+    );
     assert_eq!(told("T-0001 Shelf", "live"), agrees("live"));
     assert_eq!(told("T-0001 Cart", "with him"), agrees("with him"));
     assert_eq!(told("by hand", "in work"), agrees("in work"));
@@ -134,16 +204,22 @@ fn rows_are_found_in_the_list_s_own_words() {
     let named = |row: &str| {
         let line = format!("1 | Something | today | {row} | planned");
         let wish = page.wishes(&[], &[&line]).wishes.remove(0);
-        let (rows, lost) = rows(&wish);
+        let (rows, lost) = wish.rows_and_lost();
         let rows: Vec<String> = rows.into_iter().map(|(row, _)| row.to_owned()).collect();
         let lost: Vec<String> = lost.into_iter().map(str::to_owned).collect();
         (rows.join(" "), lost.join(" "))
     };
     let told = |rows: &str, lost: &str| (rows.to_owned(), lost.to_owned());
     assert_eq!(named("T-0001 Till to Door"), told("Till Shelf Door", ""));
-    assert_eq!(named("T-0001 Cart, its button Till, Cart"), told("Cart Till", ""));
+    assert_eq!(
+        named("T-0001 Cart, its button Till, Cart"),
+        told("Cart Till", "")
+    );
     assert_eq!(named("T-0001 Cart: some words. Not Rows"), told("Cart", ""));
-    assert_eq!(named("T-0001 Cart, Window; idea 10"), told("Cart", "Window"));
+    assert_eq!(
+        named("T-0001 Cart, Window; idea 10"),
+        told("Cart", "Window")
+    );
     assert_eq!(named("T-0001 Cart, P-0013"), told("Cart", ""));
     assert_eq!(named("T-0009 Cart"), told("", "Cart"));
     assert_eq!(named("Cart"), told("", ""));
@@ -157,7 +233,11 @@ fn a_wish_that_names_a_listed_thing_is_missing() {
     page.write(
         "T-0004",
         "plan.md",
-        &plan(&["Ink | dev-1 | open", "Prices | dev-1 | open", "Quill | dev-1 | open"]),
+        &plan(&[
+            "Ink | dev-1 | open",
+            "Prices | dev-1 | open",
+            "Quill | dev-1 | open",
+        ]),
     );
     let Wishes { wishes, .. } = page.wishes(
         &[],
@@ -170,7 +250,12 @@ fn a_wish_that_names_a_listed_thing_is_missing() {
     let [seen] = &wishes[..] else {
         panic!("one wish: {wishes:?}")
     };
-    let ids: Vec<&str> = rows(seen).0.into_iter().map(|(row, _)| row).collect();
+    let ids: Vec<&str> = seen
+        .rows_and_lost()
+        .0
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect();
     assert_eq!((seen.wish.as_str(), ids), ("Seen", vec!["Ink", "Quill"]));
 }
 
@@ -182,6 +267,7 @@ fn a_bare_number_is_a_pull_request_of_the_task_beside_it() {
     let of = |repo: &str| Created {
         title: "Other".into(),
         repos: vec![repo.into()],
+        differs: None,
     };
     page.log("T-0002", 0, "local_manager", of("acme/site").into());
     page.log("T-0003", 0, "local_manager", of("acme/menu").into());
@@ -205,9 +291,18 @@ fn a_bare_number_is_a_pull_request_of_the_task_beside_it() {
 
     let Wishes { wishes, .. } = page.listed().serve(()).expect("an answer");
 
-    let shown = wishes.iter().map(|wish| (wish.wish.as_str(), rows(wish).0.len()));
+    let shown = wishes
+        .iter()
+        .map(|wish| (wish.wish.as_str(), wish.rows_and_lost().0.len()));
     let shown: Vec<_> = shown.collect();
-    assert_eq!(shown, [("By the row", 0), ("Of another", 1), ("Of an unread one", 0)]);
+    assert_eq!(
+        shown,
+        [
+            ("By the row", 0),
+            ("Of another", 1),
+            ("Of an unread one", 0)
+        ]
+    );
 }
 
 /// Break: answer an empty list where the file is gone.
@@ -216,7 +311,11 @@ fn no_list_is_empty_and_a_missing_one_refuses() {
     let page = company();
     assert_eq!(page.listed().serve(()).expect("an answer").wishes, []);
     page.wishes(&[], &[]);
-    fs::remove_file(page.home.path().join("tasks/T-0001/wishes.md")).expect("the list goes");
+    fs::remove_file(page.home.path().join("tasks/T-0001/wishes.md"))
+        .expect("the list goes");
     let refusal = page.listed().serve(()).expect_err("no list");
-    assert!(refusal.to_string().contains("T-0001/wishes.md"), "{refusal}");
+    assert!(
+        refusal.to_string().contains("T-0001/wishes.md"),
+        "{refusal}"
+    );
 }

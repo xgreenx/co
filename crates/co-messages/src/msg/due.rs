@@ -1,20 +1,41 @@
 //! `msg.due`: every member's messages a ring is due for, by id alone, as `co watch`'s ringer asks them. An ask waits
 //! for the mailroom's next record with its lock let go, so the ringer asks again only once something happened.
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::Serves;
-use co_core::{At, Clock, CompanySession, Refusal};
+use co_core::{
+    At,
+    Clock,
+    CompanySession,
+    Refusal,
+    daemon::Serves,
+};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 
-use crate::envelope::{Due, DueAsk, DueRoute, DueSet, Prompting, WaitRoute};
-use crate::members::Staff;
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::Sent;
-use crate::messages::room::Room;
-use crate::msg::window::Window;
+use crate::{
+    envelope::{
+        Due,
+        DueAsk,
+        DueRoute,
+        DueSet,
+        Prompting,
+        WaitRoute,
+    },
+    members::Staff,
+    messages::{
+        mailroom::Mailroom,
+        record::Sent,
+        room::Room,
+    },
+    msg::window::Window,
+};
 
 /// `msg.due`'s answer over the daemon's mailroom, served to any peer of the daemon's socket: the ringer runs as no
 /// member, and the answer holds ids alone, no text or sender.
@@ -47,10 +68,13 @@ impl Ringing {
                 (mailroom.seq() > ask.after || room.served() > ask.served)
                     .then(|| (mailroom.seq(), Self::windows(mailroom, directory)))
             })
-            .unwrap_or_else(|| room.read(|mailroom| (mailroom.seq(), Self::windows(mailroom, directory))));
+            .unwrap_or_else(|| {
+                room.read(|mailroom| (mailroom.seq(), Self::windows(mailroom, directory)))
+            });
         let served = room.served();
         let now = At::from(self.clock.now());
-        let (closed, open): (Vec<_>, Vec<_>) = windows.into_iter().partition(|(_, _, ends)| *ends <= now);
+        let (closed, open): (Vec<_>, Vec<_>) =
+            windows.into_iter().partition(|(_, _, ends)| *ends <= now);
         let opens = open.iter().map(|(_, _, ends)| Timestamp::from(*ends)).min();
         let due = closed
             .into_iter()
@@ -69,7 +93,10 @@ impl Ringing {
     }
 
     /// Each member keyed by a session with lines that prompt, the lines, and when its quiet window ends.
-    fn windows(mailroom: &Mailroom, directory: &Directory) -> Vec<(CompanySession, Vec<Prompting>, At)> {
+    fn windows(
+        mailroom: &Mailroom,
+        directory: &Directory,
+    ) -> Vec<(CompanySession, Vec<Prompting>, At)> {
         mailroom
             .due()
             .into_iter()

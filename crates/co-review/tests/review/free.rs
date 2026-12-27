@@ -1,36 +1,59 @@
 //! The free rows a member can take now, over all open tasks.
 
-use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{DecisionId, Moved, Orbit, PrLinked, PrRow};
-use co_fixtures::pr;
-use co_fixtures::tasks::pull;
-use co_store::roster::Roster;
+use co_core::{
+    Moved,
+    Orbit,
+    PrLinked,
+    PrOutside,
+    PrRow,
+    RowMoved,
+};
+use co_fixtures::{
+    orders::Orders as _,
+    pr,
+    tasks::pull,
+};
+use co_review::company::Took;
+use co_store::roster::{
+    Change,
+    Roster,
+};
+use jiff::Timestamp;
 
-use crate::fixture::{Desk, Outcome, Refused as _};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused as _,
+    also,
+};
 
 /// The head of a plan's table.
-const HEAD: &str = "| row | owner | files | runs in parallel with | state |\n|---|---|---|---|---|\n";
+const HEAD: &str =
+    "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n";
 
 impl Desk {
-    /// Writes the plan of `task`: each of `rows` its label, role, the rows beside it and state.
+    /// Writes the plan of `task`: each of `rows` its label, role, the rows it waits for and state.
     fn frees(&self, task: &str, rows: &[(&str, &str, &str, &str)]) -> Outcome {
         let mut text = HEAD.to_owned();
-        for (label, role, beside, state) in rows {
-            text += &format!("| {label} | free ({role}) | docs/flow.md | {beside} | {state} |\n");
+        for (label, role, after, state) in rows {
+            text += &format!(
+                "| {label} | free ({role}) | docs/flow.md | {after} | {state} | 1 |\n"
+            );
         }
-        Ok(fs::write(self.store().root().join(task).join("plan.md"), text)?)
+        Ok(fs::write(
+            self.store().root().join(task).join("plan.md"),
+            text,
+        )?)
     }
 
-    /// What the member `key` can take, `asked` the decisions the owner took lately.
-    fn free_to(&self, key: &str, asked: &[DecisionId]) -> Outcome<String> {
+    /// What the member `key` can take.
+    fn free_to(&self, key: &str) -> Outcome<String> {
         let roster = Roster::of(self.store())?;
         let co = self.co(key);
         let member = co.standing(&roster)?;
-        Ok(co
-            .free_rows(member, &asked.iter().copied().collect::<BTreeSet<_>>())?
-            .to_string())
+        Ok(co.free_rows(member)?.to_string())
     }
 }
 
@@ -63,12 +86,57 @@ fn the_rows_that_can_start_are_listed_for_their_role_alone() -> Outcome {
         ],
     )?;
     assert_eq!(
-        desk.free_to("dev-a", &[])?,
+        desk.free_to("dev-a")?,
         format!(
             "Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it anew. It is cold today."
         )
     );
-    assert_eq!(desk.free_to("arch-a", &[])?, "No row is free for you now.");
+    assert_eq!(desk.free_to("arch-a")?, "No row is free for you now.");
+    Ok(())
+}
+
+/// Breaks: list a row that has no steps where the company asks for them, or keep it back where it does not; give one along
+/// with a take of another.
+#[test]
+fn a_row_without_steps_is_listed_only_where_nobody_asks_for_them() -> Outcome {
+    let rows = [
+        ("Oven: bake it", "developer", "any", "open"),
+        ("Rack: cool it", "developer", "any", "open"),
+        ("Bell: ring it", "developer", "any", "open"),
+    ];
+    let steps = |desk: &Desk, rows: &[&str]| -> Outcome {
+        let line = |row: &&str| {
+            format!(
+                "{{\"at\":\"2026-07-01T10:00:00+00:00\",\"session\":\"local_lead\",\"row\":\"{row}\",\"kind\":\"written\",\
+                 \"steps\":[\"see it\"]}}\n"
+            )
+        };
+        Ok(fs::write(
+            desk.path("steps.jsonl"),
+            rows.iter().map(line).collect::<String>(),
+        )?)
+    };
+    let listed = |desk: &Desk| -> Outcome<Vec<bool>> {
+        let free = desk.free_to("dev-a")?;
+        Ok(["Oven`", "Rack`", "Bell`"]
+            .map(|row| free.contains(row))
+            .to_vec())
+    };
+    let calm = desk()?;
+    calm.frees(&calm.task, &rows)?;
+    assert_eq!(listed(&calm)?, [true, true, true]);
+
+    let asking = desk()?.asking_steps();
+    asking.frees(&asking.task, &rows)?;
+    assert_eq!(listed(&asking)?, [false, false, false]);
+    steps(&asking, &["Oven", "Rack"])?;
+    assert_eq!(listed(&asking)?, [true, true, false]);
+    let took = asking.co("dev-a").take(&asking.task.parse()?, "Oven")?;
+    assert!(
+        took.joined.iter().all(|row| row.id() != "Bell"),
+        "{:?}",
+        took.joined
+    );
     Ok(())
 }
 
@@ -83,7 +151,11 @@ fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Out
         let oven = ("Oven. bake it", "developer", "any", oven);
         desk.frees(
             task,
-            &[mill, oven, ("Later. bake more", "developer", "after Oven", "open")],
+            &[
+                mill,
+                oven,
+                ("Later. bake more", "developer", "after Oven", "open"),
+            ],
         )
     };
     let refused = || desk.co("dev-a").take(desk.id(), "Mill").refused();
@@ -93,20 +165,24 @@ fn a_row_that_waits_is_neither_listed_nor_taken_until_its_need_has_come() -> Out
         "{}",
         refused()
     );
-    assert_eq!(desk.free_to("dev-a", &[])?, "No row is free for you now.");
+    assert_eq!(desk.free_to("dev-a")?, "No row is free for you now.");
     assert_eq!(
         desk.co("dev-a").take(desk.id(), "Later").refused(),
         format!("row Later of {task} waits for `Oven`.")
     );
 
     rows("done (live)")?;
-    let listed = format!("\nFree for a developer in {task}:\n- co take {task} Later: Later. bake more");
+    let listed = format!(
+        "\nFree for a developer in {task}:\n- co take {task} Later: Later. bake more"
+    );
     assert!(refused().ends_with(&listed), "{}", refused());
     assert_eq!(
-        desk.free_to("dev-a", &[])?,
-        format!("Free for you, the one to take first at the top:\n- `co take {task} Later`: Bake more")
+        desk.free_to("dev-a")?,
+        format!(
+            "Free for you, the one to take first at the top:\n- `co take {task} Later`: Bake more"
+        )
     );
-    desk.co("dev-a").take(desk.id(), "Later")?;
+    desk.co("dev-a").take(desk.id(), also("Later"))?;
     Ok(())
 }
 
@@ -116,32 +192,40 @@ fn a_row_that_names_another_is_listed_last_with_that_member() -> Outcome {
     let desk = desk()?.sharing();
     desk.hire("dev-b", "developer", "claude")?;
     let task = &desk.task;
-    let plan = format!("{HEAD}| A. one | dev-b | a.rs | | open |\n| B. two | free (developer) | b.rs | | open |\n");
+    let plan = format!(
+        "{HEAD}| A. one | dev-b | a.rs | | open | 1 |\n| B. two | free (developer) | b.rs | | open | 1 |\n"
+    );
     fs::write(desk.store().root().join(task).join("plan.md"), plan)?;
     let first = "Free for you, the one to take first at the top:";
     let free = format!("- `co take {task} B`: Two");
-    assert_eq!(desk.free_to("dev-b", &[])?, format!("{first}\n{free}"));
     assert_eq!(
-        desk.free_to("dev-a", &[])?,
-        format!("{first}\n{free}\n- `co take {task} A`: One (It names dev-b, who has not begun it.)")
+        desk.free_to("dev-b")?,
+        "No row is free for you now.",
+        "it has its own"
+    );
+    assert_eq!(
+        desk.free_to("dev-a")?,
+        format!(
+            "{first}\n{free}\n- `co take {task} A`: One (It names dev-b, who has not begun it.)"
+        )
     );
     Ok(())
 }
 
-/// Breaks: list the tasks by their ids, and the one done now comes behind the older; leave the decisions out, and the
-/// row that cites one of them comes last.
+/// Breaks: list the tasks by their ids, and the one done now comes behind the older; or go by the orbits still once the
+/// order of the tasks was written.
 #[test]
-fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> Outcome {
+fn free_rows_go_by_the_orbits_till_the_tasks_have_an_order() -> Outcome {
     let desk = desk()?;
     let (first, second) = (desk.task.clone(), desk.open_task("Another")?);
     desk.frees(
         &first,
         &[
             ("A. one", "developer", "any", "open"),
-            ("B. two, P-0007", "developer", "any", "open"),
+            ("B. two", "developer", "any", "open"),
         ],
     )?;
-    desk.frees(&second, &[("C. three, P-00071", "developer", "any", "open")])?;
+    desk.frees(&second, &[("C. three", "developer", "any", "open")])?;
     desk.write_to(
         &second,
         "manager",
@@ -150,29 +234,41 @@ fn the_rows_the_owner_asked_for_lately_come_first_then_the_company_s_order() -> 
             word: None,
         },
     )?;
-    let taken = |asked: &[DecisionId]| -> Outcome<Vec<String>> {
-        let list = desk.free_to("dev-a", asked)?;
+    let taken = || -> Outcome<Vec<String>> {
+        let list = desk.free_to("dev-a")?;
         let ids = list
             .lines()
             .filter_map(|line| line.strip_prefix("- `co take ")?.split('`').next());
         Ok(ids.map(str::to_owned).collect())
     };
-    let [a, b, c] = [format!("{first} A"), format!("{first} B"), format!("{second} C")];
-    assert_eq!(taken(&[])?, [c.clone(), a.clone(), b.clone()]);
-    assert_eq!(taken(&["P-0007".parse()?])?, [b, c, a]);
+    let [a, b, c] = [
+        format!("{first} A"),
+        format!("{first} B"),
+        format!("{second} C"),
+    ];
+    assert_eq!(taken()?, [c.clone(), a.clone(), b.clone()]);
+
+    desk.store().order_tasks(&[&first, &second]);
+    assert_eq!(taken()?, [a, b, c]);
     Ok(())
 }
 
-/// Break: leave the rows of a task as the plan has them.
+/// Before the first order of a task, the places that moves gave its rows hold. Break: leave them as the plan has them.
 #[test]
 fn a_row_moved_to_an_orbit_is_listed_by_it() -> Outcome {
     let desk = desk()?;
-    let rows = ["Last. one", "Plain. two", "First. three"].map(|label| (label, "developer", "any", "open"));
+    let rows = ["Last. one", "Plain. two", "First. three"]
+        .map(|label| (label, "developer", "any", "open"));
     desk.frees(&desk.task, &rows)?;
     for (row, to) in [("Last", Orbit::Later), ("First", Orbit::Now)] {
-        desk.co("manager").place_row(&desk.task, row, to)?;
+        let moved = RowMoved {
+            row: row.to_owned(),
+            to: Some(to),
+            word: None,
+        };
+        desk.write_as("manager", moved)?;
     }
-    let list = desk.free_to("dev-a", &[])?;
+    let list = desk.free_to("dev-a")?;
     let at = ["First`", "Plain`", "Last`"].map(|row| list.find(row));
     assert!(at.iter().all(Option::is_some) && at.is_sorted(), "{list}");
     Ok(())
@@ -187,20 +283,72 @@ fn a_free_row_with_an_open_request_is_offered_and_taken() -> Outcome {
     desk.frees(task, &[("Oven. bake it", "developer", "any", "open")])?;
     let url = pull(pr!(21));
     let link = PrLinked {
-        url: url.clone(),
+        url: url.clone().into(),
         author: String::new(),
     };
     desk.write_as("arch-a", link)?;
     desk.write_as(
         "arch-a",
         PrRow {
-            url,
+            url: url.into(),
             row: "Oven".into(),
+            beside: Vec::new(),
         },
     )?;
-    let free = format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it");
-    assert_eq!(desk.free_to("dev-a", &[])?, free);
-    let (_, row) = desk.co("dev-a").take(desk.id(), "Oven")?;
+    let free = format!(
+        "Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it"
+    );
+    assert_eq!(desk.free_to("dev-a")?, free);
+    let Took { row, .. } = desk.co("dev-a").take(desk.id(), "Oven")?;
     assert_eq!(row.owner, "dev-a (took; was free (developer))");
+    Ok(())
+}
+
+/// Breaks: hold the review of a request from outside with the products' work; let one go on whose opener is not known, or
+/// that changes files; or let one past a stop of every turn.
+#[test]
+fn a_stop_leaves_the_review_of_a_request_from_outside_to_be_taken() -> Outcome {
+    let row = |id: &str, link: &str, files: &str| {
+        format!(
+            "| {id}: the review of {link} | free (developer) | {files} | any | open | 1 |\n"
+        )
+    };
+    let link = |n: u8| format!("https://github.com/ada/engine/pull/{n}");
+    let rows = [
+        row("Theirs", &link(1), "ada/engine: none, a review"),
+        row("Unknown", &link(2), "ada/engine: none, a review"),
+        row("Builds", &link(1), "ada/engine: src/a.rs"),
+    ];
+    let held = |except: &[&str]| -> Outcome<Desk> {
+        let desk = desk()?;
+        fs::write(desk.path("plan.md"), format!("{HEAD}{}", rows.concat()))?;
+        let outside = PrOutside {
+            url: pull(&link(1)),
+            author: "grace".to_owned(),
+        };
+        desk.write_as("local_lead", outside)?;
+        desk.staff(Change::Held {
+            at: "2026-07-01T10:00:00Z".parse::<Timestamp>()?.into(),
+            entry: "u-1".to_owned(),
+            words: "stop".to_owned(),
+            except: except.iter().map(|&name| name.to_owned()).collect(),
+        })?;
+        Ok(desk)
+    };
+
+    let some = held(&["T-0999"])?;
+    let free = some.free_to("dev-a")?;
+    assert_eq!(
+        ["Theirs`", "Unknown`", "Builds`"].map(|row| free.contains(row)),
+        [true, false, false],
+        "{free}"
+    );
+    let task = some.task.parse()?;
+    assert!(some.co("dev-a").take(&task, "Unknown").is_err());
+    assert!(some.co("dev-a").take(&task, "Builds").is_err());
+    assert_eq!(some.co("dev-a").take(&task, "Theirs")?.row.id(), "Theirs");
+
+    let all = held(&[])?;
+    assert_eq!(all.free_to("dev-a")?, "No row is free for you now.");
     Ok(())
 }

@@ -1,20 +1,56 @@
 //! The store as its branch's last commit has it, read from the main checkout: test_scan's `Snapshot` readers, and the
 //! plan `co plan` last committed, which `co take`, `co unassign` and the gate rest on.
 
-use std::error::Error;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::{
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    os::unix::fs::symlink,
+    path::PathBuf,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Build, Command, CommandRunner, Config, Done, Routing, RunError, System, Whole as _};
-use co_fixtures::Suite;
-use co_fixtures::github::Repo as _;
-use co_fixtures::store::{Clones, git};
-use co_store::roster::Session;
-use co_store::store::{Store, StoreError, Writer, Writers};
-use co_store::task::{NoCarry, TaskFile, Tasks};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Config,
+    Created,
+    Done,
+    Routing,
+    RunError,
+    System,
+    Whole as _,
+};
+use co_fixtures::{
+    Suite,
+    github::Repo as _,
+    store::{
+        Clones,
+        git,
+    },
+};
+use co_store::{
+    roster::Session,
+    store::{
+        Moved,
+        Store,
+        StoreError,
+        Writer,
+        Writers,
+    },
+    task::{
+        NoCarry,
+        TaskFile,
+        Tasks,
+    },
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -61,21 +97,37 @@ impl Branch {
 
     /// A new task's id.
     fn create(&self, title: &str) -> Result<String, Box<dyn Error>> {
-        let writer = Writer {
+        let mut writer = Writer {
             session: &self.manager,
             routing: &self.routing,
             carry: &mut NoCarry,
         };
         Ok(self
             .store
-            .create(title, &["ada/company".into()], writer, &self.build)?
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: title.to_owned(),
+                        repos: vec!["ada/company".into()],
+                        differs: None,
+                    },
+                    "",
+                    writer.again(),
+                    &self.build,
+                )
+            })?
             .id)
     }
 
     /// `text` written as the task's `plan.md` by a write of `kind`: `plan.md` is `co plan`'s.
     fn plan(&self, task_id: &str, text: &str, kind: &str) -> Result<(), StoreError> {
         self.store.write(|write| {
-            write.replace(task_id, TaskFile::Plan, |_| Ok::<_, StoreError>(text.to_owned()), kind)?;
+            write.replace(
+                task_id,
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>(text.to_owned()),
+                kind,
+            )?;
             Ok(())
         })
     }
@@ -108,12 +160,37 @@ fn a_snapshot_reads_the_tasks_its_branch_last_committed() -> Outcome {
     assert_eq!(on_disk.broken.keys().collect::<Vec<_>>(), [&second]);
     let snapshot = branch.store.snapshot()?;
     let committed = snapshot.tasks()?;
-    let ids: Vec<&str> = committed.tasks.iter().map(|task| task.id.as_str()).collect();
+    let ids: Vec<&str> = committed
+        .tasks
+        .iter()
+        .map(|task| task.id.as_str())
+        .collect();
     assert_eq!(
         (ids, committed.broken.len()),
         (vec![first.as_str(), second.as_str()], 0)
     );
     assert_eq!(snapshot.place(), branch.place());
+    Ok(())
+}
+
+/// A log in parts reads whole from the branch too. Break: leave the parts out.
+#[test]
+fn a_log_in_parts_reads_whole_from_the_branch() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("first")?;
+    let whole = branch.store.load(&task)?;
+    let folder = branch.root.join(&task);
+    fs::rename(
+        folder.join("events.jsonl"),
+        folder.join("events-0001.jsonl"),
+    )?;
+    fs::write(folder.join("events.jsonl"), "")?;
+    let paths =
+        ["events.jsonl", "events-0001.jsonl"].map(|name| format!("{task}/{name}"));
+    branch
+        .root
+        .commit_paths(&paths.each_ref().map(String::as_str), "a cut");
+    assert_eq!(branch.store.snapshot()?.load(&task)?, whole);
     Ok(())
 }
 
@@ -135,6 +212,29 @@ fn a_link_or_a_folder_without_a_log_on_the_branch_is_no_task() -> Outcome {
     let snapshot = branch.store.snapshot()?;
     assert_eq!(snapshot.folders()?.into_iter().collect::<Vec<_>>(), [first]);
     assert!(!snapshot.listed("T-0099/events.jsonl")?);
+    Ok(())
+}
+
+/// Files of the branch's commit read at once come as committed, in the order asked, and none for a file it lacks.
+///
+/// Break: read them from the disk, or leave out one of them.
+#[test]
+fn files_of_the_commit_read_at_once_come_as_committed() -> Outcome {
+    let branch = Branch::open()?;
+    let first = branch.create("first")?;
+    let note = format!("{first}/notes.md");
+    fs::write(branch.root.join(&note), "committed\n")?;
+    branch.root.commit_paths(&[&note], "a note");
+    fs::write(branch.root.join(&note), "on disk\n")?;
+    let snapshot = branch.store.snapshot()?;
+    let log = format!("{first}/events.jsonl");
+    let paths = [note, format!("{first}/none.md"), log.clone()];
+    let read = snapshot.read_many(&paths)?;
+    assert_eq!(
+        read,
+        [Some(b"committed\n".to_vec()), None, snapshot.read(&log)?]
+    );
+    assert!(read[2].is_some());
     Ok(())
 }
 
@@ -170,7 +270,53 @@ fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
         "| row | free |\n",
         "a snapshot is the commit it resolved"
     );
-    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | dev-10 |\n");
+    assert_eq!(
+        branch.store.snapshot()?.planned(&task)?,
+        "| row | dev-10 |\n"
+    );
+    Ok(())
+}
+
+/// A way the store's repository moves.
+type Move = fn(&Store) -> Result<Moved, StoreError>;
+
+/// What is committed reads the same wherever the store's commits lie. Break: read the checkout's branch alone, and no
+/// decision finds a task once the store has a repository of its own.
+#[test]
+fn what_is_committed_reads_the_same_from_a_repository_of_the_stores_own() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("planned")?;
+    branch.plan(&task, "| row | free |\n", "plan.md")?;
+    let moves: [Move; 2] = [Store::own_repository, Store::shared_repository];
+    for (n, each) in moves.into_iter().enumerate() {
+        each(&branch.store)?;
+        assert_eq!(branch.store.snapshot()?.load(&task)?.title, "planned");
+        let plan = format!("| row | dev-{n} |\n");
+        branch.plan(&task, &plan, "plan.md")?;
+        assert_eq!(branch.store.snapshot()?.planned(&task)?, plan);
+    }
+    Ok(())
+}
+
+/// Break: take the repository in the store's folder for its record without the checkout's word, and whoever lays one
+/// there decides what is committed.
+#[test]
+fn a_repository_laid_in_the_stores_folder_decides_nothing() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("planned")?;
+    branch.plan(&task, "| row | free |\n", "plan.md")?;
+    fs::rename(branch.root.join(".git"), branch.root.join("aside"))?;
+    git(&branch.root, &["init", "-q", "-b", "tasks"]);
+    git(
+        &branch.root,
+        &["commit", "-q", "--allow-empty", "-m", "forged"],
+    );
+
+    let read = branch.store.snapshot().map(drop);
+    assert!(matches!(read, Err(StoreError::Unnoted { .. })), "{read:?}");
+    fs::remove_dir_all(branch.root.join(".git"))?;
+    fs::rename(branch.root.join("aside"), branch.root.join(".git"))?;
+    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | free |\n");
     Ok(())
 }
 
@@ -188,7 +334,8 @@ fn the_plans_of_all_tasks_take_one_search() -> Outcome {
         branch.plan(task, "| row | free |\n", "plan.md")?;
     }
     let searched = Arc::new(Mutex::new(Vec::new()));
-    let store = Store::branch(&branch.root, Writers::Any, Searches(Arc::clone(&searched)));
+    let store =
+        Store::branch(&branch.root, Writers::Any, Searches(Arc::clone(&searched)));
     let old = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
     for snapshot in [store.snapshot()?, store.snapshot()?] {
         for task in &tasks {
@@ -203,8 +350,14 @@ fn the_plans_of_all_tasks_take_one_search() -> Outcome {
         .iter()
         .map(|task| snapshot.planned(task))
         .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(plans, ["| row | free |\n", "| row | dev-10 |\n", "| row | free |\n"]);
-    assert_eq!(*searched.lock().whole(), [old.clone(), format!("{old}..{new}")]);
+    assert_eq!(
+        plans,
+        ["| row | free |\n", "| row | dev-10 |\n", "| row | free |\n"]
+    );
+    assert_eq!(
+        *searched.lock().whole(),
+        [old.clone(), format!("{old}..{new}")]
+    );
     Ok(())
 }
 
@@ -217,28 +370,12 @@ fn a_branch_set_back_has_the_plans_of_its_own_history() -> Outcome {
     branch.plan(&task, "| row | free |\n", "plan.md")?;
     let old = git(&branch.root, &["rev-parse", "HEAD"]).trim().to_owned();
     branch.plan(&task, "| row | dev-10 |\n", "plan.md")?;
-    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | dev-10 |\n");
+    assert_eq!(
+        branch.store.snapshot()?.planned(&task)?,
+        "| row | dev-10 |\n"
+    );
     git(&branch.root, &["reset", "-q", "--hard", &old]);
     assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | free |\n");
-    Ok(())
-}
-
-/// Plans read ahead are read once for all: their texts ask no git, which here is gone by then.
-#[test]
-fn plans_read_ahead_ask_git_no_more() -> Outcome {
-    let branch = Branch::open()?;
-    let first = branch.create("first")?;
-    let second = branch.create("second")?;
-    branch.plan(&first, "| row | free |\n", "plan.md")?;
-    branch.plan(&second, "| row | mine |\n", "plan.md")?;
-    let snapshot = branch.store.snapshot()?;
-    let tasks = [first.as_str(), second.as_str(), "T-0099"];
-    snapshot.read_ahead(tasks, TaskFile::Plan)?;
-    let main = branch.root.parent().ok_or("a store without its checkout")?;
-    fs::rename(main.join(".git"), main.join("gone"))?;
-    assert_eq!(snapshot.text(&first, TaskFile::Plan)?, "| row | free |\n");
-    assert_eq!(snapshot.text(&second, TaskFile::Plan)?, "| row | mine |\n");
-    assert_eq!(snapshot.text("T-0099", TaskFile::Plan)?, "", "no such task");
     Ok(())
 }
 
@@ -248,7 +385,9 @@ fn a_snapshot_taken_inside_a_write_reads_the_last_write() -> Outcome {
     let branch = Branch::open()?;
     let task = branch.create("planned")?;
     branch.plan(&task, "| row | free |\n", "plan.md")?;
-    let read = branch.store.write(|_| branch.store.snapshot()?.planned(&task))?;
+    let read = branch
+        .store
+        .write(|_| branch.store.snapshot()?.planned(&task))?;
     assert_eq!(read, "| row | free |\n");
     Ok(())
 }

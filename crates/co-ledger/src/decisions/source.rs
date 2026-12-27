@@ -1,15 +1,31 @@
 //! The line that records a decision.
 
-use co_core::company::OWNER;
-use co_core::{Refusal, WordId};
-use co_store::task::{Task, Tasks};
-use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::num::NonZeroUsize;
-use std::str::FromStr;
+use co_core::{
+    Refusal,
+    WordId,
+    company::OWNER,
+};
+use co_store::task::{
+    Task,
+    TaskFile,
+    Tasks,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    fmt,
+    num::NonZeroUsize,
+    str::FromStr,
+};
 use thiserror::Error;
 
-use super::{CheckError, first};
+use super::{
+    CheckError,
+    Saying,
+    first,
+};
 use crate::text::Words;
 
 /// The task store's folder, as a source cites a line in it.
@@ -21,7 +37,7 @@ const WORDS: &str = "words.jsonl";
 /// The line that quotes a decision's words, `path:line`: a file of the task store, `.tasks/T-0001/intake.md:3`, or a
 /// place outside it, cited as given. Its line counts from 1, and only the form co writes reads, no `0` or `07`, so each
 /// source writes back as it was read.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Source {
     path: String,
@@ -34,6 +50,14 @@ pub struct Source {
 pub struct SourceError(String);
 
 impl Source {
+    /// Line `number` of the intake of `task`, as a decision cites it: `.tasks/T-0001/intake.md:3`; none for line 0.
+    pub fn intake(task: &str, number: usize) -> Option<Source> {
+        Some(Source {
+            path: format!("{STORE}{task}/{}", TaskFile::Intake.name()),
+            line: NonZeroUsize::new(number)?,
+        })
+    }
+
     /// The path in the task store of the file it cites, `T-0001/intake.md`; none for a place outside the
     /// store. The gate reads the source in a git tree, so a task folder is cited as task folders are spelt: `t-0001` is
     /// refused.
@@ -42,7 +66,9 @@ impl Source {
             return Ok(None);
         };
         match self.task() {
-            Some(folder) if !Task::is_id(folder) => Err(Refusal::new(format!("{folder} is no task"))),
+            Some(folder) if !Task::is_id(folder) => {
+                Err(Refusal::new(format!("{folder} is no task")))
+            }
             _ => Ok(Some(path)),
         }
     }
@@ -62,9 +88,30 @@ impl Source {
         line.folded().contains(&first(words).folded())
     }
 
+    /// The owner's whole words on the store line it cites, spelt as `tasks` lists it, where that line quotes him; `words`,
+    /// those a decision quotes, where it cites another place or a line that quotes nobody.
+    pub fn said(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        words: &str,
+    ) -> Result<String, Refusal> {
+        let Some(cited) = self.cited()? else {
+            return Ok(words.to_owned());
+        };
+        let sayings = Saying::all(&tasks.text_at(cited)?);
+        let line = sayings
+            .into_iter()
+            .find(|saying| saying.number == self.line.get());
+        Ok(line.map_or_else(|| words.to_owned(), |saying| saying.words))
+    }
+
     /// Refused unless the store file it cites, spelt as `tasks` lists it, holds the first line of `words` on its line;
     /// a place outside the store is taken as cited.
-    pub fn check(&self, tasks: &(impl Tasks + ?Sized), words: &str) -> Result<(), CheckError> {
+    pub fn check(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        words: &str,
+    ) -> Result<(), CheckError> {
         let Some(cited) = self.cited()? else {
             return Ok(());
         };
@@ -73,7 +120,9 @@ impl Source {
             return Err(Refusal::new(refusal).into());
         }
         if !self.quotes(&tasks.text_at(cited)?, words) {
-            let refusal = format!("{self} does not hold these words; cite the line that quotes {OWNER}");
+            let refusal = format!(
+                "{self} does not hold these words; cite the line that quotes {OWNER}"
+            );
             return Err(Refusal::new(refusal).into());
         }
         Ok(())

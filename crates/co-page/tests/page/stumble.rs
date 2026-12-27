@@ -1,19 +1,45 @@
 //! `page.stumble` over a company's settings and its mailroom.
 
-use std::fs;
-use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::{
+    fs,
+    num::NonZeroU32,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, Clock as _};
-use co_fixtures::clock::Hands;
-use co_fixtures::tasks::TaskFolder;
-use co_messages::button::Sent;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::Room;
-use co_messages::msg::notices::WatcherSends;
-use co_messages::word::Word;
-use co_page::stumble::{Engine, ErrorName, Pressed, Says, Spot, Stumble, Stumbled, Stumbles, Why};
+use co_core::{
+    Build,
+    Clock as _,
+    StaffLimits,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    clock::Hands,
+    settings::settings,
+    tasks::TaskFolder,
+};
+use co_messages::{
+    button::Sent,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+    msg::notices::WatcherSends,
+    word::Word,
+};
+use co_page::stumble::{
+    Engine,
+    ErrorName,
+    Pressed,
+    Says,
+    Spot,
+    Stumble,
+    Stumbled,
+    Stumbles,
+    Why,
+};
 use co_store::store::Store;
 use tempfile::TempDir;
 
@@ -37,13 +63,17 @@ impl Desk {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
-        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, clock.now().into());
+        let mailroom = Mailroom::start(
+            &folder.path().join("messages"),
+            &history,
+            clock.now().into(),
+        );
         let room = Arc::new(Room::of(mailroom.expect("a start")));
         let sends = WatcherSends {
             room: Arc::clone(&room),
             staff: Arc::clone(store.reading()) as Arc<_>,
             clock: Arc::new(clock),
-            limits: Arc::default(),
+            settings: settings(StaffLimits::default()),
         };
         Desk {
             room,
@@ -55,11 +85,20 @@ impl Desk {
 
     /// The handler of a daemon that starts now.
     fn daemon(&self) -> Stumbles {
-        Stumbles::of(Build::at(self.folder.path()), self.sends.clone(), self.folder.path())
+        Stumbles::of(
+            Build::at(self.folder.path()),
+            self.sends.clone(),
+            self.folder.path(),
+        )
     }
 
     /// What `daemon` tells of `stumbles` in the page of the commit that `digit` fills; none where it tells nothing.
-    fn told(&self, daemon: &Stumbles, digit: &str, stumbles: Vec<Stumble>) -> Option<String> {
+    fn told(
+        &self,
+        daemon: &Stumbles,
+        digit: &str,
+        stumbles: Vec<Stumble>,
+    ) -> Option<String> {
         let id = self.room.read(|mailroom| mailroom.next_id());
         let commit = digit.repeat(40).parse().expect("a commit");
         let stumbled = Stumbled {
@@ -77,7 +116,11 @@ fn error(line: u32) -> Stumble {
     let file = "space/hands.js".to_owned();
     Stumble::Error {
         name: Some(ErrorName::TypeError),
-        at: Some(Spot { file, line, column: 7 }),
+        at: Some(Spot {
+            file,
+            line,
+            column: 7,
+        }),
         times: NonZeroU32::MIN,
     }
 }
@@ -98,15 +141,25 @@ const NAMED: &str = "unnamed = []\nstumbles = \"dry-developer\"\n";
 fn a_place_is_told_once_in_a_commit() {
     let desk = Desk::open(NAMED);
     let daemon = desk.daemon();
-    let first = desk.told(&daemon, "1", vec![error(210)]).expect("a message");
+    let first = desk
+        .told(&daemon, "1", vec![error(210)])
+        .expect("a message");
     assert!(
         first.contains("space/hands.js:210:7") && first.contains("TypeError"),
         "{first}"
     );
-    assert!(first.contains("1111111") && first.contains("WebKit"), "{first}");
+    assert!(
+        first.contains("1111111") && first.contains("WebKit"),
+        "{first}"
+    );
     assert_eq!(desk.told(&daemon, "1", vec![error(210)]), None);
-    let second = desk.told(&daemon, "1", vec![error(210), error(9)]).expect("a message");
-    assert!(second.contains(":9:7") && !second.contains(":210:7"), "{second}");
+    let second = desk
+        .told(&daemon, "1", vec![error(210), error(9)])
+        .expect("a message");
+    assert!(
+        second.contains(":9:7") && !second.contains(":210:7"),
+        "{second}"
+    );
 
     let again = desk.daemon();
     assert_eq!(
@@ -114,7 +167,10 @@ fn a_place_is_told_once_in_a_commit() {
         None,
         "a daemon that starts again"
     );
-    assert!(desk.told(&again, "2", vec![error(210)]).is_some(), "another commit");
+    assert!(
+        desk.told(&again, "2", vec![error(210)]).is_some(),
+        "another commit"
+    );
 }
 
 /// Breaks: count slow presses as any other place, and they leave no room for an error; or tell without end.
@@ -123,7 +179,9 @@ fn slow_presses_leave_room_for_errors_and_a_commit_has_ten_places() {
     let desk = Desk::open(NAMED);
     let daemon = desk.daemon();
     let presses = [Pressed::Press, Pressed::Ask, Pressed::Word].map(slow);
-    let told = desk.told(&daemon, "1", presses.to_vec()).expect("a message");
+    let told = desk
+        .told(&daemon, "1", presses.to_vec())
+        .expect("a message");
     assert_eq!(told.matches("slow answer").count(), 2, "{told}");
     let told = desk
         .told(&daemon, "1", (1..=20).map(error).collect())
@@ -151,7 +209,11 @@ fn a_press_without_an_answer_is_told_with_its_form_and_reason() {
         told.contains("\n- no answer to Ask of Assign, the server could not read it ×1"),
         "{told}"
     );
-    let told = desk.told(&daemon, "1", vec![unanswered(Why::Unfit), unanswered(Why::Lost)]);
+    let told = desk.told(
+        &daemon,
+        "1",
+        vec![unanswered(Why::Unfit), unanswered(Why::Lost)],
+    );
     let told = told.expect("another reason");
     assert!(
         told.contains("the connection broke") && !told.contains("could not read"),
@@ -193,21 +255,29 @@ fn a_browser_is_told_by_what_draws_its_pages() {
     }
 }
 
-/// The name of each press, which no kind of `Sent` lacks: a new one does not compile here without its own.
-fn pressed(sent: &Sent) -> Pressed {
-    match sent {
-        Sent::Ask { .. } => Pressed::Ask,
-        Sent::Word(_) => Pressed::Word,
-        Sent::Press(_) => Pressed::Press,
-        Sent::PressList(_) => Pressed::PressList,
-        Sent::GoOn { .. } => Pressed::GoOn,
-        Sent::Skip { .. } => Pressed::Skip,
-        Sent::TakeBack { .. } => Pressed::TakeBack,
-        Sent::FreeDisk { .. } => Pressed::FreeDisk,
-        Sent::Docker { .. } => Pressed::Docker,
-        Sent::SelfMerge { .. } => Pressed::SelfMerge,
-        Sent::Seen { .. } => Pressed::Seen,
-        Sent::End { .. } => Pressed::End,
+/// A press by its name.
+trait Named {
+    /// The name of each press, which no kind of `Sent` lacks: a new one does not compile here without its own.
+    fn pressed(&self) -> Pressed;
+}
+
+impl Named for Sent {
+    fn pressed(&self) -> Pressed {
+        match self {
+            Sent::Ask { .. } => Pressed::Ask,
+            Sent::Word(_) => Pressed::Word,
+            Sent::Press(_) => Pressed::Press,
+            Sent::PressList(_) => Pressed::PressList,
+            Sent::GoOn { .. } => Pressed::GoOn,
+            Sent::Skip { .. } => Pressed::Skip,
+            Sent::TakeBack { .. } => Pressed::TakeBack,
+            Sent::FreeDisk { .. } => Pressed::FreeDisk,
+            Sent::MeasureDisk => Pressed::MeasureDisk,
+            Sent::Docker { .. } => Pressed::Docker,
+            Sent::SelfMerge { .. } => Pressed::SelfMerge,
+            Sent::Seen { .. } => Pressed::Seen,
+            Sent::End { .. } => Pressed::End,
+        }
     }
 }
 
@@ -220,9 +290,12 @@ fn a_slow_press_has_the_word_it_is_sent_with() {
         ("free_disk", r#""marks":[]"#),
         ("end", r#""list":3"#),
     ] {
-        let sent: Sent = serde_json::from_str(&format!(r#"{{"send":"{word}",{fields}}}"#)).expect("a press");
-        let named: Pressed = serde_json::from_str(&format!("\"{word}\"")).expect("its name");
-        assert_eq!(pressed(&sent), named);
+        let sent: Sent =
+            serde_json::from_str(&format!(r#"{{"send":"{word}",{fields}}}"#))
+                .expect("a press");
+        let named: Pressed =
+            serde_json::from_str(&format!("\"{word}\"")).expect("its name");
+        assert_eq!(sent.pressed(), named);
     }
 }
 
@@ -239,6 +312,11 @@ fn says(word: &Word) -> Says {
         Word::Free { .. } => Says::Free,
         Word::Orbit { .. } => Says::Orbit,
         Word::RowOrbit { .. } => Says::RowOrbit,
+        Word::Cancel { .. } => Says::Cancel,
+        Word::PlaceTask { .. } => Says::PlaceTask,
+        Word::PlaceRow { .. } => Says::PlaceRow,
+        Word::SetRow { .. } => Says::SetRow,
+        Word::UnsetRow { .. } => Says::UnsetRow,
         Word::Stop => Says::Stop,
         Word::GoOn => Says::GoOn,
         Word::Later { .. } => Says::Later,
@@ -254,11 +332,13 @@ fn a_form_without_an_answer_has_the_word_it_is_sent_with() {
     for (form, fields) in [
         ("assign", r#","member":"ada","task":"T-0001","row":"Oven""#),
         ("row_orbit", r#","task":"T-0001","row":"Oven","to":"now""#),
+        ("cancel", r#","task":"T-0001","row":"Oven""#),
         ("task", r#","text":"a""#),
         ("go_on", ""),
         ("quiet", r#","on":true"#),
     ] {
-        let word: Word = serde_json::from_str(&format!(r#"{{"says":"{form}"{fields}}}"#)).expect("a form");
+        let word: Word = serde_json::from_str(&format!(r#"{{"says":"{form}"{fields}}}"#))
+            .expect("a form");
         let named: Says = serde_json::from_str(&format!("\"{form}\"")).expect("its name");
         assert_eq!(says(&word), named);
     }

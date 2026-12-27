@@ -2,20 +2,57 @@
 
 use crate::msg::Scripted;
 use clap::Parser;
-use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
-use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
-use co_core::daemon::Unanswered;
-use co_core::details::{Choice, Details, Draft, Say};
-use co_core::{Build, Refusal};
-use co_github::MergeMethod;
-use co_messages::awaited::{
-    Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute,
-    OwnersBlocker,
+use co_cli::cmd::{
+    awaited::{
+        DetailsArgs,
+        WaitAdd,
+        WaitCommand,
+        WaitDone,
+        WaitList,
+        WaitShow,
+        button::{
+            Acts,
+            ButtonArgs,
+            Wanted,
+        },
+        hint::Hint,
+    },
+    question::AlikeArgs,
 };
-use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Meaning, Shown};
+use co_core::{
+    Build,
+    Refusal,
+    details::{
+        Belongs,
+        Choice,
+        Details,
+        Draft,
+        Say,
+    },
+};
+use co_github::MergeMethod;
+use co_messages::{
+    awaited::{
+        Add,
+        AddRoute,
+        BlockerRef,
+        DoneRoute,
+        EditRoute,
+        Item,
+        Join,
+        JoinRoute,
+        Link,
+        ListRoute,
+        OwnersBlocker,
+    },
+    button::{
+        Act,
+        Meaning,
+        Shown,
+        fixed::Look,
+    },
+};
 use std::process::ExitCode;
-use std::time::Duration;
 
 const PR: &str = "https://github.com/ada/company/pull/12";
 const RUN: &str = "https://github.com/ada/company/actions/runs/5";
@@ -96,7 +133,11 @@ impl Acts for Seen {
                 environment: environment.unwrap_or_else(|| "production".to_owned()),
                 head,
             },
-            Wanted::Rerun(run) => Act::Rerun { run, attempt: 2, head },
+            Wanted::Rerun(run) => Act::Rerun {
+                run,
+                attempt: 2,
+                head,
+            },
             Wanted::StartWorkflow {
                 workflow,
                 branch,
@@ -137,7 +178,12 @@ trait Prints {
 impl Prints for Scripted {
     fn printed(&self, command: WaitCommand) -> Result<(ExitCode, String), Refusal> {
         let mut out = Vec::new();
-        let code = command.answer(self, &Build::compiled(), &Seen { stopped: None }, &mut out)?;
+        let code = command.answer(
+            self,
+            &Build::compiled(),
+            &Seen { stopped: None },
+            &mut out,
+        )?;
         Ok((code, String::from_utf8(out).expect("UTF-8")))
     }
 }
@@ -163,20 +209,26 @@ fn an_added_item_is_printed_with_what_ends_it() {
             pr: link.map(|link| link.parse().expect("a PR")),
             run: None,
             button: ButtonArgs::default(),
+            alike: AlikeArgs::default(),
         };
         let asked = Add {
             what: add.what.clone(),
             recommend: "yes".parse().expect("an answer"),
             details: Draft::default(),
             link: add.pr.clone().map(Link::PullRequest),
+            row: None,
             button: None,
+            unlike: Vec::new(),
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!(
             "on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\nhint: it names nobody \
              who waits for the answer: `co wait edit 4 --holds <a member, or a row as T-0001/Menu>` sends it to them too\n"
         );
-        assert_eq!(daemon.printed(WaitCommand::Add(add)), Ok((ExitCode::SUCCESS, said)));
+        assert_eq!(
+            daemon.printed(WaitCommand::Add(add)),
+            Ok((ExitCode::SUCCESS, said))
+        );
         assert_eq!(daemon.asked::<AddRoute>(0).0, asked);
     }
 }
@@ -184,15 +236,25 @@ fn an_added_item_is_printed_with_what_ends_it() {
 #[test]
 fn an_item_needs_a_recommendation() {
     assert!(Typed::try_parse_from(["wait", "add", "Pick a name."]).is_err());
-    assert!(Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "yes: now"]).is_err());
-    let typed = Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "no"]);
+    assert!(
+        Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "yes: now"])
+            .is_err()
+    );
+    let typed =
+        Typed::try_parse_from(["wait", "add", "Pick a name.", "--recommend", "no"]);
     assert!(typed.is_ok_and(|typed| matches!(typed.command, WaitCommand::Add(_))));
 }
 
 /// Break: leave the choice out, and the daemon refuses the item for want of `--choice`.
 #[test]
 fn an_act_alone_ends_with_done() {
-    let add = ["wait", "add", "Test the menu.", "--act", "Open it and order a loaf."];
+    let add = [
+        "wait",
+        "add",
+        "Test the menu.",
+        "--act",
+        "Open it and order a loaf.",
+    ];
     let typed = Typed::try_parse_from(add).expect("an act alone");
     let daemon = Scripted::new().then(&Item {
         recommend: Say::done(),
@@ -200,7 +262,10 @@ fn an_act_alone_ends_with_done() {
     });
     let (code, said) = daemon.printed(typed.command).expect("an answer");
     assert_eq!(code, ExitCode::SUCCESS);
-    assert!(said.contains(" They say `done` when it is. Since "), "{said}");
+    assert!(
+        said.contains(" They say `done` when it is. Since "),
+        "{said}"
+    );
     let asked = daemon.asked::<AddRoute>(0).0;
     assert_eq!(asked.recommend, Say::done());
     assert_eq!(asked.details.choices, Some(vec![Choice::done()]));
@@ -228,7 +293,10 @@ fn an_item_waits_on_a_run_or_a_pull_request() {
     let link = Link::Run(run.parse().expect("a run"));
     assert_eq!(daemon.asked::<AddRoute>(0).0.link, Some(link));
     for wrong in [&["--run", PR][..], &["--run", run, "--pr", PR]] {
-        assert!(Typed::try_parse_from(add.iter().chain(wrong)).is_err(), "{wrong:?}");
+        assert!(
+            Typed::try_parse_from(add.iter().chain(wrong)).is_err(),
+            "{wrong:?}"
+        );
     }
 }
 
@@ -240,7 +308,9 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
     let daemon = Scripted::new().then(&item(4, None));
     let added = daemon.printed(typed.command).expect("an answer");
     assert_eq!(added.0, ExitCode::SUCCESS);
-    let Add { details, recommend, .. } = daemon.asked::<AddRoute>(0).0;
+    let Add {
+        details, recommend, ..
+    } = daemon.asked::<AddRoute>(0).0;
     let details: Details = details.over(None, &recommend).expect("whole details");
 
     let show = |details| {
@@ -262,7 +332,9 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
     assert_eq!(show(None), format!("{line}{none}"));
 
     let gone = Scripted::new().then(&Vec::<Item>::new());
-    let refused = gone.printed(WaitCommand::Show(WaitShow { n: 4 })).expect_err("no item");
+    let refused = gone
+        .printed(WaitCommand::Show(WaitShow { n: 4 }))
+        .expect_err("no item");
     assert!(refused.reason().contains("no item 4"), "{refused}");
 }
 
@@ -271,13 +343,14 @@ fn an_item_is_shown_whole_as_its_options_gave_it() {
 fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
     let whole = |act: &str| {
         let options = WHOLE.map(|option| if option == "Open it." { act } else { option });
-        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&options)).expect("an edit");
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&options))
+            .expect("an edit");
         let WaitCommand::Edit(edit) = typed.command else {
             panic!("no edit: {act}");
         };
         let details = edit
             .details
-            .draft(edit.task)
+            .draft(Some(Belongs::None))
             .over(None, &"yes".parse().expect("an answer"));
         let item = Item {
             details: Some(details.expect("whole details")),
@@ -296,6 +369,42 @@ fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
     assert!(!plain.contains("hint:"), "{plain}");
 }
 
+/// Break: count a link of an earlier step for none, or one pull request linked twice for two.
+#[test]
+fn what_may_make_the_owner_ask_back_is_hinted() {
+    let hints = |act: &[&str], why: &str| {
+        Hint::of(&Details {
+            task: None,
+            step: "Drawn.".to_owned(),
+            why: why.to_owned(),
+            act: act.iter().map(|&step| step.to_owned()).collect(),
+            because: "It is cheaper.".to_owned(),
+            choices: Vec::new(),
+            takes: "one press".to_owned(),
+            by: None,
+            undo: "Until it prints.".to_owned(),
+            holds: Vec::new(),
+            his: None,
+        })
+    };
+    let menu = "Open https://github.com/ada/menu/pull/1";
+    let card = "Merge https://github.com/ada/menu/pull/2";
+    assert_eq!(hints(&[menu, "Approve", menu], "The printer waits."), []);
+    let read = hints(
+        &["Say yes.", "With a no: read the draft."],
+        "The printer waits.",
+    );
+    assert_eq!(read, [Hint::Unlinked(2)]);
+    assert_eq!(
+        hints(&[menu, card], "The printer waits."),
+        [Hint::Several(2)]
+    );
+    assert_eq!(
+        hints(&["Say yes."], "The reason is in the chat."),
+        [Hint::Elsewhere]
+    );
+}
+
 /// Break: count another item as somebody who waits, and its writer doesn't learn that no member gets the answer.
 #[test]
 fn an_item_that_names_nobody_who_waits_is_written_with_a_hint() {
@@ -307,13 +416,14 @@ fn an_item_that_names_nobody_who_waits_is_written_with_a_hint() {
             .expect("whom it holds");
         given.drain(at..at + 2);
         given.extend(holds.iter().flat_map(|hold| ["--holds", hold]));
-        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&given)).expect("an edit");
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&given))
+            .expect("an edit");
         let WaitCommand::Edit(edit) = typed.command else {
             panic!("no edit: {holds:?}");
         };
         let details = edit
             .details
-            .draft(edit.task)
+            .draft(Some(Belongs::None))
             .over(None, &"yes".parse().expect("an answer"));
         let item = Item {
             details: Some(details.expect("whole details")),
@@ -343,30 +453,41 @@ fn an_item_that_names_nobody_who_waits_is_written_with_a_hint() {
 #[test]
 fn an_edit_carries_what_was_given_alone() {
     let edited = |options: &[&str]| {
-        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(options)).expect("an edit");
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(options))
+            .expect("an edit");
         let daemon = Scripted::new().then(&item(4, None));
         let (_, now) = daemon.printed(typed.command).expect("an answer");
         assert!(now.starts_with("on the owner's list now: 4. "), "{now}");
         let edit = daemon.asked::<EditRoute>(0).0;
         assert_eq!((edit.n, &edit.what, &edit.recommend), (4, &None, &None));
-        edit.details
+        (edit.details, edit.row.map(|row| row.to_string()))
     };
     let why = Draft {
         why: Some("The printer left.".to_owned()),
         ..Draft::default()
     };
-    assert_eq!(edited(&["--why", "The printer left."]), why);
+    assert_eq!(edited(&["--why", "The printer left."]), (why, None));
     let free = Draft {
         holds: Some(Vec::new()),
         ..Draft::default()
     };
-    assert_eq!(edited(&["--holds-nothing"]), free);
+    assert_eq!(edited(&["--holds-nothing"]), (free, None));
+    let menu = Draft {
+        task: Some(Belongs::Task("T-0001".parse().expect("a task"))),
+        ..Draft::default()
+    };
+    assert_eq!(
+        edited(&["--task", "T-0001/Menu"]),
+        (menu, Some("Menu".to_owned()))
+    );
 }
 
 #[test]
 fn a_done_item_is_printed_as_it_stood() {
     let daemon = Scripted::new().then(&item(4, None));
-    let said = format!("off the owner's list: 4. Merge the menu. Recommended: yes. Since {SINCE}.\n");
+    let said = format!(
+        "off the owner's list: 4. Merge the menu. Recommended: yes. Since {SINCE}.\n"
+    );
     let done = WaitCommand::Done(WaitDone { n: 4 });
     assert_eq!(daemon.printed(done), Ok((ExitCode::SUCCESS, said)));
     assert_eq!(daemon.asked::<DoneRoute>(0).0, 4);
@@ -374,7 +495,7 @@ fn a_done_item_is_printed_as_it_stood() {
 
 #[test]
 fn the_list_prints_as_text_or_as_one_json_line() {
-    let list = |json| WaitCommand::List(WaitList { json, follow: false });
+    let list = |json| WaitCommand::List(WaitList { json });
     let items = vec![item(4, Some(PR)), item(5, None)];
     let unblocked: Vec<OwnersBlocker> = Vec::new();
     let text = format!(
@@ -382,7 +503,10 @@ fn the_list_prints_as_text_or_as_one_json_line() {
          Since {SINCE}.\n"
     );
     assert_eq!(
-        Scripted::new().then(&items).then(&unblocked).printed(list(false)),
+        Scripted::new()
+            .then(&items)
+            .then(&unblocked)
+            .printed(list(false)),
         Ok((ExitCode::SUCCESS, text))
     );
     let line = format!(
@@ -395,14 +519,20 @@ fn the_list_prints_as_text_or_as_one_json_line() {
         since = SINCE,
     );
     assert_eq!(
-        Scripted::new().then(&items).then(&unblocked).printed(list(true)),
+        Scripted::new()
+            .then(&items)
+            .then(&unblocked)
+            .printed(list(true)),
         Ok((ExitCode::SUCCESS, line))
     );
 
     let none: Vec<Item> = Vec::new();
     let empty = "the owner's list is empty\n".to_owned();
     assert_eq!(
-        Scripted::new().then(&none).then(&unblocked).printed(list(false)),
+        Scripted::new()
+            .then(&none)
+            .then(&unblocked)
+            .printed(list(false)),
         Ok((ExitCode::SUCCESS, empty))
     );
 }
@@ -424,16 +554,15 @@ fn blocker() -> OwnersBlocker {
 /// Break: call a list empty by its items alone, and a blocker to the owner is not shown.
 #[test]
 fn a_blocker_to_the_owner_stands_in_the_list() {
-    let list = WaitCommand::List(WaitList {
-        json: false,
-        follow: false,
-    });
+    let list = WaitCommand::List(WaitList { json: false });
     let untold = OwnersBlocker {
         what: None,
         recommend: String::new(),
         ..blocker()
     };
-    let daemon = Scripted::new().then(&Vec::<Item>::new()).then(&vec![blocker(), untold]);
+    let daemon = Scripted::new()
+        .then(&Vec::<Item>::new())
+        .then(&vec![blocker(), untold]);
     let ends = format!("Since {SINCE}. `co resolve T-0001 B2 \"<answer>\"` ends it.\n");
     let line = format!(
         "T-0001 B2. Which menu? Recommended: the first. {ends}\
@@ -442,55 +571,15 @@ fn a_blocker_to_the_owner_stands_in_the_list() {
     assert_eq!(daemon.printed(list), Ok((ExitCode::SUCCESS, line)));
 }
 
-/// Break: ask each poll as the first, and the line prints again each minute.
-#[test]
-fn a_follower_prints_the_list_at_each_change_and_leaves_with_3_once_its_session_manages_nothing() {
-    let daemon = Scripted::new()
-        .then(&Followed::List {
-            changes: 7,
-            items: Vec::new(),
-            blockers: Vec::new(),
-        })
-        .then(&Followed::Unchanged)
-        .then_unanswered(Unanswered::Late(Duration::from_secs(70)))
-        .then(&Followed::List {
-            changes: 8,
-            items: vec![item(4, None)],
-            blockers: vec![blocker()],
-        })
-        .then(&Followed::NotManager);
-    let follow = WaitCommand::List(WaitList {
-        json: true,
-        follow: true,
-    });
-    let (code, out) = daemon.printed(follow).expect("it ends by itself");
-
-    assert_eq!(code, ExitCode::from(3));
-    let numbers: Vec<Vec<u32>> = out
-        .lines()
-        .map(|line| {
-            let line: Line = serde_json::from_str(line).expect("a JSON line");
-            line.items.iter().map(|item| item.n).collect()
-        })
-        .collect();
-    assert_eq!(numbers, [vec![], vec![4]]);
-    let known: Vec<(Option<u64>, Option<usize>)> = (0..5)
-        .map(|nth| {
-            let (Follow { known, blockers, poll }, _) = daemon.asked::<FollowRoute>(nth);
-            assert_eq!(poll, FollowRoute::POLL);
-            (known, blockers.map(|held| held.len()))
-        })
-        .collect();
-    let first = (Some(7), Some(0));
-    assert_eq!(known, [(None, Some(0)), first, first, first, (Some(8), Some(1))]);
-}
-
 /// The act `options` ask the daemon for on an item about `link`; else why none.
 fn asked_act(link: &[&str], options: &[&str]) -> Result<Option<Act>, String> {
     let add = ["wait", "add", "Go on.", "--recommend", "yes"];
-    let typed = Typed::try_parse_from(add.iter().chain(link).chain(options)).map_err(|e| e.to_string())?;
+    let typed = Typed::try_parse_from(add.iter().chain(link).chain(options))
+        .map_err(|e| e.to_string())?;
     let daemon = Scripted::new().then(&item(4, None));
-    let (code, _) = daemon.printed(typed.command).map_err(|e| e.reason().to_owned())?;
+    let (code, _) = daemon
+        .printed(typed.command)
+        .map_err(|e| e.reason().to_owned())?;
     assert_eq!(code, ExitCode::SUCCESS);
     Ok(daemon.asked::<AddRoute>(0).0.button)
 }
@@ -499,20 +588,30 @@ fn asked_act(link: &[&str], options: &[&str]) -> Result<Option<Act>, String> {
 #[test]
 fn a_button_is_named_by_one_word_and_read_from_github() {
     let (pr, run) = (["--pr", PR], ["--run", RUN]);
-    let does = |link: &[&str], options: &[&str]| asked_act(link, options).expect("an act").expect("a button");
+    let does = |link: &[&str], options: &[&str]| {
+        asked_act(link, options).expect("an act").expect("a button")
+    };
     let approves = |act| match act {
         Act::Merge { base, approves, .. } if base == "main" => approves,
         other => panic!("no merge into main: {other:?}"),
     };
     assert!(!approves(does(&pr, &["--button", "merge"])));
     assert!(approves(does(&pr, &["--button", "approve-and-merge"])));
-    assert!(matches!(does(&pr, &["--button", "approve"]), Act::Approve { .. }));
+    assert!(matches!(
+        does(&pr, &["--button", "approve"]),
+        Act::Approve { .. }
+    ));
     assert!(matches!(
         does(&run, &["--button", "rerun"]),
         Act::Rerun { attempt: 2, .. }
     ));
-    let approved = does(&run, &["--button", "approve-run", "--environment", "staging"]);
-    assert!(matches!(approved, Act::ApproveRun { environment, .. } if environment == "staging"));
+    let approved = does(
+        &run,
+        &["--button", "approve-run", "--environment", "staging"],
+    );
+    assert!(
+        matches!(approved, Act::ApproveRun { environment, .. } if environment == "staging")
+    );
     assert_eq!(asked_act(&pr, &[]), Ok(None));
 }
 
@@ -526,19 +625,31 @@ fn a_button_starts_a_workflow_with_its_inputs() {
         "https://github.com/ada/company/actions/workflows/roll.yml",
     ];
     let typed = |more: &[&str]| asked_act(&[], &[&start, &workflow, more].concat());
-    let act = typed(&["--input", "network=testnet", "--input", "note=a=b", "--branch", "next"]);
+    let act = typed(&[
+        "--input",
+        "network=testnet",
+        "--input",
+        "note=a=b",
+        "--branch",
+        "next",
+    ]);
     let inputs = [("network", "testnet"), ("note", "a=b")];
     let started = Act::StartWorkflow {
         repo: "ada/company".parse().expect("a repository"),
         workflow: "roll.yml".parse().expect("a workflow's file"),
         branch: "next".to_owned(),
         head: HEAD.parse().expect("a sha"),
-        inputs: inputs.map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
+        inputs: inputs
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .into(),
     };
     assert_eq!(act, Ok(Some(started)));
 
     let refused = |act: Result<Option<Act>, String>| act.expect_err("no such button");
-    assert!(refused(typed(&["--input", "network=a", "--input", "network=b"])).contains("`network` twice"));
+    assert!(
+        refused(typed(&["--input", "network=a", "--input", "network=b"]))
+            .contains("`network` twice")
+    );
     assert!(refused(typed(&["--input", "network"])).contains("name=value"));
     assert!(refused(asked_act(&[], &start)).contains("--workflow <link>"));
     let elsewhere = ["--button", "merge", "--input", "network=a"];
@@ -551,12 +662,17 @@ fn a_button_starts_a_workflow_with_its_inputs() {
 #[test]
 fn a_button_that_does_not_go_with_its_item_is_refused() {
     let (pr, run) = (["--pr", PR], ["--run", RUN]);
-    let refused = |link: &[&str], options: &[&str]| asked_act(link, options).expect_err("no such button");
+    let refused = |link: &[&str], options: &[&str]| {
+        asked_act(link, options).expect_err("no such button")
+    };
     assert!(refused(&run, &["--button", "merge"]).contains("--pr <link>"));
     assert!(refused(&[], &["--button", "approve"]).contains("--pr <link>"));
     assert!(refused(&pr, &["--button", "rerun"]).contains("--run <link>"));
     let staging = ["--environment", "staging"];
-    assert!(refused(&pr, &["--button", "merge", "--environment", "staging"]).contains("approve-run"));
+    assert!(
+        refused(&pr, &["--button", "merge", "--environment", "staging"])
+            .contains("approve-run")
+    );
     assert!(refused(&run, &staging).contains("--button"));
 }
 
@@ -564,7 +680,8 @@ fn a_button_that_does_not_go_with_its_item_is_refused() {
 #[test]
 fn an_edit_gives_the_button_of_what_its_item_is_about() {
     let edited = |options: &[&str], daemon: Scripted| {
-        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(options)).expect("an edit");
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(options))
+            .expect("an edit");
         let (code, _) = daemon.printed(typed.command).expect("an answer");
         assert_eq!(code, ExitCode::SUCCESS);
         daemon
@@ -573,7 +690,8 @@ fn an_edit_gives_the_button_of_what_its_item_is_about() {
     let daemon = edited(&["--button", "merge"], listed.then(&item(4, Some(PR))));
     daemon.asked::<ListRoute>(0);
     let edit = daemon.asked::<EditRoute>(1).0;
-    let merges = matches!(&edit.button, Some(Act::Merge { pr, .. }) if pr.to_string() == PR);
+    let merges =
+        matches!(&edit.button, Some(Act::Merge { pr, .. }) if pr.to_string() == PR);
     assert!(merges && !edit.no_button, "{edit:?}");
 
     let daemon = edited(&["--no-button"], Scripted::new().then(&item(4, Some(PR))));
@@ -609,4 +727,29 @@ fn an_item_is_shown_with_what_its_button_does_now() {
         closed.ends_with("\nbutton, closed now: the pull request is at another commit\n"),
         "{closed}"
     );
+}
+
+/// Break: send an item that the list asks already as a new one.
+#[test]
+fn an_item_that_the_list_asks_already_is_joined() {
+    let add = [
+        "wait",
+        "add",
+        "Merge the menu.",
+        "--recommend",
+        "yes",
+        "--same-as",
+        "4",
+    ];
+    let typed = Typed::try_parse_from(add).expect("an item to join");
+    let daemon = Scripted::new().then(&item(4, None));
+    let said = "nothing is added: item 4 of the owner's list asks it, and its answer goes to you too: Merge the menu.\n";
+    assert_eq!(
+        daemon.printed(typed.command),
+        Ok((ExitCode::SUCCESS, said.to_owned()))
+    );
+    assert_eq!(daemon.asked::<JoinRoute>(0).0, Join { n: 4, others: None });
+
+    let both = add.into_iter().chain(["--unlike", "5"]);
+    assert!(Typed::try_parse_from(both).is_err());
 }

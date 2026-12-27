@@ -1,17 +1,43 @@
 //! The store link duty: what it tells when git loses the store's work tree, and the change that brings its pass.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc::{
+            self,
+            Sender,
+        },
+    },
+    time::Duration,
+};
 
-use co_core::{MANAGER, TEAM_LEAD};
-use co_fixtures::store::{Clones, git};
+use co_core::{
+    MANAGER,
+    TEAM_LEAD,
+};
+use co_fixtures::store::{
+    Clones,
+    git,
+};
 use co_messages::messages::record::Wake;
-use co_store::store::{Store, StoreError, Writers};
-use co_watch::duty::{Duty, Running, Tell};
-use co_watch::storelink::{StoreLink, StoreLinkTold};
+use co_store::store::{
+    Store,
+    StoreError,
+    Writers,
+};
+use co_watch::{
+    duty::{
+        Duty,
+        Running,
+        Tell,
+    },
+    storelink::{
+        StoreLink,
+        StoreLinkTold,
+    },
+};
 use jiff::Timestamp;
 
 use crate::duties::Desk;
@@ -33,7 +59,9 @@ impl Linked {
         let main = clones.clone("main");
         let store = Arc::new(clones.store(&main, Writers::Any));
         store
-            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+            .log("reminders", "reminder", |_| {
+                Ok::<_, StoreError>(vec!["1".to_owned()])
+            })
             .expect("the write");
         let entry = git(&main.join(".tasks"), &["rev-parse", "--absolute-git-dir"]);
         Linked {
@@ -89,6 +117,34 @@ fn a_lost_link_is_told_once_and_the_next_loss_again() {
     }
 }
 
+/// A store that had a repository of its own lost with it what nobody published, so the way to mend a link is no help.
+/// Break: say of it what is said of a lost link.
+#[test]
+fn a_lost_repository_is_told_with_the_way_back_of_its_own() {
+    let linked = Linked::open();
+    linked.store.own_repository().expect("the move");
+    let (mut duty, mut kept) = (linked.duty(), StoreLinkTold::default());
+    let mut pass = || duty.pass(&mut kept, Timestamp::UNIX_EPOCH).expect("a pass");
+    assert_eq!(pass(), []);
+    let own = linked.main.join(".tasks/.git");
+    fs::rename(&own, linked.aside()).expect("the repository goes");
+
+    let tells = pass();
+
+    assert_eq!(tells.len(), 2);
+    for tell in tells {
+        assert!(tell.text.contains("never delete it"), "{}", tell.text);
+        assert!(tell.text.contains("refs/co/tasks-moved"), "{}", tell.text);
+        assert!(
+            !tell.text.contains("Nothing committed is lost"),
+            "{}",
+            tell.text
+        );
+    }
+    fs::rename(linked.aside(), &own).expect("the repository is back");
+    assert_eq!(pass(), []);
+}
+
 /// The duty, with each of its passes said on a channel.
 struct Said {
     duty: StoreLink,
@@ -97,19 +153,20 @@ struct Said {
 
 impl Duty for Said {
     const NAME: &'static str = StoreLink::NAME;
+    const EVERY: Duration = StoreLink::EVERY;
 
     type Told = StoreLinkTold;
     type Error = StoreError;
-
-    fn every(&self, now: Timestamp) -> Duration {
-        self.duty.every(now)
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         self.duty.follows()
     }
 
-    fn pass(&mut self, told: &mut StoreLinkTold, now: Timestamp) -> Result<Vec<Tell>, StoreError> {
+    fn pass(
+        &mut self,
+        told: &mut StoreLinkTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, StoreError> {
         let tells = self.duty.pass(told, now)?;
         self.passes.send(tells.len()).expect("the test listens");
         Ok(tells)
@@ -127,7 +184,9 @@ fn the_entry_going_brings_the_pass_that_tells_it() {
         duty: linked.duty(),
         passes,
     };
-    running.start(&desk.duties, duty).expect("the duty's thread");
+    running
+        .start(&desk.duties, duty)
+        .expect("the duty's thread");
     assert_eq!(passed.recv_timeout(BOUND), Ok(0));
     fs::rename(&linked.entry, linked.aside()).expect("the entry goes");
     while passed.recv_timeout(BOUND).expect("a pass at the change") == 0 {}

@@ -1,15 +1,50 @@
 //! The open requests whose author is off or has left: who hears of them, when, and how often.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Body, Decision, Limit, MemberName, Never, PrState, StaffLimits};
-use co_fixtures::github::{FakeGitHub, ci_at};
-use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, linked, session, verdict_of};
-use co_github::{Known, MergeMethods, MergeState, MergeStatus, RollupState};
+use co_core::{
+    Body,
+    Decision,
+    Limit,
+    MemberName,
+    Never,
+    PrState,
+    StaffLimits,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        ci_at,
+    },
+    pr,
+    settings::settings,
+    tasks::{
+        HEAD,
+        URL,
+        linked,
+        session,
+        verdict_of,
+    },
+};
+use co_github::{
+    Known,
+    MergeMethods,
+    MergeState,
+    MergeStatus,
+    RollupState,
+};
 use co_messages::members::KeptStaff;
-use co_watch::authorless::Authorless;
-use co_watch::duty::Passed;
+use co_watch::{
+    authorless::Authorless,
+    duty::{
+        Duty as _,
+        Passed,
+        RETRY,
+    },
+};
 
 use crate::duties::Desk;
 
@@ -35,9 +70,10 @@ impl Orphans {
         let duty = Authorless {
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             sends: desk.duties.sends.clone(),
-            limits: StaffLimits::default(),
+            settings: settings(StaffLimits::default()),
             github: Arc::new(FakeGitHub::default()),
             known: Known::new(desk.tasks.root().join("known")),
+            unread: false,
         };
         let mut orphans = Orphans { desk, duty };
         orphans.github(&[(URL, MergeStatus::Draft)], RollupState::Success);
@@ -73,15 +109,20 @@ impl Orphans {
 
     /// The member `name` is off from now on.
     fn off(&mut self, name: &str) {
-        self.duty.limits.limits.push(Limit {
+        let mut limits = self.duty.settings.now().limits.clone();
+        limits.limits.push(Limit {
             member: name.parse::<MemberName>().unwrap(),
             never: Never::Anything,
             reason: "rests".to_owned(),
         });
+        self.duty.settings = settings(limits);
     }
 
     fn write(&self, by: &str, body: impl Into<Body>) {
-        self.desk.tasks.append(TASK, &session(by), body.into(), None).unwrap();
+        self.desk
+            .tasks
+            .append(TASK, &session(by), body.into(), None)
+            .unwrap();
     }
 
     /// Whom this turn told what.
@@ -102,7 +143,10 @@ impl Orphans {
 #[test]
 fn a_draft_whose_author_is_off_is_told_to_its_lead_once() {
     let mut orphans = Orphans::new();
-    orphans.write("local_developer", verdict_of("developer", Decision::Approve));
+    orphans.write(
+        "local_developer",
+        verdict_of("developer", Decision::Approve),
+    );
     assert_eq!(orphans.told(), [], "its author works");
     orphans.off("dry-developer");
     let text = format!(
@@ -128,7 +172,10 @@ fn the_requests_of_one_that_left_come_in_one_message_with_what_each_asks() {
     assert_eq!(told.len(), 1, "{told:?}");
     let (to, text) = &told[0];
     assert_eq!(to, LEAD);
-    assert!(text.starts_with("**dry-developer has left the staff"), "{text}");
+    assert!(
+        text.starts_with("**dry-developer has left the staff"),
+        "{text}"
+    );
     assert!(text.contains(&format!("{URL}: ")), "{text}");
     assert!(
         text.contains(&format!(
@@ -142,7 +189,10 @@ fn the_requests_of_one_that_left_come_in_one_message_with_what_each_asks() {
 #[test]
 fn a_request_that_asks_nothing_of_its_author_is_told_once_it_does() {
     let mut orphans = Orphans::new();
-    orphans.write("local_developer", verdict_of("developer", Decision::Approve));
+    orphans.write(
+        "local_developer",
+        verdict_of("developer", Decision::Approve),
+    );
     orphans.off("dry-developer");
     orphans.github(&[(URL, MergeStatus::Clean)], RollupState::Success);
     assert_eq!(orphans.told(), [], "it waits for its reviewers");
@@ -169,4 +219,27 @@ fn a_request_that_another_member_took_over_is_told_anew_once_that_one_is_off() {
     orphans.write("local_peer", linked(URL));
     orphans.off("dry-peer");
     assert!(orphans.told()[0].1.starts_with("**dry-peer is off"));
+}
+
+/// Breaks: tell of no request while one account's limit is used up; count the one that was not read as told; or ask about
+/// it an hour later.
+#[test]
+fn a_paused_accounts_request_is_told_later_and_the_other_now() {
+    let elsewhere = "https://github.com/elsewhere/shop/pull/3";
+    let both = [(URL, MergeStatus::Draft), (elsewhere, MergeStatus::Draft)];
+    let mut orphans = Orphans::new();
+    orphans.write("local_developer", linked(elsewhere));
+    orphans.github(&both, RollupState::Success);
+    orphans.off("dry-developer");
+    let github = Arc::get_mut(&mut orphans.duty.github).expect("no turn runs");
+    github.paused.insert("elsewhere".to_owned());
+    let named = |told: Vec<(String, String)>| {
+        [URL, elsewhere].map(|pr| told.iter().any(|(_, text)| text.contains(pr)))
+    };
+    assert_eq!(named(orphans.told()), [true, false]);
+    let now = NOW.parse().expect("a moment");
+    assert_eq!(orphans.duty.every(now), RETRY);
+    orphans.github(&both, RollupState::Success);
+    assert_eq!(named(orphans.told()), [false, true]);
+    assert_eq!(orphans.duty.every(now), Duration::from_secs(60 * 60));
 }

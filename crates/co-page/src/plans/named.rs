@@ -1,6 +1,9 @@
 //! The rows of plans that a wish names in its own words: `T-0001 A, B; its button T-0002 C1 to C3`.
 
-use co_core::{DecisionId, TaskId};
+use co_core::{
+    DecisionId,
+    TaskId,
+};
 use co_store::Row;
 
 /// A row's name in a wish, and the row of that name where the task's plan has one.
@@ -32,7 +35,8 @@ pub(crate) fn named<'p>(cell: &str, plan: impl Fn(&TaskId) -> &'p [Row]) -> Vec<
     let mut end = |task: &Option<TaskId>, clause: &mut Vec<&str>| {
         let words = std::mem::take(clause);
         if let Some(task) = task {
-            found.extend(clause_rows(task, &words, plan(task)));
+            let rows = plan(task);
+            found.extend(Planned { task, rows }.of_clause(&words));
         }
     };
     for word in cell.split_whitespace() {
@@ -63,26 +67,38 @@ pub(crate) fn named<'p>(cell: &str, plan: impl Fn(&TaskId) -> &'p [Row]) -> Vec<
     once
 }
 
-/// The rows one clause names among `rows`, those of `task`'s plan.
-fn clause_rows(task: &TaskId, words: &[&str], rows: &[Row]) -> Vec<Named> {
-    let ids: Vec<&str> = rows.iter().map(Row::id).collect();
-    let place = |word: &str| ids.iter().position(|id| *id == word);
-    let name = |id: &str| Named {
-        task: task.clone(),
-        id: id.to_owned(),
-        found: place(id).is_some(),
-    };
-    match words {
-        [only] if place(only).is_some() || like_an_id(only) => vec![name(only)],
-        [first, TO, last] if like_an_id(first) && like_an_id(last) => match (place(first), place(last)) {
-            (Some(first), Some(last)) if first <= last => ids[first..=last].iter().map(|id| name(id)).collect(),
-            _ => vec![name(first), name(last)],
-        },
-        _ => words
-            .iter()
-            .filter(|word| place(word).is_some())
-            .map(|word| name(word))
-            .collect(),
+/// The rows of a task's plan, which a wish names.
+struct Planned<'p> {
+    task: &'p TaskId,
+    rows: &'p [Row],
+}
+
+impl Planned<'_> {
+    /// Those that `words`, one clause, name.
+    fn of_clause(&self, words: &[&str]) -> Vec<Named> {
+        let ids: Vec<&str> = self.rows.iter().map(Row::id).collect();
+        let place = |word: &str| ids.iter().position(|id| *id == word);
+        let name = |id: &str| Named {
+            task: self.task.clone(),
+            id: id.to_owned(),
+            found: place(id).is_some(),
+        };
+        match words {
+            [only] if place(only).is_some() || like_an_id(only) => vec![name(only)],
+            [first, TO, last] if like_an_id(first) && like_an_id(last) => {
+                match (place(first), place(last)) {
+                    (Some(first), Some(last)) if first <= last => {
+                        ids[first..=last].iter().map(|id| name(id)).collect()
+                    }
+                    _ => vec![name(first), name(last)],
+                }
+            }
+            _ => words
+                .iter()
+                .filter(|word| place(word).is_some())
+                .map(|word| name(word))
+                .collect(),
+        }
     }
 }
 
@@ -91,5 +107,7 @@ fn like_an_id(word: &str) -> bool {
     let decision = word.parse::<DecisionId>().is_ok();
     !decision
         && word.starts_with(char::is_uppercase)
-        && word.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
 }

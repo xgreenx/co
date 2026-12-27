@@ -1,1 +1,0 @@
-- **A member that runs another vendor's program may have a line of its own:** `note` in its table of `harness.toml` is the last line of its card. A new note starts one new conversation for it.

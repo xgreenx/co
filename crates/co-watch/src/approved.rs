@@ -3,30 +3,80 @@
 //! lead. A member's hold on it stands there with who holds it, since when and why. A PR that an open block of its task
 //! links waits on that block's word, and is not told until the block is resolved.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
-use std::{ptr, slice};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    ptr,
+    slice,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Ruling, Sha};
-use co_github::github::GitHub;
-use co_github::{ByPr, Carry, GitHubError, Head, Known, Login, MergeStatus};
-use co_messages::members::{KeptStaff, Staff as _};
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::Room;
-use co_messages::queue::HeldPr;
-use co_store::called::called;
-use co_store::index::Index;
-use co_store::raised::TaskQuestions;
-use co_store::roster::Roster;
-use co_store::task::{Judge, MissingError, OwnChecks, Said, Task, Turn};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
+use co_core::{
+    Decision,
+    Group,
+    MANAGER,
+    MergeTable,
+    PrState,
+    PullRequestRef,
+    Ruling,
+    Sha,
+    company::OWNER,
+};
+use co_github::{
+    Answers,
+    ByPr,
+    Carry,
+    Head,
+    Known,
+    Login,
+    MergeStatus,
+    Unread,
+    github::GitHub,
+};
+use co_messages::{
+    members::{
+        KeptStaff,
+        Staff as _,
+    },
+    messages::{
+        record::Wake,
+        room::Room,
+    },
+    queue::HeldPr,
+};
+use co_store::{
+    called::called,
+    index::Index,
+    raised::TaskQuestions,
+    roster::Roster,
+    settings::Settings,
+    task::{
+        ChangedPaths,
+        Judge,
+        MissingError,
+        NoReviews,
+        OwnChecks,
+        Said,
+        Task,
+        Turn,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    PassError,
+    RETRY,
+    Tell,
+};
 
 /// How often the open PRs are read.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -42,11 +92,13 @@ pub struct Approved<G> {
     /// The log, which holds the members' holds.
     pub room: Arc<Room>,
     /// Who merges each repo's PRs, and which reviews each needs.
-    pub config: Config,
+    pub settings: Settings,
     /// GitHub, which tells each PR's head, state and conflicts.
     pub github: Arc<G>,
     /// The commits' parents, by which a merge of the base carries a verdict.
     pub known: Known,
+    /// Whether the last pass left a request unread, as its account's limit was used up.
+    pub unread: bool,
 }
 
 /// What the duty keeps of each PR it follows, by link.
@@ -75,17 +127,6 @@ impl Seen {
     }
 }
 
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum ApprovedError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the PRs.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-}
-
 /// An open PR whose thread ends in an approve, as its task tells it.
 struct Followed {
     pr: PullRequestRef,
@@ -101,10 +142,15 @@ struct Followed {
 impl Followed {
     /// The PRs of `index` whose thread's last verdict approves, each once, by the task it belongs to; none that a word
     /// holds.
-    fn all(index: &Index, roster: &Roster, table: &MergeTable, questions: &TaskQuestions) -> Vec<Followed> {
+    fn all(
+        index: &Index,
+        roster: &Roster,
+        table: &MergeTable,
+        questions: &TaskQuestions,
+    ) -> Vec<Followed> {
         let mut followed = Vec::new();
         for task in index.tasks() {
-            for pr in task.unsettled() {
+            for pr in task.unsettled_prs() {
                 let owner = index
                     .task_of(&pr.into())
                     .ok()
@@ -121,7 +167,11 @@ impl Followed {
                 let links = index.tasks().filter(|task| task.prs.contains_key(pr));
                 followed.push(Followed {
                     own: OwnChecks::<()>::allowed(table, pr, links),
-                    asking: index.tasks().filter(|task| task.asks_owner(pr)).cloned().collect(),
+                    asking: index
+                        .tasks()
+                        .filter(|task| task.asks_owner(pr))
+                        .cloned()
+                        .collect(),
                     pr: pr.clone(),
                     task: task.clone(),
                     lead: task.lead(&roster.fired).unwrap_or(MANAGER).to_owned(),
@@ -137,7 +187,7 @@ impl Followed {
         &self,
         sha: &Sha,
         carry: &mut Carry<'_>,
-        own: &OwnChecks<'_, impl GitHub>,
+        own: &OwnChecks<'_, impl ChangedPaths>,
     ) -> Result<Option<Standing>, MissingError> {
         let subject = (&self.pr).into();
         let mut turns = self.task.turns(carry);
@@ -145,14 +195,18 @@ impl Followed {
         let Some(last) = ballots.values().last().copied() else {
             return Ok(None);
         };
-        if ballots.values().any(|verdict| verdict.decision != Decision::Approve) {
+        if ballots
+            .values()
+            .any(|verdict| verdict.decision != Decision::Approve)
+        {
             return Ok(None);
         }
         let thread = self.task.thread(&subject);
-        let Some(entry) = thread
-            .iter()
-            .find(|entry| entry.verdict().is_some_and(|verdict| ptr::eq(verdict, last)))
-        else {
+        let Some(entry) = thread.iter().find(|entry| {
+            entry
+                .verdict()
+                .is_some_and(|verdict| ptr::eq(verdict, last))
+        }) else {
             return Ok(None);
         };
         Ok(Some(Standing {
@@ -228,11 +282,25 @@ impl<'p> Unmerged<'p> {
 impl fmt::Display for Waits<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Waits::Verdicts(groups) => write!(f, "a verdict of {}", Turn::positions(groups)),
-            Waits::Conflict(base) => write!(f, "a merge of {base}, which it conflicts with"),
+            Waits::Verdicts(groups) => {
+                write!(f, "a verdict of {}", Turn::positions(groups))
+            }
+            Waits::Conflict(base) => {
+                write!(f, "a merge of {base}, which it conflicts with")
+            }
             Waits::Owner => write!(f, "{OWNER}'s merge"),
-            Waits::Lift(HeldPr { by, at, reason, .. }) => {
-                write!(f, "the end of {}'s hold, set {at}: {reason}", called(by))
+            Waits::Lift(HeldPr {
+                by,
+                at,
+                reason,
+                finder,
+                ..
+            }) => {
+                write!(f, "the end of {}'s hold", called(by))?;
+                if let Some(finder) = finder {
+                    write!(f, " by the word of {}", called(finder))?;
+                }
+                write!(f, ", set {at}: {reason}")
             }
             Waits::Author(author) => write!(f, "{author}, its author, to merge it"),
             Waits::Line => f.write_str("its merge line"),
@@ -242,30 +310,43 @@ impl fmt::Display for Waits<'_> {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
     const NAME: &'static str = "approved";
+    const EVERY: Duration = EVERY;
     type Told = ApprovedTold;
-    type Error = ApprovedError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.unread.then(|| now + RETRY)
     }
 
-    fn pass(&mut self, told: &mut ApprovedTold, now: Timestamp) -> Result<Vec<Tell>, ApprovedError> {
-        let table = &self.config.approvals.merge;
+    fn pass(
+        &mut self,
+        told: &mut ApprovedTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        self.unread = false;
+        let set = self.settings.now();
+        let table = &set.config.approvals.merge;
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.room.read(|mailroom| mailroom.questions().of(&ids));
         let followed = self
             .staff
             .read(|index, roster| Followed::all(index, roster, table, &questions))?;
-        let prs: Vec<PullRequestRef> = followed.iter().map(|one| one.pr.clone()).collect();
+        let prs: Vec<PullRequestRef> =
+            followed.iter().map(|one| one.pr.clone()).collect();
         if prs.is_empty() {
             *told = ApprovedTold::default();
             return Ok(Vec::new());
         }
-        let heads = self.github.heads(&prs)?;
+        let (heads, unread) = Answers::past_limit(self.github.heads(&prs), &prs)?.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::approved: they stay untold");
+            self.unread = true;
+        }
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        carry.expect(&prs.iter().collect::<Vec<_>>());
         let judge = Judge {
-            table: &self.config.approvals.merge,
+            table,
             github: &*self.github,
         };
         let mut seen = BTreeMap::new();
@@ -273,27 +354,38 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         for one in &followed {
             let url = one.pr.to_string();
             let mut kept = told.0.get(&url).cloned().unwrap_or_default();
-            if let Some(head) = heads.get(&one.pr).filter(|head| head.state == PrState::Open) {
+            if let Some(head) = heads
+                .get(&one.pr)
+                .filter(|head| head.state == PrState::Open)
+            {
                 if head.draft {
                     kept.draft = Some(now);
                 } else {
                     let own = OwnChecks {
-                        config: &self.config,
-                        github: &*self.github,
+                        config: &set.config,
+                        files: &*self.github,
                         allowed: one.own,
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
-                        Ok(Some(standing)) if kept.due(standing.at, now) => match judge.ruling(&one.pr, &standing.said)
-                        {
-                            Ok(ruling) => {
-                                kept.told = Some(now);
-                                due.push((one, head, standing, ruling != Ruling::Company));
+                        Ok(Some(standing)) if kept.due(standing.at, now) => {
+                            // Whoever opened one from outside merges it, whatever the table says of the repository.
+                            let owned = match head.author.opened_by_us() {
+                                true => judge
+                                    .ruling(&one.pr, &standing.said, &NoReviews)
+                                    .map(|ruling| ruling != Ruling::Company),
+                                false => Ok(false),
+                            };
+                            match owned {
+                                Ok(owned) => {
+                                    kept.told = Some(now);
+                                    due.push((one, head, standing, owned));
+                                }
+                                // It stays untold, too: whose merge it is is not known.
+                                Err(error) => {
+                                    tracing::warn!(%error, pr = %one.pr, "co_watch::approved: its files were not read");
+                                }
                             }
-                            // It stays untold, too: whose merge it is is not known.
-                            Err(error) => {
-                                tracing::warn!(%error, pr = %one.pr, "co_watch::approved: its files were not read");
-                            }
-                        },
+                        }
                         Ok(_) => {}
                         // It stays untold, so the next pass asks again; the other PRs are told of now.
                         Err(error) => {
@@ -306,15 +398,27 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 seen.insert(url, kept);
             }
         }
-        let prs: Vec<PullRequestRef> = due.iter().map(|(one, ..)| one.pr.clone()).collect();
-        let states = if prs.is_empty() {
-            ByPr::new()
+        let prs: Vec<PullRequestRef> =
+            due.iter().map(|(one, ..)| one.pr.clone()).collect();
+        let (states, unread) = if prs.is_empty() {
+            (ByPr::new(), Unread::default())
         } else {
-            self.github.merge_states(&prs)?
+            Answers::past_limit(self.github.merge_states(&prs), &prs)?.apart()
         };
+        self.unread |= !unread.is_empty();
         let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
         for (one, head, Standing { at, missing, .. }, owned) in due {
+            if unread.why(&one.pr).is_some() {
+                // The next pass tells of it, with whether it conflicts.
+                if let Some(kept) = seen.get_mut(&one.pr.to_string()) {
+                    kept.told = told
+                        .0
+                        .get(&one.pr.to_string())
+                        .and_then(|before| before.told);
+                }
+                continue;
+            }
             let state = states.get(&one.pr);
             let unmerged = Unmerged {
                 head,
@@ -323,7 +427,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                 holds: self.room.held(&directory, slice::from_ref(&one.pr)),
                 owned,
             };
-            let waits: Vec<String> = unmerged.waits().iter().map(Waits::to_string).collect();
+            let waits: Vec<String> =
+                unmerged.waits().iter().map(Waits::to_string).collect();
             let to = if owned { MANAGER } else { one.lead.as_str() };
             *lines.entry(to).or_default() += &format!(
                 "- {} ({}), approved {}, waits for {}\n",

@@ -1,6 +1,9 @@
 //! Whether one commit of a repository holds another, as git tells it.
 
-use co_core::{Done, RunError};
+use co_core::{
+    Done,
+    RunError,
+};
 
 /// What git tells of a commit and the one it may hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,18 +35,27 @@ pub trait Ancestry {
     /// The full id of the commit `rev` names; none when the repository has no commit by that name.
     fn named(&self, rev: &str) -> Result<Option<String>, RunError> {
         let rev = format!("{rev}^{{commit}}");
-        let done = self.ran(&["rev-parse", "--verify", "--quiet", "--end-of-options", &rev])?;
+        let done =
+            self.ran(&["rev-parse", "--verify", "--quiet", "--end-of-options", &rev])?;
         // For an unknown name `--quiet` writes nothing; for an object it cannot read git exits 1 too, with its error.
         if done.code == Some(1) && done.stderr.is_empty() {
             return Ok(None);
         }
         let done = done.checked()?;
-        Ok(Some(String::from_utf8_lossy(&done.stdout).trim().to_owned()))
+        Ok(Some(
+            String::from_utf8_lossy(&done.stdout).trim().to_owned(),
+        ))
     }
 
     /// Whether `newer` holds `older`; an error when git could not tell.
     fn holds(&self, newer: &str, older: &str) -> Result<Holds, RunError> {
-        let done = self.ran(&["merge-base", "--is-ancestor", "--end-of-options", older, newer])?;
+        let done = self.ran(&[
+            "merge-base",
+            "--is-ancestor",
+            "--end-of-options",
+            older,
+            newer,
+        ])?;
         match done.code {
             Some(0) => Ok(Holds::Yes),
             Some(1) => Ok(Holds::No),
@@ -55,7 +67,9 @@ pub trait Ancestry {
     fn fork(&self, base: &str, head: &str) -> Result<Fork, RunError> {
         let done = self.ran(&["merge-base", "--end-of-options", base, head])?;
         match done.code {
-            Some(0) => Ok(Fork::At(String::from_utf8_lossy(&done.stdout).trim().to_owned())),
+            Some(0) => Ok(Fork::At(
+                String::from_utf8_lossy(&done.stdout).trim().to_owned(),
+            )),
             Some(1) => Ok(Fork::Apart),
             _ => self.lacks([base, head], done).map(|()| Fork::NotHere),
         }

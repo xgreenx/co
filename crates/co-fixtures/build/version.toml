@@ -1,0 +1,25 @@
+# What `co version` runs, each command as a list of its words: `trial`, in a checkout that names the new version, whose
+# program `CO_TRIED` names, before its request is opened.
+# `look`, in the main checkout once it serves.
+# `passed`, once the look is over, with the number in `CO_VERSION`: one that fails is told of and stops nothing.
+# `log` names the daemon's log in the work folder: `file`, `after`, how long it is read after an install, `before`, how
+# long before it a fault has to be missing to count as new, a warning by its words without the fields after them and an
+# error by its whole line, and `starts`, parts of the faults that each start brings.
+# A new fault stops the look until `co version <number> --seen "<why>"` answers it.
+# A known one with a new cause, or that comes far more often than before, is printed and stops nothing.
+# Before `trial`, `co version` itself lets a released program serve a manager and two members on a store of its own, in
+# `~/.cache/co-trial`, which it keeps where a step fails.
+# `co version next` finds the version by itself and says what it waits for; `--done "<what you did>"` answers it.
+# `next`, with its `row` such as `T-0001/Menu`: the daemon calls that by itself, at its start and whenever a release or a
+# push may let it go on. It links each request to the row in its own name, opens it to the reviewers, and merges it once
+# every review is in. Its merge line names the commands of `trial`, so the test runs that `approvals.toml` asks of a
+# change to the pin stand there. A team lead hears what stops it.
+# `follow = true`: the daemon moves the main checkout to main at each merge there, forward alone. It waits while a version
+# is on its way. It stays where it is, and a team lead hears why, where a new commit is not a merge with passed checks and
+# every review in, where `co settings check` finds a fault that the checkout does not have, where a file was changed by
+# hand, or where a commit's message has a line that begins with `Not yet:`.
+# Without the file only the trial on that store runs, once the program has read the settings.
+
+# How `co version` tries a version and looks at it once it serves.
+trial = []
+look = []

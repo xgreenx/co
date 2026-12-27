@@ -1,4 +1,5 @@
-# The workflow runs a role is told of.
+# The workflow runs a role is told of. Each `[[stops]]` row names a repository and the workflows, by file name, whose runs
+# a manager's `co run stop` ends; any other run is not stopped.
 [[watch]]
 repo = "acme-labs/browser-tests"
 workflows = ["live.yml", "live-nightly.yml"]
@@ -27,8 +28,11 @@ to = "team-lead"
 held = true
 
 # The checks on a main branch: who broke them hears at once, and the team lead again when nobody repaired them.
+# `most_ready`, how many pull requests of it may be ready at once: five without it. `most_points`, how many points the
+# rows of one of them have together at most where several finished changes go into it: eight without it.
 [[main]]
 repo = "acme/site"
 branch = "main"
 workflows = { "site.yml" = "site" }
 repair = "30m"
+most_ready = 5

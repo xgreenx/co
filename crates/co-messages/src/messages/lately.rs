@@ -4,7 +4,10 @@ use std::collections::VecDeque;
 
 use co_core::At;
 
-use super::record::{MessageId, Sent};
+use super::record::{
+    MessageId,
+    Sent,
+};
 use crate::traffic::TrafficRoute;
 
 /// The moment and id of each message logged within [`TrafficRoute::WINDOW`] before the last one.

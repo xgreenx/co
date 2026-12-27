@@ -1,8 +1,10 @@
 //! A file of the company, as origin's main holds it.
 
-use std::error::Error;
-use std::fs;
-use std::path::Path;
+use std::{
+    error::Error,
+    fs,
+    path::Path,
+};
 
 use co_cli::cmd::slack::merged::Merged;
 use co_core::Env;
@@ -28,7 +30,10 @@ fn a_file_is_what_main_last_held_that_reads() -> Result<(), Box<dyn Error>> {
     let count = Merged::<u32>::of(Env::current(), root.to_owned(), FILE);
 
     merge(root, "many")?;
-    let refused = count.now().expect_err("no number was ever merged").to_string();
+    let refused = count
+        .now()
+        .expect_err("no number was ever merged")
+        .to_string();
     assert!(refused.contains("does not read"), "{refused}");
 
     merge(root, "1")?;
@@ -60,6 +65,9 @@ fn a_file_that_main_lets_go_of_ends_at_once() -> Result<(), Box<dyn Error>> {
     assert!(refused.contains("holds no count"), "{refused}");
 
     merge(root, "many")?;
-    assert!(count.now().is_err(), "what was let go of does not come back");
+    assert!(
+        count.now().is_err(),
+        "what was let go of does not come back"
+    );
     Ok(())
 }

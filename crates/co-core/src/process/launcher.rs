@@ -1,20 +1,43 @@
 //! A harness member's launcher: the process launchd runs for the member's job, which runs its
 //! vendor CLI and every command it starts, with no Claude Code process above them.
 
-use std::fs;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::{fmt, io};
+use std::{
+    fmt,
+    fs,
+    io,
+    io::ErrorKind,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+};
 
 use jiff::Timestamp;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use sha2::{Digest, Sha256};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    Serializer,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 
-use super::{CommandRunner, Pid, Proc, ProcessStart};
-use crate::company::LAUNCHD_PREFIX;
-use crate::replace::Replace as _;
-use crate::{Home, LaunchdJob, MemberName};
+use super::{
+    CommandRunner,
+    Pid,
+    Proc,
+    ProcessStart,
+};
+use crate::{
+    Home,
+    LaunchdJob,
+    MemberName,
+    company::LAUNCHD_PREFIX,
+    replace::Replace as _,
+};
 
 /// What a launcher keeps beside its lock, `record.json`: the launcher and the vendor CLI it runs, each by its pid and
 /// the start time the kernel gave it, whether a turn runs, the conversation the CLI resumes, the card it started on,
@@ -23,7 +46,11 @@ use crate::{Home, LaunchdJob, MemberName};
 #[serde(default)]
 pub struct LauncherRecord {
     /// The vendor CLI; none while none runs.
-    #[serde(flatten, serialize_with = "HarnessRow::write", deserialize_with = "HarnessRow::read")]
+    #[serde(
+        flatten,
+        serialize_with = "HarnessRow::write",
+        deserialize_with = "HarnessRow::read"
+    )]
     pub harness: Option<ProcessStart>,
     /// The launcher; none once it stopped.
     #[serde(
@@ -68,7 +95,10 @@ struct HarnessRow {
 }
 
 impl HarnessRow {
-    fn write<S: Serializer>(harness: &Option<ProcessStart>, to: S) -> Result<S::Ok, S::Error> {
+    fn write<S: Serializer>(
+        harness: &Option<ProcessStart>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
         let row = harness.as_ref().map(|harness| HarnessRow {
             pid: harness.pid.0,
             started: harness.started.clone(),
@@ -76,9 +106,14 @@ impl HarnessRow {
         row.unwrap_or_default().serialize(to)
     }
 
-    fn read<'de, D: Deserializer<'de>>(from: D) -> Result<Option<ProcessStart>, D::Error> {
+    fn read<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Option<ProcessStart>, D::Error> {
         let HarnessRow { pid, started } = HarnessRow::deserialize(from)?;
-        Ok((pid != 0).then_some(ProcessStart { pid: Pid(pid), started }))
+        Ok((pid != 0).then_some(ProcessStart {
+            pid: Pid(pid),
+            started,
+        }))
     }
 }
 
@@ -91,7 +126,10 @@ struct LauncherRow {
 }
 
 impl LauncherRow {
-    fn write<S: Serializer>(launcher: &Option<ProcessStart>, to: S) -> Result<S::Ok, S::Error> {
+    fn write<S: Serializer>(
+        launcher: &Option<ProcessStart>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
         let row = launcher.as_ref().map(|launcher| LauncherRow {
             launcher: launcher.pid.0,
             launcher_started: launcher.started.clone(),
@@ -99,7 +137,9 @@ impl LauncherRow {
         row.unwrap_or_default().serialize(to)
     }
 
-    fn read<'de, D: Deserializer<'de>>(from: D) -> Result<Option<ProcessStart>, D::Error> {
+    fn read<'de, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Option<ProcessStart>, D::Error> {
         let LauncherRow {
             launcher,
             launcher_started,
@@ -168,7 +208,9 @@ impl LauncherRecord {
     /// place holds none either.
     pub fn read(folder: &Path) -> io::Result<LauncherRecord> {
         match fs::read(folder.join(LauncherRecord::FILE)) {
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Err(e)
+                if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
                 Ok(LauncherRecord::default())
             }
             raw => Ok(serde_json::from_slice(&raw?)?),
@@ -218,7 +260,10 @@ pub struct LauncherRoots {
 
 impl LauncherRoots {
     /// The launchers under `home`, asked of launchd through `launchd`.
-    pub fn of(home: &Home, launchd: Arc<dyn CommandRunner + Send + Sync>) -> LauncherRoots {
+    pub fn of(
+        home: &Home,
+        launchd: Arc<dyn CommandRunner + Send + Sync>,
+    ) -> LauncherRoots {
         LauncherRoots {
             folder: home.launchers(),
             launchd,

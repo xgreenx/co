@@ -5,18 +5,38 @@
 //! only the keep list and the stamps, and starts no git. A verifying serve, `co roles sync` with no pin, compares
 //! every export and prompts folder with its commit again and replaces what differs.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::path::Path;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    path::Path,
+};
 
-use co_core::{Build, MANAGER, OneLine as _, Sha, ShortSha as _};
+use co_core::{
+    Build,
+    MANAGER,
+    OneLine as _,
+    Sha,
+    ShortSha as _,
+};
 use co_store::called::called;
 
-use super::catalog::Catalog;
-use super::compose::Compose;
-use super::personality::{Checkout, EXPORT, Personality, PersonalityError, Tree};
-use super::pins::{PinStates, TaskPin};
-use super::templates::Templates;
+use super::{
+    catalog::Catalog,
+    compose::Compose,
+    personality::{
+        Checkout,
+        EXPORT,
+        Personality,
+        PersonalityError,
+        Tree,
+        Version,
+    },
+    pins::{
+        PinStates,
+        TaskPin,
+    },
+    templates::Templates,
+};
 
 /// What a serve changed, and what it could not serve.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,7 +65,7 @@ fn line(e: &dyn fmt::Display) -> String {
 pub struct Roles<'r> {
     /// The checkout.
     pub root: &'r Path,
-    /// Its personality, at the pin `build/roles.toml` names.
+    /// The texts `build/roles.toml` names.
     pub personality: &'r Personality,
     /// Whether a task pin is on origin's main.
     pub pin_state: PinStates<'r>,
@@ -57,7 +77,7 @@ impl Roles<'_> {
     /// is an old personality pin, and is dropped.
     pub fn serve(&self, pass: Pass) -> Result<Served, PersonalityError> {
         let mut served = Served::default();
-        let mut exports = BTreeSet::from([self.personality.pin.commit.clone()]);
+        let mut exports = BTreeSet::from([self.personality.version.name.clone()]);
         let mut prompts = BTreeSet::new();
         self.serve_own(pass, &mut served)?;
         let checkout = Checkout(self.root.to_path_buf());
@@ -68,7 +88,8 @@ impl Roles<'_> {
                 Pass::New => pin.served(),
                 Pass::Verify => None,
             };
-            let pin = match stamped.is_none() && (pass == Pass::Verify || !pin.written()) {
+            let pin = match stamped.is_none() && (pass == Pass::Verify || !pin.written())
+            {
                 false => pin,
                 true => match TaskPin::resolve(self.root, &commit, self.pin_state) {
                     Ok(pin) => pin,
@@ -99,7 +120,10 @@ impl Roles<'_> {
                 }
                 Err(e) => {
                     pin.prompts.delete()?;
-                    let name = pin.prompts.file_name().map(|n| n.to_string_lossy().into_owned());
+                    let name = pin
+                        .prompts
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned());
                     served.problems.push(format!(
                         "{}/ of {tasks} cannot be served and was removed: {}",
                         name.unwrap_or_default(),
@@ -115,18 +139,18 @@ impl Roles<'_> {
     /// Brings this checkout's own personality export to its pin, noting in `served` what changed; one that fails is
     /// removed.
     fn serve_own(&self, pass: Pass, served: &mut Served) -> Result<(), PersonalityError> {
-        let commit = &self.personality.pin.commit;
+        let name = &self.personality.version.name;
         let synced = match pass {
             Pass::New => self.personality.sync(),
             Pass::Verify => self.personality.repair(),
         };
         match synced {
-            Ok(true) => served.changed.push(format!("{EXPORT}/{commit}/ synced")),
+            Ok(true) => served.changed.push(format!("{EXPORT}/{name}/ synced")),
             Ok(false) => {}
             Err(e) => {
                 self.personality.remove()?;
                 served.problems.push(format!(
-                    "{EXPORT}/{commit}/ is not at its pin and was removed: {}",
+                    "{EXPORT}/{name}/ is not at its pin and was removed: {}",
                     line(&e)
                 ));
             }
@@ -134,13 +158,13 @@ impl Roles<'_> {
         Ok(())
     }
 
-    /// Serves one task pin's personality export and prompts; returns the export's commit and what changed. A folder
+    /// Serves one task pin's personality export and prompts; returns the export's name and what changed. A folder
     /// `stamped` with its personality is served as it is; one an older co wrote unstamped is stamped from the pin's
     /// `build/roles.toml`; a new one, or one a verifying pass finds different, is written.
     fn serve_pin(
         &self,
         pin: &TaskPin,
-        stamped: Option<Sha>,
+        stamped: Option<Version>,
         pass: Pass,
     ) -> Result<(Sha, Vec<String>), PersonalityError> {
         let personality = match stamped {
@@ -150,19 +174,29 @@ impl Roles<'_> {
                 match pass {
                     Pass::New if pin.written() => pin.stamp(&personality)?,
                     Pass::New => pin.write(&personality)?,
-                    Pass::Verify if !pin.drift()?.is_empty() => pin.write(&personality)?,
+                    Pass::Verify if !pin.drift()?.is_empty() => {
+                        pin.write(&personality)?
+                    }
                     Pass::Verify => {}
                 }
                 personality
             }
         };
-        let at = self.personality.at(personality.clone());
+        let at = self
+            .personality
+            .of_pin(pin, personality.clone(), pass == Pass::New)?;
         let synced = match pass {
             Pass::New => at.sync()?,
             Pass::Verify => at.repair()?,
         };
-        let changed = synced.then(|| format!("{EXPORT}/{personality}/ synced for task pin {}", pin.short()));
-        Ok((personality, changed.into_iter().collect()))
+        let changed = synced.then(|| {
+            format!(
+                "{EXPORT}/{}/ synced for task pin {}",
+                personality.name,
+                pin.short()
+            )
+        });
+        Ok((personality.name, changed.into_iter().collect()))
     }
 
     /// Why the export, the task pins' files, or the agents differ from their pins, and which template co
@@ -191,30 +225,36 @@ impl Roles<'_> {
     /// For each task pin kept here: its personality export and its prompts against their commits. Every pin's files
     /// are read in one git process, and each personality export is checked once, however many pins name it.
     fn pin_drift(&self) -> Result<Vec<String>, PersonalityError> {
-        let resolved: Vec<(Sha, Vec<String>, Result<TaskPin, PersonalityError>)> = Checkout(self.root.to_path_buf())
-            .kept()?
-            .into_iter()
-            .map(|(commit, tasks)| {
-                let pin = TaskPin::resolve(self.root, &commit, self.pin_state);
-                (commit, tasks, pin)
-            })
-            .collect();
+        let resolved: Vec<(Sha, Vec<String>, Result<TaskPin, PersonalityError>)> =
+            Checkout(self.root.to_path_buf())
+                .kept()?
+                .into_iter()
+                .map(|(commit, tasks)| {
+                    let pin = TaskPin::resolve(self.root, &commit, self.pin_state);
+                    (commit, tasks, pin)
+                })
+                .collect();
         let pins: Vec<TaskPin> = resolved
             .iter()
             .filter_map(|(_, _, pin)| pin.as_ref().ok().cloned())
             .collect();
         let mut committed = TaskPin::committed(self.root, &pins)?.into_iter();
         // `check` already named this checkout's own export's drift.
-        let mut exports = BTreeSet::from([self.personality.pin.commit.clone()]);
+        let mut exports = BTreeSet::from([self.personality.version.name.clone()]);
         let mut problems = Vec::new();
         for (commit, tasks, pin) in resolved {
             let drift = pin.and_then(|pin| {
-                let files = committed
-                    .next()
-                    .unwrap_or_else(|| Err(PersonalityError::NotACommit(commit.clone())))?;
+                let files = committed.next().unwrap_or_else(|| {
+                    Err(PersonalityError::NotACommit(commit.clone()))
+                })?;
                 let mut found = Vec::new();
-                if exports.insert(files.personality.clone()) {
-                    found.extend(self.personality.at(files.personality.clone()).drift()?);
+                if exports.insert(files.personality.name.clone()) {
+                    let texts = self.personality.of_pin(
+                        &pin,
+                        files.personality.clone(),
+                        false,
+                    )?;
+                    found.extend(texts.drift()?);
                 }
                 found.extend(pin.drift_from(&files)?);
                 Ok(found)
@@ -234,18 +274,25 @@ impl Roles<'_> {
 
     /// SessionStart in the checkout at `root`: serves what is new, then checks the agent files. It never fails the
     /// session: its output reaches the model, so every problem is one line there. `url` is where the personality is
-    /// fetched from, GitHub when none. With nothing new it starts no git.
+    /// fetched from, GitHub when none. With a pin and nothing new it starts no git; texts without a pin are read from the
+    /// checkout's own commit, by one `git rev-parse` and one `git ls-tree` at each start.
     pub fn hook(root: &Path, pin_state: PinStates<'_>, url: Option<String>) -> String {
         let loaded = Catalog::load(&Build::at(root.join("build")))
             .map_err(|e| line(&e))
             .and_then(|catalog| {
                 Checkout(root.to_path_buf()).kept().map_err(|e| line(&e))?;
-                let personality = Personality::new(root, catalog.pin.clone(), url);
+                let personality = Personality::new(root, catalog.texts.clone(), url)
+                    .map_err(|e| line(&e))?;
                 Ok((catalog, personality))
             });
         let (catalog, personality) = match loaded {
             Ok(loaded) => loaded,
-            Err(e) => return format!("co roles hook: {e}. Stop and tell the {}.\n", called(MANAGER)),
+            Err(e) => {
+                return format!(
+                    "co roles hook: {e}. Stop and tell the {}.\n",
+                    called(MANAGER)
+                )
+            }
         };
         let roles = Roles {
             root,

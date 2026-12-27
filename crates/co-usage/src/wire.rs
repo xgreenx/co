@@ -1,15 +1,29 @@
 //! Kimi Code's session logs: each agent of each session writes its own `wire.jsonl`, one billed request per
 //! `usage.record`.
 
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
 
-use crate::json::{Given, Raw, object};
-use crate::refs::refs;
-use crate::tokens::Tokens;
-use crate::turn::{ClosedTurn, Turn};
+use crate::{
+    json::{
+        Given,
+        Raw,
+        object,
+    },
+    refs::refs,
+    tokens::Tokens,
+    turn::{
+        ClosedTurn,
+        Turn,
+    },
+};
 
 /// The most tokens of one kind one request can hold: Kimi's context is a few hundred thousand. A count over it is a
 /// line no request wrote, and counts nothing, so a forged line moves no task's spend past what one request could.
@@ -136,7 +150,9 @@ impl<'a> Line<'a> {
             "turn.prompt" => {
                 let parts = match self.input.given() {
                     None => Vec::new(),
-                    Some(input) => serde_json::from_str::<Vec<&RawValue>>(input.get()).ok()?,
+                    Some(input) => {
+                        serde_json::from_str::<Vec<&RawValue>>(input.get()).ok()?
+                    }
                 };
                 let mut texts = Vec::new();
                 for part in parts {
@@ -161,7 +177,9 @@ impl<'a> Line<'a> {
                         input_cache_read: None,
                         output: None,
                     },
-                    Some(usage) if usage.is_object() => serde_json::from_str(usage.get()).ok()?,
+                    Some(usage) if usage.is_object() => {
+                        serde_json::from_str(usage.get()).ok()?
+                    }
                     Some(_) => return None,
                 };
                 let model = match self.model {
@@ -172,7 +190,9 @@ impl<'a> Line<'a> {
             }
             _ => match self.event.given() {
                 None => Record::Other,
-                Some(event) if event.is_object() => Line::event(serde_json::from_str(event.get()).ok()?)?,
+                Some(event) if event.is_object() => {
+                    Line::event(serde_json::from_str(event.get()).ok()?)?
+                }
                 Some(_) => return None,
             },
         };
@@ -196,11 +216,14 @@ impl<'a> Line<'a> {
                 let output = match event.result.given() {
                     None => String::new(),
                     Some(result) if result.is_object() => {
-                        let outcome: Outcome<'_> = serde_json::from_str(result.get()).ok()?;
+                        let outcome: Outcome<'_> =
+                            serde_json::from_str(result.get()).ok()?;
                         outcome
                             .output
                             .given()
-                            .map(|output| output.text().unwrap_or_else(|| output.get().to_owned()))
+                            .map(|output| {
+                                output.text().unwrap_or_else(|| output.get().to_owned())
+                            })
                             .unwrap_or_default()
                     }
                     Some(_) => return None,
@@ -228,7 +251,8 @@ impl WireRead {
     /// scope, a compaction's (`step.end` repeats a step's usage and is skipped); a Bash call and its result name the
     /// tasks as in Claude Code. Requests before any prompt, as in a subagent's log, form a turn naming nothing.
     pub fn take(&mut self, line: &[u8], closed: &mut Vec<ClosedTurn>) {
-        let Some((at, record)) = object::<Line<'_>>(line).and_then(|line| line.record()) else {
+        let Some((at, record)) = object::<Line<'_>>(line).and_then(|line| line.record())
+        else {
             return;
         };
         if let Record::Prompt(text) = &record {
@@ -239,14 +263,23 @@ impl WireRead {
         }
         let turn = match (&mut self.open, &record) {
             (Some(turn), _) => turn,
-            (open @ None, Record::Billed(_)) => open.insert(Turn::new(at, Vec::new(), false)),
+            (open @ None, Record::Billed(_)) => {
+                open.insert(Turn::new(at, Vec::new(), false))
+            }
             (None, _) => return,
         };
         turn.reach(at);
         match record {
             Record::Billed(tokens) => turn.bill(tokens),
-            Record::Call { name, id, arguments } => turn.call(&name, Some(&id), arguments),
-            Record::Result { id: Some(id), output } => turn.printed(&id, &output),
+            Record::Call {
+                name,
+                id,
+                arguments,
+            } => turn.call(&name, Some(&id), arguments),
+            Record::Result {
+                id: Some(id),
+                output,
+            } => turn.printed(&id, &output),
             Record::Result { id: None, .. } | Record::Prompt(_) | Record::Other => {}
         }
     }

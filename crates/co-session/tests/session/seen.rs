@@ -2,12 +2,31 @@
 
 use std::fs;
 
-use co_session::conversation::Reads;
-use co_session::mark::{Mark, Seen};
-use co_session::transcript::Transcript;
+use co_session::{
+    conversation::Reads,
+    mark::{
+        Mark,
+        Seen,
+    },
+    transcript::Transcript,
+};
 
-use crate::asked::{CO, Fields};
-use crate::company::{Company, LATER, NINE, Names, T, at, instant, uid};
+use crate::{
+    asked::{
+        CO,
+        Fields,
+    },
+    company::{
+        Company,
+        LATER,
+        NINE,
+        Names,
+        T,
+        at,
+        instant,
+        uid,
+    },
+};
 
 #[test]
 fn a_pass_from_a_place_reads_only_the_bytes_past_it() {
@@ -19,12 +38,22 @@ fn a_pass_from_a_place_reads_only_the_bytes_past_it() {
     company.say("dev-1", &[Fields::cut("a", T)]);
     let transcript = Transcript::at(company.path("dev-1"));
     let first = transcript.seen(CO, None).expect("a pass");
-    let before = fs::metadata(transcript.path()).expect("the transcript").len();
+    let before = fs::metadata(transcript.path())
+        .expect("the transcript")
+        .len();
     assert_eq!((first.names(), first.read), (vec![uid("a")], before));
-    company.say("dev-1", &[Fields::peer("x", T + 1.0), Fields::cut("b", T + 60.0)]);
-    let grown = fs::metadata(transcript.path()).expect("the transcript").len();
+    company.say(
+        "dev-1",
+        &[Fields::peer("x", T + 1.0), Fields::cut("b", T + 60.0)],
+    );
+    let grown = fs::metadata(transcript.path())
+        .expect("the transcript")
+        .len();
     let next = transcript.seen(CO, Some(first.seen)).expect("a pass");
-    assert_eq!((next.names(), next.read), (vec![uid("a"), uid("b")], grown - before));
+    assert_eq!(
+        (next.names(), next.read),
+        (vec![uid("a"), uid("b")], grown - before)
+    );
 }
 
 #[test]
@@ -36,8 +65,13 @@ fn a_pass_whose_place_no_longer_holds_reads_the_transcript_whole() {
     let anew = Fields::cut("b", T + 60.0).written() + "\n";
     for written in [anew.clone(), format!("{anew}{}\n", " ".repeat(2000))] {
         fs::write(transcript.path(), &written).expect("a transcript written anew");
-        let next = transcript.seen(CO, Some(first.seen.clone())).expect("a pass");
-        assert_eq!((next.names(), next.read), (vec![uid("b")], written.len() as u64));
+        let next = transcript
+            .seen(CO, Some(first.seen.clone()))
+            .expect("a pass");
+        assert_eq!(
+            (next.names(), next.read),
+            (vec![uid("b")], written.len() as u64)
+        );
     }
 }
 
@@ -53,7 +87,10 @@ fn an_unfinished_last_line_is_read_each_pass_and_kept_once_it_ends() {
     company.raw("dev-1", "\n");
     company.say("dev-1", &[Fields::cut("b", T + 60.0)]);
     let ended = transcript.seen(CO, Some(again.seen)).expect("a pass");
-    assert_eq!((ended.names(), ended.seen.marks.len()), (vec![uid("a"), uid("b")], 2));
+    assert_eq!(
+        (ended.names(), ended.seen.marks.len()),
+        (vec![uid("a"), uid("b")], 2)
+    );
 }
 
 #[test]
@@ -64,7 +101,9 @@ fn a_removed_transcript_holds_no_marks() {
     let first = transcript.seen(CO, None).expect("a pass");
     fs::remove_file(transcript.path()).expect("a removed transcript");
     let gone = transcript.seen(CO, Some(first.seen)).expect("a pass");
-    assert!(gone.marks().next().is_none() && gone.seen == Seen::default() && gone.read == 0);
+    assert!(
+        gone.marks().next().is_none() && gone.seen == Seen::default() && gone.read == 0
+    );
 }
 
 #[test]
@@ -100,7 +139,10 @@ fn a_later_instant_opens_no_transcript_of_a_member_whose_person_s_stop_stands() 
     };
     let first = read(&kept);
     assert!(
-        first.0.as_deref().is_some_and(|line| line.contains("stands")),
+        first
+            .0
+            .as_deref()
+            .is_some_and(|line| line.contains("stands")),
         "a person's stop stands"
     );
     company.unreadable();
@@ -111,7 +153,9 @@ fn a_later_instant_opens_no_transcript_of_a_member_whose_person_s_stop_stands() 
 fn a_later_instant_reads_a_grown_transcript_only_past_where_an_earlier_one_stopped() {
     let mut company = Company::new();
     let first = company.path("dev-1");
-    let peers: Vec<Fields> = (0..3).map(|n| Fields::peer(&format!("x{n}"), T + 1.0)).collect();
+    let peers: Vec<Fields> = (0..3)
+        .map(|n| Fields::peer(&format!("x{n}"), T + 1.0))
+        .collect();
     company.say("dev-1", &[Fields::cut("a", T)]);
     company.say("dev-1", &peers);
     company.restart("dev-1", &[]);
@@ -128,7 +172,10 @@ fn a_later_instant_reads_a_grown_transcript_only_past_where_an_earlier_one_stopp
             .collect()
     };
     assert_eq!(names(&kept), vec![uid("a")]);
-    company.rewrite(&first, &[(uid("a"), uid("b")), (uid("dev-1 first"), uid("other"))]);
+    company.rewrite(
+        &first,
+        &[(uid("a"), uid("b")), (uid("dev-1 first"), uid("other"))],
+    );
     company.write(&first, &[Fields::cut("c", T + 60.0)], "");
     assert_eq!(names(&kept), vec![uid("a"), uid("c")]);
 }
@@ -136,7 +183,9 @@ fn a_later_instant_reads_a_grown_transcript_only_past_where_an_earlier_one_stopp
 #[test]
 fn a_transcript_rewritten_to_the_same_length_is_read_whole() {
     let company = Company::new();
-    let peers: Vec<Fields> = (0..3).map(|n| Fields::peer(&format!("x{n}"), T + 1.0)).collect();
+    let peers: Vec<Fields> = (0..3)
+        .map(|n| Fields::peer(&format!("x{n}"), T + 1.0))
+        .collect();
     company.say("dev-1", &[Fields::cut("a", T)]);
     company.say("dev-1", &peers);
     let transcript = Transcript::at(company.path("dev-1"));
@@ -157,11 +206,14 @@ fn a_transcript_rewritten_to_the_same_length_is_read_whole() {
 }
 
 #[test]
-fn a_later_instant_reads_a_grown_conversation_s_prompts_only_past_where_an_earlier_one_stopped() {
+fn a_later_instant_reads_a_grown_conversation_s_prompts_only_past_where_an_earlier_one_stopped()
+ {
     let company = Company::new();
     company.stop("dev-1", T);
     company.say("dev-1", &[Fields::typed("owner", "go on", T + 60.0)]);
-    let peers: Vec<Fields> = (0..3).map(|n| Fields::peer(&format!("x{n}"), T + 61.0)).collect();
+    let peers: Vec<Fields> = (0..3)
+        .map(|n| Fields::peer(&format!("x{n}"), T + 61.0))
+        .collect();
     company.say("dev-1", &peers);
     let staff = company.staff(&[]);
     let kept = Reads::default();
@@ -169,5 +221,8 @@ fn a_later_instant_reads_a_grown_conversation_s_prompts_only_past_where_an_earli
     assert!(!stands(&kept), "a person's words after the stop");
     company.rewrite(&company.path("dev-1"), &[(at(T + 60.0), at(T - 60.0))]);
     company.say("dev-1", &[Fields::peer("later", T + 120.0)]);
-    assert!(!stands(&kept), "the words read before the place stand as read");
+    assert!(
+        !stands(&kept),
+        "the words read before the place stand as read"
+    );
 }

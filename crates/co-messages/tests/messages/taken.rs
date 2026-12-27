@@ -1,21 +1,56 @@
 //! `msg.taken` through its served route: a mark ends the ask its member has open and reaches the sender in no message.
 
-use co_core::company::OWNER_WORD;
-use co_core::{Never, PullRequestRef, WATCHER};
+use co_core::{
+    Never,
+    PullRequestRef,
+    WATCHER,
+    company::OWNER_WORD,
+};
 use co_fixtures::member_name;
-use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{ByItself, Record, Sent, Until};
-use co_messages::msg::taken::{TakenBy, TakenRoute, Takers as _};
-use co_messages::queue::{Gate, Item, Resolve, Resolved};
+use co_messages::{
+    envelope::{
+        Kind,
+        MergeAsk,
+        MessageId,
+        Outgoing,
+        SendRoute,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            ByItself,
+            Record,
+            Sent,
+            Until,
+        },
+    },
+    msg::taken::{
+        TakenBy,
+        TakenRoute,
+        Takers as _,
+    },
+    queue::{
+        Gate,
+        Item,
+        Resolve,
+        Resolved,
+    },
+};
 use jiff::SignedDuration;
 
-use crate::resolve::{BOSS, Desk, LEAD, ME, OTHER};
+use crate::resolve::{
+    BOSS,
+    Desk,
+    LEAD,
+    ME,
+    OTHER,
+};
 
 impl Desk {
     /// `who` has the message `id`; the name of its sender.
     fn taken(&self, who: &'static str, id: MessageId) -> Result<String, String> {
-        Desk::ask::<TakenRoute, _>(self.sending.clone(), who, &id).map(|marked| marked.sender)
+        Desk::ask::<TakenRoute, _>(self.sending.clone(), who, &id)
+            .map(|marked| marked.sender)
     }
 }
 
@@ -32,7 +67,10 @@ fn a_mark_ends_the_ask_with_no_message_and_its_sender_is_shown_it_for_an_hour() 
         until: Until::Answer(ask),
         reason: "me knows".to_owned(),
     };
-    assert_eq!(desk.resolve(LEAD, park), Ok(Resolved::Parked(Until::Answer(ask))));
+    assert_eq!(
+        desk.resolve(LEAD, park),
+        Ok(Resolved::Parked(Until::Answer(ask)))
+    );
     assert_eq!((desk.open(ME).len(), desk.open(LEAD).len()), (1, 0));
 
     assert_eq!(desk.taken(ME, ask), Ok("lead-1".to_owned()));
@@ -68,12 +106,18 @@ fn an_answer_is_marked_and_another_member_s_message_is_not() {
         files: Vec::new(),
     };
     let answer = desk.resolved(LEAD, answer).id;
-    assert_eq!(desk.taken(OTHER, answer), Err(format!("{answer} is no message to you")));
+    assert_eq!(
+        desk.taken(OTHER, answer),
+        Err(format!("{answer} is no message to you"))
+    );
     for _ in 0..2 {
         assert_eq!(desk.taken(ME, answer), Ok("lead-1".to_owned()));
     }
     let shown = desk.reading.taken(LEAD).expect("the marks");
-    assert_eq!(shown.iter().map(|mark| mark.id).collect::<Vec<_>>(), [answer]);
+    assert_eq!(
+        shown.iter().map(|mark| mark.id).collect::<Vec<_>>(),
+        [answer]
+    );
 }
 
 /// Break: mark the owner's word, and it ends with no answer the owner reads.
@@ -99,7 +143,9 @@ fn the_owner_s_word_is_answered_and_not_marked() {
 #[test]
 fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
     let desk = Desk::new();
-    let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+    let pr: PullRequestRef = "https://github.com/ada/company/pull/12"
+        .parse()
+        .expect("a PR");
     let line = Outgoing {
         address: "me".to_owned(),
         text: format!("Merge {pr}."),
@@ -119,7 +165,10 @@ fn a_merge_line_stands_until_its_merge_and_takes_no_mark() {
         .id;
     let refused = |who, id| {
         let refused = desk.taken(who, id).expect_err("refused");
-        assert!(refused.starts_with(&format!("{id} is a merge line")), "{refused}");
+        assert!(
+            refused.starts_with(&format!("{id} is a merge line")),
+            "{refused}"
+        );
     };
     refused(ME, line);
     let hand = Resolve::Hand {
@@ -145,7 +194,10 @@ fn a_mark_alone_ends_the_ask_of_a_chat() {
     };
     let ask = chat.id;
     desk.room
-        .append(|_| Ok::<_, Never>((vec![Record::Sent(chat)], ())), |_, ()| ())
+        .append(
+            |_| Ok::<_, Never>((vec![Record::Sent(chat)], ())),
+            |_, ()| (),
+        )
         .expect("the chat's ask");
     let answer = |to: &str| Resolve::Re {
         item: ask,
@@ -201,7 +253,9 @@ fn a_mark_alone_ends_the_ask_of_the_watcher() {
 #[test]
 fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
     let desk = Desk::new();
-    let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+    let pr: PullRequestRef = "https://github.com/ada/company/pull/12"
+        .parse()
+        .expect("a PR");
     let send = |by_itself: Option<ByItself>| {
         let line = Outgoing {
             address: "me".to_owned(),
@@ -221,7 +275,9 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
         sent.expect("a merge line").id
     };
     let last = || -> Vec<MessageId> {
-        let last = |mailroom: &Mailroom| mailroom.last_merge_lines(&pr).map(|line| line.id).collect();
+        let last = |mailroom: &Mailroom| {
+            mailroom.last_merge_lines(&pr).map(|line| line.id).collect()
+        };
         desk.room.read(last)
     };
     let first = send(Some(ByItself { after: Vec::new() }));
@@ -246,7 +302,9 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
 fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
-    let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+    let pr: PullRequestRef = "https://github.com/ada/company/pull/12"
+        .parse()
+        .expect("a PR");
     let line = Outgoing {
         address: "me".to_owned(),
         text: format!("Merge {pr}."),
@@ -275,7 +333,12 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
         };
         desk.resolved(ME, answer).line
     };
-    let open = || (desk.room.read(|mailroom| mailroom.waits_on(&pr)), desk.open(ME).len());
+    let open = || {
+        (
+            desk.room.read(|mailroom| mailroom.waits_on(&pr)),
+            desk.open(ME).len(),
+        )
+    };
     assert_eq!(answer("I have it.", true), Some(line));
     assert_eq!(open(), (true, 1));
     assert_eq!(answer("Its base is red: send it again.", false), None);
@@ -288,7 +351,9 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
 fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() {
     for noted_first in [true, false] {
         let desk = Desk::new();
-        let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+        let pr: PullRequestRef = "https://github.com/ada/company/pull/12"
+            .parse()
+            .expect("a PR");
         let line = Outgoing {
             address: "me".to_owned(),
             text: format!("Merge {pr}."),
@@ -317,7 +382,10 @@ fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() 
             };
             desk.resolved(who, note);
         };
-        let last = || desk.room.read(|mailroom| mailroom.last_merge_lines(&pr).count());
+        let last = || {
+            desk.room
+                .read(|mailroom| mailroom.last_merge_lines(&pr).count())
+        };
         assert_eq!(last(), 1);
         if noted_first {
             note(ME, line, "lead-1");

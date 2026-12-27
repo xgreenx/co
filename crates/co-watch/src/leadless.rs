@@ -2,23 +2,55 @@
 //! unfinished row left. The managers hear of each once, with the command that mends it, and again only once the lack was
 //! mended and came back.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{FileStamp, MANAGER, TEAM_LEAD};
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
-use co_store::Plan;
-use co_store::roster::{Roster, RosterError};
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Step, Task, TaskFile, Tasks as _};
+use co_core::{
+    FileStamp,
+    MANAGER,
+    TEAM_LEAD,
+};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    record::Wake,
+    room::{
+        Part,
+        Room,
+    },
+};
+use co_store::{
+    roster::Roster,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Step,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, News, Tell};
+use crate::duty::{
+    Duty,
+    News,
+    PassError,
+    Tell,
+    news::CountNews,
+};
 
 /// How long the duty sleeps when the store says nothing: a change it missed is told after a day at most.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -35,7 +67,7 @@ pub struct Leadless {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lack {
-    /// Nobody on the staff leads it.
+    /// Each of its team leads and managers left the staff.
     Lead,
     /// Its plan has rows, and none is unfinished.
     Rows,
@@ -48,29 +80,27 @@ pub struct LeadlessTold {
     told: BTreeMap<String, BTreeSet<Lack>>,
 }
 
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum LeadlessError {
-    /// The tasks or a plan did not read.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The roster did not read.
-    #[error(transparent)]
-    Roster(#[from] RosterError),
-}
-
 impl Leadless {
     /// What `task` lacks; nothing for one at its intake or triage, which the managers lead, or one on pause.
     fn lacks(&self, task: &Task, roster: &Roster) -> Result<BTreeSet<Lack>, StoreError> {
         let mut lacks = BTreeSet::new();
-        if !task.open() || task.paused.is_some() || matches!(task.step(), Step::Intake | Step::Triage) {
+        if !task.open()
+            || task.paused.is_some()
+            || matches!(task.step(), Step::Intake | Step::Triage)
+        {
             return Ok(lacks);
         }
-        if task.standing_lead(roster).is_none() {
+        // A session the task names and the staff never hired, such as the first one of a new company, still leads it.
+        let left: BTreeSet<String> = roster
+            .former()
+            .filter(|left| task.members.contains_key(left.session))
+            .map(|left| left.session.to_owned())
+            .collect();
+        if task.lead(&left).is_none() {
             lacks.insert(Lack::Lead);
         }
         if task.step() == Step::Execution {
-            let rows = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
+            let rows = self.store.plan(&task.id)?.rows();
             if !rows.is_empty() && !rows.iter().any(|row| row.unfinished()) {
                 lacks.insert(Lack::Rows);
             }
@@ -106,25 +136,28 @@ impl Lack {
 
 impl Duty for Leadless {
     const NAME: &'static str = "leadless";
+    const EVERY: Duration = IDLE;
     type Told = LeadlessTold;
-    type Error = LeadlessError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        IDLE
-    }
+    type Error = PassError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        let count = |room: &Room, _: &Mailroom| {
+            [Part::Store, Part::Staff].map(|part| room.moves(part))
+        };
         Ok(Some(Box::new(Changes {
             store: Arc::clone(&self.store),
-            room: Arc::clone(&self.room),
-            moves: None,
+            moves: Box::new(CountNews::since(None, &self.room, count)),
             seen: None,
         })))
     }
 
-    fn pass(&mut self, told: &mut LeadlessTold, _: Timestamp) -> Result<Vec<Tell>, LeadlessError> {
+    fn pass(
+        &mut self,
+        told: &mut LeadlessTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let tasks = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let mut now = BTreeMap::new();
         let mut list = String::new();
         for task in &tasks {
@@ -172,18 +205,22 @@ struct Stands {
 /// begins or ends a turn changes nothing of it.
 struct Changes {
     store: Arc<ReadStore>,
-    room: Arc<Room>,
-    /// The counts of the store's and the staff's changes at the last look.
-    moves: Option<[u64; 2]>,
+    /// The changes of the store and the staff.
+    moves: Box<dyn News>,
     /// None before the first look, and after one that failed, which the pass tells of.
     seen: Option<Seen>,
 }
 
 impl Changes {
-    fn look(&self) -> Result<Seen, LeadlessError> {
+    fn look(&self) -> Result<Seen, PassError> {
         let stands = |task: &Arc<Task>| {
-            let path = self.store.root().join(&task.id).join(TaskFile::Plan.to_string());
-            let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+            let path = self
+                .store
+                .root()
+                .join(&task.id)
+                .join(TaskFile::Plan.to_string());
+            let stamp =
+                FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
             let members = task
                 .members
                 .iter()
@@ -197,14 +234,18 @@ impl Changes {
             Ok((task.id.clone(), stands))
         };
         let tasks = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         Ok(Seen {
             tasks: tasks
                 .iter()
                 .filter(|task| task.open())
                 .map(stands)
                 .collect::<Result<_, StoreError>>()?,
-            staff: roster.members().iter().map(|member| member.session.clone()).collect(),
+            staff: roster
+                .members()
+                .iter()
+                .map(|member| member.session.clone())
+                .collect(),
         })
     }
 }
@@ -212,15 +253,7 @@ impl Changes {
 impl News for Changes {
     fn wait(&mut self) -> io::Result<()> {
         loop {
-            let seen = self.moves;
-            let moves = self.room.wait(Instant::now() + IDLE, |_| {
-                let moves = [self.room.moves(Part::Store), self.room.moves(Part::Staff)];
-                (seen != Some(moves)).then_some(moves)
-            });
-            let Some(moves) = moves else {
-                return Ok(());
-            };
-            self.moves = Some(moves);
+            self.moves.wait()?;
             let look = self.look().ok();
             if look.is_none() || look != self.seen {
                 self.seen = look;

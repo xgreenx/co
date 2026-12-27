@@ -1,7 +1,12 @@
 //! When each timed read or tell the watcher keeps falls due: one deadline per key, the earliest first.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    time::Instant,
+};
 
 /// Each pending deadline by its key. Setting a key again moves its deadline; a due one fires once.
 #[derive(Debug)]

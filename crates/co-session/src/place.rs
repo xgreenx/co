@@ -1,11 +1,28 @@
 //! Where a read of a transcript stopped, so the next read takes only the lines appended since.
 
-use std::fs::File;
-use std::io::{self, BufRead, BufReader, ErrorKind, Read as _, Seek, SeekFrom, Take};
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::{
+    fs::File,
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        ErrorKind,
+        Read as _,
+        Seek,
+        SeekFrom,
+        Take,
+    },
+    os::unix::fs::{
+        FileExt,
+        MetadataExt,
+    },
+};
 
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
 
 use crate::backwards::Backwards;
 
@@ -52,12 +69,17 @@ impl Forward {
         let metadata = file.metadata()?;
         let ino = metadata.ino();
         let (offset, seal) = match after {
-            Some(place) if place.ino == ino && place.holds(&file)? => (place.offset, place.seal.clone()),
+            Some(place) if place.ino == ino && place.holds(&file)? => {
+                (place.offset, place.seal.clone())
+            }
             _ => (0, Vec::new()),
         };
         file.seek(SeekFrom::Start(offset))?;
         Ok(Self {
-            lines: BufReader::with_capacity(CHUNK, file.take(metadata.len().saturating_sub(offset))),
+            lines: BufReader::with_capacity(
+                CHUNK,
+                file.take(metadata.len().saturating_sub(offset)),
+            ),
             ino,
             began: offset,
             offset,
@@ -77,7 +99,8 @@ impl Forward {
         if whole {
             self.offset += self.buffer.len() as u64;
             let keep = self.buffer.len().min(SEAL);
-            self.seal.extend_from_slice(&self.buffer[self.buffer.len() - keep..]);
+            self.seal
+                .extend_from_slice(&self.buffer[self.buffer.len() - keep..]);
             let over = self.seal.len().saturating_sub(SEAL);
             self.seal.drain(..over);
             self.buffer.pop();
@@ -108,9 +131,10 @@ impl Place {
     /// The end of the transcript `file`: past its last whole line.
     pub(crate) fn end(file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
-        let offset = Backwards::<IgnoredAny>::before(file.try_clone()?, metadata.len(), &[])?
-            .line_start(metadata.len())?
-            .0;
+        let offset =
+            Backwards::<IgnoredAny>::before(file.try_clone()?, metadata.len(), &[])?
+                .line_start(metadata.len())?
+                .0;
         let start = offset.saturating_sub(SEAL as u64);
         let mut seal = vec![0; usize::try_from(offset - start).unwrap_or(SEAL)];
         file.read_exact_at(&mut seal, start)?;

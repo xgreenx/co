@@ -1,21 +1,58 @@
 //! The daemon's socket: a request is answered by its route's handler for the process on the other end, in order;
 //! a connection that asks too much is refused or closed.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::{
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Read,
+        Write,
+    },
+    net::Shutdown,
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Request, Stamped};
+use co_core::daemon::{
+    Caller,
+    Handler,
+    Reply,
+    Request,
+    Stamped,
+};
+use co_github::Part;
 #[cfg(target_os = "macos")]
 use co_messages::server::Peer;
-use co_messages::server::{Limits, Server, ServerError};
+use co_messages::server::{
+    Limits,
+    Server,
+    ServerError,
+};
+use co_sys::Process;
 #[cfg(target_os = "macos")]
 use nix::sys::socket::audit_token_t;
-use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
 const ECHO: &str = "test.echo";
 const HOLD: &str = "test.hold";
@@ -41,7 +78,12 @@ impl Handler for Echo {
         &[ECHO, HOLD]
     }
 
-    fn handle(&self, caller: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+    fn handle(
+        &self,
+        caller: &Caller,
+        route: &str,
+        ask: &RawValue,
+    ) -> Reply<Box<RawValue>> {
         if route == HOLD {
             self.holding.send(()).unwrap_or_else(|e| panic!("{e}"));
             let release = self.release.lock().unwrap_or_else(|e| panic!("{e}"));
@@ -60,8 +102,11 @@ impl Handler for Echo {
     }
 
     fn reached(&self, route: &str, answer: &RawValue) {
-        let echoed: Echoed = serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"));
-        self.reached.send(format!("{route} {}", echoed.ask)).ok();
+        let echoed: Echoed =
+            serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"));
+        self.reached
+            .send(format!("{route} {} for {}", echoed.ask, Part::here()))
+            .ok();
     }
 }
 
@@ -81,7 +126,7 @@ struct Bench {
     server: Arc<Server>,
     release: Sender<()>,
     held: Receiver<()>,
-    /// The asks whose answers reached their caller, each with its route.
+    /// The asks whose answers reached their caller, each with its route and the part that works then.
     reached: Receiver<String>,
 }
 
@@ -200,7 +245,9 @@ impl Client {
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        self.writer.write_all(bytes).unwrap_or_else(|e| panic!("{e}"));
+        self.writer
+            .write_all(bytes)
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     fn ask(&mut self, route: &str, ask: &str) {
@@ -216,7 +263,8 @@ impl Client {
             route: route.to_owned(),
             ask: ask.to_owned(),
         };
-        let mut line = serde_json::to_vec(&Stamped::of(request, deadline)).unwrap_or_else(|e| panic!("{e}"));
+        let mut line = serde_json::to_vec(&Stamped::of(request, deadline))
+            .unwrap_or_else(|e| panic!("{e}"));
         line.push(b'\n');
         self.write(&line);
     }
@@ -229,7 +277,9 @@ impl Client {
 
     fn reply(&mut self) -> Reply<Echoed> {
         let mut line = String::new();
-        self.reader.read_line(&mut line).unwrap_or_else(|e| panic!("{e}"));
+        self.reader
+            .read_line(&mut line)
+            .unwrap_or_else(|e| panic!("{e}"));
         serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line:?}"))
     }
 
@@ -238,10 +288,21 @@ impl Client {
         matches!(self.reply(), Reply::Refused(reason) if reason.contains(why))
     }
 
+    /// Ends the connection itself, not this descriptor of it alone: a program that another test starts meanwhile holds a
+    /// copy of each until it runs.
+    fn hangs_up(self) {
+        self.writer
+            .shutdown(Shutdown::Both)
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
     /// Whether the server closed the connection: a read finds its end.
     fn closed(&mut self) -> bool {
         let mut rest = Vec::new();
-        self.reader.read_to_end(&mut rest).unwrap_or_else(|e| panic!("{e}")) == 0
+        self.reader
+            .read_to_end(&mut rest)
+            .unwrap_or_else(|e| panic!("{e}"))
+            == 0
     }
 }
 
@@ -253,7 +314,8 @@ fn a_request_is_answered_by_its_routes_handler_for_the_caller_the_socket_names()
 }
 
 #[test]
-fn requests_on_one_connection_are_answered_in_order_and_a_bad_one_is_refused_without_closing_it() {
+fn requests_on_one_connection_are_answered_in_order_and_a_bad_one_is_refused_without_closing_it()
+ {
     let mut client = Bench::of(Limits::DAEMON).connected();
     client.ask(ECHO, "first");
     client.ask("msg.nothing", "second");
@@ -265,6 +327,19 @@ fn requests_on_one_connection_are_answered_in_order_and_a_bad_one_is_refused_wit
     assert!(client.refused("no request: missing field `ask`"));
     assert!(client.refused("no request"));
     assert_eq!(client.reply(), Echoed::of("last"));
+}
+
+/// Break: close it without a word, so that the caller cannot know whether the daemon acted.
+#[test]
+fn a_connection_whose_peer_cannot_be_read_hears_why_and_is_closed() {
+    let (client, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
+    let server = Arc::clone(&Bench::of(Limits::DAEMON).server);
+    let old = io::Error::new(io::ErrorKind::Unsupported, "co needs a later kernel");
+    thread::spawn(move || server.turn_away(end, &old));
+    let mut client = Client::of(client);
+    client.ask(ECHO, "who am I");
+    assert!(client.refused("can't tell who calls: co needs a later kernel"));
+    assert!(client.closed());
 }
 
 #[test]
@@ -306,7 +381,7 @@ fn a_request_its_handler_holds_holds_no_other_connection() {
 }
 
 /// Breaks: tell the handler before the reply is written, or for one past its caller's deadline, and what a caller that
-/// hung up never read counts as read.
+/// hung up never read counts as read; do what follows an answer for no part.
 #[test]
 fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
     let bench = Bench::of(Limits::DAEMON);
@@ -314,7 +389,7 @@ fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
     hung_up.ask(HOLD, "hung up");
     bench.holds();
     // Only now: macOS sets no read timeout on a socket whose other end is closed, so the server would read no request.
-    drop(hung_up);
+    hung_up.hangs_up();
     bench.release.send(()).unwrap_or_else(|e| panic!("{e}"));
     let mut client = bench.connected();
     client.ask_within(HOLD, "late", Duration::ZERO);
@@ -325,12 +400,13 @@ fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
     client.ask(ECHO, "read");
     assert_eq!(client.reply(), Echoed::of("read"));
     let first = bench.reached.recv_timeout(Duration::from_secs(10));
-    assert_eq!(first.as_deref(), Ok("test.echo read"));
+    assert_eq!(first.as_deref(), Ok("test.echo read for route test.echo"));
 }
 
 /// Break: `Server::dispatch` times no answer; no line names the route its caller gave up on.
 #[test]
-fn an_answer_past_its_callers_deadline_is_logged_with_its_route_and_one_within_it_is_not() {
+fn an_answer_past_its_callers_deadline_is_logged_with_its_route_and_one_within_it_is_not()
+{
     let bench = Bench::of(Limits::DAEMON);
     let (mut client, logged) = bench.logged();
     client.ask_within(HOLD, "within a minute", Duration::from_secs(60));
@@ -369,7 +445,10 @@ fn a_route_two_handlers_name_has_no_owner_and_refuses_the_server() {
         })
     };
     let refused = Server::of([echo(), echo()], Limits::DAEMON).err();
-    assert!(matches!(refused, Some(ServerError::Twice(ECHO))), "{refused:?}");
+    assert!(
+        matches!(refused, Some(ServerError::Twice(ECHO))),
+        "{refused:?}"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -388,7 +467,8 @@ fn a_pid_version_past_two_to_the_31_names_its_process_as_libbsm_does() {
 }
 
 #[test]
-fn a_served_socket_names_each_caller_by_its_process_and_closes_a_connection_past_the_limit() {
+fn a_served_socket_names_each_caller_by_its_process_and_closes_a_connection_past_the_limit()
+ {
     let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
     let path = folder.path().join("co.sock");
     let listener = UnixListener::bind(&path).unwrap_or_else(|e| panic!("{e}"));
@@ -400,17 +480,27 @@ fn a_served_socket_names_each_caller_by_its_process_and_closes_a_connection_past
     let server = Arc::clone(&bench.server);
     thread::spawn(move || server.serve(&listener));
 
-    let mut first = Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
+    let mut first =
+        Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
     first.ask(HOLD, "held");
     bench.holds();
-    let mut second = Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
-    assert!(second.closed(), "a connection past the limit is closed unanswered");
+    let mut second =
+        Client::of(UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}")));
+    assert!(
+        second.closed(),
+        "a connection past the limit is closed unanswered"
+    );
 
     bench.release.send(()).unwrap_or_else(|e| panic!("{e}"));
     let pid = i32::try_from(std::process::id()).unwrap_or_else(|e| panic!("{e}"));
     match first.reply() {
         Reply::Answer(echoed) => {
             assert_eq!(echoed.pid, pid, "the caller is this test's process");
+            assert_eq!(
+                Some(echoed.pid_version),
+                Process(pid).version(),
+                "as it runs now"
+            );
             assert_eq!(echoed.ask, "held");
         }
         Reply::Refused(reason) => panic!("refused: {reason}"),

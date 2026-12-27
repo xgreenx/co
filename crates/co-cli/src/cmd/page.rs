@@ -1,31 +1,78 @@
-//! `co page`: the server of the owner's page, and what a manager does at its door: who is signed in, which proofs are on
-//! the owner's list, and closing the page.
+//! `co page`: the server of the owner's page, and what a manager does at its door: who gets in, who is signed in, which
+//! proofs are on the owner's list, and closing the page.
 
-use std::env;
-use std::fmt;
-use std::fs;
-use std::io::Write;
-use std::process::ExitCode;
-use std::sync::{Arc, mpsc};
-use std::thread;
-
-use clap::{Args, Subcommand};
-use co_core::daemon::{Daemon, ask};
-use co_core::{Refusal, Way};
-use co_messages::door::{
-    BrowserHere, CloseRoute, EnrollRoute, Enrolled, EntryCode, ReopenRoute, SignedIn, SignedInRoute, TakeNewRoute,
-    TakeOffRoute,
+use std::{
+    env,
+    fmt,
+    fs,
+    io::Write,
+    process::ExitCode,
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
 };
-use co_messages::queue::QueueCheck;
-use co_shown::{Line, Site, Speech};
-use co_web::{Server, WebPage};
+
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    Refusal,
+    System,
+    Way,
+    daemon::{
+        Daemon,
+        ask,
+    },
+};
+use co_messages::{
+    door::{
+        BrowserHere,
+        CloseRoute,
+        EnrollRoute,
+        Enrolled,
+        EntryCode,
+        ReopenRoute,
+        SignedIn,
+        SignedInRoute,
+        TakeNewRoute,
+        TakeOffRoute,
+    },
+    queue::QueueCheck,
+};
+use co_shown::{
+    Line,
+    ProxyHeaders,
+    Site,
+    Speech,
+};
+use co_web::{
+    PageAddress,
+    PageSocket,
+    Server,
+    Tried,
+    WebPage,
+};
 
 use secret::PageSecretAt;
 
-use super::listening::Listening;
-use super::msg::{ANSWER, Print as _};
-use super::update::live::LiveArgs;
-use crate::{Checked, Command, Company, Context};
+use super::{
+    listening::Listening,
+    msg::{
+        ANSWER,
+        Print as _,
+    },
+    update::live::LiveArgs,
+};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::update::Job,
+};
 
 pub mod secret;
 
@@ -45,8 +92,20 @@ pub enum PageAct {
     Door(PageCommand),
     /// Take the page's secret at a provider from the owner, who types it in a terminal; nothing shows it.
     Secret(PageSecretAt),
+    /// Ask the page as its owner, a stranger and the open internet would, and print who got in. It exits 0 where only
+    /// the owner did, and no data came out.
+    #[command(name = "door")]
+    Entries(PageEntries),
     /// Bring the page's newest checked commit live, as far as its approvals allow; run it again to go on.
     Live(LiveArgs),
+}
+
+/// `co page door`.
+#[derive(Debug, Args)]
+pub struct PageEntries {
+    /// Ask at the page's address too, through the proxy.
+    #[arg(long)]
+    address: bool,
 }
 
 /// `co page`'s subcommands at the page's door.
@@ -84,32 +143,94 @@ impl Command for PageArgs {
     /// The server waits on no one's queue: launchd starts it.
     fn queue(&self) -> QueueCheck {
         match self.act {
-            None | Some(PageAct::Door(PageCommand::List) | PageAct::Secret(_)) => QueueCheck::Read,
+            None
+            | Some(
+                PageAct::Door(PageCommand::List)
+                | PageAct::Secret(_)
+                | PageAct::Entries(_),
+            ) => QueueCheck::Read,
             Some(PageAct::Live(_)) => QueueCheck::Forward,
             Some(_) => QueueCheck::Resolve,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self.act {
             None => ctx.company.page(),
             Some(PageAct::Secret(at)) => at.keep(ctx.company.home()?, ctx.out),
             Some(PageAct::Live(live)) => live.run(ctx),
+            Some(PageAct::Entries(entries)) => entries.look(ctx),
             Some(PageAct::Door(act)) => act.answer(ctx.company.daemon()?, ctx.out),
         }
     }
 }
 
+impl PageEntries {
+    /// Asks the page and prints what each got.
+    fn look(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        let refused =
+            |why: &dyn fmt::Display| Refusal::new(format!("co page door: {why}"));
+        let build = ctx.company.build();
+        let site = Site::of(build).map_err(|e| refused(&e))?.ok_or_else(|| {
+            refused(&"page.toml has no [site], so the page has no owner")
+        })?;
+        let proxy = ProxyHeaders::of(build).map_err(|e| refused(&e))?.ok_or_else(|| {
+            refused(&"page.toml has no [proxy]: name there the headers that the proxy before the page writes")
+        })?;
+        let sockets = ctx.company.page_sockets()?;
+        let mut tried = Vec::new();
+        for way in [Way::Inside, Way::Internet] {
+            if let Some(socket) = sockets.at(way) {
+                tried.extend(PageSocket(socket.clone()).entries(way, &site, &proxy));
+            }
+        }
+        if self.address {
+            let runner = &System::default();
+            let (site, proxy) = (&site, &proxy);
+            tried.extend(
+                PageAddress {
+                    site,
+                    proxy,
+                    runner,
+                }
+                .entries(),
+            );
+        }
+        for one in &tried {
+            ctx.out.print(format_args!("{one}\n"))?;
+        }
+        Ok(if tried.iter().all(Tried::is_right) {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        })
+    }
+}
+
 impl PageCommand {
     /// Asks `daemon` and prints what it answers on `out`.
-    pub fn answer(self, daemon: &dyn Daemon, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+    pub fn answer(
+        self,
+        daemon: &dyn Daemon,
+        out: &mut dyn Write,
+    ) -> Result<ExitCode, Refusal> {
         match self {
-            PageCommand::List => out.print(List(&ask::<SignedInRoute>(daemon, &(), ANSWER)?))?,
+            PageCommand::List => {
+                out.print(List(&ask::<SignedInRoute>(daemon, &(), ANSWER)?))?
+            }
             PageCommand::TakeNew => {
                 let until = ask::<TakeNewRoute>(daemon, &(), ANSWER)?;
-                out.print(format_args!("the page takes new proofs at /door/new until {until}\n"))?;
+                out.print(format_args!(
+                    "the page takes new proofs at /door/new until {until}\n"
+                ))?;
             }
-            PageCommand::Add(PageAdd { code }) => out.print(Added(&ask::<EnrollRoute>(daemon, &code, ANSWER)?))?,
+            PageCommand::Add(PageAdd { code }) => {
+                out.print(Added(&ask::<EnrollRoute>(daemon, &code, ANSWER)?))?
+            }
             PageCommand::TakeOff(PageTakeOff { number }) => {
                 let off = ask::<TakeOffRoute>(daemon, &number, ANSWER)?;
                 out.print(format_args!("off the list: {off}\n"))?;
@@ -190,7 +311,9 @@ impl fmt::Display for Added<'_> {
             writeln!(
                 f,
                 "on the list: {listed}{}",
-                called.map(|called| format!(", {called}")).unwrap_or_default()
+                called
+                    .map(|called| format!(", {called}"))
+                    .unwrap_or_default()
             )?;
         }
         writeln!(
@@ -205,11 +328,16 @@ impl Company<'_> {
     /// the internet where the settings name an address there.
     fn page(&self) -> Result<ExitCode, Refusal> {
         let refused = |why: &dyn fmt::Display| Refusal::new(format!("co page: {why}"));
+        Job::Page.begin(self.build());
         let site = Site::of(self.build())
             .map_err(|e| refused(&e))?
-            .ok_or_else(|| refused(&"page.toml has no [site], so nobody is the page's owner"))?;
+            .ok_or_else(|| {
+                refused(&"page.toml has no [site], so nobody is the page's owner")
+            })?;
         let (hosts, sockets) = (site.hosts(), self.page_sockets()?);
-        let program = env::current_exe().and_then(fs::canonicalize).map_err(|e| refused(&e))?;
+        let program = env::current_exe()
+            .and_then(fs::canonicalize)
+            .map_err(|e| refused(&e))?;
         let page = WebPage::of_program(&program).map_err(|e| refused(&e))?;
         if page.is_none() {
             let beside = WebPage::beside(&program);

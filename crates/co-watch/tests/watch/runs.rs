@@ -2,21 +2,61 @@
 //! failing lines, and asks the managers once per billing outage; a held row tells an alert once and the first
 //! success after it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{At, Build, MANAGER, Repo};
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, RunStatus, WorkflowRun};
+use co_core::{
+    At,
+    Build,
+    MANAGER,
+    Repo,
+    company::OWNER,
+};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_github::{
+    Annotation,
+    AnnotationLevel,
+    Conclusion,
+    GitHubError,
+    JobAttempt,
+    RunStatus,
+    WorkflowRun,
+};
 use co_messages::messages::record::Wake;
 use co_run::NamedTests;
 use co_store::called::called;
-use co_watch::duty::{Duty, Tell};
-use co_watch::runwatch::{
-    FailedRun, Failure, JobLog, RUN_WATCH, Results, RunReads, Runs, RunsFileError, RunsTold, Watched,
+use co_watch::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    runwatch::{
+        FailedRun,
+        Failure,
+        JobLog,
+        RUN_WATCH,
+        Results,
+        RunReads,
+        Runs,
+        RunsFileError,
+        RunsTold,
+        Watched,
+    },
+    watched::{
+        LiveRows,
+        TookRows,
+        WatchedRows,
+    },
 };
 use jiff::Timestamp;
 
@@ -42,7 +82,10 @@ fn annotation(level: AnnotationLevel, message: &str) -> Annotation {
 }
 
 fn exit_1() -> Annotation {
-    annotation(AnnotationLevel::Failure, "Process completed with exit code 1.")
+    annotation(
+        AnnotationLevel::Failure,
+        "Process completed with exit code 1.",
+    )
 }
 
 fn refused() -> Vec<Annotation> {
@@ -91,7 +134,13 @@ pub(crate) struct Actions {
 
 impl Actions {
     /// Run `i` of [`REPO`]'s `workflow` ends in `conclusion`, refused for billing when `refused`.
-    pub(crate) fn live(&mut self, i: u64, conclusion: &str, workflow: &str, refused: bool) {
+    pub(crate) fn live(
+        &mut self,
+        i: u64,
+        conclusion: &str,
+        workflow: &str,
+        refused: bool,
+    ) {
         self.listed
             .entry(workflow.into())
             .or_default()
@@ -107,6 +156,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
     WorkflowRun {
         id: i,
         head: "a".repeat(40).parse().expect("a sha"),
+        head_repo: REPO.to_owned(),
         workflow: workflow.into(),
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
@@ -117,7 +167,13 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
 }
 
 impl RunReads for Actions {
-    fn runs(&self, _: &Repo, workflow: &str, _: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>, GitHubError> {
+    fn runs(
+        &self,
+        _: &Repo,
+        workflow: &str,
+        _: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<WorkflowRun>, GitHubError> {
         if self.gone.contains(workflow) {
             return Err(GitHubError::Failed {
                 command: "gh api".into(),
@@ -125,7 +181,9 @@ impl RunReads for Actions {
             });
         }
         let on = |run: &&WorkflowRun| {
-            branch.is_none_or(|branch| self.branches.get(&run.id).map_or("main", String::as_str) == branch)
+            branch.is_none_or(|branch| {
+                self.branches.get(&run.id).map_or("main", String::as_str) == branch
+            })
         };
         Ok(self
             .listed
@@ -169,10 +227,13 @@ impl RunReads for Actions {
     }
 
     fn job_log(&self, _: &Repo, job: u64) -> Result<String, GitHubError> {
-        self.logs.get(&job).cloned().ok_or_else(|| GitHubError::Failed {
-            command: "gh api".into(),
-            stderr: "gh: HTTP 410".into(),
-        })
+        self.logs
+            .get(&job)
+            .cloned()
+            .ok_or_else(|| GitHubError::Failed {
+                command: "gh api".into(),
+                stderr: "gh: HTTP 410".into(),
+            })
     }
 }
 
@@ -185,6 +246,14 @@ struct Watch {
 }
 
 impl Watch {
+    /// Its rows, as the daemon goes by them.
+    fn live(&self) -> LiveRows {
+        LiveRows::from(WatchedRows {
+            runs: self.rows.clone(),
+            ..WatchedRows::default()
+        })
+    }
+
     fn of(rows: Vec<Watched>) -> Watch {
         Watch {
             rows,
@@ -195,7 +264,7 @@ impl Watch {
 
     /// One pass's tells.
     fn pass(&mut self) -> Vec<Tell> {
-        let mut runs = Runs::new(self.rows.clone(), self.actions.clone());
+        let mut runs = Runs::new(self.live(), self.actions.clone());
         let Ok(tells) = runs.pass(&mut self.told, Timestamp::UNIX_EPOCH);
         let kept = serde_json::to_string(&self.told).expect("the record writes");
         self.told = serde_json::from_str(&kept).expect("the record reads back");
@@ -242,7 +311,10 @@ mod live {
             "schedule",
             "release-operator",
         )]);
-        watch.actions.listed = BTreeMap::from([("live.yml".into(), vec![]), ("live-production.yml".into(), vec![])]);
+        watch.actions.listed = BTreeMap::from([
+            ("live.yml".into(), vec![]),
+            ("live-production.yml".into(), vec![]),
+        ]);
         watch
     }
 
@@ -283,7 +355,9 @@ mod live {
         );
         assert_eq!(
             watch.kept("runs"),
-            format!(r#"{{"{REPO}":{{"live-production.yml:schedule":[],"live.yml:schedule":[27]}}}}"#)
+            format!(
+                r#"{{"{REPO}":{{"live-production.yml:schedule":[],"live.yml:schedule":[27]}}}}"#
+            )
         );
     }
 
@@ -295,19 +369,26 @@ mod live {
         watch.actions.gone.insert("live.yml".into());
         watch.failed(30, false, "live-production.yml");
         assert_eq!(watch.sent(), vec![rel()]);
-        let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+        let mut runs = Runs::new(watch.live(), watch.actions.clone());
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
-        let [row] = runs.tried() else { panic!("one row") };
+        let [row] = runs.tried() else {
+            panic!("one row")
+        };
         assert_eq!(row.to, "release-operator");
         assert_eq!(
             row.what,
             format!("the schedule runs in {REPO} that release-operator hears of")
         );
         let failed = row.failed.as_deref().unwrap_or_default();
-        assert!(failed.starts_with("live.yml: ") && failed.contains("404"), "{failed}");
+        assert!(
+            failed.starts_with("live.yml: ") && failed.contains("404"),
+            "{failed}"
+        );
         assert_eq!(
             watch.kept("runs"),
-            format!(r#"{{"{REPO}":{{"live-production.yml:schedule":[30],"live.yml:schedule":[]}}}}"#)
+            format!(
+                r#"{{"{REPO}":{{"live-production.yml:schedule":[30],"live.yml:schedule":[]}}}}"#
+            )
         );
     }
 
@@ -319,15 +400,20 @@ mod live {
         watch.failed(30, false, "live.yml");
         watch.actions.down = true;
         let tried = |watch: &mut Watch| {
-            let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+            let mut runs = Runs::new(watch.live(), watch.actions.clone());
             let Ok(tells) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
             assert_eq!(tells, []);
-            let [row] = runs.tried() else { panic!("one row") };
+            let [row] = runs.tried() else {
+                panic!("one row")
+            };
             row.clone()
         };
         let unread = tried(&mut watch);
         let failed = unread.failed.unwrap_or_default();
-        assert!(failed.contains("/30: ") && failed.contains("502"), "{failed}");
+        assert!(
+            failed.contains("/30: ") && failed.contains("502"),
+            "{failed}"
+        );
 
         watch.actions.down = false;
         watch.pass();
@@ -344,14 +430,35 @@ mod live {
         assert_eq!((renamed.what, renamed.failed), (gone.what, None));
     }
 
+    /// Breaks: go by the rows of the start; forget what was told where the file names no row.
+    #[test]
+    fn a_row_named_as_the_watch_runs_is_read_at_its_next_pass() {
+        let mut watch = watch();
+        let rows = LiveRows::from(WatchedRows::default());
+        let mut runs = Runs::new(rows.clone(), watch.actions.clone());
+        watch.pass();
+        let told = watch.told.clone();
+        let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+        assert_eq!((runs.tried(), &watch.told), (&[][..], &told));
+
+        let named = WatchedRows {
+            runs: watch.rows.clone(),
+            ..WatchedRows::default()
+        };
+        assert_eq!(rows.take(named), TookRows::New);
+        let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
+        assert_eq!(runs.tried().len(), 1);
+    }
+
     /// Two rows of one thing are one, or the one that reads would end the other's failure at each turn.
     /// Break: a thing for each row.
     #[test]
     fn two_rows_that_one_address_hears_of_fail_together() {
-        let rows = ["live.yml", "live-production.yml"].map(|file| row(REPO, &[file], "schedule", "release-operator"));
+        let rows = ["live.yml", "live-production.yml"]
+            .map(|file| row(REPO, &[file], "schedule", "release-operator"));
         let mut watch = Watch::of(rows.to_vec());
         watch.actions.gone.insert("live.yml".into());
-        let mut runs = Runs::new(watch.rows.clone(), watch.actions.clone());
+        let mut runs = Runs::new(watch.live(), watch.actions.clone());
         let Ok(_) = runs.pass(&mut watch.told, Timestamp::UNIX_EPOCH);
         assert!(
             matches!(runs.tried(), [one] if one.failed.is_some()),
@@ -363,7 +470,12 @@ mod live {
     /// Break: count a new workflow's runs as told only when its repository is new.
     #[test]
     fn a_workflow_added_to_a_read_row_tells_nobody_of_its_listed_failures() {
-        let mut watch = Watch::of(vec![row(REPO, &["live.yml"], "schedule", "release-operator")]);
+        let mut watch = Watch::of(vec![row(
+            REPO,
+            &["live.yml"],
+            "schedule",
+            "release-operator",
+        )]);
         watch.actions.listed = BTreeMap::from([("live.yml".into(), vec![])]);
         watch.pass();
         watch.rows = self::watch().rows;
@@ -388,11 +500,17 @@ mod live {
             30,
             vec![
                 exit_1(),
-                annotation(AnnotationLevel::Lesser, "Node.js 20 actions are deprecated."),
+                annotation(
+                    AnnotationLevel::Lesser,
+                    "Node.js 20 actions are deprecated.",
+                ),
             ],
         );
         let tells = watch.pass();
-        assert_eq!(tells.iter().map(Tell::sent).collect::<Vec<_>>(), vec![rel()]);
+        assert_eq!(
+            tells.iter().map(Tell::sent).collect::<Vec<_>>(),
+            vec![rel()]
+        );
         assert_eq!(
             tells.first().map(|tell| tell.text.as_str()),
             Some(
@@ -429,10 +547,10 @@ mod live {
             "{text}"
         );
         watch.failed(31, false, "live.yml");
-        watch
-            .actions
-            .said
-            .insert(31, vec![annotation(AnnotationLevel::Failure, &"x".repeat(70_000))]);
+        watch.actions.said.insert(
+            31,
+            vec![annotation(AnnotationLevel::Failure, &"x".repeat(70_000))],
+        );
         let texts = watch.texts();
         let text = texts.first().expect("one tell");
         assert!(text.ends_with(&format!("> {}…", "x".repeat(299))), "{text}");
@@ -469,7 +587,9 @@ mod live {
         assert_eq!(watch.pass(), vec![]);
         assert_eq!(
             watch.kept("runs"),
-            format!(r#"{{"{REPO}":{{"live-production.yml:schedule":[],"live.yml:schedule":[[30,2]]}}}}"#)
+            format!(
+                r#"{{"{REPO}":{{"live-production.yml:schedule":[],"live.yml:schedule":[[30,2]]}}}}"#
+            )
         );
     }
 
@@ -488,11 +608,9 @@ mod live {
         assert!(texts.first().is_some_and(|text| {
             text.contains("recent account payments have failed or your spending limit needs to be increased")
         }));
-        assert!(
-            texts
-                .get(1)
-                .is_some_and(|text| text.contains("- **Default**: wait for the monthly reset."))
-        );
+        assert!(texts.get(1).is_some_and(|text| {
+            text.contains("- **Default**: wait for the monthly reset.")
+        }));
         watch.failed(29, true, "live-production.yml");
         assert_eq!(
             watch.sent(),
@@ -523,7 +641,11 @@ mod live {
         watch.failed(27, true, "live.yml");
         assert_eq!(watch.pass().len(), 2);
         watch.failed(28, true, "live.yml");
-        assert_eq!(watch.pass().len(), 1, "the success started before the outage");
+        assert_eq!(
+            watch.pass().len(),
+            1,
+            "the success started before the outage"
+        );
     }
 
     /// Break: count a run as told before its annotations read.
@@ -547,9 +669,17 @@ mod live {
         )
         .expect("Python's record");
         watch.pass();
-        assert_eq!(watch.told.runs.keys().map(Repo::as_str).collect::<Vec<_>>(), vec![REPO]);
         assert_eq!(
-            watch.told.asked.keys().map(Repo::as_str).collect::<Vec<_>>(),
+            watch.told.runs.keys().map(Repo::as_str).collect::<Vec<_>>(),
+            vec![REPO]
+        );
+        assert_eq!(
+            watch
+                .told
+                .asked
+                .keys()
+                .map(Repo::as_str)
+                .collect::<Vec<_>>(),
             vec![REPO]
         );
     }
@@ -601,6 +731,7 @@ mod held {
             listed.push(WorkflowRun {
                 id: i,
                 head: "a".repeat(40).parse().expect("a sha"),
+                head_repo: SITE.to_owned(),
                 workflow,
                 url: format!("https://github.com/{SITE}/actions/runs/{i}"),
                 started: at(&format!("2026-12-04T{i:02}:21:00Z")),
@@ -612,7 +743,9 @@ mod held {
             self.actions.branches.insert(i, branch.into());
             self.actions.said.insert(i, vec![exit_1()]);
             if conclusion == "failure" {
-                self.actions.logs.insert(i, UPTIME_LOG.replace(ALERT, alert));
+                self.actions
+                    .logs
+                    .insert(i, UPTIME_LOG.replace(ALERT, alert));
             }
         }
     }
@@ -707,14 +840,20 @@ mod held {
             "LEAK-FAIL",
             "XFAIL",
         ] {
-            let log = format!("{status:>12} [   0.006s] (1/2) engine::suite turns::first\n");
+            let log =
+                format!("{status:>12} [   0.006s] (1/2) engine::suite turns::first\n");
             assert_eq!(
                 JobLog(&log).failures(),
                 [Failure::Test("engine::suite turns::first".to_owned())].into(),
                 "{status}"
             );
         }
-        for other in ["PASS [   0.006s]", "LEAK [   0.106s]", "SLOW [> 60.000s]", "NOTE [see]"] {
+        for other in [
+            "PASS [   0.006s]",
+            "LEAK [   0.106s]",
+            "SLOW [> 60.000s]",
+            "NOTE [see]",
+        ] {
             let log = format!("        {other} (1/2) engine::suite turns::first\n");
             assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{other}");
         }
@@ -735,7 +874,12 @@ mod held {
             let line: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
             JobLog(log).results(&NamedTests::of(&line).expect("named tests"))
         };
-        let set = |tests: &[&str]| tests.iter().map(|&test| test.to_owned()).collect::<BTreeSet<_>>();
+        let set = |tests: &[&str]| {
+            tests
+                .iter()
+                .map(|&test| test.to_owned())
+                .collect::<BTreeSet<_>>()
+        };
         let both = Results {
             passed: set(&["engine::suite turns::first"]),
             failed: set(&["engine::suite turns::slow", "engine stops"]),
@@ -768,7 +912,9 @@ mod held {
             &format!("{long} reads"),
             &long,
         ] {
-            let log = format!("        FAIL [   0.006s] (1/2) {name}\ntest {name} ... FAILED\n");
+            let log = format!(
+                "        FAIL [   0.006s] (1/2) {name}\ntest {name} ... FAILED\n"
+            );
             assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{name:?}");
         }
         assert_eq!(
@@ -802,6 +948,7 @@ mod held {
             run: WorkflowRun {
                 id: 20,
                 head: "a".repeat(40).parse().expect("a sha"),
+                head_repo: REPO.to_owned(),
                 workflow: "uptime.yml".into(),
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
@@ -819,7 +966,9 @@ mod held {
                 .lines()
                 .filter(|line| line.starts_with("> "))
                 .collect::<Vec<_>>(),
-            (0..20).map(|i| format!("> step line {i}")).collect::<Vec<_>>()
+            (0..20)
+                .map(|i| format!("> step line {i}"))
+                .collect::<Vec<_>>()
         );
     }
 
@@ -846,7 +995,7 @@ mod held {
         const AGAIN: &str = "Tests on macOS, second try";
         let head = |what: &str| format!("A push run of site.yml on main in {SITE}{what}");
         type Jobs = &'static [(&'static str, bool, &'static str)];
-        let cases: [(&str, &str, Jobs, Option<String>); 6] = [
+        let cases: [(&str, &str, Jobs, Option<String>); 7] = [
             (
                 "a later try passed",
                 "failure",
@@ -881,11 +1030,21 @@ mod held {
                 "the time limit cut it off",
                 "cancelled",
                 &[
-                    (TESTS, true, "cancelled"),
+                    (TESTS, true, "timed_out"),
                     (AGAIN, false, "skipped"),
                     ("macos", true, "failure"),
                 ],
                 Some(head(" failed")),
+            ),
+            (
+                "a person stopped it",
+                "cancelled",
+                &[
+                    (TESTS, true, "cancelled"),
+                    (AGAIN, false, "skipped"),
+                    ("macos", true, "failure"),
+                ],
+                None,
             ),
             ("a newer push cancelled it", "cancelled", &[], None),
             (
@@ -927,7 +1086,11 @@ mod held {
                 .iter()
                 .filter_map(|text| text.split(": https://").next())
                 .collect();
-            assert_eq!(heads, told.iter().map(String::as_str).collect::<Vec<_>>(), "{case}");
+            assert_eq!(
+                heads,
+                told.iter().map(String::as_str).collect::<Vec<_>>(),
+                "{case}"
+            );
             assert_eq!(watch.pass(), vec![], "{case}: told once");
         }
     }
@@ -938,7 +1101,11 @@ mod held {
         let mut watch = Watch::of(vec![site()]);
         watch.pass();
         watch.hour_with(20, "failure", ALERT, "dev-5/preview");
-        assert_eq!(watch.pass(), vec![], "a branch's failed build is no news of main");
+        assert_eq!(
+            watch.pass(),
+            vec![],
+            "a branch's failed build is no news of main"
+        );
         watch.hour(21, "failure");
         assert_eq!(
             watch.heads(':'),
@@ -969,6 +1136,46 @@ mod held {
         }
     }
 
+    /// Break: read `[[stops]]` as `[[watch]]` rows, keep a name's case, or take a row that names no workflows.
+    #[test]
+    fn the_file_names_the_workflows_whose_runs_a_stop_ends() {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let build = Build::at(folder.path());
+        assert_eq!(Watched::stops(&build).expect("no file"), BTreeSet::new());
+        let file = build.path().join("runs.toml");
+        let row = format!(
+            "[[stops]]\nrepo = \"{}\"\nworkflows = [\"ci.yml\", \"macos.yml\"]\n",
+            SITE.to_uppercase()
+        );
+        fs::write(&file, row).expect("the file writes");
+        let site: Repo = SITE.parse().expect("a repository");
+        let named =
+            ["ci.yml", "macos.yml"].map(|workflow| (site.clone(), workflow.to_owned()));
+        assert_eq!(
+            Watched::stops(&build).expect("the list"),
+            BTreeSet::from(named)
+        );
+        assert_eq!(Watched::all(&build).expect("no rows").len(), 0);
+        fs::write(&file, format!("[[stops]]\nrepo = \"{SITE}\"\n"))
+            .expect("the file writes");
+        assert!(Watched::stops(&build).is_err(), "a row names its workflows");
+    }
+
+    /// Break: read the `[[main]]` rows with the others where nobody asks for them, and a wrong one stops the run watch too.
+    #[test]
+    fn a_wrong_main_row_stops_the_whole_file_and_no_single_part() {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let build = Build::at(folder.path());
+        fs::write(
+            build.path().join("runs.toml"),
+            format!("[[main]]\nrepo = \"{SITE}\"\n"),
+        )
+        .expect("the file writes");
+        assert!(Watched::all(&build).is_ok());
+        assert!(Watched::stops(&build).is_ok());
+        assert!(WatchedRows::of(&build).is_err());
+    }
+
     /// Break: compare alerts with their digits.
     #[test]
     fn an_alert_held_over_hours_tells_once() {
@@ -976,10 +1183,25 @@ mod held {
         watch.pass();
         watch.hour(20, "failure");
         assert_eq!(watch.pass().len(), 1);
-        watch.hour_with(21, "failure", "ALERT staging (24 h): 7 failed requests", "main");
-        watch.hour_with(22, "failure", "ALERT staging (24 h): 8 failed requests", "main");
+        watch.hour_with(
+            21,
+            "failure",
+            "ALERT staging (24 h): 7 failed requests",
+            "main",
+        );
+        watch.hour_with(
+            22,
+            "failure",
+            "ALERT staging (24 h): 8 failed requests",
+            "main",
+        );
         assert_eq!(watch.pass(), vec![], "a count that moved is the same alert");
-        watch.hour_with(23, "failure", "ALERT production (24 h): 3 failed requests", "main");
+        watch.hour_with(
+            23,
+            "failure",
+            "ALERT production (24 h): 3 failed requests",
+            "main",
+        );
         let texts = watch.texts();
         assert_eq!(texts.len(), 1, "a new alert line is a new alert");
         assert!(
@@ -998,11 +1220,17 @@ mod held {
         let failed: Vec<Wake> = watch.pass().into_iter().map(|tell| tell.wake).collect();
         assert_eq!(failed, [Wake::Now]);
         watch.hour(21, "success");
-        let passed: Vec<(String, Wake)> = watch.pass().into_iter().map(|tell| (tell.text, tell.wake)).collect();
+        let passed: Vec<(String, Wake)> = watch
+            .pass()
+            .into_iter()
+            .map(|tell| (tell.text, tell.wake))
+            .collect();
         assert_eq!(
             passed,
             [(
-                format!("uptime.yml in {SITE} passes again: https://github.com/{SITE}/actions/runs/21"),
+                format!(
+                    "uptime.yml in {SITE} passes again: https://github.com/{SITE}/actions/runs/21"
+                ),
                 Wake::Ride
             )]
         );
@@ -1010,7 +1238,11 @@ mod held {
         assert_eq!(watch.pass(), vec![]);
         assert_eq!(watch.pass(), vec![], "the record survives a restart");
         watch.hour(23, "failure");
-        assert_eq!(watch.pass().len(), 1, "the same alert after a pass is news again");
+        assert_eq!(
+            watch.pass().len(),
+            1,
+            "the same alert after a pass is news again"
+        );
     }
 
     /// Break: read a held row's later runs after one did not read.
@@ -1020,7 +1252,12 @@ mod held {
         watch.pass();
         watch.hour(19, "failure");
         watch.pass();
-        watch.hour_with(20, "failure", "ALERT production (24 h): 3 failed requests", "main");
+        watch.hour_with(
+            20,
+            "failure",
+            "ALERT production (24 h): 3 failed requests",
+            "main",
+        );
         watch.hour(21, "success");
         watch.actions.jobless.insert(20);
         assert_eq!(
@@ -1044,7 +1281,11 @@ mod held {
         let mut watch = Watch::of(vec![uptime(), site()]);
         watch.hour(20, "failure");
         assert_eq!(watch.pass().len(), 1);
-        assert_eq!(watch.pass(), vec![], "the second row's read keeps the first row's");
+        assert_eq!(
+            watch.pass(),
+            vec![],
+            "the second row's read keeps the first row's"
+        );
         assert_eq!(
             watch.kept("runs"),
             format!(r#"{{"{SITE}":{{"site.yml:push":[],"uptime.yml:schedule":[20]}}}}"#)
@@ -1095,8 +1336,17 @@ mod held {
         assert_eq!(watch.pass(), vec![], "main still fails at the newer run");
         watch.hour(19, "");
         watch.pass();
-        watch.hour_with(19, "failure", "ALERT production (24 h): 3 failed requests", "main");
-        assert_eq!(watch.pass(), vec![], "an older alert is no news after a newer one");
+        watch.hour_with(
+            19,
+            "failure",
+            "ALERT production (24 h): 3 failed requests",
+            "main",
+        );
+        assert_eq!(
+            watch.pass(),
+            vec![],
+            "an older alert is no news after a newer one"
+        );
         watch.hour(22, "success");
         assert_eq!(
             watch.texts(),
@@ -1126,7 +1376,10 @@ mod held {
             attempt: 2,
             ..first.expect("run 20")
         };
-        watch.actions.listed.insert("uptime.yml".into(), vec![rerun]);
+        watch
+            .actions
+            .listed
+            .insert("uptime.yml".into(), vec![rerun]);
         assert_eq!(
             watch.texts(),
             vec![format!(
@@ -1165,7 +1418,9 @@ mod held {
         assert_eq!(watch.pass(), vec![]);
         assert_eq!(
             watch.kept("alerts"),
-            format!(r#"{{"{SITE}":{{"uptime.yml:schedule":{{"alert":"","at":"2026-12-04T20:21:00Z"}}}}}}"#)
+            format!(
+                r#"{{"{SITE}":{{"uptime.yml:schedule":{{"alert":"","at":"2026-12-04T20:21:00Z"}}}}}}"#
+            )
         );
     }
 }
@@ -1181,22 +1436,29 @@ mod record {
             r#"{{"runs":{{"{REPO}":{{"live.yml:schedule":[27,[30,2]]}}}},"asked":{{"{REPO}":"2026-11-27T13:58:27Z","{SITE}":""}},"alerts":{{"{SITE}":{{"uptime.yml:schedule":{{"alert":"ALERT staging (## h)","at":"2026-12-04T20:21:00Z"}}}}}}}}"#
         );
         let told: RunsTold = serde_json::from_str(&python).expect("Python's record");
-        assert_eq!(serde_json::to_string(&told).expect("the record writes"), python);
+        assert_eq!(
+            serde_json::to_string(&told).expect("the record writes"),
+            python
+        );
     }
 
     /// Break: refuse the other duties' keys of the file the record is read from.
     #[test]
     fn a_file_with_other_duties_keys_reads_its_own() {
-        let told: RunsTold = serde_json::from_str(r#"{"firing": {"a": 1}, "runs": {}}"#).expect("the run watch's keys");
+        let told: RunsTold = serde_json::from_str(r#"{"firing": {"a": 1}, "runs": {}}"#)
+            .expect("the run watch's keys");
         assert_eq!(told, RunsTold::default());
     }
 
     /// Break: name the duty `run`.
     #[test]
     fn the_duty_reads_every_quarter_hour_under_its_name() {
-        let runs = Runs::new(vec![], Actions::default());
+        let runs = Runs::new(LiveRows::default(), Actions::default());
         assert_eq!(
-            (<Runs<Actions> as Duty>::NAME, runs.every(Timestamp::UNIX_EPOCH)),
+            (
+                <Runs<Actions> as Duty>::NAME,
+                runs.every(Timestamp::UNIX_EPOCH)
+            ),
             ("runs", RUN_WATCH)
         );
         assert_eq!(RUN_WATCH.as_secs(), 900);
@@ -1223,8 +1485,12 @@ mod reads {
     #[test]
     fn annotations_read_from_githubs_bytes() {
         let script = ScriptedGh::new(&[Answer::ok(REFUSED)]);
-        let said = RunReads::annotations(&Arc::new(script.gh()), &REPO.parse().expect("a repo"), 120300400501)
-            .expect("the annotations");
+        let said = RunReads::annotations(
+            &Arc::new(script.gh()),
+            &REPO.parse().expect("a repo"),
+            120300400501,
+        )
+        .expect("the annotations");
         assert_eq!(
             said,
             vec![annotation(
@@ -1235,7 +1501,9 @@ mod reads {
         );
         assert_eq!(
             script.asked(),
-            Some(format!("repos/{REPO}/check-runs/120300400501/annotations?per_page=100"))
+            Some(format!(
+                "repos/{REPO}/check-runs/120300400501/annotations?per_page=100"
+            ))
         );
     }
 
@@ -1246,7 +1514,11 @@ mod reads {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
             assert!(
                 matches!(
-                    RunReads::annotations(&Arc::new(script.gh()), &REPO.parse().expect("a repo"), 120300400501),
+                    RunReads::annotations(
+                        &Arc::new(script.gh()),
+                        &REPO.parse().expect("a repo"),
+                        120300400501
+                    ),
                     Err(GitHubError::Shape { .. })
                 ),
                 "{answer}"
@@ -1258,14 +1530,32 @@ mod reads {
     #[test]
     fn runs_read_newest_first() {
         let sha = "a".repeat(40);
-        let run = |id: u64, started: &str, status: &str, conclusion: &str, attempt: u64| {
+        let run = |id: u64,
+                   started: &str,
+                   status: &str,
+                   conclusion: &str,
+                   attempt: u64| {
             format!(
                 r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}", "updated_at": "{started}"}}"#
             )
         };
-        let failed = run(46000000101, "2026-11-30T13:58:27Z", "completed", r#""failure""#, 2);
-        let running = run(46500000000, "2026-12-01T13:58:27Z", "in_progress", "null", 1);
-        let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"workflow_runs": [{failed}, {running}]}}"#))]);
+        let failed = run(
+            46000000101,
+            "2026-11-30T13:58:27Z",
+            "completed",
+            r#""failure""#,
+            2,
+        );
+        let running = run(
+            46500000000,
+            "2026-12-01T13:58:27Z",
+            "in_progress",
+            "null",
+            1,
+        );
+        let script = ScriptedGh::new(&[Answer::ok(format!(
+            r#"{{"workflow_runs": [{failed}, {running}]}}"#
+        ))]);
         let runs = RunReads::runs(
             &Arc::new(script.gh()),
             &REPO.parse().expect("a repo"),
@@ -1278,7 +1568,10 @@ mod reads {
             runs.iter()
                 .map(|run| (run.id, run.conclusion.clone(), run.attempt))
                 .collect::<Vec<_>>(),
-            vec![(46000000101, Some(Conclusion::Failure), 2), (46500000000, None, 1)]
+            vec![
+                (46000000101, Some(Conclusion::Failure), 2),
+                (46500000000, None, 1)
+            ]
         );
         assert_eq!(
             script.asked(),
@@ -1313,7 +1606,12 @@ mod reads {
     fn a_job_log_reads_from_its_jobs_logs() {
         let script = ScriptedGh::new(&[Answer::ok(UPTIME_LOG)]);
         assert_eq!(
-            RunReads::job_log(&Arc::new(script.gh()), &SITE.parse().expect("a repo"), 120300400502).expect("the log"),
+            RunReads::job_log(
+                &Arc::new(script.gh()),
+                &SITE.parse().expect("a repo"),
+                120300400502
+            )
+            .expect("the log"),
             UPTIME_LOG
         );
         assert_eq!(

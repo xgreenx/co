@@ -3,6 +3,8 @@
 mod consents;
 mod corpus;
 mod decisions;
+mod gripes;
+mod likeness;
 mod needs;
 mod notes;
 mod quotation;
@@ -10,3 +12,4 @@ mod reach;
 mod reminders;
 mod sayings;
 mod settings;
+mod times;

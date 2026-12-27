@@ -1,20 +1,56 @@
 //! The index of every task: kept from one ask to the next, and equal to a whole fold after any change.
 
-use std::error::Error;
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::Write as _;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+        Permissions,
+    },
+    io::Write as _,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    path::PathBuf,
+    process::Command,
+    sync::Arc,
+};
 
-use co_core::{Assigned, Body, Created, Decision, Event, Joined, StepTaken, Unassigned, Verdict, WindowGranted};
-use co_fixtures::Suite;
-use co_fixtures::tasks::linked;
-use co_fixtures::tasks::{commit_id, pull, subject};
-use co_store::index::{Index, Shared};
-use co_store::store::Store;
-use co_store::task::{Listing, Task, Tasks as _};
+use co_core::{
+    Assigned,
+    Body,
+    Created,
+    Decision,
+    Event,
+    Joined,
+    StepTaken,
+    Unassigned,
+    Verdict,
+    WindowGranted,
+};
+use co_fixtures::{
+    Suite,
+    tasks::{
+        commit_id,
+        linked,
+        pull,
+        subject,
+    },
+};
+use co_store::{
+    index::{
+        Index,
+        Shared,
+    },
+    store::Store,
+    task::{
+        Listing,
+        Task,
+        Tasks as _,
+    },
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -85,6 +121,7 @@ fn created() -> Body {
     Created {
         title: "Scan".into(),
         repos: vec![REPO.into()],
+        differs: None,
     }
     .into()
 }
@@ -128,6 +165,9 @@ fn approve(url: &str) -> Body {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
+        back: Vec::new(),
+        taken: None,
         findings: Vec::new(),
         read: None,
         since_base: None,
@@ -170,7 +210,10 @@ fn readers() -> Result<Logs, Box<dyn Error>> {
     };
     logs.write(
         "T-0002",
-        &closed(vec![("local_member", linked(URL)), ("local_manager", window())]),
+        &closed(vec![
+            ("local_member", linked(URL)),
+            ("local_manager", window()),
+        ]),
     )?;
     logs.write("T-0003", &closed(Vec::new()))?;
     Ok(logs)
@@ -180,9 +223,88 @@ fn ids<'t>(tasks: impl IntoIterator<Item = &'t Task>) -> Vec<&'t str> {
     tasks.into_iter().map(|task| task.id.as_str()).collect()
 }
 
-/// The tasks that link the pull request `url`.
-fn linking<'i>(index: &'i Index, url: &str) -> Vec<&'i str> {
-    ids(index.tasks().filter(|task| task.prs.contains_key(&pull(url))))
+/// The tasks behind a pull request.
+trait Linking {
+    /// The tasks that link the pull request `url`.
+    fn linking(&self, url: &str) -> Vec<&str>;
+}
+
+impl Linking for Index {
+    fn linking(&self, url: &str) -> Vec<&str> {
+        ids(self
+            .tasks()
+            .filter(|task| task.prs.contains_key(&pull(url))))
+    }
+}
+
+/// A log cut into parts reads as the whole one, on the disk and by the kept index, at each moment of a cut. Breaks: leave
+/// a part out; order parts by their names; count the lines twice that a cut wrote and has not yet taken out; or lose
+/// what a write adds after a cut that never ended.
+#[test]
+fn a_log_in_parts_reads_as_the_whole_one() -> Outcome {
+    let logs = readers()?;
+    let folder = logs.root.join("T-0001");
+    let steps: Vec<(&str, Body)> = (0..6)
+        .map(|n| ("local_member", noted("execution", &n.to_string())))
+        .collect();
+    logs.write("T-0001", &steps)?;
+    let whole = logs.store.load("T-0001")?;
+    let text = fs::read_to_string(folder.join("events.jsonl"))?;
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let read = |moment: &str| -> Outcome {
+        assert_eq!(logs.store.load("T-0001")?, whole, "{moment}");
+        assert_eq!(
+            logs.updated()?.task(&"T-0001".parse()?),
+            Some(&whole),
+            "{moment}"
+        );
+        Ok(())
+    };
+    read("whole")?;
+    fs::write(folder.join("events-9999.jsonl"), lines[..3].concat())?;
+    fs::write(folder.join("events.jsonl"), lines[3..].concat())?;
+    read("one part")?;
+    // The reader has `events.jsonl` from before a write and the cut that followed it.
+    fs::write(folder.join("events-10000.jsonl"), lines[3..].concat())?;
+    fs::write(folder.join("events.jsonl"), lines[3..4].concat())?;
+    read("a part that holds more than the file read before it")?;
+    fs::write(folder.join("events.jsonl"), lines[3..].concat())?;
+    fs::write(folder.join("events-10000.jsonl"), lines[3..5].concat())?;
+    read("a cut that has written its part")?;
+    fs::write(folder.join("events.jsonl"), lines[3..5].concat())?;
+    logs.add("T-0001", &lines[5..].concat())?;
+    read("a line more after a cut that did not end")?;
+    fs::write(folder.join("events.jsonl"), lines[5..].concat())?;
+    read("two parts")?;
+    symlink(
+        folder.join("events.jsonl"),
+        folder.join("events-10001.jsonl"),
+    )?;
+    read("a link is no part")
+}
+
+/// The index reads a closed part once: what changes is the last file. Break: fold every part again after each write.
+#[test]
+fn a_closed_part_of_a_log_is_read_once() -> Outcome {
+    let logs = readers()?;
+    let folder = logs.root.join("T-0001");
+    fs::rename(
+        folder.join("events.jsonl"),
+        folder.join("events-0001.jsonl"),
+    )?;
+    logs.write("T-0001", &[("local_member", noted("execution", "first"))])?;
+    let before = logs
+        .updated()?
+        .task(&"T-0001".parse()?)
+        .ok_or("no task")?
+        .events
+        .len();
+    fs::write(folder.join("events-0001.jsonl"), "no event\n")?;
+    logs.write("T-0001", &[("local_member", noted("execution", "second"))])?;
+    let index = logs.store.index()?;
+    let after = index.task(&"T-0001".parse()?).ok_or("no task")?;
+    assert_eq!(after.events.len(), before + 1);
+    Ok(())
 }
 
 /// test_a_task_created_again_after_done_is_open: each `created` starts a new intake, so a log created again after
@@ -210,7 +332,9 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
         linked.join("events.jsonl"),
     )?;
     fs::create_dir_all(&piped)?;
-    let made = Command::new("mkfifo").arg(piped.join("events.jsonl")).status()?;
+    let made = Command::new("mkfifo")
+        .arg(piped.join("events.jsonl"))
+        .status()?;
     assert!(made.success(), "mkfifo");
     let index = logs.updated()?;
     assert_eq!(ids(index.tasks()), ["T-0001", "T-0002", "T-0003"]);
@@ -236,6 +360,28 @@ fn the_store_reads_again_only_the_task_whose_log_changed() -> Outcome {
         (open(&before), open(&after)),
         (vec![true, false, false], vec![true, false, true])
     );
+    Ok(())
+}
+
+/// Breaks: read the log at each ask for one task; miss a write; or read the other tasks' logs for it.
+#[test]
+fn one_task_is_shared_until_its_own_log_changes() -> Outcome {
+    let logs = readers()?;
+    let first = logs.store.shared("T-0001")?;
+    assert_eq!(*first, logs.store.load("T-0001")?);
+    logs.write("T-0003", &[("local_manager", created())])?;
+    assert!(Arc::ptr_eq(&first, &logs.store.shared("T-0001")?));
+    logs.write("T-0001", &[("local_member", noted("execution", "more"))])?;
+    let after = logs.store.shared("T-0001")?;
+    assert_eq!(after.events.len(), first.events.len() + 1);
+    // The index of all tasks goes on from it.
+    let listed = logs.updated()?;
+    assert!(
+        listed
+            .share(&after)
+            .is_some_and(|kept| Arc::ptr_eq(&kept, &after))
+    );
+    assert!(logs.store.shared("T-0009").is_err());
     Ok(())
 }
 
@@ -324,13 +470,19 @@ fn a_closed_task_is_found_by_the_link_it_holds() -> Outcome {
 #[test]
 fn an_open_task_linking_the_pr_comes_before_a_closed_one() -> Outcome {
     let logs = readers()?;
-    logs.write("T-0004", &[("local_manager", created()), ("local_member", linked(URL))])?;
+    logs.write(
+        "T-0004",
+        &[("local_manager", created()), ("local_member", linked(URL))],
+    )?;
     let index = logs.store.index()?;
     assert_eq!(
         index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
         Some("T-0004")
     );
-    logs.write("T-0005", &[("local_manager", created()), ("local_member", linked(URL))])?;
+    logs.write(
+        "T-0005",
+        &[("local_manager", created()), ("local_member", linked(URL))],
+    )?;
     match logs.store.index()?.task_of(&subject(URL)) {
         Err(Shared { tasks, .. }) => assert_eq!(tasks, ["T-0004", "T-0005"]),
         other => panic!("not refused: {other:?}"),
@@ -376,7 +528,7 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     logs.add("T-0001", head)?;
     let index = logs.updated()?;
     let added = "https://github.com/ada/company/pull/11";
-    assert_eq!(linking(&index, added), Vec::<&str>::new());
+    assert_eq!(index.linking(added), Vec::<&str>::new());
     assert_eq!(
         (ids(index.open()), index.broken().len()),
         (vec!["T-0001"], 0),
@@ -384,7 +536,7 @@ fn a_line_cut_short_is_read_once_its_write_ends() -> Outcome {
     );
     logs.add("T-0001", &format!("{tail}\n"))?;
     let index = logs.updated()?;
-    assert_eq!(linking(&index, added), ["T-0001"]);
+    assert_eq!(index.linking(added), ["T-0001"]);
     Ok(())
 }
 
@@ -400,8 +552,12 @@ fn a_log_written_over_is_folded_again() -> Outcome {
     fs::write(&renamed, text.replace("company/pull/9", "company/pull/8"))?;
     fs::rename(&renamed, &log)?;
     let index = logs.updated()?;
-    assert_eq!(linking(&index, URL), Vec::<&str>::new());
-    let first = text.lines().next().map(|line| format!("{line}\n")).unwrap_or_default();
+    assert_eq!(index.linking(URL), Vec::<&str>::new());
+    let first = text
+        .lines()
+        .next()
+        .map(|line| format!("{line}\n"))
+        .unwrap_or_default();
     OpenOptions::new()
         .write(true)
         .truncate(true)
@@ -439,23 +595,30 @@ fn a_last_line_with_bytes_that_are_no_utf8_folds() -> Outcome {
             body,
         };
         let text = event.to_json()?.replace("BAD", &"\u{1}".repeat(bad));
-        let mut data: Vec<u8> = text.bytes().map(|byte| if byte == 1 { 0xFF } else { byte }).collect();
+        let mut data: Vec<u8> = text
+            .bytes()
+            .map(|byte| if byte == 1 { 0xFF } else { byte })
+            .collect();
         data.push(b'\n');
         Ok(data)
     };
     let scan = Created {
         title: "Scan BAD".into(),
         repos: vec![REPO.into()],
+        differs: None,
     };
     logs.add_bytes("T-0001", &line("local_manager", scan.into(), 1)?)?;
     logs.store.index()?;
     logs.write("T-0001", &[("local_manager", step("triage"))])?;
     logs.updated()?;
-    logs.add_bytes("T-0001", &line("local_manager", noted("execution", "BAD"), 600)?)?;
+    logs.add_bytes(
+        "T-0001",
+        &line("local_manager", noted("execution", "BAD"), 600)?,
+    )?;
     logs.updated()?;
     logs.write("T-0001", &[("local_member", linked(URL))])?;
     let index = logs.updated()?;
-    assert_eq!(linking(&index, URL), ["T-0001"]);
+    assert_eq!(index.linking(URL), ["T-0001"]);
     Ok(())
 }
 
@@ -492,7 +655,11 @@ fn a_kind_to_come_leaves_its_task_readable() -> Outcome {
     assert!(before.tasks().eq(after.tasks()));
     logs.write("T-0001", &[("local_manager", step("done"))])?;
     let closed = logs.store.index()?;
-    assert!(closed.tasks().any(|task| task.id == "T-0001" && !task.open()));
+    assert!(
+        closed
+            .tasks()
+            .any(|task| task.id == "T-0001" && !task.open())
+    );
     Ok(())
 }
 
@@ -551,7 +718,10 @@ fn the_kept_index_equals_a_whole_fold_after_any_appends() -> Outcome {
         logs.updated()?;
     }
     let index = logs.updated()?;
-    assert!(index.tasks().count() >= 3, "the appends left tasks that load");
+    assert!(
+        index.tasks().count() >= 3,
+        "the appends left tasks that load"
+    );
     assert!(
         index.broken().contains_key("T-0006"),
         "a step no task takes breaks its log"
@@ -590,7 +760,10 @@ fn a_kept_task_holds_its_events_without_spare_room() -> Outcome {
     let [first, second, other] = needs.as_slice() else {
         return Err(format!("{} verdicts", needs.len()).into());
     };
-    assert!(Arc::ptr_eq(first, second), "the same groups lie there twice");
+    assert!(
+        Arc::ptr_eq(first, second),
+        "the same groups lie there twice"
+    );
     assert_ne!(first, other);
     Ok(())
 }

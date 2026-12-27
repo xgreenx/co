@@ -2,7 +2,10 @@
 
 use co_core::Way;
 use co_shown::Site;
-use co_watch::request::{RequestError, RequestHead};
+use co_watch::request::{
+    RequestError,
+    RequestHead,
+};
 
 /// What the page's site takes.
 pub(crate) trait Admits {
@@ -19,12 +22,17 @@ pub(crate) trait Admits {
 
 impl Admits for Site {
     fn admits(&self, way: Way, head: &RequestHead) -> Result<bool, RequestError> {
-        let is = |given: Option<&str>, own: &str| given.is_some_and(|given| given.eq_ignore_ascii_case(own));
+        let is = |given: Option<&str>, own: &str| {
+            given.is_some_and(|given| given.eq_ignore_ascii_case(own))
+        };
         let hosts = self.hosts();
         let asked = head.one(&self.asked)?;
         Ok(hosts.at(way).is_some_and(|host| is(asked, host))
             && match way {
-                Way::Inside => is(head.one(&self.login)?, &self.owner) && head.one(&self.outside)?.is_none(),
+                Way::Inside => {
+                    is(head.one(&self.login)?, &self.owner)
+                        && head.one(&self.outside)?.is_none()
+                }
                 Way::Internet => true,
             })
     }

@@ -1,25 +1,61 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::path::Path;
-use std::sync::{Arc, Mutex, TryLockError};
-use std::time::Instant;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+        TryLockError,
+    },
+    time::Instant,
+};
 
-use co_core::daemon::Caller;
-use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
-use co_store::index::Index;
-use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
-use co_store::store::{CURRENT, ReadStore};
-use co_store::task::{Task, Tasks};
+use co_core::{
+    Build,
+    CompanySession,
+    FileStamp,
+    Pid,
+    Refusal,
+    Repo,
+    RoleNames,
+    TaskId,
+    Whole as _,
+    daemon::Caller,
+};
+use co_store::{
+    index::Index,
+    roster::{
+        Callers,
+        Directory,
+        Roster,
+        Session,
+    },
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 use co_sys::Process;
 
-use crate::answer::{Asking, Identify};
-use crate::awaited::{BlockerRef, OwnersBlocker};
-use crate::msg::awaited::Blockers;
-use crate::msg::traffic::Works;
-use crate::queue::Owing;
+use crate::{
+    answer::{
+        Asking,
+        Identify,
+    },
+    awaited::{
+        BlockerRef,
+        OwnersBlocker,
+    },
+    msg::{
+        awaited::Blockers,
+        traffic::Works,
+    },
+    queue::Owing,
+};
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
 #[derive(Clone, Debug, Default)]
@@ -37,7 +73,7 @@ pub trait Staff: Send + Sync {
 impl Staff for ReadStore {
     /// The store's readable tasks and its roster, read again for each ask, so a member hired a moment ago counts.
     fn reach(&self) -> Result<Reach, Refusal> {
-        let roster = Roster::of(self).map_err(Reach::unread)?;
+        let roster = self.roster().map_err(Reach::unread)?;
         let listing = self.tasks().map_err(Reach::unread)?;
         Ok(Reach {
             directory: Arc::new(Directory::of(listing.iter(), &roster)),
@@ -75,7 +111,8 @@ struct Kept {
     index: Arc<Index>,
     /// How the store's journal stood at the last look; none before the first.
     written: Option<Option<FileStamp>>,
-    roster: Option<(Option<FileStamp>, Arc<Roster>)>,
+    /// The store's own roster, as the last look took it.
+    roster: Arc<Roster>,
     /// The members the index and the roster name; none once either changed.
     directory: Option<Arc<Directory>>,
 }
@@ -94,6 +131,11 @@ impl KeptStaff {
     /// This staff, in a company that calls its roles as `called` says.
     pub fn calling(self, called: RoleNames) -> KeptStaff {
         KeptStaff { called, ..self }
+    }
+
+    /// The store that the staff stands in.
+    pub fn store(&self) -> &Arc<ReadStore> {
+        &self.store
     }
 
     /// The store's folder.
@@ -121,11 +163,15 @@ impl KeptStaff {
         };
         kept.refresh(&self.store)?;
         let roster = kept.roster(&self.store)?;
-        let Kept { index, directory, .. } = &mut *kept;
+        let Kept {
+            index, directory, ..
+        } = &mut *kept;
         let directory = match directory.as_ref() {
             Some(members) => Arc::clone(members),
             None => {
-                let members = Arc::new(Directory::of(index.tasks(), &roster).calling(self.called.clone()));
+                let members = Arc::new(
+                    Directory::of(index.tasks(), &roster).calling(self.called.clone()),
+                );
                 *directory = Some(Arc::clone(&members));
                 members
             }
@@ -169,11 +215,16 @@ impl Blockers for KeptBlockers {
                     let words = told.then_some(&raised.body);
                     blockers.push(OwnersBlocker {
                         blocker: BlockerRef {
-                            task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
+                            task: task
+                                .id
+                                .parse()
+                                .map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
                             id: raised.body.id.clone(),
                         },
                         what: words.map(|body| body.what.clone()),
-                        recommend: words.map(|body| body.recommend.clone()).unwrap_or_default(),
+                        recommend: words
+                            .map(|body| body.recommend.clone())
+                            .unwrap_or_default(),
                         since: raised.at,
                         details: words.and_then(|body| body.details.clone()),
                     });
@@ -200,19 +251,14 @@ impl Kept {
         Ok(())
     }
 
-    /// The roster of `store`, read again when its file changed since the last look.
+    /// The roster of `store`, as its file stands now.
     fn roster(&mut self, store: &ReadStore) -> Result<Arc<Roster>, Refusal> {
-        let file = store.root().join(ROSTER).join(CURRENT);
-        let now = FileStamp::of(&file).map_err(|e| Reach::unread(format!("{}: {e}", file.display())))?;
-        match self.roster.as_ref() {
-            Some((at, read)) if *at == now => Ok(Arc::clone(read)),
-            _ => {
-                let read = Arc::new(Roster::of(store).map_err(Reach::unread)?);
-                self.roster = Some((now, Arc::clone(&read)));
-                self.directory = None;
-                Ok(read)
-            }
+        let roster = store.roster().map_err(Reach::unread)?;
+        if !Arc::ptr_eq(&roster, &self.roster) {
+            self.roster = Arc::clone(&roster);
+            self.directory = None;
         }
+        Ok(roster)
     }
 }
 
@@ -224,7 +270,11 @@ impl Owing for KeptStaff {
         kept.refresh(&self.store)?;
         let owed = kept.index.tasks().filter(|task| task.left_owing(member));
         owed.map(|task| {
-            let unread = |error| Refusal::new(format!("the daemon cannot read a closed task's id: {error}"));
+            let unread = |error| {
+                Refusal::new(format!(
+                    "the daemon cannot read a closed task's id: {error}"
+                ))
+            };
             task.id.parse().map_err(unread)
         })
         .collect()
@@ -269,16 +319,15 @@ impl Reach {
                 |left| left.refusal(),
             )
         })?;
-        let member: CompanySession = member
-            .parse()
-            .map_err(|e| Refusal::new(format!("member {member} has no session id: {e}")))?;
+        let member: CompanySession = member.parse().map_err(|e| {
+            Refusal::new(format!("member {member} has no session id: {e}"))
+        })?;
         Ok(Asking {
             name: self.directory.name_of(&member),
             member,
-            session: session
-                .id
-                .parse()
-                .map_err(|e| Refusal::new(format!("session {} has no session id: {e}", session.id)))?,
+            session: session.id.parse().map_err(|e| {
+                Refusal::new(format!("session {} has no session id: {e}", session.id))
+            })?,
         })
     }
 }
@@ -304,14 +353,9 @@ impl Identify for Walk {
         let (id, claude) = self.callers.session(&Pid(caller.pid).ancestors()).ok_or_else(|| {
             Refusal::new("no Claude Code process runs above the caller: run co inside a Claude Code session")
         })?;
-        // The chain just read is the caller's only while its pid still holds the version its audit token named: a pid
+        // The chain just read is the caller's only while its pid still holds the version the kernel named: a pid
         // that another process took since the connect holds another.
         if Process(caller.pid).version() != Some(caller.pid_version) {
-            if !cfg!(target_os = "macos") {
-                return Err(Refusal::new(
-                    "the daemon can't tell off a Mac which session asks, so it answers no command here: run co on a Mac",
-                ));
-            }
             return Err(Refusal::new(format!(
                 "the asking process {} ended before the daemon named it: ask again",
                 caller.pid

@@ -4,14 +4,25 @@
 use std::ffi::OsString;
 #[cfg(not(target_vendor = "apple"))]
 use std::fs;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Write as _};
 #[cfg(target_vendor = "apple")]
 use std::os::unix::ffi::OsStringExt as _;
-use std::os::unix::fs::OpenOptionsExt as _;
 #[cfg(not(target_vendor = "apple"))]
 use std::os::unix::io::AsRawFd as _;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    os::unix::fs::OpenOptionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 #[cfg(target_vendor = "apple")]
 use rustix::fs::getpath;
@@ -53,7 +64,10 @@ pub trait PlainFile {
 
 impl PlainFile for Path {
     fn open_plain(&self) -> io::Result<Option<File>> {
-        let file = OpenOptions::new().read(true).custom_flags(PLAIN).open(self)?;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(PLAIN)
+            .open(self)?;
         Ok(file.metadata()?.is_file().then_some(file))
     }
 

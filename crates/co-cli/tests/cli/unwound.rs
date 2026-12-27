@@ -3,11 +3,16 @@
 //!
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
-use std::fs;
-use std::io::{self, Write};
-use std::os::unix::process::ExitStatusExt;
-use std::sync::mpsc;
-use std::time::Duration;
+use std::{
+    fs,
+    io::{
+        self,
+        Write,
+    },
+    os::unix::process::ExitStatusExt,
+    sync::mpsc,
+    time::Duration,
+};
 
 use co_cli::unwound::Unwound;
 use co_fixtures::Helper;
@@ -21,9 +26,12 @@ fn unwinding_child() {
     let mark = Helper::argument();
     let unwound = Unwound::hold().expect("the signals are held");
     let (send, heard) = mpsc::channel();
-    let waiting = unwound.notify(move |signal| send.send(signal).expect("the block waits"));
+    let waiting =
+        unwound.notify(move |signal| send.send(signal).expect("the block waits"));
     writeln!(io::stdout(), "ready:").expect("the parent reads");
-    let signal = heard.recv_timeout(Duration::from_secs(30)).expect("a signal");
+    let signal = heard
+        .recv_timeout(Duration::from_secs(30))
+        .expect("a signal");
     drop(waiting);
     fs::write(&mark, signal.to_string()).expect("the teardown is recorded");
     std::process::exit(unwound.exit_code().expect("a signal was heard"));

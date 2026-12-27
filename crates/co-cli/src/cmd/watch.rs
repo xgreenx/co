@@ -1,33 +1,100 @@
-//! `next`, what waits on the caller, and `webhook`, the server for GitHub's webhook deliveries.
+//! `next`, what waits on the caller, `costs`, what co itself costs, `github`, what the daemon asked of GitHub, and
+//! `webhook`, the server for GitHub's webhook deliveries.
 
 use clap::Subcommand;
-use co_core::{Refusal, daemon};
-use co_github::NoCarry;
+use co_core::{
+    Refusal,
+    daemon,
+    daemon::StoreId,
+};
+use co_ledger::{
+    decisions::Ledger,
+    gripes::Minutes,
+};
 use co_messages::queue::QueueCheck;
-use co_store::raised::TaskQuestions;
-use co_store::task::KeptFiles;
-use co_watch::conflicts::ConflictsTold;
-use co_watch::hook::{Deadlines, Listener, PORT, Secret};
-use co_watch::next::{Next, NextRoute, Reads};
-use std::io::Write;
-use std::process::ExitCode;
-use std::time::Duration;
+use co_review::{
+    answers::CountsLints as _,
+    helped::HelpDays,
+    joined::Joined,
+};
+use co_store::{
+    raised::TaskQuestions,
+    task::Tasks as _,
+};
+use co_watch::{
+    conflicts::ConflictsTold,
+    costs::{
+        Stretches,
+        Table,
+    },
+    duty::Records,
+    githubcalls::{
+        CallLog,
+        Report,
+    },
+    hook::{
+        Deadlines,
+        Listener,
+        PORT,
+        Secret,
+    },
+    next::{
+        Next,
+        NextRoute,
+        Reads,
+    },
+    placeline::Waited,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use std::{
+    io::Write,
+    process::ExitCode,
+};
 
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Company, Context};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::{
+        msg::{
+            ANSWER,
+            Print,
+        },
+        update::Job,
+    },
+};
 
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
 
-/// How long `co next` waits for the daemon: it folds every task's log and asks GitHub how the caller's PRs stand.
-const NEXT: Duration = Duration::from_secs(50);
+/// How far back `costs` counts what was joined and who helped.
+const JOINED: SignedDuration = SignedDuration::from_hours(7 * 24);
 
-/// `next` and `webhook`.
+/// `next`, `costs`, `github` and `webhook`.
 #[derive(Debug, Subcommand)]
 pub enum WatchArgs {
     /// What waits on you: your moves on open tasks, the asks you owe an answer, and the PRs of your moves whose CI
     /// failed at their head.
     Next,
+    /// What co itself costs: its daemon by part and its commands by name, in the last full eight minutes, the dearest
+    /// first, and what costs clearly more than in each of the three versions before. Then what joining pull requests
+    /// spared in the last seven days, a line for each repository: every piece that went into a request after its link
+    /// counts as one that would have had the same reviews and one run of ci in a request of its own. Then for each of these
+    /// days how many requests somebody else than their author helped with (`co pr helped`) or put a change into, and how
+    /// long the finished branches waited that got a place or went into another request.
+    Costs,
+    /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
+    /// beside what GitHub says is used of its limits.
+    #[command(name = "github")]
+    GitHub {
+        /// the last 24 hours, with the calls of each hour
+        #[arg(long)]
+        day: bool,
+    },
     /// Listen on 127.0.0.1:18795, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
     /// hand each signed one to the co daemon.
     Webhook,
@@ -36,14 +103,23 @@ pub enum WatchArgs {
 impl Command for WatchArgs {
     fn queue(&self) -> QueueCheck {
         match self {
-            // A read, and a server launchd starts, which waits on no one's queue.
-            WatchArgs::Next | WatchArgs::Webhook => QueueCheck::Read,
+            // Reads, and a server launchd starts, which waits on no one's queue.
+            WatchArgs::Next
+            | WatchArgs::Costs
+            | WatchArgs::GitHub { .. }
+            | WatchArgs::Webhook => QueueCheck::Read,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             WatchArgs::Next => ctx.company.print_next(&mut *ctx.out),
+            WatchArgs::Costs => ctx.company.costs(&mut *ctx.out),
+            WatchArgs::GitHub { day } => ctx.company.print_github(day, &mut *ctx.out),
             WatchArgs::Webhook => ctx.company.webhook(),
         }
     }
@@ -53,16 +129,75 @@ impl Company<'_> {
     /// Reads the secret, binds the port and serves until accepting fails. It runs as a launchd agent, which restarts
     /// it.
     fn webhook(&self) -> Result<ExitCode, Refusal> {
+        Job::Webhook.begin(self.build());
         let secret = Secret::read(&self.home()?.watcher().join(WEBHOOK_SECRET))
             .map_err(|e| Refusal::new(format!("co webhook: {e}")))?;
         let daemon = self.socket()?.clone();
         let stopped = Listener::new(secret, daemon, Deadlines::default()).listen();
-        Err(Refusal::new(format!("co webhook: 127.0.0.1:{PORT}: {stopped}")))
+        Err(Refusal::new(format!(
+            "co webhook: 127.0.0.1:{PORT}: {stopped}"
+        )))
     }
 
-    /// Prints what waits on the caller.
+    /// Prints the newest version's last full eight minutes, or its first while that goes on, what joining spared, and what
+    /// came of each lint's finds.
+    fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+        let stretches = Stretches::of(self.home()?);
+        let Some(stretch) = stretches.newest()? else {
+            return Err(Refusal::new(
+                "co costs: the daemon wrote no eight minutes down yet",
+            ));
+        };
+        let compared = stretches.compared(&stretch.version)?;
+        let table = Table { stretch, compared };
+        out.print(table)?;
+        let since = Timestamp::now() - JOINED;
+        let reader = self.reader()?;
+        let tasks = reader.tasks()?;
+        let joined = Joined::of(&tasks.tasks, since.into());
+        if !joined.0.is_empty() {
+            out.print(format_args!("\njoined in the last seven days\n{joined}"))?;
+        }
+        let daemon = self.home()?.state_dir(&StoreId::of(reader.root())?);
+        let waits = Waited::kept(daemon.join(Waited::FILE)).map_err(Refusal::of)?;
+        let waits = waits
+            .iter()
+            .map(|one| (one.until, Minutes::from(one.time())));
+        let helped = HelpDays::of(&tasks.tasks, waits, since.into());
+        if !helped.0.is_empty() {
+            out.print(format_args!(
+                "\nhelped in the last seven days, by day in UTC\n{helped}"
+            ))?;
+        }
+        let lints = reader.lint_counts(Timestamp::now())?;
+        if !lints.0.is_empty() {
+            out.print(format_args!(
+                "\nwhat the lints found in the last thirty days\n{lints}"
+            ))?;
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Prints what the daemon of this store wrote down of its calls.
+    fn print_github(&self, day: bool, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+        let id = StoreId::of(self.reader()?.root())?;
+        let log = CallLog::of(&Records::of(self.home()?, &id));
+        let report = Report::of(&log, day, Timestamp::now()).map_err(|error| {
+            Refusal::new(format!(
+                "co github: the daemon's calls do not read: {error}"
+            ))
+        })?;
+        out.print(report)?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Prints the owner's hold while one stands, then what waits on the caller.
     fn print_next(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        out.print(self.next()?)?;
+        let next = self.next()?;
+        if let Some(hold) = &next.hold {
+            out.print(format_args!("{hold}\n"))?;
+        }
+        out.print(next)?;
         Ok(ExitCode::SUCCESS)
     }
 
@@ -71,17 +206,21 @@ impl Company<'_> {
     fn next(&self) -> Result<Next, Refusal> {
         let refused = |error: String| Refusal::new(format!("co next: {error}"));
         if self.copy_folder().is_none() {
-            return daemon::ask::<NextRoute>(self.daemon()?, &(), NEXT).map_err(|error| refused(error.to_string()));
+            return daemon::ask::<NextRoute>(self.daemon()?, &(), ANSWER)
+                .map_err(|error| refused(error.to_string()));
         }
+        let ledger =
+            Ledger::of(&**self.reader()?).map_err(|error| refused(error.to_string()))?;
         let reads = Reads {
+            ledger: Some(&ledger),
             store: self.reader()?,
-            merge: &self.config()?.approvals.merge,
-            github: None,
-            files: &KeptFiles::default(),
+            staff: None,
+            told: None,
             conflicts: Some(&ConflictsTold::default()),
             holds: &|_| Ok(Vec::new()),
             questions: &|_| Ok(TaskQuestions::default()),
         };
-        Next::of(&self.session()?.id, &reads, &mut NoCarry, self.queue()?).map_err(|error| refused(error.to_string()))
+        Next::of(&self.session()?.id, &reads, self.queue()?)
+            .map_err(|error| refused(error.to_string()))
     }
 }

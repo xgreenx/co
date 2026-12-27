@@ -2,8 +2,16 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{DecisionId, Refusal, Way, WordId};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    DecisionId,
+    Refusal,
+    Way,
+    WordId,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::Decision;
 

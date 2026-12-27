@@ -1,27 +1,55 @@
 //! A company whose members each have a transcript in a project folder of their own, written as Claude Code writes
 //! them, and the cuts read from them.
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeSet, HashMap};
-use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions, Permissions};
-use std::hash::{Hash, Hasher};
-use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        hash_map::DefaultHasher,
+    },
+    fmt::Write as _,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+        Permissions,
+    },
+    hash::{
+        Hash,
+        Hasher,
+    },
+    io::Write as _,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
 use jiff::Timestamp;
 use tempfile::TempDir;
 
 use co_core::company::OWNER;
-use co_session::conversation::Reads;
-use co_session::cuts::{Staff, Stopped};
-use co_session::mark::{Mark, Marked};
-use co_session::session::SessionId;
-use co_session::transcript::Transcript;
+use co_session::{
+    conversation::Reads,
+    cuts::{
+        Staff,
+        Stopped,
+    },
+    mark::{
+        Mark,
+        Marked,
+    },
+    session::SessionId,
+    transcript::Transcript,
+};
 
-use crate::asked::{CO, Fields, Shape};
+use crate::asked::{
+    CO,
+    Fields,
+    Shape,
+};
 
 /// 2026-11-25 13:50 UTC, ten minutes before co began reading transcripts for cuts.
 const START: i64 = 1_795_614_600;
@@ -63,7 +91,8 @@ pub(crate) fn at(after: f64) -> String {
 
 /// The time `after` seconds from `START`.
 pub(crate) fn when(after: f64) -> Timestamp {
-    Timestamp::from_millisecond(START * 1000 + (after * 1000.0).round() as i64).expect("a time")
+    Timestamp::from_millisecond(START * 1000 + (after * 1000.0).round() as i64)
+        .expect("a time")
 }
 
 /// The instant `after` seconds from `START`.
@@ -109,7 +138,12 @@ impl Fields {
     }
 
     /// A prompt queued while a turn ran, from origin `kind`.
-    pub(crate) fn queued_at(name: &str, words: &str, after: f64, kind: Option<&str>) -> Self {
+    pub(crate) fn queued_at(
+        name: &str,
+        words: &str,
+        after: f64,
+        kind: Option<&str>,
+    ) -> Self {
         let queued = Fields {
             kind: Shape::text("queued_command"),
             prompt: Shape::text(words),
@@ -141,7 +175,8 @@ pub(crate) struct Company {
 impl Company {
     /// The members a cut of the staff is counted over.
     const COUNTED: [&str; 11] = [
-        "dev-1", "dev-2", "dev-3", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9", "rev-9", "manager",
+        "dev-1", "dev-2", "dev-3", "dev-4", "dev-5", "dev-6", "dev-7", "dev-8", "dev-9",
+        "rev-9", "manager",
     ];
 
     pub(crate) fn new() -> Self {
@@ -158,7 +193,12 @@ impl Company {
 
     /// The entry a member's first conversation starts with.
     fn first(member: &str) -> Fields {
-        Fields::said(&format!("{member} first"), Shape::text("start"), 0.0, Some("peer"))
+        Fields::said(
+            &format!("{member} first"),
+            Shape::text("start"),
+            0.0,
+            Some("peer"),
+        )
     }
 
     /// The member's current Claude session is the conversation named `conversation`.
@@ -176,7 +216,8 @@ impl Company {
 
     /// The transcript of the member's conversation named `conversation`.
     pub(crate) fn conversation(&self, member: &str, conversation: &str) -> PathBuf {
-        self.folder(member).join(format!("{}.jsonl", uid(conversation)))
+        self.folder(member)
+            .join(format!("{}.jsonl", uid(conversation)))
     }
 
     /// The member's current transcript.
@@ -212,15 +253,19 @@ impl Company {
 
     /// Sets the projects folder's mode: 0o000 makes it one no listing opens.
     pub(crate) fn projects_mode(&self, mode: u32) {
-        fs::set_permissions(self.folder.path(), Permissions::from_mode(mode)).expect("the projects folder's mode");
+        fs::set_permissions(self.folder.path(), Permissions::from_mode(mode))
+            .expect("the projects folder's mode");
     }
 
     /// Makes every transcript of every member one no read opens.
     pub(crate) fn unreadable(&self) {
         for folder in fs::read_dir(self.folder.path()).expect("the projects folder") {
-            for transcript in fs::read_dir(folder.expect("a project folder").path()).expect("a project folder") {
+            for transcript in fs::read_dir(folder.expect("a project folder").path())
+                .expect("a project folder")
+            {
                 let path = transcript.expect("a transcript").path();
-                fs::set_permissions(&path, Permissions::from_mode(0o000)).expect("a transcript no read opens");
+                fs::set_permissions(&path, Permissions::from_mode(0o000))
+                    .expect("a transcript no read opens");
             }
         }
     }
@@ -230,10 +275,15 @@ impl Company {
     pub(crate) fn rewrite(&self, path: &PathBuf, swaps: &[(String, String)]) {
         let mut text = fs::read_to_string(path).expect("a transcript");
         for (old, new) in swaps {
-            assert!(text.contains(old.as_str()) && old.len() == new.len(), "a text to swap");
+            assert!(
+                text.contains(old.as_str()) && old.len() == new.len(),
+                "a text to swap"
+            );
             text = text.replace(old.as_str(), new);
         }
-        let written = fs::metadata(path).and_then(|file| file.modified()).expect("its time");
+        let written = fs::metadata(path)
+            .and_then(|file| file.modified())
+            .expect("its time");
         fs::write(path, text).expect("a rewritten transcript");
         File::options()
             .append(true)
@@ -256,7 +306,10 @@ impl Company {
         for (n, name) in names.iter().enumerate() {
             self.say(
                 name,
-                &[Fields::cut(&format!("{name} {after}"), after + n as f64 * step)],
+                &[Fields::cut(
+                    &format!("{name} {after}"),
+                    after + n as f64 * step,
+                )],
             );
         }
     }
@@ -273,7 +326,10 @@ impl Company {
 
     /// Sets a transcript's last write `after` seconds from `START`.
     pub(crate) fn touch(path: &PathBuf, after: f64) {
-        let file = File::options().write(true).open(path).expect("a transcript");
+        let file = File::options()
+            .write(true)
+            .open(path)
+            .expect("a transcript");
         file.set_modified(instant(after)).expect("a write time");
     }
 
@@ -286,18 +342,27 @@ impl Company {
                 .iter()
                 .map(|member| (*member).to_owned())
                 .collect::<BTreeSet<_>>(),
-            lifted: lifted.iter().map(|(member, at)| ((*member).to_owned(), *at)).collect(),
+            lifted: lifted
+                .iter()
+                .map(|(member, at)| ((*member).to_owned(), *at))
+                .collect(),
             co: CO.to_owned(),
         }
     }
 
     /// The member's stop that stands a day after `T`, with no lift.
     pub(crate) fn stopped(&self, member: &str) -> Option<Stopped> {
-        self.staff(&[]).at(instant(LATER), &Reads::default()).stopped(member)
+        self.staff(&[])
+            .at(instant(LATER), &Reads::default())
+            .stopped(member)
     }
 
     /// Whether the member goes on a day after `T`, and what it reads, with these lifts.
-    pub(crate) fn judged_lifted(&self, member: &str, lifted: &[(&str, SystemTime)]) -> (bool, String) {
+    pub(crate) fn judged_lifted(
+        &self,
+        member: &str,
+        lifted: &[(&str, SystemTime)],
+    ) -> (bool, String) {
         let verdict = self
             .staff(lifted)
             .at(instant(LATER), &Reads::default())

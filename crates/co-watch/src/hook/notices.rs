@@ -30,41 +30,110 @@ mod runs;
 mod told;
 mod waiting;
 
-pub use rooms::{GitHubSettlements, Notify, RoomNotices, Settles, TaskSettles};
+pub use rooms::{
+    GitHubSettlements,
+    Notify,
+    RoomNotices,
+    Settles,
+    TaskSettles,
+};
 pub use waiting::Full;
 
-use crate::event::{ApprovedRoute, GitHubEvent, GitHubRoute, PrChange};
-use crate::headchecks::HeadChecks;
-use crate::hook::delivery::Kind;
-use crate::hook::linked::{Linked, Present};
-use crate::hook::logged::{Logged, Untold};
-use crate::hook::notices::told::{Once, Told};
-use crate::hook::notices::waiting::{Item, News, Waiting};
-use crate::hook::reach::Reach;
-use crate::hook::reports::{Reports, Watch};
-use crate::hook::requests::{Requests, Reviews};
-use crate::hook::trunk::Trunk;
-use crate::prs::Hears;
-use co_core::daemon::Serves;
-use co_core::{
-    At, Build, Clock, CompanyRoles, Config, Home, MainRow, PrState, PullRequestRef, Refusal, Repo, StaffLimits,
+use crate::{
+    event::{
+        ApprovedRoute,
+        GitHubEvent,
+        GitHubRoute,
+        PrChange,
+    },
+    headchecks::HeadChecks,
+    hook::{
+        delivery::Kind,
+        linked::{
+            Linked,
+            Present,
+        },
+        logged::{
+            Logged,
+            Untold,
+        },
+        notices::{
+            told::{
+                Once,
+                Told,
+            },
+            waiting::{
+                Item,
+                News,
+                Waiting,
+            },
+        },
+        reach::Reach,
+        reports::{
+            Reports,
+            Watch,
+        },
+        requests::{
+            Requests,
+            Reviews,
+        },
+        trunk::Trunk,
+    },
+    mergelooks::HearsComplete,
+    prs::Hears,
+    watched::LiveRows,
 };
-use co_github::{Activity, Carry, GitHub, GitHubError, Known, Settlement};
+use co_core::{
+    At,
+    Build,
+    Clock,
+    Home,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    daemon::Serves,
+};
+use co_github::{
+    Activity,
+    Carry,
+    GitHub,
+    GitHubError,
+    KeptCarry,
+    Part,
+    Settlement,
+};
 use co_messages::members::KeptStaff;
-use co_store::index::Index;
-use co_store::task::Task;
-use jiff::{SignedDuration, Timestamp};
+use co_store::{
+    index::Index,
+    settings::Settings,
+    store::ReadStore,
+    task::Task,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use lru::LruCache;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io;
-use std::mem;
-use std::num::NonZeroUsize;
-use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
-use std::slice;
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        VecDeque,
+    },
+    io,
+    mem,
+    num::NonZeroUsize,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
+    path::PathBuf,
+    slice,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
 /// The most news a failed read or notice keeps for the next event; past it the oldest is dropped untold.
 const KEPT: usize = 1024;
@@ -108,33 +177,36 @@ pub struct GitHubPorts<G> {
 pub struct WorkerReads<G> {
     /// The tasks and the roster: the daemon's one copy of them.
     pub staff: Arc<KeptStaff>,
-    /// The members these keep off get no notice.
-    pub limits: StaffLimits,
+    /// The plans, whose rows say whom a merge asks to end one.
+    pub plans: Arc<ReadStore>,
     /// The checks of the PRs, and the GitHub all else is read from, again for each event.
     pub checks: Arc<HeadChecks<G>>,
     /// Who merges each repo's PRs, and which reviews each needs: the managers hear of the owner's merges where he alone
     /// merges.
-    pub config: Config,
-    /// The roles the company has.
-    pub roles: CompanyRoles,
+    /// The members whom its limits keep off get no notice.
+    pub settings: Settings,
     /// The build folder, whose table of what needs a yes is read at each push.
     pub build: Build,
     /// The members' sessions: a notice goes past a member it finds none for.
     pub reach: Arc<dyn Reach>,
-    /// What is known of commits already.
-    pub known: Known,
+    /// Which earlier verdicts count at a head, kept by the events that come.
+    pub carry: Arc<KeptCarry>,
     /// The time the links from outside a repository are told by.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl<G> WorkerReads<G> {
     /// What `read` finds in the tasks and the staff, whom notices reach where a look at the machine says so.
-    fn present<T>(&self, read: impl FnOnce(&Index, &Present<'_>) -> T) -> Result<T, Refusal> {
+    fn present<T>(
+        &self,
+        read: impl FnOnce(&Index, &Present<'_>) -> T,
+    ) -> Result<T, Refusal> {
         let reached = self.reach.look();
+        let set = self.settings.now();
         self.staff.read(|index, roster| {
             let present = Present {
                 roster,
-                limits: &self.limits,
+                limits: &set.limits,
                 reached: &*reached,
             };
             read(index, &present)
@@ -150,6 +222,8 @@ pub struct Ledgers {
     pub settles: Arc<dyn Settles>,
     /// A linked PR's merge, close or reopening, in its tasks.
     pub records: Arc<dyn TaskSettles>,
+    /// What hears of the requests whose reviews are all in.
+    pub complete: Arc<dyn HearsComplete>,
     /// The file of the news not told yet, which the next start tells.
     pub untold: PathBuf,
 }
@@ -161,12 +235,15 @@ pub struct Unlinked {
     /// The issues somebody is to be told of.
     pub reports: Option<Reports>,
     /// The main branches whose checks are watched.
-    pub mains: Vec<MainRow>,
+    pub mains: LiveRows,
 }
 
 impl Notices {
     /// The route, with its worker started on `ports`. `home` holds the co a notice names.
-    pub fn start<G: GitHub + Send + Sync + 'static>(ports: GitHubPorts<G>, home: &Home) -> io::Result<Notices> {
+    pub fn start<G: GitHub + Send + Sync + 'static>(
+        ports: GitHubPorts<G>,
+        home: &Home,
+    ) -> io::Result<Notices> {
         let GitHubPorts {
             reads,
             ledgers:
@@ -174,6 +251,7 @@ impl Notices {
                     notices,
                     settles,
                     records,
+                    complete,
                     untold,
                 },
             unlinked,
@@ -182,19 +260,21 @@ impl Notices {
         let heard: Arc<dyn Hears> = reads.checks.clone();
         let waiting = Arc::new(Waiting::of(untold));
         let queue = Arc::clone(&waiting);
-        let reports = unlinked.reports.map(|reports| Watch::of(reports, Arc::clone(&github)));
+        let reports = unlinked
+            .reports
+            .map(|reports| Watch::of(reports, Arc::clone(&github)));
         let trunk = Trunk::of(
             unlinked.mains,
             Arc::clone(&github),
             Arc::clone(&reads.staff),
-            reads.limits.clone(),
+            reads.settings.clone(),
             Arc::clone(&reads.reach),
         );
         let requests = unlinked.reviews.map(|reviews| {
             Requests::of(
                 reviews,
                 Arc::clone(&reads.staff),
-                reads.limits.clone(),
+                reads.settings.clone(),
                 Arc::clone(&github),
             )
         });
@@ -205,6 +285,7 @@ impl Notices {
             co: home.co(),
             settles,
             records,
+            complete,
             requests,
             reports,
             trunk,
@@ -229,13 +310,19 @@ impl Notices {
                         if let Some(news) = news {
                             teller.heard(news);
                         }
-                        teller.trunk.overdue(&mut teller.log, teller.reads.clock.now());
+                        teller
+                            .trunk
+                            .overdue(&mut teller.log, teller.reads.clock.now());
                         teller.waited();
+                        teller.mains();
                     });
                     queue.told(teller.untold());
                 }
             })?;
-        Ok(Notices { waiting, checks: heard })
+        Ok(Notices {
+            waiting,
+            checks: heard,
+        })
     }
 
     /// What hands the same worker each approve of a member's.
@@ -272,7 +359,9 @@ impl Notices {
                 }
             }
             _ if event.kind == Kind::Issues => Item::Issues(repo),
-            (None, None, Some(head)) if event.kind == Kind::WorkflowRun => Item::Runs(repo, head.clone()),
+            (None, None, Some(head)) if event.kind == Kind::WorkflowRun => {
+                Item::Runs(repo, head.clone())
+            }
             _ => {
                 tracing::debug!(delivery = event.delivery.as_ref().map(display), kind = %event.kind, "co watch.github: no news to read");
                 return Ok(());
@@ -300,8 +389,8 @@ impl Serves for Notices {
 }
 
 /// The worker: the staff it reads tasks and the roster through, what its members never take, the GitHub it re-reads, who
-/// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, the
-/// review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
+/// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, what
+/// hears of complete reviews, the review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
 /// from outside on each PR, whether each contributor is one of a repository's own people, whether what ended while no
 /// daemon ran is still to be read, the news a failed read or notice left untold, oldest first, and the PRs whose head
 /// waits for its first workflow, by when that wait ends, and those pushed to, by when their head has a check if any.
@@ -312,6 +401,7 @@ struct Teller<G> {
     log: Logged,
     settles: Arc<dyn Settles>,
     records: Arc<dyn TaskSettles>,
+    complete: Arc<dyn HearsComplete>,
     requests: Option<Requests<G>>,
     reports: Option<Watch<G>>,
     trunk: Trunk<G>,
@@ -327,7 +417,9 @@ struct Teller<G> {
 impl<G: GitHub> Teller<G> {
     /// Runs `work` on the teller; a panic in it is logged and drops the news it held, and the worker goes on.
     fn guarded(&mut self, what: &'static str, work: impl FnOnce(&mut Self)) {
-        if panic::catch_unwind(AssertUnwindSafe(|| work(self))).is_err() {
+        if panic::catch_unwind(AssertUnwindSafe(|| Part::here().does(|| work(self))))
+            .is_err()
+        {
             tracing::error!(
                 what,
                 "co watch.github: telling panicked; what it held is dropped untold, the worker goes on"
@@ -345,9 +437,9 @@ impl<G: GitHub> Teller<G> {
         }
     }
 
-    /// Reads the checks on each watched main branch.
+    /// Reads the checks on each main branch watched since the last call.
     fn mains(&mut self) {
-        for repo in self.trunk.repos() {
+        for repo in self.trunk.begins() {
             self.heard(Item::Main(repo));
         }
     }
@@ -358,16 +450,29 @@ impl<G: GitHub> Teller<G> {
         let settles = self.fresh.values().chain(self.unchecked.values()).min();
         let settles = settles.map(|at| Timestamp::from(*at));
         let next = self.trunk.next().into_iter().chain(settles).min()?;
-        Some(Duration::try_from(next.duration_since(self.reads.clock.now())).unwrap_or_default())
+        Some(
+            Duration::try_from(next.duration_since(self.reads.clock.now()))
+                .unwrap_or_default(),
+        )
     }
 
     /// Reads the checks of each PR again whose head's wait for its first workflow or check ended: no event tells of that.
     fn waited(&mut self) {
         let now = self.reads.clock.now().into();
-        let due: Vec<_> = self.fresh.extract_if(.., |_, settles| *settles <= now).collect();
-        let pushed: Vec<_> = self.unchecked.extract_if(.., |_, due| *due <= now).collect();
+        let due: Vec<_> = self
+            .fresh
+            .extract_if(.., |_, settles| *settles <= now)
+            .collect();
+        let pushed: Vec<_> = self
+            .unchecked
+            .extract_if(.., |_, due| *due <= now)
+            .collect();
         let due = due.into_iter().map(|(pr, _)| Item::Pr(pr, News::Ci));
-        for news in due.chain(pushed.into_iter().map(|(pr, _)| Item::Pr(pr, News::Unchecked))) {
+        for news in due.chain(
+            pushed
+                .into_iter()
+                .map(|(pr, _)| Item::Pr(pr, News::Unchecked)),
+        ) {
             if self.follow(&news).is_err() {
                 self.keep(news);
             }
@@ -378,8 +483,16 @@ impl<G: GitHub> Teller<G> {
     /// workflow or check.
     fn untold(&self) -> VecDeque<Item> {
         let fresh = self.fresh.keys().map(|pr| Item::Pr(pr.clone(), News::Ci));
-        let pushed = self.unchecked.keys().map(|pr| Item::Pr(pr.clone(), News::Unchecked));
-        self.kept.iter().cloned().chain(fresh).chain(pushed).collect()
+        let pushed = self
+            .unchecked
+            .keys()
+            .map(|pr| Item::Pr(pr.clone(), News::Unchecked));
+        self.kept
+            .iter()
+            .cloned()
+            .chain(fresh)
+            .chain(pushed)
+            .collect()
     }
 
     /// Tells the kept news, oldest first, then `news`, an event having come: news that fails again is kept for the next
@@ -434,7 +547,10 @@ impl<G: GitHub> Teller<G> {
             },
             Item::Runs(repo, sha) => self.released(repo, sha),
             Item::Awaited(repo) => self.awaited(repo),
-            Item::Main(repo) => self.trunk.moved(&mut self.log, repo, self.reads.clock.now()),
+            Item::Main(repo) => {
+                self.trunk
+                    .moved(&mut self.log, repo, self.reads.clock.now())
+            }
             Item::Issues(repo) => match &mut self.reports {
                 Some(reports) => reports.moved(&mut self.log, repo),
                 None => Ok(()),
@@ -465,14 +581,22 @@ impl<G: GitHub> Teller<G> {
         let Some(linked) = linked else {
             tracing::debug!(%url, "co watch.github: no open task links it");
             return match news {
-                News::Moved | News::Pushed | News::Ready | News::Aside => self.requested(pr),
-                News::Review | News::Comment | News::Ci | News::Unchecked | News::Approve => Ok(()),
+                News::Moved | News::Pushed | News::Ready | News::Aside => {
+                    self.requested(pr)
+                }
+                News::Review
+                | News::Comment
+                | News::Ci
+                | News::Unchecked
+                | News::Approve => Ok(()),
             };
         };
         let told = match news {
             News::Approve => return self.complete(pr, &linked),
             News::Ci => return self.ended(pr, &linked),
-            News::Moved | News::Pushed | News::Ready | News::Aside | News::Unchecked => Ok(Vec::new()),
+            News::Moved | News::Pushed | News::Ready | News::Aside | News::Unchecked => {
+                Ok(Vec::new())
+            }
             News::Review => self.reviewed(pr),
             News::Comment => self.commented(pr),
         };
@@ -502,7 +626,7 @@ impl<G: GitHub> Teller<G> {
     fn gone(&self) -> Result<BTreeSet<String>, Untold> {
         self.reads
             .staff
-            .read(|_, roster| roster.gone(&self.reads.limits))
+            .read(|_, roster| roster.gone(&self.reads.settings.now().limits))
             .map_err(|e| {
                 tracing::warn!(error = %e, "co watch.github: who was fired or is off was not read");
                 Untold
@@ -515,7 +639,8 @@ impl<G: GitHub> Teller<G> {
         if self.told.contains(&key) {
             return Ok(());
         }
-        self.log.once(&linked.to, &told.text(linked, url), told.wake())?;
+        self.log
+            .once(&linked.to, &told.text(linked, url), told.wake())?;
         tracing::info!(%url, told = ?key.what, "co watch.github: told");
         self.told.put(key, ());
         Ok(())
@@ -529,8 +654,8 @@ impl<G: GitHub> Teller<G> {
             return;
         }
         let open = self.reads.staff.read(|index, _| {
-            let unsettled = index.open().flat_map(Task::unsettled);
-            unsettled.cloned().collect::<Vec<PullRequestRef>>()
+            let awaited = index.open().flat_map(Task::awaited_prs);
+            awaited.cloned().collect::<Vec<PullRequestRef>>()
         });
         let open = open.unwrap_or_else(|e| {
             tracing::warn!(error = %e, "co watch.github: the tasks were not read for their linked PRs");
@@ -538,19 +663,24 @@ impl<G: GitHub> Teller<G> {
         });
         let listed = self.settles.listed();
         let asked = self.settles.waited().into_iter();
-        let prs: BTreeSet<PullRequestRef> = asked.chain(open).chain(listed.iter().cloned()).collect();
+        let prs: BTreeSet<PullRequestRef> =
+            asked.chain(open).chain(listed.iter().cloned()).collect();
         if prs.is_empty() {
             return;
         }
-        let read = match self.github.settlements(&Vec::from_iter(prs.iter().cloned())) {
-            Ok(read) => read,
+        let read = match self
+            .github
+            .settlements(&Vec::from_iter(prs.iter().cloned()))
+        {
+            Ok(answers) => answers,
             Err(e) => {
                 tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
                 self.behind = true;
                 return;
             }
         };
-        for pr in prs {
+        let (read, unread) = read.apart();
+        for pr in prs.into_iter().filter(|pr| unread.why(pr).is_none()) {
             let settled = read.get(&pr);
             if settled.is_some_and(|settled| settled.state != PrState::Open) {
                 self.heard(Item::Pr(pr, News::Moved));
@@ -558,33 +688,55 @@ impl<G: GitHub> Teller<G> {
                 self.kept.push_back(Item::Pr(pr, News::Review));
             }
         }
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co watch.github: some PRs waited on or linked were not read");
+            // Only now: each one heard above would begin this look anew. Hearing one again at the next changes nothing.
+            self.behind = true;
+        }
     }
 
     /// How GitHub reads `pr` to stand now; none where it names no such PR.
     fn settlement(&self, pr: &PullRequestRef) -> Result<Option<Settlement>, GitHubError> {
-        Ok(self.github.settlements(slice::from_ref(pr))?.into_values().next())
+        Ok(self
+            .github
+            .settlements(slice::from_ref(pr))?
+            .whole()?
+            .into_values()
+            .next())
     }
 
     /// The commits, reviews and threads of `pr`; none where GitHub names no such PR.
     fn activity(&self, pr: &PullRequestRef) -> Result<Option<Activity>, GitHubError> {
-        Ok(self.github.activity(slice::from_ref(pr))?.into_values().next())
+        Ok(self
+            .github
+            .activity(slice::from_ref(pr))?
+            .whole()?
+            .into_values()
+            .next())
     }
 
     /// A read of the verdicts that count at a head.
     fn carry(&self) -> Carry<'_> {
-        Carry::new(&*self.github, self.reads.known.clone(), Carry::monotonic())
+        self.reads.carry.carry()
     }
 
     /// Each open task linking `pr`; none when the tasks do not read.
     fn linking(&self, pr: &PullRequestRef) -> Vec<Task> {
+        self.holding(pr, |task| task.prs.contains_key(pr))
+    }
+
+    /// Each open task whose rows' change went into `pr`, which another task links; none when the tasks do not read.
+    fn joining(&self, pr: &PullRequestRef) -> Vec<Task> {
+        self.holding(pr, |task| task.joined_prs().any(|joined| joined == pr))
+    }
+
+    /// Each open task that holds `pr` as `how` says.
+    fn holding(&self, pr: &PullRequestRef, how: impl Fn(&Task) -> bool) -> Vec<Task> {
         self.reads
             .staff
-            .read(|index, _| {
-                let linking = index.open().filter(|task| task.prs.contains_key(pr));
-                linking.cloned().collect()
-            })
+            .read(|index, _| index.open().filter(|task| how(task)).cloned().collect())
             .unwrap_or_else(|e| {
-                tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks linking it were not read");
+                tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks holding it were not read");
                 Vec::new()
             })
     }

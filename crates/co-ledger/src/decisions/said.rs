@@ -1,12 +1,23 @@
 //! When the owner said a decision.
 
 use co_core::At;
-use jiff::civil::{DateTime, Time};
-use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::str::FromStr;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    civil::{
+        DateTime,
+        Time,
+    },
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    fmt,
+    str::FromStr,
+};
 use thiserror::Error;
 
 use crate::day::Day;
@@ -61,9 +72,20 @@ impl Said {
         let from = from.timestamp();
         let to = match self.time {
             Some(_) => Some(from),
-            None => from.checked_add(SignedDuration::from_hours(24)).ok(),
+            None => self.end(),
         };
         from <= end && to.is_none_or(|to| to > start)
+    }
+
+    /// The moment its last second, minute or day ends, whichever is the smallest written; none past every moment jiff knows.
+    pub fn end(self) -> Option<Timestamp> {
+        let start = self.civil().to_zoned(TimeZone::UTC).ok()?.timestamp();
+        let length = match self.time {
+            Some(Clock { seconds: true, .. }) => SignedDuration::from_secs(1),
+            Some(_) => SignedDuration::from_mins(1),
+            None => SignedDuration::from_hours(24),
+        };
+        start.checked_add(length).ok()
     }
 
     /// As the ledger's lines print it: `2026-11-26 23:40`, or the day alone.
@@ -107,7 +129,9 @@ impl FromStr for Said {
                     None => (rest, false),
                 };
                 let parts: Vec<&str> = rest.split(':').collect();
-                let two = |part: &str| match part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()) {
+                let two = |part: &str| match part.len() == 2
+                    && part.bytes().all(|b| b.is_ascii_digit())
+                {
                     true => part.parse::<i8>().ok(),
                     false => None,
                 };
@@ -116,7 +140,8 @@ impl FromStr for Said {
                     [hour, minute, second] => (two(hour), two(minute), two(second)),
                     _ => (None, None, None),
                 };
-                let (Some(hour), Some(minute), Some(second)) = (hour, minute, second) else {
+                let (Some(hour), Some(minute), Some(second)) = (hour, minute, second)
+                else {
                     return Err(error());
                 };
                 let time = Time::new(hour, minute, second, 0).map_err(|_| error())?;

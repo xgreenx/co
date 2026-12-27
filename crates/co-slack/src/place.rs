@@ -1,10 +1,19 @@
 //! Where a message stands, as the settings name it.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::{SlackConversation, SlackIdError, SlackWorkspace};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    SlackConversation,
+    SlackIdError,
+    SlackWorkspace,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// A channel, or a message to several people at once.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -43,9 +52,10 @@ impl FromStr for SlackChannel {
     fn from_str(text: &str) -> Result<SlackChannel, SlackIdError> {
         match text.parse::<SlackConversation>().map(SlackPlace::from) {
             Ok(SlackPlace::Channel(channel)) => Ok(channel),
-            Ok(SlackPlace::Direct) | Err(_) => {
-                Err(SlackIdError::of(text, "channel of Slack, such as T0EXAMPLE/C0EXAMPLE"))
-            }
+            Ok(SlackPlace::Direct) | Err(_) => Err(SlackIdError::of(
+                text,
+                "channel of Slack, such as T0EXAMPLE/C0EXAMPLE",
+            )),
         }
     }
 }

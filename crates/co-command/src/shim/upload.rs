@@ -1,13 +1,21 @@
 //! The files that `gh release create` and `upload` send, as gh takes them from the words of the call.
 
-use std::fs::{self, File};
-use std::io::Read;
-use std::path::Path;
-use std::sync::LazyLock;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    io::Read,
+    path::Path,
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
-use super::{GhCall, Shim};
+use super::{
+    GhCall,
+    Shim,
+};
 use crate::python::Pattern;
 
 /// How much of a file is read to tell a program or an archive, which holds a zero byte there.
@@ -17,7 +25,8 @@ const START: u64 = 8192;
 const WILD: [char; 4] = ['*', '?', '[', '\\'];
 
 /// One piece of such a pattern: a set of characters, an escaped one, or any other.
-static PIECE: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"(?s)\[\^?(?:\\.|[^\\\]])+\]|\\.|.").plain(false));
+static PIECE: LazyLock<Regex> =
+    LazyLock::new(|| Pattern::new(r"(?s)\[\^?(?:\\.|[^\\\]])+\]|\\.|.").plain(false));
 
 /// A file of a release: `file` or `file#label`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,7 +45,8 @@ pub(crate) enum Content {
 impl Upload {
     /// Whether `call` sends files.
     pub(crate) fn in_call(call: GhCall<'_>) -> bool {
-        call.command() == Some("release") && matches!(call.verb(), Some("create" | "new" | "upload"))
+        call.command() == Some("release")
+            && matches!(call.verb(), Some("create" | "new" | "upload"))
     }
 
     /// The words of `call` that may be files, a tag and a flag's value among them, each pattern as the files it
@@ -47,7 +57,11 @@ impl Upload {
         }
         let args = call.args();
         // Behind a bare `--` a word with a dash is a file too.
-        let (flagged, files) = args.split_at(args.iter().position(|arg| arg == "--").unwrap_or(args.len()));
+        let (flagged, files) = args.split_at(
+            args.iter()
+                .position(|arg| arg == "--")
+                .unwrap_or(args.len()),
+        );
         let words = flagged
             .iter()
             .filter(|arg| !arg.starts_with('-'))
@@ -64,7 +78,10 @@ impl Upload {
                 if at > 0 {
                     found.iter_mut().for_each(|path| path.push('/'));
                 }
-                found = found.iter().flat_map(|path| Upload::matches(path, part, cwd)).collect();
+                found = found
+                    .iter()
+                    .flat_map(|path| Upload::matches(path, part, cwd))
+                    .collect();
             }
             found.retain(|path| cwd.join(path).exists());
         }
@@ -84,10 +101,13 @@ impl Upload {
             "*" => ".*".to_owned(),
             "?" => ".".to_owned(),
             set if set.len() > 1 && set.starts_with('[') => ".".to_owned(),
-            escaped if escaped.len() > 1 && escaped.starts_with('\\') => regex::escape(&escaped[1..]),
+            escaped if escaped.len() > 1 && escaped.starts_with('\\') => {
+                regex::escape(&escaped[1..])
+            }
             other => regex::escape(other),
         });
-        let Ok(names) = Regex::new(&format!("(?s)^{}$", pieces.collect::<String>())) else {
+        let Ok(names) = Regex::new(&format!("(?s)^{}$", pieces.collect::<String>()))
+        else {
             return Vec::new();
         };
         let folder = if path.is_empty() {
@@ -133,7 +153,8 @@ impl Upload {
             };
         };
         let mut start = Vec::new();
-        let read = File::open(&path).and_then(|file| file.take(START).read_to_end(&mut start));
+        let read =
+            File::open(&path).and_then(|file| file.take(START).read_to_end(&mut start));
         if read.is_ok() && start.contains(&0) {
             return Content::NoText;
         }

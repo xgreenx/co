@@ -3,11 +3,30 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Act, Acting, Before, RunApproval, Seen};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_github::{
+    Act,
+    Acting,
+    Before,
+    RunApproval,
+    Seen,
+};
 
-use super::{Company, HEAD, OTHER, before, commit, doer};
-use crate::{repo, sha};
+use super::{
+    Company,
+    HEAD,
+    OTHER,
+    before,
+    commit,
+    doer,
+};
+use crate::{
+    repo,
+    sha,
+};
 
 const RUN: &str = "https://github.com/acme/site/actions/runs/41";
 
@@ -110,7 +129,9 @@ fn starts(head: &str, ended: Option<&str>) -> Vec<Answer> {
 fn a_start_follows_the_run_github_names() {
     let script = ScriptedGh::new(&starts(HEAD, None));
     let company = Company::new(script.gh());
-    let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
+    let seen = company
+        .doers()
+        .start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
     let runs = Seen::Runs {
         link: RUN.into(),
         waits: false,
@@ -121,9 +142,12 @@ fn a_start_follows_the_run_github_names() {
         r#"{"ref":"refs/heads/main","inputs":{"network":"testnet"},"return_run_details":true}"#
     );
     assert_eq!(script.writes(), 1);
-    let ended = ScriptedGh::new(&[Answer::ok(Rolled::by(&OWNER_LOGIN, Some("success")).json())]);
+    let ended =
+        ScriptedGh::new(&[Answer::ok(Rolled::by(&OWNER_LOGIN, Some("success")).json())]);
     let company = Company::new(ended.gh());
-    let seen = company.doers().seen(&start(), &before(&OWNER_LOGIN), Some(RUN));
+    let seen = company
+        .doers()
+        .seen(&start(), &before(&OWNER_LOGIN), Some(RUN));
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
 }
 
@@ -142,11 +166,19 @@ fn a_run_on_another_commit_is_cancelled() {
         ));
         let script = ScriptedGh::new(&answers);
         let company = Company::new(script.gh());
-        let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
-        assert_eq!(script.calls()[4][3], "repos/acme/site/actions/runs/41/cancel");
+        let seen = company
+            .doers()
+            .start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
+        assert_eq!(
+            script.calls()[4][3],
+            "repos/acme/site/actions/runs/41/cancel"
+        );
         match seen {
             Seen::NotDone { why } if over => assert!(why.contains(OTHER), "{why}"),
-            Seen::Unknown { why, until: Some(_) } if !over => assert!(why.contains(RUN), "{why}"),
+            Seen::Unknown {
+                why,
+                until: Some(_),
+            } if !over => assert!(why.contains(RUN), "{why}"),
             seen => panic!("{seen:?}"),
         }
     }
@@ -167,8 +199,13 @@ fn a_run_github_does_not_show_yet_is_read_again() {
     ));
     let script = ScriptedGh::new(&answers);
     let company = Company::new(script.gh());
-    let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
-    assert_eq!(script.calls()[5][3], "repos/acme/site/actions/runs/41/cancel");
+    let seen = company
+        .doers()
+        .start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
+    assert_eq!(
+        script.calls()[5][3],
+        "repos/acme/site/actions/runs/41/cancel"
+    );
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
 }
 
@@ -177,7 +214,9 @@ fn a_run_github_does_not_show_yet_is_read_again() {
 fn a_branch_that_moved_starts_nothing() {
     let script = ScriptedGh::new(&[list(&[]), commit(OTHER)]);
     let company = Company::new(script.gh());
-    let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
+    let seen = company
+        .doers()
+        .start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
     assert!(matches!(seen, Seen::NotDone { .. }), "{seen:?}");
     assert_eq!(script.writes(), 0);
 }
@@ -212,13 +251,16 @@ fn a_run_found_in_the_list_is_never_done() {
 /// Break: forget that a program started it, once its run is known.
 #[test]
 fn a_programs_run_is_never_done() {
-    let script = ScriptedGh::new(&[Answer::ok(Rolled::by("ada", Some("success")).json())]);
+    let script =
+        ScriptedGh::new(&[Answer::ok(Rolled::by("ada", Some("success")).json())]);
     let company = Company::new(script.gh());
     let before = Before {
         program: true,
         ..before("ada")
     };
-    let Seen::Unknown { why, until: None } = company.doers().seen(&start(), &before, Some(RUN)) else {
+    let Seen::Unknown { why, until: None } =
+        company.doers().seen(&start(), &before, Some(RUN))
+    else {
         panic!("its inputs can't be seen")
     };
     assert!(why.contains("Roll testnet"), "{why}");
@@ -247,10 +289,16 @@ fn another_attempt_is_the_one_after_the_named() {
         Seen::Unknown { until: Some(_), .. }
     ));
     assert!(matches!(seen(read(2, "ada", None)), Seen::Runs { .. }));
-    assert!(matches!(seen(read(2, "ada", Some("success"))), Seen::Done { .. }));
+    assert!(matches!(
+        seen(read(2, "ada", Some("success"))),
+        Seen::Done { .. }
+    ));
     assert!(matches!(seen(read(2, "ada", failed)), Seen::NotDone { .. }));
     assert!(matches!(seen(read(2, "bea", None)), Seen::NotDone { .. }));
-    assert!(matches!(seen(read(3, "ada", None)), Seen::Unknown { until: None, .. }));
+    assert!(matches!(
+        seen(read(3, "ada", None)),
+        Seen::Unknown { until: None, .. }
+    ));
 }
 
 /// The approvals a run has, all for `testnet`: by whom, and whether each is a yes.
@@ -281,8 +329,12 @@ fn a_run_is_let_on_by_one_new_yes_of_ours() {
         let company = Company::new(script.gh());
         company.doers().seen(&approve_run(), &before, None)
     };
-    let waits = r#"[{"environment":{"id":31,"name":"testnet"},"current_user_can_approve":true}]"#;
-    assert!(matches!(seen(&[("ada", true), ("ada", true)], "[]"), Seen::Done { .. }));
+    let waits =
+        r#"[{"environment":{"id":31,"name":"testnet"},"current_user_can_approve":true}]"#;
+    assert!(matches!(
+        seen(&[("ada", true), ("ada", true)], "[]"),
+        Seen::Done { .. }
+    ));
     assert!(matches!(
         seen(&[("ada", true)], waits),
         Seen::Unknown { until: Some(_), .. }
@@ -311,11 +363,13 @@ fn an_approval_names_its_environment() {
     );
     let goes_on = Answer::ok(Rolled::by("ada", None).json());
     let (none, given) = (approvals(&[]), approvals(&[(&*OWNER_LOGIN, true)]));
-    let script = ScriptedGh::new(&[none, goes_on, waits.clone(), waits, Answer::ok("[]"), given]);
+    let script =
+        ScriptedGh::new(&[none, goes_on, waits.clone(), waits, Answer::ok("[]"), given]);
     let company = Company::new(script.gh());
-    let seen = company
-        .doers()
-        .start(&approve_run(), &doer("owner"), &before(&OWNER_LOGIN));
+    let seen =
+        company
+            .doers()
+            .start(&approve_run(), &doer("owner"), &before(&OWNER_LOGIN));
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
     assert_eq!(
         script.body(5),

@@ -1,0 +1,526 @@
+//! Runs that `co` itself sends to another machine: each is a real process of the queue, whose call is a script.
+
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::Read as _,
+    time::{
+        Duration,
+        Instant,
+    },
+};
+
+use co_core::{
+    Build,
+    Clock as _,
+    System,
+    SystemClock,
+};
+use co_fixtures::Program as _;
+use co_run::{
+    Branches,
+    End,
+    GRACE,
+    Host,
+    Lane,
+    Lanes,
+    Out,
+    State,
+    What,
+};
+use nix::{
+    sys::stat::Mode,
+    unistd::mkfifo,
+};
+
+use super::{
+    Machine as Queue,
+    THERE,
+    away::{
+        Bench,
+        EVERY,
+        Outcome,
+        TEST,
+        sandboxes,
+        shared,
+    },
+};
+
+const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
+const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
+
+impl Bench {
+    /// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
+    /// follows.
+    fn hears(&self, base: &str) -> String {
+        let sent = self.folder().join("sent");
+        let sent = sent.display();
+        format!(
+            "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
+        )
+    }
+}
+
+/// The line and the exit code by which a job ends with `code`.
+fn ends(code: i32) -> String {
+    format!("echo 'ended 0123456789abcdef0123456789abcdef {code} 9'\nexit {code}")
+}
+
+/// A run whose call is a script.
+trait SentBy {
+    /// Adds `what`, sent by a call that is this shell script.
+    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64>;
+}
+
+impl SentBy for Queue {
+    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64> {
+        bench
+            .folder()
+            .join("call")
+            .script(&format!("#!/bin/sh\n{call}\n"))?;
+        Ok(self.add_with(what, &[(THERE, bench.folder())]))
+    }
+}
+
+/// Break: read the clone's folder at the turn.
+#[test]
+fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let what = bench.of(bench.edited("kept.txt", "as it was added\n")?)?;
+    bench.edited("kept.txt", "of a later edit\n")?;
+    let files = bench.folder().join("sent");
+    let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, what, &call)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let sent = String::from_utf8_lossy(&fs::read(files)?).into_owned();
+    assert!(sent.contains("as it was added") && !sent.contains("of a later edit"));
+    assert!(
+        queue.output(id).contains("3 tests ran, on Linux"),
+        "{}",
+        queue.output(id)
+    );
+    Ok(())
+}
+
+/// Break: take a job's own exit code for the queue's word that nothing ran.
+#[test]
+fn a_red_job_is_a_failed_run_whatever_its_code() -> Outcome {
+    let bench = Bench::open()?;
+    for code in [101, 75, 77] {
+        let queue = Queue::new();
+        let call = format!(
+            "{}\n{STARTED}\n{PASSED}\n{}",
+            bench.hears("none"),
+            ends(code)
+        );
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
+        assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(code))));
+    }
+    Ok(())
+}
+
+/// Break: end a run that ran nowhere.
+#[test]
+fn a_run_that_a_closed_machine_did_not_take_goes_here() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
+    // No cargo workspace lies there.
+    assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(101))));
+    assert_ne!(queue.runs.one(id)?.entry.what.lane, Lane::Away);
+    let log = queue.output(id);
+    assert!(
+        log.contains("away: here, since the other machine is closed or silent"),
+        "{log}"
+    );
+    Ok(())
+}
+
+/// Break: send a run whose command the settings keep here; or take that for a machine that may answer later.
+#[test]
+fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let what = What {
+        server: Some("an outsider's code".to_owned()),
+        ..bench.run(&["cargo", "test", "$HOME"])?
+    };
+    let id = queue.sent_by(&bench, what, "exit 255")?;
+    let State::Ended(End::Unstarted(_)) = queue.ended(id) else {
+        return Err(queue.output(id).into());
+    };
+    let log = queue.output(id);
+    assert!(
+        log.contains("away: not run, since the other machine takes plain words alone"),
+        "{log}"
+    );
+    Ok(())
+}
+
+/// Breaks: start the call in a group of its own; or queue a run anew that somebody took out.
+#[test]
+fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
+    let (queue, bench) = (Queue::new(), Bench::open()?);
+    let line = bench.folder().join("line");
+    mkfifo(&line, Mode::S_IRWXU)?;
+    // What the call starts holds the line too, so it ends once the last of them is gone.
+    let call = format!(
+        "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 60",
+        line.display()
+    );
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
+    let mut line = fs::File::open(line)?;
+    line.read_exact(&mut [0; 3])?;
+    let out = Out {
+        by: "Ada".to_owned(),
+        why: "no longer needed".to_owned(),
+        at: SystemClock.now().into(),
+    };
+    let began = Instant::now();
+    assert!(queue.runs.take_out(id, &out, GRACE)?);
+    assert_eq!(line.read_to_end(&mut Vec::new())?, 0);
+    // Left to itself the call would have gone on for a minute.
+    assert!(began.elapsed() < Duration::from_secs(40));
+    assert_eq!(
+        queue.ended(id),
+        State::Out {
+            out,
+            building: false
+        }
+    );
+    Ok(())
+}
+
+/// Breaks: send the tar where the clone holds the machine's commit; leave out `--binary`; send changes before a push as a
+/// difference; start one from a commit beside the line; ask the run's commit alone, and not `main`; or send the empty one.
+#[test]
+fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outcome {
+    let bench = Bench::open()?;
+    let base = bench.head()?;
+    bench.put("picture.bin", (0..=255).collect::<Vec<u8>>())?;
+    bench.git(&["add", "picture.bin"])?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let ran = |what: What, base: &str| -> Outcome<Vec<u8>> {
+        let queue = Queue::new();
+        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears(base), ends(0));
+        let id = queue.sent_by(&bench, what, &call)?;
+        assert_eq!(
+            queue.ended(id),
+            State::Ended(End::Passed),
+            "{}",
+            queue.output(id)
+        );
+        let sent = fs::read(bench.folder().join("sent"))?;
+        let order = sent
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .ok_or("no order")?;
+        Ok(sent[order + 1..].to_vec())
+    };
+    let sent = ran(bench.run(&TEST)?, base.as_str())?;
+    let diff = sent.strip_prefix(b"diff\n").ok_or("no difference went")?;
+    // A checkout that holds the machine's commit alone takes it, and has the commit's files then.
+    let there = bench.folder().join("there");
+    fs::create_dir(&there)?;
+    let patch = bench.folder().join("patch");
+    fs::write(&patch, diff)?;
+    let [from, patch] = [bench.shown(), patch].map(|path| path.display().to_string());
+    for words in [
+        &["init", "-q"][..],
+        &["fetch", "-q", &from, "main"],
+        &["read-tree", base.as_str()],
+        &["apply", "--cached", &patch],
+    ] {
+        Bench::git_in(&there, words)?;
+    }
+    assert_eq!(
+        Bench::git_in(&there, &["write-tree"])?,
+        bench.git(&["rev-parse", "HEAD^{tree}"])?
+    );
+    let tree = format!("{base}^{{tree}}");
+    let beside = bench.git(&["commit-tree", &tree, "-m", "beside it"])?;
+    let same = bench.head()?;
+    for other in [
+        "none",
+        "ffffffffffffffffffffffffffffffffffffffff",
+        beside.as_str(),
+        same.as_str(),
+    ] {
+        let sent = ran(bench.run(&TEST)?, other)?;
+        assert!(sent.starts_with(b"tar\n"), "{other}");
+    }
+    let main = bench.git(&["commit-tree", &tree, "-p", base.as_str(), "-m", "newer"])?;
+    let shown = bench.shown().display().to_string();
+    bench.git(&[
+        "push",
+        "-q",
+        "--no-verify",
+        &shown,
+        &format!("{main}:refs/heads/main"),
+    ])?;
+    assert!(
+        ran(bench.run(&TEST)?, &main)?.starts_with(b"diff\n"),
+        "main holds it"
+    );
+    let changes = ran(
+        bench.of(bench.edited("kept.txt", "not pushed\n")?)?,
+        base.as_str(),
+    )?;
+    // Their order asks for no commit of the machine's, so the tar stands right behind it: git begins one with this name.
+    assert!(changes.starts_with(b"pax_global_header"));
+    Ok(())
+}
+
+/// Breaks: give the run up, or call the machine lost; or hear those words from a job that came to its end.
+#[test]
+fn a_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outcome {
+    const UNAPPLIED: &str =
+        "the difference does not apply to the main of the build server's image";
+    let bench = Bench::open()?;
+    let base = bench.head()?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let files = bench.folder().join("sent");
+    let refuses = format!(
+        "{}\n{STARTED}\ncase $order in *'\"send\":\"diff\"'*) echo \"{UNAPPLIED}\"; exit 1; esac\n{PASSED}\n{}",
+        bench.hears(base.as_str()),
+        ends(0)
+    );
+    let queue = Queue::new();
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, &refuses)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    assert!(queue.output(id).contains("the files go again, whole"));
+    let went = fs::read(&files)?;
+    let order = went
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .ok_or("no order")?;
+    assert!(went[order + 1..].starts_with(b"pax_global_header"));
+    let prints = format!(
+        "{}\n{STARTED}\necho \"{UNAPPLIED}\"\n{PASSED}\n{}",
+        bench.hears(base.as_str()),
+        ends(101)
+    );
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, &prints)?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Failed(Some(101))),
+        "{}",
+        queue.output(id)
+    );
+    assert!(!queue.output(id).contains("go again"));
+    Ok(())
+}
+
+/// All files or a difference go, and neither through a program that the clone's settings name. Breaks: pack in the clone
+/// itself; or in a sandbox, which a caller that runs in one gets none of.
+#[test]
+fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
+    let bench = Bench::open()?;
+    let base = bench.head()?;
+    bench.commit(&[("kept.txt", "changed\n")])?;
+    bench.push("work")?;
+    let mark = bench.folder().join("mark");
+    let program = bench.folder().join("program");
+    program.script(&format!(
+        "#!/bin/sh\ntouch '{}'\nexec cat\n",
+        mark.display()
+    ))?;
+    let program = program.display().to_string();
+    let git = bench.git(&["rev-parse", "--absolute-git-dir"])?;
+    let names = [
+        "filter.late.smudge",
+        "diff.late.command",
+        "diff.late.textconv",
+        "diff.external",
+    ];
+    // The run was looked over by then, and its files go next.
+    let mut named = format!(
+        "mkdir -p '{git}/info'\necho '* filter=late diff=late' > '{git}/info/attributes'\n"
+    );
+    for name in names {
+        named.push_str(&format!(
+            "git --git-dir='{git}' config {name} '{program}'\n"
+        ));
+    }
+    for (held, form) in [("none", "tar\n"), (base.as_str(), "diff\n")] {
+        let queue = Queue::new();
+        let call = format!(
+            "{named}{}\n{STARTED}\n{PASSED}\n{}",
+            bench.hears(held),
+            ends(0)
+        );
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
+        assert_eq!(
+            queue.ended(id),
+            State::Ended(End::Passed),
+            "{}",
+            queue.output(id)
+        );
+        for name in names {
+            assert_eq!(bench.git(&["config", name])?, program);
+        }
+        let sent = fs::read(bench.folder().join("sent"))?;
+        let sent = String::from_utf8_lossy(&sent);
+        let (_, files) = sent.split_once('\n').ok_or("no order")?;
+        assert!(files.starts_with(form), "{files}");
+        assert!(files.contains("changed"), "{files}");
+        assert!(!mark.exists(), "a program of the clone started");
+        fs::remove_file(format!("{git}/info/attributes"))?;
+    }
+    Ok(())
+}
+
+/// The words of a run whose test starts a sandbox.
+const BOXED: [&str; 5] = ["cargo", "test", "--test", "cli", "boxed"];
+
+/// Breaks: ask the other machine for it; leave the branch at the end.
+#[test]
+fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcome {
+    let (queue, bench) = (Queue::new(), sandboxes()?);
+    let what = What {
+        server: Some("it starts a sandbox".to_owned()),
+        ..bench.run(&BOXED)?
+    };
+    let id = queue.sent_by(&bench, what, "exit 255")?;
+    assert_eq!(
+        queue.ended(id),
+        State::Ended(End::Passed),
+        "{}",
+        queue.output(id)
+    );
+    let said = queue.output(id);
+    assert!(said.contains(" runs suite cli, name boxed"), "{said}");
+    assert!(
+        !said.contains(&format!("run-{id} ")),
+        "everybody reads the name: {said}"
+    );
+    assert_eq!(bench.branches()?, "refs/heads/main");
+    Ok(())
+}
+
+/// The other machine is silent throughout. Breaks: ask it for the run; leave the branch at the end.
+#[test]
+fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
+    let (queue, bench) = (Queue::new(), shared()?);
+    let what = What {
+        github: Some(Host::Linux),
+        ..bench.run(&EVERY)?
+    };
+    let id = queue.sent_by(&bench, what, "exit 255")?;
+    let ended = queue.ended(id);
+    let said = queue.output(id);
+    assert_eq!(ended, State::Ended(End::Passed), "{said}");
+    assert!(
+        said.contains("refs/heads/linux/run-") && said.contains(" runs every test"),
+        "{said}"
+    );
+    assert_eq!(bench.branches()?, "refs/heads/main");
+    Ok(())
+}
+
+/// Breaks: end the run there; send it to this machine; or ask GitHub again.
+#[test]
+fn a_whole_run_that_github_does_not_take_goes_to_the_other_machine() -> Outcome {
+    let (queue, bench) = (Queue::new(), shared()?);
+    let what = What {
+        github: Some(Host::Linux),
+        tree: Some(bench.edited("kept.txt", "not pushed yet\n")?),
+        ..bench.run(&EVERY)?
+    };
+    let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, what, &call)?;
+    let ended = queue.ended(id);
+    let said = queue.output(id);
+    assert_eq!(ended, State::Ended(End::Passed), "{said}");
+    assert!(
+        said.contains(
+            "away: at the other machine, since GitHub does not show these files"
+        ) && said.contains("3 tests ran, on Linux"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Breaks: hear no signal, and the branch of a run that somebody took out stays; or clear the branch of one that goes on.
+#[test]
+fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
+    let (queue, bench) = (Queue::new(), sandboxes()?);
+    let line = bench.folder().join("pushed");
+    mkfifo(&line, Mode::S_IRWXU)?;
+    let id = queue.sent_by(&bench, bench.run(&BOXED)?, "exit 255")?;
+    let mut told = String::new();
+    fs::File::open(&line)?.read_to_string(&mut told)?;
+    // One that goes on keeps its branch.
+    bench.clears(&queue)?;
+    assert!(bench.branches()?.contains("refs/heads/macos/run-"));
+
+    let out = Out {
+        by: "Ada".to_owned(),
+        why: "no longer needed".to_owned(),
+        at: SystemClock.now().into(),
+    };
+    assert!(queue.runs.take_out(id, &out, GRACE)?);
+    assert_eq!(bench.branches()?, "refs/heads/main");
+    Ok(())
+}
+
+/// Breaks: delete a branch that is named otherwise; keep each whose file stands; or look for those of one kind of machine
+/// alone.
+#[test]
+fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
+    for (bench, system) in [(sandboxes()?, "macos"), (shared()?, "linux")] {
+        let queue = Queue::new();
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
+        queue.ended(id);
+        let commit = bench.head()?;
+        // Its process died, so its file stands yet.
+        queue.runs.hears_of(&commit, id)?;
+        let own = format!("{system}/run-{}", &commit.as_str()[..12]);
+        let [mine, door] = ["run-mine", "door"].map(|name| format!("{system}/{name}"));
+        for branch in [&own, &mine, &door] {
+            bench.push(branch)?;
+        }
+        bench.clears(&queue)?;
+        let left = ["main", &door, &mine].map(|name| format!("refs/heads/{name}"));
+        let left: BTreeSet<_> = left.into_iter().collect();
+        let stands = bench.branches()?;
+        assert_eq!(
+            stands.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+            left
+        );
+    }
+    Ok(())
+}
+
+impl Bench {
+    /// Clears the branches of its GitHub that no run of `queue` holds, as the daemon does.
+    fn clears(&self, queue: &Queue) -> Outcome {
+        let lanes = Lanes::of(&Build::at(self.folder()))?;
+        let github = format!("file://{}", self.folder().join("github").display());
+        let branches = Branches {
+            leaves: lanes.leaving().ok_or("nothing leaves")?,
+            github: &github,
+            clone: &self.folder().join("clone"),
+            runner: &System::default(),
+        };
+        Ok(branches.clear(&queue.runs)?)
+    }
+
+    /// The branches that its GitHub holds.
+    fn branches(&self) -> Outcome<String> {
+        Bench::git_in(
+            &self.shown(),
+            &["for-each-ref", "--format=%(refname)", "refs/heads"],
+        )
+    }
+}

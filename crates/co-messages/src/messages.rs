@@ -1,11 +1,12 @@
 //! Posts and deliveries between members, and what wakes a member's session.
 
-mod by_id;
 pub mod ended;
 pub mod inbox;
 mod lately;
+pub mod left_open;
 pub mod lists;
 pub mod mailroom;
+mod orders;
 pub mod presses;
 pub mod questions;
 pub(crate) mod recent;
@@ -17,28 +18,119 @@ pub mod stops;
 pub mod taken;
 pub mod traffic;
 
-use std::collections::HashSet;
-use std::fmt;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    collections::HashSet,
+    fmt,
+    sync::LazyLock,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
-use co_store::roster::Directory;
-use co_store::{Need, Needed, Stands};
+use co_core::{
+    At,
+    CompanySession,
+    MANAGER,
+    MemberName,
+    Minute,
+    PullRequestRef,
+    Refusal,
+    StoreJson,
+    TEAM_LEAD,
+    WordId,
+    company::OWNER,
+};
+use co_store::{
+    Need,
+    Needed,
+    Stands,
+    roster::{
+        Directory,
+        Except,
+    },
+};
 use serde::Serialize;
 
-use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Until, Wake};
+use record::{
+    Awaited,
+    AwaitedLater,
+    Ending,
+    Merge,
+    MergeLine,
+    MessageId,
+    Sent,
+    Until,
+    Wake,
+};
 
 use crate::envelope::Received;
 
-pub use co_core::{PANEL, WATCHER};
+pub use co_core::{
+    PANEL,
+    WATCHER,
+};
 /// The watcher's word to every live session when the owner's hold starts.
-pub static HELD: LazyLock<String> =
-    LazyLock::new(|| format!("{OWNER} stops all work: end your turn and start nothing until the lift."));
+pub static HELD: LazyLock<String> = LazyLock::new(|| {
+    format!("{OWNER} stops all work: end your turn and start nothing until the lift.")
+});
 /// The watcher's word when the owner lifts the hold.
-pub static LIFTED: LazyLock<String> =
-    LazyLock::new(|| format!("{OWNER} lifts the hold: go on with your work. What came meanwhile is in your inbox."));
+pub static LIFTED: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "{OWNER} lifts the hold: go on with your work. What came meanwhile is in your inbox."
+    )
+});
+/// How the watcher's word of a hold that lets rows or tasks go on begins.
+static HELD_BUT: LazyLock<String> =
+    LazyLock::new(|| format!("{OWNER} stops all work but "));
+
+/// How the watcher's word of rows that go on beside the others begins, and how it ends.
+static LET_GO: LazyLock<String> = LazyLock::new(|| format!("{OWNER} lets go on too: "));
+const ALL_ELSE: &str = ". What was stopped beside stays stopped until the lift.";
+
+/// The watcher's words of the rows and tasks that a hold lets go on.
+pub trait HoldWords {
+    /// Its word when the owner holds all work but these.
+    fn held_but(&self) -> String;
+
+    /// Its word when the owner lets these go on beside what a hold told before excepts.
+    fn let_go(&self) -> String;
+
+    /// Its word of a hold that lets these go on, which may be none.
+    fn held(&self) -> String;
+}
+
+impl HoldWords for Except {
+    fn held_but(&self) -> String {
+        let named: Vec<&str> = self.names().collect();
+        format!(
+            "{}{}: go on with those alone and start nothing else until the lift.",
+            *HELD_BUT,
+            named.join(", ")
+        )
+    }
+
+    fn let_go(&self) -> String {
+        let named: Vec<&str> = self.names().collect();
+        format!("{}{}{ALL_ELSE}", *LET_GO, named.join(", "))
+    }
+
+    fn held(&self) -> String {
+        match self.is_empty() {
+            true => HELD.clone(),
+            false => self.held_but(),
+        }
+    }
+}
+
+/// The rows that the watcher's word `text` lets go on; none for any other text.
+pub fn lets_go(text: &str) -> Option<Except> {
+    let named = text.strip_prefix(LET_GO.as_str())?.strip_suffix(ALL_ELSE)?;
+    Some(named.split(", ").map(str::to_owned).collect())
+}
+
+/// Whether `text` is the watcher's word of a hold: of either kind, or of rows that go on under it.
+pub fn tells_hold(text: &str) -> bool {
+    text == *HELD || text.starts_with(HELD_BUT.as_str()) || lets_go(text).is_some()
+}
+
 /// How long the same text to the same address, unanswered, is the earlier message rather than a new one.
 pub const RESENT: Duration = Duration::from_secs(120);
 
@@ -59,7 +151,12 @@ pub struct WatcherNotice {
 
 impl WatcherNotice {
     /// One to the session `member` alone.
-    pub(crate) fn to_member(member: &str, text: String, at: At, wake: Wake) -> WatcherNotice {
+    pub(crate) fn to_member(
+        member: &str,
+        text: String,
+        at: At,
+        wake: Wake,
+    ) -> WatcherNotice {
         WatcherNotice {
             address: member.to_owned(),
             to: vec![member.to_owned()],
@@ -79,6 +176,25 @@ impl WatcherNotice {
         Ok(WatcherNotice {
             address: MANAGER.to_owned(),
             to: directory.resolve(MANAGER)?,
+            text,
+            at,
+            wake,
+        })
+    }
+
+    /// One to each team lead, or to the managers where the company has none.
+    pub(crate) fn to_leads(
+        directory: &Directory,
+        text: String,
+        at: At,
+        wake: Wake,
+    ) -> Result<WatcherNotice, Refusal> {
+        let Ok(to) = directory.resolve(TEAM_LEAD) else {
+            return WatcherNotice::to_managers(directory, text, at, wake);
+        };
+        Ok(WatcherNotice {
+            address: TEAM_LEAD.to_owned(),
+            to,
             text,
             at,
             wake,
@@ -116,7 +232,10 @@ impl MergeLine {
     /// and names both.
     pub fn merged(&self, merge: &Merge, at: At) -> WatcherNotice {
         let (text, wake) = if merge.head == self.sha {
-            (format!("{} merged at {}.", self.pr, merge.commit), Wake::Ride)
+            (
+                format!("{} merged at {}.", self.pr, merge.commit),
+                Wake::Ride,
+            )
         } else {
             (
                 format!(
@@ -132,7 +251,10 @@ impl MergeLine {
     /// The watcher's notice to this line's author that its pull request closed unmerged at `at`. It prompts: nobody
     /// merges it any more.
     pub(crate) fn closed(&self, at: At) -> WatcherNotice {
-        let text = format!("{} was closed unmerged, which ends your merge line.", self.pr);
+        let text = format!(
+            "{} was closed unmerged, which ends your merge line.",
+            self.pr
+        );
         WatcherNotice::to_member(&self.by, text, at, Wake::Now)
     }
 }
@@ -170,9 +292,17 @@ impl Came {
 
     /// The watcher's notice to `member` that this came at `at` and returned `asks` to its queue. It prompts: the member
     /// waited for it.
-    pub(crate) fn returned(&self, member: &str, asks: &[MessageId], at: At) -> WatcherNotice {
+    pub(crate) fn returned(
+        &self,
+        member: &str,
+        asks: &[MessageId],
+        at: At,
+    ) -> WatcherNotice {
         let asks: Vec<String> = asks.iter().map(MessageId::to_string).collect();
-        let text = format!("{self}. Back in your queue, parked until then: {}.", asks.join(", "));
+        let text = format!(
+            "{self}. Back in your queue, parked until then: {}.",
+            asks.join(", ")
+        );
         WatcherNotice::to_member(member, text, at, Wake::Now)
     }
 }
@@ -197,10 +327,10 @@ impl fmt::Display for Came {
     }
 }
 
-/// Items that left the owner's list together, all of one member.
+/// Items that left the owner's list together, all heard of by one member.
 #[derive(Clone, Copy)]
 pub(crate) struct TakenOff<'a> {
-    /// Who added them.
+    /// Who added them, or joined them.
     pub(crate) by: &'a str,
     /// The items.
     pub(crate) items: &'a [&'a Awaited],
@@ -209,7 +339,12 @@ pub(crate) struct TakenOff<'a> {
 impl TakenOff<'_> {
     /// The watcher's message to who added them that `ending` of `pr` at `at` took them off the owner's list.
     /// It prompts: what waited on the owner goes on now.
-    pub(crate) fn ended(self, pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
+    pub(crate) fn ended(
+        self,
+        pr: &PullRequestRef,
+        ending: &Ending,
+        at: At,
+    ) -> WatcherNotice {
         self.off(format!("{pr} {ending} at {at}"), at, Wake::Now)
     }
 
@@ -277,7 +412,7 @@ impl Sent {
         self.sender == PANEL
             || self.word().is_some()
             || self.answer
-            || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
+            || self.sender == WATCHER && (tells_hold(&self.text) || self.text == *LIFTED)
             || directory.held_by(&self.sender).any(|role| role == MANAGER)
     }
 
@@ -296,7 +431,11 @@ impl Sent {
     /// message, the panel's and the watcher's ask none, but for a watcher's that says it does.
     pub fn asks_answer(&self) -> bool {
         let owed = self.sender != WATCHER || self.asks_back;
-        !self.notice && !self.closes() && self.meeting.is_none() && owed && self.sender != PANEL
+        !self.notice
+            && !self.closes()
+            && self.meeting.is_none()
+            && owed
+            && self.sender != PANEL
     }
 
     /// Whether it is an ask of `member`'s: a message to it from another member that owes a private answer,
@@ -309,12 +448,16 @@ impl Sent {
     /// Whether it asks its recipient for nothing: a notice or an offer, but for the watcher's word of the owner's hold,
     /// which no step may run over unread.
     pub fn quiet(&self) -> bool {
-        (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
+        (self.notice || self.offer) && !(self.sender == WATCHER && tells_hold(&self.text))
     }
 
     /// Its sender's name on the staff when it was logged, or its sender's session for a line that names none.
     pub fn sender_name(&self) -> &str {
-        if self.name.is_empty() { &self.sender } else { &self.name }
+        if self.name.is_empty() {
+            &self.sender
+        } else {
+            &self.name
+        }
     }
 
     /// Its sender as a member: [`Self::sender_name`], or its sender's session where that text is no name. None, with a
@@ -356,12 +499,14 @@ impl Sent {
             if m.sender == self.sender && m.address == self.address {
                 // `reply` too: an answer resolves the ask it names, so the same text answering
                 // another ask is no repeat.
-                let flags = |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
+                let flags =
+                    |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
                 let same = m.text == self.text
                     && m.files == self.files
                     && flags(m) == flags(self)
                     && (m.reply, m.follows) == (self.reply, self.follows);
-                return (same && m.to.iter().all(|to| !answering.contains(to.as_str()))).then_some(m);
+                return (same && m.to.iter().all(|to| !answering.contains(to.as_str())))
+                    .then_some(m);
             }
             if m.reaches(&self.sender) {
                 answering.insert(m.sender.as_str());
@@ -382,6 +527,8 @@ pub struct Prompt {
     pub wait: Duration,
     /// The visible prompt.
     pub reminder: String,
+    /// What the session is prompted with once its conversation is cleared; none where it goes on in the one it has.
+    pub clear: Option<String>,
 }
 
 /// The prompt as the mod reads it, its fields in the order the mod was written for.
@@ -390,6 +537,8 @@ struct PromptLine<'a> {
     ids: &'a [MessageId],
     wait_s: u64,
     reminder: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clear: Option<&'a str>,
 }
 
 impl Prompt {
@@ -407,6 +556,7 @@ impl Prompt {
                 named.len(),
                 named.join(", ")
             ),
+            clear: None,
         }
     }
 
@@ -418,6 +568,14 @@ impl Prompt {
         }
     }
 
+    /// No delivery before the conversation is cleared, whose empty one then reads `first`.
+    pub fn clearing(first: String) -> Self {
+        Self {
+            clear: Some(first),
+            ..Self::default()
+        }
+    }
+
     /// The JSON line `co msg prompt` prints for the mod: whole seconds of wait, rounded up.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let wait_s = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
@@ -425,6 +583,7 @@ impl Prompt {
             ids: &self.ids,
             wait_s,
             reminder: &self.reminder,
+            clear: self.clear.as_deref(),
         })
     }
 }

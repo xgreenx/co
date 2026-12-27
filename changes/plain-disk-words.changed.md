@@ -1,1 +1,0 @@
-- Why a folder or an image stays, and why a clean-up or Docker doesn't start, is said in plain words: "we couldn't install exactly the same again".

@@ -1,0 +1,417 @@
+//! What the daemon's duties and routes share.
+
+use std::sync::{
+    Arc,
+    Mutex,
+};
+
+use co_core::{
+    Build,
+    LauncherRoots,
+    Refusal,
+    SessionRecords,
+    System,
+    SystemClock,
+    company::{
+        BOARD_ACCOUNTS,
+        PROGRAM_REPOSITORY,
+        REPOSITORY,
+    },
+};
+use co_github::{
+    Gh,
+    KeptCarry,
+};
+use co_ledger::decisions::KeptLedger;
+use co_messages::{
+    answer::Identify,
+    members::{
+        KeptStaff,
+        Walk,
+    },
+    messages::room::Room,
+    msg::{
+        begun::Begun,
+        delivered::Deliveries,
+        question::{
+            Deciding,
+            Questioning,
+        },
+        traffic::Carried,
+    },
+    send::Sending,
+    underway::Underway,
+    word::Words,
+};
+use co_page::{
+    seen::Seen,
+    written::Written,
+};
+use co_run::Runs;
+use co_store::roster::Callers;
+use co_usage::{
+    Places,
+    Tally,
+};
+use co_watch::{
+    callersindex::{
+        IndexHeard,
+        IndexNews,
+    },
+    calls::{
+        CallBoard,
+        CallNews,
+    },
+    conflicts::{
+        ConflictNews,
+        ConflictsHeard,
+    },
+    crowded::{
+        Crowd,
+        OpenPulls,
+    },
+    deploys::{
+        Heard,
+        RunNews,
+    },
+    designdrafts::DraftBox,
+    dockerkeep::{
+        DockerDesk,
+        DockerHeard,
+        DockerKeep,
+    },
+    duty::news::BellNews,
+    followmain::MainNews,
+    headchecks::HeadChecks,
+    hook::GitHubSettlements,
+    hostedends::HostedNews,
+    lastmerge::RipeLooks,
+    mergelooks::MergeLooks,
+    offers::OfferNews,
+    placeline::PlaceLine,
+    program::{
+        Built,
+        Program,
+    },
+    rowruns::RowRuns,
+    standings::OpenRequests,
+    train::TrainNews,
+    unnamed::StoreScreens,
+    versions::Versions,
+    waiting::Waiting,
+};
+
+use super::{
+    BUILD,
+    Daemon,
+    copies::CopyUse,
+    deciding::LedgerDecides,
+    hearing::StoreHearing,
+    now::Now,
+    pressing::LiveLines,
+};
+use crate::{
+    cmd::update::fetch::Release,
+    provenance::Provenance,
+};
+
+/// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
+/// routes hear for the duties.
+pub struct Common<'d> {
+    /// Whose parts share it.
+    pub daemon: &'d Daemon,
+    /// The messages.
+    pub room: Arc<Room>,
+    /// The store's one fold of the members and their plans.
+    pub staff: Arc<KeptStaff>,
+    /// What the routes read GitHub through.
+    pub github: Arc<Gh>,
+    /// Which commits of co's code this program holds; none for a development build.
+    pub program: Option<Arc<dyn Program>>,
+    /// The time.
+    pub clock: Arc<SystemClock>,
+    /// What names the member behind a request.
+    pub identify: Arc<dyn Identify>,
+    /// What each session was delivered and may not have read.
+    pub deliveries: Arc<Deliveries>,
+    /// The judgements of members' stops.
+    pub hearing: Arc<StoreHearing>,
+    /// What the routes have read of GitHub to tell which earlier verdicts count.
+    pub carry: Arc<KeptCarry>,
+    /// The judge of what the owner's page shows.
+    pub screens: Arc<StoreScreens>,
+    /// Which asks their members have begun, as each tool call's `msg.post` marks them.
+    pub begun: Arc<Begun>,
+    /// The owner's words from the page.
+    pub words: Arc<Words>,
+    /// How far the owner read the talk of each task.
+    pub seen: Arc<Seen>,
+    /// When the lines of the plans were written.
+    pub written: Arc<Written>,
+    /// The decisions, as the page reads them.
+    pub ledger: Arc<KeptLedger>,
+    /// The pinned versions.
+    pub versions: Arc<Versions<Gh>>,
+    /// Who wrote to whom, as the page shows it.
+    pub carried: Arc<Carried>,
+    /// What GitHub last told of the open requests.
+    pub standings: Arc<OpenRequests>,
+    /// The last looks that found nobody at rest.
+    pub ripe: Arc<RipeLooks>,
+    /// How the checks of each request stand.
+    pub checks: Arc<HeadChecks<Gh>>,
+    /// What GitHub last told of all that can wait on the owner.
+    pub waiting: Arc<Waiting>,
+    /// The tokens each task used.
+    pub tally: Arc<Tally>,
+    /// What hears of the runs of the workflows that deploy something.
+    pub runs: Arc<RunNews>,
+    /// What it heard, for the duty.
+    pub runs_heard: Heard,
+    /// Those that go on.
+    pub underway: Arc<Underway>,
+    /// What hears of a push to a base and of a pull request.
+    pub conflicts: Arc<ConflictNews>,
+    /// What it heard, for the duty.
+    pub conflicts_heard: ConflictsHeard,
+    /// What hears of a run that made an index of callers.
+    pub indexes: Arc<IndexNews>,
+    /// What it heard, for the duty.
+    pub indexes_heard: IndexHeard,
+    /// What hears that GitHub ended the tests of a run on its Mac; none where the queue's folder can't be had.
+    pub hosted: Option<Arc<HostedNews>>,
+    /// What it heard, for the duty.
+    pub hosted_heard: Option<BellNews>,
+    /// What hears of a release's workflow and of a push that may name another version.
+    pub train: Arc<TrainNews>,
+    /// What it heard, for the duty.
+    pub train_heard: BellNews,
+    /// What hears of a push to main of the company's repository.
+    pub main: Arc<MainNews>,
+    /// What it heard, for the duty.
+    pub main_heard: BellNews,
+    /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
+    pub offers: OfferNews,
+    /// The same for the lines that merge by themselves: each duty takes what it hears.
+    pub merges: OfferNews,
+    /// What keeps each request from merging by itself, as it was judged last.
+    pub merge_looks: MergeLooks<LiveLines>,
+    /// What hears of the requests whose reviewers are called.
+    pub calls: CallNews,
+    /// Their open seats, by which an ask by hand is refused.
+    pub board: CallBoard,
+    /// The drafts of the designs.
+    pub drafts: Arc<DraftBox>,
+    /// The judge of how many requests are open, for who opens one more and for the duty.
+    pub crowd: Arc<Crowd<Gh>>,
+    /// When the runs of each row waited and went.
+    pub row_runs: Arc<RowRuns>,
+    /// Where members ask for Docker's machine; none where no settings describe one.
+    pub docker: Option<DockerDesk>,
+    /// What is heard of Docker; none without its keeper.
+    pub docker_heard: Option<DockerHeard>,
+}
+
+impl<'d> Common<'d> {
+    /// What the parts of `daemon` share over `room` and the members of `staff`, with the machine that `docker` keeps.
+    pub fn of(
+        daemon: &'d Daemon,
+        room: Arc<Room>,
+        staff: Arc<KeptStaff>,
+        docker: Option<&DockerKeep>,
+    ) -> Result<Common<'d>, Refusal> {
+        let screens = daemon.screens(Arc::clone(&staff), Arc::clone(&room));
+        let places = Places::of(
+            &daemon.home,
+            &daemon.main,
+            daemon.folder(),
+            &daemon.home.state_dir(&daemon.id),
+            &daemon.home.members_dir(&daemon.id),
+        );
+        let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
+        let underway = Arc::new(Underway::of(Arc::clone(&room)));
+        let (runs, runs_heard) =
+            RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
+        let (conflicts, conflicts_heard) = ConflictNews::of();
+        let (indexes, indexes_heard) = IndexNews::of();
+        let (train, train_heard) = TrainNews::of(
+            PROGRAM_REPOSITORY.parse()?,
+            Release::workflow(),
+            REPOSITORY.parse()?,
+        );
+        let (main, main_heard) = MainNews::of(REPOSITORY.parse()?);
+        let clock = Arc::new(SystemClock);
+        let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone())
+            .keeping(daemon.saved_reads());
+        let github = daemon.github();
+        let callers = Callers {
+            records: SessionRecords(daemon.home.claude_sessions()),
+            launchers: LauncherRoots::of(&daemon.home, Arc::new(System::default())),
+        };
+        let deliveries = Deliveries::open(
+            daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),
+            daemon.home.claude_projects(),
+        );
+        let folder = daemon.home.words_dir(&daemon.id);
+        let seen = Seen::open(&folder, Arc::clone(&room), clock.clone());
+        let words = Words::open(
+            &folder,
+            Arc::new(Now {
+                room: Arc::clone(&room),
+                staff: Arc::clone(&staff),
+                settings: daemon.settings.clone(),
+                build: daemon.build.clone(),
+            }),
+            daemon.settings.clone(),
+            clock.clone(),
+        );
+        let versions = Versions::of(
+            Build::at(daemon.main.join(BUILD)),
+            github.clone(),
+            screens.clone(),
+            clock.clone(),
+        );
+        let carried = Carried {
+            room: Arc::clone(&room),
+            staff: staff.clone(),
+            works: staff.clone(),
+            screens: screens.clone(),
+            clock: clock.clone(),
+            judged: Mutex::default(),
+        };
+        let board = CallBoard::default();
+        let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
+        let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
+        let queue = Runs::home(&daemon.home)
+            .inspect_err(|error| {
+                tracing::error!(%error, "co daemon: no run tells of the time of its row, or keeps the place of its draft");
+            })
+            .ok();
+        let calls = CallNews::of(Arc::clone(&room));
+        let drafts = DraftBox::open(
+            daemon.home.state_dir(&daemon.id).join(DraftBox::FILE),
+            Arc::clone(&staff),
+            board.clone(),
+            calls.clone(),
+            Arc::new(daemon.settings.clone()),
+        )?;
+        let crowd = Crowd {
+            build: Build::at(daemon.main.join(BUILD)),
+            staff: Arc::clone(&staff),
+            store: Arc::clone(daemon.store.reading()),
+            pulls: Arc::new(OpenPulls::of(github.clone())),
+            checks: Arc::clone(&checks),
+            board: board.clone(),
+            standings: Arc::clone(&standings),
+            line: Arc::new(PlaceLine::open(
+                daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+                Arc::clone(&room),
+                clock.clone(),
+            )?),
+            secrets: Arc::new(daemon.settings.clone()),
+            clock: clock.clone(),
+            runs: queue.clone(),
+        };
+        let (hosted, hosted_heard) = queue.clone().map(HostedNews::of).unzip();
+        let built = Provenance::here().commit().map(
+            |commit| -> Result<Arc<dyn Program>, Refusal> {
+                let copies = daemon.mirrors(CopyUse::Programs);
+                Ok(Arc::new(Built::at(
+                    PROGRAM_REPOSITORY.parse()?,
+                    commit,
+                    copies,
+                )))
+            },
+        );
+        Ok(Common {
+            waiting: Arc::new(Waiting::of(
+                &BOARD_ACCOUNTS,
+                Arc::clone(&room),
+                Arc::clone(&standings),
+            )),
+            program: built.transpose()?,
+            versions: Arc::new(versions),
+            carried: Arc::new(carried),
+            standings,
+            ripe: Arc::default(),
+            checks,
+            words: Arc::new(words),
+            seen: Arc::new(seen),
+            written: Arc::default(),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(daemon.store.reading()))),
+            tally: Arc::new(tally),
+            identify: Arc::new(Walk::of(callers, staff.clone())),
+            deliveries: Arc::new(deliveries),
+            runs: Arc::new(runs),
+            runs_heard,
+            underway,
+            conflicts: Arc::new(conflicts),
+            conflicts_heard,
+            indexes: Arc::new(indexes),
+            indexes_heard,
+            hosted: hosted.map(Arc::new),
+            hosted_heard,
+            train: Arc::new(train),
+            train_heard,
+            main: Arc::new(main),
+            main_heard,
+            offers: OfferNews::of(Arc::clone(&room)),
+            merges: OfferNews::of(Arc::clone(&room)),
+            merge_looks: daemon.merge_looks(&room, &staff),
+            calls,
+            board,
+            drafts: Arc::new(drafts),
+            crowd: Arc::new(crowd),
+            row_runs: Arc::new(RowRuns::of(queue)),
+            docker: docker.map(DockerKeep::desk),
+            docker_heard: docker.map(DockerKeep::heard),
+            room,
+            staff,
+            carry: Arc::clone(&daemon.carry),
+            github,
+            clock,
+            hearing: Arc::new(hearing),
+            screens,
+            begun: Arc::default(),
+            daemon,
+        })
+    }
+
+    /// The company as it stands, for what somebody names in it.
+    pub fn now(&self) -> Now {
+        Now {
+            room: Arc::clone(&self.room),
+            staff: Arc::clone(&self.staff),
+            settings: self.daemon.settings.clone(),
+            build: self.daemon.build.clone(),
+        }
+    }
+
+    /// What answers on the tasks' questions, by the members and by the owner.
+    pub fn questioning(&self) -> Questioning {
+        let decides = LedgerDecides {
+            store: Arc::clone(&self.daemon.store),
+            settings: self.daemon.settings.clone(),
+            build: self.daemon.build.clone(),
+        };
+        Questioning {
+            sending: self.sending(),
+            store: Arc::clone(self.daemon.store.reading()),
+            build: self.daemon.build.clone(),
+            deciding: Arc::new(Deciding::by(Arc::new(decides), Arc::clone(&self.words))),
+        }
+    }
+
+    /// What sends the members' messages.
+    pub fn sending(&self) -> Sending {
+        Sending {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            secrets: Arc::new(self.daemon.settings.clone()),
+            settlements: Arc::new(GitHubSettlements(self.github.clone())),
+            hearing: self.hearing.clone(),
+            clock: self.clock.clone(),
+            settings: self.daemon.settings.clone(),
+        }
+    }
+}

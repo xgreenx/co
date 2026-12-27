@@ -1,9 +1,18 @@
 # What is asked of a new task, the review every pull request needs, and who is asked next.
-ask_waits = false
-# The members that hear of their next piece of work as a turn ends: a list of names, or "all".
+asks_split = false
+# Whether a new row of a plan comes with the steps in which it is built; one without them is then offered to nobody.
+asks_steps = false
+# The members that hear of their next piece of work as a turn ends: a list of names and roles, or "all".
 next_piece = []
+# The points of open rows that a member should come to with a take. Without the line it is five too.
+allowance = 5
 # From when a row that names one member is open to the others of its role. Without the line it waits for that member.
 # named_rows_free = "2030-01-01T09:00:00+00:00"
+# From when `co` calls the reviewers of a linked pull request. Without the line its author asks them.
+# reviewers_called = "2030-01-01T09:00:00+00:00"
+# How many members hear of an open review or a free row at a time; the next ones hear where nobody took it within three
+# minutes. Without the line it is one.
+calls_at_once = 1
 
 [[triage.question]]
 key = "unknown"

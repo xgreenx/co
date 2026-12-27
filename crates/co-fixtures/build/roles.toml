@@ -1,3 +1,9 @@
+# The roles, and the texts their prompts are made from.
+# A role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers,
+# `records = true` for one that may write a knowledge record.
+# `compact_at` of `[common]` is the context, in tokens, that every session compacts itself within; without it Claude Code
+# decides. A role's own `compact_at` is higher: its conversations are compacted once they have reached it.
+
 # The sample company's roles: the material each prompt is composed from, and one table per role.
 [personality]
 repo = "ada/personality"
@@ -10,11 +16,13 @@ heading = "## The kitchen, on one page"
 
 [common]
 read = [["a dish no recipe covers", "roles/THINKING.md"]]
+compact_at = 400000
 
 [role.manager]
 card = "project-manager"
 model = "opus"
 records = true
+compact_at = 600000
 tools = ["Read", "Grep", "Glob", "Bash"]
 description = "Takes a task in, routes it and merges."
 read = [["the full playbook", "roles/project-manager.md"]]

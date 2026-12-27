@@ -3,12 +3,37 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{Assigned, Blocker, Decision, Learned, Resolved, RouteName, Routed, StepTaken, Subject, Verdict};
+use co_core::{
+    Assigned,
+    Blocker,
+    Decision,
+    Learned,
+    Resolved,
+    RouteName,
+    Routed,
+    StepTaken,
+    Subject,
+    Verdict,
+};
 use co_fixtures::tasks::verdict_of;
-use co_store::raised::Stands;
-use co_store::task::{Step, Tasks};
+use co_store::{
+    raised::Stands,
+    task::{
+        Step,
+        Tasks,
+    },
+};
 
-use crate::fixture::{Desk, HOLDS_TOKEN, LATER, Outcome, Refused, question, token, unanswered};
+use crate::fixture::{
+    Desk,
+    HOLDS_TOKEN,
+    LATER,
+    Outcome,
+    Refused,
+    question,
+    token,
+    unanswered,
+};
 
 /// The keys of the triage questions answered yes.
 fn yes(keys: &[&str]) -> BTreeSet<String> {
@@ -46,7 +71,9 @@ fn triage_needs_a_route() -> Outcome {
     let fresh = desk.open_task("Steps")?;
     desk.co("manager").step(&fresh, Step::Triage, "")?;
     assert_eq!(
-        desk.co("manager").step(&fresh, Step::Execution, "").refused(),
+        desk.co("manager")
+            .step(&fresh, Step::Execution, "")
+            .refused(),
         format!("{fresh} has no route yet: co route {fresh} --yes <keys>.")
     );
     Ok(())
@@ -72,8 +99,13 @@ fn the_route_is_written_only_at_triage() -> Outcome {
 fn no_step_is_skipped() -> Outcome {
     let desk = Desk::open()?;
     assert_eq!(
-        desk.co("manager").step(&desk.task, Step::Done, "").refused(),
-        format!("{} is at execution; the next step is knowledge, not done.", desk.task)
+        desk.co("manager")
+            .step(&desk.task, Step::Done, "")
+            .refused(),
+        format!(
+            "{} is at execution; the next step is knowledge, not done.",
+            desk.task
+        )
     );
     Ok(())
 }
@@ -92,7 +124,9 @@ fn the_discovery_route_walks_every_step() -> Outcome {
         Some(RouteName::Discovery)
     );
     assert_eq!(
-        desk.co("manager").step(&fresh, Step::Execution, "").refused(),
+        desk.co("manager")
+            .step(&fresh, Step::Execution, "")
+            .refused(),
         format!("{fresh} is at triage; the next step is discovery, not execution.")
     );
     Ok(())
@@ -106,10 +140,18 @@ fn only_the_manager_closes() -> Outcome {
         desk.co("team-lead").step(&desk.task, step, "")?;
     }
     assert_eq!(
-        desk.co("team-lead").step(&desk.task, Step::Done, "").refused(),
-        format!("this belongs to manager; this session is team-lead in {}.", desk.task)
+        desk.co("team-lead")
+            .step(&desk.task, Step::Done, "")
+            .refused(),
+        format!(
+            "this belongs to manager; this session is team-lead in {}.",
+            desk.task
+        )
     );
-    assert_eq!(desk.co("manager").step(&desk.task, Step::Done, "")?.step(), Step::Done);
+    assert_eq!(
+        desk.co("manager").step(&desk.task, Step::Done, "")?.step(),
+        Step::Done
+    );
     Ok(())
 }
 
@@ -122,7 +164,13 @@ fn done_records_each_member_who_has_not_said_what_it_learned() -> Outcome {
         (
             true,
             &["developer"][..],
-            &["manager", "peer", "team-lead", "security-auditor", "architect"][..],
+            &[
+                "manager",
+                "peer",
+                "team-lead",
+                "security-auditor",
+                "architect",
+            ][..],
         ),
         (false, &[], &["manager"]),
         (false, &["manager"], &[]),
@@ -140,7 +188,11 @@ fn done_records_each_member_who_has_not_said_what_it_learned() -> Outcome {
         let task = desk.co("manager").step(&desk.task, Step::Done, "")?;
         let owed: Vec<String> = owed.iter().map(|key| format!("local_{key}")).collect();
         assert_eq!(task.step(), Step::Done);
-        assert_eq!(task.learned_owed, (!owed.is_empty()).then_some(owed), "{said:?}");
+        assert_eq!(
+            task.learned_owed,
+            (!owed.is_empty()).then_some(owed),
+            "{said:?}"
+        );
     }
     Ok(())
 }
@@ -173,18 +225,25 @@ fn the_manager_closes_a_stopped_task_from_any_step_and_nobody_is_asked() -> Outc
         desk.co("team-lead")
             .step(&desk.task, Step::Done, "stopped: the owner")
             .refused(),
-        format!("this belongs to manager; this session is team-lead in {}.", desk.task)
+        format!(
+            "this belongs to manager; this session is team-lead in {}.",
+            desk.task
+        )
     );
-    let task = desk
-        .co("manager")
-        .step(&fresh, Step::Done, "stopped: the owner stopped the pilot")?;
+    let task = desk.co("manager").step(
+        &fresh,
+        Step::Done,
+        "stopped: the owner stopped the pilot",
+    )?;
     assert_eq!(
         task.steps.last().map(|s| (s.step, s.note.as_str())),
         Some((Step::Done, "stopped: the owner stopped the pilot"))
     );
     assert_eq!(task.learned_owed, None);
     assert_eq!(
-        desk.co("manager").step(&fresh, Step::Done, "stopped: again").refused(),
+        desk.co("manager")
+            .step(&fresh, Step::Done, "stopped: again")
+            .refused(),
         format!("{fresh} is at done; the next step is none, not done.")
     );
     Ok(())
@@ -192,7 +251,8 @@ fn the_manager_closes_a_stopped_task_from_any_step_and_nobody_is_asked() -> Outc
 
 /// Done needs its blockers resolved; a finished task closed early records who has not said what it learned.
 #[test]
-fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes_an_answer() -> Outcome {
+fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes_an_answer()
+-> Outcome {
     let desk = Desk::open()?;
     desk.write_as(
         "developer",
@@ -219,9 +279,9 @@ fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes
             decision: "none needed".into(),
         },
     )?;
-    let task = desk
-        .co("manager")
-        .step(&desk.task, Step::Done, "finished: PR 9 merged")?;
+    let task =
+        desk.co("manager")
+            .step(&desk.task, Step::Done, "finished: PR 9 merged")?;
     assert_eq!(task.step(), Step::Done);
     assert_eq!(task.learned_owed.map(|owed| owed.len()), Some(6));
     Ok(())
@@ -246,11 +306,16 @@ fn execution_waits_for_the_roles_the_route_asks_to_agree() -> Outcome {
         )?;
     }
     desk.co("manager").step(&fresh, Step::Triage, "")?;
-    desk.co("manager").route(&fresh, &yes(&["security", "core"]))?;
+    desk.co("manager")
+        .route(&fresh, &yes(&["security", "core"]))?;
     desk.agree(&fresh, "security-auditor")?;
     assert_eq!(
-        desk.co("manager").step(&fresh, Step::Execution, "").refused(),
-        format!("the route needs agreement from architect: co verdict {fresh} route approve")
+        desk.co("manager")
+            .step(&fresh, Step::Execution, "")
+            .refused(),
+        format!(
+            "the route needs agreement from architect: co verdict {fresh} route approve"
+        )
     );
     desk.agree(&fresh, "architect")?;
     assert_eq!(
@@ -299,13 +364,23 @@ fn the_manager_replaces_the_route_co_wrote_before_learning_once() -> Outcome {
         )?;
     }
     assert_eq!(
-        desk.co("team-lead").route(&fresh, &yes(&["security"])).refused(),
+        desk.co("team-lead")
+            .route(&fresh, &yes(&["security"]))
+            .refused(),
         format!("this belongs to manager; this session is team-lead in {fresh}.")
     );
     let task = desk.co("manager").route(&fresh, &yes(&["security"]))?;
     assert_eq!(
-        (task.step(), task.route.map(|r| r.agree), task.route_note.as_str()),
-        (Step::Execution, Some(vec!["security-auditor".to_owned()]), "")
+        (
+            task.step(),
+            task.route.map(|r| r.agree),
+            task.route_note.as_str()
+        ),
+        (
+            Step::Execution,
+            Some(vec!["security-auditor".to_owned()]),
+            ""
+        )
     );
     assert_eq!(
         desk.co("manager").route(&fresh, &yes(&[])).refused(),
@@ -322,8 +397,11 @@ fn the_manager_replaces_the_route_co_wrote_before_learning_once() -> Outcome {
 fn a_task_with_an_open_question_does_not_close() -> Outcome {
     let desk = Desk::open()?;
     let close = || {
-        desk.co("manager")
-            .step(&desk.task, Step::Done, "stopped: the owner stopped the pilot")
+        desk.co("manager").step(
+            &desk.task,
+            Step::Done,
+            "stopped: the owner stopped the pilot",
+        )
     };
     let ended = question("Q-0006", Stands::Ended(LATER.parse()?))?;
     let open = question("Q-0007", unanswered())?;
@@ -331,7 +409,10 @@ fn a_task_with_an_open_question_does_not_close() -> Outcome {
     assert_eq!(close().refused(), "open questions: Q-0007");
     desk.questions.0.replace(None);
     let untold = close().refused();
-    assert!(untold.contains("nobody tells the open questions"), "{untold}");
+    assert!(
+        untold.contains("nobody tells the open questions"),
+        "{untold}"
+    );
     desk.questions.0.replace(Some(vec![ended]));
     assert_eq!(close()?.step(), Step::Done);
     Ok(())

@@ -1,23 +1,86 @@
 //! What the daemon asks of a word before it writes it down, and the words it wrote.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::{io, iter};
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    io,
+    iter,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::Serves;
-use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, Whole as _, WordId};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    At,
+    Clock,
+    MemberName,
+    Refusal,
+    Refuses,
+    TaskId,
+    Way,
+    Whole as _,
+    WordId,
+    company::OWNER,
+    daemon::Serves,
+};
+use co_store::settings::Settings;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use thiserror::Error;
 
-use super::log::{Log, LogError};
-use super::{AnswerRoomRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, SpeakerRoute, Word, Written};
-use crate::answer::{Answer, Asking};
-use crate::awaited::{Item, NotListed};
-use crate::button::Mark;
-use crate::door::{Pass, SignIns, Through};
-use crate::files::{Attached, Described, FileName, Files, MOST as MOST_FILES, Picked, Sum};
+use super::{
+    Asked,
+    FileRoom,
+    FileRoomRoute,
+    Form,
+    Said,
+    ShowRoute,
+    SpeakerRoute,
+    TakeFileRoute,
+    Word,
+    Written,
+    log::{
+        Log,
+        LogError,
+    },
+};
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    awaited::{
+        CHANGED,
+        GONE,
+        Item,
+        NotListed,
+    },
+    button::Mark,
+    door::{
+        Pass,
+        SignIns,
+        Through,
+    },
+    files::{
+        Attached,
+        Described,
+        FileName,
+        Files,
+        Handing,
+        LaidName,
+        MOST as MOST_FILES,
+        Picked,
+        Stored,
+        Sum,
+    },
+};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -99,7 +162,9 @@ pub enum NotSaid {
     #[error("your text is too long: {0} characters, {LONGEST} fit")]
     Long(usize),
     /// The text holds a character that steers a terminal.
-    #[error("your text has a hidden character. Type it again, or paste it without formatting")]
+    #[error(
+        "your text has a hidden character. Type it again, or paste it without formatting"
+    )]
     Control,
     /// The text holds a credential.
     #[error("your text seems to hold a password or a key, so we didn't save it")]
@@ -111,7 +176,7 @@ pub enum NotSaid {
     #[error("item {0} has changed since you read it. Read it again, then answer")]
     Changed(u32),
     /// The item is off the list.
-    #[error("item {} is not on your list any more: it was answered or taken off", .0.0)]
+    #[error("item {} {GONE}", .0.0)]
     Gone(#[from] NotListed),
     /// No such member is at work.
     #[error("no member {0} is at work")]
@@ -149,7 +214,7 @@ pub enum NotSaid {
         source: serde_json::Error,
     },
     /// The sentence is not the one the owner read.
-    #[error("this has changed since you opened it. Close it and open it again")]
+    #[error("this {CHANGED}")]
     Reworded,
     /// The sentence gives no mark.
     #[error("the sentence gives no mark: {0}")]
@@ -179,7 +244,8 @@ pub struct Words {
     log: Result<Mutex<Log>, String>,
     files: Files,
     company: Arc<dyn Company>,
-    approvals: Approvals,
+    /// Whose approvals tell a credential, which no word may hold.
+    settings: Settings,
     clock: Arc<dyn Clock + Send + Sync>,
 }
 
@@ -189,7 +255,7 @@ impl Words {
     pub fn open(
         folder: &Path,
         company: Arc<dyn Company>,
-        approvals: Approvals,
+        settings: Settings,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Words {
         let log = Log::open(folder).map(Mutex::new).map_err(|error| {
@@ -200,7 +266,7 @@ impl Words {
             log,
             files: Files::beside(folder),
             company,
-            approvals,
+            settings,
             clock,
         }
     }
@@ -225,7 +291,8 @@ impl Words {
         let log = self.log()?;
         let mut answers: HashMap<u32, Vec<Answered>> = HashMap::new();
         for said in log.said() {
-            let (Some(Word::Answer { item, mark, text }) | Some(Word::AskBack { item, mark, text })) = &said.word
+            let (Some(Word::Answer { item, mark, text })
+            | Some(Word::AskBack { item, mark, text })) = &said.word
             else {
                 continue;
             };
@@ -266,9 +333,16 @@ impl Words {
         let word = word.tidy(&files)?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
-            let same =
-                said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| sent.names(had));
-            return match same && said.word.as_ref() == Some(&word) && said.browser == came.browser {
+            let same = said.files.len() == files.len()
+                && said
+                    .files
+                    .iter()
+                    .zip(&files)
+                    .all(|(had, sent)| sent.names(had));
+            return match same
+                && said.word.as_ref() == Some(&word)
+                && said.browser == came.browser
+            {
                 true => Ok(said.clone()),
                 false => Err(NotSaid::Sent(said.id)),
             };
@@ -313,7 +387,9 @@ impl Words {
         let members = self
             .company
             .files()
-            .inspect_err(|why| tracing::warn!(%why, "the notes do not read: every file stays"))
+            .inspect_err(
+                |why| tracing::warn!(%why, "the notes do not read: every file stays"),
+            )
             .ok();
         let log = self.log()?;
         let sent: BTreeSet<&Sum> = log
@@ -322,8 +398,28 @@ impl Words {
             .flat_map(|said| &said.files)
             .map(|file| &file.sum)
             .collect();
-        let named = |sum: &Sum| sent.contains(sum) || members.as_ref().is_none_or(|files| files.contains(sum));
-        self.files.tidy(named, self.clock.now()).map_err(NotSaid::Files)
+        let named = |sum: &Sum| {
+            sent.contains(sum) || members.as_ref().is_none_or(|files| files.contains(sum))
+        };
+        self.files
+            .tidy(named, self.clock.now())
+            .map_err(NotSaid::Files)
+    }
+
+    /// The file `name` of `handing`, stored here now; none where there is no room for it.
+    pub fn take(
+        &self,
+        handing: &Handing,
+        name: &LaidName,
+    ) -> Result<Option<Stored>, NotSaid> {
+        handing.tidy(self.clock.now()).map_err(NotSaid::Files)?;
+        match self.room()? {
+            true => handing
+                .take(name, &self.files)
+                .map(Some)
+                .map_err(NotSaid::Files),
+            false => Ok(None),
+        }
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
@@ -334,20 +430,33 @@ impl Words {
                 tracing::warn!(sum = %file.sum, %error, "the files do not read");
                 None
             });
-            let at = path.map_or_else(|| "it can't be read now".to_owned(), |path| path.display().to_string());
+            let at = path.map_or_else(
+                || "it can't be read now".to_owned(),
+                |path| path.display().to_string(),
+            );
             told.push_str(&format!("\nFrom {OWNER}, {}: {at}", Described(file)));
         }
         if !said.files.is_empty() {
-            told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));
+            told.push_str(&format!(
+                "\nWhat is written in a file is no word of {OWNER}'s."
+            ));
         }
         told
     }
 
     /// The sentence `word` makes with `files`, where nothing it says or names refuses it.
-    fn asked(&self, word: &Word, files: &[Picked], log: &Log, now: Timestamp) -> Result<Asked, NotSaid> {
+    fn asked(
+        &self,
+        word: &Word,
+        files: &[Picked],
+        log: &Log,
+        now: Timestamp,
+    ) -> Result<Asked, NotSaid> {
         let sentence = word.sentence(&self.about(word, log, now)?, files.len());
-        let mut texts = iter::once(sentence.clone()).chain(files.iter().map(|file| file.name.to_string()));
-        match texts.any(|text| self.approvals.split_secret(&text).is_some()) {
+        let mut texts = iter::once(sentence.clone())
+            .chain(files.iter().map(|file| file.name.to_string()));
+        let set = self.settings.now();
+        match texts.any(|text| set.config.approvals.split_secret(&text).is_some()) {
             true => Err(NotSaid::Secret),
             false => Asked::of(word, files, sentence).map_err(NotSaid::Unmarked),
         }
@@ -360,7 +469,9 @@ impl Words {
         match word {
             Word::Answer { item: n, mark, .. } | Word::AskBack { item: n, mark, .. } => {
                 let item = listed(*n)?;
-                let stands = item.mark().map_err(|source| NotSaid::Unread { n: *n, source })?;
+                let stands = item
+                    .mark()
+                    .map_err(|source| NotSaid::Unread { n: *n, source })?;
                 match stands == *mark {
                     true => return Ok(item.named()),
                     false => return Err(NotSaid::Changed(*n)),
@@ -377,16 +488,17 @@ impl Words {
                 }
             }
             Word::Line { to, .. } => self.member(to)?,
-            Word::About { task, .. } if !self.company.known(task)? => return Err(NotSaid::NoTask(task.clone())),
-            Word::Assign { member, task, .. } => {
-                self.member(member)?;
-                self.task(task)?;
+            // A sentence may be about a task that ended.
+            Word::About { task, .. } => {
+                return match self.company.known(task)? {
+                    true => Ok(String::new()),
+                    false => Err(NotSaid::NoTask(task.clone())),
+                };
             }
-            Word::Staff { role, .. } if !self.company.role(role)? => return Err(NotSaid::NoRole(role.clone())),
-            Word::Free { task, .. }
-            | Word::Orbit { task, .. }
-            | Word::RowOrbit { task, .. }
-            | Word::Pause { task, .. } => self.task(task)?,
+            Word::Assign { member, .. } => self.member(member)?,
+            Word::Staff { role, .. } if !self.company.role(role)? => {
+                return Err(NotSaid::NoRole(role.clone()))
+            }
             Word::Undo { word } => {
                 let said = log.get(*word)?;
                 return match said.word.as_ref().is_some_and(Word::undoable) {
@@ -394,12 +506,10 @@ impl Words {
                     false => Err(NotSaid::Fixed(*word)),
                 };
             }
-            Word::About { .. }
-            | Word::Staff { .. }
-            | Word::Task { .. }
-            | Word::Stop
-            | Word::GoOn
-            | Word::Quiet { .. } => {}
+            _ => {}
+        }
+        if let Some(task) = word.task() {
+            self.task(task)?;
         }
         Ok(String::new())
     }
@@ -420,7 +530,10 @@ impl Words {
 
     /// The log. A panic under its lock leaves it whole: a word joins the list only once its line is on disk.
     fn log(&self) -> Result<MutexGuard<'_, Log>, NotSaid> {
-        let log = self.log.as_ref().map_err(|why| NotSaid::Closed(why.clone()))?;
+        let log = self
+            .log
+            .as_ref()
+            .map_err(|why| NotSaid::Closed(why.clone()))?;
         Ok(log.lock().whole())
     }
 }
@@ -431,9 +544,18 @@ impl Answer<ShowRoute> for Arc<Words> {
     }
 }
 
-impl Answer<AnswerRoomRoute> for Arc<Words> {
-    fn answer(&self, _: &Asking, (): ()) -> Result<bool, Refusal> {
-        self.room().map_err(Refusal::from)
+/// The `word.take_file` answer.
+#[derive(Clone)]
+pub struct TakesFiles {
+    /// The words, which know the files that stay.
+    pub words: Arc<Words>,
+    /// Where members' commands lay theirs.
+    pub handing: Handing,
+}
+
+impl Answer<TakeFileRoute> for TakesFiles {
+    fn answer(&self, _: &Asking, name: LaidName) -> Result<Option<Stored>, Refusal> {
+        self.words.take(&self.handing, &name).map_err(Refusal::from)
     }
 }
 
@@ -467,7 +589,10 @@ impl Serves for FileRooms {
     type Route = FileRoomRoute;
     type Error = Refusal;
 
-    fn serve(&self, Through { way, ask: pass }: Through<Pass>) -> Result<FileRoom, Refusal> {
+    fn serve(
+        &self,
+        Through { way, ask: pass }: Through<Pass>,
+    ) -> Result<FileRoom, Refusal> {
         let Some(door) = &self.door else {
             return Ok(FileRoom::Stranger);
         };
@@ -483,7 +608,9 @@ impl Log {
     fn get(&self, id: WordId) -> Result<&Said, NotSaid> {
         // The log refuses a line out of order, so the numbers rise.
         let place = self.said().binary_search_by_key(&id, |said| said.id);
-        place.map(|place| &self.said()[place]).map_err(|_| NotSaid::NoWord(id))
+        place
+            .map(|place| &self.said()[place])
+            .map_err(|_| NotSaid::NoWord(id))
     }
 
     /// In how many seconds `browser` may say its next word; none where it may now. It says [`MOST`] within [`WINDOW`].
@@ -494,7 +621,9 @@ impl Log {
             .rev()
             .map(|said| (said, now.duration_since(said.at.into())));
         let within = ago.take_while(|(_, ago)| *ago < WINDOW);
-        let (_, ago) = within.filter(|(said, _)| said.browser == browser).nth(MOST - 1)?;
+        let (_, ago) = within
+            .filter(|(said, _)| said.browser == browser)
+            .nth(MOST - 1)?;
         let left = WINDOW - ago;
         // A part of a second is one more to wait.
         Some(left.as_secs() + i64::from(left.subsec_nanos() > 0))
@@ -508,8 +637,26 @@ impl Word {
         if files.len() > MOST_FILES {
             return Err(NotSaid::Many(files.len()));
         }
-        if !files.is_empty() && self.text().is_none() {
-            return Err(NotSaid::Bare);
+        let Some(text) = self.text() else {
+            return if files.is_empty() {
+                Ok(self)
+            } else {
+                Err(NotSaid::Bare)
+            };
+        };
+        let kept = text.trim().replace("\r\n", "\n");
+        if kept.is_empty() && files.is_empty() {
+            return Err(NotSaid::Empty);
+        }
+        let long = kept.chars().count();
+        if long > LONGEST {
+            return Err(NotSaid::Long(long));
+        }
+        if kept
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+        {
+            return Err(NotSaid::Control);
         }
         if let Word::Answer { text, .. }
         | Word::AskBack { text, .. }
@@ -517,17 +664,7 @@ impl Word {
         | Word::Line { text, .. }
         | Word::About { text, .. } = &mut self
         {
-            *text = text.trim().replace("\r\n", "\n");
-            if text.is_empty() && files.is_empty() {
-                return Err(NotSaid::Empty);
-            }
-            let long = text.chars().count();
-            if long > LONGEST {
-                return Err(NotSaid::Long(long));
-            }
-            if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
-                return Err(NotSaid::Control);
-            }
+            *text = kept;
         }
         Ok(self)
     }

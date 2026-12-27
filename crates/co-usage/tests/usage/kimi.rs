@@ -1,15 +1,26 @@
 //! A member in Kimi Code runs under `co harness run`: its turns are read from its session's `wire.jsonl`.
 
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::process::Command;
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::PathBuf,
+    process::Command,
+};
 
 use co_core::Presence;
-use co_usage::{Ask, Document};
+use co_usage::{
+    Ask,
+    Document,
+};
 use serde::Serialize;
 
-use crate::fixture::{Company, Counts as _, Log, co, standing};
+use crate::fixture::{
+    Company,
+    Counts as _,
+    Log,
+    co,
+    standing,
+};
 
 /// A launcher's `record.json`, by the field the tally reads.
 #[derive(Serialize)]
@@ -67,7 +78,10 @@ fn data(name: &str) -> Vec<u8> {
 }
 
 fn near(found: f64, expected: f64) {
-    assert!((found - expected).abs() < 5e-5, "{found} against {expected}");
+    assert!(
+        (found - expected).abs() < 5e-5,
+        "{found} against {expected}"
+    );
 }
 
 #[test]
@@ -78,13 +92,19 @@ fn a_recorded_turn_costs_its_known_total_on_the_task_its_inbox_read_names() {
     let document = red.answer();
     let tokens = &document.tasks["T-0003"].members["local_ruby-1"].tokens;
     // 900 input at $2, 1,201,300 cache reads at $0.20 and 400 output at $10 per million.
-    assert_eq!((tokens.input, tokens.cache_read, tokens.output), (900, 1_201_300, 400));
+    assert_eq!(
+        (tokens.input, tokens.cache_read, tokens.output),
+        (900, 1_201_300, 400)
+    );
     near(tokens.usd, 0.2461);
     assert_eq!(
         document.days.into_iter().collect::<Vec<_>>(),
         vec![("2026-11-01".to_owned(), 0.2461)]
     );
-    assert_eq!(document.live["local_ruby-1"].focus, vec!["T-0003".to_owned()]);
+    assert_eq!(
+        document.live["local_ruby-1"].focus,
+        vec!["T-0003".to_owned()]
+    );
     // The member holds no seat on the task, and its role is on a company brief: the spend is the red
     // team's, not a review.
     assert_eq!(
@@ -111,10 +131,14 @@ fn a_renamed_member_is_read_from_the_launcher_of_its_name() {
 #[test]
 fn with_no_roles_file_a_standing_member_off_the_task_reviews() {
     let red = RedTeam::new();
-    fs::remove_file(red.company.places().build.path().join("roles.toml")).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(red.company.places().build.path().join("roles.toml"))
+        .unwrap_or_else(|e| panic!("{e}"));
     red.logged("kimi-turn.jsonl");
     assert_eq!(
-        red.answer().tasks["T-0003"].kinds.keys().collect::<Vec<_>>(),
+        red.answer().tasks["T-0003"]
+            .kinds
+            .keys()
+            .collect::<Vec<_>>(),
         vec!["review"]
     );
 }
@@ -143,8 +167,10 @@ fn a_kimi_member_mid_turn_reads_the_running_turns_tasks() {
     // Kimi's wire logs a turn from its prompt, so the board reads the running turn's tasks there.
     let mut red = RedTeam::new();
     red.logged("kimi-turn.jsonl");
-    let record = serde_json::to_string(&Record { busy: true }).unwrap_or_else(|e| panic!("{e}"));
-    fs::write(red.company.launcher("ruby-1").join("record.json"), record).unwrap_or_else(|e| panic!("{e}"));
+    let record =
+        serde_json::to_string(&Record { busy: true }).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(red.company.launcher("ruby-1").join("record.json"), record)
+        .unwrap_or_else(|e| panic!("{e}"));
     if let Some(staff) = red.ask.staff.as_mut() {
         staff[0].state = Presence::Working;
     }
@@ -160,7 +186,10 @@ fn a_malformed_record_counts_nothing_and_the_records_around_it_still_count() {
     red.logged("kimi-malformed.jsonl");
     let document = red.answer();
     let tokens = &document.tasks["T-0003"].members["local_ruby-1"].tokens;
-    assert_eq!((tokens.input, tokens.cache_read, tokens.output), (900, 1_201_300, 400));
+    assert_eq!(
+        (tokens.input, tokens.cache_read, tokens.output),
+        (900, 1_201_300, 400)
+    );
     assert!(!document.tasks.contains_key("T-0001"));
 }
 
@@ -193,7 +222,8 @@ impl RedTeam {
             .unwrap_or_else(|e| panic!("mkfifo: {e}"));
         assert!(made.success(), "mkfifo {}", fifo.display());
         symlink(linked, make("session_d")).unwrap_or_else(|e| panic!("{e}"));
-        symlink(self.sessions().join("nowhere"), make("session_e")).unwrap_or_else(|e| panic!("{e}"));
+        symlink(self.sessions().join("nowhere"), make("session_e"))
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 }
 

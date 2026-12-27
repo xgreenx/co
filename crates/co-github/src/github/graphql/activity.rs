@@ -2,10 +2,26 @@
 
 use serde::Deserialize;
 
-use crate::github::graphql::{Author, Count, Fragment, Named, Nodes, PR_BATCH};
-use crate::github::login::{FirstLine, Login};
-use crate::github::pull_request::{Activity, Association, Note};
-use crate::github::stamp::Stamp;
+use crate::github::{
+    graphql::{
+        Author,
+        Count,
+        Fragment,
+        Named,
+        Nodes,
+        PR_BATCH,
+    },
+    login::{
+        FirstLine,
+        Login,
+    },
+    pull_request::{
+        Activity,
+        Association,
+        Note,
+    },
+    stamp::Stamp,
+};
 
 /// One PR of `activity.graphql`.
 #[derive(Debug, Deserialize)]
@@ -41,7 +57,9 @@ pub(crate) struct GitActor {
 impl GitActor {
     /// The account GitHub ties it to.
     pub(crate) fn account(self) -> Option<Login> {
-        self.user.map(|user| user.login).filter(|login| !login.is_empty())
+        self.user
+            .map(|user| user.login)
+            .filter(|login| !login.is_empty())
     }
 }
 
@@ -107,7 +125,8 @@ impl From<Post> for Note {
     /// A post by its author, as one of the repo's people or not.
     fn from(post: Post) -> Self {
         let author = post.author.unwrap_or_else(Author::ghost);
-        let agent = author.login.is_owner() && FirstLine::of(&post.body).signed_by_agent();
+        let agent =
+            author.login.is_owner() && FirstLine::of(&post.body).signed_by_agent();
         Self {
             bot: author.bot(),
             author: author.login,
@@ -153,22 +172,25 @@ impl From<ActivityRaw> for Activity {
                 continue;
             }
             match c.author.and_then(GitActor::account) {
-                Some(login) if !login.is_owner() && !login.is_app() => foreign.push(Note {
-                    author: login,
-                    at: c.committed_date.0,
-                    edited: None,
-                    url: c.url,
-                    bot: false,
-                    says: true,
-                    agent: false,
-                    member,
-                    commit: true,
-                    text: c.message,
-                }),
+                Some(login) if !login.is_owner() && !login.is_app() => {
+                    foreign.push(Note {
+                        author: login,
+                        at: c.committed_date.0,
+                        edited: None,
+                        url: c.url,
+                        bot: false,
+                        says: true,
+                        agent: false,
+                        member,
+                        commit: true,
+                        text: c.message,
+                    })
+                }
                 _ => own.push(c.committed_date),
             }
         }
-        let mut notes: Vec<Note> = raw.comments.nodes.into_iter().map(Note::from).collect();
+        let mut notes: Vec<Note> =
+            raw.comments.nodes.into_iter().map(Note::from).collect();
         notes.extend(raw.reviews.nodes.into_iter().filter_map(|r| {
             Some(Note::from(Post {
                 says: !r.body.trim().is_empty() || r.comments.total_count > 0,

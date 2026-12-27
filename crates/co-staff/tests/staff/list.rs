@@ -1,23 +1,65 @@
 //! `co staff list`: each standing member's state by its live sessions, the watcher's wakes, its launcher or its
 //! pause, and its unread count from the daemon's mailroom, by role then name.
 
-use std::error::Error;
-use std::fs;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    fs,
+    sync::Arc,
+};
 
 use co_core::{
-    At, Build, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, RoleNames, SessionRecord, SessionRecords,
-    StaffLimits, StaffList, Wakes,
+    At,
+    Build,
+    LauncherRecord,
+    Limit,
+    Never,
+    Pid,
+    Presence,
+    ProcessStart,
+    RoleNames,
+    SessionRecord,
+    SessionRecords,
+    SettingsStamp,
+    StaffLimits,
+    StaffList,
+    Wakes,
 };
-use co_fixtures::{Suite, member_name};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Record, Sent};
-use co_messages::messages::room::Room;
-use co_staff::harness::Launchers;
-use co_staff::staff::{Standings, StandingsError};
-use co_store::log::LogRow as _;
-use co_store::roster::Change;
-use co_store::store::Store;
+use co_fixtures::{
+    Suite,
+    member_name,
+    settings::settings,
+};
+use co_messages::{
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            MessageId,
+            Record,
+            Sent,
+        },
+        room::Room,
+    },
+    msg::stamps::Stamps,
+};
+use co_staff::{
+    harness::Launchers,
+    staff::{
+        Standings,
+        StandingsError,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        Rest,
+    },
+    store::Store,
+};
+use jiff::Timestamp;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -31,7 +73,7 @@ struct Staff {
 
 impl Staff {
     /// dev-1, down with two unread; rev-1, a reviewer the watcher woke; kimi-1, a developer in another harness whose
-    /// launcher never ran; lead-1, down.
+    /// launcher never ran; lead-1, down and put to rest.
     fn open() -> Result<Staff, Box<dyn Error>> {
         let suite = Suite::open()?;
         let store = Store::folder(suite.root().join("tasks"));
@@ -48,8 +90,17 @@ impl Staff {
             hire("rev-1", "reviewer", "claude"),
             hire("kimi-1", "developer", "kimi"),
             hire("lead-1", "team-lead", "claude"),
+            Change::Rest(Rest {
+                at,
+                name: "lead-1".into(),
+                by: "local_manager".into(),
+                why: "a pause".into(),
+            }),
         ];
-        let lines = changes.iter().map(Change::line).collect::<Result<Vec<_>, _>>()?;
+        let lines = changes
+            .iter()
+            .map(Change::line)
+            .collect::<Result<Vec<_>, _>>()?;
         store.write(|write| write.add_lines("staff", &lines, "hire"))?;
         let wakes = suite.root().join("wakes");
         fs::create_dir_all(&wakes)?;
@@ -72,13 +123,15 @@ impl Staff {
             records: SessionRecords(suite.root().join("sessions")),
             wakes: Wakes(wakes),
             launchers: Launchers(suite.root().join("co-harness")),
-            limits: StaffLimits {
+            settings: settings(StaffLimits {
                 limits: vec![Limit {
                     member: member_name("dev-1"),
                     never: Never::Reviews,
                     reason: "a test".into(),
                 }],
-            },
+                ..StaffLimits::default()
+            }),
+            stamps: Arc::new(Stamps::of(suite.root().join("settings.json"))),
         };
         Ok(Staff { standings, suite })
     }
@@ -130,13 +183,45 @@ fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
             r#"{{"session": "local_rev-1", "name": "rev-1", "role": "reviewer", "hired": "{at}", "#,
             r#""state": "headless", "unread": 0, "woke": "{woke}"}}, "#,
             r#"{{"session": "local_lead-1", "name": "lead-1", "role": "team-lead", "hired": "{at}", "#,
-            r#""state": "down", "unread": 0, "woke": null}}]}}"#
+            r#""state": "down", "unread": 0, "woke": null, "limits": ["at rest since {at} (a pause)"]}}]}}"#
         ),
         at = AT,
         woke = woke,
     );
     assert_eq!(json, expected);
     drop(staff.suite);
+    Ok(())
+}
+
+/// A member whose session said another stamp than the main checkout's settings have is marked, in the row and in the
+/// printed line. Break: mark one that said none yet.
+#[test]
+fn a_member_on_older_settings_is_marked() -> Outcome {
+    let staff = Staff::open()?;
+    let text = r#"{"env": {"CO_SETTINGS_STAMP": ""}}"#;
+    let now = SettingsStamp::of(text);
+    fs::write(
+        staff.suite.root().join("settings.json"),
+        now.put(text).ok_or("a place for the stamp")?,
+    )?;
+    let old = SettingsStamp::of("{}");
+    for (member, stamp) in [("dev-1", old), ("rev-1", now)] {
+        staff.standings.stamps.hear(
+            &member_name(member),
+            Some(stamp),
+            Timestamp::UNIX_EPOCH,
+        );
+    }
+    let list = staff.standings.list()?;
+    let marked: Vec<&str> = list
+        .staff
+        .iter()
+        .filter(|row| row.older_settings)
+        .map(|row| row.name.as_str())
+        .collect();
+    assert_eq!(marked, ["dev-1"]);
+    let table = list.table(&RoleNames::default());
+    assert_eq!(table.matches("older settings at its last call").count(), 1);
     Ok(())
 }
 
@@ -156,19 +241,25 @@ fn a_member_at_work_lists_since_when() -> Outcome {
     };
     let records = &staff.standings.records.0;
     fs::create_dir_all(records)?;
-    fs::write(records.join(format!("{}.json", me.0)), serde_json::to_string(&record)?)?;
+    fs::write(
+        records.join(format!("{}.json", me.0)),
+        serde_json::to_string(&record)?,
+    )?;
 
     let list = staff.standings.list()?.staff;
 
     let timed: Vec<_> = list.iter().filter(|row| row.since.is_some()).collect();
     assert_eq!(timed.len(), 1);
-    assert_eq!((timed[0].name.as_str(), timed[0].state), ("lead-1", Presence::Working));
+    assert_eq!(
+        (timed[0].name.as_str(), timed[0].state),
+        ("lead-1", Presence::Working)
+    );
     assert_eq!(timed[0].since, Some("1970-01-01T00:00:01+00:00".parse()?));
     Ok(())
 }
 
-/// The table a member reads: name, role and state in columns, the unread count, a woken member's last wake, and what
-/// a member never takes.
+/// The table a member reads: name, role and state in columns, the unread count, a woken member's last wake, what a
+/// member never takes, and its rest.
 #[test]
 fn the_table_prints_a_member_a_line() -> Outcome {
     let staff = Staff::open()?;
@@ -181,7 +272,7 @@ fn the_table_prints_a_member_a_line() -> Outcome {
                 "dev-1                developer              down     2 unread, takes no reviews (a test)\n",
                 "kimi-1               developer              down     0 unread\n",
                 "rev-1                reviewer               headless 0 unread, woke {}\n",
-                "lead-1               team-lead              down     0 unread\n",
+                "lead-1               team-lead              down     0 unread, at rest since 2026-12-17T09:00:00+00:00 (a pause)\n",
             ),
             woke
         )
@@ -215,8 +306,14 @@ fn a_member_named_as_a_role_is_called_says_so() -> Outcome {
         suite.root().join("roles.toml"),
         "[role.architect]\ncalled = \"kimi-1\"\n[role.dev-1]\n",
     )?;
-    let table = staff.standings.list()?.table(&Build::at(suite.root()).role_names()?);
-    let lines: Vec<&str> = table.lines().filter(|line| line.contains("role.")).collect();
+    let table = staff
+        .standings
+        .list()?
+        .table(&Build::at(suite.root()).role_names()?);
+    let lines: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains("role."))
+        .collect();
     assert_eq!(
         lines,
         [
@@ -267,20 +364,25 @@ fn a_launcher_reads_idle_between_summons_and_working_during_one() -> Outcome {
 #[test]
 fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
     let mut staff = Staff::open()?;
-    staff.standings.limits.limits = ["dev-1", "lead-1"]
-        .map(|name| Limit {
-            member: member_name(name),
-            never: Never::Anything,
-            reason: "a test".into(),
-        })
-        .into();
+    let off = |name| Limit {
+        member: member_name(name),
+        never: Never::Anything,
+        reason: "a test".into(),
+    };
+    staff.standings.settings = settings(StaffLimits {
+        limits: ["dev-1", "lead-1"].map(off).into(),
+        ..StaffLimits::default()
+    });
     let table = staff.standings.list()?.table(&RoleNames::default());
-    let lines: Vec<&str> = table.lines().filter(|line| line.contains("a test")).collect();
+    let lines: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains("a test"))
+        .collect();
     assert_eq!(
         lines,
         [
             "dev-1                developer              off      0 unread, takes nothing (a test)",
-            "lead-1               team-lead              off      0 unread, takes nothing (a test)",
+            "lead-1               team-lead              off      0 unread, takes nothing (a test), at rest since 2026-12-17T09:00:00+00:00 (a pause)",
         ]
     );
     Ok(())

@@ -10,10 +10,12 @@ accepted = [
     "Apache-2.0 OR ISC OR MIT",
     "Apache-2.0 OR MIT",
     "Apache-2.0 OR MIT OR Zlib",
+    "Apache-2.0 WITH LLVM-exception",
     "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
     "Apache-2.0/MIT",
     "BSD-2-Clause OR Apache-2.0 OR MIT",
     "BSD-3-Clause",
+    "BSL-1.0",
     "CC0-1.0 OR MIT-0 OR Apache-2.0",
     "ISC",
     "MIT",
@@ -28,14 +30,20 @@ accepted = [
 # Crates whose package holds no licence text, and where the text comes from. A crate stands here with its version, so
 # that a new version is looked at again.
 #
-# same_as: another crate of the program, from the same repository, whose package holds the text.
-# mit:     the crate allows MIT and its repository holds no text either: mit.txt, with the authors its Cargo.toml names.
+# same_as:         another crate of the program, from the same repository, whose package holds the text.
+# from_repository: the file here that holds the text of the crate's repository, at the commit the package was made from.
+# mit:             the crate allows MIT and its repository holds no text either: mit.txt, with the authors its Cargo.toml
+#                  names.
 
 [same_as]
 "candle-metal-kernels 0.11.1" = "candle-core"
 "candle-nn 0.11.1" = "candle-core"
 "candle-transformers 0.11.1" = "candle-core"
 "pulp-wasm-simd-flag 0.1.1" = "pulp"
+
+[from_repository]
+"cpd-core 0.1.24" = "jscpd.txt"
+"tree-sitter-typescript 0.23.2" = "tree-sitter-typescript.txt"
 
 [mit]
 crates = [
@@ -47,4 +55,5 @@ crates = [
     "objc2-foundation 0.3.2",
     "objc2-io-kit 0.3.2",
     "objc2-metal 0.3.2",
+    "quine-mc_cluskey 0.2.4",
 ]

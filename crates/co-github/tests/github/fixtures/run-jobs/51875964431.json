@@ -1,0 +1,38 @@
+{
+    "jobs": [
+        {
+            "completed_at": "2026-12-26T01:19:03Z",
+            "conclusion": "cancelled",
+            "id": 160385220382,
+            "name": "Tests on Linux",
+            "run_attempt": 1,
+            "run_id": 51875964431,
+            "runner_id": 1000027966,
+            "started_at": "2026-12-26T01:18:02Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-26T01:19:00Z",
+            "conclusion": "cancelled",
+            "id": 160385220697,
+            "name": "Lints on Linux",
+            "run_attempt": 1,
+            "run_id": 51875964431,
+            "runner_id": 1000027967,
+            "started_at": "2026-12-26T01:18:02Z",
+            "status": "completed"
+        },
+        {
+            "completed_at": "2026-12-26T01:19:33Z",
+            "conclusion": "failure",
+            "id": 160385762419,
+            "name": "ci",
+            "run_attempt": 1,
+            "run_id": 51875964431,
+            "runner_id": 1000027983,
+            "started_at": "2026-12-26T01:19:31Z",
+            "status": "completed"
+        }
+    ],
+    "total_count": 3
+}

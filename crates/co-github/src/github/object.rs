@@ -59,11 +59,15 @@ impl<'a> GitObjects<'a> {
         let header = String::from_utf8_lossy(header).into_owned();
         let rest = rest.get(1..).unwrap_or_default();
         let bad = || GitObjectError::Header(header.clone());
+        // Before the words are told apart: the name stands here as it was asked for, spaces included.
+        if [" missing", " ambiguous"]
+            .iter()
+            .any(|end| header.ends_with(end))
+        {
+            self.0 = rest;
+            return Ok(None);
+        }
         match header.split(' ').collect::<Vec<_>>().as_slice() {
-            [_, "missing" | "ambiguous"] => {
-                self.0 = rest;
-                Ok(None)
-            }
             [id, kind, size] => {
                 let size: usize = size.parse().map_err(|_| bad())?;
                 let data = rest.get(..size).ok_or(GitObjectError::Short)?.to_vec();

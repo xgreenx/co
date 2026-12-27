@@ -1,56 +1,73 @@
 //! What an update installs: the program GitHub built of the pinned commit, or one cargo builds here.
 
-use std::ffi::OsString;
-use std::fs;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    fs,
+    io::Write,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use cargo_metadata::Message;
-use co_core::{Command, CommandRunner as _, IfThere as _, System};
-use co_sys::{Bytes, FreeSpace as _};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    IfThere as _,
+    System,
+};
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
+};
 
-use super::fetch::{FetchError, Program};
-use super::pin::{FOLDER, Pin};
-use super::{BUILD, CURRENT, Sources, Step, Stop, Tree, Update, WORKSPACE};
-
-/// The program an update installs.
-pub(crate) enum Made {
-    /// GitHub built it.
-    Fetched(Program),
-    /// cargo built it here, at this path.
-    Built(PathBuf),
-}
-
-impl Made {
-    /// Writes it to `staged`.
-    pub(crate) fn write(&self, staged: &Path) -> io::Result<()> {
-        match self {
-            Made::Fetched(program) => program.write(staged),
-            Made::Built(built) => fs::copy(built, staged).map(drop),
-        }
-    }
-}
+use super::{
+    BUILD,
+    CURRENT,
+    Sources,
+    Step,
+    Stop,
+    Tree,
+    Update,
+    WORKSPACE,
+    cargo::FindsCargo as _,
+    pin::{
+        FOLDER,
+        Pin,
+    },
+};
 
 impl Update<'_> {
-    /// The program of `sources`: the one GitHub built, or, where there is none to fetch, one built here. A fetched one
-    /// that is not the pin's ends the update, as nobody knows yet why it differs.
-    pub(crate) fn make(&self, sources: &Sources, out: &mut dyn Write, err: &mut dyn Write) -> Result<Made, Stop> {
-        match sources.pin.as_ref().and_then(|pin| pin.fetch(self.env)) {
-            Some(Ok(program)) => {
-                writeln!(out, "co update: fetched the program GitHub built").ok();
-                return Ok(Made::Fetched(program));
-            }
-            Some(Err(e @ FetchError::Other { .. })) => {
-                let why = format!("{e}; {CURRENT} still serves");
-                return Err(Stop::new(Some(&sources.tree), Step::Checksum, why));
-            }
-            Some(Err(e)) => {
-                writeln!(err, "co update: {e}; it is built here").ok();
-            }
-            None => {}
+    /// Lays the program of `sources` at `staged`: the one GitHub built where the pin names a release, which is never
+    /// built here in its place, and else one built here.
+    pub(crate) fn make(
+        &self,
+        sources: &Sources,
+        staged: &Path,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> Result<(), Stop> {
+        let laid = sources
+            .pin
+            .as_ref()
+            .and_then(|pin| pin.lay(self.github, self.env, staged));
+        if let Some(laid) = laid {
+            laid.map_err(|e| {
+                Stop::new(
+                    Some(&sources.tree),
+                    e.step(),
+                    format!("{e}; {CURRENT} still serves"),
+                )
+            })?;
+            writeln!(out, "co update: fetched the program GitHub built").ok();
+            return Ok(());
         }
         self.floor(&sources.tree, err)?;
-        self.build(sources, err).map(Made::Built)
+        let built = self.build(sources, err)?;
+        fs::copy(built, staged)
+            .map(drop)
+            .map_err(Stop::file(Some(&sources.tree), staged))
     }
 
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
@@ -60,7 +77,10 @@ impl Update<'_> {
             Stop::new(
                 Some(tree),
                 Step::Other,
-                format!("the free space of {} was not read: {e}", self.checkout.display()),
+                format!(
+                    "the free space of {} was not read: {e}",
+                    self.checkout.display()
+                ),
             )
         })?;
         if free >= need {
@@ -91,7 +111,10 @@ impl Update<'_> {
         if sources.pin.is_some()
             && let Err(e) = fs::remove_dir_all(&target).if_there()
         {
-            let why = format!("{} was not emptied: {e}; {CURRENT} still serves", target.display());
+            let why = format!(
+                "{} was not emptied: {e}; {CURRENT} still serves",
+                target.display()
+            );
             return Err(Stop::new(Some(tree), Step::Other, why));
         }
         // From the commit, not from the checkout's file, which may change during the build.
@@ -100,7 +123,8 @@ impl Update<'_> {
         fs::create_dir_all(&target)
             .and_then(|()| fs::write(&settings, committed))
             .map_err(Stop::file(Some(tree), &settings))?;
-        let mut env = self.env.clone();
+        // The real cargo, past the stand-in that sends a member's cargo to the queue.
+        let mut env = self.env.clone().real().with_cargo();
         for (name, value) in [
             ("CO_SETTINGS", settings.into_os_string()),
             ("CO_BUILD", self.checkout.join("build").into_os_string()),
@@ -111,13 +135,19 @@ impl Update<'_> {
             env.0.insert(OsString::from(name), value);
         }
         let (argv, folder, what) = match &sources.pin {
-            Some(pin) => (Update::install(pin), self.checkout.join(FOLDER), pin.to_string()),
+            Some(pin) => (
+                Update::install(pin),
+                self.checkout.join(FOLDER),
+                pin.to_string(),
+            ),
             None => (Update::compile(), rust, WORKSPACE.to_owned()),
         };
         let failed = |why: String| Stop::new(Some(tree), Step::Build, why);
         let done = System::default()
             .run(&Command::new(argv, BUILD).cwd(&folder).env(env))
-            .map_err(|e| failed(format!("cargo does not run ({e}); {CURRENT} still serves")))?;
+            .map_err(|e| {
+                failed(format!("cargo does not run ({e}); {CURRENT} still serves"))
+            })?;
         err.write_all(&done.stderr).ok();
         let built = match sources.pin {
             Some(_) => Some(self.installed().join("bin").join("co")),

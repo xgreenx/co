@@ -1,8 +1,8 @@
 //! Notes: what a member learned, with the moment another member needs it.
 //!
 //! One log outside every task, `notes/events.jsonl` on the tasks branch. A new note waits for a reader; a live one is
-//! shown for the one thing it is needed for; an ended one stays in the log and is over for good. A note that replaces
-//! another ends it by going live.
+//! shown at its event, and one without an event to nobody; an ended one stays in the log and is over for good. A note
+//! that replaces another ends it by going live.
 
 mod form;
 mod near;
@@ -11,24 +11,69 @@ mod quotation;
 mod showing;
 
 pub use form::{
-    AnyOf, Checked, Event, Form, How, Known, KnownError, Needed, NoForm, On, Program, Shown, Text, TextError, Topic,
-    Touch, Without,
+    AnyOf,
+    Checked,
+    Event,
+    Form,
+    How,
+    Known,
+    KnownError,
+    Needed,
+    NoForm,
+    On,
+    Program,
+    Shown,
+    Text,
+    TextError,
+    Topic,
+    Touch,
+    Without,
+    refuse_secret,
 };
-pub use near::{Near, Topics};
-pub use place::{Place, Source};
+pub use near::{
+    Near,
+    Topics,
+};
+pub use place::{
+    Place,
+    Source,
+};
 pub use quotation::Quotation;
-pub use showing::{Showing, Showings};
+pub use showing::{
+    Showing,
+    Showings,
+};
 
-use co_core::{Approvals, At, NoteId, Refusal, blank};
-use co_store::log::LogRow;
-use co_store::task::Tasks;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
+use co_core::{
+    Approvals,
+    At,
+    NoteId,
+    Refusal,
+    blank,
+};
+use co_store::{
+    log::LogRow,
+    task::Tasks,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    str::FromStr,
+};
 
-use crate::log::{LogError, Rows, Version};
-use crate::signature::Signature;
+use self::form::NoteMoment;
+use crate::{
+    log::{
+        LogError,
+        Rows,
+        Version,
+    },
+    signature::Signature,
+};
 
 /// A note as its row in the log holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +103,8 @@ pub struct Standing {
     instead: Option<Needed>,
     /// The topic its reader gave it beside its event, for a question to find it by.
     found: Option<Topic>,
+    /// What a member said later of its moment.
+    moment: Option<NoteMoment>,
     /// Its last move; none for a note nobody judged yet, or one another note replaced.
     pub moved: Option<Moved>,
 }
@@ -78,7 +125,7 @@ pub struct Moved {
 pub enum State {
     /// It waits for a reader and is shown to no one.
     Waiting,
-    /// It is shown for what it is needed for.
+    /// Its reader let it in: it is shown, once an event brings it.
     Live,
     /// It is over.
     Ended(End),
@@ -126,7 +173,7 @@ pub enum Move {
     Waiting,
     /// To those who need it.
     Live {
-        /// What it is needed for in place of what its writer named, such as an event that turned out poor.
+        /// The topic that took the place of an event its reader turned down: only in the log of before.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         topic: Option<Topic>,
         /// What a question finds it by beside its event, which stands.
@@ -182,6 +229,13 @@ enum Row {
         to: Move,
         because: String,
     },
+    /// What a member said later of a note's moment.
+    Moment {
+        id: NoteId,
+        at: At,
+        by: String,
+        moment: NoteMoment,
+    },
 }
 
 co_core::named!(Ending);
@@ -213,6 +267,16 @@ impl Standing {
         self.instead.as_ref().unwrap_or(&self.note.form.needed)
     }
 
+    /// The event that brings it by itself: the one a member gave it later, else the one it is needed for.
+    pub fn event(&self) -> Option<&Event> {
+        match (&self.moment, self.needed()) {
+            (Some(NoteMoment::Event(event)), _) | (_, Needed::Event(event)) => {
+                Some(event)
+            }
+            (_, Needed::Topic(_)) => None,
+        }
+    }
+
     /// The question it is found by: the one it is needed for, else the one its reader gave it beside its event.
     pub fn topic(&self) -> Option<&Topic> {
         match self.needed() {
@@ -226,8 +290,7 @@ impl State {
     /// Whether a member may move a note that stands here `to`. The reader alone refuses, so only a waiting one.
     fn allows(self, to: &Move) -> bool {
         match (self, to) {
-            (State::Waiting, Move::Live { .. }) | (State::Live, Move::Live { topic: Some(_), .. }) => true,
-            (State::Live, Move::Waiting) => true,
+            (State::Waiting, Move::Live { .. }) | (State::Live, Move::Waiting) => true,
             (State::Live, Move::Ended { why }) => *why != Ending::Refused,
             (State::Waiting, Move::Ended { .. }) => true,
             _ => false,
@@ -274,20 +337,30 @@ impl Notes {
         standing.ok_or_else(|| Refusal::new(format!("there is no note {id}")))
     }
 
-    /// The notes that are shown, in the order they were written.
+    /// The notes their reader let in, in the order they were written.
     pub fn live(&self) -> impl Iterator<Item = &Standing> {
-        self.held.values().filter(|standing| standing.state == State::Live)
+        self.held
+            .values()
+            .filter(|standing| standing.state == State::Live)
+    }
+
+    /// The live notes that an event brings: the only ones a member is shown, also where a question finds them.
+    pub fn shown(&self) -> impl Iterator<Item = &Standing> {
+        self.live().filter(|standing| standing.event().is_some())
     }
 
     /// The notes that wait for a reader, in the order they were written.
     pub fn waiting(&self) -> impl Iterator<Item = &Standing> {
-        self.held.values().filter(|standing| standing.state == State::Waiting)
+        self.held
+            .values()
+            .filter(|standing| standing.state == State::Waiting)
     }
 
     /// The notes not over whose source stands where `source` does, whatever words each quotes.
     pub fn resting_on(&self, source: &Source) -> impl Iterator<Item = &Standing> {
         self.held.values().filter(move |standing| {
-            !matches!(standing.state, State::Ended(_)) && standing.note.form.source.same_place(source)
+            !matches!(standing.state, State::Ended(_))
+                && standing.note.form.source.same_place(source)
         })
     }
 
@@ -310,17 +383,28 @@ impl Notes {
 
     /// The note `by` writes at `now` while it works on `task`, which waits for a reader, and the line that records it.
     /// Refused when it extends a note that is over, or replaces one that is not live.
-    pub fn add(&self, form: Checked, by: &str, task: Option<String>, now: At) -> Result<(Standing, Line), Refusal> {
+    pub fn add(
+        &self,
+        form: Checked,
+        by: &str,
+        task: Option<String>,
+        now: At,
+    ) -> Result<(Standing, Line), Refusal> {
         let form = Form::from(form);
         for touch in &form.touches {
-            let Known::Note(old) = touch.what else { continue };
+            let Known::Note(old) = touch.what else {
+                continue
+            };
             let state = self.note(old)?.state;
             let stands = match touch.how {
                 How::Extends => !matches!(state, State::Ended(_)),
                 How::Replaces => state == State::Live,
             };
             if !stands {
-                return Err(Refusal::new(format!("{old} is {state}: no note {} it", touch.how)));
+                return Err(Refusal::new(format!(
+                    "{old} is {state}: no note {} it",
+                    touch.how
+                )));
             }
         }
         let last = self.held.last_key_value().map(|(id, _)| *id);
@@ -353,7 +437,10 @@ impl Notes {
             )));
         }
         if let Move::Live { topic, found, text } = &to {
-            topic.iter().chain(found).try_for_each(|topic| topic.check(approvals))?;
+            topic
+                .iter()
+                .chain(found)
+                .try_for_each(|topic| topic.check(approvals))?;
             if let Some(text) = text {
                 let text = text.clone();
                 Form {
@@ -367,13 +454,39 @@ impl Notes {
         if because.is_empty() {
             return Err(Refusal::new(format!("{id} moves with a reason")));
         }
-        form::refuse_secret([because], approvals)?;
+        refuse_secret([because], approvals)?;
         let row = Row::Moved {
             id,
             at: signature.at,
             by: signature.by.to_owned(),
             to,
             because: because.to_owned(),
+        };
+        self.with(id, row)
+    }
+
+    /// The note `id` with the `event` that brings it, signed `signature`, and the line that records it. Refused for a note
+    /// that is over, and for an event that holds an empty text or a credential `approvals` names.
+    pub fn give_moment(
+        &self,
+        id: NoteId,
+        event: Event,
+        signature: Signature<'_>,
+        approvals: &Approvals,
+    ) -> Result<(Standing, Line), Refusal> {
+        let standing = self.note(id)?;
+        if let State::Ended(_) = standing.state {
+            return Err(Refusal::new(format!(
+                "{id} is {}, so nothing brings it",
+                standing.state
+            )));
+        }
+        event.check(approvals)?;
+        let row = Row::Moment {
+            id,
+            at: signature.at,
+            by: signature.by.to_owned(),
+            moment: NoteMoment::Event(event),
         };
         self.with(id, row)
     }
@@ -405,6 +518,7 @@ impl Notes {
                     state: State::Waiting,
                     instead: None,
                     found: None,
+                    moment: None,
                     moved: None,
                 };
                 self.held.insert(standing.note.id, standing);
@@ -424,6 +538,8 @@ impl Notes {
                     standing.found = found.or_else(|| standing.found.take());
                     if let Some(topic) = topic {
                         standing.instead = Some(Needed::Topic(topic));
+                        // Its reader turned down the event that stood.
+                        standing.moment = None;
                     }
                     if let Some(text) = text {
                         standing.note.form.text = text;
@@ -432,6 +548,11 @@ impl Notes {
                 standing.moved = Some(Moved { at, by, because });
                 if standing.state == State::Live {
                     self.replace_by(id);
+                }
+            }
+            Row::Moment { id, moment, .. } => {
+                if let Some(standing) = self.held.get_mut(&id) {
+                    standing.moment = Some(moment);
                 }
             }
         }

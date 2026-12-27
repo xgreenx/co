@@ -1,16 +1,51 @@
 //! The note sources duty: which shown notes go back to their reader when the file they rest on changes.
 
-use std::error::Error;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    slice,
+    sync::Arc,
+};
 
-use co_core::{Approvals, At, Build, Config, NoteId, WATCHER};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::store::Clones;
-use co_ledger::Signature;
-use co_ledger::notes::{Form, Move, Moving, Needed, Notes, Place, Source, State, Topic, Without};
-use co_store::store::{Store, Writers};
-use co_watch::duty::Duty;
-use co_watch::notesources::{NoteSources, SourcesTold};
+use co_core::{
+    Approvals,
+    At,
+    Build,
+    Config,
+    NoteId,
+    StaffLimits,
+    WATCHER,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    settings::settings,
+    store::Clones,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        Form,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        Place,
+        Source,
+        State,
+        Topic,
+        Without,
+    },
+};
+use co_store::store::{
+    Store,
+    Writers,
+};
+use co_watch::{
+    duty::Duty,
+    notesources::{
+        NoteSources,
+        SourcesTold,
+    },
+};
 use jiff::Timestamp;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -72,8 +107,13 @@ impl Desk {
             learned_in: None,
         };
         let now: At = NOW.parse()?;
-        let (added, line) = Notes::of(store)?.add(form.checked(&Desk::approvals()?)?, "dev-1", None, now)?;
-        store.write(|write| write.add_rows(&[line], "note"))?;
+        let (added, line) = Notes::of(store)?.add(
+            form.checked(&Desk::approvals()?)?,
+            "dev-1",
+            None,
+            now,
+        )?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
         Desk::moved(
             store,
             added.note.id,
@@ -89,14 +129,17 @@ impl Desk {
     fn moved(store: &Store, id: NoteId, to: Move) -> Outcome {
         let (_, line) = Notes::of(store)?.move_to(
             id,
-            Moving { to, because: "read" },
+            Moving {
+                to,
+                because: "read",
+            },
             Signature {
                 by: "reader",
                 at: NOW.parse()?,
             },
             &Desk::approvals()?,
         )?;
-        store.write(|write| write.add_rows(&[line], "note"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "note"))?;
         Ok(())
     }
 
@@ -114,7 +157,7 @@ impl Desk {
         let mut duty = NoteSources {
             store: Arc::clone(&self.store),
             github: Arc::new(std::mem::take(&mut self.github)),
-            approvals: Desk::approvals()?,
+            settings: settings(StaffLimits::default()),
         };
         let tells = duty.pass(&mut self.told, NOW.parse::<Timestamp>()?);
         self.github = Arc::into_inner(duty.github).expect("the duty's GitHub");

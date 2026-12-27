@@ -1,9 +1,18 @@
 //! Clocks a test holds: one that stands, one the test moves.
 
-use std::ops::AddAssign;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    ops::AddAssign,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+    },
+};
 
-use co_core::{Clock, Whole as _};
+use co_core::{
+    Clock,
+    Whole as _,
+};
 use jiff::Timestamp;
 
 /// A clock that stands at its moment.

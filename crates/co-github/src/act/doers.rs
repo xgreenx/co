@@ -1,28 +1,72 @@
 //! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
 
-use std::error::Error;
-use std::fs;
-use std::io;
-use std::os::fd::{AsFd as _, BorrowedFd};
-use std::path::PathBuf;
-use std::slice;
-use std::time::Duration;
+use std::{
+    error::Error,
+    fs,
+    io,
+    os::fd::{
+        AsFd as _,
+        BorrowedFd,
+    },
+    path::PathBuf,
+    slice,
+    time::Duration,
+};
 
-use co_core::company::{APP_LOGIN, OWNER_LOGIN};
-use co_core::{Account, At, Clock, Doer, PrState, PullRequestRef, Repo, RunError, Sha};
+use co_core::{
+    Account,
+    At,
+    Clock,
+    Doer,
+    PrState,
+    PullRequestRef,
+    Repo,
+    RunError,
+    Sha,
+    company::{
+        APP_LOGIN,
+        OWNER_LOGIN,
+    },
+};
 use co_sys::FileLock;
 use jiff::Timestamp;
 
-use crate::act::program::{Programs, Runnable as _};
-use crate::act::pull_request::{Approvals as _, OnPull};
-use crate::act::release::OnRelease;
-use crate::act::workflow::OnRun;
-use crate::act::{
-    Act, ActError, Acting, Before, Ended, HeldBack, OnGitHub, Prepared, Ready, Rules, Seen, Stood, WaitsOn,
+use crate::{
+    AskAgain,
+    Gh,
+    GitHub as _,
+    act::{
+        Act,
+        ActError,
+        Acting,
+        Before,
+        Ended,
+        HeldBack,
+        OnGitHub,
+        Prepared,
+        Ready,
+        Rules,
+        Seen,
+        Stood,
+        WaitsOn,
+        program::{
+            Programs,
+            Runnable as _,
+        },
+        pull_request::{
+            Approvals as _,
+            OnPull,
+        },
+        release::OnRelease,
+        workflow::OnRun,
+    },
+    github::{
+        answers::Answers,
+        error::GitHubError,
+        gh::Sign,
+        reader::AppLogin,
+    },
 };
-use crate::github::error::GitHubError;
-use crate::github::gh::Sign;
-use crate::{AskAgain, Gh, GitHub as _};
 
 /// How long after its start an act may still show on GitHub, where its doer was slow or failed.
 const LATE: Duration = Duration::from_secs(600);
@@ -46,7 +90,7 @@ pub struct Doers<'a, S, C> {
     /// The App's sign-in.
     pub app: S,
     /// The company's own programs.
-    pub programs: Programs<'a>,
+    pub programs: Programs,
     /// The folder of the locks: whoever starts an act holds the one of its page, in whatever process.
     pub locks: PathBuf,
     /// How GitHub is asked again whether a pull request merges, or for a run it has just made.
@@ -100,29 +144,35 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
 
     /// A token of the App for `repo` alone.
     fn token(&self, repo: &Repo) -> Result<String, ActError> {
-        self.app.token(repo).map_err(|why| match S::unanswered(&why) {
-            true => ActError::Unanswered(Box::new(why)),
-            false => ActError::SignIn(Box::new(why)),
-        })
+        self.app
+            .token(repo)
+            .map_err(|why| match S::unanswered(&why) {
+                true => ActError::Unanswered(Box::new(why)),
+                false => ActError::SignIn(Box::new(why)),
+            })
     }
 
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
     fn run(&self, start: Start<'_>, on: &dyn OnGitHub, lock: BorrowedFd<'_>) -> Ended {
         let Start { act, doer, before } = start;
-        let token = match doer {
+        let app = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
             Doer::Account(Account::App) => match self.token(act.repo()) {
-                Ok(token) => Some(token),
+                Ok(token) => Some(AppLogin {
+                    account: act.repo().owner().to_owned(),
+                    token,
+                }),
                 Err(why) => return Ended::Refused(why.to_string()),
             },
         };
         let sign = Sign {
-            token: token.as_deref(),
+            app: app.as_ref(),
             lock,
         };
         // With 405 and 409 GitHub answers how the pull request stands; any other no is to the call itself.
-        let refuses = |status| (400..500).contains(&status) && ![405, 409].contains(&status);
+        let refuses =
+            |status| (400..500).contains(&status) && ![405, 409].contains(&status);
         let text = match on.prepare(self.github, self.again, sign, before) {
             Ok(Prepared::Goes { text }) => text,
             Ok(Prepared::Stopped(why)) => return Ended::HeldBack(why),
@@ -171,12 +221,17 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     fn told(&self, stood: Stood, before: &Before) -> Seen {
         let until = Self::late(before.at);
         match stood {
-            Stood::Done { link, by } => Seen::Done { link: Some(link), by },
+            Stood::Done { link, by } => Seen::Done {
+                link: Some(link),
+                by,
+            },
             Stood::Runs { link, waits } => Seen::Runs { link, waits },
             Stood::Never(why) => Seen::NotDone { why },
-            Stood::Waits(why) if self.clock.now() >= Timestamp::from(until) => Seen::NotDone {
-                why: why.unwrap_or_else(|| "GitHub shows nothing of it".into()),
-            },
+            Stood::Waits(why) if self.clock.now() >= Timestamp::from(until) => {
+                Seen::NotDone {
+                    why: why.unwrap_or_else(|| "GitHub shows nothing of it".into()),
+                }
+            }
             Stood::Waits(why) => Seen::Unknown {
                 why: why.unwrap_or_else(|| "GitHub shows nothing of it yet".into()),
                 until: Some(until),
@@ -204,7 +259,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
             Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
             Doer::Account(Account::App) => {
                 self.token(act.repo())?;
-                Some(APP_LOGIN.to_owned())
+                APP_LOGIN.get().map(str::to_owned)
             }
             Doer::Program { file, login } => {
                 file.ready(&self.programs.folder)?;
@@ -231,8 +286,15 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         };
         let lock = match self.lock(&act.page()) {
             Ok(Some(lock)) => lock,
-            Ok(None) => return not_done("an earlier press on it is still running, so nothing was started".into()),
-            Err(e) => return not_done(format!("it couldn't be started. Press again: {e}")),
+            Ok(None) => {
+                return not_done(
+                    "an earlier press on it is still running, so nothing was started"
+                        .into(),
+                )
+            }
+            Err(e) => {
+                return not_done(format!("it couldn't be started. Press again: {e}"))
+            }
         };
         self.started(Start { act, doer, before }, on.as_ref(), &lock)
     }
@@ -260,21 +322,27 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         let on = OnPull::of(act).ok_or(ActError::NoStart)?;
         let lock = match self.lock(&act.page()) {
             Ok(Some(lock)) => lock,
-            Ok(None) => return Err(ActError::Stands("another act on it still runs".to_owned())),
+            Ok(None) => {
+                return Err(ActError::Stands("another act on it still runs".to_owned()))
+            }
             Err(e) => return Err(ActError::Stands(format!("its lock can't be had: {e}"))),
         };
         let sign = Sign {
-            token: None,
+            app: None,
             lock: lock.file().as_fd(),
         };
         on.withdraw(self.github, sign)
     }
 
     fn take_back_left(&self, pr: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
-        let unread = |e: io::Error| ActError::Stands(format!("the lock of its approval can't be had: {e}"));
+        let unread = |e: io::Error| {
+            ActError::Stands(format!("the lock of its approval can't be had: {e}"))
+        };
         let name = Self::approval(pr);
         // Every approval takes the lock first, and its file stays: without one GitHub isn't asked.
-        if !self.lock_file(&name).try_exists().map_err(unread)? || pr.by_company(self.github)?.is_empty() {
+        if !self.lock_file(&name).try_exists().map_err(unread)?
+            || pr.by_company(self.github)?.is_empty()
+        {
             return Ok(Vec::new());
         }
         // The run that holds it takes its own approval back.
@@ -287,7 +355,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         }
         for (id, _) in &left {
             let sign = Sign {
-                token: None,
+                app: None,
                 lock: lock.file().as_fd(),
             };
             pr.dismiss(self.github, *id, sign)?;
@@ -313,8 +381,20 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     /// How `pr` stands before the rules of its branch; none where GitHub doesn't say.
     fn rules(&self, pr: &PullRequestRef) -> Option<Rules> {
         let one = slice::from_ref(pr);
-        let checks = self.github.checks(one).ok()?.get(pr)?.required_checks();
-        let decision = self.github.merge_states(one).ok()?.get(pr)?.decision;
+        let checks = self
+            .github
+            .checks(one)
+            .and_then(Answers::whole)
+            .ok()?
+            .get(pr)?
+            .required_checks();
+        let decision = self
+            .github
+            .merge_states(one)
+            .and_then(Answers::whole)
+            .ok()?
+            .get(pr)?
+            .decision;
         Some(Rules { checks, decision })
     }
 
@@ -337,7 +417,9 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             Ok(Stood::Waits(Some(why))) => return self.held_back(on, before, why),
             Ok(stood) => return self.told(stood, before),
             Err(e) => {
-                let why = format!("GitHub did not say what stands there, so nothing was started: {e}");
+                let why = format!(
+                    "GitHub did not say what stands there, so nothing was started: {e}"
+                );
                 return self.held_back(on, before, why);
             }
         }
@@ -358,22 +440,30 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         };
         match (on.stood(self.github, before, link.as_deref()), ended) {
             (Ok(Stood::Waits(_)), Ended::Refused(why)) => not_done(why),
-            (Ok(Stood::Waits(_)), Ended::HeldBack(why)) => self.held_back(on, before, why),
-            (Ok(Stood::Waits(_)) | Err(_), Ended::Limited(why)) => match on.may_wait(before) {
-                true => Seen::Waits {
-                    on: WaitsOn::Github,
-                    why,
-                },
-                false => not_done(why),
-            },
-            (Ok(Stood::Waits(_)), Ended::Open(why)) => self.told(Stood::Unclear { why, again: true }, before),
+            (Ok(Stood::Waits(_)), Ended::HeldBack(why)) => {
+                self.held_back(on, before, why)
+            }
+            (Ok(Stood::Waits(_)) | Err(_), Ended::Limited(why)) => {
+                match on.may_wait(before) {
+                    true => Seen::Waits {
+                        on: WaitsOn::Github,
+                        why,
+                    },
+                    false => not_done(why),
+                }
+            }
+            (Ok(Stood::Waits(_)), Ended::Open(why)) => {
+                self.told(Stood::Unclear { why, again: true }, before)
+            }
             (Ok(Stood::Waits(_)), Ended::Took { .. }) => {
                 let why = "GitHub took it and doesn't show it yet".into();
                 self.told(Stood::Unclear { why, again: true }, before)
             }
             (Ok(stood), _) => self.told(stood, before),
             // The run is there, though GitHub didn't say how it stands.
-            (Err(_), Ended::Took { link: Some(link) }) => Seen::Runs { link, waits: false },
+            (Err(_), Ended::Took { link: Some(link) }) => {
+                Seen::Runs { link, waits: false }
+            }
             (Err(e), _) => self.unread(&e),
         }
     }

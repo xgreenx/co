@@ -2,29 +2,79 @@
 //! variables it needs from the watcher's environment and the settings of a wake, until it has read its inbox and
 //! answered.
 
-use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek};
-use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Read,
+        Seek,
+    },
+    iter,
+    os::unix::process::ExitStatusExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    time::Duration,
+};
 
-use co_core::{Build, Exited, HOST_SESSION, Home};
-use co_messages::envelope::COMPACT_WINDOW;
+use co_core::{
+    Build,
+    CLAUDE_CHILD,
+    Compaction,
+    Env,
+    Exited,
+    HOST_SESSION,
+    Home,
+    MANAGER,
+};
 use co_session::summon::Summon;
-use co_store::roster::{Roster, RosterError};
-use co_store::store::ReadStore;
-use co_sys::{NewSession, OwnFolder as _};
-use rustix::io::Errno;
-use rustix::process::{Pid as RawPid, Signal, kill_process_group};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use co_store::{
+    roster::{
+        Directory,
+        DirectoryError,
+        RosterError,
+    },
+    store::ReadStore,
+};
+use co_sys::{
+    NewSession,
+    OwnFolder as _,
+};
+use co_usage::SignedIn as _;
+use rustix::{
+    io::Errno,
+    process::{
+        Pid as RawPid,
+        Signal,
+        kill_process_group,
+    },
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use thiserror::Error;
 
-use crate::profile::Profile;
-use crate::servers::WakeServers;
+use crate::{
+    profile::Profile,
+    servers::WakeServers,
+    sources::Sources,
+};
 
 /// The variables a woken claude keeps from the watcher's environment, which launchd gives it: where it runs, who for,
 /// and its locale. Nothing else passes, so no token or API key of the watcher's reaches a woken session, which signs in
@@ -40,8 +90,6 @@ from what you can read. `co staff card --hook` repeats this paragraph while the 
 
 /// The variable that marks a claude the watcher woke.
 pub const WAKE: &str = "CO_WATCHER_WAKE";
-/// The variable claude sets in every process it starts, so a claude started inside a wake carries it.
-pub const CLAUDE_CHILD: &str = "CLAUDECODE";
 
 /// The whole environment of one member's wake.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,29 +98,34 @@ pub struct WakeEnv {
 }
 
 impl WakeEnv {
-    /// The environment of `member`'s wake, keeping [`KEPT`] of `parent`, the watcher's own: its member id,
+    /// The environment of `member`'s wake, keeping [`KEPT`] of `parent`, the watcher's own: what a claude that signs in starts with, its member id,
     /// `CO_WATCHER_WAKE`, which keeps a mod that delivers from listening in a run whose prompt already
-    /// names the messages, and the context it compacts itself at.
-    pub fn of(member: &str, parent: impl IntoIterator<Item = (OsString, OsString)>) -> WakeEnv {
-        let mut vars: Vec<(OsString, OsString)> = parent
+    /// names the messages, and the `window` it compacts itself in, if any.
+    pub fn of(
+        member: &str,
+        window: Option<u64>,
+        parent: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> WakeEnv {
+        let kept = parent
             .into_iter()
-            .filter(|(name, _)| KEPT.iter().any(|kept| OsStr::new(kept) == name))
-            .collect();
+            .filter(|(name, _)| KEPT.iter().any(|kept| OsStr::new(kept) == name));
+        let mut vars: Vec<(OsString, OsString)> =
+            Env(kept.collect()).signed_in().0.into_iter().collect();
         vars.extend([
             (HOST_SESSION.into(), member.into()),
             (WAKE.into(), "1".into()),
-            (
-                "CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(),
-                COMPACT_WINDOW.to_string().into(),
-            ),
         ]);
+        vars.extend(
+            window.map(|window| (Compaction::VARIABLE.into(), window.to_string().into())),
+        );
         WakeEnv { vars }
     }
 
     /// The member whose wake `env`, a process's starting environment, is; none for any other. A claude a wake
     /// started inherits it with claude's own marker, and is no wake.
     pub fn woken(env: &BTreeMap<String, String>) -> Option<&str> {
-        let wake = env.get(WAKE).is_some_and(|wake| wake == "1") && !env.contains_key(CLAUDE_CHILD);
+        let wake = env.get(WAKE).is_some_and(|wake| wake == "1")
+            && !env.contains_key(CLAUDE_CHILD);
         env.get(HOST_SESSION).filter(|_| wake).map(String::as_str)
     }
 
@@ -89,13 +142,13 @@ pub const WAKE_DEADLINE: Duration = Duration::from_secs(4 * 3600);
 /// The flags that summarize a wake's thinking: hidden ones, which a claude release may drop, or drop the value of.
 pub const THINKING: [&str; 2] = ["--thinking-display", "summarized"];
 
-/// A wake to run: the member, the conversation it continues, where it runs and the messages it is summoned for.
+/// A wake to run: the member, the conversation it continues if any, where it runs and the messages it is summoned for.
 #[derive(Clone, Copy, Debug)]
 pub struct Woken<'w> {
     /// The member's id.
     pub member: &'w str,
-    /// The claude conversation it continues.
-    pub claude: &'w str,
+    /// The claude conversation it continues; none for an empty one.
+    pub claude: Option<&'w str>,
     /// The folder it runs in.
     pub cwd: &'w Path,
     /// The unread messages it is summoned for, by id.
@@ -127,6 +180,9 @@ pub struct Resume {
     pub home: Home,
     /// The build whose `roles.toml` sets the effort and the servers of each role.
     pub build: Build,
+    /// The settings file each wake is given beside the user's own; without one a wake starts with the user's alone,
+    /// and while it does not exist none starts.
+    pub settings: Option<PathBuf>,
     /// The tool servers each wake is handed.
     pub servers: WakeServers,
     /// The watcher's environment, of which a wake keeps [`KEPT`].
@@ -136,17 +192,35 @@ pub struct Resume {
 }
 
 impl Resume {
+    /// The settings a wake of any session reads: the user's and those of [`Resume::settings`], none of the folder it
+    /// starts in, whose copy may be older. A file that is not there fails the wake: it holds the hooks and the refused
+    /// commands, and a session without them runs unguarded.
+    fn sources(&self) -> Result<Vec<OsString>, WakeError> {
+        match &self.settings {
+            Some(settings) => Sources(settings.clone())
+                .flags()
+                .map_err(|gone| WakeError::Failed(gone.to_string())),
+            None => Ok(Sources::of_user()),
+        }
+    }
+
     /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
     /// staff does not hold.
-    fn flags(&self, store: &ReadStore, session: &str) -> Result<Vec<OsString>, RosterError> {
-        let roster = Roster::of(store)?;
+    fn flags(
+        &self,
+        store: &ReadStore,
+        session: &str,
+    ) -> Result<Vec<OsString>, RosterError> {
+        let roster = store.roster()?;
         Ok(roster
             .by_session(session)
-            .map(|member| Profile::of(member, &self.build).argv(&self.home, &self.servers))
+            .map(|member| {
+                Profile::of(member, &self.build).argv(&self.home, &self.servers)
+            })
             .unwrap_or_default())
     }
 
-    /// Runs `wake` to its end and gives the conversation it continued in, which the next wake resumes. Its claude
+    /// Runs `wake` to its end and gives the conversation it ran in, which the next wake resumes. Its claude
     /// starts with the member's session profile, as `store`'s staff has it, and its prompt last; a roster that does not
     /// read fails the wake before any claude starts. `launched` hears the pid right after
     /// the spawn; its error stops the wake. A claude that refuses [`THINKING`] runs again without it.
@@ -156,34 +230,46 @@ impl Resume {
         wake: &Woken<'_>,
         launched: &mut dyn FnMut(u32) -> io::Result<()>,
     ) -> Result<Option<String>, WakeError> {
-        FileName::of(wake.member)
-            .ok_or_else(|| WakeError::Failed(format!("{:?} is no member id a wake prints under", wake.member)))?;
-        let flags = self
-            .flags(store, wake.member)
-            .map_err(|e| WakeError::Failed(format!("the session profile of {} did not read: {e}", wake.member)))?;
+        FileName::of(wake.member).ok_or_else(|| {
+            WakeError::Failed(format!(
+                "{:?} is no member id a wake prints under",
+                wake.member
+            ))
+        })?;
+        let flags = self.flags(store, wake.member).map_err(|e| {
+            WakeError::Failed(format!(
+                "the session profile of {} did not read: {e}",
+                wake.member
+            ))
+        })?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());
-        let mut argv: Vec<OsString> = [
-            "-p",
-            "--resume",
-            wake.claude,
-            "--model",
-            &self.model,
-            "--output-format",
-            "json",
-        ]
-        .map(OsString::from)
-        .into();
+        let goes_on = wake
+            .claude
+            .into_iter()
+            .flat_map(|claude| ["--resume", claude]);
+        let mut argv: Vec<OsString> = iter::once("-p")
+            .chain(goes_on)
+            .chain(["--model", &self.model, "--output-format", "json"])
+            .map(OsString::from)
+            .collect();
+        argv.extend(self.sources()?);
         argv.extend(flags);
-        let thinking: Vec<OsString> = THINKING.iter().map(OsString::from).chain([prompt.clone()]).collect();
-        let (mut code, mut error) = self.run(wake, &[argv.as_slice(), &thinking].concat(), launched)?;
+        let thinking: Vec<OsString> = THINKING
+            .iter()
+            .map(OsString::from)
+            .chain([prompt.clone()])
+            .collect();
+        let (mut code, mut error) =
+            self.run(wake, &[argv.as_slice(), &thinking].concat(), launched)?;
         if code != 0 && error.contains(&format!("option '{}", THINKING[0])) {
             tracing::warn!(
                 member = wake.member,
                 refused = %THINKING.join(" "),
                 "co_staff::wake::Resume::launch: claude refuses an option; waking the member without it"
             );
-            (code, error) = self.run(wake, &[argv.as_slice(), &[prompt]].concat(), launched)?;
+            (code, error) =
+                self.run(wake, &[argv.as_slice(), &[prompt]].concat(), launched)?;
         }
         let printed = Printed::of(&self.folder, wake.member).unwrap_or_default();
         if code != 0 || printed.is_error() {
@@ -204,7 +290,9 @@ impl Resume {
             .filter(|printed| !printed.is_empty())
             .ok_or(WakeError::Cut)?;
         if printed.is_error() {
-            let said = printed.result().unwrap_or_else(|| "an error with no result".to_owned());
+            let said = printed
+                .result()
+                .unwrap_or_else(|| "an error with no result".to_owned());
             return Err(WakeError::Failed(format!("claude: {said}")));
         }
         Ok(printed.session_id())
@@ -213,6 +301,34 @@ impl Resume {
     /// The tokens of context the member's last wake's last model call read.
     pub fn context(&self, member: &str) -> Option<u64> {
         Printed::of(&self.folder, member)?.context()
+    }
+
+    /// The context at which the conversation of the member whose session is `session` is compacted, by its role in
+    /// `store`; none where the settings name no size.
+    pub fn compacted_at(&self, store: &ReadStore, session: &str) -> Option<u64> {
+        let role = Resume::role(store, session)
+            .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: the member's role did not read"))
+            .ok()?;
+        self.compaction(role.as_deref())
+            .map(|compaction| compaction.at)
+    }
+
+    /// The role of the member whose session is `session`: the staff's, else a manager's where an open task names it one.
+    fn role(store: &ReadStore, session: &str) -> Result<Option<String>, DirectoryError> {
+        if let Some(member) = store.roster()?.by_session(session) {
+            return Ok(Some(member.role.clone()));
+        }
+        let manages = Directory::load(store)?.is_manager(session);
+        Ok(manages.then(|| MANAGER.to_owned()))
+    }
+
+    /// When the conversations of `role` are compacted; none, too, where the settings do not read, so a member still wakes.
+    fn compaction(&self, role: Option<&str>) -> Option<Compaction> {
+        self.build
+            .compaction(role)
+            .inspect_err(|error| tracing::warn!(%error, "co_staff::wake::Resume: no size to compact at was read"))
+            .ok()
+            .flatten()
     }
 
     /// Runs claude once with `argv`: its exit code, negative for a signal, and what it printed on standard error.
@@ -224,7 +340,8 @@ impl Resume {
     ) -> Result<(i32, String), WakeError> {
         let cannot = |e: io::Error| WakeError::Failed(format!("cannot run claude: {e}"));
         self.folder.make_own().map_err(cannot)?;
-        let out = File::create(self.folder.join(format!("{}.json", wake.member))).map_err(cannot)?;
+        let out = File::create(self.folder.join(format!("{}.json", wake.member)))
+            .map_err(cannot)?;
         let mut err = OpenOptions::new()
             .read(true)
             .write(true)
@@ -240,7 +357,8 @@ impl Resume {
             .stdout(out)
             .stderr(err.try_clone().map_err(cannot)?)
             .new_session();
-        WakeEnv::of(wake.member, self.env.iter().cloned()).apply(&mut command);
+        let window = self.compaction(None).map(|compaction| compaction.window);
+        WakeEnv::of(wake.member, window, self.env.iter().cloned()).apply(&mut command);
         let mut claude = Claude(command.spawn().map_err(cannot)?);
         if let Err(e) = launched(claude.0.id()) {
             claude.stop();
@@ -261,9 +379,14 @@ impl Resume {
             }
         }
         let status = claude.0.wait().map_err(cannot)?;
-        let code = status.code().or(status.signal().map(|signal| -signal)).unwrap_or(-1);
+        let code = status
+            .code()
+            .or(status.signal().map(|signal| -signal))
+            .unwrap_or(-1);
         let mut said = Vec::new();
-        err.rewind().and_then(|()| err.read_to_end(&mut said)).map_err(cannot)?;
+        err.rewind()
+            .and_then(|()| err.read_to_end(&mut said))
+            .map_err(cannot)?;
         Ok((code, String::from_utf8_lossy(&said).into_owned()))
     }
 }
@@ -297,7 +420,8 @@ pub(crate) struct FileName;
 impl FileName {
     /// `name`, when it is one.
     pub(crate) fn of(name: &str) -> Option<&str> {
-        (!name.is_empty() && !name.starts_with('.') && !name.contains('/')).then_some(name)
+        (!name.is_empty() && !name.starts_with('.') && !name.contains('/'))
+            .then_some(name)
     }
 }
 
@@ -361,7 +485,8 @@ impl<T> Field<T> {
 impl Printed {
     /// The result `member`'s wake printed into `folder`; none when it is missing, does not parse or is no object.
     fn of(folder: &Path, member: &str) -> Option<Printed> {
-        let raw = fs::read(folder.join(format!("{}.json", FileName::of(member)?))).ok()?;
+        let raw =
+            fs::read(folder.join(format!("{}.json", FileName::of(member)?))).ok()?;
         serde_json::from_slice(&raw).ok()
     }
 
@@ -381,7 +506,10 @@ impl Printed {
 
     /// What claude answered, when it is a text that is not empty.
     fn result(&self) -> Option<String> {
-        self.result.typed().filter(|result| !result.is_empty()).cloned()
+        self.result
+            .typed()
+            .filter(|result| !result.is_empty())
+            .cloned()
     }
 
     /// The conversation the run continued in.

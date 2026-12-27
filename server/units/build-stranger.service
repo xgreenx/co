@@ -1,0 +1,36 @@
+[Unit]
+Description=Makes the images of public projects without a recipe, one at a time
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Slice=build.slice
+ExecStart=/usr/bin/python3 -sEB /usr/local/lib/build-server/host/stranger.py
+User=stranger
+SupplementaryGroups=kvm
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/build-server/strangers
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# qemu narrows itself further with seccomp.
+SystemCallFilter=@system-service seccomp
+MemoryMax=14G
+# A job comes first.
+CPUWeight=10
+TasksMax=256
+LimitFSIZE=40G
+LimitCORE=0
+Restart=on-failure
+RestartSec=60

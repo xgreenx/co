@@ -1,0 +1,5 @@
+{
+  "language": "Solidity",
+  "sources": { "src/Vault.sol": { "urls": ["Vault.sol"] }, "lib/Own.sol": { "urls": ["lib/Own.sol"] } },
+  "settings": { "outputSelection": { "*": { "": ["ast"] } } }
+}

@@ -1,0 +1,29 @@
+[package]
+name = "co-growth"
+description = "A test's check that a piece of a program asks once for many things: what it asks for is counted at two sizes and held against a line that says what may grow, by how much and why."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 0
+
+[lib]
+test = false
+
+[dependencies]
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+
+[features]
+# Counts the queries that sqlx sends to Postgres, by the events it logs.
+sqlx = ["dep:tracing", "dep:tracing-subscriber"]
+
+[dev-dependencies]
+co-growth = { path = ".", features = ["sqlx"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

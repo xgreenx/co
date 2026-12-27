@@ -1,1 +1,0 @@
-- `msg.traffic` asked with `after` lists the open asks but for the old ones, which `older` counts. A page that holds the messages of the answer before reads far less.

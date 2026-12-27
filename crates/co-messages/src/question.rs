@@ -1,16 +1,42 @@
 //! A question of a task on the wire: a member asks it, the next role up its chain answers it or passes it on, and its
 //! task stays open until it ends.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::daemon::Route;
-use co_core::details::{Choice, Draft, Hold, Say};
-use co_core::{At, DecisionId, MemberName, QuestionId, REVIEWER, TaskId, WordId};
-use co_ledger::decisions::{RowName, RowNameError};
-use co_store::called::{called, names};
-use co_store::raised::TaskQuestions;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    DecisionId,
+    MemberName,
+    QuestionId,
+    REVIEWER,
+    TaskId,
+    WordId,
+    daemon::Route,
+    details::{
+        Choice,
+        Draft,
+        Hold,
+        Say,
+    },
+};
+use co_ledger::decisions::{
+    RowName,
+    RowNameError,
+};
+use co_store::{
+    called::{
+        called,
+        names,
+    },
+    raised::TaskQuestions,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::messages::record::MessageId;
 
@@ -149,6 +175,9 @@ pub struct Asking {
     /// What the owner needs beside the question; for one that goes to the owner alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<Box<Draft>>,
+    /// The open items of the owner's list that the asker read and that ask something else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlike: Vec<u32>,
     /// Whether the task's other moves wait for the answer. A daemon older than this field refuses a question with it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blocks: bool,
@@ -208,6 +237,14 @@ pub enum Reply {
         /// The answer the manager recommends, where it is not the asker's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         recommend: Option<Say>,
+        /// The open items of the owner's list that the caller read and that ask something else.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        unlike: Vec<u32>,
+    },
+    /// Ends it with an item of the owner's list that asks the same: its asker and who needs it hear that item's answer.
+    Same {
+        /// The item.
+        item: u32,
     },
     /// Ends it with a decision the owner took elsewhere since it was asked; a manager's alone.
     Decision {

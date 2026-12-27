@@ -1,6 +1,7 @@
 //! The task store, with one writer per file: the logs, the tasks and roster folded from them, the rows of a plan, the
-//! board and the review queue over those, the index the daemon looks tasks up in, and the publisher of its commits to
-//! origin.
+//! board and the review queue over those, the index the daemon looks tasks up in, a list of
+//! things by their ids, and the publisher of its commits to origin;
+//! and the settings that a service takes anew.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -13,9 +14,14 @@
 )]
 
 pub mod board;
+pub mod by_id;
 pub mod called;
+pub mod goal;
+pub mod hooks;
 pub mod index;
+pub mod large_row;
 pub mod log;
+pub mod order;
 pub mod origin;
 pub mod page;
 mod plan;
@@ -23,12 +29,53 @@ pub mod publish;
 pub mod queue;
 pub mod raised;
 pub mod roster;
+pub mod settings;
+pub mod spec;
+pub mod stamp;
+pub mod steps;
 pub mod store;
 pub mod task;
 mod template;
 
 pub use plan::{
-    Became, Cell, Given, HandState, Label, Need, Needed, NoOwner, Ordered, Outside, OwnerCell, Plan, Row, RowState,
-    Split, Stands, TableLine, Typed, Ungiven, Unstated, Untyped, Wait, Waits, What, unmarked,
+    DROPPED,
+    Label,
+    Lacks,
+    LastPlanned,
+    Need,
+    Needed,
+    NewCell,
+    NewCellError,
+    Next,
+    NoOwner,
+    OffScale,
+    Outside,
+    OwnerCell,
+    OwnerWords,
+    Plain,
+    Plan,
+    Points,
+    Requested,
+    Row,
+    RowChange,
+    RowError,
+    RowRequest,
+    RowState,
+    Served,
+    Share,
+    ShareError,
+    Stage,
+    Stands,
+    Stood,
+    TableLine,
+    Typed,
+    Untyped,
+    Wait,
+    Waits,
+    What,
+    unmarked,
 };
-pub use template::{Template, TemplateError};
+pub use template::{
+    Template,
+    TemplateError,
+};

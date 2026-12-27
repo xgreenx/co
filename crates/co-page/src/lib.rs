@@ -15,7 +15,9 @@ pub mod day;
 pub mod decisions;
 pub mod deploys;
 pub mod disk;
+pub mod features;
 pub mod follow;
+pub mod gripes;
 pub mod history;
 pub mod link;
 pub mod look;
@@ -27,15 +29,31 @@ pub mod notes;
 pub mod place;
 pub mod plans;
 mod reader;
+pub use reader::HiddenTasks;
 pub mod roles;
 pub mod rows;
 pub mod runs;
 pub mod seen;
-pub mod steps;
+pub mod stream;
 pub mod stumble;
 pub mod switches;
+pub mod table;
 pub mod talk;
 pub mod tasks;
 pub mod waits;
 pub mod wishes;
 pub mod written;
+
+use co_core::TaskId;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+/// Which task's: the question of a route about one task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OneTask {
+    /// The task.
+    pub task: TaskId,
+}

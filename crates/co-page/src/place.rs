@@ -1,17 +1,30 @@
 //! Where an entry stands in a talk or in the history of a task.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::mem;
-use std::str::FromStr;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    mem,
+    str::FromStr,
+};
 
-use co_core::{At, DecisionId, PullRequestRef, Refusal, WordId};
+use co_core::{
+    At,
+    DecisionId,
+    PullRequestRef,
+    Refusal,
+    WordId,
+};
 use co_ledger::Day;
 use co_messages::messages::record::MessageId;
-use jiff::Timestamp;
-use jiff::civil::DateTime;
-use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    civil::DateTime,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 /// An entry's key in the order of its talk or history: its moment in UTC, then its number in the log it comes from. No
@@ -47,14 +60,15 @@ const ITEM: &str = "item-";
 /// What stands before a note's.
 const NOTE: &str = "note-";
 
-/// A part of a talk or history, cut by [`Place::part`].
-pub(crate) struct Part<E> {
-    /// What it shows, the newest first.
-    pub(crate) entries: Vec<E>,
-    /// The `before` of the part that goes on below it; none where nothing more is shown.
-    pub(crate) next: Option<Place>,
-    /// How many entries it passed over.
-    pub(crate) hidden: usize,
+/// A part of a talk or of a task's history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartOf<E> {
+    /// Its entries, the newest first.
+    pub entries: Vec<E>,
+    /// The `before` of the ask that goes on where this part ends; none at the first entry.
+    pub next: Option<Place>,
+    /// How many more entries this part has that the page may not show.
+    pub hidden: usize,
 }
 
 /// A text that is no place.
@@ -97,9 +111,9 @@ impl Place {
         before: Option<&Place>,
         most: usize,
         mut show: impl FnMut(&Place, T) -> Result<Option<E>, Refusal>,
-    ) -> Result<Part<E>, Refusal> {
+    ) -> Result<PartOf<E>, Refusal> {
         let below = |place: &Place| before.is_none_or(|before| place < before);
-        let mut part = Part {
+        let mut part = PartOf {
             entries: Vec::new(),
             next: None,
             hidden: 0,

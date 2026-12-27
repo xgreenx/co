@@ -1,23 +1,45 @@
 //! How the checks of a PR's head stand.
 
-use std::collections::HashSet;
-use std::hash::Hash;
+use std::{
+    collections::HashSet,
+    hash::Hash,
+};
 
-use co_core::{At, Sha};
-use indexmap::{IndexMap, IndexSet};
+use co_core::{
+    At,
+    Sha,
+};
+use indexmap::{
+    IndexMap,
+    IndexSet,
+};
 use serde::Deserialize;
 
-use crate::github::actions::RunStatus;
-use crate::github::graphql::{Author, Fragment, Nodes, PR_BATCH};
-use crate::github::login::Login;
-use crate::github::pull_request::{Ci, HeadCheck};
-use crate::github::reader::Reader;
-use crate::github::stamp::Stamp;
-use crate::github::state::RollupState;
+use crate::github::{
+    actions::RunStatus,
+    graphql::{
+        Author,
+        Fragment,
+        Nodes,
+        PR_BATCH,
+    },
+    login::Login,
+    pull_request::{
+        Ci,
+        HeadCheck,
+    },
+    reader::Reader,
+    stamp::Stamp,
+    state::RollupState,
+};
 
 mod rollup;
 
-use rollup::{Context, Rollup, status};
+use rollup::{
+    Context,
+    Rollup,
+    status,
+};
 
 /// One PR of `checks.graphql`.
 #[derive(Debug, Deserialize)]
@@ -79,7 +101,8 @@ struct CheckedNode {
 struct CheckedCommit {
     oid: Sha,
     status_check_rollup: Option<Rollup>,
-    check_suites: Option<Nodes<Started>>,
+    /// GitHub leaves one empty that it can't tell of yet, as right after a push.
+    check_suites: Option<Nodes<Option<Started>>>,
 }
 
 /// A suite of the commit, by the workflow that runs it; none for another app's, which may never run a check.
@@ -115,10 +138,15 @@ impl CheckedCommit {
             .map(Rollup::newest)
             .unwrap_or_default();
         let mut newest = IndexMap::new();
-        for suite in self.check_suites.iter().flat_map(|suites| &suites.nodes) {
-            let Some(run) = &suite.workflow_run else { continue };
+        let suites = self.check_suites.iter().flat_map(|suites| &suites.nodes);
+        for suite in suites.flatten() {
+            let Some(run) = &suite.workflow_run else {
+                continue
+            };
             let made = |suite: &Started| suite.created_at.map(|stamp| stamp.0);
-            let held = newest.entry((&run.event, &run.workflow.id)).or_insert((suite, run));
+            let held = newest
+                .entry((&run.event, &run.workflow.id))
+                .or_insert((suite, run));
             if made(suite) >= made(held.0) {
                 *held = (suite, run);
             }
@@ -126,7 +154,10 @@ impl CheckedCommit {
         if newest.is_empty() {
             let last = contexts.iter().filter_map(|context| context.ended()).max();
             let fresh = last.is_some_and(|last| now < Ci::settled(last));
-            return fresh.then(|| Ci::FIRST_WORKFLOW.to_owned()).into_iter().collect();
+            return fresh
+                .then(|| Ci::FIRST_WORKFLOW.to_owned())
+                .into_iter()
+                .collect();
         }
         let goes_on = |id: &str| {
             let mut own = contexts
@@ -136,13 +167,25 @@ impl CheckedCommit {
         };
         newest
             .into_values()
-            .filter(|(suite, _)| suite.status != Some(RunStatus::Completed) && !goes_on(&suite.id))
+            .filter(|(suite, _)| {
+                suite.status != Some(RunStatus::Completed) && !goes_on(&suite.id)
+            })
             .map(|(_, run)| format!("workflow {}", run.workflow.name))
             .collect()
     }
 }
 
 impl ChecksRaw {
+    /// Whether GitHub tells of each suite of its head: one it leaves empty may be a workflow that goes on.
+    pub(crate) fn tells_all(&self) -> bool {
+        let suites = self
+            .head
+            .nodes
+            .iter()
+            .flat_map(|node| &node.commit.check_suites);
+        suites.flat_map(|suites| &suites.nodes).all(Option::is_some)
+    }
+
     /// The id of each check run of its head that failed and that no later run took over.
     pub(crate) fn failed_runs(&self) -> impl Iterator<Item = &str> {
         let rollups = self
@@ -164,8 +207,14 @@ impl Fragment for ChecksRaw {
 }
 
 /// Names in their first order, each once.
-fn first_of_each<N: Eq + Hash + Into<String>>(names: impl Iterator<Item = N>) -> Vec<String> {
-    names.collect::<IndexSet<_>>().into_iter().map(Into::into).collect()
+fn first_of_each<N: Eq + Hash + Into<String>>(
+    names: impl Iterator<Item = N>,
+) -> Vec<String> {
+    names
+        .collect::<IndexSet<_>>()
+        .into_iter()
+        .map(Into::into)
+        .collect()
 }
 
 impl Ci {
@@ -176,13 +225,16 @@ impl Ci {
         let rollup = commit.status_check_rollup.as_ref();
         let to_come = commit.to_come(now);
         let state = match rollup.and_then(Rollup::state) {
-            None | Some(RollupState::Success) if !to_come.is_empty() => Some(RollupState::Pending),
+            None | Some(RollupState::Success) if !to_come.is_empty() => {
+                Some(RollupState::Pending)
+            }
             state => state,
         };
         let contexts = rollup.map(Rollup::newest).unwrap_or_default();
         let runs = || contexts.iter().copied();
         let refused = |c: &Context| c.run().is_some_and(|run| refused.contains(run));
-        let failed_itself = |name: &str| runs().any(|c| c.name() == name && c.failed() && !c.cancelled());
+        let failed_itself =
+            |name: &str| runs().any(|c| c.name() == name && c.failed() && !c.cancelled());
         let failed = || {
             let ran = runs().filter(|c| c.failed() && !refused(c));
             ran.filter_map(Context::ended)
@@ -194,7 +246,10 @@ impl Ci {
             failing: first_of_each(runs().filter(|c| c.failed()).map(Context::name)),
             refused: first_of_each(runs().filter(|c| refused(c)).map(Context::name)),
             failed: failed().min(),
-            last_owed: runs().filter(|c| !refused(c)).filter_map(Context::owed).max(),
+            last_owed: runs()
+                .filter(|c| !refused(c))
+                .filter_map(Context::owed)
+                .max(),
             cancelled: first_of_each(
                 runs()
                     .filter(|c| c.cancelled())

@@ -1,12 +1,21 @@
 //! What a member's `co agent` jobs spent, from the log each job adds its line to.
 
-use std::collections::BTreeMap;
-use std::thread;
+use std::{
+    collections::BTreeMap,
+    fs,
+    thread,
+};
 
 use co_usage::tokens::round4;
 use jiff::Timestamp;
 
-use crate::fixture::{Company, Line, Log, co, job};
+use crate::fixture::{
+    Company,
+    Line,
+    Log,
+    co,
+    job,
+};
 
 /// local_d's own turn on its task, 5,000 input tokens on 2026-11-01.
 fn company() -> Company {
@@ -36,11 +45,17 @@ fn a_members_jobs_count_apart_from_its_own_session_and_on_the_day_each_ended() {
         (document.jobs["local_s"].input, document.jobs["local_s"].usd),
         (9, 0.005)
     );
-    assert_eq!((&document.tasks, &document.untied), (&without.tasks, &without.untied));
+    assert_eq!(
+        (&document.tasks, &document.untied),
+        (&without.tasks, &without.untied)
+    );
     assert_eq!(
         document.days,
         BTreeMap::from([
-            ("2026-11-01".to_owned(), round4(without.days["2026-11-01"] + 0.02)),
+            (
+                "2026-11-01".to_owned(),
+                round4(without.days["2026-11-01"] + 0.02)
+            ),
             ("2026-11-02".to_owned(), 0.015),
         ])
     );
@@ -89,7 +104,10 @@ fn a_running_tally_counts_a_job_as_it_ends_and_a_restarted_one_keeps_it() {
     company.ran("local_d", &job("2026-11-01T12:00:00Z", 700, 0.02));
     let tally = company.tally();
     tally.first_pass();
-    assert_eq!(tally.answer(&co(), Timestamp::UNIX_EPOCH).jobs["local_d"].input, 700);
+    assert_eq!(
+        tally.answer(&co(), Timestamp::UNIX_EPOCH).jobs["local_d"].input,
+        700
+    );
 
     company.ran("local_d", &job("2026-11-01T12:05:00Z", 80, 0.01));
     let after = tally.answer(&co(), Timestamp::UNIX_EPOCH);
@@ -109,6 +127,20 @@ fn a_line_that_is_no_job_counts_nothing_and_the_next_job_does() {
     company.ran("local_d", &job("2026-11-01T12:05:00Z", 80, 0.01));
 
     assert_eq!(company.answer(&co()).jobs["local_d"].input, 780);
+}
+
+/// Breaks: read the new folder alone; or add to the old one.
+#[test]
+fn jobs_of_an_older_version_count_where_they_lie() {
+    let company = company();
+    let jobs = company.places().jobs;
+    let [before, _] = jobs.logs("local_d");
+    Log(before.clone()).write(&[job("2026-11-01T12:00:00Z", 700, 0.02)]);
+    let held = fs::read(&before).expect("the old log");
+    company.ran("local_d", &job("2026-11-01T12:05:00Z", 80, 0.01));
+
+    assert_eq!(company.answer(&co()).jobs["local_d"].input, 780);
+    assert_eq!(fs::read(&before).expect("the old log"), held);
 }
 
 #[test]

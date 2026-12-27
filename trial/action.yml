@@ -1,0 +1,19 @@
+name: Trial
+description: Tries a change as the versions that may serve would try it before they install it, as the project's trial.toml says.
+
+inputs:
+  do:
+    description: >-
+      `versions` before any code of the change runs: it asks GitHub for what each version brings. `try` once the program is
+      built: it runs the project's command on that.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DO: ${{ inputs.do }}
+        # The change's own code runs in `try`, and gets no token.
+        GH_TOKEN: ${{ inputs.do == 'versions' && github.token || '' }}
+      run: python3 -I "$GITHUB_ACTION_PATH/trial.py" "$DO" "$RUNNER_TEMP/versions"

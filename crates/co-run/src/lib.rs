@@ -10,18 +10,103 @@
     clippy::unwrap_used
 )]
 
-mod ask;
+mod away;
+mod builds;
+mod cache;
+mod copies;
 mod entry;
+mod in_turn;
 mod lanes;
+mod lent;
+mod package;
 mod parts;
+mod programs;
+mod quiet;
+mod room;
 mod runs;
+mod silent;
 mod tree;
 mod turn;
 
-pub use ask::Goes;
-pub use entry::{End, Entry, Out, Shut, State, What};
-pub use lanes::{Ci, Front, Lane, Lanes, NamedTests, Places};
+pub use away::{
+    Away,
+    Branches,
+    GITHUB,
+    Goes,
+    Host,
+    Hosted,
+    JOB,
+    Job,
+    Leaves,
+    Look,
+    Machine,
+    Parcel,
+    Reach,
+    Relayed,
+    Search,
+    Sends,
+    Stays,
+    Tests,
+    Whole,
+};
+pub use builds::PastBuilds;
+pub use cache::{
+    CachePort,
+    Listener,
+    SlowServer,
+};
+pub use copies::{
+    Copies,
+    CopyError,
+};
+pub use entry::{
+    End,
+    Entry,
+    Out,
+    Shut,
+    State,
+    What,
+};
+pub use in_turn::{
+    Heard,
+    InTurn,
+};
+pub use lanes::{
+    Ci,
+    CommandLine,
+    Front,
+    Lane,
+    Lanes,
+    NamedTests,
+    Places,
+    ProgramRun,
+};
+pub use lent::{
+    LentError,
+    LentRepo,
+};
 pub use parts::Parts;
-pub use runs::{GRACE, Over, Place, Runs, RunsError, Seen, Standing};
-pub use tree::{Files, TreeError};
-pub use turn::{Follow, Stop, Turn, TurnError};
+pub use quiet::Quiet;
+pub use room::RoomError;
+pub use runs::{
+    GRACE,
+    HostedEnd,
+    Over,
+    Place,
+    Runs,
+    RunsError,
+    Seen,
+    Standing,
+    USUAL_BACK,
+};
+pub use tree::{
+    Files,
+    TreeError,
+};
+pub use turn::{
+    Follow,
+    Starts,
+    Stop,
+    Turn,
+    TurnError,
+};

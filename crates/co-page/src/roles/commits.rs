@@ -1,11 +1,25 @@
 //! What the roles' answer reads of git, kept: a commit never changes, so each is read once.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Sha, Whole as _};
-use co_roles::roles::{Catalog, Change, Committed, PersonalityError, TaskPin};
+use co_core::{
+    Sha,
+    Whole as _,
+};
+use co_roles::roles::{
+    Catalog,
+    Change,
+    Committed,
+    PersonalityError,
+    TaskPin,
+};
 
 /// The commits that were read, those that are asked for now alone.
 #[derive(Default)]
@@ -60,7 +74,9 @@ impl Commits {
         if !new.is_empty() {
             let read = TaskPin::committed(root, &new)?;
             let read = new.into_iter().zip(read);
-            kept.extend(read.filter_map(|(pin, read)| Some((pin.commit, Arc::new(read.ok()?)))));
+            kept.extend(
+                read.filter_map(|(pin, read)| Some((pin.commit, Arc::new(read.ok()?)))),
+            );
         }
         self.pins.lock().whole().clone_from(&kept);
         Ok(kept)

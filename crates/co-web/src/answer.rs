@@ -1,15 +1,25 @@
 //! What the server answers.
 
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    fmt,
+    sync::Arc,
+};
 
 use co_core::Sha;
-use co_messages::files::{Stored, StoredAs as _};
+use co_messages::files::{
+    Stored,
+    StoredAs as _,
+};
 use serde::Serialize;
 
-use crate::body::Body;
-use crate::question::{NoAnswer, json};
-use crate::web_page::File;
+use crate::{
+    body::Body,
+    question::{
+        NoAnswer,
+        json,
+    },
+    web_page::File,
+};
 
 /// What a page of this site may do: it loads from this server alone, draws the pictures it fetched itself, and stands in
 /// no frame.
@@ -144,22 +154,37 @@ impl Answer {
                 more.push_str(&told.to_string());
                 let packed = if gzip { text.gzip() } else { None };
                 more.extend(packed.map(|_| "Content-Encoding: gzip\r\n"));
-                ("200 OK", "application/json", packed.unwrap_or(text.plain()).to_vec())
+                (
+                    "200 OK",
+                    "application/json",
+                    packed.unwrap_or(text.plain()).to_vec(),
+                )
             }
             Answer::AtDoor { json, cookies } => {
                 more.extend(cookies.iter().map(|set| format!("Set-Cookie: {set}\r\n")));
                 ("200 OK", "application/json", json.into_bytes())
             }
             Answer::Commit(commit) => ("200 OK", "text/plain", commit.as_str().into()),
-            Answer::Without(reason @ NoAnswer::Unfit) => {
-                ("400 Bad Request", "text/plain", reason.to_string().into_bytes())
-            }
+            Answer::Without(reason @ NoAnswer::Unfit) => (
+                "400 Bad Request",
+                "text/plain",
+                reason.to_string().into_bytes(),
+            ),
             Answer::Without(
-                reason @ (NoAnswer::Refused | NoAnswer::Silent | NoAnswer::NotKept | NoAnswer::Unheard),
-            ) => ("502 Bad Gateway", "text/plain", reason.to_string().into_bytes()),
-            Answer::Without(reason @ (NoAnswer::Full | NoAnswer::Arriving)) => {
-                ("503 Service Unavailable", "text/plain", reason.to_string().into_bytes())
-            }
+                reason @ (NoAnswer::Refused
+                | NoAnswer::Silent
+                | NoAnswer::NotKept
+                | NoAnswer::Unheard),
+            ) => (
+                "502 Bad Gateway",
+                "text/plain",
+                reason.to_string().into_bytes(),
+            ),
+            Answer::Without(reason @ (NoAnswer::Full | NoAnswer::Arriving)) => (
+                "503 Service Unavailable",
+                "text/plain",
+                reason.to_string().into_bytes(),
+            ),
             Answer::Without(reason @ NoAnswer::NoRoom) => (
                 "507 Insufficient Storage",
                 "text/plain",

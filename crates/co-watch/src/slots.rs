@@ -1,6 +1,9 @@
 //! The connections a listener serves at once.
 
-use std::sync::{Condvar, Mutex};
+use std::sync::{
+    Condvar,
+    Mutex,
+};
 
 use co_core::Whole as _;
 
@@ -25,7 +28,10 @@ impl Slots {
     pub fn take(&self) -> (Slot<'_>, bool) {
         let open = self.open.lock().whole();
         let waited = *open >= self.max;
-        let mut open = self.freed.wait_while(open, |open| *open >= self.max).whole();
+        let mut open = self
+            .freed
+            .wait_while(open, |open| *open >= self.max)
+            .whole();
         *open += 1;
         (Slot(self), waited)
     }

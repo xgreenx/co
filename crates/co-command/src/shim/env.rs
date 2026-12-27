@@ -1,8 +1,12 @@
 //! The environment the shim runs gh with.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{
+    OsStr,
+    OsString,
+};
 
 use co_core::Env;
+use co_github::LoginFile as _;
 
 /// What gh would hand the token to, or send it with: a pager, an editor, a browser, a forced terminal, another host,
 /// another folder of settings.
@@ -52,6 +56,7 @@ impl ShimEnv for Env {
         self.0
             .retain(|name, _| !GH_SPAWNS.iter().any(|n| name == OsStr::new(n)));
         self.0.extend(inert());
+        self = self.past_closed_login();
         self.0
             .insert(OsString::from(NESTED), OsString::from(nested.to_string()));
         match token {

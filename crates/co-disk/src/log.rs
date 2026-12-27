@@ -1,14 +1,31 @@
 //! What the runs did: a file of JSON lines, each on the disk before the step it names.
 
-use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, Write as _};
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    path::PathBuf,
+};
 
-use co_core::{At, IfThere as _};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    IfThere as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::look::{KindName, Stay};
+use crate::look::{
+    KindName,
+    Stay,
+};
 use co_docker::GaveBack;
 
 /// The file.
@@ -209,7 +226,9 @@ impl RunLog {
                 }
                 Record::Stays { kind, stay } => ran.stays.push(Kept { kind, stay }),
                 Record::Docker(gave) => ran.docker = Some(gave),
-                Record::Ended { at, free } => (ran.ended, ran.free_after) = (Some(at), Some(free)),
+                Record::Ended { at, free } => {
+                    (ran.ended, ran.free_after) = (Some(at), Some(free))
+                }
             }
         }
         Ok(last)
@@ -219,8 +238,14 @@ impl RunLog {
 impl Ran {
     fn count(&mut self, kind: KindName, bytes: u64) {
         match self.went.iter_mut().find(|gone| gone.kind == kind) {
-            Some(gone) => (gone.things, gone.bytes) = (gone.things + 1, gone.bytes + bytes),
-            None => self.went.push(Gone { kind, things: 1, bytes }),
+            Some(gone) => {
+                (gone.things, gone.bytes) = (gone.things + 1, gone.bytes + bytes)
+            }
+            None => self.went.push(Gone {
+                kind,
+                things: 1,
+                bytes,
+            }),
         }
     }
 }

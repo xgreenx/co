@@ -1,20 +1,58 @@
 //! `page.day`: what happened in the company's tasks since a moment, or in one of them since it was opened.
 
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::{
+    borrow::Cow,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
 use co_core::{
-    Assigned, At, Body, Created, Decision, Event, MemberName, Moved, Orbit, PrLinked, PrSettled, PrState,
-    PullRequestRef, Refusal, Repo, Resolved, RowMoved, StepTaken, Taken, TaskId, Verdict,
+    Assigned,
+    At,
+    Body,
+    ChangeName,
+    Created,
+    Decision,
+    Event,
+    MemberName,
+    Moved,
+    Orbit,
+    PrLinked,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Resolved,
+    RowMoved,
+    StepTaken,
+    Taken,
+    TaskId,
+    Verdict,
+    daemon::{
+        Route,
+        Serves,
+    },
 };
 use co_messages::members::KeptStaff;
-use co_shown::{Line, Screens};
+use co_shown::{
+    Line,
+    Screens,
+};
 use co_store::task::Task;
-use serde::{Deserialize, Serialize};
+use indexmap::IndexMap;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::reader::{Links as _, Reader};
+use crate::reader::{
+    Links as _,
+    Reader,
+};
 
 /// `page.day`: the tasks' events, oldest first.
 pub struct DayRoute;
@@ -145,7 +183,8 @@ impl Serves for Days {
     fn serve(&self, ask: Ask) -> Result<Day, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         self.staff.read(|index, _| {
-            let asked = |id: &str| ask.task.as_ref().is_none_or(|task| task.as_str() == id);
+            let asked =
+                |id: &str| ask.task.as_ref().is_none_or(|task| task.as_str() == id);
             let tasks: Vec<Logged> = index
                 .tasks()
                 .filter(|task| asked(&task.id))
@@ -158,11 +197,17 @@ impl Serves for Days {
                 .collect();
             events.sort_by_key(|(_, event)| event.at);
             let (events, next) = reader.shown(&events);
-            let told: BTreeSet<&TaskId> = events.iter().map(|event| &event.task).collect();
+            let told: BTreeSet<&TaskId> =
+                events.iter().map(|event| &event.task).collect();
             let titles = tasks
                 .iter()
                 .filter(|logged| told.contains(&logged.task))
-                .filter_map(|logged| Some((logged.task.clone(), reader.line(logged.title, &logged.repos)?)))
+                .filter_map(|logged| {
+                    Some((
+                        logged.task.clone(),
+                        reader.line(logged.title, &logged.repos)?,
+                    ))
+                })
                 .collect();
             Day {
                 events,
@@ -179,6 +224,8 @@ struct Logged<'t> {
     task: TaskId,
     title: &'t str,
     repos: Vec<Repo>,
+    /// The pull requests it links.
+    links: &'t IndexMap<ChangeName, String>,
     events: &'t [Event],
 }
 
@@ -188,6 +235,7 @@ impl<'t> Logged<'t> {
             task: task.id.parse().ok()?,
             title: &task.title,
             repos: task.repos(),
+            links: &task.prs,
             events: &task.events,
         })
     }
@@ -211,7 +259,15 @@ impl Reader {
     /// `event` of `logged`; none for a kind the page draws nowhere, and for an event with any field, a verdict's note
     /// too, or a member's name in it that names what the page never shows.
     fn happened(&self, logged: &Logged, event: &Event) -> Option<Happened> {
-        let Logged { task, repos, .. } = logged;
+        let Logged {
+            task, repos, links, ..
+        } = logged;
+        // The task that links a request tells of its end; one whose rows went into it does not tell it again.
+        if let Body::PrSettled(settled) = &event.body
+            && !links.contains_key(&settled.url)
+        {
+            return None;
+        }
         let (did, texts) = self.did(&event.body, repos)?;
         let by = self.member(&event.session);
         let to = match &did {
@@ -238,10 +294,18 @@ impl Reader {
 
     /// What `body`, of a task in `repos`, says was done, with every text it holds. Each kind names all its fields, so a
     /// new one does not build before somebody says whether it holds a text.
-    fn did<'e>(&self, body: &'e Body, repos: &[Repo]) -> Option<(Did, Vec<Cow<'e, str>>)> {
+    fn did<'e>(
+        &self,
+        body: &'e Body,
+        repos: &[Repo],
+    ) -> Option<(Did, Vec<Cow<'e, str>>)> {
         Some(match body {
             Body::Created(created) => {
-                let Created { title, repos: named } = &**created;
+                let Created {
+                    title,
+                    repos: named,
+                    ..
+                } = &**created;
                 let texts = named.iter().map(String::as_str).chain([title.as_str()]);
                 (Did::Created, texts.map(Cow::from).collect())
             }
@@ -265,12 +329,20 @@ impl Reader {
             }
             Body::PrLinked(linked) => {
                 let PrLinked { url, author: _ } = &**linked;
-                (Did::Linked { pr: url.clone() }, vec![Cow::Owned(url.to_string())])
+                (
+                    Did::Linked {
+                        pr: url.pull_request()?.clone(),
+                    },
+                    vec![Cow::Owned(url.to_string())],
+                )
             }
             Body::PrSettled(settled) => {
                 let PrSettled { url, state } = &**settled;
-                let (pr, state) = (url.clone(), *state);
-                (Did::Settled { pr, state }, vec![Cow::Owned(url.to_string())])
+                let (pr, state) = (url.pull_request()?.clone(), *state);
+                (
+                    Did::Settled { pr, state },
+                    vec![Cow::Owned(url.to_string())],
+                )
             }
             Body::Verdict(verdict) => {
                 let Verdict {
@@ -279,6 +351,7 @@ impl Reader {
                     note,
                     checks,
                     findings,
+                    back,
                     sha: _,
                     role: _,
                     required: _,
@@ -290,15 +363,22 @@ impl Reader {
                     since_bytes: _,
                     unled: _,
                     beside: _,
+                    lifts: _,
+                    taken: _,
                 } = &**verdict;
                 let did = Did::Judged {
                     pr: subject.pull_request().cloned(),
                     decision: *decision,
                 };
-                let found = findings.iter().flat_map(|tags| [&tags.place, &tags.rule, &tags.text]);
-                let texts = [note].into_iter().chain(checks).chain(found);
+                let found = findings
+                    .iter()
+                    .flat_map(|tags| [&tags.place, &tags.rule, &tags.text]);
+                let texts = [note].into_iter().chain(checks).chain(found).chain(back);
                 let subject = Cow::Owned(subject.to_string());
-                (did, texts.map(|text| text.into()).chain([subject]).collect())
+                (
+                    did,
+                    texts.map(|text| text.into()).chain([subject]).collect(),
+                )
             }
             Body::Taken(taken) => {
                 let Taken {
@@ -308,6 +388,7 @@ impl Reader {
                     row,
                     repos: named,
                     word: _,
+                    said: _,
                 } = &**taken;
                 let texts = [row].into_iter().chain(named).map(Cow::from).collect();
                 (
@@ -350,9 +431,20 @@ impl Reader {
             | Body::Paused(_)
             | Body::Resumed(_)
             | Body::Unplaced(_)
+            | Body::RowCancelled(_)
+            | Body::LookOpened(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookGiven(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
+            | Body::ShapeAsked(_)
+            | Body::ShapeSettled(_)
+            | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)
             | Body::KeptBack(_)
+            | Body::Needed(_)
             | Body::Chatted(_)
             | Body::Told(_)
             | Body::Joined(_)
@@ -361,7 +453,18 @@ impl Reader {
             | Body::Learned(_)
             | Body::PrOutside(_)
             | Body::PrRow(_)
+            | Body::PrRowLeft(_)
+            | Body::PrJoined(_)
+            | Body::PrMends(_)
+            | Body::PushLetGo(_)
+            | Body::PushCounts(_)
+            | Body::PrLook(_)
+            | Body::PrHelped(_)
+            | Body::ChangeOpened(_)
+            | Body::ChangeShown(_)
+            | Body::RowsDesigned(_)
             | Body::Published(_)
+            | Body::RunOver(_)
             | Body::PrHeld(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_)
@@ -380,9 +483,13 @@ impl Reader {
             | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::Finished(_)
+            | Body::ReviewsJudged(_)
             | Body::Left(_)
             | Body::LastRows(_)
-            | Body::PieceNamed(_) => return None,
+            | Body::PieceNamed(_)
+            | Body::PlanSplit(_)
+            | Body::NewsNamed(_)
+            | Body::FeatureSaid(_) => return None,
         })
     }
 }

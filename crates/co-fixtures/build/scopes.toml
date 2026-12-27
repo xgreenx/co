@@ -1,9 +1,26 @@
+# What a change touches, such as SQL, a lock or a stored shape: each scope names its files and the added or removed
+# lines that tell it.
+
 # What a change touches, told by the lines it adds or removes.
 skip = ['(^|/)tests/']
 comment = '^\s*//'
 tests = ['^\s*#\[cfg\(test\)\]']
 
+# An item that somebody outside can use: one in the source of a library that a Rust package publishes. `library` reads the
+# nearest Cargo.toml above the file at the head: a program, or a package with `publish = false`, holds none.
 [[scope]]
 name = "public-item"
 files = ['\.rs$']
-added = ['^\s*pub fn (?P<name>\w+)']
+library = true
+added = ['^\s*pub (?:(?:async|const|unsafe) )*(?:fn|struct|enum|trait|type|static|union) (?P<name>\w+)']
+
+# The same for TypeScript and for Python, where a name that begins with `_` is the module's own:
+# [[scope]]
+# name = "exported"
+# files = ['\.tsx?$']
+# added = ['^export (async )?(function|const|class|interface|type) (?P<name>\w+)']
+#
+# [[scope]]
+# name = "module-function"
+# files = ['\.py$']
+# added = ['^(async )?def (?P<name>[a-z]\w*)']

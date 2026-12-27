@@ -1,24 +1,67 @@
 //! What a merge line gives the owner to press, once nothing but the owner's own word is missing to the merge.
 
-use co_core::details::{Choice, Details, His, Say};
-use co_core::{At, PrState, PullRequestRef, Refusal, Ruling, Sha, TaskId};
-use co_github::{GitHub, MergeStatus, RequiredChecks};
-use co_messages::button::fixed::Look;
-use co_messages::button::{Buttons, Shown};
-use co_messages::messages::record::MergeLine;
-use co_messages::msg::merge::{Offer, Whose};
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Ruling,
+    Sha,
+    TaskId,
+    details::{
+        Choice,
+        Details,
+        His,
+        Say,
+    },
+};
+use co_github::{
+    GitHub,
+    MergeStatus,
+    RequiredChecks,
+};
+use co_messages::{
+    button::{
+        Buttons,
+        Shown,
+        fixed::Look,
+    },
+    messages::record::MergeLine,
+    msg::merge::{
+        Offer,
+        Whose,
+    },
+};
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, StopKind};
-use crate::plain::Plain as _;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    merge::{
+        Files,
+        HeadFiles,
+        MergeRequest,
+        StopKind,
+    },
+    plain::Plain as _,
+};
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whose merge `line` asks for, as `github` and the store tell it now. A line counts where the request's own author
     /// sent it for the commit the request ends at. A joint request is nobody's here: it carries what each of its parts
-    /// needs.
-    pub fn whose(&mut self, github: &impl GitHub, buttons: &Buttons, line: &MergeLine) -> Result<Whose, CompanyError> {
+    /// needs. The files its merge makes are checked by `files` last, once nothing else keeps it off the owner's list.
+    pub fn whose(
+        &mut self,
+        github: &impl GitHub,
+        buttons: &Buttons,
+        files: &dyn HeadFiles,
+        line: &MergeLine,
+    ) -> Result<Whose, CompanyError> {
         let pr = &line.pr;
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing
@@ -27,11 +70,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         else {
             return Ok(Whose::NotYet);
         };
-        let task: TaskId = task.id.parse().map_err(|e| Refusal::new(format!("{pr}: {e}")))?;
+        let held = self.staff()?.hold_of_merge(listing.iter(), pr).is_some();
+        let task: TaskId = task
+            .id
+            .parse()
+            .map_err(|e| Refusal::new(format!("{pr}: {e}")))?;
         let Ok(sha) = line.sha.parse::<Sha>() else {
             return Ok(Whose::NotYet);
         };
-        if self.staff()?.hold.is_some() {
+        if held {
             return Ok(Whose::Untold);
         }
         if line.joint || !Self::is_next(github, line)? {
@@ -60,10 +107,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let stops = self.stops(github, &request, &state)?;
         let standing = &state.standing;
         let checks = standing.ci.required_checks();
-        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out.
+        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out. Where
+        // none is asked for either, the settings check stands for them, once the settings take it and it is made below.
+        let merge = &self.config.approvals.merge;
+        let only_settings =
+            matches!(checks, RequiredChecks::Absent(_)) && !merge.asks_runs(&pr.repo);
         let unchecked = match &checks {
             RequiredChecks::Absent(required) => {
-                !required.is_empty() || !self.config.approvals.merge.asks_runs(&pr.repo)
+                !required.is_empty() || only_settings && !merge.takes_settings_check()
             }
             _ => false,
         };
@@ -72,7 +123,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let approves = !stops.is_empty();
         // GitHub merges it by itself then, and a merge's button would come second. The owner can't approve their own.
-        let approval_merges = approves && standing.merge.by_itself && !standing.ci.opener.is_owner();
+        let approval_merges =
+            approves && standing.merge.by_itself && !standing.ci.opener.is_owner();
         let act = match approval_merges {
             true => self.approval_of(github, pr)?,
             false => self.merge_of(github, pr, approves)?,
@@ -86,6 +138,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(what) = &line.what else {
             return Ok(Whose::Unsaid);
         };
+        let told = match files.lets(&request) {
+            // The offer's checks say that it passed already.
+            Ok(Files::Clean(_)) => None,
+            Ok(Files::Pass(told)) => Some(told),
+            Ok(Files::Elsewhere) if only_settings => return Ok(Whose::NotYet),
+            Ok(Files::Elsewhere) => None,
+            Ok(Files::Faulty(why)) => return Ok(Whose::Faulty(why)),
+            Err(error) => {
+                tracing::warn!(%error, %pr, "co_review::offer: the files of its merge are not checked");
+                return Ok(Whose::Untold);
+            }
+        };
+        // Only a passed settings check comes this far where it is the only one.
+        let checks = match only_settings {
+            true => "none on GitHub, and the check of the settings passed".to_owned(),
+            false => checks.to_string(),
+        };
         let offer = Offer {
             what: what.to_string(),
             recommend: Self::say("yes")?,
@@ -94,6 +163,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 shown: &shown,
                 at: state.at,
                 checks,
+                told,
             }
             .details(task, why.plain())?,
             act,
@@ -107,8 +177,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if first.is_empty() {
             return Ok(true);
         }
-        let states = github.pr_states(&first)?;
-        Ok(first.iter().all(|other| states.get(other) == Some(&PrState::Merged)))
+        let states = github.pr_states(&first)?.whole()?;
+        Ok(first
+            .iter()
+            .all(|other| states.get(other) == Some(&PrState::Merged)))
     }
 
     fn say(text: &str) -> Result<Say, Refusal> {
@@ -123,14 +195,26 @@ struct Read<'r> {
     shown: &'r Shown,
     /// When.
     at: At,
-    checks: RequiredChecks,
+    /// How its checks stand, in words.
+    checks: String,
+    /// What the check of the files its merge makes tells, where it tells something.
+    told: Option<String>,
 }
 
 impl Read<'_> {
     /// What the owner reads beside the act, which is the owner's for `why`. It stays as written, so what may change
     /// says when it was so.
     fn details(&self, task: TaskId, why: String) -> Result<Details, Refusal> {
-        let Read { pr, shown, at, checks } = self;
+        let Read {
+            pr,
+            shown,
+            at,
+            checks,
+            told,
+        } = self;
+        let told = told
+            .as_deref()
+            .map_or(String::new(), |told| format!("\n\n{told}"));
         let at = at.civil().strftime("%-d %B at %H:%M");
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {
@@ -143,7 +227,7 @@ impl Read<'_> {
             task: Some(task),
             step: format!("Ready since {at}."),
             why: format!(
-                "What it does is told in its author's words. Every review it needs approved it. Its checks: {checks}. {pr}"
+                "What it does is told in its author's words. Every review it needs approved it. Its checks: {checks}. {pr}{told}"
             ),
             act: vec!["Press the button.".to_owned()],
             because: "Nothing else is missing for the merge, and nobody had put it on hold by then.".to_owned(),

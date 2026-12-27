@@ -1,10 +1,17 @@
 //! `co hook triggers`: where the plain trigger rules fire in a Claude Code transcript.
 
-use std::fs;
-use std::io::Cursor;
-use std::ops::Range;
+use std::{
+    fs,
+    io::Cursor,
+    ops::Range,
+};
 
-use co_cli::cmd::hook::triggers::{Fact, Fire, Table, TableError};
+use co_cli::cmd::hook::triggers::{
+    Fact,
+    Fire,
+    Table,
+    TableError,
+};
 use co_core::Build;
 
 /// The table of a build whose `triggers.toml` holds `text`.
@@ -94,7 +101,9 @@ impl Transcript {
 
     /// The fires of `table` in `lines` of the transcript.
     fn fires(&self, table: &Table, lines: Range<usize>) -> Vec<Fire> {
-        table.fires(Cursor::new(self.lines.join("\n")), lines).unwrap()
+        table
+            .fires(Cursor::new(self.lines.join("\n")), lines)
+            .unwrap()
     }
 }
 
@@ -106,7 +115,10 @@ fn a_call_that_touches_rust_fires_at_its_result() {
         .call("b", "Read", r#"{"file_path":"/repo/src/lib.rs"}"#)
         .raw(r#"{"type":"progress","data":{}}"#)
         .result("b", "code");
-    assert_eq!(transcript.fires(&table(r#""rust""#), 0..usize::MAX), vec![fire(2, 4)]);
+    assert_eq!(
+        transcript.fires(&table(r#""rust""#), 0..usize::MAX),
+        vec![fire(2, 4)]
+    );
 }
 
 #[test]
@@ -151,13 +163,17 @@ fn an_output_pattern_fires_on_a_failed_call_s_text() {
         .call("a", "Bash", r#"{"command":"git merge origin/main"}"#)
         .failure("a", "Exit code 1\\nAutomatic merge failed");
     let fires = |when: &str| transcript.fires(&table(when), 0..usize::MAX);
-    assert_eq!(fires(r#"{ output = "\\AAutomatic merge failed" }"#), vec![fire(0, 1)]);
+    assert_eq!(
+        fires(r#"{ output = "\\AAutomatic merge failed" }"#),
+        vec![fire(0, 1)]
+    );
     assert_eq!(fires(r#"{ output = "Exit code" }"#), vec![]);
 }
 
 #[test]
 fn a_prompt_pattern_fires_on_a_person_s_prompt_at_its_own_line() {
-    let transcript = Transcript::default().prompt("human", "", "Update the doc and send its link");
+    let transcript =
+        Transcript::default().prompt("human", "", "Update the doc and send its link");
     let rule = table(r#"{ prompt = "(?i)\\bdoc\\b" }"#);
     assert_eq!(transcript.fires(&rule, 0..usize::MAX), vec![fire(0, 0)]);
 }
@@ -167,7 +183,11 @@ fn a_prompt_pattern_skips_notifications_hook_text_summaries_and_reminders() {
     let transcript = Transcript::default()
         .prompt("task-notification", "", "a doc changed")
         .prompt("human", r#""isMeta":true,"#, "Stop hook feedback: a doc")
-        .prompt("human", r#""isCompactSummary":true,"#, "The doc was summarized")
+        .prompt(
+            "human",
+            r#""isCompactSummary":true,"#,
+            "The doc was summarized",
+        )
         .prompt("human", "", "<system-reminder>a doc</system-reminder>")
         .call("a", "Bash", r#"{"command":"echo doc"}"#)
         .result("a", "doc");
@@ -184,7 +204,9 @@ fn a_message_pattern_fires_on_a_message_a_hook_brought_and_on_one_a_command_prin
     );
     let rule = table(r#"{ message = "\\nTake the row" }"#);
     assert_eq!(
-        Transcript::default().raw(&brought).fires(&rule, 0..usize::MAX),
+        Transcript::default()
+            .raw(&brought)
+            .fires(&rule, 0..usize::MAX),
         vec![fire(0, 0)]
     );
     let printed = Transcript::default()
@@ -192,7 +214,10 @@ fn a_message_pattern_fires_on_a_message_a_hook_brought_and_on_one_a_command_prin
         .result("a", message);
     assert_eq!(printed.fires(&rule, 0..usize::MAX), vec![fire(1, 1)]);
     let file = r#"{"type":"attachment","attachment":{"type":"file","content":{"file":{"content":"Take the row"}}}}"#;
-    assert_eq!(Transcript::default().raw(file).fires(&rule, 0..usize::MAX), vec![]);
+    assert_eq!(
+        Transcript::default().raw(file).fires(&rule, 0..usize::MAX),
+        vec![]
+    );
 }
 
 /// Break: let every rule that says a line speak at one result; both fire at the first.
@@ -212,7 +237,10 @@ fn a_replay_says_one_line_a_result() {
         .call("b", "Bash", r#"{"command":"ls"}"#)
         .result("b", "x");
     let fires = transcript.fires(&table, 0..usize::MAX);
-    let at: Vec<(&str, usize)> = fires.iter().map(|fire| (fire.rule.as_str(), fire.line)).collect();
+    let at: Vec<(&str, usize)> = fires
+        .iter()
+        .map(|fire| (fire.rule.as_str(), fire.line))
+        .collect();
     assert_eq!(at, [("first", 0), ("second", 2)]);
 }
 
@@ -232,7 +260,10 @@ fn a_call_made_before_the_range_fires_nothing_at_its_result_inside() {
     let transcript = Transcript::default()
         .call("a", "Read", r#"{"file_path":"/repo/src/lib.rs"}"#)
         .result("a", "code");
-    assert_eq!(transcript.fires(&table(r#""rust""#), 1..usize::MAX), Vec::new());
+    assert_eq!(
+        transcript.fires(&table(r#""rust""#), 1..usize::MAX),
+        Vec::new()
+    );
 }
 
 #[test]
@@ -242,8 +273,14 @@ fn a_call_sent_again_to_the_model_inside_the_range_fires_nothing() {
         .result("a", "code")
         .prompt("human", "", "go on")
         .resent("a", "Read", r#"{"file_path":"/repo/src/lib.rs"}"#);
-    assert_eq!(transcript.fires(&table(r#""rust""#), 2..usize::MAX), Vec::new());
-    assert_eq!(transcript.fires(&table(r#""rust""#), 0..usize::MAX), vec![fire(0, 1)]);
+    assert_eq!(
+        transcript.fires(&table(r#""rust""#), 2..usize::MAX),
+        Vec::new()
+    );
+    assert_eq!(
+        transcript.fires(&table(r#""rust""#), 0..usize::MAX),
+        vec![fire(0, 1)]
+    );
 }
 
 #[test]
@@ -252,7 +289,10 @@ fn a_call_whose_result_comes_at_the_range_s_end_fires_nothing() {
         .call("a", "Read", r#"{"file_path":"/repo/src/lib.rs"}"#)
         .result("a", "code");
     assert_eq!(transcript.fires(&table(r#""rust""#), 0..1), Vec::new());
-    assert_eq!(transcript.fires(&table(r#""rust""#), 0..2), vec![fire(0, 1)]);
+    assert_eq!(
+        transcript.fires(&table(r#""rust""#), 0..2),
+        vec![fire(0, 1)]
+    );
 }
 
 #[test]
@@ -269,9 +309,14 @@ fn a_line_that_is_no_entry_fires_nothing_and_the_next_one_still_fires() {
 
 #[test]
 fn a_pattern_that_is_no_regular_expression_refuses_the_table_naming_the_file() {
-    let refused = read("[[rule]]\nname = \"rule\"\nwhen = [{ call = \"(unclosed\" }]\ndeliver = []\n").unwrap_err();
+    let refused = read(
+        "[[rule]]\nname = \"rule\"\nwhen = [{ call = \"(unclosed\" }]\ndeliver = []\n",
+    )
+    .unwrap_err();
     assert!(
-        refused.to_string().starts_with("triggers.toml does not parse: "),
+        refused
+            .to_string()
+            .starts_with("triggers.toml does not parse: "),
         "{refused}"
     );
 }
@@ -297,7 +342,10 @@ fn the_build_s_task_rule_fires_on_co_s_merge_notice_to_the_pr_s_author() {
             .call("a", "Bash", r#"{"command":"co msg inbox"}"#)
             .result("a", &format!("{merged}{rest}"));
         let fired = transcript.fires(&table, 0..usize::MAX);
-        assert!(fired.iter().any(|fire| fire.rule == "task-finished"), "{fired:?}");
+        assert!(
+            fired.iter().any(|fire| fire.rule == "task-finished"),
+            "{fired:?}"
+        );
     }
 }
 
@@ -311,5 +359,8 @@ fn the_build_s_task_rule_skips_a_merge_notice_that_names_a_time() {
             "T-0003: https://github.com/o/r/pull/33 merged at 2026-12-11T19:41:58Z by a-bot.",
         );
     let fired = transcript.fires(&table, 0..usize::MAX);
-    assert!(!fired.iter().any(|fire| fire.rule == "task-finished"), "{fired:?}");
+    assert!(
+        !fired.iter().any(|fire| fire.rule == "task-finished"),
+        "{fired:?}"
+    );
 }

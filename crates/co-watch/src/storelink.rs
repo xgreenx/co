@@ -1,15 +1,26 @@
-//! The store link duty: tells the manager and a team lead when git no longer holds the task store's work tree, once
-//! per loss. Every write fails from then on, so the members hear it from the daemon and not from their own refusals.
+//! The store link duty: tells the manager and a team lead when git no longer holds the task store's work tree, or the
+//! store's own repository is gone, once per loss. Every write fails from then on, so the members hear it from the daemon and not from their own refusals.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_store::store::{ReadStore, StoreError};
+use co_store::store::{
+    ReadStore,
+    StoreError,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    Tell,
+};
 
 /// How long after a pass the next one looks, where no change of a followed folder brings it sooner.
 const EVERY: Duration = Duration::from_secs(300);
@@ -30,13 +41,10 @@ pub struct StoreLinkTold {
 
 impl Duty for StoreLink {
     const NAME: &'static str = "store-link";
+    const EVERY: Duration = EVERY;
 
     type Told = StoreLinkTold;
     type Error = StoreError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         self.store.link_folders().unwrap_or_else(|error| {
@@ -45,7 +53,11 @@ impl Duty for StoreLink {
         })
     }
 
-    fn pass(&mut self, told: &mut StoreLinkTold, _: Timestamp) -> Result<Vec<Tell>, StoreError> {
+    fn pass(
+        &mut self,
+        told: &mut StoreLinkTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, StoreError> {
         let Err(error) = self.store.linked() else {
             told.gone = false;
             return Ok(Vec::new());
@@ -54,10 +66,15 @@ impl Duty for StoreLink {
             return Ok(Vec::new());
         }
         told.gone = true;
-        let text = format!(
-            "**The task store's link to git is gone, so no write lands: {error}.** Nothing committed is lost. Bring it \
-             back by build/task-folder.md, \"A lost link\", and find what removed it."
-        );
+        let text = match &error {
+            StoreError::GoneWhole { .. } => {
+                format!("**No write of a task lands: {error}.** Find what removed it.")
+            }
+            _ => format!(
+                "**The task store's link to git is gone, so no write lands: {error}.** Nothing committed is lost. Bring it \
+                 back by build/task-folder.md, \"A lost link\", and find what removed it."
+            ),
+        };
         Ok(Tell::leads(&text).into())
     }
 }

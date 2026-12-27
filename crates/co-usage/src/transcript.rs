@@ -1,19 +1,45 @@
 //! Claude Code's transcripts: a session's turns and the message ties its own `co msg` calls make, and a subagent's
 //! totals.
 
-use std::borrow::Cow;
-use std::collections::BTreeSet;
-use std::ops::Not;
+use std::{
+    borrow::Cow,
+    collections::BTreeSet,
+    ops::Not,
+};
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use serde_json::value::RawValue;
 
-use crate::json::{Raw, object};
-use crate::mail::MessageNumber;
-use crate::refs::{COMMAND, Carried, MESSAGE_ID, NOTICE, READ, REMINDER, REVIEW, SEND, SENT, Sorted, head, refs};
-use crate::tokens::ClaudeUsage;
-use crate::turn::{ClosedTurn, Turn};
+use crate::{
+    json::{
+        Raw,
+        object,
+    },
+    mail::MessageNumber,
+    refs::{
+        COMMAND,
+        Carried,
+        MESSAGE_ID,
+        NOTICE,
+        READ,
+        REMINDER,
+        REVIEW,
+        SEND,
+        SENT,
+        Sorted,
+        head,
+        refs,
+    },
+    tokens::ClaudeUsage,
+    turn::{
+        ClosedTurn,
+        Turn,
+    },
+};
 
 /// How much of a subagent's first prompt names its tasks.
 const FIRST: usize = 4000;
@@ -105,7 +131,9 @@ impl<'a> Content<'a> {
             return Content::Text(String::new());
         };
         match raw.get().as_bytes().first() {
-            Some(b'"') => Content::Text(serde_json::from_str(raw.get()).unwrap_or_default()),
+            Some(b'"') => {
+                Content::Text(serde_json::from_str(raw.get()).unwrap_or_default())
+            }
             // Each block on its own: one of a shape no reader knows leaves the others.
             Some(b'[') => Content::Blocks(
                 serde_json::from_str::<Vec<&'a RawValue>>(raw.get())
@@ -192,7 +220,11 @@ impl Record<'_> {
             }
         }
         for block in content.blocks().iter().filter(|block| block.is("tool_use")) {
-            turn.call(block.name.as_deref().unwrap_or_default(), block.id(), block.input);
+            turn.call(
+                block.name.as_deref().unwrap_or_default(),
+                block.id(),
+                block.input,
+            );
         }
     }
 }
@@ -245,7 +277,12 @@ impl SessionRead {
     }
 
     /// Starts a turn with a prompt, or extends the last with another record.
-    fn extend(&mut self, record: &Record<'_>, content: &Content<'_>, grown: &mut SessionGrowth) {
+    fn extend(
+        &mut self,
+        record: &Record<'_>,
+        content: &Content<'_>,
+        grown: &mut SessionGrowth,
+    ) {
         let at = record.at();
         if record.is("user") {
             let text = content.text();
@@ -255,7 +292,11 @@ impl SessionRead {
                 || COMMAND.is_match(&text));
             if prompt {
                 let body = REMINDER.replace_all(&text, "");
-                let turn = Turn::new(at, refs(&body), NOTICE.is_match(&text) || body.trim().is_empty());
+                let turn = Turn::new(
+                    at,
+                    refs(&body),
+                    NOTICE.is_match(&text) || body.trim().is_empty(),
+                );
                 if let Some(closed) = self.open.replace(turn) {
                     grown.closed.push(closed.into());
                 }
@@ -270,7 +311,11 @@ impl SessionRead {
         if record.is("assistant") {
             record.add_to(turn, content);
         } else if record.is("user") {
-            for block in content.blocks().iter().filter(|block| block.is("tool_result")) {
+            for block in content
+                .blocks()
+                .iter()
+                .filter(|block| block.is("tool_result"))
+            {
                 if let Some(call) = block.tool_use_id.as_deref()
                     && turn.awaits(call)
                 {

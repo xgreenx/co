@@ -6,41 +6,101 @@ mod changed;
 mod filtered;
 mod inbox;
 mod list;
+mod moving;
 pub mod outbox;
 pub mod ring;
 mod send;
 mod taken;
 mod wait;
 
-pub use asks::{GateArg, GateSwitch, Hand, Park};
+pub use asks::{
+    GateArg,
+    GateSwitch,
+    Hand,
+    Park,
+};
 pub use changed::MergeFolder;
-pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
-pub use list::{List, Since};
+pub use inbox::{
+    Inbox,
+    MarkRead,
+    Prompt,
+    Show,
+    Unread,
+};
+pub use list::{
+    List,
+    Since,
+};
+pub use moving::MoveOn;
 pub(crate) use send::Sent;
-pub use send::{BodyFile, Send};
+pub use send::{
+    BodyFile,
+    Send,
+};
 pub use taken::Take;
-pub(crate) use wait::ANSWER_MARGIN;
-pub use wait::{Timeout, Wait};
+pub use wait::{
+    Timeout,
+    Wait,
+};
 
-use crate::Company;
+use crate::{
+    Company,
+    piped::Output,
+};
 use clap::Subcommand;
-use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, Sha};
+use co_core::{
+    ARCHITECT,
+    Build,
+    CLAUDE_CHILD,
+    CompanySession,
+    Env,
+    Group,
+    Home,
+    MergeTable,
+    PullRequestRef,
+    QuestionId,
+    Refusal,
+    Sha,
+    daemon::{
+        Daemon,
+        Socket,
+        StoreId,
+        StoreKind,
+    },
+};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_roles::knowledge::Checkout;
-use co_staff::wake::CLAUDE_CHILD;
-use co_store::roster::Session;
-use co_store::store::Store;
-use std::ffi::{OsStr, OsString};
-use std::fmt;
-use std::io::{self, Write};
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::Duration;
+use co_store::{
+    roster::{
+        Roster,
+        Session,
+    },
+    store::Store,
+};
+use std::{
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fmt,
+    io::{
+        self,
+        Write,
+    },
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 
-use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
-use filtered::Filtered as _;
+use crate::{
+    CO_STORE,
+    COMPANY_TASKS,
+    Checked,
+    Command,
+    Context,
+};
+pub(crate) use filtered::Reads;
 use outbox::Outbox;
 
 /// What a member reads whose message or mark ended a question's ask, but not the question.
@@ -79,16 +139,25 @@ impl Command for MsgArgs {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             MsgArgs::Msg(MsgCommand::Mail(msg)) => {
                 let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
                 let company = &ctx.company;
-                let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
-                let merges = || company.config().map(|config| config.approvals.merge.clone());
+                let github =
+                    || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
+                let merges = || {
+                    company
+                        .config()
+                        .map(|config| config.approvals.merge.clone())
+                };
                 let places = |pr: &PullRequestRef, head: &Sha| {
                     let github = company.github()?;
-                    let mut co = company.reviewing(&github)?;
+                    let mut co = company.reviewing()?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
                 let daemon = desk.daemon()?;
@@ -96,7 +165,11 @@ impl Command for MsgArgs {
                     folder: Checkout::on_disk("."),
                     company: Checkout::on_disk(company.build().checkout()),
                 };
-                msg.run(&mut Mail {
+                let to = match &msg {
+                    Msg::Send(send) if send.asks_anew() => Some(send.to.clone()),
+                    _ => None,
+                };
+                let code = msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
@@ -105,9 +178,19 @@ impl Command for MsgArgs {
                     outbox: &|| company.outbox(),
                     home: &desk.home,
                     session: &desk.session,
-                    filtered: company.filtered(),
+                    filtered: company.reads() != Reads::Out,
                     out: &mut *ctx.out,
-                })
+                })?;
+                if let Some(to) = to {
+                    // The message is sent, whatever the store says.
+                    match company.shape_beside(&to) {
+                        Ok(said) => ctx.out.print(said)?,
+                        Err(error) => {
+                            tracing::warn!(%error, "co msg send: whether a row's shape was meant is not known");
+                        }
+                    }
+                }
+                Ok(code)
             }
             MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
@@ -115,9 +198,22 @@ impl Command for MsgArgs {
 }
 
 impl Company<'_> {
-    /// Whether a filter may drop some of what the command prints before the session that ran it sees it.
-    pub(crate) fn filtered(&self) -> bool {
-        self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered()
+    /// What the caller reads after it asked `to` something; empty where that is no architect.
+    fn shape_beside(&self, to: &str) -> Result<String, Refusal> {
+        let staff = Roster::of(&**self.reader()?)?;
+        let member = staff.member(to).or_else(|| staff.by_session(to));
+        match to == ARCHITECT || member.is_some_and(|member| member.role == ARCHITECT) {
+            true => Ok(self.reviewing()?.asks_beside()?),
+            false => Ok(String::new()),
+        }
+    }
+
+    /// What the session that ran the command reads whole of what it prints.
+    pub(crate) fn reads(&self) -> Reads {
+        match self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) {
+            true => Reads::of(&io::stdout(), &io::stderr()),
+            false => Reads::Out,
+        }
     }
 }
 
@@ -140,7 +236,8 @@ impl Desk {
     /// is the Claude Code process above, which a command cannot pose as by setting its variables. The home is `HOME`,
     /// else the user database's.
     pub fn of(env: &Env, build: &Build) -> Result<Desk, Refusal> {
-        let var = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
+        let var =
+            |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
         let copy = Desk::copy(env);
         let tasks = Desk::tasks(env, build)?;
         let session = match copy {
@@ -175,13 +272,19 @@ impl Desk {
 
     /// The folder `CO_STORE` names; none where it is unset or empty.
     pub(crate) fn copy(env: &Env) -> Option<&OsString> {
-        env.0.get(OsStr::new(CO_STORE)).filter(|value| !value.is_empty())
+        env.0
+            .get(OsStr::new(CO_STORE))
+            .filter(|value| !value.is_empty())
     }
 
     /// Refuses an environment that names its copy in `COMPANY_TASKS`, asked where `CO_STORE` names none: the command
     /// would write to the company's store.
     pub(crate) fn renamed(env: &Env) -> Result<(), Refusal> {
-        match env.0.get(OsStr::new(COMPANY_TASKS)).filter(|value| !value.is_empty()) {
+        match env
+            .0
+            .get(OsStr::new(COMPANY_TASKS))
+            .filter(|value| !value.is_empty())
+        {
             Some(_) => Err(Refusal::new(format!(
                 "{COMPANY_TASKS} is not read: name the copy in {CO_STORE}"
             ))),
@@ -225,10 +328,13 @@ pub enum Msg {
     Wait(Wait),
     /// Hand one of your asks on to another member of the staff, as a new ask in that member's queue.
     Hand(Hand),
-    /// Park one of your asks until an answer, a pull request's merge or close, or a moment returns it to your queue.
+    /// Park one of your asks until something that `co` sees come returns it to your queue: an answer, a pull request's merge or
+    /// close, a row, a release or a run.
     Park(Park),
     /// Say only that you have a message: it ends the ask, and its sender finds it in `co next`, with no message.
     Taken(Take),
+    /// Give an ask of yours that its reader has not begun to a free member of the same role: the first one loses it
+    Move(MoveOn),
     /// A manager's switch of the ask gate: while on, each new ask keeps its member's turn from ending until resolved.
     Gate(GateSwitch),
 }
@@ -241,7 +347,8 @@ pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
 /// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
 /// approve counts there.
-pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
+pub type EmptyPlaces<'a> =
+    dyn Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'a;
 
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
@@ -264,7 +371,7 @@ pub struct Mail<'a> {
     /// Whether a filter may drop some of what is printed before the caller sees it.
     pub filtered: bool,
     /// Standard output, or the buffer of a caller that runs the command in-process.
-    pub out: &'a mut dyn Write,
+    pub out: &'a mut dyn Output,
 }
 
 impl Msg {
@@ -282,6 +389,7 @@ impl Msg {
             Msg::Hand(hand) => hand.queue(),
             Msg::Park(park) => park.queue(),
             Msg::Taken(take) => take.queue(),
+            Msg::Move(moving) => moving.queue(),
             Msg::Gate(gate) => gate.queue(),
         }
     }
@@ -300,6 +408,7 @@ impl Msg {
             Msg::Hand(hand) => hand.run(mail),
             Msg::Park(park) => park.run(mail),
             Msg::Taken(take) => take.run(mail),
+            Msg::Move(moving) => moving.run(mail),
             Msg::Gate(gate) => gate.run(mail),
         }
     }
@@ -311,7 +420,7 @@ pub(crate) trait Print {
     fn print(&mut self, text: impl fmt::Display) -> Result<(), Refusal>;
 }
 
-impl Print for dyn Write + '_ {
+impl<W: Write + ?Sized> Print for W {
     fn print(&mut self, text: impl fmt::Display) -> Result<(), Refusal> {
         write!(self, "{text}")
             .and_then(|()| self.flush())

@@ -1,12 +1,29 @@
 //! The timeout shim: GNU timeout's times, signals and exit codes, and which processes it stops.
 
-use std::error::Error;
-use std::ffi::OsStr;
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::{
+    error::Error,
+    ffi::OsStr,
+    io::{
+        BufRead as _,
+        BufReader,
+        Read as _,
+        Write as _,
+    },
+    process::{
+        Command,
+        Stdio,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_command::shim::{Limit, StopSignal, Timeout};
+use co_command::shim::{
+    Limit,
+    StopSignal,
+    Timeout,
+};
 use nix::sys::signal::Signal;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -60,7 +77,11 @@ fn a_time_is_seconds_or_a_number_with_its_unit() -> Outcome {
 #[test]
 fn a_signal_is_a_name_or_a_number() -> Outcome {
     for text in ["ABRT", "SIGABRT", "6"] {
-        assert_eq!(text.parse::<StopSignal>()?, StopSignal(Signal::SIGABRT), "{text}");
+        assert_eq!(
+            text.parse::<StopSignal>()?,
+            StopSignal(Signal::SIGABRT),
+            "{text}"
+        );
     }
     assert!("NOPE".parse::<StopSignal>().is_err());
     Ok(())
@@ -76,7 +97,11 @@ fn a_command_within_its_limit_answers_its_own_code() -> Outcome {
         ("20", "kill -ABRT $$", 134),
         ("0", "sleep 0.2; exit 4", 4),
     ] {
-        assert_eq!(after(limit)?.run(&mut Command::sh(script))?, code, "{script}");
+        assert_eq!(
+            after(limit)?.run(&mut Command::sh(script))?,
+            code,
+            "{script}"
+        );
     }
     Ok(())
 }
@@ -99,7 +124,9 @@ fn at_the_limit_the_whole_group_stops() -> Outcome {
 /// Only the command's own group is stopped: a process this test started beside it runs on.
 #[test]
 fn a_process_beside_the_command_runs_on() -> Outcome {
-    let mut beside = Command::sh("read line; exit 7").stdin(Stdio::piped()).spawn()?;
+    let mut beside = Command::sh("read line; exit 7")
+        .stdin(Stdio::piped())
+        .spawn()?;
     assert_eq!(after("0.2")?.run(&mut Command::sh("sleep 60"))?, 124);
     assert!(beside.try_wait()?.is_none(), "it still runs");
     drop(beside.stdin.take());
@@ -138,14 +165,20 @@ fn the_command_keeps_the_standard_streams() -> Outcome {
     let running = std::thread::spawn(move || {
         let mut command = Command::sh("read line; echo \"got $line\"; read line");
         command.stdin(given).stdout(held);
-        after("20").and_then(|timeout| Ok(timeout.run(&mut command)?)).ok()
+        after("20")
+            .and_then(|timeout| Ok(timeout.run(&mut command)?))
+            .ok()
     });
     give.write_all(b"one\n")?;
     let mut line = String::new();
     BufReader::new(out).read_line(&mut line)?;
     assert_eq!(line, "got one\n");
     drop(give);
-    assert_eq!(running.join().ok().flatten(), Some(1), "`read` at the end of its input");
+    assert_eq!(
+        running.join().ok().flatten(),
+        Some(1),
+        "`read` at the end of its input"
+    );
     Ok(())
 }
 

@@ -2,21 +2,38 @@
 //! word that this commit is on that repository's main and that its files passed the checks. Beside it may stand the
 //! release that holds the program GitHub built of it.
 
-use std::fmt;
-use std::iter;
+use std::{
+    fmt,
+    iter,
+    path::Path,
+};
 
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Env, Repo};
-use co_github::{Commit, CommitError, GitHub};
+use co_core::{
+    Env,
+    Repo,
+    company::PROGRAM_REPOSITORY,
+};
+use co_github::{
+    Commit,
+    CommitError,
+    GitHub,
+};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::fetch::{FetchError, Program, Release, Sum};
+use super::fetch::{
+    FetchError,
+    Release,
+    Sum,
+    Version,
+};
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
 pub(crate) const FOLDER: &str = "build/co";
 /// The manifest that names it.
 pub(crate) const PIN: &str = "build/co/Cargo.toml";
+/// The lock file of its workspace.
+pub(crate) const LOCKED: &str = "build/co/Cargo.lock";
 
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]
@@ -30,7 +47,9 @@ pub(crate) enum PinError {
     )]
     Line,
     /// The line names a repository that is not the company's `program`.
-    #[error("{PIN} names {0}, but the company's settings take co from {PROGRAM_REPOSITORY}")]
+    #[error(
+        "{PIN} names {0}, but the company's settings take co from {PROGRAM_REPOSITORY}"
+    )]
     Elsewhere(Repo),
     /// GitHub does not say that the commit is on main with its checks passed.
     #[error(transparent)]
@@ -80,7 +99,10 @@ struct Dependency {
 impl Pin {
     /// The commit `manifest` names; none when its `co-cli` is a folder of the checkout.
     pub(crate) fn of(manifest: &str) -> Result<Option<Pin>, PinError> {
-        let Manifest { package, dependencies } = toml::from_str(manifest)?;
+        let Manifest {
+            package,
+            dependencies,
+        } = toml::from_str(manifest)?;
         let co = dependencies.co;
         let (git, rev) = match (co.git, co.rev, co.path) {
             (None, None, Some(_)) => return Ok(None),
@@ -91,7 +113,9 @@ impl Pin {
             .strip_prefix("https://github.com/")
             .and_then(|name| name.parse::<Repo>().ok());
         match (repo, rev.parse()) {
-            (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
+            (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => {
+                Err(PinError::Elsewhere(repo))
+            }
             (Some(repo), Ok(rev)) => Ok(Some(Pin {
                 source: Commit { repo, rev },
                 release: package.and_then(|package| package.metadata.co),
@@ -100,9 +124,19 @@ impl Pin {
         }
     }
 
+    /// The commit.
+    pub(crate) fn source(self) -> Commit {
+        self.source
+    }
+
     /// The commit's 40 characters.
     pub(crate) fn rev(&self) -> &str {
         self.source.rev.as_str()
+    }
+
+    /// The version that holds its program; none where the manifest names none.
+    pub(crate) fn version(&self) -> Option<&Version> {
+        self.release.as_ref().map(|release| release.version())
     }
 
     /// What names its program: the commit and, where the manifest holds one of its program for this platform, the
@@ -123,18 +157,21 @@ impl Pin {
         self.source.url()
     }
 
-    /// The program GitHub built of it, asked for with `env`; none where the manifest names no release.
-    pub(crate) fn fetch(&self, env: &Env) -> Option<Result<Program, FetchError>> {
+    /// Lays the program GitHub built of it at `to` ([`Release::lay`]); none where the manifest names no release.
+    pub(crate) fn lay(
+        &self,
+        github: &dyn GitHub,
+        env: &Env,
+        to: &Path,
+    ) -> Option<Result<(), FetchError>> {
         self.release
             .as_ref()
-            .map(|release| release.fetch(&self.source.repo, &self.source.rev, env))
+            .map(|release| release.lay(&self.source, github, env, to))
     }
 
-    /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
-    /// Answers what its checks on macOS say where they have not passed.
-    pub(crate) fn prove(&self, github: &dyn GitHub) -> Result<Option<String>, PinError> {
-        let runs = self.source.prove(github)?;
-        Ok(self.source.on_macos(&runs, github))
+    /// Refused unless GitHub says that the commit is on its repository's main and that its checks passed.
+    pub(crate) fn prove(&self, github: &dyn GitHub) -> Result<(), PinError> {
+        Ok(self.source.prove(github)?)
     }
 }
 

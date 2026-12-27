@@ -1,8 +1,13 @@
 //! What a GitHub delivery names, each parsed into its type: the event's kind and the delivery's id.
 
-use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::str::FromStr;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    fmt,
+    str::FromStr,
+};
 
 /// The events the GitHub App sends the listener, each by its `X-GitHub-Event` name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -32,7 +37,10 @@ pub enum Kind {
 const KINDS: [(Kind, &str); 9] = [
     (Kind::PullRequest, "pull_request"),
     (Kind::PullRequestReview, "pull_request_review"),
-    (Kind::PullRequestReviewComment, "pull_request_review_comment"),
+    (
+        Kind::PullRequestReviewComment,
+        "pull_request_review_comment",
+    ),
     (Kind::IssueComment, "issue_comment"),
     (Kind::Issues, "issues"),
     (Kind::CheckSuite, "check_suite"),
@@ -60,7 +68,10 @@ impl FromStr for Kind {
 
 impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = KINDS.iter().find(|(kind, _)| kind == self).map_or("", |(_, name)| name);
+        let name = KINDS
+            .iter()
+            .find(|(kind, _)| kind == self)
+            .map_or("", |(_, name)| name);
         f.write_str(name)
     }
 }

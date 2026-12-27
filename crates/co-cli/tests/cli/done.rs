@@ -1,8 +1,10 @@
 //! A program's run as a test reads it.
 
-use std::error::Error;
-use std::fmt;
-use std::process::Output;
+use std::{
+    error::Error,
+    fmt,
+    process::Output,
+};
 
 /// What a run printed and how it exited.
 pub(crate) struct Done {

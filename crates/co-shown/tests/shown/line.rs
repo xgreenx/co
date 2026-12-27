@@ -1,20 +1,48 @@
 //! What the owner's page shows of a text: one plain line, or nothing where the text names what `page.toml` lists or
 //! holds a credential, an address or somebody's name.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Debug;
-use std::fs;
-use std::path::PathBuf;
-use std::slice;
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt::Debug,
+    fs,
+    path::PathBuf,
+    slice,
+    str::FromStr,
+    time::Duration,
+};
 
 use co_core::{
-    Build, Command, CommandRunner, Config, ConfigError, Done, Home, LONGEST_TEXT, ProviderId, Repo, RunError, TaskId,
+    Build,
+    Command,
+    CommandRunner,
+    Config,
+    ConfigError,
+    Done,
+    Home,
+    LONGEST_TEXT,
+    ProviderId,
+    Repo,
+    RunError,
+    TaskId,
     Way,
 };
 use co_fixtures::logs::Warnings;
-use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, SiteName, Speech, Stored};
+use co_shown::{
+    Held,
+    Line,
+    PageFile,
+    PageList,
+    PageScreen,
+    Passage,
+    Shows,
+    Site,
+    SiteName,
+    Speech,
+    Stored,
+};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -48,7 +76,8 @@ fn screen_of(stored: &BTreeMap<TaskId, Stored>) -> PageScreen {
     let build = Build::compiled();
     let approvals = Config::load(&build).expect("the sample loads").approvals;
     let list = PageList::of(&build).expect("page.toml reads");
-    list.screen(stored, approvals).expect("the patterns compile")
+    list.screen(stored, approvals)
+        .expect("the patterns compile")
 }
 
 fn screen() -> PageScreen {
@@ -119,8 +148,9 @@ fn a_record_names_a_row_across_its_fields() {
 fn a_task_may_link_thousands_of_pull_requests() {
     let mut stored = stored();
     let task = stored.get_mut(&id("T-0008")).expect("the task");
-    task.prs
-        .extend((1000..6000).map(|n| id(&format!("https://github.com/acme/app/pull/{n}"))));
+    task.prs.extend(
+        (1000..6000).map(|n| id(&format!("https://github.com/acme/app/pull/{n}"))),
+    );
     let screen = screen_of(&stored);
     assert!(screen.names(["app#5999"], &[]));
     assert!(!screen.names(["app#6000"], &[]));
@@ -221,7 +251,11 @@ fn an_entry_that_finds_nothing_hides_its_whole_task() {
     let planned = renamed.get_mut(&id("T-0004")).expect("the task");
     planned.rows = BTreeSet::from(["Costs".to_owned()]);
     planned.prs = vec![id("https://github.com/acme/app/pull/5")];
-    renamed.get_mut(&id("T-0005")).expect("the task").decisions.clear();
+    renamed
+        .get_mut(&id("T-0005"))
+        .expect("the task")
+        .decisions
+        .clear();
     let screen = screen_of(&renamed);
     let missing: Vec<String> = screen.missing().iter().map(ToString::to_string).collect();
     assert_eq!(missing, ["T-0004/Prices", "T-0005/P-0009"]);
@@ -255,11 +289,29 @@ fn a_line_is_judged_whole_and_without_unseen_marks() {
         '\u{e0041}',
         '\0',
     ] {
-        assert_eq!(held(&format!("after T-00{mark}08")), Held::Unnamed, "{mark:?}");
-        assert_eq!(held(&key.replace("B2", &format!("B{mark}2"))), Held::Secret, "{mark:?}");
+        assert_eq!(
+            held(&format!("after T-00{mark}08")),
+            Held::Unnamed,
+            "{mark:?}"
+        );
+        assert_eq!(
+            held(&key.replace("B2", &format!("B{mark}2"))),
+            Held::Secret,
+            "{mark:?}"
+        );
     }
-    for before in ["x\0", "x\u{200b}", "\u{1b}[32m", "x\u{1b}[0m", "x\u{1b}]0;title\u{7}"] {
-        assert_eq!(held(&format!("{before}T-0008")), Held::Unnamed, "{before:?}");
+    for before in [
+        "x\0",
+        "x\u{200b}",
+        "\u{1b}[32m",
+        "x\u{1b}[0m",
+        "x\u{1b}]0;title\u{7}",
+    ] {
+        assert_eq!(
+            held(&format!("{before}T-0008")),
+            Held::Unnamed,
+            "{before:?}"
+        );
         assert_eq!(held(&format!("{before}{key}")), Held::Secret, "{before:?}");
     }
     let halved = format!("{}{key}", "x ".repeat(LONGEST_TEXT / 2 - 10));
@@ -277,13 +329,28 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         (format!("paid_to_{wallet}"), Held::Wallet),
         (format!("in 0x{}", "1b".repeat(32)), Held::Wallet),
         ("The wallet 0x1234…abcd holds it.".to_owned(), Held::Wallet),
-        ("The wallet 0x1234...abcd holds it.".to_owned(), Held::Wallet),
+        (
+            "The wallet 0x1234...abcd holds it.".to_owned(),
+            Held::Wallet,
+        ),
         ("The wallet 0x12…ab holds it.".to_owned(), Held::Wallet),
         ("The wallet 0x123...456 holds it.".to_owned(), Held::Wallet),
-        ("The wallet 0x1234 … abcd holds it.".to_owned(), Held::Wallet),
-        ("Write to somebody@example.com first.".to_owned(), Held::Mail),
-        ("Write to somebody＠example.com first.".to_owned(), Held::Mail),
-        ("Write to some\u{200b}body@exam\u{200b}ple.com".to_owned(), Held::Mail),
+        (
+            "The wallet 0x1234 … abcd holds it.".to_owned(),
+            Held::Wallet,
+        ),
+        (
+            "Write to somebody@example.com first.".to_owned(),
+            Held::Mail,
+        ),
+        (
+            "Write to somebody＠example.com first.".to_owned(),
+            Held::Mail,
+        ),
+        (
+            "Write to some\u{200b}body@exam\u{200b}ple.com".to_owned(),
+            Held::Mail,
+        ),
         (
             "https://example.com/?email=some.body%40example.com".to_owned(),
             Held::Mail,
@@ -300,15 +367,30 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         ("asked by ＠some_body".to_owned(), Held::Handle),
         ("https://example.com/@some_body/".to_owned(), Held::Handle),
         ("X:SOME_BODY joins the list.".to_owned(), Held::Handle),
-        ("See https://example.com/x/some_body for it.".to_owned(), Held::Handle),
+        (
+            "See https://example.com/x/some_body for it.".to_owned(),
+            Held::Handle,
+        ),
         ("Nobody came through some_body.x".to_owned(), Held::Handle),
-        ("The page of some_body.x. It stays empty.".to_owned(), Held::Handle),
-        ("Nobody came through some_body.x... yet".to_owned(), Held::Handle),
+        (
+            "The page of some_body.x. It stays empty.".to_owned(),
+            Held::Handle,
+        ),
+        (
+            "Nobody came through some_body.x... yet".to_owned(),
+            Held::Handle,
+        ),
         ("(See some_body.x.)".to_owned(), Held::Handle),
         ("The page some_body.x/ is empty.".to_owned(), Held::Handle),
-        ("See https://www.x.example/some_body for it.".to_owned(), Held::Handle),
+        (
+            "See https://www.x.example/some_body for it.".to_owned(),
+            Held::Handle,
+        ),
         ("See x.example/1234567890 for it.".to_owned(), Held::Handle),
-        ("See https://some_body.x.example/ for it.".to_owned(), Held::Handle),
+        (
+            "See https://some_body.x.example/ for it.".to_owned(),
+            Held::Handle,
+        ),
         ("The call came from 8.8.8.8.".to_owned(), Held::Ip),
         ("address:8.8.8.8:443".to_owned(), Held::Ip),
         ("from ec2-8-8-8-8.compute.example.com".to_owned(), Held::Ip),
@@ -381,8 +463,9 @@ fn a_judge_says_the_same_again_and_another_list_judges_anew() {
     ];
     let judged = |screen: &PageScreen| {
         let each = texts.iter().flat_map(|text| {
-            [&[][..], slice::from_ref(&shop), slice::from_ref(&site)]
-                .map(|repos| (screen.names([*text], repos), Line::of(text, screen, repos)))
+            [&[][..], slice::from_ref(&shop), slice::from_ref(&site)].map(|repos| {
+                (screen.names([*text], repos), Line::of(text, screen, repos))
+            })
         });
         (
             each.collect::<Vec<_>>(),
@@ -424,7 +507,10 @@ fn a_held_text_is_counted_once_by_its_kind_and_never_logged() {
     assert_eq!(log.lines().count(), 3, "{log}");
     assert_eq!(log.matches("a mail address").count(), 2, "{log}");
     assert!(log.contains("texts=2"), "{log}");
-    assert!(!log.contains("example.com") && !log.contains("8.8.8.8"), "{log}");
+    assert!(
+        !log.contains("example.com") && !log.contains("8.8.8.8"),
+        "{log}"
+    );
 }
 
 /// Break: keep a line break, a mark that turns the text, or the characters after the last one that fits.
@@ -453,14 +539,21 @@ fn a_whole_text_loses_no_word_and_is_judged_as_one() {
     let long = "deliver on Sunday ".repeat(60);
     let text = format!("Two changes:\n\n{long}\n{}", "x".repeat(LONGEST_TEXT + 1));
     let lines = whole(&text).expect("the lines");
-    let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     let shown: Vec<String> = lines.iter().map(Line::to_string).collect();
     assert_eq!(shown[0], "Two changes:");
     assert_eq!(words(&shown[1..4].join(" ")), words(&long));
     assert_eq!(shown[4..].concat(), "x".repeat(LONGEST_TEXT + 1));
     for line in &lines {
         let wire = serde_json::to_string(line).expect("it writes");
-        assert_eq!(serde_json::from_str::<Line>(&wire).expect("it reads"), *line);
+        assert_eq!(
+            serde_json::from_str::<Line>(&wire).expect("it reads"),
+            *line
+        );
     }
     assert_eq!(whole(" \n"), Ok(Vec::new()));
 
@@ -474,7 +567,13 @@ fn only_a_line_reads_back_as_one() {
     let line = Line::of("The sign-in page", &screen(), &[]).expect("a line");
     let wire = serde_json::to_string(&line).expect("it writes");
     assert_eq!(serde_json::from_str::<Line>(&wire).expect("it reads"), line);
-    for text in ["", " a", "a\nb", "a\u{202e}b", &"a".repeat(LONGEST_TEXT + 1)] {
+    for text in [
+        "",
+        " a",
+        "a\nb",
+        "a\u{202e}b",
+        &"a".repeat(LONGEST_TEXT + 1),
+    ] {
         let wire = serde_json::to_string(text).expect("it writes");
         assert!(serde_json::from_str::<Line>(&wire).is_err(), "{text:?}");
     }
@@ -493,10 +592,21 @@ fn the_quiet_file_is_the_one_the_settings_name() {
             "quiet = \"/var/builds/quiet\"",
             Some(PathBuf::from("/var/builds/quiet")),
         ),
-        ("quiet = \"~/builds/quiet\"", Some(home.path().join("builds/quiet"))),
+        (
+            "quiet = \"~/builds/quiet\"",
+            Some(home.path().join("builds/quiet")),
+        ),
     ] {
-        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{named}")).expect("the file");
-        assert_eq!(PageFile::quiet(&build).expect("the settings read"), file, "{named}");
+        fs::write(
+            folder.path().join("page.toml"),
+            format!("unnamed = []\n{named}"),
+        )
+        .expect("the file");
+        assert_eq!(
+            PageFile::quiet(&build).expect("the settings read"),
+            file,
+            "{named}"
+        );
     }
 }
 
@@ -506,7 +616,11 @@ fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
     let folder = tempfile::tempdir().expect("a folder");
     let build = Build::at(folder.path());
     let read = |speech: &str| {
-        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{speech}")).expect("the file");
+        fs::write(
+            folder.path().join("page.toml"),
+            format!("unnamed = []\n{speech}"),
+        )
+        .expect("the file");
         Speech::of(&build)
     };
     let sum = "a".repeat(64);
@@ -516,7 +630,8 @@ fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
         ))
     };
     assert_eq!(read("").expect("the settings read"), None);
-    let named = speech("/opt/speech", "/opt/model.gguf", "/opt/speech.sb").expect("the settings read");
+    let named = speech("/opt/speech", "/opt/model.gguf", "/opt/speech.sb")
+        .expect("the settings read");
     let named = named.expect("a program");
     assert_eq!(
         (
@@ -550,7 +665,10 @@ fn the_page_s_speech_program_is_named_by_full_paths_and_its_sum() {
             "[speech]\nprogram = \"/opt/speech\"\nsum = \"abc\"\nmodel = \"/m\"\nsandbox = \"/s\"\nsandbox_sum = {sum:?}\n"
         )),
     ] {
-        assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+        assert!(
+            matches!(refused, Err(ConfigError::Toml { .. })),
+            "{refused:?}"
+        );
     }
 }
 
@@ -560,7 +678,11 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
     let folder = tempfile::tempdir().expect("a folder");
     let build = Build::at(folder.path());
     let read = |site: &str| {
-        fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{site}")).expect("the file");
+        fs::write(
+            folder.path().join("page.toml"),
+            format!("unnamed = []\n{site}"),
+        )
+        .expect("the file");
         Site::of(&build)
     };
     let site = |host: &str, owner: &str, asked: &str, login: &str, outside: &str| {
@@ -593,7 +715,10 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
         site(host, owner, asked, login, "Proxy-Outside:"),
         read("[site]\nhost = \"mac.example\"\n"),
     ] {
-        assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+        assert!(
+            matches!(refused, Err(ConfigError::Toml { .. })),
+            "{refused:?}"
+        );
     }
 }
 
@@ -602,7 +727,12 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
 #[test]
 fn a_page_on_this_machine_alone_goes_without_https() {
     let origin = |host: &str| host.parse::<SiteName>().expect("a host").origin();
-    for here in ["localhost", "localhost:8444", "co.localhost:8444", "Co.LocalHost"] {
+    for here in [
+        "localhost",
+        "localhost:8444",
+        "co.localhost:8444",
+        "Co.LocalHost",
+    ] {
         assert_eq!(origin(here), format!("http://{here}"));
     }
     for away in [
@@ -626,7 +756,8 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     const SITE: &str = "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
                         login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n";
     let sign_in = |new: usize, known: usize, provider: &str| {
-        let text = format!("{SITE}[site.sign_in]\nnew = {new}\nknown = {known}\n{provider}");
+        let text =
+            format!("{SITE}[site.sign_in]\nnew = {new}\nknown = {known}\n{provider}");
         fs::write(folder.path().join("page.toml"), text).expect("the file");
         Site::of(&build).map(|site| site.expect("a site").sign_in.expect("a sign-in"))
     };
@@ -644,10 +775,14 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     let vouches = &read.providers[&id::<ProviderId>("example")];
     assert_eq!(&*vouches.token, TOKEN);
     assert_eq!((vouches.shows, vouches.nonce), (None, true));
-    let read = sign_in(2, 1, &format!("{one}shows = \"email\"\nnonce = false\n")).expect("the settings read");
+    let read = sign_in(2, 1, &format!("{one}shows = \"email\"\nnonce = false\n"))
+        .expect("the settings read");
     let vouches = &read.providers[&id::<ProviderId>("example")];
     assert_eq!((vouches.shows, vouches.nonce), (Some(Shows::Email), false));
-    assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
+    assert_eq!(
+        sign_in(1, 1, "").expect("a passkey alone").providers.len(),
+        0
+    );
     assert_eq!(
         Site::of(&build)
             .expect("the settings read")
@@ -657,9 +792,15 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
         None
     );
     sign_in(1, 1, "internet = \"mac.example:10000\"\n").expect("the settings read");
-    let hosts = Site::of(&build).expect("the settings read").expect("a site").hosts();
+    let hosts = Site::of(&build)
+        .expect("the settings read")
+        .expect("a site")
+        .hosts();
     assert_eq!(&**hosts.at(Way::Inside).expect("a host"), "mac.example");
-    assert_eq!(&**hosts.at(Way::Internet).expect("a host"), "mac.example:10000");
+    assert_eq!(
+        &**hosts.at(Way::Internet).expect("a host"),
+        "mac.example:10000"
+    );
 
     for (new, known) in [(0, 0), (1, 0), (1, 2), (3, 1)] {
         let refused = sign_in(new, known, &one);
@@ -684,7 +825,10 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
         );
     }
     let refused = sign_in(2, 1, &provider("Example", TOKEN));
-    assert!(matches!(refused, Err(ConfigError::Toml { .. })), "{refused:?}");
+    assert!(
+        matches!(refused, Err(ConfigError::Toml { .. })),
+        "{refused:?}"
+    );
 }
 
 /// git, whose origin's main holds one text of `page.toml`.
@@ -692,7 +836,10 @@ struct OriginMain(&'static str);
 
 impl CommandRunner for OriginMain {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
-        assert_eq!(command.argv(), ["git", "show", "refs/remotes/origin/main:./page.toml"]);
+        assert_eq!(
+            command.argv(),
+            ["git", "show", "refs/remotes/origin/main:./page.toml"]
+        );
         Ok(Done {
             program: "git".to_owned(),
             code: Some(0),
@@ -707,7 +854,8 @@ impl CommandRunner for OriginMain {
 #[test]
 fn who_vouches_for_the_owner_is_read_from_origin_s_main() {
     let folder = tempfile::tempdir().expect("a folder");
-    fs::write(folder.path().join("page.toml"), "unnamed = []\n[site]\n").expect("the file");
+    fs::write(folder.path().join("page.toml"), "unnamed = []\n[site]\n")
+        .expect("the file");
     let site = Site::on_main(&Build::at(folder.path()), &OriginMain("unnamed = []"));
     assert_eq!(site.expect("the settings read"), None);
 }
@@ -717,7 +865,10 @@ fn who_vouches_for_the_owner_is_read_from_origin_s_main() {
 fn a_missing_or_broken_list_is_refused() {
     let folder = tempfile::tempdir().expect("a folder");
     let build = Build::at(folder.path());
-    assert!(matches!(PageList::of(&build), Err(ConfigError::Read { .. })));
+    assert!(matches!(
+        PageList::of(&build),
+        Err(ConfigError::Read { .. })
+    ));
     for text in [
         "unnamed = [",
         "",
@@ -730,7 +881,10 @@ fn a_missing_or_broken_list_is_refused() {
         "unnamed = []\nplatforms = \"x\"",
     ] {
         fs::write(folder.path().join("page.toml"), text).expect("the file");
-        assert!(matches!(PageList::of(&build), Err(ConfigError::Toml { .. })), "{text}");
+        assert!(
+            matches!(PageList::of(&build), Err(ConfigError::Toml { .. })),
+            "{text}"
+        );
     }
 }
 
@@ -743,7 +897,10 @@ fn a_passage_keeps_its_lines_and_no_hidden_mark() {
     assert_eq!(shown(text), Ok(text.to_owned()));
     assert_eq!(shown("a\u{202e}b\r\nc\u{1b}[31md"), Ok("ab\ncd".to_owned()));
     assert_eq!(shown("see task\n8"), Err(Held::Unnamed));
-    assert_eq!(shown("Write to\nsomebody@example.com first."), Err(Held::Mail));
+    assert_eq!(
+        shown("Write to\nsomebody@example.com first."),
+        Err(Held::Mail)
+    );
     assert_eq!(shown("a\u{200b}"), Ok("a".to_owned()));
     let read: Result<Passage, _> = serde_json::from_str("\"a\\u202eb\"");
     assert!(read.is_err());

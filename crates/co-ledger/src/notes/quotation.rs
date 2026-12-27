@@ -24,10 +24,9 @@ impl Quotation {
     /// Whether its pieces stand in `text`, each after the one before it. One without a word stands nowhere.
     pub fn stands_in(&self, text: &str) -> bool {
         let text = text.folded();
-        let after_all = self
-            .0
-            .iter()
-            .try_fold(text.as_str(), |rest, piece| Some(rest.split_once(piece.as_str())?.1));
+        let after_all = self.0.iter().try_fold(text.as_str(), |rest, piece| {
+            Some(rest.split_once(piece.as_str())?.1)
+        });
         !self.0.is_empty() && after_all.is_some()
     }
 }

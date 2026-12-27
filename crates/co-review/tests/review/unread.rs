@@ -1,11 +1,27 @@
 //! The merged pull requests that `co take` offers a member to read.
 
-use co_core::{Decision, PrLinked, PrSettled, PrState, PullRequestRef, Verdict};
-use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, subject, verdict_of};
+use co_core::{
+    Decision,
+    PrLinked,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Verdict,
+};
+use co_fixtures::{
+    pr,
+    tasks::{
+        HEAD,
+        subject,
+        verdict_of,
+    },
+};
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{
+    Desk,
+    Outcome,
+};
 
 const ONE: &str = pr!(21);
 const TWO: &str = pr!(22);
@@ -72,10 +88,10 @@ fn a_merged_request_is_offered_to_those_who_had_no_part_in_it() -> Outcome {
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-c");
     assert_eq!(
-        co.unread_merges(co.standing(&roster)?)?.to_string(),
+        co.can_take(co.standing(&roster)?)?.to_string(),
         format!(
-            "Or read one of these merged pull requests, which nobody has read since the merge:\n- `co pr diff {ONE}`, then \
-             `co verdict {} {ONE} --findings <file> --sha {HEAD}`",
+            "No row is free for you now.\nOr read one of these merged pull requests, which nobody has read since the merge:\n- `co pr diff {ONE}`, then \
+             `co verdict {} {ONE} --findings <file> --sha {HEAD}`\n",
             desk.task
         )
     );
@@ -121,7 +137,10 @@ fn the_heaviest_comes_first_then_the_oldest() -> Outcome {
     desk.go_to(NEXT_DAY.parse()?);
     desk.merged(TWO, "dev-a", "dev-b", &["developer"])?;
     desk.merged(THREE, "dev-a", "dev-b", &["developer", "security-auditor"])?;
-    assert_eq!(desk.offered("dev-c")?, [THREE.parse()?, ONE.parse()?, TWO.parse()?]);
+    assert_eq!(
+        desk.offered("dev-c")?,
+        [THREE.parse()?, ONE.parse()?, TWO.parse()?]
+    );
     Ok(())
 }
 

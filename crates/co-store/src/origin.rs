@@ -1,15 +1,24 @@
 //! The address the task store and the main branch travel by: the company's repository, as its settings name it. The
-//! checkout's `origin` has to name the same repository, so a push goes nowhere a changed `origin` points.
+//! checkout's `origin` has to name the same repository, so a push goes nowhere a changed `origin` points. Where the settings
+//! name none, nothing travels.
 
 use std::ffi::OsStr;
 
-use co_core::company::REPOSITORY;
-use co_core::{Env, Refuses, Repo};
+use co_core::{
+    Done,
+    Env,
+    Refuses,
+    Repo,
+    company::{
+        REPOSITORY,
+        remote,
+    },
+};
 use thiserror::Error;
 
 /// git's settings that put another address in place of one a push or a fetch names: a rewrite of its start, or a
 /// remote's addresses.
-pub const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
+const REWRITES: &str = r"^(url\..*\.(push)?insteadof|remote\..*\.(push)?url)$";
 
 /// The schemes that carry a push unencrypted, the helper's token with it.
 const PLAIN: [&str; 2] = ["http://", "git://"];
@@ -58,18 +67,24 @@ pub enum OriginError {
 }
 
 impl Origin {
-    /// The company's repository on GitHub, as its settings name it; in a build with the `named-origin` feature, reached
+    /// The company's repository on GitHub, as its settings name it, none where they name none; in a build with the `named-origin` feature, reached
     /// at the place `env`'s [`NAMED`] holds where it is set.
-    pub fn company(env: &Env) -> Origin {
+    pub fn company(env: &Env) -> Option<Origin> {
+        if !remote() {
+            return None;
+        }
         let company = Origin::at(format!("https://github.com/{REPOSITORY}.git"));
-        let named = env.0.get(OsStr::new(NAMED)).filter(|_| cfg!(feature = "named-origin"));
-        match named {
+        let named = env
+            .0
+            .get(OsStr::new(NAMED))
+            .filter(|_| cfg!(feature = "named-origin"));
+        Some(match named {
             Some(way) => Origin {
                 way: way.to_string_lossy().into_owned(),
                 ..company
             },
             None => company,
-        }
+        })
     }
 
     /// The repository at `address`, reached there.
@@ -81,20 +96,35 @@ impl Origin {
         }
     }
 
+    /// The address, where the checkout whose git `run` starts names the same repository as its `origin`, written before any
+    /// `insteadOf`, and no setting of git's sends the address elsewhere.
+    pub fn of_checkout<E: From<OriginError>>(
+        &self,
+        run: impl Fn(&[&str]) -> Result<Done, E>,
+    ) -> Result<&str, E> {
+        let named = run(&["config", "--get", "remote.origin.url"])?.stdout;
+        self.checked(&String::from_utf8_lossy(&named))?;
+        let settings = run(&["config", "-z", "--get-regexp", REWRITES])?.stdout;
+        Ok(self.unrewritten(&String::from_utf8_lossy(&settings))?)
+    }
+
     /// The address, where `named`, the one the checkout's `origin` gives, names the same repository: on GitHub in any
     /// of the ways git writes it, elsewhere letter for letter.
     pub fn checked(&self, named: &str) -> Result<&str, OriginError> {
         match Origin::repository(named) == Origin::repository(&self.address) {
             true => Ok(&self.way),
             false => Err(OriginError::Elsewhere {
-                named: named.to_owned(),
+                named: match named.trim() {
+                    "" => "missing".to_owned(),
+                    named => named.to_owned(),
+                },
                 address: self.address.clone(),
             }),
         }
     }
 
     /// The address, where each place git fetches or pushes it at by `settings`, what `git config -z --get-regexp` lists
-    /// for [`REWRITES`] in every scope, names the same repository over an encrypted way. A remote named as the address goes
+    /// for `REWRITES` in every scope, names the same repository over an encrypted way. A remote named as the address goes
     /// to its `pushurl`s and `url`s; each of those, and the longest `url.<base>.pushInsteadOf` and `url.<base>.insteadOf`
     /// that begin it, every one of that length, are judged.
     pub fn unrewritten(&self, settings: &str) -> Result<&str, OriginError> {
@@ -108,7 +138,9 @@ impl Origin {
                 .filter(|(key, _)| {
                     key.strip_prefix("remote.")
                         .and_then(|remote| remote.rsplit_once('.'))
-                        .is_some_and(|(name, var)| name == self.way && var.eq_ignore_ascii_case(kind))
+                        .is_some_and(|(name, var)| {
+                            name == self.way && var.eq_ignore_ascii_case(kind)
+                        })
                 })
                 .map(|&(key, value)| (value, Some(key)))
                 .collect()
@@ -125,14 +157,17 @@ impl Origin {
                     .iter()
                     .filter_map(|&(key, value)| {
                         let (base, var) = key.strip_prefix("url.")?.rsplit_once('.')?;
-                        (var.eq_ignore_ascii_case(kind) && target.starts_with(value)).then_some((key, base, value))
+                        (var.eq_ignore_ascii_case(kind) && target.starts_with(value))
+                            .then_some((key, base, value))
                     })
                     .collect();
                 let longest = matching.iter().map(|(_, _, value)| value.len()).max();
                 matching
                     .into_iter()
                     .filter(|(_, _, value)| Some(value.len()) == longest)
-                    .map(|(key, base, value)| (format!("{base}{}", &target[value.len()..]), Some(key)))
+                    .map(|(key, base, value)| {
+                        (format!("{base}{}", &target[value.len()..]), Some(key))
+                    })
                     .collect()
             };
             // A fetch and a push take different ones: every way either takes has to lead home.

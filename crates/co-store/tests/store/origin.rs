@@ -1,6 +1,9 @@
 //! The company's repository as its settings name it, against the address the checkout's `origin` gives.
 
-use co_store::origin::{Origin, OriginError};
+use co_store::origin::{
+    Origin,
+    OriginError,
+};
 
 /// Break: compare the addresses letter for letter, and a checkout cloned over SSH, or with `.git` left off, is refused.
 #[test]
@@ -32,7 +35,11 @@ fn another_repository_is_refused_naming_both() {
         "/a/folder/company.git",
     ] {
         let refused = company.checked(named);
-        let Err(OriginError::Elsewhere { named: said, address }) = &refused else {
+        let Err(OriginError::Elsewhere {
+            named: said,
+            address,
+        }) = &refused
+        else {
             panic!("{named}: {refused:?}")
         };
         assert_eq!(
@@ -97,7 +104,10 @@ fn a_rewrite_that_leads_elsewhere_is_refused_naming_where() {
         ),
     ] {
         let refused = company.unrewritten(settings);
-        let Err(OriginError::Rewritten { key: said, to: led, .. }) = &refused else {
+        let Err(OriginError::Rewritten {
+            key: said, to: led, ..
+        }) = &refused
+        else {
             panic!("{settings}: {refused:?}")
         };
         assert_eq!((said.as_str(), led.as_str()), (key, to));
@@ -109,7 +119,8 @@ fn a_rewrite_that_leads_elsewhere_is_refused_naming_where() {
 #[test]
 fn of_rewrites_equally_long_one_that_leads_elsewhere_is_refused() {
     let company = Origin::at("https://github.com/owner/company.git");
-    let elsewhere = "url.https://github.com/other/.insteadof\nhttps://github.com/owner/\0";
+    let elsewhere =
+        "url.https://github.com/other/.insteadof\nhttps://github.com/owner/\0";
     let home = "url.git@github.com:owner/.insteadof\nhttps://github.com/owner/\0";
     for settings in [format!("{elsewhere}{home}"), format!("{home}{elsewhere}")] {
         let refused = company.unrewritten(&settings);

@@ -1,13 +1,23 @@
 //! The session and review briefs, composed from the sample templates.
 
-use std::fs;
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+};
 
 use co_core::Build;
-use co_roles::roles::{Catalog, Compose, Member, Reviewer, Templates};
+use co_roles::roles::{
+    Catalog,
+    Compose,
+    Member,
+    Reviewer,
+    Templates,
+};
 
-use super::fixture::Outcome;
-use super::pinned::Pinned;
+use super::{
+    fixture::Outcome,
+    pinned::Pinned,
+};
 
 /// The task pin and the personality commit every brief here names.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -28,7 +38,9 @@ fn a_session_brief_has_its_roles_part_and_the_shared_ones() -> Outcome {
         about: None,
         pin: PIN,
     };
-    let text = company.compose(&catalog).brief(catalog.role("developer")?, &member)?;
+    let text = company
+        .compose(&catalog)
+        .brief(catalog.role("developer")?, &member)?;
     for line in [
         "# dev-api, Developer of T-0001",
         "Work on: see `.tasks/T-0001/intake.md`. Runs: 10.",
@@ -62,8 +74,14 @@ fn a_review_brief_sends_another_card_to_the_reviewers() -> Outcome {
     assert!(!peer.contains(&card), "{peer}");
     assert!(other.contains(&card), "{other}");
     for text in [&peer, &other] {
-        assert!(text.contains(&format!("# review-5 reviews {PR} as ")), "{text}");
-        assert!(text.contains("a line `Trigger:` and a line `Fix:`."), "{text}");
+        assert!(
+            text.contains(&format!("# review-5 reviews {PR} as ")),
+            "{text}"
+        );
+        assert!(
+            text.contains("a line `Trigger:` and a line `Fix:`."),
+            "{text}"
+        );
         assert!(text.contains("as the developer position. A seat reviews in its own session: run `bin/co pr diff"));
         assert!(!text.contains("Decide the round"), "{text}");
         assert!(!text.contains('$'), "{text}");
@@ -95,7 +113,10 @@ fn the_sample_s_reviewer_records_as_a_developer() -> Outcome {
         catalog: &catalog,
     };
     let text = compose.review(role, &reviewer)?;
-    assert!(text.contains("**Record** your verdict as the developer."), "{text}");
+    assert!(
+        text.contains("**Record** your verdict as the developer."),
+        "{text}"
+    );
     Ok(())
 }
 

@@ -1,15 +1,35 @@
 //! A `gh` or `git` run through co-core's runner, its output read as text and its failure named by its command line.
 
-use std::iter;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    iter,
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, System};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    System,
+};
 
-use crate::github::error::GitHubError;
+use crate::github::{
+    error::GitHubError,
+    login_file::LoginFile as _,
+};
 
 /// How long one `gh` or `git` call may take.
-const DEADLINE: Duration = Duration::from_secs(20);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
+
+/// git's settings that name a program which a read, a fetch or a moved ref starts, each at a value that starts none.
+const NO_PROGRAM: [(&str, &str); 5] = [
+    ("core.hooksPath", "/dev/null"),
+    ("core.fsmonitor", "false"),
+    ("core.askPass", ""),
+    // `true` ends well and names no commit.
+    ("core.alternateRefsCommand", "true"),
+    ("log.showSignature", "false"),
+];
 
 /// A program `co` reads through, each call bounded by its deadline.
 pub(crate) struct Tool {
@@ -30,13 +50,32 @@ impl Tool {
         }
     }
 
-    /// git under the settings of the repository it runs in alone ([`Env::own_git`]).
+    /// The gh at this path, which starts where the user's login is closed too.
+    pub(crate) fn gh(program: impl Into<PathBuf>) -> Tool {
+        let gh = Tool::new(program);
+        Tool {
+            env: gh.env.past_closed_login(),
+            ..gh
+        }
+    }
+
+    /// git under the settings of the repository it runs in alone ([`Env::own_git`]), and none that starts a program or
+    /// fetches what the repository lacks: whoever can write in its folder could else have a program of theirs run here.
     pub(crate) fn own_git() -> Tool {
         let git = Tool::new("git");
-        Tool {
-            env: git.env.own_git(),
-            ..git
+        let mut env = git.env.own_git();
+        let set = |name: String, value: &str| (name.into(), value.to_owned().into());
+        for (at, (name, value)) in NO_PROGRAM.iter().enumerate() {
+            env.0.extend([
+                set(format!("GIT_CONFIG_KEY_{at}"), name),
+                set(format!("GIT_CONFIG_VALUE_{at}"), value),
+            ]);
         }
+        env.0.extend([
+            set("GIT_CONFIG_COUNT".to_owned(), &NO_PROGRAM.len().to_string()),
+            set("GIT_NO_LAZY_FETCH".to_owned(), "1"),
+        ]);
+        Tool { env, ..git }
     }
 
     /// The same, with each call bounded by `deadline` instead.

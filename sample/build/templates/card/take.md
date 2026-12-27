@@ -1,1 +1,1 @@
-End a row of yours with `$co finish <task> <row>` once its work is merged or handed over. Take a free row of a plan with `$co take <task> <row>`, first one whose message opens `$recent_ask`, from the last $hours hours. With none, 
+End a row of yours with `$co finish <task> <row>` once its work is merged or handed over. Take a free row of a plan with `$co take <task> <row>`, first the one that stands first in `$co order --all`. With none, 

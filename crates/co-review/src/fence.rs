@@ -8,7 +8,8 @@ use regex::Regex;
 /// A line opening or closing a Markdown fenced block, whose numbered lines are quoted text, not findings: a list
 /// item's marker when the quote is the item's first line (`   - ```yaml`, `1. ```yaml`), its fence and what follows
 /// it. Any indent, since a quote under a `   - ` sub-bullet sits deeper than CommonMark's three spaces.
-static FENCE: LazyLock<Regex> = pattern!(r"^[ \t]*((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)");
+static FENCE: LazyLock<Regex> =
+    pattern!(r"^[ \t]*((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)");
 
 /// A verdict's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

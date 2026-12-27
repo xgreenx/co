@@ -1,31 +1,100 @@
 //! The merges that wait for the owner's word alone: when one goes onto the owner's list, when it comes off, and when
 //! GitHub is asked about it.
 
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
-use std::time::Duration;
-
-use co_core::company::APP_LOGIN;
-use co_core::details::{Choice, Details, His};
-use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal};
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::github::{FakeGitHub, nothing_before};
-use co_fixtures::tasks::{HEAD, TaskFolder, URL, commit_id, session, verdict_of};
-use co_github::{Act, Head, Login, MergeMethod, Seen};
-use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{
-    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, PressSeen, Pressed, Record, Sent, Wake, What,
+use co_fixtures::github::APP_LOGIN;
+use std::{
+    sync::{
+        Arc,
+        Mutex,
+        mpsc,
+    },
+    thread,
+    time::Duration,
 };
-use co_messages::messages::room::{Part, Room};
-use co_messages::msg::merge::{Offer, Whose};
-use co_messages::send::Sending;
-use co_watch::duty::Duty as _;
-use co_watch::event::GitHubEvent;
-use co_watch::hook::Kind;
-use co_watch::offers::{Judges, OfferNews, Offers};
-use co_watch::prs::Hears as _;
+
+use co_core::{
+    Decision,
+    MANAGER,
+    MergesWithoutOwner,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    StaffLimits,
+    details::{
+        Choice,
+        Details,
+        His,
+    },
+};
+use co_fixtures::{
+    clock::StoppedAt,
+    github::{
+        FakeGitHub,
+        nothing_before,
+    },
+    settings::settings,
+    tasks::{
+        HEAD,
+        TaskFolder,
+        URL,
+        commit_id,
+        session,
+        verdict_of,
+    },
+};
+use co_github::{
+    Act,
+    Head,
+    Login,
+    MergeMethod,
+    Seen,
+};
+use co_messages::{
+    doubles::{
+        NoSecret,
+        OpenPrs,
+        Unasked,
+    },
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            Awaited,
+            AwaitedDone,
+            ByItself,
+            Ending,
+            MergeLine,
+            PrHold,
+            PrUnhold,
+            PressSeen,
+            Pressed,
+            Record,
+            Sent,
+            Wake,
+            What,
+        },
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::merge::{
+        Offer,
+        Whose,
+    },
+    send::Sending,
+};
+use co_watch::{
+    duty::Duty as _,
+    event::GitHubEvent,
+    hook::Kind,
+    offers::{
+        Judges,
+        OfferNews,
+        Offers,
+    },
+    prs::Hears as _,
+};
 use jiff::Timestamp;
 
 use crate::moves::room;
@@ -106,7 +175,7 @@ impl Desk {
             state: PrState::Open,
             draft: false,
             fork: false,
-            author: Login::from(&*APP_LOGIN),
+            author: Login::from(APP_LOGIN),
             member: false,
             base: "main".to_owned(),
             deleted_base: None,
@@ -123,14 +192,19 @@ impl Desk {
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),
             clock: Arc::new(StoppedAt(now)),
-            limits: Arc::default(),
-            roles: Arc::new(Build::compiled().roles().expect("the roles")),
+            settings: settings(StaffLimits::default()),
         };
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
         let news = OfferNews::of(Arc::clone(&room));
         let desk = Desk {
             tasks,
-            duty: Offers::of(staff, sending, Arc::new(github), judge.clone(), news.clone()),
+            duty: Offers::of(
+                staff,
+                sending,
+                Arc::new(github),
+                judge.clone(),
+                news.clone(),
+            ),
             room,
             judge,
             news,
@@ -209,7 +283,9 @@ impl Desk {
         let told = self.duty.pass(&mut (), self.now).expect("a pass");
         assert!(told.is_empty(), "the managers' line goes with the item");
         let asked = self.judge.0.lock().expect("the answer").1;
-        let listed = self.room.read(|mailroom| mailroom.awaited_items().cloned().collect());
+        let listed = self
+            .room
+            .read(|mailroom| mailroom.awaited_items().cloned().collect());
         (asked, listed)
     }
 
@@ -277,9 +353,17 @@ fn a_merge_that_waits_for_the_owner_goes_on_the_list_and_the_managers_hear_it() 
         panic!("one item: {listed:?}")
     };
     assert_eq!(item.by, AUTHOR);
-    assert_eq!(item.link.as_ref().map(ToString::to_string).as_deref(), Some(URL));
-    assert!(matches!(&item.button, Some(Act::Merge { head, .. }) if head.as_str() == HEAD));
-    let his = item.details.as_ref().and_then(|details| details.his.as_ref());
+    assert_eq!(
+        item.link.as_ref().map(ToString::to_string).as_deref(),
+        Some(URL)
+    );
+    assert!(
+        matches!(&item.button, Some(Act::Merge { head, .. }) if head.as_str() == HEAD)
+    );
+    let his = item
+        .details
+        .as_ref()
+        .and_then(|details| details.his.as_ref());
     assert!(matches!(his, Some(His::Act(_))));
 
     let told = desk.room.read(|mailroom| {
@@ -288,7 +372,11 @@ fn a_merge_that_waits_for_the_owner_goes_on_the_list_and_the_managers_hear_it() 
     });
     assert_eq!(told.address, MANAGER);
     assert_eq!(told.wake, Some(Wake::Ride));
-    assert!(told.text.contains(&format!("co wait done {}", item.n)), "{}", told.text);
+    assert!(
+        told.text.contains(&format!("co wait done {}", item.n)),
+        "{}",
+        told.text
+    );
 }
 
 /// Breaks: leave the author without a word; say it again at the next event; tell the managers; or say it of a request
@@ -296,7 +384,8 @@ fn a_merge_that_waits_for_the_owner_goes_on_the_list_and_the_managers_hear_it() 
 #[test]
 fn the_author_of_a_line_that_does_not_say_what_gets_better_hears_so_once() {
     let told = |desk: &Desk, member: &str| -> Vec<Sent> {
-        let unread = |mailroom: &Mailroom| mailroom.inbox(member).unread().cloned().collect();
+        let unread =
+            |mailroom: &Mailroom| mailroom.inbox(member).unread().cloned().collect();
         desk.room.read(unread)
     };
     let mut desk = Desk::open(Whose::Unsaid);
@@ -309,7 +398,8 @@ fn the_author_of_a_line_that_does_not_say_what_gets_better_hears_so_once() {
     let [notice] = &heard[..] else {
         panic!("one notice: {heard:?}")
     };
-    let again = format!("co msg send local_lead --merge {URL} --sha {HEAD} --body-file -");
+    let again =
+        format!("co msg send local_lead --merge {URL} --sha {HEAD} --body-file -");
     assert!(notice.text.contains(&again), "{}", notice.text);
     assert!(What::said(&notice.text).is_some(), "{}", notice.text);
     assert_eq!(told(&desk, "local_manager"), []);
@@ -321,6 +411,33 @@ fn the_author_of_a_line_that_does_not_say_what_gets_better_hears_so_once() {
     listed.add(by_hand);
     assert_eq!(listed.passes(1).0, 1);
     assert_eq!(told(&listed, AUTHOR), []);
+}
+
+/// The author of a line whose merge has faulty files reads them once, though main moves between the looks, and the
+/// owner's list gets nothing. Breaks: tell the author nothing, and the line waits unseen; or tell a repeat by the whole
+/// text, and each commit of main tells it again.
+#[test]
+fn the_author_of_a_line_whose_merge_is_faulty_reads_the_faults_once() {
+    let fault = |main: &str| {
+        format!(
+            "`co settings check` finds at the merge with main {main}:\n- a stale command"
+        )
+    };
+    let mut desk = Desk::open(Whose::Faulty(fault("0123abc")));
+    desk.sends("M-900001", [AUTHOR, "local_lead"], None);
+    for main in ["0123abc", "4567def"] {
+        desk.says(Ok(Whose::Faulty(fault(main))));
+        assert_eq!(desk.passes(1).1, []);
+        desk.hears();
+    }
+    let fault = fault("0123abc");
+    let heard: Vec<Sent> = desk
+        .room
+        .read(|mailroom: &Mailroom| mailroom.inbox(AUTHOR).unread().cloned().collect());
+    let [notice] = &heard[..] else {
+        panic!("one notice: {heard:?}")
+    };
+    assert!(notice.text.contains(&fault), "{}", notice.text);
 }
 
 /// Breaks: forget that the head was shown, and a manager who took it off sees it again a minute later; or forget it once
@@ -400,6 +517,7 @@ fn a_held_or_listed_request_is_not_offered() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     };
     desk.add(Record::PrHeld(hold));
     assert_eq!(desk.passes(0).1, []);
@@ -408,6 +526,8 @@ fn a_held_or_listed_request_is_not_offered() {
         holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: desk.now.into(),
+        finder: None,
+        yes: None,
     }));
     let own = Awaited {
         n: 7,
@@ -448,7 +568,9 @@ fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
         head: head.parse().expect("a commit"),
     };
     let rerun = Act::ApproveRun {
-        run: "https://github.com/o/r/actions/runs/5".parse().expect("a run"),
+        run: "https://github.com/o/r/actions/runs/5"
+            .parse()
+            .expect("a run"),
         attempt: 1,
         environment: "mainnet".to_owned(),
         head: LATER.parse().expect("a commit"),
@@ -527,6 +649,7 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     }));
     assert_eq!(desk.passes(1).0, 1);
     desk.add(Record::PrUnheld(PrUnhold {
@@ -534,6 +657,8 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
         holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: desk.now.into(),
+        finder: None,
+        yes: None,
     }));
     assert_eq!(desk.passes(1).0, 1);
 }
@@ -546,7 +671,12 @@ fn an_event_of_the_request_that_merges_first_brings_a_read() {
         number: 8,
         ..URL.parse().expect("a pull request")
     };
-    desk.adds_line(AUTHOR, "M-900002", HEAD, Some(ByItself { after: vec![first] }));
+    desk.adds_line(
+        AUTHOR,
+        "M-900002",
+        HEAD,
+        Some(ByItself { after: vec![first] }),
+    );
     assert_eq!(desk.passes(0).0, 1);
     desk.hears_of(Some(7), None);
     assert_eq!(desk.passes(1).0, 0);
@@ -586,7 +716,8 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
 
     let mut news = desk.duty.news().expect("the news").expect("a bell");
     let (rings, rung) = mpsc::channel();
-    let hearing = thread::spawn(move || while news.wait().is_ok() && rings.send(()).is_ok() {});
+    let hearing =
+        thread::spawn(move || while news.wait().is_ok() && rings.send(()).is_ok() {});
     let rang = |what: &str| {
         let ring = rung.recv_timeout(Duration::from_secs(20));
         assert!(ring.is_ok(), "no ring: {what}");
@@ -601,6 +732,7 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
         by: "local_lead".to_owned(),
         at: desk.now.into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     }));
     rang("a hold");
     desk.room.moved(Part::Store);
@@ -608,4 +740,16 @@ fn the_duty_sleeps_until_something_it_reads_changes() {
     drop(rung);
     desk.hears();
     hearing.join().expect("the bell's thread");
+}
+
+/// Break: end the pass with an error where the request's account has its limit used up, or never look at it again.
+#[test]
+fn a_request_of_a_paused_account_is_offered_once_its_limit_is_back() {
+    let mut desk = Desk::open(owners(HEAD));
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.insert("ada".to_owned());
+    assert_eq!(desk.passes(0), (0, Vec::new()));
+    let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+    github.paused.clear();
+    assert_eq!(desk.passes(10).1.len(), 1);
 }

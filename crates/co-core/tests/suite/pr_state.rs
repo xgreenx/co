@@ -15,7 +15,10 @@ fn a_state_reads_in_either_case_and_is_written_in_lowercase() {
         assert_eq!(written, format!("\"{word}\""));
         assert_eq!(state.to_string(), word);
         for text in [written.clone(), written.to_uppercase()] {
-            assert_eq!(serde_json::from_str::<PrState>(&text).expect("a state reads"), state);
+            assert_eq!(
+                serde_json::from_str::<PrState>(&text).expect("a state reads"),
+                state
+            );
         }
     }
     assert!(serde_json::from_str::<PrState>("\"draft\"").is_err());

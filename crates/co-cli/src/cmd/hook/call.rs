@@ -1,19 +1,33 @@
 //! A tool call as Claude Code's hook input holds it: the tool, what it was given and what it answered, and what the
 //! call read, wrote and printed.
 
-use std::collections::BTreeSet;
-use std::ffi::OsStr;
-use std::fs;
-use std::iter;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeSet,
+    ffi::OsStr,
+    fs,
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
-use co_core::{RunRef, pattern};
+use co_core::{
+    RunRef,
+    pattern,
+};
 use co_messages::envelope::MessageId;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use co_usage::shell::{Ran, Then};
+use co_usage::shell::{
+    Ran,
+    Then,
+};
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
 /// that name the files it touched.
@@ -79,10 +93,9 @@ impl ToolInput {
 
     /// The words of Bash's command line, split at blanks, quotes and shell operators.
     fn words(&self) -> impl Iterator<Item = &str> {
-        self.command
-            .as_deref()
-            .into_iter()
-            .flat_map(|line| line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c)))
+        self.command.as_deref().into_iter().flat_map(|line| {
+            line.split(|c: char| c.is_whitespace() || ";|&()<>'\"`".contains(c))
+        })
     }
 }
 
@@ -102,6 +115,9 @@ pub struct ToolResponse {
     /// The file that holds the output, when it is too long for the conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persisted_output_path: Option<String>,
+    /// The id of the command where it went to the background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_task_id: Option<String>,
 }
 
 /// The message whose header `line` is, as `co msg` prints one: `<id> from <sender> to <members> at <time>`.
@@ -138,7 +154,9 @@ impl ToolCall {
                 .flat_map(|ran| iter::once(&ran.program).chain(&ran.args))
         };
         let named = |word: &String| {
-            let numbers = REQUEST.captures_iter(word).filter_map(|found| found[1].parse().ok());
+            let numbers = REQUEST
+                .captures_iter(word)
+                .filter_map(|found| found[1].parse().ok());
             numbers.collect::<Vec<u64>>()
         };
         let mut requests: BTreeSet<u64> = words().flat_map(named).collect();
@@ -148,23 +166,17 @@ impl ToolCall {
         requests
     }
 
-    /// The workflow runs a `gh workflow run` in Bash's command line started, by the links it printed.
+    /// The workflow runs that a call with `gh workflow run` in its command line started, by the links it printed.
     pub fn started(&self) -> BTreeSet<RunRef> {
-        let line = self
-            .tool_input
-            .command
-            .as_deref()
-            .filter(|line| line.contains("workflow run"));
-        let printed = self.tool_response.as_ref().and_then(|answer| answer.stdout.as_deref());
-        let (Some(line), Some(printed)) = (line, printed) else {
-            return BTreeSet::new();
-        };
-        let starts = |ran: &Ran| ran.program == "gh" && ran.args.iter().take(2).eq(["workflow", "run"]);
-        if !Ran::all(&Ran::with_variables(line, "")).iter().any(starts) {
-            return BTreeSet::new();
-        }
+        let line = self.tool_input.command.as_deref();
+        let printed = self
+            .tool_response
+            .as_ref()
+            .and_then(|answer| answer.stdout.as_deref());
         printed
-            .split_whitespace()
+            .filter(|_| line.is_some_and(|line| line.contains("gh workflow run")))
+            .into_iter()
+            .flat_map(str::split_whitespace)
             .filter_map(|word| word.parse().ok())
             .collect()
     }
@@ -173,14 +185,22 @@ impl ToolCall {
     /// nothing brings them again, and the conversation holds the file's first lines alone. A file that does not read
     /// is named without them.
     pub fn messages_in_file(&self) -> Option<String> {
-        let file = self.tool_response.as_ref()?.persisted_output_path.as_deref()?;
+        let file = self
+            .tool_response
+            .as_ref()?
+            .persisted_output_path
+            .as_deref()?;
         if !self.tool_input.marks_read() {
             return None;
         }
         let ids = match fs::read(file) {
             Ok(output) => {
                 let output = String::from_utf8_lossy(&output);
-                let ids: Vec<String> = output.lines().filter_map(message_id).map(|id| id.to_string()).collect();
+                let ids: Vec<String> = output
+                    .lines()
+                    .filter_map(message_id)
+                    .map(|id| id.to_string())
+                    .collect();
                 if ids.is_empty() {
                     return None;
                 }
@@ -200,14 +220,19 @@ impl ToolCall {
     /// The file the call wrote: a Write's, Edit's or MultiEdit's; none for any other tool.
     pub fn written(&self) -> Option<&Path> {
         let path = self.tool_input.file_path.as_deref()?;
-        WRITES.contains(&self.tool_name.as_str()).then(|| Path::new(path))
+        WRITES
+            .contains(&self.tool_name.as_str())
+            .then(|| Path::new(path))
     }
 
     /// The file the call wrote that was not there before, as its result says: in a hook by its type, in a transcript by
     /// its text.
     pub fn created(&self) -> Option<&Path> {
         let response = self.tool_response.as_ref()?;
-        let told = response.stdout.as_deref().is_some_and(|text| text.starts_with(CREATED));
+        let told = response
+            .stdout
+            .as_deref()
+            .is_some_and(|text| text.starts_with(CREATED));
         self.written()
             .filter(|_| told || response.kind.as_deref() == Some("create"))
     }
@@ -220,9 +245,19 @@ impl ToolCall {
             .into_iter()
             .flatten()
             .any(|path| path.ends_with(".rs"));
-        let globbed = self.tool_name == "Glob" && given.pattern.as_deref().is_some_and(|glob| glob.ends_with(".rs"));
-        let ran = given.words().any(|word| word.ends_with(".rs") || word == "cargo");
-        named || globbed || ran || given.kind.as_deref() == Some("rust") || self.diffs_rust()
+        let globbed = self.tool_name == "Glob"
+            && given
+                .pattern
+                .as_deref()
+                .is_some_and(|glob| glob.ends_with(".rs"));
+        let ran = given
+            .words()
+            .any(|word| word.ends_with(".rs") || word == "cargo");
+        named
+            || globbed
+            || ran
+            || given.kind.as_deref() == Some("rust")
+            || self.diffs_rust()
     }
 
     /// Whether the call showed the conversation the skill `file`: a Read of it, a `cat` whose output stays in the
@@ -231,7 +266,9 @@ impl ToolCall {
     pub fn reads_skill(&self, file: &Path) -> bool {
         let tail = |path: &Path| {
             let parts = path.components().rev().take(2);
-            parts.map(|part| part.as_os_str().to_owned()).collect::<Vec<_>>()
+            parts
+                .map(|part| part.as_os_str().to_owned())
+                .collect::<Vec<_>>()
         };
         let wanted = tail(file);
         let named = |path: &str| tail(Path::new(path)) == wanted;
@@ -239,12 +276,20 @@ impl ToolCall {
         match self.tool_name.as_str() {
             "Read" => given.file_path.as_deref().is_some_and(named),
             "Skill" => {
-                let folder = file.parent().and_then(Path::file_name).and_then(OsStr::to_str);
-                given.skill.as_deref().is_some_and(|skill| Some(skill) == folder)
+                let folder = file
+                    .parent()
+                    .and_then(Path::file_name)
+                    .and_then(OsStr::to_str);
+                given
+                    .skill
+                    .as_deref()
+                    .is_some_and(|skill| Some(skill) == folder)
             }
             _ if self.went_to_a_file() => false,
             _ => given.command.as_deref().map(Ran::all).is_some_and(|ran| {
-                let shown = |ran: &Ran| ran.program == "cat" && ran.into.is_empty() && ran.then != Then::Pipe;
+                let shown = |ran: &Ran| {
+                    ran.program == "cat" && ran.into.is_empty() && ran.then != Then::Pipe
+                };
                 ran.iter()
                     .any(|ran| shown(ran) && ran.args.iter().any(|arg| named(arg)))
             }),

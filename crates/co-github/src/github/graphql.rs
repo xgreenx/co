@@ -4,44 +4,81 @@
 use std::collections::BTreeMap;
 
 use co_core::Sha;
-use serde::Deserialize;
-use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{
+    Deserialize,
+    de::{
+        DeserializeOwned,
+        IgnoredAny,
+    },
+};
 
 use crate::github::reader::Reader;
 
 mod activity;
 mod annotated;
 mod author;
-mod base;
 mod checks;
-mod file;
+mod ends;
+mod files;
 mod head;
 mod look;
 mod merge_state;
 mod merged;
 mod merged_below;
 mod newest;
+mod open;
+mod paths;
 mod release;
 mod settled;
 mod squash;
 mod state;
+mod tips;
 
-pub(crate) use activity::{ActivityRaw, CommentRaw, GitActor, Post};
+pub(crate) use activity::{
+    ActivityRaw,
+    CommentRaw,
+    GitActor,
+    Post,
+};
 pub(crate) use annotated::Annotated;
-pub(crate) use author::{Author, Named};
-pub(crate) use base::BaseRaw;
+pub(crate) use author::{
+    Author,
+    Named,
+};
 pub(crate) use checks::ChecksRaw;
-pub(crate) use file::{FILE, FileAt};
+pub(crate) use ends::EndsRaw;
+pub(crate) use files::FilesAt;
 pub(crate) use head::HeadRaw;
 pub(crate) use look::LookRaw;
 pub(crate) use merge_state::MergeStateRaw;
-pub(crate) use merged::{HistoryAt, MERGED};
+pub(crate) use merged::{
+    HistoryAt,
+    MERGED,
+};
 pub(crate) use merged_below::MergedBelowRaw;
-pub(crate) use newest::{NEWEST, NewestRaw};
-pub(crate) use release::{RELEASE, ReleaseAt};
+pub(crate) use newest::{
+    NEWEST,
+    NewestRaw,
+};
+pub(crate) use open::{
+    OPEN,
+    OpenRaw,
+};
+pub(crate) use paths::PathsRaw;
+pub(crate) use release::{
+    RELEASE,
+    ReleaseAt,
+};
 pub(crate) use settled::SettledRaw;
-pub(crate) use squash::{SQUASH, SquashAt};
+pub(crate) use squash::{
+    SQUASH,
+    SquashAt,
+};
 pub(crate) use state::StateRaw;
+pub(crate) use tips::{
+    Newest,
+    TipsRaw,
+};
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
 pub(crate) trait Fragment: DeserializeOwned + Send {
@@ -64,7 +101,7 @@ pub(crate) trait Fragment: DeserializeOwned + Send {
 /// PRs per query that reads up to 200 comments and reviews each.
 const PR_BATCH: usize = 25;
 
-/// PRs per query that reads two fields each.
+/// PRs per query that reads a few fields each.
 const STATE_BATCH: usize = 100;
 
 /// A connection's nodes.
@@ -83,7 +120,7 @@ pub(crate) struct Count {
 /// An object's id.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Oid {
-    oid: Sha,
+    pub(crate) oid: Sha,
 }
 
 /// A GraphQL answer's data, null where gh failed whole, and why any part of it is null.
@@ -99,6 +136,9 @@ pub(crate) struct Answer<T> {
 pub(crate) struct Failure {
     #[serde(default)]
     pub(crate) message: String,
+    /// What kind of failure it is, in GitHub's word.
+    #[serde(default, rename = "type")]
+    kind: String,
     /// The field, from the query's root down.
     #[serde(default)]
     path: Vec<Step>,
@@ -113,6 +153,12 @@ enum Step {
 }
 
 impl Failure {
+    /// Whether the login's limit is used up.
+    pub(crate) fn limited(&self) -> bool {
+        // GitHub writes both.
+        matches!(self.kind.as_str(), "RATE_LIMITED" | "RATE_LIMIT")
+    }
+
     /// Whether it is of a field inside the PR `alias` names, which GitHub did resolve. Whom a review is asked of does
     /// not count: a team the login may not see is no user either way.
     pub(crate) fn refuses_a_part_of(&self, alias: &str) -> bool {

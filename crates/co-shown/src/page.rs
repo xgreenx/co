@@ -1,20 +1,54 @@
 //! `page.toml`: what the owner's page never shows, the one judge of a text on its way there, the page's look, the file
 //! that keeps the builds quiet, and the address the page is served at.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
-use std::path::PathBuf;
-use std::str::FromStr;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    hash::{
+        DefaultHasher,
+        Hash,
+        Hasher,
+    },
+    ops::Range,
+    path::PathBuf,
+    str::FromStr,
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+    },
+};
 
 use co_core::{
-    Approvals, AsSeen, Build, ConfigError, DecisionId, Orbit, PullRequestRef, Refusal, Repo, TaskId, Whole as _,
-    from_text, pattern,
+    Approvals,
+    AsSeen,
+    Build,
+    ConfigError,
+    DecisionId,
+    Orbit,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TaskId,
+    Whole as _,
+    from_text,
+    pattern,
 };
-use regex::{Error as RegexError, Regex, RegexSet, SetMatches, escape};
-use serde::{Deserialize, Serialize};
+use regex::{
+    Error as RegexError,
+    Regex,
+    RegexSet,
+    SetMatches,
+    escape,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use thiserror::Error;
 
 use crate::line::Held;
 
@@ -24,10 +58,25 @@ mod sign_in;
 mod site;
 mod speech;
 
-use answers::{Answers, Judged};
+use answers::{
+    Answers,
+    Judged,
+};
 use shapes::Shapes;
-pub use sign_in::{HttpsAddress, Identity, Provider, Shows, SignIn};
-pub use site::{HeaderName, Site, SiteError, SiteName};
+pub use sign_in::{
+    HttpsAddress,
+    Identity,
+    Provider,
+    Shows,
+    SignIn,
+};
+pub use site::{
+    HeaderName,
+    ProxyHeaders,
+    Site,
+    SiteError,
+    SiteName,
+};
 pub use speech::Speech;
 
 /// The file's name in the build folder.
@@ -76,6 +125,8 @@ pub struct PageFile {
     versions: Option<VersionsReport>,
     /// Where the page stands and who opens it; none for a company that serves none.
     site: Option<Site>,
+    /// The headers of the proxy before the page, for `co page door`; none where nobody named them.
+    proxy: Option<ProxyHeaders>,
     /// The program behind the page's microphone; none for a page without one.
     speech: Option<Speech>,
     /// The member or the role that is told of a fault the page met; without one it stands in the page's log alone.
@@ -106,7 +157,9 @@ impl PageFile {
     /// `page.toml`.
     pub fn quiet(build: &Build) -> Result<Option<PathBuf>, ConfigError> {
         let page: Option<PageFile> = build.read_if_there(FILE)?;
-        page.and_then(|page| page.quiet).map(Build::expanded).transpose()
+        page.and_then(|page| page.quiet)
+            .map(Build::expanded)
+            .transpose()
     }
 }
 
@@ -131,7 +184,11 @@ impl PageLook {
             (&file.creatures, "role in page.toml's creatures"),
             (&file.sigils, "role in page.toml's sigils"),
         ] {
-            let named: Vec<String> = table.keys().filter(|role| !known.contains(role)).cloned().collect();
+            let named: Vec<String> = table
+                .keys()
+                .filter(|role| !known.contains(role))
+                .cloned()
+                .collect();
             if !named.is_empty() {
                 return Err(ConfigError::Unknown { what, named, known });
             }
@@ -144,7 +201,7 @@ impl PageLook {
     }
 }
 
-/// Where a repository's own check keeps its report of the versions pinned for testnet and mainnet.
+/// Where a repository's own check keeps its report of the versions pinned for the two places its images run at.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VersionsReport {
@@ -154,6 +211,44 @@ pub struct VersionsReport {
     pub workflow: String,
     /// The artifact of its runs that holds the report.
     pub artifact: String,
+    /// The two places, as the report names them.
+    #[serde(default)]
+    pub places: Places,
+}
+
+/// The two places that a repository pins versions for: the one that a new version reaches first, and the one after it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "[String; 2]")]
+pub struct Places {
+    /// The one that a new version reaches first.
+    pub first: String,
+    /// The one after it.
+    pub second: String,
+}
+
+/// Two names of places that tell no two places apart.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("places names {0:?} and {1:?}, not two places")]
+pub struct NoPlaces(String, String);
+
+impl Default for Places {
+    fn default() -> Places {
+        Places {
+            first: "testnet".to_owned(),
+            second: "mainnet".to_owned(),
+        }
+    }
+}
+
+impl TryFrom<[String; 2]> for Places {
+    type Error = NoPlaces;
+
+    fn try_from([first, second]: [String; 2]) -> Result<Places, NoPlaces> {
+        match first.trim().is_empty() || second.trim().is_empty() || first == second {
+            true => Err(NoPlaces(first, second)),
+            false => Ok(Places { first, second }),
+        }
+    }
 }
 
 impl VersionsReport {
@@ -189,7 +284,9 @@ pub enum Unnamed {
 
 /// A text that is no entry of the list.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{0:?} is no task (T-0001), row (T-0001/Name), decision (T-0001/P-0001) or pull request link")]
+#[error(
+    "{0:?} is no task (T-0001), row (T-0001/Name), decision (T-0001/P-0001) or pull request link"
+)]
 pub struct UnnamedError(String);
 
 impl FromStr for Unnamed {
@@ -236,7 +333,9 @@ impl Unnamed {
     /// The task it is, or stands in; a pull request has none of its own.
     pub fn task(&self) -> Option<&TaskId> {
         match self {
-            Unnamed::Task(task) | Unnamed::Row { task, .. } | Unnamed::Decision { task, .. } => Some(task),
+            Unnamed::Task(task)
+            | Unnamed::Row { task, .. }
+            | Unnamed::Decision { task, .. } => Some(task),
             Unnamed::PullRequest(_) => None,
         }
     }
@@ -290,7 +389,11 @@ impl PageList {
     ///
     /// A task on the list brings each pull request it links. A row or a decision its task does not hold hides that whole
     /// task: it may stand there under a new name.
-    pub fn screen(&self, stored: &BTreeMap<TaskId, Stored>, approvals: Approvals) -> Result<PageScreen, ConfigError> {
+    pub fn screen(
+        &self,
+        stored: &BTreeMap<TaskId, Stored>,
+        approvals: Approvals,
+    ) -> Result<PageScreen, ConfigError> {
         let mut hidden = Hidden::default();
         let mut missing = Vec::new();
         for entry in &self.entries {
@@ -303,7 +406,11 @@ impl PageList {
             }
             hidden.add(&Unnamed::Task(task.clone()));
             for pr in held.into_iter().flat_map(|held| &held.prs) {
-                hidden.linked.entry(pr.repo.clone()).or_default().insert(pr.number);
+                hidden
+                    .linked
+                    .entry(pr.repo.clone())
+                    .or_default()
+                    .insert(pr.number);
             }
             if !found {
                 missing.push(entry.clone());
@@ -313,10 +420,16 @@ impl PageList {
             place: format!("{FILE}: {key}"),
             source,
         };
-        let shapes = Shapes::of(&self.platforms).map_err(|source| refused("platforms", source))?;
-        let numbers = hidden.tasks.iter().filter_map(|task| task.number().parse().ok());
+        let shapes =
+            Shapes::of(&self.platforms).map_err(|source| refused("platforms", source))?;
+        let numbers = hidden
+            .tasks
+            .iter()
+            .filter_map(|task| task.number().parse().ok());
         let tasks = numbers.collect();
-        let (patterns, names) = hidden.patterns().map_err(|source| refused("unnamed", source))?;
+        let (patterns, names) = hidden
+            .patterns()
+            .map_err(|source| refused("unnamed", source))?;
         Ok(PageScreen {
             patterns,
             names,
@@ -389,11 +502,17 @@ impl Hidden {
         for id in &self.decisions {
             let id = id.to_string();
             let number = id.trim_start_matches(['P', '-', '0']);
-            name(vec![format!("(?i){START}{}{END}", Hidden::id('p', number))], None);
+            name(
+                vec![format!("(?i){START}{}{END}", Hidden::id('p', number))],
+                None,
+            );
         }
         for PullRequestRef { repo, number } in self.prs {
             // The list names few of them, so its repository and its number, anywhere in a record, are enough.
-            let of = format!("(?i)(?:^|[^A-Za-z0-9_.-]){}(?:[^A-Za-z0-9_-]|$)", escape(repo.name()));
+            let of = format!(
+                "(?i)(?:^|[^A-Za-z0-9_.-]){}(?:[^A-Za-z0-9_-]|$)",
+                escape(repo.name())
+            );
             let number = format!("(?i){START}(?:{PR}{GAP}{{0,3}})?0*{number}{STOP}");
             name(vec![of, number.clone()], None);
             name(vec![number], Some(repo));
@@ -402,15 +521,17 @@ impl Hidden {
             let numbers: Vec<String> = numbers.iter().map(u64::to_string).collect();
             let number = format!("{BEFORE}0*(?:{})", numbers.join("|"));
             let of = escape(repo.name());
-            let after =
-                format!("(?i)(?:^|[^A-Za-z0-9_.-]){of}(?:['’]s)?{GAP}{{1,3}}(?:{PR}{GAP}{{0,3}})?{number}{END}");
+            let after = format!(
+                "(?i)(?:^|[^A-Za-z0-9_.-]){of}(?:['’]s)?{GAP}{{1,3}}(?:{PR}{GAP}{{0,3}})?{number}{END}"
+            );
             name(vec![after], None);
             let before = format!(
                 "(?i){START}{PR}{GAP}{{0,3}}{number}{AFTER}{GAP}{{1,3}}(?:(?:of|in|on|at|for|repo|R){GAP})?\
                  (?:[A-Za-z0-9_.-]+/)?{GAP}?{of}(?:[^A-Za-z0-9_-]|$)"
             );
             name(vec![before], None);
-            let bare = format!("(?i)(?:^|[^A-Za-z0-9_.-])(?:#|{PR}{GAP}{{0,3}}){number}{END}");
+            let bare =
+                format!("(?i)(?:^|[^A-Za-z0-9_.-])(?:#|{PR}{GAP}{{0,3}}){number}{END}");
             name(vec![bare], Some(repo));
         }
         Ok((RegexSet::new(patterns)?, names))
@@ -470,10 +591,15 @@ impl PageScreen {
     /// Whether a record names what the page never shows, with marks no reader sees inside it too. `texts` are all its
     /// fields, ids and links as well as members' words: a row is named by its task in one and its id in another.
     /// `repos` are those of the record's task: a bare `#7` there is a pull request of one of them.
-    pub fn names<'t>(&self, texts: impl IntoIterator<Item = &'t str>, repos: &[Repo]) -> bool {
+    pub fn names<'t>(
+        &self,
+        texts: impl IntoIterator<Item = &'t str>,
+        repos: &[Repo],
+    ) -> bool {
         let texts: Vec<&str> = texts.into_iter().collect();
-        self.named
-            .of(Judged::of(&texts, repos), || self.judge_names(&texts, repos))
+        self.named.of(Judged::of(&texts, repos), || {
+            self.judge_names(&texts, repos)
+        })
     }
 
     fn judge_names(&self, texts: &[&str], repos: &[Repo]) -> bool {
@@ -482,18 +608,25 @@ impl PageScreen {
             if self.in_range(&text) {
                 return true;
             }
-            found.extend(Some(self.patterns.matches(&text)).filter(SetMatches::matched_any));
+            found.extend(
+                Some(self.patterns.matches(&text)).filter(SetMatches::matched_any),
+            );
         }
         self.names.iter().any(|name| {
             name.within.as_ref().is_none_or(|repo| repos.contains(repo))
-                && name.at.clone().all(|at| found.iter().any(|text| text.matched(at)))
+                && name
+                    .at
+                    .clone()
+                    .all(|at| found.iter().any(|text| text.matched(at)))
         })
     }
 
     /// Whether a hidden task lies in a range `text` names.
     fn in_range(&self, text: &str) -> bool {
         RANGE.captures_iter(text).any(|range| {
-            let (Ok(first), Ok(last)) = (range[1].parse::<u64>(), range[2].parse::<u64>()) else {
+            let (Ok(first), Ok(last)) =
+                (range[1].parse::<u64>(), range[2].parse::<u64>())
+            else {
                 return false;
             };
             self.tasks.iter().any(|task| (first..=last).contains(task))
@@ -509,7 +642,10 @@ impl PageScreen {
     fn judge_held(&self, text: &str, repos: &[Repo]) -> Option<Held> {
         let held = if self.judge_names(&[text], repos) {
             Held::Unnamed
-        } else if text.readings().any(|text| self.approvals.note_secret(&text).is_some()) {
+        } else if text
+            .readings()
+            .any(|text| self.approvals.note_secret(&text).is_some())
+        {
             Held::Secret
         } else {
             text.readings().find_map(|text| self.shapes.found(&text))?

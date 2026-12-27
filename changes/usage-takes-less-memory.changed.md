@@ -1,1 +1,0 @@
-- **The daemon takes less memory for the usage:** what it knows of a message lies in one place, and the entries of a log go once they are kept on disk.

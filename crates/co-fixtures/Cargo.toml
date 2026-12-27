@@ -17,7 +17,9 @@ test = false
 [dependencies]
 co-core.workspace = true
 co-github.workspace = true
+co-growth.workspace = true
 co-store.workspace = true
+co-sys.workspace = true
 indexmap = { workspace = true, optional = true }
 jiff = { workspace = true, optional = true }
 # nix: a socket that is open before it connects, which std cannot.

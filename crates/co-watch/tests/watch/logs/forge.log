@@ -1,0 +1,14 @@
+Compiling 1 files with Solc 0.8.37
+Solc 0.8.37 finished in 51.14ms
+Compiler run successful!
+
+Ran 1 test for test/Oven.t.sol:DoorTest
+[PASS] test_opens() (gas: 121)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 5.85ms (1.23ms CPU time)
+
+Ran 2 tests for test/Oven.t.sol:OvenTest
+[PASS] test_cools() (gas: 143)
+[PASS] test_heats() (gas: 121)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 5.85ms (2.16ms CPU time)
+
+Ran 2 test suites in 12.93ms (11.70ms CPU time): 3 tests passed, 0 failed, 0 skipped (3 total tests)

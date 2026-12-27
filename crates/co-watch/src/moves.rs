@@ -1,18 +1,42 @@
 //! The changes no message tells of: a write to the store, a member's session that starts, turns or ends, an edit of what
 //! the owner's page never shows, and a machine that goes quiet or back. The kernel reports each as it happens, and the room counts it.
 
-use std::collections::BTreeMap;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread::{
+        self,
+        JoinHandle,
+    },
+};
 
-use co_core::{FileStamp, Pid, SessionRecord, SessionRecords};
-use co_messages::messages::room::{Part, Room};
+use co_core::{
+    FileStamp,
+    Pid,
+    SessionRecord,
+    SessionRecords,
+};
+use co_messages::messages::room::{
+    Part,
+    Room,
+};
 
-use crate::kernel::Kernel;
-use crate::watcher::Input;
+use crate::{
+    kernel::Kernel,
+    watcher::Input,
+};
 
 /// What tells the thread to stop.
 const STOP: Input = Input::Stopped("moves");
@@ -41,11 +65,14 @@ impl Moves {
     pub fn start(room: Arc<Room>, sources: Sources) -> io::Result<Moves> {
         let (inputs, heard) = mpsc::channel();
         let mut follower = Follower::of(room, sources, Kernel::start(inputs.clone())?);
-        let thread = thread::Builder::new().name("co moves".to_owned()).spawn(move || {
-            let hearing = Hearing(Arc::clone(&follower.room));
-            follower.run(&heard);
-            drop(hearing);
-        })?;
+        let thread =
+            thread::Builder::new()
+                .name("co moves".to_owned())
+                .spawn(move || {
+                    let hearing = Hearing(Arc::clone(&follower.room));
+                    follower.run(&heard);
+                    drop(hearing);
+                })?;
         Ok(Moves {
             inputs,
             thread: Some(thread),
@@ -173,7 +200,9 @@ impl Follower {
             for input in [first].into_iter().chain(heard.try_iter()) {
                 match input {
                     STOP => return,
-                    Input::Changed(path) | Input::Dropped(path) => moved.extend(self.changed(&path)),
+                    Input::Changed(path) | Input::Dropped(path) => {
+                        moved.extend(self.changed(&path))
+                    }
                     Input::Exited(pid) => moved.extend(self.exited(pid)),
                     Input::Stopped(source) => {
                         tracing::error!(
@@ -195,8 +224,13 @@ impl Follower {
 
     /// The parts a change at `path` moved.
     fn changed(&mut self, path: &Path) -> Vec<Part> {
-        let at: Vec<usize> = (0..self.files.len()).filter(|&n| self.files[n].is_at(path)).collect();
-        let mut moved: Vec<Part> = at.into_iter().filter_map(|n| self.look_at_file(n)).collect();
+        let at: Vec<usize> = (0..self.files.len())
+            .filter(|&n| self.files[n].is_at(path))
+            .collect();
+        let mut moved: Vec<Part> = at
+            .into_iter()
+            .filter_map(|n| self.look_at_file(n))
+            .collect();
         let sessions = if path == self.records.0 {
             self.look_at_sessions()
         } else if path.parent() == Some(self.records.0.as_path()) {
@@ -256,7 +290,11 @@ impl Follower {
         {
             match u32::try_from(pid).map(|pid| self.kernel.await_exit(pid)) {
                 Ok(Ok(())) => {}
-                refused => tracing::warn!(pid, ?refused, "co_watch::moves: the session's end is not heard"),
+                refused => tracing::warn!(
+                    pid,
+                    ?refused,
+                    "co_watch::moves: the session's end is not heard"
+                ),
             }
             // A process that ended before its exit was awaited left its pid to another.
             stands = self.session(pid);

@@ -1,10 +1,17 @@
 //! `buttons.toml`: what each act behind a button of the owner's page does, in a sentence of the company's own, and which
 //! ones take the owner's passkey.
 
-use std::collections::BTreeMap;
-use std::slice;
+use std::{
+    collections::BTreeMap,
+    slice,
+};
 
-use co_core::{Build, ConfigError, Globs, Repo};
+use co_core::{
+    Build,
+    ConfigError,
+    Globs,
+    Repo,
+};
 use serde::Deserialize;
 
 /// The file's name in the build folder.
@@ -156,8 +163,16 @@ impl Entry {
                     paths: held,
                     ..
                 },
-                Doing::Merge { repo, branch, paths },
-            ) => repository == repo && base == branch && paths.iter().any(|path| held.holds(path)),
+                Doing::Merge {
+                    repo,
+                    branch,
+                    paths,
+                },
+            ) => {
+                repository == repo
+                    && base == branch
+                    && paths.iter().any(|path| held.holds(path))
+            }
             (
                 Entry::StartWorkflow {
                     repository,
@@ -175,7 +190,9 @@ impl Entry {
             ) => {
                 let given = |(name, value): (&String, &String)| {
                     let values = named.get(name);
-                    values.is_some_and(|values| values.iter().any(|one| one == ANY || one == value))
+                    values.is_some_and(|values| {
+                        values.iter().any(|one| one == ANY || one == value)
+                    })
                 };
                 // An input left out takes the workflow's own value, which nobody read.
                 let whole = named.len() == inputs.len() && inputs.iter().all(given);
@@ -188,7 +205,11 @@ impl Entry {
                     branch: on,
                     ..
                 },
-                Doing::Rerun { repo, workflow, branch },
+                Doing::Rerun {
+                    repo,
+                    workflow,
+                    branch,
+                },
             ) => repository == repo && file == workflow && on == branch,
             (
                 Entry::ApproveRun {
@@ -204,7 +225,12 @@ impl Entry {
                     branch,
                     environment,
                 },
-            ) => repository == repo && file == workflow && on == branch && place == environment,
+            ) => {
+                repository == repo
+                    && file == workflow
+                    && on == branch
+                    && place == environment
+            }
             _ => false,
         }
     }
@@ -230,9 +256,17 @@ impl Buttons {
     /// What `doing` does: the sentence of each entry that covers it, in the file's order. None where nobody wrote it
     /// down, as for a merge with a path that no entry holds.
     pub fn meaning(&self, doing: Doing<'_>) -> Option<Meaning> {
-        let entries: Vec<&Entry> = self.acts.iter().filter(|entry| entry.covers(doing)).collect();
+        let entries: Vec<&Entry> = self
+            .acts
+            .iter()
+            .filter(|entry| entry.covers(doing))
+            .collect();
         let whole = match doing {
-            Doing::Merge { repo, branch, paths } => paths.iter().all(|path| {
+            Doing::Merge {
+                repo,
+                branch,
+                paths,
+            } => paths.iter().all(|path| {
                 let path = Doing::Merge {
                     repo,
                     branch,

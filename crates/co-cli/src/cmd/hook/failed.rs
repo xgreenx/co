@@ -2,21 +2,46 @@
 //! so many characters of a failed command's output and drops the rest with no mark, while a long output of a command
 //! that succeeded goes to a file it names. The hook tells the member that the end, where the error is, is missing.
 
-use std::ffi::OsStr;
-use std::io::{self, Read as _, Write as _};
-use std::process::ExitCode;
+use std::{
+    ffi::OsStr,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{Home, HookRoom, Lenient, Refusal};
+use co_core::{
+    Home,
+    Lenient,
+    Refusal,
+};
 use serde::Deserialize;
 
-use crate::Context;
-use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
-use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::mac::Mac;
-use crate::cmd::hook::notes::{Brought, Showable};
-use crate::cmd::hook::post::{Event, GAP, Output, PostInput};
-use crate::cmd::hook::triggers::FailedText;
+use crate::{
+    Context,
+    cmd::hook::{
+        call::{
+            ToolCall,
+            ToolInput,
+            ToolResponse,
+        },
+        lines::Lines,
+        longrun::LongRuns,
+        notes::Brought,
+        post::{
+            Event,
+            GAP,
+            HookAdditions,
+            Output,
+            PostInput,
+        },
+        refused::Gained,
+        triggers::FailedText,
+    },
+};
 
 /// The variable that sets how many characters of a command's output Claude Code keeps.
 pub const LIMIT: &str = "BASH_MAX_OUTPUT_LENGTH";
@@ -71,7 +96,11 @@ impl FailedHook {
             Ok(input) => input,
             Err(e) => {
                 // Standard error may be closed; the call's result stands either way.
-                writeln!(io::stderr(), "co hook failed: {e}; the tool result goes alone").ok();
+                writeln!(
+                    io::stderr(),
+                    "co hook failed: {e}; the tool result goes alone"
+                )
+                .ok();
                 return Ok(ExitCode::SUCCESS);
             }
         };
@@ -102,30 +131,22 @@ impl FailedHook {
                 tool_response: input.tool_response,
                 error: input.error,
             });
-            let refused = lines.refused(&conversation, &text);
-            let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-            let mut room = HookRoom::hook();
-            for part in &added {
-                room.take(&format!("{part}{GAP}"));
-            }
-            added.extend(lines.within(room).added(
-                ctx.company.build(),
-                &conversation,
-                &calls,
-                &Mac::of(&ctx.company, &home),
-            ));
-            let own = input.whose.step(call.as_ref());
-            let steps: Vec<Brought<'_>> = own.into_iter().chain(refused.iter().map(Brought::refused)).collect();
-            let mut room = HookRoom::hook();
-            room.take(&added.join(GAP));
-            let showable = Showable {
+            let Gained { refused, ended } = lines.gained(&conversation, &text);
+            let additions = HookAdditions {
                 company: &ctx.company,
                 home: &home,
                 conversation: &conversation,
                 call: input.whose.call(),
-                room,
             };
-            added.extend(showable.note(&steps));
+            additions.add_lines(&refused, call.as_ref(), &mut added);
+            let runs = LongRuns::of(&home, &conversation);
+            additions.add_questions(&runs, &ended, &mut added);
+            let own = input.whose.step(call.as_ref());
+            let steps: Vec<Brought<'_>> = own
+                .into_iter()
+                .chain(refused.iter().map(Brought::refused))
+                .collect();
+            additions.add_note(&steps, &mut added);
         }
         if !added.is_empty() {
             Output::of(Event::PostToolUseFailure, added.join(GAP)).print(ctx)?;

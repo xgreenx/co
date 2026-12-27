@@ -1,30 +1,78 @@
 //! `co msg send`: a message's text, its addresses and its merge line, and what the send prints.
 
-use super::asking::asks;
-use super::asks::Unexpected;
-use super::changed::UnreadSetting;
-use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _, StaysOpen};
+use super::{
+    ANSWER,
+    EmptyPlaces,
+    Mail,
+    Opener,
+    Print as _,
+    StaysOpen,
+    asking::asks,
+    asks::Unexpected,
+    changed::UnreadSetting,
+};
 use clap::Args;
-use co_core::company::OWNER_WORD;
-use co_core::daemon::ask;
-use co_core::{AskedMethod, Group, LONGEST_TEXT, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
-use co_github::{FileDiff, GitHubError, RequiredChecks};
-use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
-use co_messages::files::{Attached, Described, FileKind, Picked};
-use co_messages::messages::record::What;
-use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
-use co_store::called::called;
-use co_store::task::Turn;
+use co_core::{
+    AskedMethod,
+    Group,
+    LONGEST_TEXT,
+    MANAGER,
+    MergeTable,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Sha,
+    company::OWNER_WORD,
+    daemon::ask,
+};
+use co_github::{
+    Answers,
+    FileDiff,
+    GitHubError,
+    RequiredChecks,
+};
+use co_messages::{
+    envelope::{
+        ByItself,
+        Kind,
+        MergeAsk,
+        MessageId,
+        Outgoing,
+        SendRoute,
+        SentTo,
+    },
+    files::{
+        Attached,
+        Described,
+        FileKind,
+        Picked,
+    },
+    messages::record::What,
+    queue::{
+        QueueCheck,
+        Resolve,
+        ResolveRoute,
+        Resolved,
+    },
+};
+use co_store::{
+    called::called,
+    task::Turn,
+};
 use jiff::Timestamp;
-use std::collections::BTreeSet;
-use std::convert::Infallible;
-use std::fmt;
-use std::fs;
-use std::io::{self, Read as _};
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::slice;
-use std::str::FromStr;
+use std::{
+    convert::Infallible,
+    fmt,
+    fs,
+    io::{
+        self,
+        Read as _,
+    },
+    path::PathBuf,
+    process::ExitCode,
+    slice,
+    str::FromStr,
+};
 
 /// Where a message's text comes from: a file, or standard input for `-`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +104,11 @@ impl fmt::Display for BodyFile {
 }
 
 impl BodyFile {
+    /// What its text says as a `T`.
+    pub(crate) fn parsed<T: FromStr<Err: fmt::Display>>(&self) -> Result<T, Refusal> {
+        self.read()?.parse().map_err(Refusal::of)
+    }
+
     /// The text it holds.
     pub fn read(&self) -> Result<String, Refusal> {
         let read = match self {
@@ -105,9 +158,10 @@ pub struct Send {
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
     /// GitHub, the method approvals.toml gives the repository or a merge commit with `--joint`, and the head's required
     /// checks. A line more names each test run approvals.toml asks for the files the pull request changes and the body
-    /// does not name, and, sent from the branch's folder, each changed settings file of the company that does not read. You alone read which reviews it still needs, your own approve left out, and for a joint request
-    /// those of each pull request the body links whose head it holds. Its merge answers it and tells you with a notice
-    /// that rides, or prompts when another head was merged.
+    /// does not name, and, sent from the branch's folder, each changed settings file of the company that does not read.
+    /// You alone read which reviews it still needs, your own approve left out: a joint request's are read at its own
+    /// head, and what it joins needs none. Its merge answers it and tells you with a notice that rides, or prompts when
+    /// another head was merged.
     #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
     pub merge: Option<PullRequestRef>,
     /// With `--merge`: the head to merge.
@@ -135,6 +189,11 @@ impl Send {
     /// What it asks of its recipients: a notice with `--notice`, else an ask.
     pub fn kind(&self) -> Kind {
         if self.notice { Kind::Notice } else { Kind::Ask }
+    }
+
+    /// Whether it asks something new, no answer and no merge line.
+    pub(crate) fn asks_anew(&self) -> bool {
+        !self.notice && self.re.is_none() && self.merge.is_none()
     }
 
     /// Runs it, to the exit code it ends with.
@@ -170,12 +229,22 @@ impl Send {
             }
             None => None,
         };
-        let places = merge.as_ref().zip(landing.as_ref()).map(|(merge, landing)| {
-            let head = landing.checks.head().cloned().or_else(|| merge.sha.parse().ok());
-            Places::asked(merge, head, &text)
-        });
+        let to_merge = merge
+            .as_ref()
+            .zip(landing.as_ref())
+            .map(|(merge, landing)| {
+                let head = landing
+                    .checks
+                    .head()
+                    .cloned()
+                    .or_else(|| merge.sha.parse().ok());
+                (merge.pr.clone(), head)
+            });
         let aimless = merge.is_some() && What::said(&text).is_none();
-        let unasked = merge.is_none().then(|| Unasked::of(&self.to, &text)).flatten();
+        let unasked = merge
+            .is_none()
+            .then(|| Unasked::of(&self.to, &text))
+            .flatten();
         let held = !self.notice && (self.ask || self.re.is_none());
         let unheld = !held && self.to != OWNER_WORD && asks(&text);
         let (sent, told) = match self.re {
@@ -191,14 +260,18 @@ impl Send {
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
                 let told = match &resolved {
                     Resolved::Plain(_) => Some(Told::New { item, to: &self.to }),
-                    Resolved::Sent(_) if unheld => Some(Told::Unheld { notice: self.notice }),
+                    Resolved::Sent(_) if unheld => Some(Told::Unheld {
+                        notice: self.notice,
+                    }),
                     Resolved::Sent(_) | Resolved::Parked(_) => None,
                 };
                 (resolved.sent().map_err(Unexpected::Parked)?, told)
             }
             None => {
                 let text = match merge.as_ref().zip(landing.as_ref()) {
-                    Some((MergeAsk { pr, sha, .. }, landing)) => format!("merge {pr} at {sha}\n{landing}{text}"),
+                    Some((MergeAsk { pr, sha, .. }, landing)) => {
+                        format!("merge {pr} at {sha}\n{landing}{text}")
+                    }
                     None => text,
                 };
                 let outgoing = Outgoing {
@@ -235,12 +308,15 @@ impl Send {
         if let Some(landing) = landing {
             mail.out.print(&landing)?;
             if landing.checks.hold() {
-                mail.out
-                    .print(format_args!("the {} can't merge this yet\n", called(MANAGER)))?;
+                mail.out.print(format_args!(
+                    "the {} can't merge this yet\n",
+                    called(MANAGER)
+                ))?;
             }
         }
-        if let Some(places) = places {
-            mail.out.print(places.read(mail.github, mail.places))?;
+        if let Some((pr, head)) = to_merge {
+            mail.out
+                .print(Vacant::read(&pr, head.as_ref(), mail.places))?;
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -306,16 +382,24 @@ impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Told::Unheld { notice: false } => {
-                writeln!(f, "this answer asks; its reader is not held to it without --ask")
+                writeln!(
+                    f,
+                    "this answer asks; its reader is not held to it without --ask"
+                )
             }
-            Told::Unheld { notice: true } => writeln!(f, "this notice asks; its reader is not held to it"),
+            Told::Unheld { notice: true } => {
+                writeln!(f, "this notice asks; its reader is not held to it")
+            }
             Told::Aimless => writeln!(
                 f,
                 "it doesn't say what gets better and for whom. Where the merge is the owner's, it joins the owner's list \
                  only with one plain sentence of at most {LONGEST_TEXT} characters that holds no link:\n{}",
                 What::EXAMPLE
             ),
-            Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
+            Told::New { item, to } => writeln!(
+                f,
+                "{item} is no message of {to}'s to you, so it went as a new message"
+            ),
         }
     }
 }
@@ -338,8 +422,12 @@ impl<'a> Unasked<'a> {
             .lines()
             .map(|line| line.replace("**", ""))
             .find(|line| !line.trim().is_empty())?;
-        let mut words = line.split_whitespace().map(|word| word.trim_end_matches([',', '.']));
-        words.next().filter(|word| word.eq_ignore_ascii_case("merge"))?;
+        let mut words = line
+            .split_whitespace()
+            .map(|word| word.trim_end_matches([',', '.']));
+        words
+            .next()
+            .filter(|word| word.eq_ignore_ascii_case("merge"))?;
         let pr = words.next()?.parse().ok()?;
         let sha = words
             .next()
@@ -386,7 +474,9 @@ impl fmt::Display for Landing {
         }
         writeln!(f, "checks: {}", self.checks)?;
         write!(f, "{}", self.unnamed)?;
-        self.settings.iter().try_for_each(|one| writeln!(f, "{one}"))
+        self.settings
+            .iter()
+            .try_for_each(|one| writeln!(f, "{one}"))
     }
 }
 
@@ -405,17 +495,24 @@ enum HeadChecks {
 impl HeadChecks {
     /// The checks of the head `merge` names, by one read of its pull request.
     fn of(github: &Opener<'_>, merge: &MergeAsk) -> Result<HeadChecks, Refusal> {
-        Ok(match github()?.checks(slice::from_ref(&merge.pr)) {
-            Ok(mut read) => match read.remove(&merge.pr) {
-                Some(ci) if ci.head.as_str().starts_with(&merge.sha) => HeadChecks::Read {
-                    checks: ci.required_checks(),
-                    head: ci.head,
+        Ok(
+            match github()?
+                .checks(slice::from_ref(&merge.pr))
+                .and_then(Answers::whole)
+            {
+                Ok(mut read) => match read.remove(&merge.pr) {
+                    Some(ci) if ci.head.as_str().starts_with(&merge.sha) => {
+                        HeadChecks::Read {
+                            checks: ci.required_checks(),
+                            head: ci.head,
+                        }
+                    }
+                    Some(ci) => HeadChecks::Moved(ci.head),
+                    None => HeadChecks::Unshown,
                 },
-                Some(ci) => HeadChecks::Moved(ci.head),
-                None => HeadChecks::Unshown,
+                Err(e) => HeadChecks::Unread(e),
             },
-            Err(e) => HeadChecks::Unread(e),
-        })
+        )
     }
 
     /// The pull request's whole head, where it is the one the merge line names.
@@ -432,7 +529,9 @@ impl HeadChecks {
             HeadChecks::Read { checks, .. } => match checks {
                 RequiredChecks::Passed => false,
                 RequiredChecks::Absent(required) => !required.is_empty(),
-                RequiredChecks::Failed(_) | RequiredChecks::Untested(_) | RequiredChecks::Running(_) => true,
+                RequiredChecks::Failed(_)
+                | RequiredChecks::Untested(_)
+                | RequiredChecks::Running(_) => true,
             },
             HeadChecks::Moved(_) | HeadChecks::Unshown | HeadChecks::Unread(_) => true,
         }
@@ -443,8 +542,12 @@ impl fmt::Display for HeadChecks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             HeadChecks::Read { checks, .. } => write!(f, "{checks}"),
-            HeadChecks::Moved(head) => write!(f, "not read: the pull request is at {head}"),
-            HeadChecks::Unshown => f.write_str("not read: GitHub shows no such pull request"),
+            HeadChecks::Moved(head) => {
+                write!(f, "not read: the pull request is at {head}")
+            }
+            HeadChecks::Unshown => {
+                f.write_str("not read: GitHub shows no such pull request")
+            }
             HeadChecks::Unread(e) => write!(f, "not read: {e}"),
         }
     }
@@ -462,7 +565,12 @@ enum Unnamed {
 
 impl Unnamed {
     /// What `text` leaves out for `files`, those a pull request of `repo` changes; none where they were not asked for.
-    fn of(table: &MergeTable, repo: &Repo, files: Option<Result<Vec<FileDiff>, GitHubError>>, text: &str) -> Unnamed {
+    fn of(
+        table: &MergeTable,
+        repo: &Repo,
+        files: Option<Result<Vec<FileDiff>, GitHubError>>,
+        text: &str,
+    ) -> Unnamed {
         match files {
             None => Unnamed::Unasked,
             Some(Ok(files)) => {
@@ -502,63 +610,6 @@ impl fmt::Display for Unnamed {
     }
 }
 
-/// The pull requests a merge line is about: the one it names, or for a joint request those its text links.
-struct Places {
-    pr: PullRequestRef,
-    /// Its head; none where the line names a short one and GitHub showed none that begins with it.
-    head: Option<Sha>,
-    joint: bool,
-    parts: Vec<PullRequestRef>,
-}
-
-impl Places {
-    fn asked(merge: &MergeAsk, head: Option<Sha>, text: &str) -> Places {
-        let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(text).filter(|_| merge.joint).collect();
-        Places {
-            pr: merge.pr.clone(),
-            head,
-            joint: merge.joint,
-            parts: linked.into_iter().filter(|part| *part != merge.pr).collect(),
-        }
-    }
-
-    /// The reviews they lack. The line is sent by now, so a failed read is told and refuses nothing.
-    fn read(self, github: &Opener<'_>, places: &EmptyPlaces<'_>) -> Lacking {
-        let Some(head) = &self.head else {
-            let why = Refusal::new("the line names a short head, and GitHub showed none that begins with it");
-            return Lacking(vec![(None, Vacant::Unread(why))]);
-        };
-        if !self.joint {
-            return Lacking(vec![(None, Vacant::of(places(&self.pr, head)))]);
-        }
-        let heads = match self.heads(github, head) {
-            Ok(heads) => heads,
-            Err(why) => return Lacking(vec![(None, Vacant::Unread(why))]),
-        };
-        let lacks = heads.into_iter().map(|(part, head)| {
-            let vacant = Vacant::of(places(&part, &head));
-            (Some(part), vacant)
-        });
-        Lacking(lacks.collect())
-    }
-
-    /// Its parts that the joint head `joint` holds, each with its head.
-    fn heads(&self, github: &Opener<'_>, joint: &Sha) -> Result<Vec<(PullRequestRef, Sha)>, Refusal> {
-        let github = github()?;
-        let mut read = github.checks(&self.parts)?;
-        let mut held = Vec::new();
-        for part in self.parts.iter().filter(|part| part.repo == self.pr.repo) {
-            let Some(head) = read.remove(part).map(|ci| ci.head) else {
-                continue;
-            };
-            if github.contains(&part.repo, &head, joint.as_str())? {
-                held.push((part.clone(), head));
-            }
-        }
-        Ok(held)
-    }
-}
-
 /// How the reviews of one pull request stand at its head, its author's own approve left out.
 enum Vacant {
     /// These groups have no approve; none where each has one.
@@ -570,8 +621,15 @@ enum Vacant {
 }
 
 impl Vacant {
-    fn of(read: Result<Option<Vec<Group>>, Refusal>) -> Vacant {
-        match read {
+    /// The reviews that `pr` lacks at `head`; none for `head` where the line names a short one and GitHub
+    /// showed none that begins with it. The line is sent by now, so a failed read is told and refuses nothing.
+    fn read(pr: &PullRequestRef, head: Option<&Sha>, places: &EmptyPlaces<'_>) -> Vacant {
+        let Some(head) = head else {
+            let why =
+                "the line names a short head, and GitHub showed none that begins with it";
+            return Vacant::Unread(Refusal::new(why));
+        };
+        match places(pr, head) {
             Ok(Some(groups)) => Vacant::Groups(groups),
             Ok(None) => Vacant::NoApprove,
             Err(why) => Vacant::Unread(why),
@@ -579,28 +637,21 @@ impl Vacant {
     }
 }
 
-/// What the author reads of each: a line for one that lacks a review, with its link in a joint request. It is empty for
-/// a joint request that holds none its text links.
-struct Lacking(Vec<(Option<PullRequestRef>, Vacant)>);
-
-impl fmt::Display for Lacking {
+/// What the author reads of it; nothing where no review is missing.
+impl fmt::Display for Vacant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
-            writeln!(
-                f,
-                "cannot tell which reviews are missing: the text links no request this head holds"
-            )?;
-        }
-        for (part, vacant) in &self.0 {
-            let on = part.as_ref().map(|part| format!(" on {part}")).unwrap_or_default();
-            match vacant {
-                Vacant::Groups(groups) if groups.is_empty() => {}
-                Vacant::Groups(groups) => writeln!(f, "still empty{on}: {}; ask one", Turn::positions(groups))?,
-                Vacant::NoApprove => writeln!(f, "still empty{on}: no approve counts at the head")?,
-                Vacant::Unread(why) => writeln!(f, "cannot tell which reviews are missing{on}: {why}")?,
+        match self {
+            Vacant::Groups(groups) if groups.is_empty() => Ok(()),
+            Vacant::Groups(groups) => {
+                writeln!(f, "still empty: {}; ask one", Turn::positions(groups))
+            }
+            Vacant::NoApprove => {
+                writeln!(f, "still empty: no approve counts at the head")
+            }
+            Vacant::Unread(why) => {
+                writeln!(f, "cannot tell which reviews are missing: {why}")
             }
         }
-        Ok(())
     }
 }
 
@@ -635,18 +686,38 @@ impl fmt::Display for Sent<'_> {
             write!(f, "; rang the session of {rang}")?;
         }
         for (name, due) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.due?))) {
-            write!(f, "; wakes {name} at {}", Timestamp::from(due).strftime("%H:%M:%SZ"))?;
+            write!(
+                f,
+                "; wakes {name} at {}",
+                Timestamp::from(due).strftime("%H:%M:%SZ")
+            )?;
         }
-        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.deaf.as_ref()?))) {
+        for (name, deaf) in self
+            .sent
+            .to
+            .iter()
+            .filter_map(|r| Some((&r.name, r.deaf.as_ref()?)))
+        {
             write!(f, "; {name} was {deaf}")?;
         }
         writeln!(f)?;
+        if let Some(pr) = &self.sent.draft {
+            writeln!(
+                f,
+                "{pr} is a draft, which nobody reviews: make it ready with `gh pr ready`, and `co` calls its reviewers by \
+                 itself."
+            )?;
+        }
         for over in &self.sent.passed_over {
             writeln!(f, "passed over {over}.")?;
         }
         let unopened = &self.sent.unopened;
         if !unopened.is_empty() {
-            let ids = unopened.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+            let ids = unopened
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
             let it = if unopened.len() == 1 { "it" } else { "them" };
             writeln!(
                 f,

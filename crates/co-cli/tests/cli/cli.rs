@@ -1,15 +1,31 @@
 //! The `co` binary: its usage, and how it answers a command it does not know.
 
 use clap::CommandFactory;
-use co_cli::Cli;
-use co_cli::provenance::Provenance;
-use co_core::{CODE_OWNER, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, SECURITY_AUDITOR, TEAM_LEAD};
-use std::error::Error;
-use std::process::{Command, Stdio};
+use co_cli::{
+    Cli,
+    provenance::Provenance,
+};
+use co_core::{
+    CODE_OWNER,
+    PERFORMANCE_ENGINEER,
+    RELEASE_OPERATOR,
+    SECURITY_AUDITOR,
+    TEAM_LEAD,
+};
+use std::{
+    error::Error,
+    io,
+    process::{
+        Command,
+        Stdio,
+    },
+};
 
 #[test]
 fn help_prints_the_usage_and_exits_0() -> Result<(), Box<dyn Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_co")).arg("--help").output()?;
+    let out = Command::new(env!("CARGO_BIN_EXE_co"))
+        .arg("--help")
+        .output()?;
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8(out.stdout)?.contains("Usage: co"));
     Ok(())
@@ -18,7 +34,9 @@ fn help_prints_the_usage_and_exits_0() -> Result<(), Box<dyn Error>> {
 /// Break: read the commit in a development build too, and each commit builds the crate and its test programs again.
 #[test]
 fn the_version_of_a_development_build_names_no_commit() -> Result<(), Box<dyn Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_co")).arg("--version").output()?;
+    let out = Command::new(env!("CARGO_BIN_EXE_co"))
+        .arg("--version")
+        .output()?;
     assert_eq!(out.status.code(), Some(0));
     let version = concat!("co ", env!("CARGO_PKG_VERSION"), " (dev)\n");
     assert_eq!(String::from_utf8(out.stdout)?, version);
@@ -38,9 +56,28 @@ fn a_version_and_a_build_of_main_name_their_commit() {
 
 #[test]
 fn an_unknown_command_exits_2_with_its_name() -> Result<(), Box<dyn Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_co")).arg("frobnicate").output()?;
+    let out = Command::new(env!("CARGO_BIN_EXE_co"))
+        .arg("frobnicate")
+        .output()?;
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8(out.stderr)?.contains("frobnicate"));
+    Ok(())
+}
+
+/// `co usage --prices | head -1` prints the line and nothing on the errors. Break: end at the first line that nobody reads.
+#[test]
+fn a_reader_that_closes_the_output_early_is_told_nothing() -> Result<(), Box<dyn Error>> {
+    let (reader, output) = io::pipe()?;
+    drop(reader);
+    let ended = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["usage", "--prices"])
+        .stdin(Stdio::null())
+        .stdout(output)
+        .stderr(Stdio::piped())
+        .spawn()?
+        .wait_with_output()?;
+    assert_eq!(String::from_utf8(ended.stderr)?, "");
+    assert_eq!(ended.status.code(), Some(0));
     Ok(())
 }
 
@@ -102,7 +139,10 @@ fn the_help_of_each_command_names_a_role_by_words() {
     while let Some(mut command) = open.pop() {
         let help = command.render_long_help().to_string();
         let said: Vec<&str> = help.split('`').step_by(2).collect();
-        for key in keys.iter().filter(|key| said.iter().any(|text| text.contains(**key))) {
+        for key in keys
+            .iter()
+            .filter(|key| said.iter().any(|text| text.contains(**key)))
+        {
             found.push(format!("{}: {key}", command.get_name()));
         }
         open.extend(command.get_subcommands().cloned());

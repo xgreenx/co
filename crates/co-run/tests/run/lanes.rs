@@ -1,11 +1,27 @@
 //! `lanes.toml`: what the queue starts, which reasons go ahead, and the lane of a command.
 
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::Build;
+use co_core::{
+    Build,
+    Repo,
+};
 use co_fixtures::github::Repo as _;
-use co_run::{Files, Front, Lane, Lanes, NamedTests, Places, What};
+use co_run::{
+    Files,
+    Front,
+    Lane,
+    Lanes,
+    NamedTests,
+    Places,
+    What,
+};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
@@ -24,6 +40,7 @@ part = "20m"
 run = "build/run.sh"
 away = "build/away.sh"
 ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnings"] }
+beside = [{ with = "cargo clippy", run = "cargo test --test lints" }]
 "#;
 
 fn lanes() -> Lanes {
@@ -51,6 +68,26 @@ fn only_a_listed_program_with_its_first_word_starts() {
         "sh -c all-tests",
     ] {
         assert!(lanes.admits(&words(line)).is_err(), "{line}");
+    }
+}
+
+/// Breaks: end a proof for its silence too; or end any run where the settings say nothing.
+#[test]
+fn a_run_may_be_silent_as_long_as_the_settings_say() {
+    let folder = TempDir::new().expect("a folder");
+    let silent = "programs = [\"cargo test\", \"tamarin-prover\"]\n[silent]\nafter = \"10m\"\nbut = [\"tamarin-prover\"]\n";
+    fs::write(folder.path().join("lanes.toml"), silent).expect("the settings");
+    let limited = Lanes::of(&Build::at(folder.path())).expect("they read");
+    for (settings, line, silence) in [
+        (
+            &limited,
+            "cargo test -p engine",
+            Some(SignedDuration::from_mins(10)),
+        ),
+        (&limited, "tamarin-prover --prove", None),
+        (&lanes(), "cargo test -p engine", None),
+    ] {
+        assert_eq!(settings.silence(&words(line)), silence, "{line}");
     }
 }
 
@@ -89,10 +126,23 @@ fn one_run_of_the_main_lane_goes_at_once_unless_the_settings_name_more() {
 #[test]
 fn a_repository_s_runs_start_through_its_script() {
     let lanes = lanes();
-    let script = |repo: &str, lane: Lane| lanes.script(&repo.parse().expect("a repository"), lane).cloned();
-    assert_eq!(script("ada/engine", Lane::Short), Some(PathBuf::from("build/run.sh")));
-    assert_eq!(script("ada/engine", Lane::Main), Some(PathBuf::from("build/run.sh")));
-    assert_eq!(script("ada/engine", Lane::Away), Some(PathBuf::from("build/away.sh")));
+    let script = |repo: &str, lane: Lane| {
+        lanes
+            .script(&repo.parse().expect("a repository"), lane)
+            .cloned()
+    };
+    assert_eq!(
+        script("ada/engine", Lane::Short),
+        Some(PathBuf::from("build/run.sh"))
+    );
+    assert_eq!(
+        script("ada/engine", Lane::Main),
+        Some(PathBuf::from("build/run.sh"))
+    );
+    assert_eq!(
+        script("ada/engine", Lane::Away),
+        Some(PathBuf::from("build/away.sh"))
+    );
     assert_eq!(script("ada/other", Lane::Away), None);
 }
 
@@ -142,6 +192,22 @@ fn tests_by_name_and_the_check_of_one_crate_are_short() {
     }
 }
 
+/// Breaks: go by the program alone, or put the run beside those of every repository.
+#[test]
+fn a_run_stands_beside_those_of_its_repository_that_begin_alike() {
+    let lanes = lanes();
+    let beside = |repo: &str, line: &str| {
+        lanes.beside(&repo.parse().expect("a repository"), &words(line))
+    };
+    let lints = "cargo clippy --workspace";
+    assert_eq!(
+        beside("ada/engine", lints),
+        [words("cargo test --test lints")]
+    );
+    assert_eq!(beside("ada/engine", "cargo test").len(), 0);
+    assert_eq!(beside("ada/other", lints).len(), 0);
+}
+
 #[test]
 fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
     let lanes = lanes();
@@ -149,7 +215,10 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
         let repo = repo.parse().expect("a repository");
         lanes.ci(&repo, &words(line)).map(|ci| ci.check.clone())
     };
-    assert_eq!(check("ada/engine", "cargo test -p engine"), Some("ci".to_owned()));
+    assert_eq!(
+        check("ada/engine", "cargo test -p engine"),
+        Some("ci".to_owned())
+    );
     assert_eq!(
         check("ada/engine", "cargo test --locked --test suite"),
         Some("ci".to_owned())
@@ -160,7 +229,11 @@ fn a_check_answers_the_programs_it_covers_in_its_repository_alone() {
         "--features slow",
         "--manifest-path other/Cargo.toml",
     ] {
-        assert_eq!(check("ada/engine", &format!("cargo test {changed}")), None, "{changed}");
+        assert_eq!(
+            check("ada/engine", &format!("cargo test {changed}")),
+            None,
+            "{changed}"
+        );
     }
     // Breaks: take no option of the command that the settings name for known; or take a lint for a word of no account.
     let lints = "cargo clippy --locked -- -D warnings";
@@ -188,7 +261,17 @@ fn a_run_leaves_where_its_repository_has_a_script_for_it() {
         ..machine.what(&["cargo", "test"])
     };
     assert!(lanes.leaves(&engine));
+    let program = What {
+        command: words("cargo build -p engine"),
+        ..engine.clone()
+    };
+    let foreign = What {
+        server: Some("a stranger's code".to_owned()),
+        ..program.clone()
+    };
+    assert!(lanes.leaves(&foreign));
     for bound in [
+        program,
         What {
             repo: Some("ada/other".parse().expect("a repository")),
             ..engine.clone()
@@ -213,6 +296,80 @@ fn a_run_leaves_where_its_repository_has_a_script_for_it() {
     assert!(lanes.leaves(&edited));
 }
 
+/// Break: ask for a script where the settings name the repository themselves.
+#[test]
+fn the_runs_of_a_named_repository_leave_without_a_script() {
+    let folder = TempDir::new().expect("a folder");
+    let leaves = "[leaves]\nmachine = \"work/other\"\nrepositories = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n";
+    fs::write(
+        folder.path().join("lanes.toml"),
+        format!("{SETTINGS}\n{leaves}"),
+    )
+    .expect("the settings");
+    let lanes = Lanes::of(&Build::at(folder.path())).expect("they read");
+    let of = |repo: &str| repo.parse().expect("a repository");
+    let machine = Machine::new();
+    let other = What {
+        repo: Some(of("ada/other")),
+        ..machine.what(&["cargo", "test"])
+    };
+    assert!(lanes.leaves(&other));
+    let folder = |repo: &str| {
+        lanes
+            .sends(&of(repo))
+            .and_then(|(_, folder)| folder.map(Path::to_owned))
+    };
+    assert_eq!(folder("ada/other"), Some(PathBuf::from("work/other")));
+    assert_eq!(folder("ada/engine"), None);
+}
+
+/// Breaks: send a project that no line names nowhere; send it where no machine is; or ask of it a reason that the list has.
+#[test]
+fn a_project_that_the_settings_name_nowhere_goes_to_the_machine_by_itself() {
+    let of = |repo: &str| repo.parse::<Repo>().expect("a repository");
+    let read = |machine: &str| {
+        let folder = TempDir::new().expect("a folder");
+        let leaves = format!(
+            "[leaves]\n{machine}repositories = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n"
+        );
+        let mac = "[mac]\nreasons = [\"store\"]\n";
+        fs::write(
+            folder.path().join("lanes.toml"),
+            format!("{SETTINGS}\n{leaves}\n{mac}"),
+        )
+        .expect("the settings");
+        Lanes::of(&Build::at(folder.path())).expect("they read")
+    };
+    let (with, without) = (read("machine = \"work/other\"\n"), read(""));
+    let machine = Machine::new();
+    let strange = What {
+        repo: Some(of("grace/loom")),
+        ..machine.what(&["cargo", "test"])
+    };
+    let alone = What {
+        server: Some("a stranger's code".to_owned()),
+        ..strange.clone()
+    };
+    for what in [&strange, &alone] {
+        assert!(with.leaves(what), "{what:?}");
+        assert!(!without.leaves(what), "{what:?}");
+    }
+    let here = What {
+        mac: Some("its tests ask this screen".to_owned()),
+        ..strange
+    };
+    assert!(!with.leaves(&here));
+
+    let words = "its tests ask this screen";
+    with.stays(words, Some(&of("grace/loom")))
+        .expect("any words do");
+    for named in [Some(of("ada/engine")), Some(of("ada/other")), None] {
+        let refused = with.stays(words, named.as_ref());
+        assert!(refused.is_err(), "{named:?}");
+        with.stays("store", named.as_ref()).expect("it is listed");
+    }
+}
+
 /// Breaks: read one crate or one suite alone; let a crate alone count as a run that picks nothing.
 #[test]
 fn a_command_that_picks_tests_says_which() {
@@ -225,8 +382,18 @@ fn a_command_that_picks_tests_says_which() {
         ),
         ("cargo test turns", "", "", "turns"),
         ("cargo test --workspace turns", "", "", "turns"),
-        ("cargo test -p engine -p wheel turns", "engine wheel", "", "turns"),
-        ("cargo test --test suite --test other turns", "", "suite other", "turns"),
+        (
+            "cargo test -p engine -p wheel turns",
+            "engine wheel",
+            "",
+            "turns",
+        ),
+        (
+            "cargo test --test suite --test other turns",
+            "",
+            "suite other",
+            "turns",
+        ),
         ("cargo test -p engine --test suite", "engine", "suite", ""),
         (
             "cargo test -p=engine --package=wheel --test=suite turns",
@@ -251,5 +418,65 @@ fn a_command_that_picks_tests_says_which() {
         "cargo check -p engine",
     ] {
         assert_eq!(NamedTests::of(&words(line)), None, "{line}");
+    }
+}
+
+/// Breaks: leave out the list, the free programs or the words after `--`.
+#[test]
+fn what_the_queue_starts_is_not_started_by_hand_where_the_settings_say_so() {
+    let read = |settings: &str| {
+        let folder = TempDir::new().expect("a folder");
+        fs::write(folder.path().join("lanes.toml"), settings).expect("the settings");
+        Lanes::of(&Build::at(folder.path())).expect("they read")
+    };
+    assert!(
+        !lanes().queued_only(&words("cargo test")),
+        "no list, no refusal"
+    );
+    let some = read(&format!("by_hand = [\"cargo check\"]\n{SETTINGS}"));
+    for (line, queued) in [
+        ("cargo test --workspace", true),
+        ("all-tests", true),
+        ("run.sh /work/engine", false),
+        ("cargo test -- --help", true),
+        ("cargo check", false),
+        ("cargo tree", false),
+        ("cargo test --help", false),
+        ("cargo test --list", false),
+        ("git status", false),
+        ("cargo run -p engine", false),
+    ] {
+        assert_eq!(some.queued_only(&words(line)), queued, "{line}");
+    }
+    let builds =
+        "by_hand = [\"cargo fmt\"]\nprograms = [\"cargo build\", \"cargo fmt\"]\n";
+    for (line, queued) in [
+        ("cargo run", true),
+        ("cargo run -p engine -- serve --help", true),
+        ("cargo run --help", false),
+        ("cargo run -p engine --example turns -- 3", true),
+    ] {
+        assert_eq!(read(builds).queued_only(&words(line)), queued, "{line}");
+    }
+    for (line, build, start) in [
+        (
+            "cargo run --release --bin engine serve --port 1",
+            "cargo build --release --bin engine",
+            "<path> serve --port 1",
+        ),
+        (
+            "cargo run --example turns -p engine -- a* 3",
+            "cargo build --example turns -p engine",
+            "<path> 'a*' 3",
+        ),
+    ] {
+        let why = read(builds)
+            .admits(&words(line))
+            .expect_err("a refusal")
+            .to_string();
+        assert!(
+            why.contains(&format!("-- {build}`")) && why.contains(&format!("`{start}`")),
+            "{why}"
+        );
     }
 }

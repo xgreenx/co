@@ -1,85 +1,215 @@
 //! `update`: fetches the program GitHub built of the commit of co's own repository that the main checkout pins, or
-//! builds that commit where the pin holds no checksum of one, or the committed `build/rust` where it pins none, into
+//! builds that commit where the pin names no release of it, or the committed `build/rust` where it pins none, into
 //! `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every command it lists,
 //! puts the company's acts and the page its settings name beside it, and restarts the launchd jobs that run it, as it
 //! does when the settings they read at their start changed and still read; `commands`, that list; and the ask by which
 //! the daemon tells the managers what stopped an update.
 
-use std::convert::Infallible;
-use std::env;
-use std::fmt;
-use std::fs;
-use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::{self, ExitCode};
-use std::str::FromStr;
-use std::time::Duration;
-
-use clap::{Args, CommandFactory};
-use co_core::company::{Settings, SettingsError};
-use co_core::{
-    Acts, Command, CommandRunner, Done, Env, Hex as _, ORIGIN_MAIN, Refusal, Replace, RunError, Sha, System,
+use std::{
+    convert::Infallible,
+    env,
+    fmt,
+    fs,
+    io::{
+        self,
+        Write,
+    },
+    os::unix::process::CommandExt,
+    path::{
+        self,
+        Path,
+        PathBuf,
+    },
+    process::{
+        self,
+        ExitCode,
+    },
+    str::FromStr,
+    time::Duration,
 };
-use co_github::{Ancestry, Commit, GitHub, Holds};
+
+use clap::{
+    Args,
+    CommandFactory,
+    Subcommand,
+};
+use co_core::{
+    Acts,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Hex as _,
+    ORIGIN_MAIN,
+    Refusal,
+    Replace,
+    RunError,
+    Sha,
+    System,
+    company::{
+        PROGRAM_REPOSITORY,
+        Settings,
+        SettingsError,
+    },
+};
+use co_github::{
+    Ancestry,
+    Commit,
+    GitHub,
+    Holds,
+};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
-use co_sys::{Bytes, FileLock};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use co_sys::FileLock;
+use co_watch::diskspace::Room;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 
-use crate::{Checked, Cli, Command as CliCommand, Context};
-use beside::{ACTS, APP, Folder, Listed, NoFile};
+use crate::{
+    Checked,
+    Cli,
+    Command as CliCommand,
+    Context,
+    cmd::settings::Read,
+};
+use beside::{
+    ACTS,
+    APP,
+    CONTENT,
+    Listed,
+    NoFile,
+};
 use checked::Unfit;
-use pin::{FOLDER, PIN, Pin, PinError};
-use stopped::{CompanyDaemon, Stop};
-pub use stopped::{Failed, FailedRoute, Step, Tell, Told};
+use fetch::{
+    Release,
+    Version,
+};
+pub use noted::{
+    Found,
+    Noted,
+    Source,
+};
+use pin::{
+    FOLDER,
+    PIN,
+    Pin,
+    PinError,
+};
+use stopped::{
+    CompanyDaemon,
+    Stop,
+};
+pub use stopped::{
+    Failed,
+    FailedRoute,
+    Serving,
+    Step,
+    TakeSettingsRoute,
+    Tell,
+    Told,
+    Took,
+};
 pub use swapped::Job;
+use trial::{
+    Trial,
+    Tries as _,
+};
 pub use web::Page;
 
-mod beside;
+pub(crate) mod beside;
+mod cargo;
 mod checked;
-mod fetch;
+pub mod duties;
+pub mod faults;
+pub(crate) mod fetch;
 pub mod live;
 mod made;
-mod pin;
+mod next;
+mod noted;
+pub(crate) mod pin;
+pub mod proofs;
 mod stopped;
 mod swapped;
-mod web;
+pub mod trial;
+pub mod turn;
+pub mod version;
+pub mod waited;
+pub(crate) mod web;
 
 /// The symlink that names the binary serving now.
 pub(crate) const CURRENT: &str = "co-current";
 /// The workspace of a checkout that pins no commit.
 const WORKSPACE: &str = "build/rust";
 /// The folder of the work folder where a pinned commit is built.
-const BUILDS: &str = "co-update";
+pub(crate) const BUILDS: &str = "co-update";
 /// The company's settings, which stand beside its binary as `bin/co-<tree>.toml`.
 const SETTINGS: &str = "build/company.toml";
 /// The file updates take turns on with a `flock`.
 const LOCK: &str = ".co-update.lock";
-/// The file of `bin` that names the settings the jobs were last restarted for.
-const SETTLED: &str = ".co-settings";
 /// The command by which a binary reads the acts in a folder.
 const CHECK: [&str; 2] = ["settings", "acts"];
-/// 43 GB: under it the current binary keeps serving.
-const MIN_FREE: u64 = 43 * Bytes::GB;
 /// How long a git read may take.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.
 const BUILD: Duration = Duration::from_secs(60 * 60);
+
+/// The checkout's folder of the company's settings, which the jobs read.
+const BUILT: &str = "build";
 /// How long each of the new binary's `--help` and its `commands`, and each `launchctl`, may take.
 const START: Duration = Duration::from_secs(30);
 /// How long the daemon has to answer `update.failed`.
 const ANSWER: Duration = Duration::from_secs(30);
 
-/// `co update`: builds the co that main names into `bin/co-current`; it takes no arguments.
-#[derive(Debug, Args)]
-pub struct UpdateArgs {}
+/// `co update`: installs the co that main names as `bin/co-current`.
+#[derive(Debug, Default, Args)]
+pub struct UpdateArgs {
+    /// What it does in place of an update.
+    #[command(subcommand)]
+    pub only: Option<Only>,
+}
+
+/// What `co update` does without a change to what is installed.
+#[derive(Debug, Subcommand)]
+pub enum Only {
+    /// Fetch the program GitHub built of a version that no pin names yet, check its signed record, and print the lines
+    /// that name it in `build/co/Cargo.toml`.
+    Fetch {
+        /// The version, such as 0.3.0 or main-1a2b3c4d.
+        version: Version,
+        /// The commit it was built of.
+        commit: Sha,
+        /// Where the program goes: a path where nothing stands.
+        file: PathBuf,
+    },
+    /// Have a program run the watcher's duties for about 13 minutes over a copy of the store and the messages, in a
+    /// sandbox with no network, and print a flood, a thing told twice, a duty that never began or a daemon that finds no
+    /// rest. No version waits for it.
+    Duties {
+        /// The program, which reads the settings beside it and the tables in `build` beside its folder.
+        program: PathBuf,
+    },
+    /// Try another program of co as `co version` tries one, on a store of its own under the home folder, which stays where
+    /// a step fails. The program lies in `bin` of a checkout of the company, with its settings beside it.
+    Try {
+        /// The program, such as bin/co of a checkout.
+        program: PathBuf,
+        /// What answers it for GitHub: `crates/co-cli/src/cmd/update/trial/gh.sh` of another version, by which that version
+        /// tries the program. This version's own without it.
+        #[arg(long, value_name = "FILE")]
+        github: Option<PathBuf>,
+    },
+}
 
 impl UpdateArgs {
-    /// Starts this update again with the company's settings, once it wrote them to `missing`, the file the program
-    /// lacks beside it: they are those of origin's main, as the checkout around the program last saw it. Answers only
-    /// why it did not.
+    /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to
+    /// `missing`, the file the program lacks beside it: they are those of origin's main, as the checkout around the
+    /// program last saw it. Answers only why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
         let refused = |why: &dyn fmt::Display| {
             let e = SettingsError::Missing(missing.clone());
@@ -88,9 +218,9 @@ impl UpdateArgs {
         let Some(checkout) = missing.parent().and_then(Path::parent) else {
             return refused(&"it has no folder");
         };
-        let show = ["git", "show", &format!("{ORIGIN_MAIN}:{SETTINGS}")].map(str::to_owned);
+        let show = ["show", &format!("{ORIGIN_MAIN}:{SETTINGS}")];
         let written = System::default()
-            .run(&Command::new(show, START).cwd(checkout))
+            .run(&Command::git(show, START).cwd(checkout))
             .and_then(Done::checked);
         let written = match written {
             Ok(shown) => missing.replace_with(&shown.stdout),
@@ -100,7 +230,11 @@ impl UpdateArgs {
             return refused(&e);
         }
         match env::current_exe() {
-            Ok(program) => refused(&process::Command::new(program).arg("update").exec()),
+            Ok(program) => refused(
+                &process::Command::new(program)
+                    .args(env::args_os().skip(1))
+                    .exec(),
+            ),
             Err(e) => refused(&e),
         }
     }
@@ -114,12 +248,23 @@ impl CliCommand for UpdateArgs {
 
     /// Updates the binary of the main checkout of the context's build folder, telling the managers through that
     /// checkout's daemon what stops it.
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        if let Some(only) = self.only {
+            let said = only.said(ctx)?;
+            return match ctx.out.write_all(said.as_bytes()) {
+                Ok(()) => Ok(ExitCode::SUCCESS),
+                Err(e) => Err(Refusal::new(format!("co update: {e}"))),
+            };
+        }
         let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
-        let github = ctx.company.github()?;
+        let github = ctx.company.owners_github()?;
         let builds = ctx.company.home()?.work().join(BUILDS);
         let update = Update {
             checkout: main,
@@ -128,12 +273,74 @@ impl CliCommand for UpdateArgs {
             env: ctx.company.env(),
             tell: &tell,
             page: &tell,
-            min_free: MIN_FREE,
+            min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
         })
+    }
+}
+
+impl Only {
+    /// Does it, and answers what it prints.
+    fn said(self, ctx: &Context<'_>) -> Result<String, Refusal> {
+        match self {
+            Only::Fetch {
+                version,
+                commit,
+                file,
+            } => {
+                let commit = Commit {
+                    repo: PROGRAM_REPOSITORY.parse()?,
+                    rev: commit,
+                };
+                let github = ctx.company.owners_github()?;
+                let release = Release::unpinned(
+                    version,
+                    &commit,
+                    &github,
+                    ctx.company.env(),
+                    &file,
+                );
+                release
+                    .map(|release| release.to_string())
+                    .map_err(Refusal::of)
+            }
+            Only::Duties { program } => {
+                let store = Store::company_folder(&ctx.company.main_checkout()?);
+                let company = duties::Company {
+                    home: ctx.company.home()?,
+                    store: &store,
+                    pace: duties::PACE,
+                };
+                let rehearsed = company.rehearse(&program)?;
+                match rehearsed.faults.as_slice() {
+                    [] => Ok(format!(
+                        "{} passed the rehearsal of its duties\n",
+                        program.display()
+                    )),
+                    _ => Err(Refusal::of(rehearsed)),
+                }
+            }
+            Only::Try { program, github } => {
+                let at = |path: &Path, e: &io::Error| {
+                    Refusal::new(format!("{}: {e}", path.display()))
+                };
+                let program = path::absolute(&program).map_err(|e| at(&program, &e))?;
+                let mut trial =
+                    Trial::at(ctx.company.home()?.clone(), &ctx.company.main_checkout()?);
+                if let Some(github) = github {
+                    trial.github =
+                        fs::read_to_string(&github).map_err(|e| at(&github, &e))?;
+                }
+                let passed = trial.run(&program)?;
+                Ok(format!(
+                    "{} passed its trial and {passed}\n",
+                    program.display()
+                ))
+            }
+        }
     }
 }
 
@@ -148,8 +355,15 @@ impl CliCommand for CommandsArgs {
     }
 
     /// Prints each command's words; a list cut short fails, so an update never checks only part of it.
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let listed: String = CommandPath::every().iter().map(|path| format!("{path}\n")).collect();
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let listed: String = CommandPath::every()
+            .iter()
+            .map(|path| format!("{path}\n"))
+            .collect();
         ctx.out
             .write_all(listed.as_bytes())
             .map_err(|e| Refusal::new(format!("co commands: {e}")))?;
@@ -170,7 +384,10 @@ impl CommandPath {
         let mut every = Vec::new();
         let mut open = vec![(CommandPath::default(), &cli)];
         while let Some((path, command)) = open.pop() {
-            for sub in command.get_subcommands().filter(|sub| !sub.is_disable_help_flag_set()) {
+            for sub in command
+                .get_subcommands()
+                .filter(|sub| !sub.is_disable_help_flag_set())
+            {
                 let mut words = path.0.clone();
                 words.push(sub.get_name().to_owned());
                 open.push((CommandPath(words.clone()), sub));
@@ -193,7 +410,9 @@ impl FromStr for CommandPath {
     type Err = Infallible;
 
     fn from_str(line: &str) -> Result<CommandPath, Infallible> {
-        Ok(CommandPath(line.split_whitespace().map(str::to_owned).collect()))
+        Ok(CommandPath(
+            line.split_whitespace().map(str::to_owned).collect(),
+        ))
     }
 }
 
@@ -210,6 +429,29 @@ impl fmt::Display for CommandPath {
 pub struct Tree(String);
 
 impl Tree {
+    /// That of the co whose pin or sources, and then its settings' git id, are `named`, each on its line.
+    fn of(named: &str) -> Tree {
+        Tree(hex::encode(Sha256::digest(named)))
+    }
+
+    /// That of the co that the files of `checkout` pin, committed or not.
+    fn in_files(checkout: &Path) -> Result<Tree, Refusal> {
+        let pin = checkout.join(PIN);
+        let unread = |e| Refusal::new(format!("{}: {e}", pin.display()));
+        let pinned =
+            Pin::of(&fs::read_to_string(&pin).map_err(unread)?).map_err(Refusal::of)?;
+        let Some(pinned) = pinned else {
+            return Err(Refusal::new(format!("{} pins no commit", pin.display())));
+        };
+        let id = System::default()
+            .run(&Command::git(["hash-object", "--", SETTINGS], GIT).cwd(checkout))
+            .and_then(Done::checked)
+            .map_err(Refusal::of)?;
+        Ok(Tree::of(
+            &(pinned.names() + &String::from_utf8_lossy(&id.stdout)),
+        ))
+    }
+
     /// The binary built from it, a file of `bin`.
     fn binary(&self) -> String {
         format!("co-{}", self.0)
@@ -221,9 +463,12 @@ impl Tree {
     }
 }
 
-co_core::checked_text!(Tree, |id| (40..=64).contains(&id.len()) && id.is_hex(), Refusal, |id| {
-    Refusal::new(format!("{id:?} names no build"))
-});
+co_core::checked_text!(
+    Tree,
+    |id| (40..=64).contains(&id.len()) && id.is_hex(),
+    Refusal,
+    |id| { Refusal::new(format!("{id:?} names no build")) }
+);
 
 /// What a main checkout's HEAD says to build.
 pub(crate) struct Sources {
@@ -293,24 +538,25 @@ impl Update<'_> {
         let mut fresh = !binary.exists();
         while !binary.exists() {
             if let Some(pin) = &sources.pin {
-                let macos = pin
-                    .prove(self.github)
-                    .map_err(|e| Stop::new(Some(&tree), Step::Unproven, format!("{e}; {CURRENT} still serves")))?;
-                if let Some(said) = macos {
-                    writeln!(err, "co update: {said}").ok();
-                }
+                pin.prove(self.github).map_err(|e| {
+                    Stop::new(
+                        Some(&tree),
+                        Step::Unproven,
+                        format!("{e}; {CURRENT} still serves"),
+                    )
+                })?;
             }
-            let made = self.make(&sources, out, err)?;
+            let staged = bin.join(tree.staged());
+            self.make(&sources, &staged, out, err)?;
+            let unwritten = Stop::file(Some(&tree), &staged);
             sources = self.sources()?;
             if sources.tree != tree {
+                fs::remove_file(&staged).map_err(unwritten)?;
                 tree = sources.tree.clone();
                 binary = bin.join(tree.binary());
                 fresh = !binary.exists();
                 continue;
             }
-            let staged = bin.join(tree.staged());
-            let unwritten = Stop::file(Some(&tree), &binary);
-            made.write(&staged).map_err(unwritten)?;
             fs::rename(&staged, &binary).map_err(unwritten)?;
         }
         self.settle(&sources, &binary)?;
@@ -319,41 +565,81 @@ impl Update<'_> {
         if moved {
             self.serves(&binary, &tree, fresh, err)?;
         }
-        let settings = self.settings(&binary, &sources)?;
+        self.settings(&binary, &sources)?;
         self.place(&sources, &binary)?;
         let laid = self.lay(&sources, &binary)?;
-        let settled = bin.join(SETTLED);
         if moved {
             Update::swap(&bin, &tree)?;
             writeln!(out, "co update: {CURRENT} -> {}", tree.binary()).ok();
-        } else if let Some(settings) = &settings
-            && fs::read_to_string(&settled).ok().as_ref() != Some(settings)
-        {
-            Update::mark(&bin, &tree, &Job::ALL)?;
-            writeln!(out, "co update: the settings changed").ok();
+        } else {
+            let now = |source, path: &Path, found: &Found| {
+                self.now(&sources.commit, source, path, found)
+            };
+            let mut unsettled = Vec::new();
+            for job in Job::ALL {
+                match job.unsettled(&bin, now) {
+                    Some(job)
+                        if job.read == Read::AsItRuns
+                            && self.taken(&tree, out, err)? => {}
+                    Some(job) => unsettled.push(job),
+                    None => {}
+                }
+            }
+            if !unsettled.is_empty() {
+                let jobs: Vec<Job> =
+                    unsettled.iter().map(|unsettled| unsettled.job).collect();
+                Update::mark(&bin, &tree, &jobs)?;
+                let named: Vec<String> = jobs.iter().map(Job::to_string).collect();
+                writeln!(
+                    out,
+                    "co update: the settings {} read changed",
+                    named.join(", ")
+                )
+                .ok();
+                for why in &unsettled {
+                    writeln!(out, "co update: {why}").ok();
+                }
+            }
         }
-        if let Some(settings) = settings {
-            fs::write(&settled, settings).map_err(Stop::file(Some(&tree), &settled))?;
-        }
+        self.hooks(&binary, err);
         let restarted = self.restart(&bin, &tree, out, err);
         let answered = match &laid {
-            Some(laid) if restarted.contains(&Job::Page) => self.answered(&tree, &binary, laid, err),
+            Some(laid) if restarted.contains(&Job::Page) => {
+                self.answered(&tree, &binary, laid, err)
+            }
             // launchd has no page's server to ask. One that did not restart keeps its marker, and is asked next time.
-            Some(_) if !bin.join(Job::Page.marker()).exists() => Update::settle_page(&bin, &tree),
+            Some(_) if !bin.join(Job::Page.marker()).exists() => {
+                Update::settle_page(&bin, &tree)
+            }
             _ => Ok(()),
         };
         if answered.is_err() {
             self.restart(&bin, &tree, out, err);
         }
         Update::prune(&bin, &tree, moved.then_some(previous.as_deref()), err);
+        // One of launchd's that did not restart keeps its marker, and was told of.
+        if !bin.join(Job::Daemon.marker()).exists() {
+            self.left(&binary, out, err);
+        }
         drop(lock);
         answered
     }
 
+    /// git with `args` in the main checkout.
+    fn command(&self, args: &[&str]) -> Command<'_> {
+        let command = Command::git(args, GIT).cwd(&self.checkout);
+        command.env(self.env.clone().real().for_repo())
+    }
+
     /// Runs git with `args` in the main checkout.
     fn git(&self, args: &[&str]) -> Result<Done, Stop> {
-        self.ran(args)
-            .map_err(|e| Stop::new(None, Step::Other, format!("git {} does not run: {e}", args.join(" "))))
+        self.ran(args).map_err(|e| {
+            Stop::new(
+                None,
+                Step::Other,
+                format!("git {} does not run: {e}", args.join(" ")),
+            )
+        })
     }
 
     /// What git prints for `args`; refused when it fails.
@@ -370,24 +656,65 @@ impl Update<'_> {
         ))
     }
 
+    /// What a job that read `path` from `source` would find there now, in the kind of `found`: a file of the checkout's
+    /// `build` as `commit` or origin's main holds it, so a change nobody committed starts nothing, and any other file,
+    /// such as the acts beside a binary, as it stands. None where git or the disk cannot tell.
+    fn now(
+        &self,
+        commit: &Sha,
+        source: Source,
+        path: &Path,
+        found: &Found,
+    ) -> Option<Found> {
+        let held = |rev: &str, path: &Path| {
+            let path = path.strip_prefix(&self.checkout).ok()?.to_str()?;
+            let done = self
+                .git(&["cat-file", "-e", &format!("{rev}:{path}")])
+                .ok()?;
+            if !done.succeeded() {
+                return Some(None);
+            }
+            self.printed(&["show", &format!("{rev}:{path}")])
+                .ok()
+                .map(Some)
+        };
+        match source {
+            Source::Main => held(ORIGIN_MAIN, path).map(|text| found.of(text)),
+            Source::Disk if path.starts_with(self.checkout.join(BUILT)) => {
+                held(commit.as_str(), path).map(|text| found.of(text))
+            }
+            Source::Disk => found.again(path).ok(),
+        }
+    }
+
     /// The commit HEAD names now.
     fn head(&self) -> Result<Sha, Stop> {
         let named = self.printed(&["rev-parse", "--verify", "HEAD^{commit}"])?;
         String::from_utf8_lossy(&named)
             .trim()
             .parse::<Sha>()
-            .map_err(|e| Stop::new(None, Step::Other, format!("git names no commit as HEAD: {e}")))
+            .map_err(|e| {
+                Stop::new(
+                    None,
+                    Step::Other,
+                    format!("git names no commit as HEAD: {e}"),
+                )
+            })
     }
 
     /// The commit that the [`PIN`] of `commit` names; none without that file, or where it names a folder of the
     /// checkout.
     fn pin(&self, commit: &Sha) -> Result<Option<Pin>, Stop> {
-        if self.printed(&["ls-tree", commit.as_str(), "--", PIN])?.is_empty() {
+        if self
+            .printed(&["ls-tree", commit.as_str(), "--", PIN])?
+            .is_empty()
+        {
             return Ok(None);
         }
         let manifest = self.printed(&["show", &format!("{commit}:{PIN}")])?;
-        Pin::of(&String::from_utf8_lossy(&manifest))
-            .map_err(|e: PinError| Stop::new(None, Step::Unproven, format!("{e}; {CURRENT} still serves")))
+        Pin::of(&String::from_utf8_lossy(&manifest)).map_err(|e: PinError| {
+            Stop::new(None, Step::Unproven, format!("{e}; {CURRENT} still serves"))
+        })
     }
 
     /// What the main checkout's HEAD builds: the commit it pins or its `build/rust`, with its [`SETTINGS`]; refused on
@@ -401,16 +728,19 @@ impl Update<'_> {
         let (folder, named) = match &pin {
             Some(pin) => {
                 let settings = self.printed(&["rev-parse", &settings])?;
-                (FOLDER, [pin.names().as_bytes(), &settings].concat())
+                (FOLDER, pin.names() + &String::from_utf8_lossy(&settings))
             }
             None => {
-                let sources = format!("{commit}:{WORKSPACE}");
-                (WORKSPACE, self.printed(&["rev-parse", &sources, &settings])?)
+                let ids = self.printed(&[
+                    "rev-parse",
+                    &format!("{commit}:{WORKSPACE}"),
+                    &settings,
+                ])?;
+                (WORKSPACE, String::from_utf8_lossy(&ids).into_owned())
             }
         };
-        let tree = Tree(hex::encode(Sha256::digest(&named)));
+        let tree = Tree::of(&named);
         // The settings' id is the last line of what the tree is named after.
-        let named = String::from_utf8_lossy(&named);
         let settings = named.lines().last().unwrap_or_default().to_owned();
         let branch = self.git(&["symbolic-ref", "-q", "--short", "HEAD"])?;
         let branch = String::from_utf8_lossy(&branch.stdout);
@@ -432,13 +762,22 @@ impl Update<'_> {
             }
         }
         if !self
-            .printed(&["--no-optional-locks", "status", "--porcelain", "--", folder, SETTINGS])?
+            .printed(&[
+                "--no-optional-locks",
+                "status",
+                "--porcelain",
+                "--",
+                folder,
+                SETTINGS,
+            ])?
             .is_empty()
         {
             return Err(Stop::new(
                 Some(&tree),
                 Step::Uncommitted,
-                format!("{folder} or {SETTINGS} has uncommitted changes, so no binary names them"),
+                format!(
+                    "{folder} or {SETTINGS} has uncommitted changes, so no binary names them"
+                ),
             ));
         }
         // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
@@ -456,8 +795,13 @@ impl Update<'_> {
         let page = self.page(&commit)?;
         let acts = format!("{ACTS}/");
         let acts = self.printed(&["ls-tree", "-z", commit.as_str(), "--", &acts, APP])?;
-        let acts = Listed::of(&acts)
-            .map_err(|e: NoFile| Stop::new(Some(&tree), Step::Settings, format!("{e}; {CURRENT} still serves")))?;
+        let acts = Listed::of(&acts).map_err(|e: NoFile| {
+            Stop::new(
+                Some(&tree),
+                Step::Settings,
+                format!("{e}; {CURRENT} still serves"),
+            )
+        })?;
         Ok(Sources {
             commit,
             tree,
@@ -487,11 +831,21 @@ impl Update<'_> {
         let folder = Acts::beside(binary);
         let staged = Acts::beside(&binary.with_file_name(tree.staged()));
         let unwritten = Stop::file(Some(tree), &folder);
-        let files = sources.acts.0.iter().map(|(name, held)| {
-            let content = self.printed(&["cat-file", "blob", &held.id])?;
-            Ok((name.clone(), (held.clone(), content)))
-        });
-        let files = Folder(files.collect::<Result<_, Stop>>()?);
+        let unread = |why: String| {
+            Stop::new(
+                Some(tree),
+                Step::Other,
+                format!("{ACTS}: {why}; {CURRENT} still serves"),
+            )
+        };
+        let command = self.command(&CONTENT).input(sources.acts.ids());
+        let content = System::default().run(&command).and_then(Done::checked);
+        let content = content.map_err(|e| unread(e.to_string()))?.stdout;
+        let files = sources
+            .acts
+            .clone()
+            .holding(&content)
+            .map_err(|e| unread(e.to_string()))?;
         if files.stands(&folder).map_err(unwritten)? {
             return Ok(());
         }
@@ -499,7 +853,9 @@ impl Update<'_> {
             files.stage(&staged).map_err(unwritten)?;
             if let Err(fault) = self.reads(binary, &staged) {
                 fs::remove_dir_all(&staged).map_err(unwritten)?;
-                let why = format!("{ACTS} at HEAD {fault}; what stood beside the program stays");
+                let why = format!(
+                    "{ACTS} at HEAD {fault}; what stood beside the program stays"
+                );
                 return Err(Stop::new(Some(tree), Step::Settings, why));
             }
         }
@@ -509,10 +865,6 @@ impl Update<'_> {
 
 impl Ancestry for Update<'_> {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        let argv = ["git"].iter().chain(args).map(|arg| (*arg).to_owned());
-        let command = Command::new(argv, GIT)
-            .cwd(&self.checkout)
-            .env(self.env.clone().real().for_repo());
-        System::default().run(&command)
+        System::default().run(&self.command(args))
     }
 }

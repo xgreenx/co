@@ -1,17 +1,49 @@
-//! `page.merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't; and
+//! The topic `merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't; and
 //! `page.merge_titles`: what one of each is called.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{PullRequestRef, Refusal, Repo};
-use co_github::{Act, Before, MergeMethod, Seen};
-use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeStarted, Switch};
-use co_page::merges::{ListedTitles, MergeTitles, Merges, MergesAlone, RequestMerges, Titles};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Repo,
+    daemon::Serves as _,
+};
+use co_github::{
+    Act,
+    Before,
+    MergeMethod,
+    Seen,
+};
+use co_messages::messages::record::{
+    Merged,
+    PrHold,
+    Record,
+    SelfMergeEnded,
+    SelfMergeStarted,
+    Switch,
+};
+use co_page::merges::{
+    ListedTitles,
+    MergeTitles,
+    Merges,
+    MergesAlone,
+    RequestMerges,
+    Titles,
+};
 use co_shown::Line;
 
-use crate::{Company, Hand, LEAD, MEMBERS, NOW, Outcome};
+use crate::{
+    Company,
+    Hand,
+    LEAD,
+    MEMBERS,
+    NOW,
+    Outcome,
+};
 
 /// The settings' one repository.
 struct Site;
@@ -63,6 +95,7 @@ fn ended(number: u64, at: &str, seen: Seen) -> Outcome<Record> {
         pr: pull(number)?,
         at: at.parse()?,
         seen,
+        again: false,
     }))
 }
 
@@ -70,23 +103,27 @@ fn ended(number: u64, at: &str, seen: Seen) -> Outcome<Record> {
 struct Named(BTreeMap<PullRequestRef, Line>);
 
 impl Titles for Named {
-    fn titles(&self, _: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+    fn titles(
+        &self,
+        _: &[PullRequestRef],
+    ) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
         Ok(self.0.clone())
     }
 }
 
 pub(crate) fn sample() -> Outcome<Merges> {
     let company = Company::of(&MEMBERS)?;
-    Ok(route(&company)?.serve(())?)
+    Ok(company.request_merges()?.serve(())?)
 }
 
 pub(crate) fn titles() -> Outcome<MergeTitles> {
     let company = Company::of(&MEMBERS)?;
-    let merges = route(&company)?;
+    let merges = company.request_merges()?;
     let screen = merges.screens.screen()?;
     let named = |number, title: &str| -> Outcome<(PullRequestRef, Line)> {
         let pr = pull(number)?;
-        let title = Line::of(title, &screen, std::slice::from_ref(&pr.repo)).map_err(|_| "the title is hidden")?;
+        let title = Line::of(title, &screen, std::slice::from_ref(&pr.repo))
+            .map_err(|_| "the title is hidden")?;
         Ok((pr, title))
     };
     let titles = [
@@ -101,60 +138,64 @@ pub(crate) fn titles() -> Outcome<MergeTitles> {
     Ok(route.serve(())?)
 }
 
-fn route(company: &Company) -> Outcome<RequestMerges> {
-    let hold = |url: &str, by: &str, at: &str, reason: &str| -> Outcome<Record> {
-        Ok(Record::PrHeld(PrHold {
-            pr: url.parse()?,
-            by: by.into(),
-            at: at.parse()?,
-            reason: reason.into(),
-        }))
-    };
-    Ok(RequestMerges {
-        room: company.room(vec![
-            Record::SelfMergeOn(Switch {
-                by: LEAD.into(),
-                at: "2026-05-04T08:40:00+00:00".parse()?,
-            }),
-            hold(
-                "https://github.com/acme/site/pull/31",
-                "local_dev",
-                "2026-05-04T09:12:00+00:00",
-                "The menu shows last year's prices.",
-            )?,
-            hold(
-                "https://github.com/acme/site/pull/34",
-                "local_rev",
-                "2026-05-04T09:41:00+00:00",
-                "It waits for https://github.com/acme/site/pull/33.",
-            )?,
-            started(28, "2026-05-04T08:50:00+00:00")?,
-            ended(
-                28,
-                "2026-05-04T08:50:20+00:00",
-                Seen::Done {
-                    link: None,
-                    by: Some("acme-merger".into()),
-                },
-            )?,
-            Record::Merged(Merged {
-                pr: pull(28)?,
-                at: "2026-05-04T08:51:00+00:00".parse()?,
-                head: HEAD.into(),
-                commit: "5".repeat(40),
-            }),
-            started(29, "2026-05-04T09:30:00+00:00")?,
-            ended(
-                29,
-                "2026-05-04T09:30:20+00:00",
-                Seen::NotDone {
-                    why: "GitHub asks for one more approval".into(),
-                },
-            )?,
-        ])?,
-        staff: company.staff(),
-        alone: Arc::new(Site),
-        screens: company.screens(),
-        clock: Arc::new(Hand::at(NOW)?),
-    })
+impl Company {
+    /// The route of the requests that merge by themselves.
+    fn request_merges(&self) -> Outcome<RequestMerges> {
+        let hold = |url: &str, by: &str, at: &str, reason: &str| -> Outcome<Record> {
+            Ok(Record::PrHeld(PrHold {
+                pr: url.parse()?,
+                by: by.into(),
+                at: at.parse()?,
+                reason: reason.into(),
+                finder: None,
+            }))
+        };
+        Ok(RequestMerges {
+            room: self.room(vec![
+                Record::SelfMergeOn(Switch {
+                    by: LEAD.into(),
+                    at: "2026-05-04T08:40:00+00:00".parse()?,
+                }),
+                hold(
+                    "https://github.com/acme/site/pull/31",
+                    "local_dev",
+                    "2026-05-04T09:12:00+00:00",
+                    "The menu shows last year's prices.",
+                )?,
+                hold(
+                    "https://github.com/acme/site/pull/34",
+                    "local_rev",
+                    "2026-05-04T09:41:00+00:00",
+                    "It waits for https://github.com/acme/site/pull/33.",
+                )?,
+                started(28, "2026-05-04T08:50:00+00:00")?,
+                ended(
+                    28,
+                    "2026-05-04T08:50:20+00:00",
+                    Seen::Done {
+                        link: None,
+                        by: Some("acme-merger".into()),
+                    },
+                )?,
+                Record::Merged(Merged {
+                    pr: pull(28)?,
+                    at: "2026-05-04T08:51:00+00:00".parse()?,
+                    head: HEAD.into(),
+                    commit: "5".repeat(40),
+                }),
+                started(29, "2026-05-04T09:30:00+00:00")?,
+                ended(
+                    29,
+                    "2026-05-04T09:30:20+00:00",
+                    Seen::NotDone {
+                        why: "GitHub asks for one more approval".into(),
+                    },
+                )?,
+            ])?,
+            staff: self.staff(),
+            alone: Arc::new(Site),
+            screens: self.screens(),
+            clock: Arc::new(Hand::at(NOW)?),
+        })
+    }
 }

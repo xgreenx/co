@@ -1,12 +1,19 @@
 //! The name git gives a commit or a tree, and the one of origin's main.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// origin's main as last fetched, by its full name: git reads `origin/main` as a tag or a local branch first.
 pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
+/// The main branch of a checkout, by its full name.
+pub(crate) const LOCAL_MAIN: &str = "refs/heads/main";
 
 /// The full sha of a commit or a tree: 40 hex digits. Any case reads, and it is kept in lowercase, as git prints it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

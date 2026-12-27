@@ -1,20 +1,52 @@
 //! The reader of one note, in this company: its look-ups read the main checkouts, the task store and GitHub, and its
 //! verdict moves the note.
 
-use std::env;
-use std::fmt::Display;
-use std::io::{self, Write};
+use std::{
+    env,
+    fmt::Display,
+    io::{
+        self,
+        Write,
+    },
+};
 
-use co_core::{At, NoteId, Refusal, System};
+use co_core::{
+    At,
+    NoteId,
+    Refusal,
+    System,
+};
 use co_github::Gh;
-use co_ledger::Signature;
-use co_ledger::notes::{Ending, Move, Moving, Needed, Note, Notes, State, Text, TextError};
-use co_reader::{Asked, Judged, Opened, Reader, ReaderToml, Server, Turned, Verdict, World};
+use co_ledger::{
+    Signature,
+    notes::{
+        Ending,
+        Move,
+        Moving,
+        Note,
+        Notes,
+        State,
+        Text,
+        TextError,
+    },
+};
+use co_reader::{
+    Asked,
+    Judged,
+    Opened,
+    Reader,
+    ReaderToml,
+    Server,
+    Verdict,
+    World,
+};
 use co_store::store::Store;
 use co_usage::JobSpend;
 
-use crate::Company;
-use crate::cmd::msg::Print;
+use crate::{
+    Company,
+    cmd::msg::Print,
+};
 
 /// Who moves a note the reader read.
 const READER: &str = "reader";
@@ -44,7 +76,8 @@ impl<'c, 'a> NoteReader<'c, 'a> {
     pub(crate) fn of(company: &'c Company<'a>) -> Result<NoteReader<'c, 'a>, Refusal> {
         Ok(NoteReader {
             company,
-            config: ReaderToml::of(company.build()).map_err(|e| NoteReader::refused(&e))?,
+            config: ReaderToml::of(company.build())
+                .map_err(|e| NoteReader::refused(&e))?,
             runner: System::default(),
         })
     }
@@ -69,7 +102,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
 
     /// Answers the look-ups asked on standard input, until it ends.
     pub(crate) fn serve(&self) -> Result<(), Refusal> {
-        let github = self.company.github()?;
+        let github = self.company.owners_github()?;
         Server::new(&self.world(&github)?)
             .serve(io::stdin().lock(), io::stdout().lock())
             .map_err(|e| NoteReader::refused(&e))
@@ -87,7 +120,15 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         let notes = Notes::of(store).map_err(|e| NoteReader::refused(&e))?;
         let standing = notes.note(id)?;
         if standing.state != State::Waiting {
-            return Err(NoteReader::refused(&format!("{id} is {}, not waiting", standing.state)));
+            return Err(NoteReader::refused(&format!(
+                "{id} is {}, not waiting",
+                standing.state
+            )));
+        }
+        if standing.event().is_none() {
+            return Err(NoteReader::refused(&format!(
+                "no event brings {id}, so nobody would be shown it: give it one with `co note moment {id}`"
+            )));
         }
         let replaces = standing
             .note
@@ -95,7 +136,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             .replaced()
             .map(|old| Ok(&notes.note(old)?.note))
             .collect::<Result<_, Refusal>>()?;
-        let github = self.company.github()?;
+        let github = self.company.owners_github()?;
         for repository in self.world(&github)?.fetch() {
             tracing::warn!(%repository, "the note reader: origin/main could not be fetched, so it is read as last fetched");
         }
@@ -103,7 +144,6 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         let asked = Asked {
             note: &standing.note,
             text: &text,
-            event: matches!(standing.needed(), Needed::Event(_)),
             have: shown.have,
             replaces,
             opened: shown.opened,
@@ -115,7 +155,11 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             runner: &self.runner,
             program: self.company.home()?.claude(),
             config: &self.config,
-            server: vec![co.display().to_string(), "memory".to_owned(), "look".to_owned()],
+            server: vec![
+                co.display().to_string(),
+                "memory".to_owned(),
+                "look".to_owned(),
+            ],
             env: self.company.env().clone(),
             folder: self.company.home()?.path().to_owned(),
         };
@@ -135,13 +179,13 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 tracing::warn!(%error, "the note reader: `co usage` does not count this reading");
             }
         }
-        let judged = judged.map_err(|e| NoteReader::refused(&format!("{id} stays waiting: {e}")))?;
+        let judged = judged
+            .map_err(|e| NoteReader::refused(&format!("{id} stays waiting: {e}")))?;
         self.move_note(store, &asked, &judged, out)
     }
 
-    /// Moves the note `asked` about where `judged` puts it, and says so. One whose
-    /// event stands keeps the reader's topic
-    /// beside it, so a question finds it too.
+    /// Moves the note `asked` about where `judged` puts it, and says so. A live one keeps the reader's topic beside its
+    /// event, so a question finds it too.
     fn move_note(
         &self,
         store: &Store,
@@ -151,21 +195,20 @@ impl<'c, 'a> NoteReader<'c, 'a> {
     ) -> Result<(), Refusal> {
         let (id, old) = (asked.note.id, asked.text);
         let (to, because) = match &judged.verdict {
-            Verdict::Live { turned, mended } => {
+            Verdict::Live { mended } => {
                 let text = mended.as_ref().map(|mended| mended.text.parse::<Text>());
-                let text = text.transpose().map_err(|e: TextError| NoteReader::refused(&e))?;
-                let mended = mended.iter().map(|mended| format!("text put right. {}", mended.why));
-                let found = turned
-                    .iter()
-                    .map(|turned| format!("found by its topic. {}", turned.why));
-                let because = match mended.chain(found).collect::<Vec<_>>() {
-                    whys if whys.is_empty() => format!("read: {} look-ups bear it out", judged.looked),
-                    whys => whys.join(" "),
+                let text = text
+                    .transpose()
+                    .map_err(|e: TextError| NoteReader::refused(&e))?;
+                let because = match mended {
+                    Some(mended) => format!("text put right. {}", mended.why),
+                    None => format!("read: {} look-ups bear it out", judged.looked),
                 };
-                let topic = turned.as_ref().map(|Turned { topic, .. }| topic.clone());
                 let given = &judged.answer.topic;
-                let whole = !given.topic.trim().is_empty() && !given.question.trim().is_empty();
-                let found = (asked.event && topic.is_none() && whole).then(|| given.clone());
+                let whole =
+                    !given.topic.trim().is_empty() && !given.question.trim().is_empty();
+                let found = whole.then(|| given.clone());
+                let topic = None;
                 (Move::Live { topic, found, text }, because)
             }
             Verdict::Refused { why, text } => {
@@ -173,22 +216,33 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                     Some(text) => format!("{why} Its text put right: {text}"),
                     None => why.clone(),
                 };
-                (Move::Ended { why: Ending::Refused }, because)
+                (
+                    Move::Ended {
+                        why: Ending::Refused,
+                    },
+                    because,
+                )
             }
         };
         let now = At::from(self.company.now());
         let approvals = &self.company.config()?.approvals;
         store.write(|write| {
             let notes = Notes::of(write)?;
-            let moving = Moving { to, because: &because };
-            let signature = Signature { by: READER, at: now };
+            let moving = Moving {
+                to: to.clone(),
+                because: &because,
+            };
+            let signature = Signature {
+                by: READER,
+                at: now,
+            };
             let (_, line) = notes.move_to(id, moving, signature, approvals)?;
             write.add_rows(&[line], "note read")?;
             Ok::<_, Refusal>(())
         })?;
         match &judged.verdict {
-            Verdict::Live { turned, mended } => {
-                let why = match turned.is_some() || mended.is_some() {
+            Verdict::Live { mended } => {
+                let why = match mended.is_some() {
                     true => format!(", {because}"),
                     false => String::new(),
                 };
@@ -202,7 +256,9 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 }
                 self.company.note_tasks(store, out);
             }
-            Verdict::Refused { .. } => out.print(format_args!("{id} is turned away: {because}\n"))?,
+            Verdict::Refused { .. } => {
+                out.print(format_args!("{id} is turned away: {because}\n"))?
+            }
         }
         let program = judged.answer.program.trim();
         if !program.is_empty() {

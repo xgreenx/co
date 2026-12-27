@@ -3,16 +3,38 @@
 //! GitHub as the daemon starts, for what no webhook said while none ran. The watcher's own log, read once, says what
 //! was told, so a restart repeats nothing.
 
-use crate::hook::linked::{Linked, since};
-use crate::hook::logged::{Logged, Untold};
-use co_core::company::OWNER;
-use co_core::{At, PullRequestRef, Sha, StaffLimits};
-use co_github::{Asked, GitHub, Head, SearchKind};
+use crate::hook::{
+    linked::{
+        Linked,
+        Since as _,
+    },
+    logged::{
+        Logged,
+        Untold,
+    },
+};
+use co_core::{
+    At,
+    PullRequestRef,
+    Sha,
+    company::OWNER,
+};
+use co_github::{
+    Asked,
+    GitHub,
+    Head,
+    SearchKind,
+};
 use co_ledger::needs::REVIEW_REQUESTED;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
-use std::collections::HashSet;
-use std::sync::Arc;
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+};
+use co_store::settings::Settings;
+use std::{
+    collections::HashSet,
+    sync::Arc,
+};
 
 /// Who reviews the pull requests that request the owner's review, and on whose repositories.
 pub struct Reviews {
@@ -26,14 +48,21 @@ impl Reviews {
     /// Whether `pr` is on one of the accounts.
     fn covers(&self, pr: &PullRequestRef) -> bool {
         let owner = pr.repo.as_str().split('/').next();
-        owner.is_some_and(|owner| self.owners.iter().any(|account| account.eq_ignore_ascii_case(owner)))
+        owner.is_some_and(|owner| {
+            self.owners
+                .iter()
+                .any(|account| account.eq_ignore_ascii_case(owner))
+        })
     }
 
     /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening
     /// told the request.
     fn opening(&self, pr: &PullRequestRef, sha: &Sha, asked: &Asked) -> String {
-        let since = since(asked.at);
-        format!("{}: {pr} requests {OWNER}'s review at {sha}{since}, ", self.task)
+        let since = asked.at.since();
+        format!(
+            "{}: {pr} requests {OWNER}'s review at {sha}{since}, ",
+            self.task
+        )
     }
 
     /// The notice that opens with `opening`, of a PR GitHub reads as `head`.
@@ -57,19 +86,24 @@ impl Reviews {
 pub(crate) struct Requests<G> {
     reviews: Reviews,
     staff: Arc<KeptStaff>,
-    limits: StaffLimits,
+    settings: Settings,
     github: Arc<G>,
     searched: bool,
 }
 
 impl<G: GitHub> Requests<G> {
-    /// The requests `reviews` names, read through `staff` and `github`, for a lead `limits` do not keep off; none
+    /// The requests `reviews` names, read through `staff` and `github`, for a lead whom the limits of `settings` do not keep off; none
     /// searched yet.
-    pub(crate) fn of(reviews: Reviews, staff: Arc<KeptStaff>, limits: StaffLimits, github: Arc<G>) -> Requests<G> {
+    pub(crate) fn of(
+        reviews: Reviews,
+        staff: Arc<KeptStaff>,
+        settings: Settings,
+        github: Arc<G>,
+    ) -> Requests<G> {
         Requests {
             reviews,
             staff,
-            limits,
+            settings,
             github,
             searched: false,
         }
@@ -82,14 +116,19 @@ impl<G: GitHub> Requests<G> {
             return;
         }
         let owners: Vec<&str> = self.reviews.owners.iter().map(String::as_str).collect();
-        let hits = match self.github.search(SearchKind::Prs, &owners, &[&REVIEW_REQUESTED]) {
+        let hits = match self.github.search(
+            SearchKind::Prs,
+            &owners,
+            &[&REVIEW_REQUESTED],
+        ) {
             Ok(hits) => hits,
             Err(e) => {
                 tracing::warn!(error = %e, "co watch.github: the PRs requesting the owner's review were not searched");
                 return;
             }
         };
-        let prs: Vec<PullRequestRef> = hits.iter().filter_map(|hit| hit.url.parse().ok()).collect();
+        let prs: Vec<PullRequestRef> =
+            hits.iter().filter_map(|hit| hit.url.parse().ok()).collect();
         self.searched = self.tell(log, &prs).is_ok();
     }
 
@@ -97,12 +136,18 @@ impl<G: GitHub> Requests<G> {
     /// open task links it, a task, a closed one too, holds a verdict at its head later than the request, or the request
     /// was told at that head: one read of GitHub for them all, none when every one is linked. Untold when a read or a
     /// notice failed.
-    pub(crate) fn tell(&self, log: &mut Logged, prs: &[PullRequestRef]) -> Result<(), Untold> {
+    pub(crate) fn tell(
+        &self,
+        log: &mut Logged,
+        prs: &[PullRequestRef],
+    ) -> Result<(), Untold> {
         let task = &self.reviews.task;
         let read = self.staff.read(|index, roster| {
-            let unlinked = |pr: &&PullRequestRef| Linked::find(index.open(), pr).is_none();
+            let unlinked =
+                |pr: &&PullRequestRef| Linked::find(index.open(), pr).is_none();
             let covered = prs.iter().filter(|pr| self.reviews.covers(pr));
-            let unlinked: Vec<PullRequestRef> = covered.filter(unlinked).cloned().collect();
+            let unlinked: Vec<PullRequestRef> =
+                covered.filter(unlinked).cloned().collect();
             let asked: HashSet<&PullRequestRef> = unlinked.iter().collect();
             let verdicts = index.tasks().flat_map(|task| task.verdicts());
             let verdicts = verdicts.filter(|verdict| verdict.body.beside.is_none());
@@ -113,7 +158,9 @@ impl<G: GitHub> Requests<G> {
             });
             let judged: Vec<(PullRequestRef, Sha, At)> = judged.collect();
             let review = index.open().find(|open| open.id == *task);
-            let lead = review.and_then(|review| review.lead(&roster.gone(&self.limits)));
+            let lead = review.and_then(|review| {
+                review.lead(&roster.gone(&self.settings.now().limits))
+            });
             (unlinked, judged, lead.map(str::to_owned))
         });
         let (unlinked, judged, lead) = read.map_err(|e| {
@@ -127,23 +174,32 @@ impl<G: GitHub> Requests<G> {
             tracing::warn!(%task, "co watch.github: no open review task has a team lead to tell of a review request");
             return Ok(());
         };
-        let heads = self.github.heads(&unlinked).map_err(|e| {
+        let answers = self.github.heads(&unlinked).map_err(|e| {
             tracing::warn!(prs = unlinked.len(), error = %e, "co watch.github: unlinked PRs were not read");
             Untold
         })?;
+        let (heads, unread) = answers.apart();
         // A request GitHub gives no time for counts as older than any verdict.
         let reviewed = |pr: &PullRequestRef, sha: &Sha, asked: &Asked| {
             let mut verdicts = judged.iter().filter(|(judged, _, _)| judged == pr);
             verdicts.any(|(_, head, at)| head == sha && Some(*at) > asked.at)
         };
         for (pr, head) in &heads {
-            let Some(asked) = head.asks_owner().filter(|asked| !reviewed(pr, &head.sha, asked)) else {
+            let Some(asked) = head
+                .asks_owner()
+                .filter(|asked| !reviewed(pr, &head.sha, asked))
+            else {
                 continue;
             };
             let opening = self.reviews.opening(pr, &head.sha, asked);
             if !log.opened(&opening)? {
                 log.once(&lead, &self.reviews.text(&opening, head), Wake::Now)?;
             }
+        }
+        if !unread.is_empty() {
+            // The event comes again for them, and the log knows those opened now.
+            tracing::warn!(%unread, "co watch.github: some unlinked PRs were not read");
+            return Err(Untold);
         }
         Ok(())
     }

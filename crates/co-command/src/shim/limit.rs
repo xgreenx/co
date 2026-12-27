@@ -1,13 +1,20 @@
 //! A length of time as `timeout` and `sleep` take it.
 
-use std::num::ParseFloatError;
-use std::str::FromStr;
-use std::time::{Duration, Instant, TryFromFloatSecsError};
+use std::{
+    num::ParseFloatError,
+    str::FromStr,
+    time::{
+        Duration,
+        Instant,
+        TryFromFloatSecsError,
+    },
+};
 
 use thiserror::Error;
 
 /// The units a limit takes after its number, in seconds.
-const UNITS: [(char, f64); 4] = [('s', 1.0), ('m', 60.0), ('h', 3_600.0), ('d', 86_400.0)];
+const UNITS: [(char, f64); 4] =
+    [('s', 1.0), ('m', 60.0), ('h', 3_600.0), ('d', 86_400.0)];
 
 /// How long a command may run: a number of seconds, or of the unit in [`UNITS`] after it; 0 is no limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

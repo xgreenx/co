@@ -1,21 +1,48 @@
 //! The look-ups that prove or refute a note. They only read: each argument is checked here, and git, gh and a
 //! command's help get a list of words, never a shell.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fmt::Write as _;
-use std::iter;
-use std::path::PathBuf;
-use std::time::Duration;
-
-use co_core::company::{OWNER, REPOSITORY};
-use co_core::{
-    Approvals, Beginning as _, ClosedTasks, Command, CommandRunner, DecisionId, Env, ORIGIN_MAIN, OneLine as _,
-    PullRequestRef, RunError,
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fmt::Write as _,
+    iter,
+    path::PathBuf,
+    time::Duration,
 };
-use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
-use co_ledger::LogError;
-use co_ledger::decisions::{Decision, Ledger};
+
+use co_core::{
+    Approvals,
+    Beginning as _,
+    ClosedTasks,
+    Command,
+    CommandRunner,
+    DecisionId,
+    Env,
+    ORIGIN_MAIN,
+    OneLine as _,
+    PullRequestRef,
+    RunError,
+    company::{
+        OWNER,
+        REPOSITORY,
+        main_ref,
+    },
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+    Head,
+    LoginFile as _,
+    SearchHit,
+    SearchKind,
+};
+use co_ledger::{
+    LogError,
+    decisions::{
+        Decision,
+        Ledger,
+    },
+};
 use co_store::store::ReadStore;
 use serde::Deserialize;
 use thiserror::Error;
@@ -112,7 +139,9 @@ impl Search {
     /// before it.
     fn around(&self, line: &str) -> String {
         let mut parts = line.splitn(3, ':');
-        let (Some(path), Some(number), Some(text)) = (parts.next(), parts.next(), parts.next()) else {
+        let (Some(path), Some(number), Some(text)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
             return line.to_owned();
         };
         let at = match self.regex {
@@ -121,11 +150,15 @@ impl Search {
         };
         // A byte of the folded text can be off by a letter or two in the text itself: it only sets where the cut is.
         let before = at.map_or(0, |at| {
-            text.bytes().take(at).filter(|byte| (*byte & 0xC0) != 0x80).count()
+            text.bytes()
+                .take(at)
+                .filter(|byte| (*byte & 0xC0) != 0x80)
+                .count()
         });
         match before + self.text.chars().count() > LINE {
             true => {
-                let shown: String = text.chars().skip(before.saturating_sub(LINE / 3)).collect();
+                let shown: String =
+                    text.chars().skip(before.saturating_sub(LINE / 3)).collect();
                 format!("{path}:{number}:… {shown}")
             }
             false => line.to_owned(),
@@ -215,7 +248,10 @@ impl LookError {
     }
 
     /// A look-up's answer `text`, refused where it holds a credential.
-    pub(crate) fn unless_secret(text: String, approvals: &Approvals) -> Result<String, LookError> {
+    pub(crate) fn unless_secret(
+        text: String,
+        approvals: &Approvals,
+    ) -> Result<String, LookError> {
         match approvals.note_secret(&text) {
             Some(_) => Err(LookError::refused(
                 "the answer holds a credential: ask for another part",
@@ -251,7 +287,8 @@ impl Looks for World<'_> {
     }
 
     fn called(&self, params: &str) -> Result<String, LookError> {
-        let call = serde_json::from_str(params).map_err(|e| LookError::refused(e.to_string()))?;
+        let call = serde_json::from_str(params)
+            .map_err(|e| LookError::refused(e.to_string()))?;
         self.answer(&call)
     }
 }
@@ -260,6 +297,16 @@ impl Looks for World<'_> {
 struct Place<'p> {
     name: &'p str,
     clone: &'p PathBuf,
+}
+
+impl Place<'_> {
+    /// Its main branch, by its full name: origin's, but for a company without a remote.
+    fn main(&self) -> &'static str {
+        match self.name == REPOSITORY {
+            true => main_ref(),
+            false => ORIGIN_MAIN,
+        }
+    }
 }
 
 /// The lines of an answer, cut where it is full.
@@ -274,7 +321,10 @@ impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
         while let Some(line) = lines.next() {
             let kept = line.as_ref().beginning(LINE);
             if text.len() + kept.len() > most {
-                text.push_str(&format!("… {} more {what}: ask more narrowly", lines.count() + 1));
+                text.push_str(&format!(
+                    "… {} more {what}: ask more narrowly",
+                    lines.count() + 1
+                ));
                 return text;
             }
             text.push_str(&kept);
@@ -294,8 +344,12 @@ impl World<'_> {
             .iter()
             .filter(|(name, clone)| {
                 let place = Place { name, clone };
-                self.git(&place, &["fetch", "--quiet", "--no-tags", "origin", "main"], &[0])
-                    .is_err()
+                self.git(
+                    &place,
+                    &["fetch", "--quiet", "--no-tags", "origin", "main"],
+                    &[0],
+                )
+                .is_err()
             })
             .map(|(name, _)| name.clone())
             .collect()
@@ -320,32 +374,51 @@ impl World<'_> {
             .iter()
             .find(|(name, _)| {
                 let short = name.rsplit('/').next().unwrap_or(name);
-                name.eq_ignore_ascii_case(repository) || short.eq_ignore_ascii_case(repository)
+                name.eq_ignore_ascii_case(repository)
+                    || short.eq_ignore_ascii_case(repository)
             })
             .map(|(name, clone)| Place { name, clone })
             .ok_or_else(|| {
-                let known = self.clones.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+                let known = self
+                    .clones
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 LookError::refused(format!("{repository} is none of {known}"))
             })
     }
 
     /// A path inside a repository, as git takes it; none is the whole repository.
     pub(crate) fn inside(path: Option<&str>) -> Result<Option<String>, LookError> {
-        let path = path.unwrap_or_default().trim_start_matches("./").trim_matches('/');
-        if path.starts_with([':', '-']) || path.split('/').any(|part| part == "..") || path.contains(char::is_control) {
-            return Err(LookError::refused(format!("{path:?} is no path in a repository")));
+        let path = path
+            .unwrap_or_default()
+            .trim_start_matches("./")
+            .trim_matches('/');
+        if path.starts_with([':', '-'])
+            || path.split('/').any(|part| part == "..")
+            || path.contains(char::is_control)
+        {
+            return Err(LookError::refused(format!(
+                "{path:?} is no path in a repository"
+            )));
         }
         Ok((!path.is_empty()).then(|| path.to_owned()))
     }
 
-    fn git(&self, place: &Place<'_>, args: &[&str], fine: &[i32]) -> Result<String, LookError> {
-        let argv = ["git"].iter().chain(args).map(|word| (*word).to_owned());
-        self.run(Command::new(argv, DEADLINE).cwd(place.clone), fine)
+    fn git(
+        &self,
+        place: &Place<'_>,
+        args: &[&str],
+        fine: &[i32],
+    ) -> Result<String, LookError> {
+        self.run(Command::git(args, DEADLINE).cwd(place.clone), fine)
     }
 
     fn run(&self, command: Command<'_>, fine: &[i32]) -> Result<String, LookError> {
-        let mut env = self.env.clone().real().for_repo();
-        env.0.insert(OsString::from("GIT_OPTIONAL_LOCKS"), OsString::from("0"));
+        let mut env = self.env.clone().real().for_repo().past_closed_login();
+        env.0
+            .insert(OsString::from("GIT_OPTIONAL_LOCKS"), OsString::from("0"));
         let done = self.runner.run(&command.env(env))?;
         let done = match done.code {
             Some(code) if fine.contains(&code) => done,
@@ -365,20 +438,30 @@ impl World<'_> {
         let path = Self::inside(search.path.as_deref())?;
         let places = match &search.repository {
             Some(repository) => vec![self.place(repository)?],
-            None => self.clones.iter().map(|(name, clone)| Place { name, clone }).collect(),
+            None => self
+                .clones
+                .iter()
+                .map(|(name, clone)| Place { name, clone })
+                .collect(),
         };
         let mut found = Vec::new();
         for place in places {
-            let mut args = vec!["grep", "-n", "-I", "--no-color", if search.regex { "-E" } else { "-F" }];
+            let mut args = vec![
+                "grep",
+                "-n",
+                "-I",
+                "--no-color",
+                if search.regex { "-E" } else { "-F" },
+            ];
             if search.any_case {
                 args.push("-i");
             }
-            args.extend(["-e", &search.text, ORIGIN_MAIN, "--"]);
+            args.extend(["-e", &search.text, place.main(), "--"]);
             args.extend(path.as_deref());
             let hits = self.git(&place, &args, &[0, 1])?;
             found.extend(hits.lines().map(|line| {
                 let line = line
-                    .strip_prefix(ORIGIN_MAIN)
+                    .strip_prefix(place.main())
                     .map_or(line, |rest| rest.trim_start_matches(':'));
                 format!("{}:{}", place.name, search.around(line))
             }));
@@ -389,16 +472,18 @@ impl World<'_> {
     fn read(&self, read: &Read) -> Result<String, LookError> {
         let place = self.place(&read.repository)?;
         let path = Self::inside(Some(&read.path))?.unwrap_or_default();
-        let object = format!("{ORIGIN_MAIN}:{path}");
+        let object = format!("{}:{path}", place.main());
         let known = self.git(&place, &["cat-file", "-t", &object], &[0, 128])?;
         match known.trim() {
             "tree" => {
-                let entries = self.git(&place, &["ls-tree", "--name-only", &object], &[0])?;
+                let entries =
+                    self.git(&place, &["ls-tree", "--name-only", &object], &[0])?;
                 Ok(Lines(entries.lines()).cut("entries", ANSWER))
             }
             "blob" => {
                 let text = self.git(&place, &["show", "--no-textconv", &object], &[0])?;
-                let (start, total) = (read.start.unwrap_or(1).max(1), text.lines().count());
+                let (start, total) =
+                    (read.start.unwrap_or(1).max(1), text.lines().count());
                 let numbered = text
                     .lines()
                     .enumerate()
@@ -419,11 +504,21 @@ impl World<'_> {
         let place = self.place(&history.repository)?;
         let path = Self::inside(history.path.as_deref())?;
         let changed = history.changed.as_ref().map(|text| format!("-S{text}"));
-        let message = history.message.as_ref().map(|text| format!("--grep={text}"));
-        let mut args = vec!["log", COMMITS, "--no-color", "--format=%h %cs %s", "-i", "-F"];
+        let message = history
+            .message
+            .as_ref()
+            .map(|text| format!("--grep={text}"));
+        let mut args = vec![
+            "log",
+            COMMITS,
+            "--no-color",
+            "--format=%h %cs %s",
+            "-i",
+            "-F",
+        ];
         args.extend(changed.as_deref());
         args.extend(message.as_deref());
-        args.extend([ORIGIN_MAIN, "--"]);
+        args.extend([place.main(), "--"]);
         args.extend(path.as_deref());
         Ok(Lines(self.git(&place, &args, &[0])?.lines()).cut("commits", ANSWER))
     }
@@ -443,14 +538,17 @@ impl World<'_> {
                 if decision.id == wanted {
                     lines.push(self.said(decision, "holds"));
                 } else if older.iter().any(|one| one.id == wanted) {
-                    lines.push(self.said(decision, &format!("holds, in place of {wanted}")));
+                    lines.push(
+                        self.said(decision, &format!("holds, in place of {wanted}")),
+                    );
                 } else if decision.settles.contains(id.as_str()) {
                     lines.push(self.said(decision, &format!("names {wanted}")));
                 }
             }
         }
         if let Some(words) = &asked.words {
-            let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+            let words: Vec<String> =
+                words.split_whitespace().map(str::to_lowercase).collect();
             if words.is_empty() {
                 return Err(LookError::refused("give an id or words"));
             }
@@ -459,7 +557,8 @@ impl World<'_> {
                     .iter()
                     .filter(|decision| decision.kept_by(&self.closed).is_none())
                     .filter(|decision| {
-                        let text = format!("{} {}", decision.words, decision.settles).to_lowercase();
+                        let text = format!("{} {}", decision.words, decision.settles)
+                            .to_lowercase();
                         words.iter().all(|word| text.contains(word.as_str()))
                     })
                     .take(DECISIONS)
@@ -516,7 +615,11 @@ impl World<'_> {
             "co" => self.co.display().to_string(),
             name => name.to_owned(),
         };
-        let words = before.iter().chain(rest).chain(after).map(|word| (*word).to_owned());
+        let words = before
+            .iter()
+            .chain(rest)
+            .chain(after)
+            .map(|word| (*word).to_owned());
         let argv: Vec<String> = iter::once(program).chain(words).collect();
         let text = self.run(Command::new(argv, DEADLINE), &[0, 129])?;
         Ok(Lines(text.lines()).cut("lines", ANSWER))
@@ -525,12 +628,17 @@ impl World<'_> {
     fn pull(&self, pull: &Pull) -> Result<String, LookError> {
         self.place(&pull.link.repo.to_string())?;
         let link = pull.link.to_string();
-        let heads = self.github.heads(std::slice::from_ref(&pull.link))?;
+        let heads = self
+            .github
+            .heads(std::slice::from_ref(&pull.link))?
+            .whole()?;
         let Some(head) = heads.values().next() else {
             return Ok(format!("none: GitHub has no {link}"));
         };
         if !head.opened_inside() {
-            return Err(LookError::refused("somebody from outside the repository opened it"));
+            return Err(LookError::refused(
+                "somebody from outside the repository opened it",
+            ));
         }
         let state = head.state;
         let path = Self::inside(pull.path.as_deref())?;
@@ -540,7 +648,10 @@ impl World<'_> {
             let name = &file.filename;
             match &path {
                 Some(path) if name == path => {
-                    let patch = file.patch.as_deref().unwrap_or("(GitHub gives no diff of it)");
+                    let patch = file
+                        .patch
+                        .as_deref()
+                        .unwrap_or("(GitHub gives no diff of it)");
                     writeln!(text, "{name}\n{patch}").ok();
                 }
                 Some(_) => {}
@@ -568,15 +679,22 @@ impl World<'_> {
             .collect();
         let hits = self.github.search(SearchKind::Prs, &[], &flags)?;
         let link = |hit: &SearchHit| hit.url.parse::<PullRequestRef>().ok();
-        let heads = self.github.heads(&hits.iter().filter_map(link).collect::<Vec<_>>())?;
+        let heads = self
+            .github
+            .heads(&hits.iter().filter_map(link).collect::<Vec<_>>())?
+            .whole()?;
         let (inside, outside): (Vec<_>, Vec<_>) = hits.iter().partition(|hit| {
             let head = link(hit).and_then(|link| heads.get(&link));
             head.is_some_and(Head::opened_inside)
         });
-        let left_out = (!outside.is_empty()).then(|| format!("left out: {}, opened from outside", outside.len()));
+        let left_out = (!outside.is_empty())
+            .then(|| format!("left out: {}, opened from outside", outside.len()));
         let listed = inside.into_iter().map(|hit| {
             let draft = if hit.is_draft { "draft, " } else { "" };
-            format!("{} ({draft}open since {}): {}", hit.url, hit.created_at, hit.title)
+            format!(
+                "{} ({draft}open since {}): {}",
+                hit.url, hit.created_at, hit.title
+            )
         });
         let lines = left_out.into_iter().chain(listed);
         Ok(Lines(lines).cut("open pull requests", ANSWER))

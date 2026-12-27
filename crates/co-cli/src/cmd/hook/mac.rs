@@ -2,13 +2,25 @@
 
 use std::path::Path;
 
-use co_core::daemon::StoreId;
-use co_core::{Home, Refusal, System};
-use co_watch::duty::Records;
-use co_watch::power::{Pmset, Power, PowerTold};
+use co_core::{
+    Home,
+    Refusal,
+    System,
+    daemon::StoreId,
+};
+use co_watch::{
+    duty::Records,
+    power::{
+        Pmset,
+        Power,
+        PowerTold,
+    },
+};
 
-use crate::Company;
-use crate::cmd::msg::Desk;
+use crate::{
+    Company,
+    cmd::msg::Desk,
+};
 
 /// The Mac a call ran on.
 pub struct Mac<'h> {

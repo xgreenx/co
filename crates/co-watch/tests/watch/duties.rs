@@ -2,39 +2,136 @@
 //! reaches), the owner's hold, a record the daemon saved before, the daily line's deadline, and a turn that fails,
 //! panics or fails between its posts.
 
-use std::collections::BTreeMap;
-use std::convert::Infallible;
-use std::fs;
-use std::io;
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    convert::Infallible,
+    env,
+    fs,
+    io,
+    path::PathBuf,
+    process,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            RecvTimeoutError,
+            Sender,
+        },
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
-use co_fixtures::clock::Hands;
-use co_fixtures::tasks::TaskFolder;
-use co_messages::envelope::MessageId;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Parked, Record, Sent, Wake};
-use co_messages::messages::room::Room;
-use co_messages::messages::{WATCHER, WatcherNotice};
-use co_messages::msg::notices::WatcherSends;
-use co_store::called::called;
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::Store;
-use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
-use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
-use co_watch::runwatch::{Runs, RunsTold};
-use co_watch::tried::Tried;
-use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Clock,
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    StaffLimits,
+    company::{
+        DAILY_ALERT,
+        OWNER,
+    },
+};
+use co_fixtures::{
+    clock::Hands,
+    github::FakeGitHub,
+    logs::Warnings,
+    settings::settings,
+    tasks::TaskFolder,
+};
+use co_github::{
+    Carry,
+    KeptCarry,
+    Known,
+};
+use co_messages::{
+    envelope::MessageId,
+    members::KeptStaff,
+    messages::{
+        WATCHER,
+        WatcherNotice,
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Parked,
+            Record,
+            Sent,
+            Wake,
+        },
+        room::Room,
+    },
+    msg::notices::WatcherSends,
+};
+use co_store::{
+    called::called,
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::Store,
+};
+use co_watch::{
+    alertwatch::{
+        AlertSource,
+        AlertsTold,
+        ClusterError,
+        DailyLine,
+        Kube,
+        Kubectl,
+        SiteAlerts,
+    },
+    checks::ChecksTold,
+    duty::{
+        CALM,
+        Duties,
+        Duty,
+        News,
+        Passed,
+        RETRY,
+        Records,
+        Running,
+        Tell,
+    },
+    runwatch::{
+        Runs,
+        RunsTold,
+    },
+    tried::Tried,
+    watched::{
+        LiveRows,
+        WatchedRows,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::TempDir;
 
-use crate::alerts::source;
-use crate::runs::{Actions, REPO, row};
+use crate::{
+    alerts::source,
+    checks::Checkout,
+    runs::{
+        Actions,
+        REPO,
+        row,
+    },
+};
 
 /// `build/alerts.toml`'s shape, with two clusters and two names.
 const ALERTS: &str = r#"
@@ -55,7 +152,7 @@ const MORNING: &str = "2026-12-06T07:05:00Z";
 /// The staffed task's team lead and manager (co-fixtures' `TaskFolder::staffed`).
 const LEAD: &str = "local_team-lead";
 const MANAGER: &str = "local_manager";
-const DEVELOPER: &str = "local_developer";
+pub(crate) const DEVELOPER: &str = "local_developer";
 const PEER: &str = "local_peer";
 /// How long a test waits for a duty's thread before it fails.
 const BOUND: Duration = Duration::from_secs(10);
@@ -98,7 +195,9 @@ impl RawAlert {
         RawAlert {
             fingerprint: fingerprint.to_owned(),
             starts_at: "2026-12-06T03:10:00Z".into(),
-            labels: labels.map(|(key, value)| (key.to_owned(), value.to_owned())).into(),
+            labels: labels
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .into(),
             annotations: BTreeMap::from([(
                 "summary".to_owned(),
                 "x runs failing on acme.example: 3 technical failures in 6 h".to_owned(),
@@ -133,7 +232,10 @@ struct Clusters {
 
 impl Clusters {
     fn fire(&self, context: &str, alerts: Vec<RawAlert>) {
-        self.firing.lock().unwrap().insert(context.to_owned(), alerts);
+        self.firing
+            .lock()
+            .unwrap()
+            .insert(context.to_owned(), alerts);
     }
 }
 
@@ -144,7 +246,13 @@ impl Kube for Clusters {
             return Err(ClusterError::new(format!("{context}: no route to host")));
         }
         if path.contains("/api/v2/alerts") {
-            let firing = self.firing.lock().unwrap().get(context).cloned().unwrap_or_default();
+            let firing = self
+                .firing
+                .lock()
+                .unwrap()
+                .get(context)
+                .cloned()
+                .unwrap_or_default();
             return Ok(serde_json::to_string(&firing).unwrap());
         }
         let empty = Empty {
@@ -195,14 +303,15 @@ struct ScriptTold {
 
 impl Duty for Script {
     const NAME: &'static str = "script";
+    const EVERY: Duration = Duration::from_secs(60);
     type Told = ScriptTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        Duration::from_secs(60)
-    }
-
-    fn pass(&mut self, told: &mut ScriptTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut ScriptTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         if told.told {
             return Ok(Vec::new());
         }
@@ -219,10 +328,11 @@ impl Duty for Script {
 pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
     pub(crate) store: Arc<Store>,
+    pub(crate) staff: Arc<KeptStaff>,
     state: TempDir,
     pub(crate) room: Arc<Room>,
     clusters: Clusters,
-    now: Hands,
+    pub(crate) now: Hands,
     pub(crate) duties: Arc<Duties>,
     source: Arc<AlertSource>,
     /// The mailroom's seq once it started, before any message.
@@ -234,10 +344,21 @@ impl Desk {
         Desk::with(ALERTS)
     }
 
+    /// The daemon's own carry over `github`, which has read nothing yet.
+    pub(crate) fn carry(&self, github: &Arc<FakeGitHub>) -> Arc<KeptCarry> {
+        let known = Known::new(self.tasks.root().join("known"));
+        Arc::new(KeptCarry::new(github.clone(), known, Carry::monotonic()))
+    }
+
     /// The desk whose alert source is `alerts`.
     fn with(alerts: &str) -> Desk {
         let tasks = TaskFolder::open();
         tasks.staffed();
+        Desk::over(tasks, alerts)
+    }
+
+    /// The same over the store in `tasks`.
+    fn over(tasks: TaskFolder, alerts: &str) -> Desk {
         let store = Arc::new(Store::folder(tasks.root().to_owned()));
         let state = tempfile::tempdir().unwrap();
         let now = Hands::at(MORNING.parse().unwrap());
@@ -249,13 +370,14 @@ impl Desk {
         let room = Arc::new(Room::of(
             Mailroom::start(&state.path().join("messages"), &history, started).unwrap(),
         ));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let duties = Arc::new(Duties {
             store: Arc::clone(store.reading()),
             sends: WatcherSends {
                 room: Arc::clone(&room),
-                staff: Arc::clone(store.reading()) as Arc<_>,
+                staff: Arc::clone(&staff) as Arc<_>,
                 clock: Arc::new(now.clone()),
-                limits: Arc::default(),
+                settings: settings(StaffLimits::default()),
             },
             records: Records {
                 folder: state.path().join("watch-told"),
@@ -267,6 +389,7 @@ impl Desk {
         Desk {
             tasks,
             store,
+            staff,
             state,
             room,
             clusters,
@@ -305,7 +428,10 @@ impl Desk {
     /// The texts of the messages a turn sent.
     fn texts(&self, passed: Passed) -> Vec<String> {
         match passed {
-            Passed::Told(ids) => ids.into_iter().map(|id| self.room.logged(id).text).collect(),
+            Passed::Told(ids) => ids
+                .into_iter()
+                .map(|id| self.room.logged(id).text)
+                .collect(),
             other => panic!("the turn did not run: {other:?}"),
         }
     }
@@ -338,15 +464,21 @@ impl Desk {
             until: need.parse().unwrap(),
             reason: "The menu says it.".to_owned(),
         };
-        self.room.add(vec![Record::Sent(sent), parked.into()]).unwrap();
+        self.room
+            .add(vec![Record::Sent(sent), parked.into()])
+            .unwrap();
         id
     }
 
     /// The asks that wait in the developer's queue now.
     pub(crate) fn queue(&self) -> Vec<MessageId> {
-        let now = self.now.now().into();
-        self.room
-            .read(|mailroom| mailroom.inbox(DEVELOPER).queue(now).map(|ask| ask.id).collect())
+        self.room.read(|mailroom| {
+            mailroom
+                .inbox(DEVELOPER)
+                .queue()
+                .map(|ask| ask.id)
+                .collect()
+        })
     }
 
     /// The id of the message logged next.
@@ -362,7 +494,7 @@ impl Desk {
     pub(crate) fn roster(&self, change: Change, kind: &str) {
         let line = change.line().unwrap();
         self.store
-            .write(|write| write.add_lines(FOLDER, &[line], kind))
+            .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), kind))
             .unwrap();
     }
 
@@ -380,7 +512,10 @@ impl Desk {
     }
 
     fn record_file(&self, name: &str) -> PathBuf {
-        self.state.path().join("watch-told").join(format!("{name}.json"))
+        self.state
+            .path()
+            .join("watch-told")
+            .join(format!("{name}.json"))
     }
 }
 
@@ -438,13 +573,17 @@ fn the_daily_line_goes_to_the_managers_once_a_day_from_its_time() {
         .collect();
     assert_eq!(shape, vec![("manager", true, vec![MANAGER.to_owned()])]);
     assert!(
-        sent[0]
-            .text
-            .starts_with(&format!("{DAILY_ALERT}, 2026-12-06 07:05 UTC:\n- testnet: ")),
+        sent[0].text.starts_with(&format!(
+            "{DAILY_ALERT}, 2026-12-06 07:05 UTC:\n- testnet: "
+        )),
         "{}",
         sent[0].text
     );
-    assert_eq!(desk.daily_turn(), Passed::Told(Vec::new()), "one line a day");
+    assert_eq!(
+        desk.daily_turn(),
+        Passed::Told(Vec::new()),
+        "one line a day"
+    );
     desk.at("2026-12-07T07:00:00Z");
     assert_eq!(desk.texts(desk.daily_turn()).len(), 1);
 }
@@ -463,7 +602,10 @@ fn the_daily_line_waits_until_its_next_time() {
     assert_eq!(wait(MORNING), Duration::from_secs(24 * 3600 - 300));
     assert_eq!(Passed::Told(Vec::new()).wait(wait(MORNING)), wait(MORNING));
     assert_eq!(Passed::Failed.wait(wait(MORNING)), RETRY);
-    assert_eq!(Passed::Failed.wait(Duration::from_secs(60)), Duration::from_secs(60));
+    assert_eq!(
+        Passed::Failed.wait(Duration::from_secs(60)),
+        Duration::from_secs(60)
+    );
 }
 
 /// A turn whose second message does not go out keeps its first as posted: the next turn sends the second alone, and
@@ -481,7 +623,31 @@ fn a_turn_whose_second_post_fails_sends_the_first_once() {
     assert_eq!(desk.messages(), 2, "the first went out once");
     assert_eq!(desk.duties.turn(&mut script), Passed::Told(Vec::new()));
     let record = desk.record::<ScriptTold>("script").expect("the record");
-    assert_eq!((record.told, record.posted), (ScriptTold { told: true }, Vec::new()));
+    assert_eq!(
+        (record.told, record.posted),
+        (ScriptTold { told: true }, Vec::new())
+    );
+}
+
+/// A company that has hired nobody yet: a duty's word waits without a warning, however long, and goes out at the first
+/// turn after somebody is hired. Breaks: fail the turn; take the word for told.
+#[test]
+fn a_duty_s_word_waits_until_somebody_is_hired() {
+    let desk = Desk::over(TaskFolder::open(), ALERTS);
+    let mut script = Script {
+        tells: vec![("manager", "first")],
+    };
+    let mut turn = || Warnings::during(|| desk.duties.turn(&mut script));
+    for now in [MORNING, "2026-12-06T09:05:00Z"] {
+        desk.at(now);
+        let (passed, log) = turn();
+        assert_eq!(passed, Passed::Unheard, "{log}");
+        assert_eq!(log, "", "nobody can mend it");
+    }
+    assert_eq!(desk.messages(), 0);
+    desk.tasks.staffed();
+    let (passed, log) = turn();
+    assert_eq!(desk.texts(passed), vec!["first"], "{log}");
 }
 
 /// Two turns that fail between their posts keep every message either posted, in whatever order the next names them:
@@ -496,8 +662,14 @@ fn turns_that_fail_twice_keep_every_post() {
     assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
     script.tells.insert(0, ("team-lead", "news"));
     assert_eq!(desk.duties.turn(&mut script), Passed::Failed);
-    let posted = desk.record::<ScriptTold>("script").expect("the record").posted;
-    assert_eq!(posted, [Out::of("team-lead", "news"), Out::of("team-lead", "first")]);
+    let posted = desk
+        .record::<ScriptTold>("script")
+        .expect("the record")
+        .posted;
+    assert_eq!(
+        posted,
+        [Out::of("team-lead", "news"), Out::of("team-lead", "first")]
+    );
     script.tells[2].0 = "manager";
     assert_eq!(desk.texts(desk.duties.turn(&mut script)), vec!["last"]);
     assert_eq!(desk.messages(), 3, "first, news and last, each once");
@@ -508,7 +680,11 @@ fn turns_that_fail_twice_keep_every_post() {
 #[test]
 fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads() {
     let desk = Desk::new();
-    desk.clusters.down.lock().unwrap().push("acme-mainnet".into());
+    desk.clusters
+        .down
+        .lock()
+        .unwrap()
+        .push("acme-mainnet".into());
     desk.alerts_turn();
     desk.at("2026-12-06T08:04:00Z");
     desk.alerts_turn();
@@ -520,7 +696,8 @@ fn a_cluster_that_does_not_read_for_an_hour_is_told_once_and_once_when_it_reads(
     assert_eq!(desk.messages(), 1);
     let failing = desk.room.logged(id).text;
     assert!(
-        failing.contains("- the alerts of mainnet, since 2026-12-06 07:05 UTC.") && !failing.contains("testnet"),
+        failing.contains("- the alerts of mainnet, since 2026-12-06 07:05 UTC.")
+            && !failing.contains("testnet"),
         "{failing}"
     );
     desk.clusters.down.lock().unwrap().clear();
@@ -564,12 +741,9 @@ struct Trying(Vec<Tried>);
 
 impl Duty for Trying {
     const NAME: &'static str = "trying";
+    const EVERY: Duration = RETRY;
     type Told = ();
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        RETRY
-    }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         Ok(Vec::new())
@@ -616,6 +790,7 @@ fn under_the_owner_s_hold_no_turn_runs_and_the_first_after_the_lift_tells() {
             at,
             entry: "u-1".into(),
             words: "stop all".into(),
+            except: Default::default(),
         },
         "staff hold",
     );
@@ -651,6 +826,35 @@ fn a_message_that_does_not_go_out_leaves_the_record_so_the_next_turn_tells_again
     assert_eq!(desk.texts(desk.duties.turn(&mut alerts)), vec![fires()]);
 }
 
+/// Break: keep the checks' record under the name an older co reads as times alone, and none of its checks runs after a way
+/// back.
+#[test]
+fn the_checks_leave_the_record_of_an_older_version_as_it_was() {
+    let desk = Desk::new();
+    let older = r#"{"told":{"disk":"2026-12-06T07:00:00Z"},"posted":[]}"#;
+    desk.saved("checks", older);
+    let checkout = Checkout::new();
+    checkout.program("disk", "true");
+    checkout.program("queue", "true");
+    desk.duties.turn(&mut checkout.duty());
+    assert_eq!(
+        fs::read_to_string(desk.record_file("checks")).unwrap(),
+        older
+    );
+    let own = desk
+        .record::<ChecksTold>("company-checks")
+        .expect("its own record");
+    assert_ne!(own.told, ChecksTold::default());
+}
+
+/// Break: read the record of a duty by the type it has now, and one that kept nothing in the version before never runs again.
+#[test]
+fn a_duty_that_kept_nothing_before_begins_with_an_empty_memory() {
+    let desk = Desk::new();
+    desk.saved("alerts", r#"{"told":null,"posted":[]}"#);
+    assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
+}
+
 /// A turn that panics is a failed turn: the record stands, and the next turn runs.
 /// Break: no catch around the turn, and the panic ends the duty's thread.
 #[test]
@@ -680,11 +884,15 @@ fn a_duty_s_thread_takes_its_first_turn_at_once_and_ends_when_stopped() {
 }
 
 /// News of the test's own.
-struct Posts(Receiver<()>);
+struct Posts {
+    posts: Receiver<()>,
+    /// Dropped with it, once nobody hears it any more.
+    _heard: Option<Sender<()>>,
+}
 
 impl News for Posts {
     fn wait(&mut self) -> io::Result<()> {
-        self.0.recv().map_err(io::Error::other)
+        self.posts.recv().map_err(io::Error::other)
     }
 }
 
@@ -696,12 +904,9 @@ struct Heard {
 
 impl Duty for Heard {
     const NAME: &'static str = "heard";
+    const EVERY: Duration = BOUND.saturating_mul(100);
     type Told = ();
     type Error = mpsc::SendError<()>;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        BOUND * 100
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         let news = self.news.lock().expect("the news").take();
@@ -720,13 +925,163 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     let desk = Desk::new();
     let (post, posts) = mpsc::channel();
     let (passes, passed) = mpsc::channel();
-    let news = Mutex::new(Some(Posts(posts)));
+    let news = Mutex::new(Some(Posts {
+        posts,
+        _heard: None,
+    }));
     let mut running = Running::default();
     running.start(&desk.duties, Heard { news, passes }).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
     post.send(()).unwrap();
     assert_eq!(passed.recv_timeout(BOUND), Ok(()));
     running.stop();
+}
+
+/// [`Heard`], which rests after each pass.
+struct Rests(Heard);
+
+impl Duty for Rests {
+    const REST: Duration = Duration::from_millis(300);
+    const NAME: &'static str = "rests";
+    const EVERY: Duration = Heard::EVERY;
+    type Told = ();
+    type Error = mpsc::SendError<()>;
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        self.0.news()
+    }
+
+    fn pass(&mut self, told: &mut (), now: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        self.0.pass(told, now)
+    }
+}
+
+/// Breaks: start a pass at each piece of news, and the second comes before the rest is over; keep the news of the rest for
+/// later passes, and more than two run.
+#[test]
+fn news_that_comes_while_a_duty_rests_brings_one_pass_after_the_rest() {
+    let desk = Desk::new();
+    let (post, posts) = mpsc::channel();
+    let (passes, passed) = mpsc::channel();
+    let news = Mutex::new(Some(Posts {
+        posts,
+        _heard: None,
+    }));
+    let mut running = Running::default();
+    let started = Instant::now();
+    running
+        .start(&desk.duties, Rests(Heard { news, passes }))
+        .unwrap();
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    for _ in 0..5 {
+        post.send(()).unwrap();
+    }
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    assert!(started.elapsed() >= Rests::REST, "{:?}", started.elapsed());
+    running.stop();
+    assert_eq!(passed.try_iter().count(), 0, "one pass answered all five");
+}
+
+/// A duty whose every way to hear of a change fails, and its passes with them.
+struct Deaf;
+
+impl Duty for Deaf {
+    const NAME: &'static str = "deaf";
+    const EVERY: Duration = BOUND.saturating_mul(100);
+    type Told = ();
+    type Error = io::Error;
+
+    fn follows(&self) -> Vec<PathBuf> {
+        vec![PathBuf::from("/no/such/folder/file")]
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Err(io::Error::other("no news"))
+    }
+
+    fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        Err(io::Error::other("no pass"))
+    }
+}
+
+/// A reader of the log knows a warning by its words, so a second duty that fails is a new one there.
+/// Break: name the duty in a field alone.
+#[test]
+fn a_warning_of_a_duty_that_fails_names_it_in_its_words() {
+    let desk = Desk::new();
+    let (passed, turn) = Warnings::during(|| desk.duties.turn(&mut Deaf));
+    assert!(matches!(passed, Passed::Failed));
+    let mut running = Running::default();
+    let (started, start) = Warnings::during(|| running.start(&desk.duties, Deaf));
+    started.unwrap();
+    running.stop();
+    for (log, words) in [
+        (
+            &turn,
+            "duties: the turn of deaf failed; what it told stands",
+        ),
+        (&start, "duties: no change there brings deaf a pass"),
+        (&start, "duties: no news there brings deaf a pass"),
+    ] {
+        assert!(log.contains(words), "{words}: {log}");
+    }
+}
+
+/// Set in the child that the next test runs itself in: the lines come from threads of the duty's own.
+const CHILD: &str = "CO_TEST_NEWS_CHILD";
+const TEST: &str = "duties::news_that_ends_is_a_warning_only_while_its_duty_runs";
+
+/// The daemon stops its duties and starts them anew at each change of its settings, and what told them of news goes with
+/// them. Breaks: warn of news that ended with its duty; say nothing of news that ended before it.
+#[test]
+fn news_that_ends_is_a_warning_only_while_its_duty_runs() {
+    if env::var_os(CHILD).is_none() {
+        let ran = process::Command::new(env::current_exe().expect("this program"))
+            .args(["--exact", TEST])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test in its own process");
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let log = Warnings::everywhere();
+    let heard_no_more = || {
+        log.text()
+            .matches("the news of heard is heard no more")
+            .count()
+    };
+    for (stops, warnings) in [(true, 0), (false, 1)] {
+        let desk = Desk::new();
+        let (post, posts) = mpsc::channel();
+        let (passes, passed) = mpsc::channel();
+        let (hearing, ended) = mpsc::channel();
+        let news = Mutex::new(Some(Posts {
+            posts,
+            _heard: Some(hearing),
+        }));
+        let mut running = Running::default();
+        running.start(&desk.duties, Heard { news, passes }).unwrap();
+        assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+
+        if stops {
+            running.stop();
+            drop(post);
+            assert_eq!(
+                ended.recv_timeout(BOUND),
+                Err(RecvTimeoutError::Disconnected)
+            );
+        } else {
+            drop(post);
+            assert_eq!(
+                ended.recv_timeout(BOUND),
+                Err(RecvTimeoutError::Disconnected)
+            );
+            running.stop();
+        }
+
+        assert_eq!(heard_no_more(), warnings, "{}", log.text());
+    }
 }
 
 /// One kubectl run, as the runner saw it: its argv and its deadline.
@@ -794,7 +1149,10 @@ fn kubectl_reads_through_the_context_and_names_a_failure_by_its_stderr() {
     let failed = kubectl.get("acme-mainnet", "/p").unwrap_err();
     assert_eq!(
         failed.to_string(),
-        format!("acme-mainnet: `kubectl get --raw` failed: {}", "e".repeat(300))
+        format!(
+            "acme-mainnet: `kubectl get --raw` failed: {}",
+            "e".repeat(300)
+        )
     );
     assert_eq!(
         *ran.reads.lock().unwrap(),
@@ -822,7 +1180,13 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
     let mut actions = Actions::default();
     actions.live(27, "failure", "live.yml", false);
     actions.live(28, "failure", "live.yml", true);
-    let mut runs = Runs::new(vec![row(REPO, &["live.yml"], "schedule", "team-lead")], actions);
+    let mut runs = Runs::new(
+        LiveRows::from(WatchedRows {
+            runs: vec![row(REPO, &["live.yml"], "schedule", "team-lead")],
+            ..WatchedRows::default()
+        }),
+        actions,
+    );
 
     let Passed::Told(ids) = desk.duties.turn(&mut runs) else {
         panic!("the turn did not run")
@@ -830,7 +1194,14 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
     let sent: Vec<Sent> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
     let shape: Vec<_> = sent
         .iter()
-        .map(|m| (m.sender.as_str(), m.address.as_str(), m.notice, m.to.clone()))
+        .map(|m| {
+            (
+                m.sender.as_str(),
+                m.address.as_str(),
+                m.notice,
+                m.to.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         shape,
@@ -839,15 +1210,73 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
             (WATCHER, "manager", false, vec![MANAGER.to_owned()]),
         ]
     );
-    assert!(sent.iter().all(|m| m.text.contains(&format!("{REPO}/actions/runs/28"))));
+    assert!(
+        sent.iter()
+            .all(|m| m.text.contains(&format!("{REPO}/actions/runs/28")))
+    );
     assert_eq!(
         desk.duties.turn(&mut runs),
         Passed::Told(Vec::new()),
         "each run told once"
     );
-    let record = desk.record::<RunsTold>("runs").expect("the run watch's record");
+    let record = desk
+        .record::<RunsTold>("runs")
+        .expect("the run watch's record");
     assert_eq!(
         serde_json::to_string(&record.told.runs).expect("the record writes"),
         format!(r#"{{"{REPO}":{{"live.yml:schedule":[27,28]}}}}"#)
     );
+}
+
+/// A duty whose next look is at the moment it holds, and whose passes all fail.
+struct Due(Option<Timestamp>, Sender<()>);
+
+impl Duty for Due {
+    const NAME: &'static str = "due";
+    const EVERY: Duration = Duration::from_secs(60);
+    const PAUSE: Duration = Duration::from_millis(50);
+    type Told = ();
+    type Error = io::Error;
+
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.0
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, io::Error> {
+        self.1.send(()).map_err(io::Error::other)?;
+        Err(io::Error::other("the source does not read"))
+    }
+}
+
+/// Breaks: wait past [`Duty::EVERY`]; or run again without a pause where the moment is past already.
+#[test]
+fn the_next_look_is_at_its_moment_within_the_pause_and_the_pace() {
+    let now: Timestamp = MORNING.parse().unwrap();
+    let (passed, _) = mpsc::channel();
+    let wait = |next: Option<i64>| {
+        Due(
+            next.map(|seconds| now + SignedDuration::from_secs(seconds)),
+            passed.clone(),
+        )
+        .every(now)
+    };
+    assert_eq!(wait(None), Duration::from_secs(60));
+    assert_eq!(wait(Some(20)), Duration::from_secs(20));
+    assert_eq!(wait(Some(3_600)), Duration::from_secs(60));
+    assert_eq!(wait(Some(-3_600)), Duration::from_millis(50));
+}
+
+/// A duty whose moment passed while its source does not read runs again, though not before [`CALM`] is over.
+/// Break: wait [`Duty::PAUSE`] alone after a failed turn, and it runs each second for as long as the fault lasts.
+#[test]
+fn a_duty_that_fails_past_its_moment_is_looked_at_again_in_a_minute() {
+    let desk = Desk::new();
+    let (passed, passes) = mpsc::channel();
+    let mut due = Due(Some(Timestamp::UNIX_EPOCH), passed);
+    for _ in 0..2 {
+        let turn = desk.duties.turn(&mut due);
+        assert_eq!(turn, Passed::Failed);
+        assert_eq!(turn.wait(due.every(desk.duties.clock.now())), CALM);
+    }
+    assert_eq!(passes.try_iter().count(), 2);
 }

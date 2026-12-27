@@ -1,14 +1,26 @@
 //! The sample company with another name for each role.
 
-use std::env;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    env,
+    fs,
+    io,
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Output,
+    },
+};
 
 use tempfile::TempDir;
 
-use crate::Program as _;
+use crate::{
+    Program as _,
+    github::Repo as _,
+};
 
 /// Each role's key, and what this company calls it.
 pub const CALLED: [(&str, &str); 10] = [
@@ -24,6 +36,29 @@ pub const CALLED: [(&str, &str); 10] = [
     ("on-call", "night-watch"),
 ];
 
+/// A scope that each text is in, so that the texts of a change are read from GitHub.
+const SCOPES: &str = r#"
+comment = '^//'
+[[scope]]
+name = "text"
+files = ['\.md$']
+added = ['.']
+"#;
+/// One question for the author of a change and one for its reviewer.
+const QUESTIONS: &str = r#"
+author = "Show it."
+reviewer = "Before your verdict."
+asked_at_once = { small = 1, large = 1, lines = 100 }
+closing = { name = "claim", text = "Which claim did you check?", card = "cards/developer.md:9" }
+[[set]]
+name = "text"
+scopes = ["text"]
+[[set.question]]
+name = "reader"
+text = "Who reads it?"
+card = "cards/developer.md:4"
+"#;
+
 /// Its folder: the sample's tables, and `bin` with the settings that a program there serves.
 pub struct Renamed(TempDir);
 
@@ -37,7 +72,10 @@ impl Renamed {
         }
         fs::create_dir(company.at("bin"))?;
         let settings = fs::read_to_string(company.at("build/company.toml"))?;
-        fs::write(company.at("bin/co.toml"), settings.replacen("sample = true\n", "", 1))?;
+        fs::write(
+            company.at("bin/co.toml"),
+            settings.replacen("sample = true\n", "", 1),
+        )?;
         let mut roles = fs::read_to_string(company.at("build/roles.toml"))?;
         for (key, called) in CALLED {
             let row = format!("[role.{key}]\n");
@@ -48,9 +86,68 @@ impl Renamed {
         Ok(company)
     }
 
+    /// The company without a repository on GitHub: its settings name none.
+    pub fn alone() -> io::Result<Renamed> {
+        let company = Renamed::open()?;
+        let file = company.at("bin/co.toml");
+        let settings = fs::read_to_string(&file)?;
+        let left = |line: &&str| !line.starts_with("repository = ");
+        let alone: Vec<&str> = settings.lines().filter(left).collect();
+        assert_eq!(alone.len() + 1, settings.lines().count(), "{settings}");
+        fs::write(&file, alone.join("\n"))?;
+        Ok(company)
+    }
+
     /// `name` in the company's folder.
     pub fn at(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
+    }
+
+    /// The company whose program is a copy of `program`, as a checkout on main: a program finds the main checkout by the
+    /// repository that its tables lie in, and a task's pin on origin's main there. It asks about each change and holds an
+    /// approve until it has, so that a text which the program cannot read from GitHub stops it.
+    pub fn serving(program: &Path) -> io::Result<Renamed> {
+        let company = Renamed::open()?;
+        for (table, text) in [("scopes.toml", SCOPES), ("questions.toml", QUESTIONS)] {
+            fs::write(company.at("build").join(table), text)?;
+        }
+        let outside = fs::read_to_string(company.at("build/outside.toml"))?;
+        let held = outside.replacen("\nmode = \"off\"\n", "\nmode = \"held\"\n", 1);
+        assert_ne!(held, outside, "the sample asks nothing about calls");
+        fs::write(company.at("build/outside.toml"), held)?;
+        let folder = company.at(".");
+        folder.init("main");
+        folder.commit_all("the company");
+        folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        company.at("bin/co").copy_of(program)?;
+        Ok(company)
+    }
+
+    /// Has a copy of `program` serve the company, as `co update` leaves a version: under a name of its own, with its
+    /// settings beside it, and `bin/co-current` a link to it. Its settings are the sample of its own version where that
+    /// lies beside it, `<program>.toml`, as a version reads only the keys it knows; else the company's.
+    pub fn serves(&self, program: &Path) -> io::Result<()> {
+        self.at("bin/co-serving").copy_of(program)?;
+        let own = program.with_extension("toml");
+        let settings = match fs::read_to_string(&own) {
+            Ok(sample) => sample.replacen("sample = true\n", "", 1),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::read_to_string(self.at("bin/co.toml"))?
+            }
+            Err(e) => return Err(e),
+        };
+        fs::write(self.at("bin/co-serving.toml"), settings)?;
+        symlink("co-serving", self.at("bin/co-current"))
+    }
+
+    /// The version that serves tries `bin/co` as it tries the next version before it installs it: by its own trial, on a
+    /// store under `home`.
+    pub fn tried_by_serving(&self, home: &Path) -> io::Result<Output> {
+        Command::new(self.at("bin/co-current"))
+            .args(["update", "try", "co"])
+            .current_dir(self.at("bin"))
+            .env("HOME", home)
+            .output()
     }
 
     /// Runs `tests` of the running suite, each by its whole name, as a program of this company.

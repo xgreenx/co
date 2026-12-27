@@ -1,19 +1,38 @@
 //! The files a browser loads, and which of them it gets before it is signed in.
 
-use std::collections::{BTreeMap, HashSet};
-use std::ffi::{OsStr, OsString};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        HashSet,
+    },
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+};
 
-use co_core::{IfThere as _, Sha};
+use co_core::{
+    IfThere as _,
+    Sha,
+};
 use serde::Deserialize;
-use sha2::{Digest as _, Sha256};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
-use crate::body::Body;
-use crate::server::OWN;
+use crate::{
+    body::Body,
+    server::OWN,
+};
 
 /// A page's own list, at the top of its folder.
 const LIST: &str = "page.json";
@@ -121,7 +140,9 @@ pub enum WebPageError {
     #[error("{0}: a name holds letters without accents, digits, `-`, `_` and `.` alone")]
     Name(String),
     /// An ending of which a browser would be told nothing true.
-    #[error("{0}: a page holds html, css, js and webp, and beside them only .ts, {LIST} and {SAMPLES}*.json")]
+    #[error(
+        "{0}: a page holds html, css, js and webp, and beside them only .ts, {LIST} and {SAMPLES}*.json"
+    )]
     Kind(String),
     /// More than a browser should ever load.
     #[error("its files have more than {LARGEST} bytes")]
@@ -159,7 +180,10 @@ impl WebPage {
         match fs::symlink_metadata(&folder).if_there() {
             Ok(None) => Ok(None),
             Ok(Some(_)) => WebPage::read(&folder).map(Some),
-            Err(error) => Err(WebPageError::Unread { path: folder, error }),
+            Err(error) => Err(WebPageError::Unread {
+                path: folder,
+                error,
+            }),
         }
     }
 
@@ -239,23 +263,32 @@ impl WebPage {
         }
     }
 
-    fn of(files: BTreeMap<String, File>, list: List, commit: Option<Sha>) -> Result<WebPage, WebPageError> {
+    fn of(
+        files: BTreeMap<String, File>,
+        list: List,
+        commit: Option<Sha>,
+    ) -> Result<WebPage, WebPageError> {
         if list.version != VERSION {
             return Err(WebPageError::Version(list.version));
         }
         let own = |path: &&String| {
             let first = path.split('/').next();
-            OWN.iter().any(|address| first == Some(address.trim_matches('/')))
+            OWN.iter()
+                .any(|address| first == Some(address.trim_matches('/')))
         };
         if let Some(taken) = files.keys().find(own) {
             return Err(WebPageError::Taken(taken.clone()));
         }
         let sum = WebPage::sum_of(&files);
-        let mut files: BTreeMap<String, Arc<File>> =
-            files.into_iter().map(|(path, file)| (path, Arc::new(file))).collect();
+        let mut files: BTreeMap<String, Arc<File>> = files
+            .into_iter()
+            .map(|(path, file)| (path, Arc::new(file)))
+            .collect();
         let document = |path: &String| match files.get(path) {
             None => Err(WebPageError::Missing(path.clone())),
-            Some(file) if file.kind != Kind::Html => Err(WebPageError::NoDocument(path.clone())),
+            Some(file) if file.kind != Kind::Html => {
+                Err(WebPageError::NoDocument(path.clone()))
+            }
             Some(file) => Ok(Arc::clone(file)),
         };
         let (owner, stranger) = (document(&list.owner)?, document(&list.stranger)?);
@@ -298,7 +331,10 @@ impl WebPage {
     /// The file at `address`, where it loads without a sign-in.
     pub(crate) fn open(&self, address: &str) -> Option<Arc<File>> {
         let path = address.strip_prefix('/')?;
-        self.open.get(path).and_then(|path| self.files.get(path)).cloned()
+        self.open
+            .get(path)
+            .and_then(|path| self.files.get(path))
+            .cloned()
     }
 
     /// The page's own name of the script at `path`; none where it has none.

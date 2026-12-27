@@ -30,7 +30,7 @@ def files() -> dict[str, list[Path]]:
     """Each section's files, by name."""
     found: dict[str, list[Path]] = {section: [] for section in SECTIONS}
     for path in sorted(HERE.iterdir()):
-        if path == Path(__file__).resolve() or path.name.startswith("."):
+        if path.suffix == ".py" or path.name.startswith("."):
             continue
         named = NAME.fullmatch(path.name)
         if not named:

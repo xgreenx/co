@@ -1,19 +1,73 @@
 //! The requests that lack their lead's verdict alone: who is asked, when, once for each turn, and what takes the ask
 //! back.
 
-use std::sync::Arc;
-use std::time::Duration;
+use co_fixtures::github::APP_LOGIN;
+use std::{
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::APP_LOGIN;
-use co_core::{Body, Decision, Fix, Group, PrSettled, PrState, Sha, Tags, Trigger, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub};
-use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, assigned, blocker, commit_id, linked, pull, resolved, session, verdict_of};
-use co_github::{Head, Known, Login};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::{PrHold, Record, Wake};
-use co_watch::duty::{Duty as _, Passed};
-use co_watch::leadlast::{LeadLast, Looked};
+use co_core::{
+    Body,
+    Build,
+    Config,
+    Decision,
+    Fix,
+    Group,
+    PrSettled,
+    PrState,
+    Sha,
+    StaffLimits,
+    Tags,
+    Trigger,
+    Verdict,
+};
+use co_fixtures::{
+    github::{
+        Batch,
+        FakeGitHub,
+    },
+    pr,
+    settings::{
+        configured,
+        settings,
+    },
+    tasks::{
+        HEAD,
+        URL,
+        assigned,
+        blocker,
+        commit_id,
+        linked,
+        pull,
+        resolved,
+        session,
+        verdict_of,
+    },
+};
+use co_github::{
+    Head,
+    Login,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::{
+        PrHold,
+        Record,
+        Wake,
+    },
+};
+use co_store::settings::Settings;
+use co_watch::{
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    leadlast::{
+        LeadLast,
+        Looked,
+    },
+};
 
 use crate::duties::Desk;
 
@@ -37,15 +91,23 @@ struct Asks {
 }
 
 impl Asks {
+    /// GitHub answers as `github` does from now on, and nothing it told before stands.
+    fn reads(&mut self, github: Arc<FakeGitHub>) {
+        self.duty.carry = self.desk.carry(&github);
+        self.duty.github = github;
+    }
+
     /// PR 9 open at [`HEAD`], a draft, with no verdict.
     fn new() -> Asks {
         let desk = Desk::planned(&[]);
         desk.at(NOW);
+        let github = Arc::new(at(HEAD, PrState::Open));
         let duty = LeadLast {
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             sends: desk.duties.sends.clone(),
-            github: Arc::new(at(HEAD, PrState::Open)),
-            known: Known::new(desk.tasks.root().join("known")),
+            carry: desk.carry(&github),
+            github,
+            settings: settings(StaffLimits::default()),
             looked: Looked::default(),
         };
         Asks { desk, duty }
@@ -61,18 +123,25 @@ impl Asks {
 
     /// PR 10, linked by `author`, lacks the lead's verdict alone too; GitHub tells it as it does PR 9.
     fn another(&mut self, author: &str) {
-        self.write(author, linked(OTHER));
+        self.another_at(author, OTHER);
+        self.reads(Arc::new(both()));
+    }
+
+    /// The request at `url`, linked by `author`, lacks the lead's verdict alone too.
+    fn another_at(&mut self, author: &str, url: &str) {
+        self.write(author, linked(url));
         for by in [author, "peer"] {
-            let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
+            let required: Vec<Group> = ["developer", "team-lead"]
+                .map(|role| vec![role.to_owned()])
+                .into();
             let verdict = Verdict {
                 required: required.into(),
-                subject: OTHER.parse().unwrap(),
+                subject: url.parse().unwrap(),
                 name: format!("dry-{by}"),
                 ..verdict_of("developer", Decision::Approve)
             };
             self.write(by, verdict);
         }
-        self.duty.github = Arc::new(both());
     }
 
     /// PR 9 moves to [`NEXT`], with its author's and the peer's approve there.
@@ -120,7 +189,10 @@ impl Asks {
 
     fn write(&self, by: &str, body: impl Into<Body>) {
         let by = session(&format!("local_{by}"));
-        self.desk.tasks.append(TASK, &by, body.into(), None).unwrap();
+        self.desk
+            .tasks
+            .append(TASK, &by, body.into(), None)
+            .unwrap();
     }
 
     /// `by`'s verdict on PR 9 at [`HEAD`], which requires a developer and the team lead.
@@ -129,7 +201,9 @@ impl Asks {
     }
 
     fn verdict_at(&self, by: &str, role: &str, decision: Decision, sha: Sha) {
-        let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
+        let required: Vec<Group> = ["developer", "team-lead"]
+            .map(|role| vec![role.to_owned()])
+            .into();
         let verdict = Verdict {
             required: required.into(),
             sha: Some(sha),
@@ -141,7 +215,7 @@ impl Asks {
 
     /// GitHub tells PR 9 at `sha` in `state` from now on.
     fn github(&mut self, sha: &str, state: PrState) {
-        self.duty.github = Arc::new(at(sha, state));
+        self.reads(Arc::new(at(sha, state)));
     }
 
     /// One turn: whom it asked, and what.
@@ -160,10 +234,9 @@ impl Asks {
 
     /// How many asks about PR 9 `member` has open and how many messages unread.
     fn open(&self, member: &str) -> (usize, usize) {
-        let now = NOW.parse::<jiff::Timestamp>().unwrap().into();
         self.desk.room.read(|mailroom| {
             let inbox = mailroom.inbox(member);
-            (inbox.queue(now).count(), inbox.unread().count())
+            (inbox.queue().count(), inbox.unread().count())
         })
     }
 }
@@ -180,7 +253,7 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
         state,
         draft: true,
         fork: false,
-        author: Login::from(&*APP_LOGIN),
+        author: Login::from(APP_LOGIN),
         member: false,
         base: "main".into(),
         deleted_base: None,
@@ -228,11 +301,16 @@ fn a_request_that_lacks_another_verdict_too_asks_nobody() {
 /// Breaks: take no ask back; or leave it among what the lead has not read.
 #[test]
 fn an_ask_is_taken_back_once_the_request_waits_for_somebody_else() {
-    let settled = |state| PrSettled { url: pull(URL), state };
+    let settled = |state| PrSettled {
+        url: pull(URL).into(),
+        state,
+    };
     let passes: [&dyn Fn(&Asks); 4] = [
         &|asks| asks.verdict("team-lead", "team-lead", Decision::Approve),
         &|asks| asks.verdict("team-lead", "team-lead", Decision::Changes),
-        &|asks| asks.verdict_at("developer", "developer", Decision::Approve, commit_id(NEXT)),
+        &|asks| {
+            asks.verdict_at("developer", "developer", Decision::Approve, commit_id(NEXT))
+        },
         &|asks| asks.write("manager", settled(PrState::Closed)),
     ];
     for (n, pass) in passes.into_iter().enumerate() {
@@ -254,7 +332,10 @@ fn the_lead_is_asked_again_at_the_next_commit() {
     assert_eq!(asks.told(), []);
     asks.verdict_at("peer", "developer", Decision::Approve, commit_id(NEXT));
     let told = asks.told();
-    assert!(told.len() == 1 && told[0].1.contains("at `ccccccc`"), "{told:?}");
+    assert!(
+        told.len() == 1 && told[0].1.contains("at `ccccccc`"),
+        "{told:?}"
+    );
     assert_eq!(asks.open(LEAD).0, 1);
 }
 
@@ -265,8 +346,15 @@ fn a_commit_approved_between_two_passes_is_asked_about_at_once() {
     assert_eq!(asks.told().len(), 1);
     asks.moves_on();
     let told = asks.told();
-    assert!(told.len() == 1 && told[0].1.contains("at `ccccccc`"), "{told:?}");
-    assert_eq!(asks.open(LEAD), (1, 1), "the ask about the commit before is taken back");
+    assert!(
+        told.len() == 1 && told[0].1.contains("at `ccccccc`"),
+        "{told:?}"
+    );
+    assert_eq!(
+        asks.open(LEAD),
+        (1, 1),
+        "the ask about the commit before is taken back"
+    );
 }
 
 /// Break: once the older ask is taken back, look no more whether somebody else's stands, and the lead gets a second.
@@ -320,13 +408,20 @@ fn the_ask_leaves_out_what_the_lead_decided_already() {
     let mut asks = Asks::waiting();
     asks.changes("security-auditor", "architect", "The name is too long.");
     asks.verdict("team-lead", "team-lead", Decision::Approve);
-    asks.changes("architect", "architect", "The count leaves out the last one.");
+    asks.changes(
+        "architect",
+        "architect",
+        "The count leaves out the last one.",
+    );
     asks.desk.at(STOOD);
     let told = asks.told();
     let [(_, text)] = told.as_slice() else {
         panic!("one ask: {told:?}")
     };
-    assert!(text.contains("The count leaves out the last one."), "{text}");
+    assert!(
+        text.contains("The count leaves out the last one."),
+        "{text}"
+    );
     assert!(!text.contains("The name is too long."), "{text}");
 }
 
@@ -334,8 +429,15 @@ fn the_ask_leaves_out_what_the_lead_decided_already() {
 #[test]
 fn the_time_runs_from_the_last_changes() {
     let mut asks = Asks::contested();
-    asks.desk.tasks.clock().set("2026-12-17T10:10:00Z".parse().unwrap());
-    asks.changes("security-auditor", "security-auditor", "The name is not checked.");
+    asks.desk
+        .tasks
+        .clock()
+        .set("2026-12-17T10:10:00Z".parse().unwrap());
+    asks.changes(
+        "security-auditor",
+        "security-auditor",
+        "The name is not checked.",
+    );
     asks.desk.at(STOOD);
     assert_eq!(asks.told(), []);
     asks.desk.at("2026-12-17T10:40:00Z");
@@ -350,7 +452,11 @@ fn the_next_pass_comes_when_the_changes_have_stood() {
     asks.told();
     let after = |asks: &Asks, now: &str| asks.duty.every(now.parse().unwrap());
     assert_eq!(after(&asks, NOW), Duration::from_secs(25 * 60));
-    assert_eq!(after(&asks, STOOD), Duration::from_secs(60), "no pass since");
+    assert_eq!(
+        after(&asks, STOOD),
+        Duration::from_secs(60),
+        "no pass since"
+    );
     asks.desk.at(STOOD);
     asks.told();
     assert_eq!(after(&asks, STOOD), Duration::from_secs(60 * 60));
@@ -377,7 +483,7 @@ fn a_commit_that_is_not_the_newest_of_an_open_request_asks_nobody() {
     let mut asks = Asks::waiting();
     let mut silent = at(HEAD, PrState::Open);
     silent.head_states.clear();
-    asks.duty.github = Arc::new(silent);
+    asks.reads(Arc::new(silent));
     assert_eq!(asks.told(), []);
     asks.github(HEAD, PrState::Open);
     assert_eq!(asks.told().len(), 1, "the next pass asks GitHub again");
@@ -392,13 +498,28 @@ fn a_request_that_is_held_asks_nobody() {
         by: "local_architect".into(),
         at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
         reason: "The index is missing.".into(),
+        finder: None,
     };
     asks.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     assert_eq!(asks.told(), []);
 
     let mut asks = Asks::waiting();
-    asks.write("team-lead", blocker("B-0001", &format!("{URL} waits for the index")));
+    asks.write(
+        "team-lead",
+        blocker("B-0001", &format!("{URL} waits for the index")),
+    );
     assert_eq!(asks.told(), []);
+}
+
+/// Break: read with a carry of its own at each pass, and GitHub is asked for the base at every line of the task's log.
+#[test]
+fn a_line_of_the_task_alone_asks_github_for_no_base_again() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    let read = asks.duty.github.pulls();
+    asks.verdict("peer", "developer", Decision::Approve);
+    asks.told();
+    assert_eq!((read, asks.duty.github.pulls()), (1, 1));
 }
 
 /// Break: ask beside the author's own open ask about it.
@@ -417,16 +538,26 @@ fn a_lead_whose_queue_has_an_ask_about_it_gets_no_second() {
 fn a_pass_that_github_leaves_unanswered_takes_no_ask_back() {
     let mut asks = Asks::waiting();
     assert_eq!(asks.told().len(), 1);
-    asks.write("team-lead", blocker("B-0001", &format!("{URL} waits for the index")));
+    asks.write(
+        "team-lead",
+        blocker("B-0001", &format!("{URL} waits for the index")),
+    );
     asks.another("developer");
     let mut silent = both();
     silent.failing.insert(Batch::Heads);
-    asks.duty.github = Arc::new(silent);
-    assert!(matches!(asks.desk.duties.turn(&mut asks.duty), Passed::Failed));
+    asks.reads(Arc::new(silent));
+    assert!(matches!(
+        asks.desk.duties.turn(&mut asks.duty),
+        Passed::Failed
+    ));
     asks.write("manager", resolved("B-0001"));
-    asks.duty.github = Arc::new(both());
+    asks.reads(Arc::new(both()));
     assert_eq!(asks.asked(), [(LEAD.to_owned(), OTHER.to_owned())]);
-    assert_eq!(asks.open(LEAD).0, 2, "the ask about the first one still stands");
+    assert_eq!(
+        asks.open(LEAD).0,
+        2,
+        "the ask about the first one still stands"
+    );
 }
 
 /// Break: take back each ask of the watcher's in place of the one with that text.
@@ -454,9 +585,65 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     let mut asks = Asks::waiting();
     assert_eq!(asks.told().len(), 1);
     let mut silent = at(HEAD, PrState::Open);
-    silent.failing.insert(Batch::Bases);
-    asks.duty.github = Arc::new(silent);
+    silent.failing.insert(Batch::Tips);
+    asks.reads(Arc::new(silent));
     asks.write("developer", linked(OTHER));
     assert_eq!(asks.told(), []);
     assert_eq!(asks.open(LEAD).0, 1);
+}
+
+/// The settings of a company whose reviewers are called for each request linked from `since` on.
+fn called(since: jiff::Timestamp) -> Settings {
+    let mut config = Config::load(&Build::compiled()).unwrap();
+    config.routing.reviewers_called = Some(since.into());
+    configured(config, StaffLimits::default())
+}
+
+/// Breaks: ask the lead beside the call that asks for the same verdict; leave an older ask for it out beside
+/// that call; or leave the changes to decide to nobody.
+#[test]
+fn a_request_whose_reviewers_are_called_asks_its_lead_for_the_decision_alone() {
+    let linked: jiff::Timestamp = "2026-12-17T10:00:00Z".parse().unwrap();
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.told().len(), 1);
+    asks.duty.settings = called(linked);
+    assert_eq!(asks.told(), []);
+    assert_eq!(asks.open(LEAD).0, 0, "the lead's call asks for it");
+
+    let mut asks = Asks::contested();
+    asks.duty.settings = called(linked);
+    asks.desk.at(STOOD);
+    assert_eq!(asks.told().len(), 1);
+}
+
+/// Breaks: ask no lead while one account's limit is used up; or take back the ask about a request that was not read.
+#[test]
+fn a_paused_account_keeps_its_own_ask_and_holds_up_no_other() {
+    let mut asks = Asks::waiting();
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
+    let elsewhere = "https://github.com/elsewhere/shop/pull/10";
+    asks.another_at("developer", elsewhere);
+    asks.moves_on();
+    let telling = |paused: Option<&str>| {
+        let mut github = at(NEXT, PrState::Open);
+        github.add(elsewhere, HEAD, &[]);
+        let head = Head {
+            sha: commit_id(HEAD),
+            ..github.head_states[URL].clone()
+        };
+        github.head_states.insert(elsewhere.into(), head);
+        github.paused.extend(paused.map(str::to_owned));
+        Arc::new(github)
+    };
+    asks.reads(telling(Some("ada")));
+    // Whose turn each request is was read before the limit was used up.
+    asks.duty.carry = asks.desk.carry(&telling(None));
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), elsewhere.to_owned())]);
+    assert_eq!(
+        asks.open(LEAD).0,
+        2,
+        "the ask of the request not read stands"
+    );
+    asks.github(NEXT, PrState::Open);
+    assert_eq!(asks.asked(), [(LEAD.to_owned(), URL.to_owned())]);
 }

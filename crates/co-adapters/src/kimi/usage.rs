@@ -2,17 +2,42 @@
 //! `kimi web --json` on a free loopback port and asks it for what that panel reads, with the bearer token the server
 //! made for this run alone. The server signs its request to Kimi with the member's own sign-in, which never leaves it.
 
-use std::ffi::OsString;
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    io::{
+        Read,
+        Write,
+    },
+    net::{
+        Ipv4Addr,
+        SocketAddr,
+        TcpListener,
+        TcpStream,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{LimitWindow, PlanLimit};
+use co_core::{
+    LimitWindow,
+    PlanLimit,
+};
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::usage::{Asked, NoUsage, ReadUsage, USAGE_WITHIN, UsageRead};
-use crate::{AdapterError, Vendor};
+use crate::{
+    AdapterError,
+    Vendor,
+    usage::{
+        Asked,
+        NoUsage,
+        ReadUsage,
+        USAGE_WITHIN,
+        UsageRead,
+    },
+};
 
 /// The route of `kimi web` its `/usage` panel reads.
 const ROUTE: &str = "/api/v1/oauth/usage";
@@ -130,8 +155,9 @@ impl WebUsage {
             .set_read_timeout(Some(USAGE_WITHIN))
             .and_then(|()| stream.set_write_timeout(Some(USAGE_WITHIN)))?;
         // HTTP/1.0, so the server answers with one plain body and closes.
-        let request =
-            format!("GET {ROUTE} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\r\n");
+        let request = format!(
+            "GET {ROUTE} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
         stream.write_all(request.as_bytes())?;
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer)?;
@@ -149,7 +175,11 @@ impl WebUsage {
 }
 
 impl ReadUsage for WebUsage {
-    fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
+    fn read(
+        &self,
+        home: &Path,
+        env: &[(&'static str, String)],
+    ) -> Result<UsageRead, AdapterError> {
         let failed = |why| AdapterError::Usage {
             vendor: Vendor::Kimi,
             why,
@@ -158,11 +188,19 @@ impl ReadUsage for WebUsage {
             .and_then(|listener| listener.local_addr())
             .map_err(|error| failed(NoUsage::NoPort(error)))?
             .port();
-        let argv: [OsString; 4] = ["web".into(), "--json".into(), "--port".into(), port.to_string().into()];
-        let server = Asked::start(Vendor::Kimi, (self.executable.as_ref(), &argv), home, env)?;
-        let ready: Ready = serde_json::from_str(&server.line()?).map_err(|error| failed(NoUsage::NoToken(error)))?;
+        let argv: [OsString; 4] = [
+            "web".into(),
+            "--json".into(),
+            "--port".into(),
+            port.to_string().into(),
+        ];
+        let server =
+            Asked::start(Vendor::Kimi, (self.executable.as_ref(), &argv), home, env)?;
+        let ready: Ready = serde_json::from_str(&server.line()?)
+            .map_err(|error| failed(NoUsage::NoToken(error)))?;
         let served = ready.port();
-        let served = served.ok_or_else(|| failed(NoUsage::Elsewhere(ready.origin.clone())))?;
+        let served =
+            served.ok_or_else(|| failed(NoUsage::Elsewhere(ready.origin.clone())))?;
         let answer = WebUsage::ask(served, &ready.token).map_err(failed)?;
         drop(server);
         let limits = WebUsage::limits(&answer).map_err(failed)?;

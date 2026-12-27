@@ -1,17 +1,29 @@
 //! What a text holds of a question: its terms as phrases and its words, less their endings, each word weighed by how
 //! few records of its shelf hold it and how long the record is.
 
-use std::borrow::Cow;
-use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::{
+    borrow::Cow,
+    cmp::Ordering,
+    collections::HashMap,
+    sync::LazyLock,
+};
 
-use co_core::{Okapi, STOPWORDS};
+use co_core::{
+    Okapi,
+    STOPWORDS,
+};
 
 use crate::text::Words;
 
-/// The stop words, looked up once for each word of every record.
-static STOPS: LazyLock<HashSet<&str>> = LazyLock::new(|| STOPWORDS.iter().copied().collect());
+/// The stop words by their first byte, looked up once for each word of every record: a few compares cost less than a
+/// hash.
+static STOPS: LazyLock<Vec<Vec<&str>>> = LazyLock::new(|| {
+    let mut stops = vec![Vec::new(); 256];
+    for word in STOPWORDS {
+        stops[first(word)].push(*word);
+    }
+    stops
+});
 
 /// The straight and the curled apostrophe.
 const APOSTROPHES: [char; 2] = ['\'', '’'];
@@ -23,6 +35,9 @@ pub(crate) struct Asked {
     phrases: Vec<String>,
     /// Each distinct word of the terms, to its place in [`Looked::counts`].
     words: HashMap<String, usize>,
+    /// Whether one of them begins with this byte, as [`stem`] leaves the first of each word: most words of a record are
+    /// passed over by it.
+    begins: Vec<bool>,
 }
 
 /// How much of a search a text holds: the terms it holds as phrases, then the distinct words of all terms it holds.
@@ -66,9 +81,14 @@ impl Asked {
                 words.entry(stem(word).into_owned()).or_insert(place);
             }
         }
+        let mut begins = vec![false; 256];
+        for word in words.keys() {
+            begins[first(word)] = true;
+        }
         Asked {
             phrases: terms.iter().map(|term| term.folded()).collect(),
             words,
+            begins,
         }
     }
 
@@ -94,7 +114,9 @@ impl Asked {
         };
         for word in told(&text) {
             looked.length += 1;
-            if let Some(&place) = self.words.get(stem(word).as_ref()) {
+            if self.begins[first(word)]
+                && let Some(&place) = self.words.get(stem(word).as_ref())
+            {
                 looked.counts[place] += 1;
             }
         }
@@ -113,7 +135,12 @@ fn told(text: &str) -> impl Iterator<Item = &str> {
                 .unwrap_or(word)
         })
         .flat_map(|word| word.split(APOSTROPHES))
-        .filter(|word| !word.is_empty() && !STOPS.contains(word))
+        .filter(|word| !word.is_empty() && !STOPS[first(word)].contains(word))
+}
+
+/// The first byte of `word`, as a place among all bytes; 0 for no word.
+fn first(word: &str) -> usize {
+    word.bytes().next().map_or(0, usize::from)
 }
 
 /// `word` without its plural, tense or `-ing` ending, a final `e` and a letter doubled before the ending, so `running`,
@@ -149,7 +176,12 @@ fn stem(word: &str) -> Cow<'_, str> {
 impl Shelf {
     /// The shelf of the records `looked` at.
     pub(crate) fn of(asked: &Asked, looked: &[Looked]) -> Shelf {
-        let holding = |word: usize| looked.iter().filter(|record| record.counts[word] > 0).count();
+        let holding = |word: usize| {
+            looked
+                .iter()
+                .filter(|record| record.counts[word] > 0)
+                .count()
+        };
         Shelf {
             texts: Okapi::of(looked.iter().map(|record| record.length)),
             holding: (0..asked.words.len()).map(holding).collect(),
@@ -158,14 +190,20 @@ impl Shelf {
 
     /// How well the record `looked` at answers the search.
     pub(crate) fn answer(&self, looked: &Looked) -> Answer {
-        let held = looked.counts.iter().zip(&self.holding).filter(|(count, _)| **count > 0);
+        let held = looked
+            .counts
+            .iter()
+            .zip(&self.holding)
+            .filter(|(count, _)| **count > 0);
         Answer {
             matched: Matched {
                 phrases: looked.phrases,
                 words: held.clone().count(),
             },
             weight: held
-                .map(|(&count, &holding)| self.texts.weight(holding, count, looked.length))
+                .map(|(&count, &holding)| {
+                    self.texts.weight(holding, count, looked.length)
+                })
                 .sum(),
         }
     }

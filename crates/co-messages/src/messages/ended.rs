@@ -1,8 +1,15 @@
 //! The items that left the owner's list, each with what ended it.
 
-use co_core::{At, PullRequestRef};
+use co_core::{
+    At,
+    PullRequestRef,
+};
 
-use super::record::{Awaited, Ending, RunEnding};
+use super::record::{
+    Awaited,
+    Ending,
+    RunEnding,
+};
 use crate::button::Act;
 
 /// An item that left the owner's list.

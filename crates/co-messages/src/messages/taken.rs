@@ -1,10 +1,15 @@
 //! The marks that a member has a message and says no more to it: `co msg taken`.
 
-use std::collections::VecDeque;
-use std::time::Duration;
+use std::{
+    collections::VecDeque,
+    time::Duration,
+};
 
 use co_core::At;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::record::MessageId;
 
@@ -33,7 +38,8 @@ impl Marks {
     /// Folds `taken` in, in place of the same member's earlier mark on the message, and lets go of those no sender is
     /// shown at its moment.
     pub(crate) fn add(&mut self, taken: &Taken) {
-        self.0.retain(|mark| (mark.id, &mark.by) != (taken.id, &taken.by));
+        self.0
+            .retain(|mark| (mark.id, &mark.by) != (taken.id, &taken.by));
         self.0.push_back(taken.clone());
         let since = taken.at - Marks::SHOWN;
         while self.0.front().is_some_and(|mark| mark.at < since) {
@@ -44,6 +50,8 @@ impl Marks {
     /// Those on `sender`'s messages that it is shown at `now`, in the order logged.
     pub(crate) fn of(&self, sender: &str, now: At) -> impl Iterator<Item = &Taken> {
         let since = now - Marks::SHOWN;
-        self.0.iter().filter(move |mark| mark.to == sender && mark.at >= since)
+        self.0
+            .iter()
+            .filter(move |mark| mark.to == sender && mark.at >= since)
     }
 }

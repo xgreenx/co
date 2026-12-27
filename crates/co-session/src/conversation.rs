@@ -1,29 +1,73 @@
 //! A member's conversations: its current transcript and the earlier ones beside it that the app restarted it from.
 
-use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{self, ErrorKind};
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, TryLockError};
-use std::time::SystemTime;
+use std::{
+    collections::{
+        HashMap,
+        HashSet,
+    },
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        ErrorKind,
+    },
+    os::unix::fs::MetadataExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+        TryLockError,
+    },
+    time::SystemTime,
+};
 
-use co_core::pattern;
-use co_core::{IfThere as _, Replace as _, Whole as _};
+use co_core::{
+    IfThere as _,
+    Replace as _,
+    Whole as _,
+    pattern,
+};
 use hex::FromHexError;
 use regex::bytes::Regex;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    Serializer,
+    de,
+};
 
-use crate::mark::{Mark, Marked};
-use crate::place::{Forward, Place};
-use crate::prompt::{Prompted, Said, Unparsed};
-use crate::transcript::{Heard, Transcript};
+use crate::{
+    mark::{
+        Mark,
+        Marked,
+    },
+    place::{
+        Forward,
+        Place,
+    },
+    prompt::{
+        Prompted,
+        Said,
+        Unparsed,
+    },
+    transcript::{
+        Heard,
+        Transcript,
+    },
+};
 
 /// An entry's own id, as Claude Code writes it.
 static UUID: LazyLock<Regex> = pattern!(bytes r#"(?-u)"uuid":"([0-9a-f-]{36})""#);
 
 /// An entry id, a UUID by its 16 bytes: a daemon keeps those of every transcript it judges. Saved as 32 hex digits.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct EntryId([u8; 16]);
 
 impl TryFrom<&[u8]> for EntryId {
@@ -74,7 +118,11 @@ impl Unreadable {
     /// A read of `path` that failed: its file name and the failure's kind.
     pub(crate) fn io(path: &Path, error: &io::Error) -> Self {
         Self::Io {
-            name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            name: path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
             kind: error.kind(),
         }
     }
@@ -99,7 +147,9 @@ impl Conversations {
             let written = transcript
                 .written_since(since)
                 .map_err(|error| Unreadable::io(transcript.path(), &error))?;
-            if (transcript.path() == current.path() || written) && kept.shares(current, &transcript)? {
+            if (transcript.path() == current.path() || written)
+                && kept.shares(current, &transcript)?
+            {
                 transcripts.push(transcript);
             }
         }
@@ -138,7 +188,10 @@ impl Conversations {
                 return Err(Unreadable::Line(standing.clone()));
             }
             let said: Vec<&Said> = read.said().collect();
-            let at = said.iter().position(|said| Some(said.uuid()) == marker).unwrap_or(0);
+            let at = said
+                .iter()
+                .position(|said| Some(said.uuid()) == marker)
+                .unwrap_or(0);
             before.extend(said[..at].iter().map(|said| said.uuid().to_owned()));
             for said in said {
                 if let Said::Prompted(prompted) = said
@@ -163,7 +216,10 @@ impl Transcript {
     /// before it, sorts before that marker. `kept` holds what earlier reads took, so only what grew since is read.
     pub fn marks(&self, co: &str, kept: &Reads) -> Result<Vec<Mark>, Unreadable> {
         let mut found: Vec<Mark> = Vec::new();
-        for transcript in self.siblings().map_err(|error| Unreadable::io(self.path(), &error))? {
+        for transcript in self
+            .siblings()
+            .map_err(|error| Unreadable::io(self.path(), &error))?
+        {
             let marks = kept.marks(&transcript, co)?;
             if marks.is_empty() || !kept.shares(self, &transcript)? {
                 continue;
@@ -186,7 +242,10 @@ impl Transcript {
         let mut paths: Vec<PathBuf> = Vec::new();
         for found in fs::read_dir(folder)? {
             let path = found?.path();
-            if path.extension().is_some_and(|extension| extension == "jsonl") {
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+            {
                 paths.push(path);
             }
         }
@@ -210,19 +269,26 @@ impl Transcript {
         };
         let kept = kept.unwrap_or_default();
         let mut lines = Forward::open(file, kept.place.as_ref())?;
-        let mut ids = Ids {
-            whole: if lines.began() > 0 { kept.whole } else { HashSet::new() },
-            ..Ids::default()
+        let mut whole = if lines.began() > 0 {
+            kept.whole.into_vec()
+        } else {
+            Vec::new()
         };
+        let mut tail = Vec::new();
         while let Some(read) = lines.line()? {
-            let into = if read.whole { &mut ids.whole } else { &mut ids.tail };
+            let into = if read.whole { &mut whole } else { &mut tail };
             into.extend(
                 UUID.captures_iter(read.line)
                     .filter_map(|id| EntryId::try_from(id.get(1)?.as_bytes()).ok()),
             );
         }
-        ids.place = Some(lines.place());
-        Ok(ids)
+        whole.sort_unstable();
+        whole.dedup();
+        Ok(Ids {
+            place: Some(lines.place()),
+            whole: whole.into(),
+            tail: tail.into(),
+        })
     }
 }
 
@@ -238,11 +304,12 @@ pub struct Reads {
 }
 
 impl Reads {
-    /// A digest of the code that reads transcripts, this crate's sources: saved reads are read back only by a build
-    /// that reads transcripts as the one that saved them.
-    const CODE: &str = env!("CO_SESSION_CODE");
+    /// The name of what a transcript is read to: saved reads are read back only by a build that has the same. A change
+    /// of what they take of a line, or of the form they are saved in, takes a new name, and every transcript is read
+    /// again.
+    const NAME: &str = "2c81edd7581e7f87be2c82436dd859fc2f9f88ef0138487ffef679e03bb9ad01";
 
-    /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build whose code reads
+    /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build that reads
     /// transcripts otherwise wrote it.
     pub fn saved(path: &Path) -> io::Result<Reads> {
         let Some(text) = fs::read(path).if_there()? else {
@@ -251,20 +318,20 @@ impl Reads {
         let Some(end) = memchr::memchr(b'\n', &text) else {
             return Err(io::Error::new(
                 ErrorKind::InvalidData,
-                "no line names the code that saved it",
+                "no line names what it holds",
             ));
         };
-        let (code, reads) = text.split_at(end);
-        if code != Self::CODE.as_bytes() {
+        let (name, reads) = text.split_at(end);
+        if name != Self::NAME.as_bytes() {
             return Ok(Reads::default());
         }
         Ok(serde_json::from_slice(&reads[1..])?)
     }
 
-    /// Writes the reads to `path`, after a line naming the code that took them, and replaces the file whole. A
+    /// Writes the reads to `path`, after a line with the name of what they hold, and replaces the file whole. A
     /// transcript under a read now is left out, so the next daemon reads it from its start.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let mut text = format!("{}\n", Self::CODE).into_bytes();
+        let mut text = format!("{}\n", Self::NAME).into_bytes();
         serde_json::to_writer(&mut text, self)?;
         path.replace_with(&text)
     }
@@ -283,14 +350,22 @@ impl Reads {
     }
 
     /// The transcript's markers and prompts; none once it is removed.
-    fn heard(&self, transcript: &Transcript, co: &str) -> Result<Option<Arc<Heard>>, Unreadable> {
+    fn heard(
+        &self,
+        transcript: &Transcript,
+        co: &str,
+    ) -> Result<Option<Arc<Heard>>, Unreadable> {
         self.heard
             .of(transcript.path(), |kept| transcript.heard(co, kept))
             .map_err(|error| Unreadable::io(transcript.path(), &error))
     }
 
     /// Whether `other` is the current transcript or shares an entry with it.
-    fn shares(&self, current: &Transcript, other: &Transcript) -> Result<bool, Unreadable> {
+    fn shares(
+        &self,
+        current: &Transcript,
+        other: &Transcript,
+    ) -> Result<bool, Unreadable> {
         if other.path() == current.path() {
             return Ok(true);
         }
@@ -324,7 +399,11 @@ impl<T: Clone> Grown<T> {
     /// The value of the file at `path`: the kept one while its stat is the same, else `read` from the kept one when
     /// the file grew, and from nothing when it did not, as only a rewrite leaves it no longer; none once it is
     /// removed.
-    fn of(&self, path: &Path, read: impl FnOnce(Option<T>) -> io::Result<T>) -> io::Result<Option<Arc<T>>> {
+    fn of(
+        &self,
+        path: &Path,
+        read: impl FnOnce(Option<T>) -> io::Result<T>,
+    ) -> io::Result<Option<Arc<T>>> {
         let slot = self.slot(path);
         let mut kept = slot.lock().whole();
         let Some(stat) = Stat::of(path)? else {
@@ -333,7 +412,9 @@ impl<T: Clone> Grown<T> {
         };
         let value = match kept.take() {
             Some((was, value)) if was == stat => value,
-            Some((was, value)) if stat.len > was.len => Arc::new(read(Some(Arc::unwrap_or_clone(value)))?),
+            Some((was, value)) if stat.len > was.len => {
+                Arc::new(read(Some(Arc::unwrap_or_clone(value)))?)
+            }
             _ => Arc::new(read(None)?),
         };
         *kept = Some((stat, Arc::clone(&value)));
@@ -351,14 +432,15 @@ impl<T: Clone> Grown<T> {
 }
 
 impl<T> Grown<T> {
-    /// Each file's kept value and the stat it was taken at, by path; a file under a read now is left out.
+    /// Each file's kept value and the stat it was taken at, in the order of the paths; a file under a read now is left out.
     fn kept(&self) -> Vec<(PathBuf, Stat, Arc<T>)> {
         let slots = self.0.lock().whole();
-        let each: Vec<(PathBuf, Arc<Slot<T>>)> = slots
+        let mut each: Vec<(PathBuf, Arc<Slot<T>>)> = slots
             .iter()
             .map(|(path, slot)| (path.clone(), Arc::clone(slot)))
             .collect();
         drop(slots);
+        each.sort_unstable_by(|(one, _), (other, _)| one.cmp(other));
         each.into_iter()
             .filter_map(|(path, slot)| {
                 let held = match slot.try_lock() {
@@ -366,7 +448,9 @@ impl<T> Grown<T> {
                     Err(TryLockError::Poisoned(poisoned)) => Err(poisoned).whole(),
                     Err(TryLockError::WouldBlock) => return None,
                 };
-                let kept = held.as_ref().map(|(stat, value)| (path, *stat, Arc::clone(value)));
+                let kept = held
+                    .as_ref()
+                    .map(|(stat, value)| (path, *stat, Arc::clone(value)));
                 drop(held);
                 kept
             })
@@ -376,7 +460,11 @@ impl<T> Grown<T> {
 
 impl<T: Serialize> Serialize for Grown<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.kept().iter().map(|(path, stat, value)| (path, stat, &**value)))
+        serializer.collect_seq(
+            self.kept()
+                .iter()
+                .map(|(path, stat, value)| (path, stat, &**value)),
+        )
     }
 }
 
@@ -385,7 +473,9 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Grown<T> {
         let kept = Vec::<(PathBuf, Stat, T)>::deserialize(deserializer)?;
         Ok(Self(Mutex::new(
             kept.into_iter()
-                .map(|(path, stat, value)| (path, Arc::new(Mutex::new(Some((stat, Arc::new(value)))))))
+                .map(|(path, stat, value)| {
+                    (path, Arc::new(Mutex::new(Some((stat, Arc::new(value))))))
+                })
                 .collect(),
         )))
     }
@@ -418,8 +508,9 @@ impl Stat {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Ids {
     place: Option<Place>,
-    whole: HashSet<EntryId>,
-    tail: HashSet<EntryId>,
+    /// In order, each once: a daemon holds them for every transcript, and a set takes half as much room again.
+    whole: Box<[EntryId]>,
+    tail: Box<[EntryId]>,
 }
 
 impl Ids {
@@ -430,6 +521,6 @@ impl Ids {
 
     /// Whether the transcript holds an entry with this id.
     fn holds(&self, id: &EntryId) -> bool {
-        self.whole.contains(id) || self.tail.contains(id)
+        self.whole.binary_search(id).is_ok() || self.tail.contains(id)
     }
 }

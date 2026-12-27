@@ -17,7 +17,7 @@ refuse = ["made-up-key-[A-Za-z0-9]{36,}", "ghp_[A-Za-z0-9]{36,}", "AKIA[0-9A-Z]{
 # A note holds none of these either. A match counts only when the text its `mixed` group names holds a digit and a
 # letter.
 [notes]
-refuse = ['\bnpm_[A-Za-z0-9]{36}', 'made-up-token=(?P<mixed>[\w-]{20,})']
+refuse = ['\bnpm_[A-Za-z0-9]{36}', 'made-up-token=(?P<mixed>[\w-]{20,})', '\bmade-up-seal-[0-9]{8}\b']
 
 [gate.ready]
 owners = [
@@ -106,3 +106,11 @@ requires = [["release-operator"], ["manager"]]
 [gate.push]
 owners = ["manager"]
 requires = [["team-lead"], ["manager"]]
+
+# A push that changes these paths goes once an approve of `role` at the pushed commit carries `check`; any other file
+# below `.github/` needs the owner's decision.
+[[gate.push.asked]]
+repos = ["ada/company"]
+globs = [".github/workflows/**"]
+role = "security-auditor"
+check = "not-critical"

@@ -11,6 +11,7 @@
     clippy::unwrap_used
 )]
 
+mod alike;
 pub mod answer;
 pub mod awaited;
 pub mod button;
@@ -19,6 +20,7 @@ pub mod door;
 pub mod doubles;
 pub mod envelope;
 pub mod files;
+pub mod lines;
 pub mod members;
 pub mod messages;
 pub mod msg;

@@ -3,25 +3,72 @@
 //! A proof is an account at a provider, or a passkey. It joins the list on a code that the owner types to a manager, and
 //! no other way. A browser signs in by showing proofs of the list, of as many kinds as the settings ask for.
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::{fmt, fs, io};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+    },
+};
 
-use co_core::{At, Clock, EachWay, IfThere as _, MANAGER, ProviderId, Refusal, Replace as _, Way, Whole as _};
-use co_shown::{Identity, Line, SignIn};
+use co_core::{
+    At,
+    Clock,
+    EachWay,
+    IfThere as _,
+    MANAGER,
+    ProviderId,
+    Refusal,
+    Replace as _,
+    Way,
+    Whole as _,
+};
+use co_shown::{
+    Identity,
+    Line,
+    SignIn,
+};
 use co_store::called::called;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::answer::Asking;
-use crate::button::Mark;
-use crate::door::{
-    Browser, Chats, DoorError, Encoded, EntryCode, Knock, Made, Pass, PassDigest, Passkey, PasskeyError, Passkeys,
-    Purpose, Signed, Vouched,
+use crate::{
+    answer::Asking,
+    button::Mark,
+    door::{
+        Browser,
+        Chats,
+        DoorError,
+        Encoded,
+        EntryCode,
+        Knock,
+        Made,
+        Pass,
+        PassDigest,
+        Passkey,
+        PasskeyError,
+        Passkeys,
+        Purpose,
+        Signed,
+        Vouched,
+    },
+    members::Staff,
 };
-use crate::members::Staff;
 
 /// How long the page for new proofs stays open, how long the code it shows can be typed, and how long the browser then
 /// has to come in.
@@ -77,7 +124,9 @@ pub struct Listed {
 impl fmt::Display for ProofKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ProofKind::Account(provider) => write!(f, "the account at {}", provider.as_str()),
+            ProofKind::Account(provider) => {
+                write!(f, "the account at {}", provider.as_str())
+            }
             ProofKind::Passkey => f.write_str("a passkey"),
         }
     }
@@ -299,7 +348,9 @@ pub enum SignInError {
     #[error("the page was closed again: it opens on the code of the last closing")]
     ClosedAgain,
     /// What ended holds, and the file does not have it.
-    #[error("it holds now, but a restart of the daemon undoes it until its file can be written: {0}")]
+    #[error(
+        "it holds now, but a restart of the daemon undoes it until its file can be written: {0}"
+    )]
     NotKept(#[source] DoorError),
     /// The list has no such number.
     #[error("no proof has the number {0}")]
@@ -338,7 +389,8 @@ struct Known {
 impl Known {
     /// Whether it is signed in at `now`.
     fn is_in(&self, now: Timestamp) -> bool {
-        now.duration_since(self.used.into()) < UNUSED && now.duration_since(self.browser.since.into()) < LONGEST
+        now.duration_since(self.used.into()) < UNUSED
+            && now.duration_since(self.browser.since.into()) < LONGEST
     }
 
     /// Whether it is still a known one at `now`.
@@ -485,7 +537,9 @@ impl File {
         let file: File = serde_json::from_slice(&bytes).map_err(|e| unread(&e))?;
         match file.v {
             VERSION => Ok(file),
-            other => Err(unread(&format!("version {other}, and this co reads {VERSION}"))),
+            other => Err(unread(&format!(
+                "version {other}, and this co reads {VERSION}"
+            ))),
         }
     }
 
@@ -500,7 +554,12 @@ impl SignIns {
     pub const FILE: &'static str = "signed-in.json";
 
     /// The sign-ins that `path` keeps, by the numbers in `asks`; its folder must stand.
-    pub fn open(path: PathBuf, asks: SignIn, passkeys: EachWay<Passkeys>, company: Company) -> SignIns {
+    pub fn open(
+        path: PathBuf,
+        asks: SignIn,
+        passkeys: EachWay<Passkeys>,
+        company: Company,
+    ) -> SignIns {
         let state = File::read(&path).map(|file| {
             Mutex::new(State {
                 file,
@@ -540,7 +599,8 @@ impl SignIns {
     /// The state for what came by `way`. Over the internet there is none while the page is closed.
     fn at(&self, way: Way) -> Result<MutexGuard<'_, State>, SignInError> {
         let state = self.state()?;
-        let shut = way == Way::Internet && (state.file.closed.is_some() || self.passkeys.internet.is_none());
+        let shut = way == Way::Internet
+            && (state.file.closed.is_some() || self.passkeys.internet.is_none());
         match shut {
             true => Err(SignInError::Closed),
             false => Ok(state),
@@ -601,7 +661,10 @@ impl SignIns {
         if *purpose == Purpose::Join {
             self.takes_new(way)?;
         }
-        Ok(self.passkeys(way)?.challenge(purpose).map_err(DoorError::undrawn)?)
+        Ok(self
+            .passkeys(way)?
+            .challenge(purpose)
+            .map_err(DoorError::undrawn)?)
     }
 
     /// Opens the page for new proofs, for a manager. What earlier browsers brought to it is gone.
@@ -617,12 +680,21 @@ impl SignIns {
     /// Takes a new proof from the browser of `knock`, beside those it brought with `pass`. The code stands for exactly
     /// the proofs in the answer: one more gives a new code, and the old one is worth nothing. It takes the place of what
     /// another browser brought from the same device, so that no device fills the places of the others.
-    pub fn join(&self, way: Way, knock: Knock, pass: Option<&Pass>, new: NewProof) -> Result<Joined, SignInError> {
+    pub fn join(
+        &self,
+        way: Way,
+        knock: Knock,
+        pass: Option<&Pass>,
+        new: NewProof,
+    ) -> Result<Joined, SignInError> {
         let now = self.company.clock.now();
         let mut state = self.joins_at(way)?;
         state.takes_new(now)?;
         let new = match new {
-            NewProof::Account(vouched) => (Proof::Account(vouched.account().clone()), vouched.called().cloned()),
+            NewProof::Account(vouched) => (
+                Proof::Account(vouched.account().clone()),
+                vouched.called().cloned(),
+            ),
             NewProof::Passkey(made) => {
                 let passkey = self.passkeys(way)?.join(made)?;
                 let mut kept = state.file.proofs.iter();
@@ -671,10 +743,16 @@ impl SignIns {
 
     /// Puts the proofs behind `code` on the list: the owner typed it into the conversation of the manager `asking` after
     /// the browser showed it. The page for new proofs is closed with that.
-    pub fn enroll(&self, asking: &Asking, code: &EntryCode) -> Result<Enrolled, SignInError> {
+    pub fn enroll(
+        &self,
+        asking: &Asking,
+        code: &EntryCode,
+    ) -> Result<Enrolled, SignInError> {
         asking.manages(&*self.company.staff)?;
         let now = self.company.clock.now();
-        let shows = |joining: &Joining| joining.typed.is_none() && joining.code == *code && now < joining.until;
+        let shows = |joining: &Joining| {
+            joining.typed.is_none() && joining.code == *code && now < joining.until
+        };
         let missing = || DoorError::NoCode(code.clone());
         let since = {
             let state = self.state()?;
@@ -736,9 +814,15 @@ impl SignIns {
 
     /// Refuses `signed` of a browser that came by `way`, unless a passkey of the owner's list signed it for what has the mark
     /// `mark`.
-    pub fn signs(&self, way: Way, signed: &Signed, mark: Mark) -> Result<(), SignInError> {
+    pub fn signs(
+        &self,
+        way: Way,
+        signed: &Signed,
+        mark: Mark,
+    ) -> Result<(), SignInError> {
         let state = self.at(way)?;
-        self.signed(way, &state.file, signed, &Purpose::Act { mark }).map(drop)
+        self.signed(way, &state.file, signed, &Purpose::Act { mark })
+            .map(drop)
     }
 
     /// The proof in `file` whose passkey made `signed` for `purpose`, by a browser that came by `way`.
@@ -759,7 +843,12 @@ impl SignIns {
     }
 
     /// The proof in `file` that a browser, which came by `way`, showed with `shown`.
-    fn proven<'f>(&self, way: Way, file: &'f File, shown: &Proven) -> Result<&'f Kept, SignInError> {
+    fn proven<'f>(
+        &self,
+        way: Way,
+        file: &'f File,
+        shown: &Proven,
+    ) -> Result<&'f Kept, SignInError> {
         match shown {
             Proven::Account(vouched) => {
                 let is = |kept: &&Kept| matches!(&kept.proof, Proof::Account(own) if own == vouched.account());
@@ -771,7 +860,13 @@ impl SignIns {
 
     /// Signs the browser of `knock` in, which came by `way`, once it showed proofs of as many kinds as the settings ask
     /// for. A proof that is on no list leaves no trace. What it holds from earlier counts at the door that gave it out.
-    pub fn sign_in(&self, way: Way, knock: Knock, holds: &Holds, shown: Proven) -> Result<Stood, SignInError> {
+    pub fn sign_in(
+        &self,
+        way: Way,
+        knock: Knock,
+        holds: &Holds,
+        shown: Proven,
+    ) -> Result<Stood, SignInError> {
         let now = self.company.clock.now();
         let mut state = self.at(way)?;
         let mut showed = BTreeSet::from([self.proven(way, &state.file, &shown)?.n]);
@@ -787,10 +882,17 @@ impl SignIns {
         showed.extend(halfway.into_iter().flat_map(|halfway| halfway.showed));
 
         let known = holds.known.as_ref().map(Pass::digest);
-        let is_known =
-            |browser: &Known| browser.way == way && Some(&browser.known) == known.as_ref() && browser.is_known(now);
+        let is_known = |browser: &Known| {
+            browser.way == way
+                && Some(&browser.known) == known.as_ref()
+                && browser.is_known(now)
+        };
         let at = state.file.browsers.iter().position(is_known);
-        let asked = if at.is_some() { self.asks.known } else { self.asks.new };
+        let asked = if at.is_some() {
+            self.asks.known
+        } else {
+            self.asks.new
+        };
         let shown = state.file.kinds(&showed);
         if shown.len() < asked {
             let halfway = Pass::draw().map_err(DoorError::undrawn)?;
@@ -802,7 +904,11 @@ impl SignIns {
                 until,
             });
             let until = until.into();
-            return Ok(Stood::OneMore { halfway, shown, until });
+            return Ok(Stood::OneMore {
+                halfway,
+                shown,
+                until,
+            });
         }
         let mut file = state.file.clone();
         if let Some(at) = at {
@@ -848,7 +954,12 @@ impl SignIns {
 
     /// The browser that came by `way` and looks with `pass`; none for a pass that no browser got there. `uses`: the owner does something, as loading
     /// the page; a page that stands open and asks by itself keeps no browser signed in.
-    pub fn look(&self, way: Way, pass: &Pass, uses: bool) -> Result<Option<Browser>, SignInError> {
+    pub fn look(
+        &self,
+        way: Way,
+        pass: &Pass,
+        uses: bool,
+    ) -> Result<Option<Browser>, SignInError> {
         let mine = pass.digest();
         self.found(way, uses, |browser| browser.look == mine)
     }
@@ -860,7 +971,12 @@ impl SignIns {
         self.found(way, true, |browser| browser.press == mine)
     }
 
-    fn found(&self, way: Way, uses: bool, is: impl Fn(&Known) -> bool) -> Result<Option<Browser>, SignInError> {
+    fn found(
+        &self,
+        way: Way,
+        uses: bool,
+        is: impl Fn(&Known) -> bool,
+    ) -> Result<Option<Browser>, SignInError> {
         let now = self.company.clock.now();
         let mut state = self.at(way)?;
         let found = state
@@ -934,7 +1050,9 @@ impl SignIns {
     pub fn reopen(&self, asking: &Asking) -> Result<(), SignInError> {
         asking.manages(&*self.company.staff)?;
         let closed = self.closed()?.ok_or(SignInError::NotClosed)?;
-        self.company.chats.types(asking, &closed.code, closed.since.into())?;
+        self.company
+            .chats
+            .types(asking, &closed.code, closed.since.into())?;
         let mut state = self.state()?;
         let mut file = state.file.clone();
         let last = file.closed.take().ok_or(SignInError::NotClosed)?;
@@ -945,14 +1063,23 @@ impl SignIns {
     }
 
     /// Takes the proof `n` off the list, for a manager, and ends every browser that showed it.
-    pub fn take_off(&self, asking: &Asking, n: u32) -> Result<Ended<Listed>, SignInError> {
+    pub fn take_off(
+        &self,
+        asking: &Asking,
+        n: u32,
+    ) -> Result<Ended<Listed>, SignInError> {
         asking.manages(&*self.company.staff)?;
         let mut state = self.state()?;
         let mut file = state.file.clone();
         let at = file.proofs.iter().position(|kept| kept.n == n);
         let gone = file.proofs.remove(at.ok_or(SignInError::NoProof(n))?);
         file.browsers.retain(|browser| !browser.showed.contains(&n));
-        let showed = |joining: &Joining| joining.typed.as_ref().is_some_and(|typed| typed.contains(&n));
+        let showed = |joining: &Joining| {
+            joining
+                .typed
+                .as_ref()
+                .is_some_and(|typed| typed.contains(&n))
+        };
         state.joining.retain(|joining| !showed(joining));
         let kept = self.end_with(&mut state, file);
         let what = Listed::from(&gone);

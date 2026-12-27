@@ -1,12 +1,35 @@
 //! Why `co take` gives or refuses a task's open plan row to a standing member. The daemon's offers read it too, so
 //! nobody is offered a row a take refuses.
 
-use co_core::company::OWNER;
-use co_core::{CODE_OWNER, CompanyRoles, MANAGER, REVIEWER, Refusal, StaffLimits, Work};
-use co_store::called::called;
-use co_store::roster::{CLAUDE, Member, Roster, Session};
-use co_store::task::Task;
-use co_store::{OwnerCell, Plan, Row, Waits};
+use co_core::{
+    CODE_OWNER,
+    CompanyRoles,
+    MANAGER,
+    REVIEWER,
+    Refusal,
+    StaffLimits,
+    company::OWNER,
+};
+use co_store::{
+    OwnerCell,
+    Plan,
+    Row,
+    Waits,
+    called::called,
+    large_row::LargeRow,
+    roster::{
+        CLAUDE,
+        Member,
+        Roster,
+        Session,
+    },
+    task::Task,
+};
+
+use crate::{
+    last_row::Board,
+    wanted::Wanted,
+};
 
 /// A standing member taking a row.
 #[derive(Clone, Copy)]
@@ -31,12 +54,13 @@ pub(crate) struct Taking<'a> {
     pub(crate) limits: &'a StaffLimits,
     /// As [`Taker::staff`].
     pub(crate) staff: Option<&'a Roster>,
-    /// The row, by its id or more of its label's first words.
-    pub(crate) named: &'a str,
+    /// The rows, and what the member says with them.
+    pub(crate) wanted: &'a Wanted,
     /// What the open rows wait for, which keeps a member from one.
     pub(crate) waits: &'a Waits,
-    /// Whether it takes work that has begun, which only a person's hold and the question of a let-go stop.
-    pub(crate) begun: bool,
+    /// The open tasks; none where it takes work that has begun, which only a person's hold and the question of a let-go
+    /// stop.
+    pub(crate) board: Option<&'a Board<'a>>,
 }
 
 /// A task's answer to a take of one of its plan rows.
@@ -45,17 +69,24 @@ pub trait Takes {
     /// across more than one repo.
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal>;
 
-    /// Why a take refuses `taker` every row of the task: no standing Claude Code member, a closed or paused task,
-    /// another role held in it, or a peer bound to review an author.
+    /// Why a take refuses `taker` every row of the task: a closed or paused task, another role held in it, or a peer bound
+    /// to review an author.
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal>;
 
-    /// Why a take refuses `taker` the open `row`; none where it gives it.
+    /// Why a take refuses `taker` the open `row`; none where it gives it. A member of another harness than Claude Code
+    /// gets one that names it, and no other.
     fn take_refusal(&self, taker: &Taker<'_>, row: &Row) -> Option<Refusal>;
 
     /// `refused`, a take's refusal of `taker`, followed by the open rows of `plan` that a take gives it now by `waits`, as
     /// the command that takes each, or that it has none; `refused` alone where the member takes no row of the task at
     /// all.
-    fn refused_take(&self, refused: Refusal, plan: &Plan, waits: &Waits, taker: &Taker<'_>) -> Refusal;
+    fn refused_take(
+        &self,
+        refused: Refusal,
+        plan: &Plan,
+        waits: &Waits,
+        taker: &Taker<'_>,
+    ) -> Refusal;
 }
 
 impl Takes for Task {
@@ -77,13 +108,9 @@ impl Takes for Task {
     }
 
     fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal> {
-        let Taker { member, session, .. } = *taker;
-        if member.harness != CLAUDE {
-            return Some(Refusal::new(format!(
-                "session {} is no standing Claude Code member, and only a standing member takes a row.",
-                session.id
-            )));
-        }
+        let Taker {
+            member, session, ..
+        } = *taker;
         if !self.open() {
             return Some(Refusal::new(format!("{} is closed.", self.id)));
         }
@@ -98,7 +125,10 @@ impl Takes for Task {
             )));
         }
         let known = self.member_of(session).unwrap_or(&session.id);
-        let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);
+        let name = self
+            .names
+            .get(known)
+            .map_or(member.name.as_str(), String::as_str);
         if let Some(bound) = self.binds.get(known) {
             let author = self.names.get(bound).unwrap_or(bound);
             return Some(Refusal::new(format!(
@@ -125,20 +155,37 @@ impl Takes for Task {
         let role = CompanyRoles::position_of(&member.role);
         let held = self.role_of(session);
         let known = self.member_of(session).unwrap_or(&session.id);
-        let name = self.names.get(known).map_or(member.name.as_str(), String::as_str);
+        let name = self
+            .names
+            .get(known)
+            .map_or(member.name.as_str(), String::as_str);
         let begins = row.open() && row.cell().is_some_and(|cell| cell.begun_by(name));
+        if member.harness != CLAUDE && !begins {
+            return Some(Refusal::new(format!(
+                "{name} works in {}, not in Claude Code, and takes only a row whose owner cell names it: `only {name}`.",
+                member.harness
+            )));
+        }
         let meant = match row.cell() {
-            Some(OwnerCell::Wish(one)) if row.open() && one != OWNER => staff.map(|staff| staff.member(one)),
+            Some(OwnerCell::Wish(one)) if row.open() && one != OWNER => {
+                staff.map(|staff| staff.member(one))
+            }
             _ => None,
         };
-        let shared = meant.flatten().is_some_and(|other| other.role == member.role);
+        let shared = meant
+            .flatten()
+            .is_some_and(|other| other.role == member.role);
         if !begins && !shared && row.free_for() != Some(member.role.as_str()) {
             let why = match row.free_for() == Some(role) {
-                true => format!(" ({}s take no {} rows)", called(&member.role), called(role)),
+                true => {
+                    format!(" ({}s take no {} rows)", called(&member.role), called(role))
+                }
                 false => String::new(),
             };
             let nobody = match meant {
-                Some(None) => " No member has that name, so a team lead writes a role there.",
+                Some(None) => {
+                    " No member has that name, so a team lead writes a role there."
+                }
                 _ => "",
             };
             return Some(Refusal::new(format!(
@@ -149,8 +196,12 @@ impl Takes for Task {
                 row.owner
             )));
         }
+        if limits.designs_first && row.is_designed_first() {
+            let design = LargeRow { task: self, row };
+            return Some(Refusal::new(format!("{design}")));
+        }
         let reach = row.repos_in(&self.repos);
-        if let Some(over) = limits.over(&member.name, Work::Row(&reach)) {
+        if let Some(over) = row.over(limits, &member.name, &reach) {
             return Some(Refusal::new(format!(
                 "row {} of {} is not for {over}.",
                 row.id(),
@@ -172,18 +223,45 @@ impl Takes for Task {
                 works.join(", ")
             )));
         }
-        None
+        // Whoever takes the row becomes the author of its open request.
+        let judged = self
+            .goes_with(row.id())
+            .into_iter()
+            .find(|pr| self.is_reviewer(pr, known));
+        judged.map(|pr| {
+            Refusal::new(format!(
+                "you reviewed {pr}, which goes with row {} of {}, so you can't become its author.",
+                row.id(),
+                self.id
+            ))
+        })
     }
 
-    fn refused_take(&self, refused: Refusal, plan: &Plan, waits: &Waits, taker: &Taker<'_>) -> Refusal {
-        if self.member_refusal(taker).is_some() {
+    fn refused_take(
+        &self,
+        refused: Refusal,
+        plan: &Plan,
+        waits: &Waits,
+        taker: &Taker<'_>,
+    ) -> Refusal {
+        if taker.member.harness != CLAUDE || self.member_refusal(taker).is_some() {
             return refused;
         }
         let free: Vec<String> = plan
             .open_rows()
             .iter()
-            .filter(|row| waits.state(&self.id, row).ready() && self.take_refusal(taker, row).is_none())
-            .map(|row| format!("- co take {} {}: {}", self.id, row.id(), Row::cut(&row.label)))
+            .filter(|row| {
+                waits.state(&self.id, row).ready()
+                    && self.take_refusal(taker, row).is_none()
+            })
+            .map(|row| {
+                format!(
+                    "- co take {} {}: {}",
+                    self.id,
+                    row.id(),
+                    Row::cut(&row.label)
+                )
+            })
             .collect();
         let role = called(&taker.member.role);
         let then = match free.is_empty() {

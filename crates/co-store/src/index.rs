@@ -1,13 +1,28 @@
 //! Every task of the store, kept from one ask to the next: a log is read again once its file changed.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
-use co_core::{FileStamp, Subject, TaskId};
+use co_core::{
+    FileStamp,
+    Subject,
+    TaskId,
+};
 use thiserror::Error;
 
-use crate::store::{ReadStore, StoreError};
-use crate::task::{Listing, LoadError, Task};
+use crate::{
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Listing,
+        LoadError,
+        Task,
+    },
+};
 
 /// More than one open task holds the subject.
 #[derive(Debug, Error)]
@@ -19,6 +34,15 @@ pub struct Shared {
     pub tasks: Vec<String>,
 }
 
+/// The closed parts of a task's log, which never change.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Closed {
+    /// Their names, oldest first, but for one that a cut under way has written.
+    pub(crate) parts: Vec<String>,
+    /// How many of the task's events they hold: its first ones.
+    pub(crate) events: usize,
+}
+
 /// Every task that loads, by id, and why each one that does not load does not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Index {
@@ -26,13 +50,19 @@ pub struct Index {
     broken: BTreeMap<String, String>,
     /// How each task's log stood just before it was read.
     stamps: BTreeMap<String, FileStamp>,
+    /// What of each task's log is closed.
+    closed: BTreeMap<String, Closed>,
 }
 
 impl Index {
     /// Brings `index` to what `store` holds now, by a look at each log's stamp: one that changed is folded again, and
     /// one that is gone is dropped. Whoever holds the index from before keeps it as it was, and shares each task that
-    /// did not change. A log that cannot be read is an error, at the next look too.
-    pub(crate) fn follow(index: &mut Arc<Index>, store: &ReadStore) -> Result<(), StoreError> {
+    /// did not change. The closed parts of a log are read once. A log that cannot be read is an error, at the next look
+    /// too.
+    pub(crate) fn follow(
+        index: &mut Arc<Index>,
+        store: &ReadStore,
+    ) -> Result<(), StoreError> {
         let stamps = store.stamps()?;
         if stamps == index.stamps {
             return Ok(());
@@ -41,25 +71,59 @@ impl Index {
         index.tasks.retain(|id, _| stamps.contains_key(id));
         index.broken.retain(|id, _| stamps.contains_key(id));
         index.stamps.retain(|id, _| stamps.contains_key(id));
+        index.closed.retain(|id, _| stamps.contains_key(id));
         for (id, stamp) in stamps {
-            if index.stamps.get(&id) == Some(&stamp) {
-                continue;
+            if index.stamps.get(&id) != Some(&stamp) {
+                index.renew(id, stamp, store)?;
             }
-            let read = store.kept(&id);
-            index.tasks.remove(&id);
-            index.broken.remove(&id);
-            index.stamps.remove(&id);
-            match read {
-                Ok(task) => {
-                    index.tasks.insert(id.clone(), Arc::new(task));
-                }
-                Err(LoadError::Store(error)) => return Err(error),
-                Err(error) => {
-                    index.broken.insert(id.clone(), error.to_string());
-                }
-            }
-            index.stamps.insert(id, stamp);
         }
+        Ok(())
+    }
+
+    /// The task `id` as `store` holds it now, by a look at the stamp of its log alone; none where there is no log, or one
+    /// that does not load.
+    pub(crate) fn follow_one(
+        index: &mut Arc<Index>,
+        store: &ReadStore,
+        id: &str,
+    ) -> Result<Option<Arc<Task>>, StoreError> {
+        let Some(stamp) = store.stamp(id)? else {
+            return Ok(None);
+        };
+        if index.stamps.get(id) != Some(&stamp) {
+            Arc::make_mut(index).renew(id.to_owned(), stamp, store)?;
+        }
+        Ok(index.tasks.get(id).map(Arc::clone))
+    }
+
+    /// Reads the task `id`, whose log stood as `stamp` says just before.
+    fn renew(
+        &mut self,
+        id: String,
+        stamp: FileStamp,
+        store: &ReadStore,
+    ) -> Result<(), StoreError> {
+        let before = self
+            .tasks
+            .get(&id)
+            .map(|task| &**task)
+            .zip(self.closed.get(&id));
+        let read = store.kept(&id, before);
+        self.tasks.remove(&id);
+        self.broken.remove(&id);
+        self.stamps.remove(&id);
+        self.closed.remove(&id);
+        match read {
+            Ok((task, closed)) => {
+                self.tasks.insert(id.clone(), Arc::new(task));
+                self.closed.insert(id.clone(), closed);
+            }
+            Err(LoadError::Store(error)) => return Err(error),
+            Err(error) => {
+                self.broken.insert(id.clone(), error.to_string());
+            }
+        }
+        self.stamps.insert(id, stamp);
         Ok(())
     }
 
@@ -71,6 +135,11 @@ impl Index {
     /// The same, each shared with the index, for a reader that lets the index go first.
     pub fn shared(&self) -> Vec<Arc<Task>> {
         self.tasks.values().map(Arc::clone).collect()
+    }
+
+    /// `task`, one of this index, shared with it.
+    pub fn share(&self, task: &Task) -> Option<Arc<Task>> {
+        self.tasks.get(&task.id).map(Arc::clone)
     }
 
     /// The task `id`; none where there is none or its log does not load.
@@ -88,7 +157,9 @@ impl Index {
 
     /// The id of each task.
     pub fn ids(&self) -> Vec<TaskId> {
-        self.tasks().filter_map(|task| task.id.parse().ok()).collect()
+        self.tasks()
+            .filter_map(|task| task.id.parse().ok())
+            .collect()
     }
 
     /// Each task whose log does not load, with why.
@@ -104,8 +175,10 @@ impl Index {
     /// The task that links a PR or holds verdicts on `subject`: the open one, else a closed one, since a PR only
     /// closed tasks hold may link to a new task. Two open tasks holding it refuse.
     pub fn task_of(&self, subject: &Subject) -> Result<Option<&Task>, Shared> {
-        let holding: Vec<&Task> = self.tasks().filter(|task| task.holds(subject)).collect();
-        let open: Vec<&Task> = holding.iter().copied().filter(|task| task.open()).collect();
+        let holding: Vec<&Task> =
+            self.tasks().filter(|task| task.holds(subject)).collect();
+        let open: Vec<&Task> =
+            holding.iter().copied().filter(|task| task.open()).collect();
         match open.as_slice() {
             [] => Ok(holding.first().copied()),
             [task] => Ok(Some(task)),

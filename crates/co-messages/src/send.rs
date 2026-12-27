@@ -1,27 +1,80 @@
 //! `msg.send`: a message from the asking member to a member's name, a session, `manager`, or one free member of a
 //! role, logged in the mailroom, which wakes every wait for it.
 
-use std::mem;
-use std::sync::Arc;
-
-use co_core::company::OWNER_WORD;
-use co_core::{
-    Approvals, At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver,
-    PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, WATCHER, WordId, Work,
+use std::{
+    mem,
+    sync::Arc,
 };
-use co_github::Seen;
-use co_store::called::called;
-use co_store::roster::Directory;
 
-use crate::answer::{Answer, Asking};
-use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
-use crate::files::Attached;
-use crate::members::{Reach, Staff};
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Settling, Wake, What};
-use crate::messages::room::Room;
-use crate::msg::wait::Hearing;
-use crate::msg::window::Window;
+use co_core::{
+    At,
+    ChatTaskId,
+    Clock,
+    CompanyRoles,
+    CompanySession,
+    MANAGER,
+    OneLine as _,
+    PERFORMANCE_ENGINEER,
+    PassedOver,
+    PullRequestRef,
+    REVIEWER,
+    Refusal,
+    RunRef,
+    Sha,
+    StaffLimits,
+    TooLong,
+    WATCHER,
+    WordId,
+    Work,
+    company::OWNER_WORD,
+};
+use co_github::{
+    RunStand,
+    Seen,
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+    settings::Settings,
+};
+
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::{
+        Kind,
+        MergeAsk,
+        Outgoing,
+        Recipient,
+        SendRoute,
+        SentTo,
+    },
+    files::Attached,
+    members::{
+        Reach,
+        Staff,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            Ending,
+            MergeLine,
+            MessageId,
+            Record,
+            Sent,
+            Settling,
+            Wake,
+            What,
+        },
+        room::Room,
+    },
+    msg::{
+        wait::Hearing,
+        window::Window,
+    },
+};
 
 /// What reads whether a pull request merged or closed, and how a workflow run stands: an ask parked until one that ended,
 /// or an item on the owner's list, would wait for nothing.
@@ -33,7 +86,7 @@ pub trait Settlements: Send + Sync {
     fn settling(&self, pr: &PullRequestRef) -> Result<Option<Settling>, Refusal>;
 
     /// How `run` stands, as GitHub reads it now.
-    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal>;
+    fn run(&self, run: &RunRef) -> Result<RunStand, Refusal>;
 }
 
 /// What finds a credential in a message's text.
@@ -41,10 +94,33 @@ pub trait Secrets: Send + Sync {
     /// The first credential-shaped string in `text`, shortened, or none.
     fn secret(&self, text: &str) -> Option<String>;
 
+    /// `reason` as others read it and a log keeps it. Refused where it is empty, long, takes more than one line or holds a
+    /// credential.
+    fn reason(&self, reason: &str) -> Result<String, Refusal> {
+        let reason = reason.trim();
+        if reason.is_empty() {
+            return Err(Refusal::new("the reason says why, in words: it is empty."));
+        }
+        if !reason.is_one_line() {
+            return Err(Refusal::new(
+                "the reason is one line: others read it in a notice.",
+            ));
+        }
+        TooLong::check(reason)?;
+        match self.secret(reason) {
+            Some(found) => Err(Refusal::new(format!(
+                "the reason holds a credential ({found}); the log keeps every reason."
+            ))),
+            None => Ok(reason.to_owned()),
+        }
+    }
+
     /// `why`, or that its words are left out where they hold a credential.
     fn clean(&self, why: String) -> String {
         match self.secret(&why) {
-            Some(_) => "The answer holds a credential, so its words are left out.".to_owned(),
+            Some(_) => {
+                "The answer holds a credential, so its words are left out.".to_owned()
+            }
             None => why,
         }
     }
@@ -52,7 +128,9 @@ pub trait Secrets: Send + Sync {
     /// `seen` without the words of an answer that holds a credential.
     fn without_secrets(&self, seen: Seen) -> Seen {
         match seen {
-            Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
+            Seen::NotDone { why } => Seen::NotDone {
+                why: self.clean(why),
+            },
             Seen::Waits { on, why } => Seen::Waits {
                 on,
                 why: self.clean(why),
@@ -66,9 +144,9 @@ pub trait Secrets: Send + Sync {
     }
 }
 
-impl Secrets for Approvals {
+impl Secrets for Settings {
     fn secret(&self, text: &str) -> Option<String> {
-        Approvals::secret(self, text)
+        self.now().config.approvals.secret(text)
     }
 }
 
@@ -87,10 +165,9 @@ pub struct Sending {
     pub hearing: Arc<dyn Hearing>,
     /// The time the message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// What the members never take: a message to a role passes over one it keeps.
-    pub limits: Arc<StaffLimits>,
-    /// The roles the company has: a message to one of co's own that it lacks goes to the manager.
-    pub roles: Arc<CompanyRoles>,
+    /// The roles the company has, where a message to one of co's own that it lacks goes to the manager, and what the
+    /// members never take: a message to a role passes over one it keeps.
+    pub settings: Settings,
 }
 
 impl Sending {
@@ -115,7 +192,7 @@ impl Answer<SendRoute> for Sending {
     /// same text to the same address within [`RESENT`](crate::messages::RESENT), unanswered, is the earlier message:
     /// nothing is written, and its recipients are rung again.
     fn answer(&self, asking: &Asking, ask: Outgoing) -> Result<SentTo, Refusal> {
-        self.send(asking, ask, None).map(|logged| logged.sent)
+        self.send(asking, ask, None, None).map(|logged| logged.sent)
     }
 }
 
@@ -144,8 +221,13 @@ pub(crate) struct Logged {
 impl Sending {
     /// The role that has the duties of `role`, one of co's own the company lacks, and its members but `sender`, who
     /// asks for another's work. The manager where that leaves nobody; none where the manager asks.
-    fn stand_in<'r>(&self, directory: &Directory, sender: &str, role: &'r str) -> Option<(&'r str, Vec<String>)> {
-        let holder = self.roles.holder(role);
+    fn stand_in<'r>(
+        roles: &CompanyRoles,
+        directory: &Directory,
+        sender: &str,
+        role: &'r str,
+    ) -> Option<(&'r str, Vec<String>)> {
+        let holder = roles.holder(role);
         if holder == role {
             return None;
         }
@@ -164,10 +246,13 @@ impl Sending {
         asking: &Asking,
         ask: Outgoing,
         mut resolves: Option<Resolves>,
+        reach: Option<Reach>,
     ) -> Result<Logged, Refusal> {
         self.check(&ask.text)?;
         if ask.merge.is_some() && !matches!(ask.kind, Kind::Ask) {
-            return Err(Refusal::new("a merge line is an ask: send it without --notice."));
+            return Err(Refusal::new(
+                "a merge line is an ask: send it without --notice.",
+            ));
         }
         if ask.address == OWNER_WORD && resolves.is_none() {
             return Err(Refusal::new(format!(
@@ -177,8 +262,14 @@ impl Sending {
         }
         Reach::reads(&ask.address)?;
         let at: At = self.clock.now().into();
-        let reach = self.staff.reach()?;
-        let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
+        let set = self.settings.now();
+        let reach = match reach {
+            Some(reach) => reach,
+            None => self.staff.reach()?,
+        };
+        let answers = resolves
+            .as_ref()
+            .and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
@@ -186,9 +277,13 @@ impl Sending {
                 let directory = &reach.directory;
                 let (address, to) = match directory.resolve(&ask.address) {
                     Ok(to) => (ask.address.as_str(), to),
-                    Err(refused) => self
-                        .stand_in(directory, asking.member.as_str(), &ask.address)
-                        .ok_or(refused)?,
+                    Err(refused) => Sending::stand_in(
+                        &set.config.roles,
+                        directory,
+                        asking.member.as_str(),
+                        &ask.address,
+                    )
+                    .ok_or(refused)?,
                 };
                 (directory.address(address).to_owned(), to)
             }
@@ -218,7 +313,8 @@ impl Sending {
                     .map(|resolves| resolves.holds(mailroom, asking.member.as_str()))
                     .transpose()?;
                 let line = resolves.as_ref().map(|resolves| resolves.id);
-                let line = line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
+                let line =
+                    line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
                 let linked = Sent {
                     id: mailroom.next_id(),
                     at,
@@ -264,9 +360,13 @@ impl Sending {
                     _ => linked,
                 };
                 match earlier.or_else(|| mailroom.repeated(&draft)) {
-                    Some(earlier) => Ok((Vec::new(), (earlier.clone(), Reach::sessions(&earlier.to)?, Vec::new()))),
+                    Some(earlier) => Ok((
+                        Vec::new(),
+                        (earlier.clone(), Reach::sessions(&earlier.to)?, Vec::new()),
+                    )),
                     None => {
-                        let Dispatched { to, passed_over } = reach.recipients(&draft, to, mailroom, &self.limits)?;
+                        let Dispatched { to, passed_over } =
+                            reach.recipients(&draft, to, mailroom, &set.limits)?;
                         let sent = Sent { to, ..draft };
                         let sessions = Reach::sessions(&sent.to)?;
                         let line = merge.map(|merge| {
@@ -282,7 +382,10 @@ impl Sending {
                                 what: What::said(&sent.text),
                             })
                         });
-                        let records = [Record::Sent(sent.clone())].into_iter().chain(line).collect();
+                        let records = [Record::Sent(sent.clone())]
+                            .into_iter()
+                            .chain(line)
+                            .collect();
                         Ok::<_, Refusal>((records, (sent, sessions, passed_over)))
                     }
                 }
@@ -296,8 +399,9 @@ impl Sending {
                 (sent, sessions, passed_over, parked)
             },
         );
-        let (sent, sessions, passed_over, parked) =
-            sent.map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
+        let (sent, sessions, passed_over, parked) = sent.map_err(|e| {
+            e.or(|e| Refusal::new(format!("the message did not log: {e}")))
+        })?;
         if let Some(pr) = &asked {
             self.settled_meanwhile(pr);
         }
@@ -343,6 +447,7 @@ impl Sending {
                 to,
                 unopened,
                 passed_over,
+                draft: None,
                 question: None,
                 line: sent.follows.filter(|_| notice),
             },
@@ -405,9 +510,9 @@ impl Reach {
         to.iter()
             .filter(|member| member.parse::<WordId>().is_err())
             .map(|member| {
-                member
-                    .parse()
-                    .map_err(|e| Refusal::new(format!("recipient {member} has no session id: {e}")))
+                member.parse().map_err(|e| {
+                    Refusal::new(format!("recipient {member} has no session id: {e}"))
+                })
             })
             .collect()
     }
@@ -415,7 +520,8 @@ impl Reach {
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work
     /// there, one free member at a time; a role without them still reaches every
     /// holder in an open task. With no deadline, a review for a busy `reviewer` may go to a free performance engineer.
-    /// A member of the role whose `limits` keep it from the message is passed over. Refused when a recipient,
+    /// A member of the role that was put to rest or whose `limits` keep it from the message is passed over, and so is one who wrote a pull request
+    /// that an ask links, while another can take it. Refused when a recipient,
     /// or every standing member of the role, is passed over. A member that is off gets no message, and one to
     /// it alone is refused; only an answer to its own ask goes to it, which closes that ask for the answerer.
     pub(crate) fn recipients(
@@ -425,27 +531,59 @@ impl Reach {
         mailroom: &Mailroom,
         limits: &StaffLimits,
     ) -> Result<Dispatched, Refusal> {
-        let to = if draft.answer { to } else { self.but_off(to, limits)? };
-        let (address, no_deadline, now) = (draft.address.as_str(), draft.no_deadline, draft.at);
+        let to = if draft.answer {
+            to
+        } else {
+            self.but_off(to, limits)?
+        };
+        let (address, no_deadline) = (draft.address.as_str(), draft.no_deadline);
         let standing: Vec<&str> = to
             .iter()
             .map(String::as_str)
             .filter(|member| self.directory.staff.contains_key(*member))
             .collect();
         if self.directory.is_role(address) && address != MANAGER && !standing.is_empty() {
-            let over = |member: &str| limits.over(self.directory.label(member), Work::Message(&draft.text));
-            let passed_over: Vec<PassedOver> = standing.iter().filter_map(|member| over(member)).collect();
-            let able: Vec<&str> = standing.into_iter().filter(|member| over(member).is_none()).collect();
+            let over = |member: &str| {
+                limits
+                    .over(self.directory.label(member), Work::Message(&draft.text))
+                    .or_else(|| self.directory.resting(member))
+            };
+            let mut passed_over: Vec<PassedOver> =
+                standing.iter().filter_map(|member| over(member)).collect();
+            let able: Vec<&str> = standing
+                .into_iter()
+                .filter(|member| over(member).is_none())
+                .collect();
             if able.is_empty() {
-                let kept: Vec<String> = passed_over.iter().map(PassedOver::to_string).collect();
+                let kept: Vec<String> =
+                    passed_over.iter().map(PassedOver::to_string).collect();
                 return Err(Refusal::new(format!(
                     "no standing {} takes this: {}; send it to a member by name.",
                     called(address),
                     kept.join("; ")
                 )));
             }
+            // Its author answers an ask on a change only where nobody else of the role can.
+            let wrote = |member: &str| {
+                let pr = self.directory.wrote(member, &draft.text)?;
+                Some(PassedOver {
+                    name: self.directory.label(member).parse().ok()?,
+                    limit: format!("wrote {pr}"),
+                })
+            };
+            let (authors, others): (Vec<&str>, Vec<&str>) = able
+                .iter()
+                .partition(|member| !draft.notice && wrote(member).is_some());
+            let able = match others.is_empty() {
+                true => able,
+                false => {
+                    passed_over.extend(authors.into_iter().filter_map(wrote));
+                    others
+                }
+            };
             let spare: Vec<&str> = if no_deadline && address == REVIEWER {
-                let performance = self.directory.holders(PERFORMANCE_ENGINEER).into_iter();
+                let performance =
+                    self.directory.holders(PERFORMANCE_ENGINEER).into_iter();
                 performance
                     .filter(|member| self.directory.staff.contains_key(*member))
                     .filter(|member| over(member).is_none())
@@ -453,7 +591,7 @@ impl Reach {
             } else {
                 Vec::new()
             };
-            let one = mailroom.dispatch(&able, &spare, now);
+            let one = mailroom.dispatch(&able, &spare);
             return Ok(Dispatched {
                 to: one.map(str::to_owned).into_iter().collect(),
                 passed_over,
@@ -466,7 +604,11 @@ impl Reach {
     }
 
     /// Those of `to` that `limits` do not keep off; refused when that leaves none.
-    pub fn but_off(&self, to: Vec<String>, limits: &StaffLimits) -> Result<Vec<String>, Refusal> {
+    pub fn but_off(
+        &self,
+        to: Vec<String>,
+        limits: &StaffLimits,
+    ) -> Result<Vec<String>, Refusal> {
         let off = |member: &String| limits.off(self.directory.label(member));
         let refused = to.iter().find_map(off).map(|limit| {
             Refusal::new(format!(
@@ -474,7 +616,10 @@ impl Reach {
                 limit.member, limit.reason
             ))
         });
-        let on: Vec<String> = to.into_iter().filter(|member| off(member).is_none()).collect();
+        let on: Vec<String> = to
+            .into_iter()
+            .filter(|member| off(member).is_none())
+            .collect();
         match refused {
             Some(refused) if on.is_empty() => Err(refused),
             _ => Ok(on),

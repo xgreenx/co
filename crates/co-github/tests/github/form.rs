@@ -2,7 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use co_github::{FormError, StartForm, WorkflowRef};
+use co_github::{
+    FormError,
+    StartForm,
+    WorkflowRef,
+};
 
 const APPLY: &str = "
 name: Apply
@@ -24,7 +28,9 @@ fn values(inputs: &[(&str, &str)]) -> BTreeMap<String, String> {
 
 /// What `APPLY` starts with where it is given `inputs`.
 fn filled(inputs: &[(&str, &str)]) -> Result<BTreeMap<String, String>, FormError> {
-    StartForm::read(APPLY).expect("a form").filled(values(inputs))
+    StartForm::read(APPLY)
+        .expect("a form")
+        .filled(values(inputs))
 }
 
 /// Break: leave a default out, and nobody reads that the run is a dry one.
@@ -49,7 +55,11 @@ fn a_choice_without_a_default_is_named_though_the_workflow_does_not_require_it()
         let file = format!("on: {{workflow_dispatch: {{inputs: {{pace: {{{kind}}}}}}}}}");
         let form = StartForm::read(&file).expect("a form");
         for given in [values(&[]), values(&[("pace", "")])] {
-            assert_eq!(form.filled(given), Err(FormError::Missing("pace".to_owned())), "{kind}");
+            assert_eq!(
+                form.filled(given),
+                Err(FormError::Missing("pace".to_owned())),
+                "{kind}"
+            );
         }
     }
 }
@@ -64,7 +74,10 @@ fn inputs_github_would_refuse_are_refused_first() {
     );
     let missing = |name: &str| Err(FormError::Missing(name.to_owned()));
     assert_eq!(filled(&[("network", "testnet")]), missing("reason"));
-    assert_eq!(filled(&[("network", "testnet"), ("reason", "")]), missing("reason"));
+    assert_eq!(
+        filled(&[("network", "testnet"), ("reason", "")]),
+        missing("reason")
+    );
     for (name, value) in [("network", "devnet"), ("dry", "yes")] {
         let mut given = values(&[("network", "testnet"), ("reason", "new")]);
         given.insert(name.to_owned(), value.to_owned());
@@ -88,9 +101,16 @@ fn only_a_workflow_that_starts_by_hand_has_a_form() {
         assert_eq!(form.filled(BTreeMap::new()), Ok(BTreeMap::new()), "{on}");
     }
     for on in ["push", "[push]", "{push: }", ""] {
-        assert_eq!(StartForm::read(&format!("on: {on}")), Err(FormError::NotByHand), "{on}");
+        assert_eq!(
+            StartForm::read(&format!("on: {on}")),
+            Err(FormError::NotByHand),
+            "{on}"
+        );
     }
-    assert!(matches!(StartForm::read("on: ["), Err(FormError::Unread(_))));
+    assert!(matches!(
+        StartForm::read("on: ["),
+        Err(FormError::Unread(_))
+    ));
 }
 
 /// Break: take what follows the file for a part of it.

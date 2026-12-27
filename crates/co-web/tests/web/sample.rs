@@ -2,7 +2,10 @@
 
 use std::fs;
 
-use co_web::sample::{compared, samples};
+use co_web::sample::{
+    compared,
+    samples,
+};
 use tempfile::TempDir;
 
 /// A page whose copy holds `text` as the sample of `route`.
@@ -22,28 +25,38 @@ fn a_page_built_for_a_field_that_is_gone_does_not_fit() {
         compared(page.path()).expect_err(value).to_string()
     };
     for (value, field) in [
-        (r#"{"gone": 1}"#, "`gone` of page.members, which this co doesn't answer"),
         (
-            r#"{"members": [{}, {"name": "ada", "gone": null}]}"#,
-            "`members[].gone` of page.members, which this co doesn't answer",
+            r#"{"gone": 1}"#,
+            "`gone` of page.rows, which this co doesn't answer",
         ),
         (
-            r#"{"members": [{"name": 1}]}"#,
-            "`members[].name` of page.members, which this co answers with another kind",
+            r#"{"rows": [{}, {"label": "ada", "gone": null}]}"#,
+            "`rows[].gone` of page.rows, which this co doesn't answer",
         ),
-        (r#"{"members": {}}"#, "`members` of page.members, which this co answers"),
-        ("{", "answers/page.members.json is no sample"),
+        (
+            r#"{"rows": [{"label": 1}]}"#,
+            "`rows[].label` of page.rows, which this co answers with another kind",
+        ),
+        (
+            r#"{"rows": {}}"#,
+            "`rows` of page.rows, which this co answers",
+        ),
+        ("{", "answers/page.rows.json is no sample"),
     ] {
-        let why = refused("page.members", value);
+        let why = refused("page.rows", value);
         assert!(why.contains(field), "{why:?} says {field:?}");
     }
-    assert!(refused("page.none", "{}").contains("page.none, of which this co has no sample"));
+    assert!(
+        refused("page.none", "{}").contains("page.none, of which this co has no sample")
+    );
 }
 
 /// Break: take the task ids of the day's titles for fields.
 #[test]
 fn a_table_keyed_by_task_takes_any_key_and_one_kind_of_value() {
-    let read = |titles: &str| compared(built_for("page.day", &format!(r#"{{"titles": {titles}}}"#)).path());
+    let read = |titles: &str| {
+        compared(built_for("page.day", &format!(r#"{{"titles": {titles}}}"#)).path())
+    };
     assert_eq!(read(r#"{"T-0007": "Another"}"#).expect("another task"), 1);
     let why = read(r#"{"T-0007": 1}"#).expect_err("a number").to_string();
     assert!(
@@ -59,7 +72,7 @@ fn a_page_built_for_fewer_fields_or_for_the_same_fits() {
         let page = built_for(route, sample);
         assert_eq!(compared(page.path()).expect(route), 1);
     }
-    let older = built_for("page.members", r#"{"members": [{}]}"#);
+    let older = built_for("page.rows", r#"{"rows": [{}]}"#);
     assert_eq!(compared(older.path()).expect("it fits"), 1);
     let without = tempfile::tempdir().expect("a folder");
     assert_eq!(compared(without.path()).expect("nothing to compare"), 0);

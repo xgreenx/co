@@ -1,1 +1,0 @@
-- The daemon takes less memory for the messages it has logged: a list by their ids holds the place of each message's line.

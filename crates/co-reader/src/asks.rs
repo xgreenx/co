@@ -1,16 +1,32 @@
 //! What a message to the company wants: a session that sees the writer's words alone, and has no tool, says whether
 //! they give a task or ask a question. Nobody else's words can turn one into the other.
 
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    RunError,
+};
 use co_usage::Headless;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::session::{Answered as _, ApiKey, Bounds, cut, input};
+use crate::session::{
+    Answered as _,
+    ApiKey,
+    Bounds,
+    cut,
+    input,
+};
 
 /// The session's whole system prompt, and its answer's schema.
 const PROMPT: &str = include_str!("asks.md");

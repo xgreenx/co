@@ -1,13 +1,33 @@
 //! An answer served as its route's handler: the ask parsed, its member named, then the answer or the refusal.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{
+        AtomicU32,
+        Ordering,
+    },
+};
 
-use co_core::Refusal;
-use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{
+    Refusal,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
 use co_fixtures::member_name;
-use co_messages::answer::{Answer, Asking, Identify, Served};
-use serde_json::value::{RawValue, to_raw_value};
+use co_messages::answer::{
+    Answer,
+    Asking,
+    Identify,
+    Served,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
 /// `test.greet`: a name in, a greeting out.
 struct Greet;
@@ -56,7 +76,10 @@ impl Identify for Roster {
     fn asking(&self, caller: &Caller) -> Result<Asking, Refusal> {
         self.walked.fetch_add(1, Ordering::SeqCst);
         if *caller != KNOWN {
-            return Err(Refusal::new(format!("pid {} runs in no member's session", caller.pid)));
+            return Err(Refusal::new(format!(
+                "pid {} runs in no member's session",
+                caller.pid
+            )));
         }
         Ok(Asking {
             name: member_name("dev-14"),
@@ -92,7 +115,10 @@ impl Desk {
 
     /// The reply to `name` from `caller`'s own process, read back in the route's types.
     fn ask(&self, caller: &Caller, name: &str) -> Reply<String> {
-        self.ask_line(caller, &to_raw_value(name).unwrap_or_else(|e| panic!("{e}")))
+        self.ask_line(
+            caller,
+            &to_raw_value(name).unwrap_or_else(|e| panic!("{e}")),
+        )
     }
 
     /// The reply to `ask` as the wire carries it, from `caller`'s own process, read back in the route's types.
@@ -115,7 +141,10 @@ impl Desk {
 fn an_ask_is_answered_for_the_member_its_caller_runs_in() {
     let desk = Desk::new();
     assert_eq!(desk.served.routes(), [Greet::NAME]);
-    assert_eq!(desk.ask(&KNOWN, "hello"), Reply::Answer("hello, dev-14".into()));
+    assert_eq!(
+        desk.ask(&KNOWN, "hello"),
+        Reply::Answer("hello, dev-14".into())
+    );
 }
 
 #[test]
@@ -142,5 +171,8 @@ fn a_caller_in_no_members_session_is_refused_and_never_answered() {
 #[test]
 fn an_answers_refusal_reaches_its_caller() {
     let desk = Desk::new();
-    assert_eq!(desk.ask(&KNOWN, ""), Reply::Refused("nothing to greet".into()));
+    assert_eq!(
+        desk.ask(&KNOWN, ""),
+        Reply::Refused("nothing to greet".into())
+    );
 }

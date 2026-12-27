@@ -1,6 +1,10 @@
 //! When a line that does not parse was written, dated at its read as co's Python dates it.
 
-use crate::asked::{Asked, Fields, Shape};
+use crate::asked::{
+    Asked,
+    Fields,
+    Shape,
+};
 
 /// A line that may be a prompt, cut short before any time of its own.
 const BROKEN: &str = r#"{"type":"user","message":{"content":"cut"#;

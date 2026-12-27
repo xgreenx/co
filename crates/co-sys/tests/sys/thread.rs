@@ -10,7 +10,13 @@ fn a_lowered_thread_runs_in_the_utility_class_and_leaves_the_others_theirs() {
     let class = || {
         let (mut class, mut within) = (qos_class_t::QOS_CLASS_UNSPECIFIED, 0);
         // SAFETY: the call writes the class and the priority of the thread it names, this one, into two values of ours.
-        let read = unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &raw mut class, &raw mut within) };
+        let read = unsafe {
+            libc::pthread_get_qos_class_np(
+                libc::pthread_self(),
+                &raw mut class,
+                &raw mut within,
+            )
+        };
         assert_eq!(read, 0, "the thread's class does not read");
         class as u32
     };

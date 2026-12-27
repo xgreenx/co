@@ -5,19 +5,47 @@
 //! them: a session with no tool sums them
 //! up in fixed fields, and where it does not, the message says that a report came.
 
-use crate::duty::ON_CALL;
-use crate::hook::logged::{Logged, Untold};
-use co_core::company::OWNER;
-use co_core::{Build, Clock, ConfigError, PullRequestRef, Refusal, Repo, TEAM_LEAD};
-use co_github::{GitHub, Issue};
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_reader::{FieldList, ReportReader, Summary, Told};
+use crate::{
+    duty::ON_CALL,
+    hook::logged::{
+        Logged,
+        Untold,
+    },
+};
+use co_core::{
+    Build,
+    Clock,
+    ConfigError,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TEAM_LEAD,
+    company::OWNER,
+};
+use co_github::{
+    GitHub,
+    Issue,
+};
+use co_messages::{
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
+use co_reader::{
+    FieldList,
+    ReportReader,
+    Summary,
+    Told,
+};
 use co_store::called::called;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::Deserialize;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::Arc,
+};
 
 /// The most issues told in an hour: a public form may take more than that from one visitor.
 pub const AN_HOUR: usize = 6;
@@ -144,9 +172,9 @@ struct Hour {
 impl Hour {
     /// The hour at `now`: this one until it ended.
     fn turn(&mut self, now: Timestamp) {
-        let ended = self
-            .began
-            .is_none_or(|began| now.duration_since(began) >= SignedDuration::from_hours(1));
+        let ended = self.began.is_none_or(|began| {
+            now.duration_since(began) >= SignedDuration::from_hours(1)
+        });
         if ended {
             *self = Hour {
                 began: Some(now),
@@ -218,7 +246,9 @@ impl<G: GitHub> Watch<G> {
         };
         let text = self.github.issue_text(&at).map_err(unread)?;
         let comments = self.github.conversation(&at).map_err(unread)?;
-        let comment = comments.into_iter().find(|note| note.author.same(&row.creator));
+        let comment = comments
+            .into_iter()
+            .find(|note| note.author.same(&row.creator));
         let waited = self.reports.clock.now().duration_since(text.opened.into());
         Ok((comment.is_some() || waited >= COMMENTED).then(|| Told {
             body: text.body.unwrap_or_default(),
@@ -231,7 +261,10 @@ impl<G: GitHub> Watch<G> {
     /// while an issue waits for its first comment or another reading.
     fn tell(&mut self, log: &mut Logged, repo: Option<&Repo>) -> Result<(), Untold> {
         let Reports {
-            rows, sends, reader, ..
+            rows,
+            sends,
+            reader,
+            ..
         } = &self.reports;
         let mut waits = false;
         let send = |row: &IssueWatch, text: &str| {
@@ -240,7 +273,10 @@ impl<G: GitHub> Watch<G> {
                 Untold
             })
         };
-        for row in rows.iter().filter(|row| repo.is_none_or(|repo| row.repo == *repo)) {
+        for row in rows
+            .iter()
+            .filter(|row| repo.is_none_or(|repo| row.repo == *repo))
+        {
             let issues = self.github.issues(&row.repo, &row.label, &row.creator).map_err(|e| {
                 tracing::warn!(repo = %row.repo, error = %e, "co watch.github: the watched issues were not read");
                 Untold
@@ -252,12 +288,14 @@ impl<G: GitHub> Watch<G> {
                     untold.push(report);
                 }
             }
-            let (now, later) = untold.split_at(untold.len().min(AN_HOUR.saturating_sub(self.hour.told)));
+            let (now, later) =
+                untold.split_at(untold.len().min(AN_HOUR.saturating_sub(self.hour.told)));
             for report in now {
                 let Issue { number, url } = report.issue;
                 let now = self.reports.clock.now();
                 let failed = self.failed.get(url);
-                let rests = failed.is_some_and(|failed| now.duration_since(failed.last) < AGAIN);
+                let rests =
+                    failed.is_some_and(|failed| now.duration_since(failed.last) < AGAIN);
                 let count = failed.map_or(1, |failed| failed.count + 1);
                 let words = match rests {
                     true => None,
@@ -286,7 +324,9 @@ impl<G: GitHub> Watch<G> {
                 let more = later.len();
                 send(
                     row,
-                    &format!("{more} more {label} issues are open in {repo}; they are told from the next hour on."),
+                    &format!(
+                        "{more} more {label} issues are open in {repo}; they are told from the next hour on."
+                    ),
                 )?;
                 self.hour.over = true;
             }

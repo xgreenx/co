@@ -1,24 +1,70 @@
 //! `msg.decisions` over a store: a member is shown each of the owner's decisions for its open rows once, a restart of
 //! the daemon included, and the line of the message log that keeps it.
 
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    slice,
+    sync::Arc,
+};
 
-use co_core::company::OWNER;
-use co_core::{At, Build, CompanySession, Config, HookRoom};
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::tasks::{AT, TaskFolder};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
-use co_messages::members::KeptStaff;
-use co_messages::messages::WATCHER;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Record, Sent, Wake};
-use co_messages::messages::room::Room;
-use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
-use co_store::store::{CURRENT, StoreError};
-use co_store::task::TaskFile;
+use co_core::{
+    At,
+    Build,
+    CompanySession,
+    Config,
+    HookRoom,
+    ReposAdded,
+    company::OWNER,
+};
+use co_fixtures::{
+    clock::StoppedAt,
+    tasks::{
+        AT,
+        TaskFolder,
+        session,
+    },
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
+    WORDS_DECIDE,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        WATCHER,
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Record,
+            Sent,
+            Wake,
+        },
+        room::Room,
+    },
+    msg::decisions::{
+        Decisions as _,
+        StoreDecisions,
+    },
+};
+use co_store::{
+    roster::Change,
+    store::{
+        CURRENT,
+        StoreError,
+    },
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -63,30 +109,68 @@ impl Company {
 
     /// Writes the task's plan as an editor does, past the store.
     fn edit(&self, text: &str) -> Outcome {
-        Ok(fs::write(self.folder.root().join(&self.task).join("plan.md"), text)?)
+        Ok(fs::write(
+            self.folder.root().join(&self.task).join("plan.md"),
+            text,
+        )?)
+    }
+
+    /// Records that the owner stopped all work but `except`.
+    fn hold(&self, except: &[String]) -> Outcome {
+        let held = Change::Held {
+            at: AT.parse()?,
+            entry: "u-1".into(),
+            words: "stop all but these".into(),
+            except: except.iter().cloned().collect(),
+        };
+        self.folder
+            .store()
+            .write(|write| write.add_rows(slice::from_ref(&held), "staff hold"))?;
+        Ok(())
     }
 
     /// Records that the owner decided `settles` for `rows`, or for the whole task when it names none.
     fn decide(&self, settles: &str, rows: &[&str]) -> Outcome {
-        let store = self.folder.store();
         let level = Level::Task {
             task: self.task.parse()?,
-            rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
+            rows: rows
+                .iter()
+                .map(|row| row.parse())
+                .collect::<Result<_, _>>()?,
         };
-        let draft = Draft {
+        self.decide_for(settles, Reach::of(level, Ends::Task)?, None)
+    }
+
+    /// Records that the owner decided `settles` for whom `reach` says, as `by` wrote it down.
+    fn decide_for(&self, settles: &str, reach: Reach, by: Option<&str>) -> Outcome {
+        self.record(self.draft(settles, reach)?, by)
+    }
+
+    /// The owner's decision of `settles` for whom `reach` says.
+    fn draft(&self, settles: &str, reach: Reach) -> Result<Draft, Box<dyn Error>> {
+        Ok(Draft {
             said: "2026-12-17".parse()?,
             words: settles.to_owned(),
             settles: settles.to_owned(),
             task: Some(self.task.clone()),
             source: "chat:1".parse()?,
             supersedes: None,
-            reach: Some(Reach::of(level, Ends::Task)?),
+            reach: Some(reach),
             word: None,
             keeps: None,
-        };
+            wanted: None,
+        })
+    }
+
+    fn record(&self, draft: Draft, by: Option<&str>) -> Outcome {
+        let store = self.folder.store();
         let approvals = Config::load(&Build::compiled())?.approvals;
-        let (_, line) = Ledger::of(store)?.add(draft.checked(&approvals, store)?, AT.parse()?)?;
-        store.write(|write| write.add_rows(&[line], "decision"))?;
+        let mut checked = draft.checked(&approvals, store)?;
+        if let Some(by) = by {
+            checked = checked.by(by.to_owned());
+        }
+        let (_, line) = Ledger::of(store)?.add(checked, AT.parse()?)?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
         Ok(())
     }
 
@@ -110,7 +194,13 @@ impl Company {
         let store = Arc::clone(self.folder.shared());
         let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let clock = Arc::new(StoppedAt(at.into()));
-        let decisions = StoreDecisions::of(Arc::clone(store.reading()), staff, Arc::clone(&room), clock);
+        let decisions = StoreDecisions::of(
+            Arc::clone(store.reading()),
+            staff,
+            Build::compiled(),
+            Arc::clone(&room),
+            clock,
+        );
         Ok(Daemon { decisions, room })
     }
 }
@@ -124,7 +214,13 @@ impl Daemon {
     /// The notice that a post of `local_<key>` finds sent to it; none when nothing is new.
     fn told(&self, key: &str) -> Result<Option<Sent>, Box<dyn Error>> {
         let member: CompanySession = format!("local_{key}").parse()?;
-        let unread = |mailroom: &Mailroom| mailroom.inbox(member.as_str()).unread().cloned().collect::<Vec<_>>();
+        let unread = |mailroom: &Mailroom| {
+            mailroom
+                .inbox(member.as_str())
+                .unread()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
         let before = self.room.read(unread).len();
         self.decisions.tell(&member)?;
         Ok(self.room.read(unread).into_iter().nth(before))
@@ -132,7 +228,10 @@ impl Daemon {
 
     /// What each decision settles that `local_<key>` is told as new.
     fn new_for(&self, key: &str) -> Result<Vec<String>, Box<dyn Error>> {
-        Ok(self.told(key)?.map(|sent| settled(&sent.text)).unwrap_or_default())
+        Ok(self
+            .told(key)?
+            .map(|sent| settled(&sent.text))
+            .unwrap_or_default())
     }
 
     /// The decisions in force for the developer.
@@ -144,7 +243,12 @@ impl Daemon {
 /// What each decision in `text` settles, by its line `- P-… <day>: <settles> (…)`.
 fn settled(text: &str) -> Vec<String> {
     text.lines()
-        .filter_map(|line| line.strip_prefix("- ")?.split_once(": ")?.1.split_once(" ("))
+        .filter_map(|line| {
+            line.strip_prefix("- ")?
+                .split_once(": ")?
+                .1
+                .split_once(" (")
+        })
         .map(|(settles, _)| settles.to_owned())
         .collect()
 }
@@ -166,6 +270,71 @@ fn a_member_is_shown_a_decision_once() -> Outcome {
     assert_eq!(daemon.new_for("developer")?, [""; 0], "after a restart too");
     company.decide("all is tested", &[])?;
     assert_eq!(daemon.new_for("developer")?, ["all is tested"]);
+    Ok(())
+}
+
+/// What holds for the company, or for a repository or a project of the member's tasks, comes to each member of these once,
+/// whoever owns the rows; what stood before its first look only its start counts. Breaks: tell the owners of open rows alone;
+/// keep no line of it, and it comes twice; tell what is over, somebody else's repository, or a member its own writing; or
+/// count it as heard at a start in an empty conversation, whose text has none of it.
+#[test]
+fn a_decision_wider_than_a_task_reaches_each_member_it_holds_for_once() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "any"))?;
+    let added = ReposAdded {
+        repos: vec!["acme/site".to_owned()],
+    };
+    company.folder.append(
+        &company.task,
+        &session("local_manager"),
+        added.into(),
+        None,
+    )?;
+    let standing = |level| Reach::of(level, Ends::Replaced);
+    company.decide_for("it is old", standing(Level::Company)?, None)?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    assert_eq!(daemon.new_for("architect")?, [""; 0]);
+    let repo = company.folder.shared().load(&company.task)?.repos[0].parse()?;
+    company.decide_for(
+        "all is plain",
+        standing(Level::Company)?,
+        Some("dry-developer"),
+    )?;
+    company.decide_for(
+        "the page is small",
+        standing(Level::Repository(repo))?,
+        None,
+    )?;
+    company.decide_for(
+        "the site is quick",
+        standing(Level::Project("site".parse()?))?,
+        None,
+    )?;
+    company.decide_for(
+        "no more of it",
+        standing(Level::Repository("acme/other".parse()?))?,
+        None,
+    )?;
+    let over = Ends::On("2026-01-01".parse()?);
+    company.decide_for("it was for a day", Reach::of(Level::Company, over)?, None)?;
+    let started = daemon.in_force(HookRoom::hook())?.ok_or("nothing holds")?;
+    assert_eq!(settled(&started), ["the page is blue"]);
+    let wide = ["the page is small", "the site is quick"];
+    assert_eq!(
+        daemon.new_for("developer")?,
+        wide,
+        "it wrote the first itself"
+    );
+    assert_eq!(
+        daemon.new_for("architect")?,
+        ["all is plain", wide[0], wide[1]]
+    );
+    let daemon = company.daemon()?;
+    for key in ["developer", "architect"] {
+        assert_eq!(daemon.new_for(key)?, [""; 0], "once, after a restart too");
+    }
     Ok(())
 }
 
@@ -196,6 +365,40 @@ fn a_session_that_starts_reads_all_that_holds() -> Outcome {
         assert_eq!(settled(&text), ["the page is blue"]);
     }
     assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    Ok(())
+}
+
+/// While a stop of the owner's holds a row, a start names the row and leaves out what was decided for it, which comes once
+/// the row goes on again. Breaks: read the stop as none, and the start lists it; count what a stopped row brings as shown,
+/// and nobody tells it after the stop.
+#[test]
+fn a_start_names_the_rows_a_stop_holds_and_keeps_their_decisions_for_later() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.decide("the page is blue", &["A"])?;
+    company.decide("the log is short", &["B"])?;
+    company.hold(&[format!("{}/A", company.task)])?;
+    let daemon = company.daemon()?;
+    let text = daemon.in_force(HookRoom::hook())?.ok_or("nothing holds")?;
+    assert_eq!(settled(&text), ["the page is blue"]);
+    let stopped = format!("\nStopped, so do no work on them: {}/B.", company.task);
+    assert!(text.ends_with(&stopped), "{text}");
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.hold(slice::from_ref(&company.task))?;
+    assert_eq!(daemon.new_for("developer")?, ["the log is short"]);
+    Ok(())
+}
+
+/// A member whose every row a stop holds reads their names, with no decision beside them, and still when the owner's own
+/// words are to be read. Breaks: say nothing where no decision is left to show; or leave the sentence to the decisions.
+#[test]
+fn a_member_whose_every_row_is_stopped_reads_their_names() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    company.hold(&["T-0999".to_owned()])?;
+    let text = company.daemon()?.in_force(HookRoom::hook())?;
+    let stopped = format!("Stopped, so do no work on them: {}/A.", company.task);
+    assert_eq!(text, Some(format!("{}\n{stopped}", *WORDS_DECIDE)));
     Ok(())
 }
 
@@ -235,7 +438,10 @@ fn a_whole_task_s_decisions_are_counted_before_the_rows_own() -> Outcome {
     company.decide("the page is blue", &["A"])?;
     let text = daemon.told("developer")?.ok_or("nothing is told")?.text;
     assert_eq!(settled(&text), ["the page is blue"]);
-    let counted = format!("\n20 more for whole tasks: `co decision list {}`.", company.task);
+    let counted = format!(
+        "\n20 more for whole tasks: `co decision list {}`.",
+        company.task
+    );
     assert!(text.ends_with(&counted), "{text}");
     Ok(())
 }
@@ -260,6 +466,32 @@ fn a_new_decision_comes_as_a_notice_of_the_watcher() -> Outcome {
     Ok(())
 }
 
+/// A decision that takes the place of another, for the whole task, reaches the owner of each open row once, and rings
+/// nobody. Breaks: log it with `Wake::Now`; leave out what replaces another.
+#[test]
+fn a_decision_that_replaces_another_rides_to_each_owner_once() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    let whole = Level::Task {
+        task: company.task.parse()?,
+        rows: Vec::new(),
+    };
+    let draft = Draft {
+        supersedes: Some("P-0001".parse()?),
+        ..company.draft("all is plain now", Reach::of(whole, Ends::Task)?)?
+    };
+    company.record(draft, None)?;
+    for key in ["developer", "architect"] {
+        let told = daemon.told(key)?.ok_or("nothing is told")?;
+        assert_eq!(settled(&told.text), ["all is plain now"]);
+        assert!(!told.prompts(), "{key} is rung");
+        assert_eq!(daemon.new_for(key)?, [""; 0]);
+    }
+    Ok(())
+}
+
 /// A look reads nothing but the store's journal until a write adds to it: a plan's edit comes with the next write.
 /// Break: look at each post.
 #[test]
@@ -271,7 +503,10 @@ fn a_look_reads_nothing_until_the_store_is_written() -> Outcome {
     company.edit(&PLAN.replace("dry-architect", "dry-developer"))?;
     assert_eq!(daemon.new_for("developer")?, [""; 0]);
     company.decide("the log is plain", &["B"])?;
-    assert_eq!(daemon.new_for("developer")?, ["the log is short", "the log is plain"]);
+    assert_eq!(
+        daemon.new_for("developer")?,
+        ["the log is short", "the log is plain"]
+    );
     Ok(())
 }
 
@@ -298,11 +533,33 @@ fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
     let log = fs::read_to_string(company.messages().join(CURRENT))?;
     let line = log.lines().last().ok_or("no line")?;
     let kept = format!(
-        r#"{{"v": 1, "kind": "decisions_shown", "member": "local_developer", "up_to": 1, "rows": {{"{}": ["A"]}}, "at": "#,
+        r#"{{"v": 1, "kind": "decisions_shown", "member": "local_developer", "up_to": 1, "rows": {{"{}": ["A"]}}, "wide": 1, "at": "#,
         company.task
     );
     assert!(line.starts_with(&kept), "{line}");
     let read: Record = serde_json::from_str(line)?;
-    assert!(matches!(read, Record::DecisionsShown(shown) if shown.member == "local_developer"));
+    assert!(
+        matches!(read, Record::DecisionsShown(shown) if shown.member == "local_developer")
+    );
+    Ok(())
+}
+
+/// Decisions for which only the stopped rows left no room come as a message. Break: count them as shown with the text that
+/// leaves them out.
+#[test]
+fn decisions_without_room_beside_the_stopped_rows_come_as_a_message() -> Outcome {
+    let company = Company::open()?;
+    company.plan(&PLAN.replace("dry-architect", "dry-developer"))?;
+    company.decide("the page is blue", &["A"])?;
+    company.hold(&[format!("{}/A", company.task)])?;
+    let daemon = company.daemon()?;
+    let stopped = format!(
+        "{}\nStopped, so do no work on them: {}/B.",
+        *WORDS_DECIDE, company.task
+    );
+    let mut room = HookRoom::hook();
+    assert!(room.take(&"x".repeat(HookRoom::KEPT - stopped.encode_utf16().count())));
+    assert_eq!(daemon.in_force(room)?, Some(stopped));
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
     Ok(())
 }

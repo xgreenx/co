@@ -1,9 +1,16 @@
 //! The watcher's loop: it blocks until a source posts an input or its next deadline falls due, and spends nothing
 //! while neither happens.
 
-use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::Instant;
+use std::{
+    path::PathBuf,
+    sync::mpsc::{
+        self,
+        Receiver,
+        RecvTimeoutError,
+        Sender,
+    },
+    time::Instant,
+};
 
 use crate::deadline::Deadlines;
 
@@ -120,7 +127,9 @@ impl<K: Ord + Clone> Iterator for Watch<K> {
             match waited {
                 Ok(input) => return Some(Next::Input(input)),
                 Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => unreachable!("the loop holds a sender of its own channel"),
+                Err(RecvTimeoutError::Disconnected) => {
+                    unreachable!("the loop holds a sender of its own channel")
+                }
             }
         }
     }

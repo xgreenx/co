@@ -1,20 +1,56 @@
 //! What the roster and the tasks say of the members together: who a name, a session or a role addresses, who owes
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::time::Duration;
+use co_fixtures::tasks::{
+    TaskFolder,
+    commit_id,
+    pull,
+    subject,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    time::Duration,
+};
 
 use co_core::{
-    Assigned, At, Blocker, Body, Build, CompanySession, Created, Decision, Event, Joined, PrLinked, Resolved,
-    StepTaken, Verdict,
+    Assigned,
+    At,
+    Blocker,
+    Body,
+    Build,
+    CompanySession,
+    Created,
+    Decision,
+    Event,
+    Joined,
+    PrLinked,
+    PrOutside,
+    Resolved,
+    StepTaken,
+    Verdict,
 };
 use co_fixtures::Suite;
-use co_store::log::LogRow as _;
-use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
-use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
-use co_store::task::Task;
+use co_store::{
+    log::LogRow as _,
+    raised::{
+        Raised,
+        RaisedId,
+        Stands,
+        TaskQuestions,
+    },
+    roster::{
+        CLAUDE,
+        Change,
+        Directory,
+        Roster,
+        Session,
+    },
+    task::Task,
+};
 
 const URL: &str = "https://github.com/ada/company/pull/9";
 const AT: &str = "2026-12-17T10:33:00+00:00";
@@ -34,7 +70,11 @@ struct Hand<'h> {
 
 impl<'h> Hand<'h> {
     fn of(name: &'h str, session: &'h str, role: &'h str) -> Hand<'h> {
-        Hand { name, session, role }
+        Hand {
+            name,
+            session,
+            role,
+        }
     }
 
     /// Hired to run in `harness`.
@@ -70,7 +110,10 @@ fn fired(name: &str) -> Change {
 
 /// The roster `changes` write.
 fn roster(changes: &[Change]) -> Roster {
-    let text: String = changes.iter().map(|c| c.line().expect("a line") + "\n").collect();
+    let text: String = changes
+        .iter()
+        .map(|c| c.line().expect("a line") + "\n")
+        .collect();
     text.parse().expect("a roster")
 }
 
@@ -92,6 +135,9 @@ fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body 
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
+        back: Vec::new(),
+        taken: None,
     }
     .into()
 }
@@ -102,6 +148,7 @@ fn task(id: &str, bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Tas
     let created = Created {
         title: id.into(),
         repos: vec!["ada/company".into()],
+        differs: None,
     };
     let staff = [
         Hand::of("dev-3", DEV, "developer").assigned(),
@@ -126,7 +173,7 @@ fn task(id: &str, bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Tas
 /// The PR linked by the developer and self-reviewed at its head.
 fn linked() -> Vec<(&'static str, Body)> {
     let link = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     vec![
@@ -177,11 +224,19 @@ fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
             blocks,
             stands: Stands::Ended(AT.parse().expect("a moment")),
         };
-        [("T-0001".parse().expect("an id"), raised)].into_iter().collect()
+        [("T-0001".parse().expect("an id"), raised)]
+            .into_iter()
+            .collect()
     };
     let linked_ = task("T-0001", linked());
-    assert!(!after(true).quiet(&linked_), "a blocking question that ended");
-    assert!(after(false).quiet(&linked_), "a question that blocks nothing");
+    assert!(
+        !after(true).quiet(&linked_),
+        "a blocking question that ended"
+    );
+    assert!(
+        after(false).quiet(&linked_),
+        "a question that blocks nothing"
+    );
     let route = linked()
         .into_iter()
         .chain([(ARCH, verdict("route", None, "architect", Decision::Changes))]);
@@ -189,14 +244,18 @@ fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
     let own = linked()
         .into_iter()
         .chain([(DEV, verdict(URL, Some("b"), "developer", Decision::Changes))]);
-    assert!(!quiet(&task("T-0001", own)), "the PR author's own change request");
+    assert!(
+        !quiet(&task("T-0001", own)),
+        "the PR author's own change request"
+    );
 }
 
 /// A quiet task closes with its manager's row alone; once it was sent back every member owes but its standing team
 /// leads, its members on a company brief, and the fired. Breaks: drop the quiet branch, and the developer owes on a
 /// quiet task; drop `briefed`, and ruby-1 owes a row it has no command to write.
 #[test]
-fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_briefed_and_the_fired() {
+fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_briefed_and_the_fired()
+ {
     let build = Build::compiled();
     let staff = roster(&[
         Hand::of("lead-1", LEAD, "team-lead").hired(CLAUDE),
@@ -207,13 +266,18 @@ fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_br
     let quiet = task("T-0001", linked());
     let owe_none = staff.owe_none(&quiet, &none, &build).expect("the roles");
     assert_eq!(members(&owe_none), [ARCH, DEV, LEAD, RED]);
-    let sent_back = linked()
-        .into_iter()
-        .chain([(LEAD, verdict(URL, Some("a"), "team-lead", Decision::Changes))]);
+    let sent_back = linked().into_iter().chain([(
+        LEAD,
+        verdict(URL, Some("a"), "team-lead", Decision::Changes),
+    )]);
     let sent_back = task("T-0001", sent_back);
-    let owe_none = staff.owe_none(&sent_back, &none, &build).expect("the roles");
+    let owe_none = staff
+        .owe_none(&sent_back, &none, &build)
+        .expect("the roles");
     assert_eq!(members(&owe_none), [ARCH, LEAD, RED]);
-    let nobody_standing = roster(&[]).owe_none(&sent_back, &none, &build).expect("the roles");
+    let nobody_standing = roster(&[])
+        .owe_none(&sent_back, &none, &build)
+        .expect("the roles");
     assert_eq!(
         members(&nobody_standing),
         [RED],
@@ -251,19 +315,27 @@ fn directory() -> Directory {
     let later = [
         (MGR, Hand::of("dev-3b", DEV, "developer").assigned()),
         (MGR, Hand::of("", RED, "red-team").assigned()),
-        (MGR, Hand::of("", "local_aud", "security-auditor").assigned()),
+        (
+            MGR,
+            Hand::of("", "local_aud", "security-auditor").assigned(),
+        ),
         (MGR, Hand::of("", "local_m_old", "manager").assigned()),
         done(),
     ];
     let closed = task("T-0002", later);
-    let staff = roster(&[Hand::of("lead-1", "local_standing", "team-lead").hired(CLAUDE)]);
+    let staff =
+        roster(&[Hand::of("lead-1", "local_standing", "team-lead").hired(CLAUDE)]);
     Directory::of([&open, &closed], &staff)
 }
 
 #[test]
 fn the_directory_names_each_member_by_its_latest_name_and_roles_in_open_tasks() {
     let directory = directory();
-    let names: BTreeMap<&str, &str> = directory.names.iter().map(|(m, n)| (m.as_str(), n.as_str())).collect();
+    let names: BTreeMap<&str, &str> = directory
+        .names
+        .iter()
+        .map(|(m, n)| (m.as_str(), n.as_str()))
+        .collect();
     let expected = BTreeMap::from([
         (ARCH, ""),
         (DEV, "dev-3b"),
@@ -310,7 +382,10 @@ fn a_session_is_its_member_by_its_id_or_the_claude_session_that_joined() {
         directory.member(&session("local_other", Some("claude-uuid"))),
         Some(DEV)
     );
-    assert_eq!(directory.member(&session("local_other", Some("claude-other"))), None);
+    assert_eq!(
+        directory.member(&session("local_other", Some("claude-other"))),
+        None
+    );
     assert_eq!(directory.member(&session("local_other", None)), None);
 }
 
@@ -335,12 +410,45 @@ fn a_members_joined_sessions_keep_the_order_they_joined_in() {
     assert_eq!(joined, [("c-zz", DEV), ("c-aa", DEV)]);
 }
 
+/// Breaks: say that who linked a request from outside the company wrote it; go by a closed task; or ask only about the first
+/// request that a text links.
+#[test]
+fn a_member_wrote_what_it_linked_in_an_open_task() {
+    let asks = format!("does {URL} hold beside https://github.com/ada/company/pull/8?");
+    let wrote = |tasks: &[&Task], text: &str| {
+        let directory = Directory::of(tasks.iter().copied(), &Roster::default());
+        directory.wrote(DEV, text).map(|pr| pr.to_string())
+    };
+    let open = task("T-0001", linked());
+    assert_eq!(wrote(&[&open], &asks).as_deref(), Some(URL));
+    let other_first = format!("https://github.com/ada/company/pull/8 and {URL}");
+    assert_eq!(wrote(&[&open], &other_first).as_deref(), Some(URL));
+    assert_eq!(
+        wrote(&[&open], "https://github.com/ada/company/pull/8"),
+        None
+    );
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "ada".into(),
+    };
+    let theirs = task(
+        "T-0002",
+        linked().into_iter().chain([(DEV, Body::from(outside))]),
+    );
+    assert_eq!(wrote(&[&theirs], &asks), None, "somebody outside wrote it");
+    let closed = task("T-0003", linked().into_iter().chain([done()]));
+    assert_eq!(wrote(&[&closed], &asks), None, "its task is closed");
+}
+
 /// A standing member's name comes before a task's row holding that name as a session id, then a session id, a
 /// session name, a role; `manager` as a name addresses no one but through the role.
 #[test]
 fn an_address_resolves_to_the_staff_then_an_id_a_name_and_a_role() {
     let directory = directory();
-    assert_eq!(directory.resolve("lead-1").expect("the staff's"), ["local_standing"]);
+    assert_eq!(
+        directory.resolve("lead-1").expect("the staff's"),
+        ["local_standing"]
+    );
     assert_eq!(directory.resolve(DEV).expect("an id"), [DEV]);
     assert_eq!(directory.resolve("ruby-1").expect("a name"), [RED]);
     assert_eq!(
@@ -348,7 +456,10 @@ fn an_address_resolves_to_the_staff_then_an_id_a_name_and_a_role() {
         [LEAD, "local_standing"]
     );
     assert_eq!(directory.resolve("manager").expect("the role"), [MGR]);
-    let refused = directory.resolve("nobody").expect_err("no such address").to_string();
+    let refused = directory
+        .resolve("nobody")
+        .expect_err("no such address")
+        .to_string();
     assert_eq!(
         refused,
         "no member, session name or role \"nobody\"; known: architect, dev-3b, developer, lead-1, manager, red-team, \
@@ -375,7 +486,10 @@ fn a_role_leaves_out_a_standing_member_of_another_role() {
     let hands = [
         (MGR, Hand::of("rel-1", "local_rel", "code-owner").assigned()),
         (MGR, Hand::of("m-2", "local_m2", "manager").assigned()),
-        (MGR, Hand::of("dev-1", "local_standing", "manager").assigned()),
+        (
+            MGR,
+            Hand::of("dev-1", "local_standing", "manager").assigned(),
+        ),
     ];
     let owning = task("T-0002", hands);
     let staff = roster(&[
@@ -405,7 +519,10 @@ fn a_manager_waits_out_its_five_minute_quiet_window_and_others_none() {
 fn a_standing_member_on_no_task_resolves_by_its_name() {
     let staff = roster(&[Hand::of("dev-9", "local_d9", "developer").hired(CLAUDE)]);
     let directory = Directory::of([], &staff);
-    assert_eq!(directory.resolve("dev-9").expect("the staff's"), ["local_d9"]);
+    assert_eq!(
+        directory.resolve("dev-9").expect("the staff's"),
+        ["local_d9"]
+    );
 }
 
 /// A session on the open task as its developer, joined there by `claude-uuid`, and `changes` of the staff.
@@ -428,17 +545,53 @@ fn a_session_that_left_the_staff_is_no_member_and_the_one_with_its_name_is() {
     ]);
     assert_eq!(directory.member(&session(DEV, None)), None);
     assert_eq!(directory.member(&session(DEV, Some("claude-uuid"))), None);
-    assert_eq!(directory.member(&session("local_other", Some("claude-uuid"))), None);
-    assert_eq!(directory.member(&session("local_new", None)), Some("local_new"));
+    assert_eq!(
+        directory.member(&session("local_other", Some("claude-uuid"))),
+        None
+    );
+    assert_eq!(
+        directory.member(&session("local_new", None)),
+        Some("local_new")
+    );
     assert_eq!(directory.resolve("dev-3").expect("a name"), ["local_new"]);
-    assert_eq!(directory.resolve("developer").expect("a role"), ["local_new"]);
-    let refused = directory.resolve(DEV).expect_err("a session off the staff").to_string();
+    assert_eq!(
+        directory.resolve("developer").expect("a role"),
+        ["local_new"]
+    );
+    let refused = directory
+        .resolve(DEV)
+        .expect_err("a session off the staff")
+        .to_string();
     assert_eq!(
         refused,
         "session local_dev left the staff: dev-3 is session local_new now."
     );
-    assert_eq!(directory.label(DEV), "dev-3", "its old messages keep its name");
+    assert_eq!(
+        directory.label(DEV),
+        "dev-3",
+        "its old messages keep its name"
+    );
     assert_eq!(directory.heir(DEV), "local_new");
+}
+
+/// A session may stand under two names, and a directory names it by the last. Break: look for the heir among the names of
+/// the directory, and who left the first of them has none there, while the roster names one.
+#[test]
+fn a_session_that_left_has_the_same_heir_in_the_roster_and_the_directory() {
+    let roster = roster(&[
+        Hand::of("dev-3", DEV, "developer").hired(CLAUDE),
+        Hand::of("dev-3", "local_new", "developer").hired(CLAUDE),
+        Hand::of("lead-3", "local_new", "team-lead").hired(CLAUDE),
+        Hand::of("dev-4", "local_gone", "developer").hired(CLAUDE),
+        fired("dev-4"),
+    ]);
+    let directory = Directory::of([], &roster);
+    for (left, heir) in [(DEV, Some("local_new")), ("local_gone", None)] {
+        assert_eq!(roster.left(left).expect("it left").heir, heir);
+        assert_eq!(directory.left(left), roster.left(left));
+        assert_eq!(directory.heir(left), heir.unwrap_or(left));
+    }
+    assert_eq!(directory.left("local_new"), None);
 }
 
 /// Break: trust the recorded text, and a name with a separator in it leaves its folder.
@@ -463,15 +616,27 @@ fn a_former_session_joined_to_a_member_is_none() {
         fired("dev-9"),
     ]);
     directory.aliases.insert("claude-old".into(), DEV.into());
-    assert_eq!(directory.member(&session("local_old", Some("claude-old"))), None);
-    assert_eq!(directory.member(&session("local_other", Some("claude-old"))), Some(DEV));
+    assert_eq!(
+        directory.member(&session("local_old", Some("claude-old"))),
+        None
+    );
+    assert_eq!(
+        directory.member(&session("local_other", Some("claude-old"))),
+        Some(DEV)
+    );
 }
 
 /// Break: a refusal that names a successor for each session that left.
 #[test]
 fn a_session_that_left_a_name_no_one_has_is_refused_by_that_name() {
-    let directory = beside(&[Hand::of("dev-3", DEV, "developer").hired(CLAUDE), fired("dev-3")]);
-    let refused = directory.resolve(DEV).expect_err("a session off the staff").to_string();
+    let directory = beside(&[
+        Hand::of("dev-3", DEV, "developer").hired(CLAUDE),
+        fired("dev-3"),
+    ]);
+    let refused = directory
+        .resolve(DEV)
+        .expect_err("a session off the staff")
+        .to_string();
     assert_eq!(
         refused,
         "session local_dev left the staff, where it was dev-3; no member has that name now."
@@ -498,14 +663,20 @@ fn a_task_member_never_on_the_staff_stays_one_beside_a_namesake() {
     let directory = beside(&[Hand::of("dev-3", "local_new", "developer").hired(CLAUDE)]);
     assert_eq!(directory.member(&session(DEV, None)), Some(DEV));
     assert_eq!(directory.resolve(DEV).expect("an id"), [DEV]);
-    assert_eq!(directory.resolve("developer").expect("a role"), [DEV, "local_new"]);
+    assert_eq!(
+        directory.resolve("developer").expect("a role"),
+        [DEV, "local_new"]
+    );
 }
 
 #[test]
 fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
     let directory = Directory {
         names: BTreeMap::from([("developer".to_owned(), "dev-1".to_owned())]),
-        roles: BTreeMap::from([("developer".to_owned(), BTreeSet::from(["developer".to_owned()]))]),
+        roles: BTreeMap::from([(
+            "developer".to_owned(),
+            BTreeSet::from(["developer".to_owned()]),
+        )]),
         ..Directory::default()
     };
     assert!(!directory.is_role("developer"));
@@ -520,7 +691,9 @@ fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() 
     let roles = "[role.manager]\ncalled = \"chef\"\n[role.developer]\ncalled = \"engineer\"\n\
                  [role.architect]\ncalled = \"ruby-1\"\n";
     fs::write(suite.root().join("roles.toml"), roles).expect("the roles are written");
-    let called = Build::at(suite.root()).role_names().expect("the names read");
+    let called = Build::at(suite.root())
+        .role_names()
+        .expect("the names read");
     let directory = directory().calling(called);
     for typed in ["chef", "manager"] {
         assert_eq!(directory.address(typed), "manager");
@@ -528,11 +701,51 @@ fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() 
     }
     assert!(directory.is_role("engineer"), "by what it is called");
     assert_eq!(
-        directory.resolve("ruby-1").expect_err("both have it").to_string(),
+        directory
+            .resolve("ruby-1")
+            .expect_err("both have it")
+            .to_string(),
         format!(
             "ruby-1 names the member {RED} and is what role.architect is called: call the role otherwise in roles.toml, \
              or write to {RED} or architect"
         )
     );
     assert_eq!(directory.resolve(RED).expect("the member"), [RED]);
+}
+
+/// Who may repair or move the store: a team lead of the staff, and a manager by the staff or by an open task alone.
+/// Breaks: ask the staff alone, and the manager of an open task is refused; ask the open tasks for a team lead too; or
+/// count the manager of a closed task.
+#[test]
+fn a_manager_by_an_open_task_leads_as_the_staff_s_manager_and_team_leads_do() {
+    let folder = TaskFolder::open();
+    let staff: String = [
+        Hand::of("boss", "local_boss", "manager"),
+        Hand::of("lead-2", "local_lead2", "team-lead"),
+        Hand::of("dev-3", DEV, "developer"),
+    ]
+    .map(|hand| hand.hired("claude").line().expect("a line") + "\n")
+    .concat();
+    fs::create_dir_all(folder.root().join("staff")).expect("the staff's folder");
+    fs::write(folder.root().join("staff/events.jsonl"), staff).expect("the staff");
+    let open = folder.create("Open", &session(MGR, None)).id;
+    let lead = Hand::of("lead-1", LEAD, "team-lead").assigned();
+    folder
+        .append(&open, &session(MGR, None), lead, None)
+        .expect("a team lead of the task");
+    let ended = folder.create("Ended", &session("local_past", None)).id;
+    let (_, done) = done();
+    folder
+        .append(&ended, &session("local_past", None), done, None)
+        .expect("the task's end");
+
+    let leads =
+        |key| Directory::leads(folder.store(), &session(key, None)).expect("an answer");
+
+    assert!(leads("local_lead2"), "a team lead of the staff");
+    assert!(leads("local_boss"), "the staff's manager");
+    assert!(leads(MGR), "a manager by an open task alone");
+    assert!(!leads("local_past"), "the manager of a closed task");
+    assert!(!leads(LEAD), "a team lead by a task alone");
+    assert!(!leads(DEV), "a developer");
 }

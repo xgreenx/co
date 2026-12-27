@@ -2,8 +2,10 @@
 
 use serde::Deserialize;
 
-use crate::github::actions::Annotation;
-use crate::github::graphql::Nodes;
+use crate::github::{
+    actions::Annotation,
+    graphql::Nodes,
+};
 
 /// One check run of `annotated.graphql`.
 #[derive(Debug, Deserialize)]
@@ -16,7 +18,8 @@ impl Annotated {
     /// The fragment's name in `TEXT`.
     pub(crate) const NAME: &'static str = "Annotated";
     /// The fragment's definition.
-    pub(crate) const TEXT: &'static str = include_str!("../../../graphql/annotated.graphql");
+    pub(crate) const TEXT: &'static str =
+        include_str!("../../../graphql/annotated.graphql");
     /// Check runs per query: GitHub looks up at most 100 ids in one.
     pub(crate) const BATCH: usize = 100;
 

@@ -1,26 +1,49 @@
 //! A transcript's prompts and cut markers, read line by line as Claude Code writes them, and read again from a place.
 
-use std::fs;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::Duration;
+use std::{
+    fs,
+    sync::atomic::{
+        AtomicBool,
+        Ordering,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_session::prompt::Why;
-use co_session::summon::Summon;
+use co_session::{
+    prompt::Why,
+    summon::Summon,
+};
 
-use crate::asked::{AT, Asked, CO, Fields, Seen, Shape, UUID};
+use crate::asked::{
+    AT,
+    Asked,
+    CO,
+    Fields,
+    Seen,
+    Shape,
+    UUID,
+};
 
 const MARKER: &str = "[Request interrupted by user]";
 
 #[test]
 fn a_persons_words_fold_and_lose_the_apps_notes() {
     let typed = |text: &str| Asked::one(&Fields::person(Shape::text(text)));
-    assert_eq!(typed("hello   world\n\tagain"), Seen::typed("hello world again"));
     assert_eq!(
-        typed("before <system-reminder>a</system-reminder> mid <system-reminder>b</system-reminder> end"),
+        typed("hello   world\n\tagain"),
+        Seen::typed("hello world again")
+    );
+    assert_eq!(
+        typed(
+            "before <system-reminder>a</system-reminder> mid <system-reminder>b</system-reminder> end"
+        ),
         Seen::typed("before end")
     );
-    assert_eq!(typed("before <system-reminder>never closed"), Seen::typed("before"));
+    assert_eq!(
+        typed("before <system-reminder>never closed"),
+        Seen::typed("before")
+    );
     assert_eq!(
         typed("a\u{1c}b\u{1f}c\u{a0}d\u{2028}e\u{200b}f"),
         Seen::typed("a b c d e\u{200b}f")
@@ -60,7 +83,10 @@ fn the_company_and_the_apps_prompts_are_no_prompts() {
 
 #[test]
 fn a_prompt_of_no_known_origin_is_nobodys() {
-    assert_eq!(Asked::one(&Fields::user(Shape::text("who knows"))), Seen::nobodys());
+    assert_eq!(
+        Asked::one(&Fields::user(Shape::text("who knows"))),
+        Seen::nobodys()
+    );
 }
 
 #[test]
@@ -70,14 +96,23 @@ fn the_watchers_summons_is_no_prompt_unless_a_person_typed_it() {
         co: CO,
     }
     .to_string();
-    assert_eq!(Asked::one(&Fields::user(Shape::text(&summons))), Seen::Nothing);
-    assert_eq!(Asked::one(&Fields::user(Shape::blocks(&summons))), Seen::Nothing);
+    assert_eq!(
+        Asked::one(&Fields::user(Shape::text(&summons))),
+        Seen::Nothing
+    );
+    assert_eq!(
+        Asked::one(&Fields::user(Shape::blocks(&summons))),
+        Seen::Nothing
+    );
     assert_eq!(
         Asked::one(&Fields::person(Shape::text(&summons))),
         Seen::typed(&summons)
     );
     let elsewhere = summons.replace(CO, "/elsewhere/bin/co");
-    assert_eq!(Asked::one(&Fields::user(Shape::text(&elsewhere))), Seen::nobodys());
+    assert_eq!(
+        Asked::one(&Fields::user(Shape::text(&elsewhere))),
+        Seen::nobodys()
+    );
 }
 
 /// Transcripts hold summonses co wrote while it served meetings, with a clause naming `co meet say`.
@@ -88,7 +123,10 @@ fn a_summons_with_the_meeting_clause_of_earlier_builds_is_no_prompt() {
          <sender> --body-file -`; a meeting's message in its meeting, `{CO} meet say <G-…> --body-file -`; a notice \
          needs no answer."
     );
-    assert_eq!(Asked::one(&Fields::user(Shape::text(&earlier))), Seen::Nothing);
+    assert_eq!(
+        Asked::one(&Fields::user(Shape::text(&earlier))),
+        Seen::Nothing
+    );
     assert!(
         !Summon {
             ids: vec!["M-1"],
@@ -103,7 +141,10 @@ fn a_summons_with_the_meeting_clause_of_earlier_builds_is_no_prompt() {
 fn a_marker_block_is_a_cut() {
     assert_eq!(Asked::one(&Fields::user(Shape::blocks(MARKER))), Seen::Cut);
     let tool_use = "[Request interrupted by user for tool use]";
-    assert_eq!(Asked::one(&Fields::user(Shape::blocks(tool_use))), Seen::Cut);
+    assert_eq!(
+        Asked::one(&Fields::user(Shape::blocks(tool_use))),
+        Seen::Cut
+    );
     let spaced = format!(" \u{1c}{MARKER}\u{3000}");
     assert_eq!(Asked::one(&Fields::user(Shape::blocks(&spaced))), Seen::Cut);
 }
@@ -115,8 +156,14 @@ fn a_marker_with_a_prompt_source_or_as_plain_text_is_a_prompt() {
         ..Fields::user(Shape::blocks(MARKER))
     };
     assert_eq!(Asked::one(&sourced(Shape::text("x"))), Seen::nobodys());
-    assert_eq!(Asked::one(&Fields::user(Shape::text(MARKER))), Seen::nobodys());
-    assert_eq!(Asked::one(&Fields::person(Shape::blocks(MARKER))), Seen::typed(MARKER));
+    assert_eq!(
+        Asked::one(&Fields::user(Shape::text(MARKER))),
+        Seen::nobodys()
+    );
+    assert_eq!(
+        Asked::one(&Fields::person(Shape::blocks(MARKER))),
+        Seen::typed(MARKER)
+    );
 }
 
 #[test]
@@ -125,7 +172,10 @@ fn a_queued_command_is_a_prompt() {
         Asked::one(&Fields::queued("queued words", "human")),
         Seen::typed("queued words")
     );
-    assert_eq!(Asked::one(&Fields::queued("from a peer", "peer")), Seen::Nothing);
+    assert_eq!(
+        Asked::one(&Fields::queued("from a peer", "peer")),
+        Seen::Nothing
+    );
     let listed = Fields {
         attachment: Shape::List(vec![Shape::text("queued_command")]),
         ..Fields::queued("", "human")
@@ -182,9 +232,14 @@ fn a_prompt_keeps_its_sessions_directory() {
 
 #[test]
 fn a_line_that_is_no_json_or_no_object_is_unparsed() {
-    let cut_short = format!(r#"{{"type":"user","uuid":"{UUID}","timestamp":"{AT}","message":{{"content":"cut sh"#);
+    let cut_short = format!(
+        r#"{{"type":"user","uuid":"{UUID}","timestamp":"{AT}","message":{{"content":"cut sh"#
+    );
     assert_eq!(Asked::raw(&cut_short), Seen::Unparsed(Why::NoJson));
-    assert_eq!(Asked::raw(r#"[{"type":"user"}]"#), Seen::Unparsed(Why::NoEntry));
+    assert_eq!(
+        Asked::raw(r#"[{"type":"user"}]"#),
+        Seen::Unparsed(Why::NoEntry)
+    );
 }
 
 #[test]
@@ -252,7 +307,10 @@ fn a_field_of_a_shape_claude_code_never_writes_is_unparsed() {
         assert_eq!(Asked::one(&Fields::person(content)), no_entry);
     }
     assert_eq!(
-        Asked::one(&Fields::user(Shape::List(vec![Shape::block("text", Shape::Null)]))),
+        Asked::one(&Fields::user(Shape::List(vec![Shape::block(
+            "text",
+            Shape::Null
+        )]))),
         no_entry
     );
     let textless = Shape::List(vec![
@@ -268,7 +326,10 @@ fn empty_content_is_a_prompt_with_no_words() {
         assert_eq!(Asked::one(&Fields::person(content)), Seen::typed(""));
     }
     assert_eq!(
-        Asked::one(&Fields::user(Shape::List(vec![Shape::block("image", Shape::Absent)]))),
+        Asked::one(&Fields::user(Shape::List(vec![Shape::block(
+            "image",
+            Shape::Absent
+        )]))),
         Seen::nobodys()
     );
 }
@@ -295,9 +356,11 @@ fn a_prompt_without_its_id_or_time_is_unparsed() {
 
 #[test]
 fn a_lone_surrogate_a_cut_text_leaves_is_read() {
-    let line = String::from(&Fields::person(Shape::text("lone XX surrogate"))).replace("XX", r"\ud83d");
+    let line = String::from(&Fields::person(Shape::text("lone XX surrogate")))
+        .replace("XX", r"\ud83d");
     assert_eq!(Asked::raw(&line), Seen::typed("lone \u{fffd} surrogate"));
-    let paired = String::from(&Fields::person(Shape::text("pair XX"))).replace("XX", r"😀");
+    let paired =
+        String::from(&Fields::person(Shape::text("pair XX"))).replace("XX", r"😀");
     assert_eq!(Asked::raw(&paired), Seen::typed("pair \u{1f600}"));
 }
 
@@ -312,7 +375,8 @@ fn an_unparsed_line_keeps_its_own_time_and_not_a_nested_one() {
     let [unparsed] = read.unparsed.as_slice() else {
         panic!("one line not read");
     };
-    let own = jiff::Timestamp::try_from(unparsed.own.expect("its own time")).expect("a time");
+    let own =
+        jiff::Timestamp::try_from(unparsed.own.expect("its own time")).expect("a time");
     assert_eq!(own.to_string(), "2026-11-27T00:00:00Z");
     assert_eq!(unparsed.offset, 0);
     assert_eq!(unparsed.to_string(), "a line of asked.jsonl does not parse");
@@ -327,19 +391,31 @@ fn a_read_from_its_place_takes_only_the_lines_appended_since() {
     assert_eq!(Asked::seen(&read), [Seen::typed("first")]);
     let place = read.place.expect("a place");
     asked.append(&[&String::from(&Fields::person(Shape::text("second")))]);
-    assert_eq!(Asked::seen(&asked.read(Some(&place))), [Seen::typed("second")]);
+    assert_eq!(
+        Asked::seen(&asked.read(Some(&place))),
+        [Seen::typed("second")]
+    );
 }
 
 #[test]
 fn an_unfinished_last_line_is_read_and_the_place_stays_before_it() {
     let asked = Asked::new();
     let first = String::from(&Fields::person(Shape::text("first")));
-    asked.write(&[&first], &String::from(&Fields::person(Shape::text("unfinished"))));
+    asked.write(
+        &[&first],
+        &String::from(&Fields::person(Shape::text("unfinished"))),
+    );
     let read = asked.read(None);
-    assert_eq!(Asked::seen(&read), [Seen::typed("first"), Seen::typed("unfinished")]);
+    assert_eq!(
+        Asked::seen(&read),
+        [Seen::typed("first"), Seen::typed("unfinished")]
+    );
     let place = read.place.expect("a place");
     assert_eq!(place.offset, first.len() as u64 + 1);
-    assert_eq!(Asked::seen(&asked.read(Some(&place))), [Seen::typed("unfinished")]);
+    assert_eq!(
+        Asked::seen(&asked.read(Some(&place))),
+        [Seen::typed("unfinished")]
+    );
 }
 
 #[test]
@@ -356,7 +432,10 @@ fn a_transcript_written_anew_is_read_from_its_start() {
     );
     // Shorter than the place.
     asked.write(&[&line("short")], "");
-    assert_eq!(Asked::seen(&asked.read(Some(&place))), [Seen::typed("short")]);
+    assert_eq!(
+        Asked::seen(&asked.read(Some(&place))),
+        [Seen::typed("short")]
+    );
 }
 
 #[test]
@@ -369,7 +448,10 @@ fn a_replaced_transcript_is_read_from_its_start() {
     fs::rename(asked.transcript_path(), &moved).expect("a rename");
     asked.write(&[&first], "");
     fs::remove_file(moved).expect("a removal");
-    assert_eq!(Asked::seen(&asked.read(Some(&place))), [Seen::typed("first")]);
+    assert_eq!(
+        Asked::seen(&asked.read(Some(&place))),
+        [Seen::typed("first")]
+    );
 }
 
 #[test]
@@ -415,7 +497,10 @@ fn a_transcript_removed_during_a_read_reads_without_an_error() {
             while !removed.load(Ordering::Relaxed) {
                 fs::write(&whole, &text).unwrap();
                 fs::rename(&whole, &path).unwrap();
-                #[expect(clippy::disallowed_methods, reason = "reads race the file's removal")]
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "reads race the file's removal"
+                )]
                 thread::sleep(Duration::from_micros(100));
                 fs::remove_file(&path).unwrap();
             }

@@ -1,1 +1,0 @@
-- **A day in which nobody works counts against no taken row.** The day of quiet until a member is asked about its row, and the day it has to answer, are 24 hours in which it could work: none counts in which nobody took a step in any task, the owner held all work, or the member was off, at its plan's limit or stuck at a question.

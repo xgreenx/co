@@ -1,22 +1,54 @@
 //! A plain folder of tasks for the suites that act on one: the build's templates and routing, a clock that stands
 //! at [`AT`] until the test moves it, and a task staffed and in execution.
 
-use std::fs;
-use std::path::Path;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    sync::Arc,
+};
 
 use co_core::{
-    Assigned, Blocker, Body, Build, Clock, Config, Decision, PrLinked, PullRequestRef, Resolved, RouteName, Routed,
-    Routing, Sha, StepTaken, Subject, Verdict,
+    Assigned,
+    Blocker,
+    Body,
+    Build,
+    Clock,
+    Config,
+    Created,
+    Decision,
+    PrLinked,
+    PullRequestRef,
+    Resolved,
+    RouteName,
+    Routed,
+    Routing,
+    Sha,
+    StepTaken,
+    Subject,
+    Verdict,
 };
-use co_store::roster::Session;
-use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
+use co_store::{
+    roster::Session,
+    store::{
+        Store,
+        Writer,
+    },
+    task::{
+        LoadError,
+        NoCarry,
+        Step,
+        Task,
+        Tasks as _,
+    },
+};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
-use crate::Suite;
-use crate::clock::Hands;
+use crate::{
+    Suite,
+    clock::Hands,
+};
 
 /// The account of [`REPO`], as a literal `concat!` takes.
 #[macro_export]
@@ -107,13 +139,24 @@ impl TaskFolder {
 
     /// A new task `title` on the company's repo, opened by `session`.
     pub fn create(&self, title: &str, session: &Session) -> Task {
-        let writer = Writer {
+        let mut writer = Writer {
             session,
             routing: &self.routing,
             carry: &mut NoCarry,
         };
         self.store
-            .create(title, &[REPO.into()], writer, &self.build)
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: title.to_owned(),
+                        repos: vec![REPO.into()],
+                        differs: None,
+                    },
+                    "",
+                    writer.again(),
+                    &self.build,
+                )
+            })
             .expect("a new task")
     }
 
@@ -129,13 +172,20 @@ impl TaskFolder {
     }
 
     /// `body` appended to `task_id` by `session`, with `text` for its thread.
-    pub fn append(&self, task_id: &str, session: &Session, body: Body, text: Option<&str>) -> Result<Task, LoadError> {
+    pub fn append(
+        &self,
+        task_id: &str,
+        session: &Session,
+        body: Body,
+        text: Option<&str>,
+    ) -> Result<Task, LoadError> {
         let writer = Writer {
             session,
             routing: &self.routing,
             carry: &mut NoCarry,
         };
-        self.store.append(task_id, |_| Ok::<_, LoadError>(body), writer, text)
+        self.store
+            .append(task_id, |_| Ok::<_, LoadError>(body.clone()), writer, text)
     }
 
     /// The store the folder is.
@@ -193,7 +243,10 @@ impl TaskFolder {
             sha: None,
             ..verdict_of("security-auditor", Decision::Approve)
         };
-        let mut bodies: Vec<(&str, Body)> = assigned.into_iter().map(|a| ("local_manager", a.into())).collect();
+        let mut bodies: Vec<(&str, Body)> = assigned
+            .into_iter()
+            .map(|a| ("local_manager", a.into()))
+            .collect();
         bodies.extend([
             ("local_manager", step(Step::Triage, "")),
             ("local_manager", routed.into()),
@@ -202,14 +255,15 @@ impl TaskFolder {
             (
                 "local_developer",
                 PrLinked {
-                    url: pull(URL),
+                    url: pull(URL).into(),
                     author: String::new(),
                 }
                 .into(),
             ),
         ]);
         for (writer, body) in bodies {
-            self.append(&task.id, &session(writer), body, None).expect("a write");
+            self.append(&task.id, &session(writer), body, None)
+                .expect("a write");
         }
         self.store.load(&task.id).expect("the task")
     }
@@ -267,7 +321,7 @@ pub fn assigned(role: &str, member: &str, name: &str) -> Body {
 /// The pull request at `url`, linked to the task.
 pub fn linked(url: &str) -> Body {
     PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     }
     .into()
@@ -313,5 +367,8 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
+        back: Vec::new(),
+        taken: None,
     }
 }

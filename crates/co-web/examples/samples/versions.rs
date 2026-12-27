@@ -1,14 +1,28 @@
 //! `versions.read`: which image versions a repository pins for its two networks.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_core::Conclusion;
-use co_core::daemon::Serves as _;
+use co_core::{
+    Conclusion,
+    daemon::Serves as _,
+};
 use co_fixtures::github::FakeGitHub;
 use co_github::WorkflowRun;
-use co_watch::versions::{Document, Versions};
+use co_watch::versions::{
+    Document,
+    Versions,
+};
 
-use crate::{Company, HEAD, Hand, NOW, Outcome};
+use crate::{
+    Company,
+    HEAD,
+    Hand,
+    NOW,
+    Outcome,
+};
 
 /// The report the repository's own check keeps.
 const REPORT: &str = include_str!("versions.json");
@@ -29,6 +43,7 @@ pub(crate) fn sample() -> Outcome<Document> {
         id: 7,
         workflow: WORKFLOW.into(),
         head: HEAD.parse()?,
+        head_repo: REPO.to_owned(),
         url: format!("https://github.com/{REPO}/actions/runs/7"),
         started: at,
         changed: at,
@@ -37,7 +52,13 @@ pub(crate) fn sample() -> Outcome<Document> {
     };
     let started_by = |event: &str| [REPO, WORKFLOW, event, "main"].map(str::to_owned);
     let github = FakeGitHub {
-        workflow_runs: Mutex::new([(started_by("push"), vec![run]), (started_by("schedule"), Vec::new())].into()),
+        workflow_runs: Mutex::new(
+            [
+                (started_by("push"), vec![run]),
+                (started_by("schedule"), Vec::new()),
+            ]
+            .into(),
+        ),
         run_files: [((7, ARTIFACT.to_owned()), REPORT.to_owned())].into(),
         ..FakeGitHub::default()
     };

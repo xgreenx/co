@@ -1,10 +1,50 @@
+# The questions about a whole change, in sets: each is asked of a change in one of its scopes, such as SQL or a stored
+# shape, or of `any`.
+# The scopes tell by its lines what a change touches.
+# `asked_at_once` says how many questions, those of `outside.toml` first, stand before an author at one time, of a small
+# change and of a large one.
+# `co pr link --all` prints the rest.
+# A set with a `role`, such as `security-auditor`, is asked of the reviewers in that role instead: `co verdict <task>
+# <link>` without a decision prints at most `asked_at_once.review` of those that fit the change, and the findings file
+# answers them under `own`. With `review = "half"` it prints half of the role's list: those that fit first, then others.
+# A set with `each_review = true` comes first at each review that it fits, and without a `role` at those of every role.
+# With `scopes` alone, such a set is asked beside the half where it fits, and nowhere else.
+# They are counted by role over the pull requests of one row of the plan, or over one that is of no row: the first
+# review gets the role's first `asked_at_once.first` and then those that fit by a scope, each later one what nobody in
+# the role was asked there yet, and once all were asked, the one asked longest ago.
+# A question that led to a finding comes back at the next head.
+# The question `closing` ends every review.
+# No approve waits for these answers; a merge does for those of `[bonds]`.
+# Without the file, only calls are asked about.
+
 # What `co pr link` asks the author of a change, by what the change touches.
 author = "Answer each question about this change."
 # `small` of a change of fewer than `lines` lines; the rest is named by number.
 asked_at_once = { small = 3, large = 5, lines = 100 }
-# Half of the pull requests, drawn by their branches' names, are asked this in place of the sets; `co pr halves` compares
-# the first `each` of both.
-# by_lot = { text = "Look once more for faults.", each = 700 }
+
+# The author is asked about each way up from its change to a command, a route or a duty that no test goes through, the
+# shortest first, at most `most` of them. It needs the index that `co callers` reads.
+# [ways]
+# most = 3
+# question = { name = "tested", text = "Which test goes this way?", card = "cards/developer.md:4" }
+
+# A reviewer is asked about each trace from such a place to a function that the change touches, or to those alone that the
+# author named as stricter. `{entry}` and `{changed}` stand for the two ends.
+# [traces]
+# most = 4
+# question = { name = "handed", text = "`{entry}` now meets the rule of `{changed}`: is what it hands down still accepted?", card = "cards/reviewer.md:4" }
+
+# The author is asked about each row that the column `shares` of a plan joins with a row of its change, at the newest commit
+# of that row's request, and answers with `compared`. The request stays a draft until then.
+# [bonds]
+# question = { name = "fits", text = "What of it did you compare, and does this change still fit it?", card = "cards/developer.md:4" }
+
+# The author and each reviewer are told of the commands, options, fields and words that the change takes away or alters and
+# that a script, a workflow, a settings file or a text uses, here or in the project's other repositories (`projects.toml`),
+# those first that are gone, at most `most` of them. `past` names the files that tell what was, in any of them.
+# [uses]
+# most = 3
+# past = ["CHANGELOG.md"]
 
 # A set is asked of a change in one of its `scopes`, or of each change with `any = true`:
 # [[set]]

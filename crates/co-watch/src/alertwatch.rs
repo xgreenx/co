@@ -3,25 +3,61 @@
 //! `ALERT_WATCH` and tells the file's address once when an alert starts firing and once when it clears. At the first
 //! pass at or after `daily` UTC each day it sends the managers one line per cluster.
 
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::convert::Infallible;
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        hash_map::Entry,
+    },
+    convert::Infallible,
+    fmt,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute, UrlWord};
-use co_store::called::called;
-use co_usage::stamp::UtcDay as _;
-use jiff::civil::{Date, Time};
-use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Timestamp, ToSpan};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    ConfigError,
+    MANAGER,
+    Minute,
+    UrlWord,
+    company::{
+        DAILY_ALERT,
+        OWNER,
+    },
+};
+use co_store::{
+    called::called,
+    stamp::UtcDay as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    ToSpan,
+    civil::{
+        Date,
+        Time,
+    },
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, ON_CALL, Tell};
-use crate::quote::Quote;
-use crate::tried::Tried;
+use crate::{
+    day::DAY,
+    duty::{
+        Duty,
+        ON_CALL,
+        Tell,
+    },
+    quote::Quote,
+    tried::Tried,
+};
 use co_messages::messages::record::Wake;
 
 /// The table in the build folder.
@@ -90,7 +126,9 @@ pub enum AlertsError {
     #[error("the series '{0}' is not letters, digits and underscores")]
     Series(String),
     /// Two clusters name one deployment, whose told alerts each one's pass would replace.
-    #[error("the deployment '{0}' is named by two clusters; each [[cluster]] needs its own")]
+    #[error(
+        "the deployment '{0}' is named by two clusters; each [[cluster]] needs its own"
+    )]
     Deployment(String),
 }
 
@@ -141,7 +179,11 @@ impl AlertSource {
             return Err(AlertsError::Series(file.series));
         }
         let mut deployments = BTreeSet::new();
-        if let Some(cluster) = file.cluster.iter().find(|c| !deployments.insert(c.deployment.as_str())) {
+        if let Some(cluster) = file
+            .cluster
+            .iter()
+            .find(|c| !deployments.insert(c.deployment.as_str()))
+        {
             return Err(AlertsError::Deployment(cluster.deployment.clone()));
         }
         let daily = file.daily.parse().map_err(|source| AlertsError::Daily {
@@ -201,9 +243,12 @@ impl AlertSource {
                 .filter(|one| !before.contains_key(&one.fingerprint))
                 .map(|one| one.started(cluster))
                 .collect();
-            let firing_now: BTreeSet<&str> = now.iter().map(|one| one.fingerprint.as_str()).collect();
-            let mut record: BTreeMap<String, Told> =
-                now.iter().map(|one| (one.fingerprint.clone(), one.told())).collect();
+            let firing_now: BTreeSet<&str> =
+                now.iter().map(|one| one.fingerprint.as_str()).collect();
+            let mut record: BTreeMap<String, Told> = now
+                .iter()
+                .map(|one| (one.fingerprint.clone(), one.told()))
+                .collect();
             let mut cleared = Vec::new();
             for (key, told) in before {
                 if firing_now.contains(key.as_str()) {
@@ -224,25 +269,34 @@ impl AlertSource {
             due.extend(capped(cleared, cluster, "cleared"));
             firing.insert(cluster.deployment.clone(), record);
         }
-        firing.retain(|deployment, _| self.clusters.iter().any(|cluster| cluster.deployment == *deployment));
+        firing.retain(|deployment, _| {
+            self.clusters
+                .iter()
+                .any(|cluster| cluster.deployment == *deployment)
+        });
         AlertPass { due, firing, tried }
     }
 
     /// Whether today's line is not sent yet, by the day `last` recorded, and its time has come; with no cluster there
     /// is no line.
     pub fn daily_due(&self, last: Day, now: Timestamp) -> bool {
-        !self.clusters.is_empty() && now.to_zoned(TimeZone::UTC).time() >= self.daily && last != Day::of(now)
+        !self.clusters.is_empty()
+            && now.to_zoned(TimeZone::UTC).time() >= self.daily
+            && last != Day::of(now)
     }
 
-    /// How long from `now` until the next `daily` UTC: today's while it is ahead, else tomorrow's; [`ALERT_WATCH`] if
-    /// the calendar cannot say.
-    pub fn until_daily(&self, now: Timestamp) -> Duration {
+    /// The next `daily` UTC after `now`: today's while it is ahead, else tomorrow's; none if the calendar cannot say.
+    pub fn next_daily(&self, now: Timestamp) -> Option<Timestamp> {
         let now = now.to_zoned(TimeZone::UTC);
         let today = now.with().time(self.daily).build();
-        let next = today.and_then(|at| if at > now { Ok(at) } else { at.checked_add(1.day()) });
-        next.ok()
-            .and_then(|next| Duration::try_from(now.duration_until(&next)).ok())
-            .unwrap_or(ALERT_WATCH)
+        let next = today.and_then(|at| {
+            if at > now {
+                Ok(at)
+            } else {
+                at.checked_add(1.day())
+            }
+        });
+        next.ok().map(|next| next.timestamp())
     }
 
     /// The managers' daily text: one line per cluster.
@@ -269,7 +323,11 @@ impl AlertSource {
 
     /// The alerts firing in `cluster`, in Alertmanager's order, one per fingerprint: an alert listed twice keeps its
     /// first place and its last listing.
-    fn firing(&self, kube: &impl Kube, cluster: &Cluster) -> Result<Vec<Firing>, ClusterError> {
+    fn firing(
+        &self,
+        kube: &impl Kube,
+        cluster: &Cluster,
+    ) -> Result<Vec<Firing>, ClusterError> {
         let answer = kube.get(&cluster.context, &self.alerts_path())?;
         let raw: Vec<RawAlert> = serde_json::from_str(&answer).map_err(|_| {
             ClusterError::new(format!(
@@ -280,7 +338,9 @@ impl AlertSource {
         let mut firing: Vec<Firing> = Vec::with_capacity(raw.len());
         let mut at: HashMap<String, usize> = HashMap::with_capacity(raw.len());
         for one in raw {
-            let one = Firing::of(one).map_err(|error| ClusterError::new(format!("{}: {error}", cluster.context)))?;
+            let one = Firing::of(one).map_err(|error| {
+                ClusterError::new(format!("{}: {error}", cluster.context))
+            })?;
             match at.entry(one.fingerprint.clone()) {
                 Entry::Occupied(known) => firing[*known.get()] = one,
                 Entry::Vacant(new) => {
@@ -295,7 +355,9 @@ impl AlertSource {
     /// The query for the site's runs started in `window` before a scrape, by platform and outcome.
     fn query(&self, window: &str) -> String {
         let series = &self.series;
-        format!("sum by (platform, outcome) (last_over_time({series}{{window=\"{window}\"}}[20m]))")
+        format!(
+            "sum by (platform, outcome) (last_over_time({series}{{window=\"{window}\"}}[20m]))"
+        )
     }
 
     /// One cluster's last 24 h of site runs against its 7 days: decided, the share completed, and each platform's
@@ -310,10 +372,18 @@ impl AlertSource {
         };
         let (day, week) = match read() {
             Ok(runs) => runs,
-            Err(error) => return format!("{}: Prometheus did not answer: {error}", cluster.deployment),
+            Err(error) => {
+                return format!(
+                    "{}: Prometheus did not answer: {error}",
+                    cluster.deployment
+                )
+            }
         };
         if day.counts.is_empty() && week.counts.is_empty() {
-            return format!("{}: no {} series in Prometheus", cluster.deployment, self.series);
+            return format!(
+                "{}: no {} series in Prometheus",
+                cluster.deployment, self.series
+            );
         }
         let decided = day.decided(None);
         let failures: Vec<String> = day
@@ -325,7 +395,10 @@ impl AlertSource {
                     "{platform} {:.0} failed of {:.0} (7 d {})",
                     day.outcome("failed", Some(platform)),
                     day.decided(Some(platform)),
-                    Runs::share(week.outcome("failed", Some(platform)), week.decided(Some(platform)))
+                    Runs::share(
+                        week.outcome("failed", Some(platform)),
+                        week.decided(Some(platform))
+                    )
                 )
             })
             .collect();
@@ -403,7 +476,9 @@ impl Firing {
             filled(raw.starts_at),
             filled(raw.labels.get("alertname").cloned()),
         ) else {
-            return Err(ClusterError::new("an alert lacks its fingerprint, start or name"));
+            return Err(ClusterError::new(
+                "an alert lacks its fingerprint, start or name",
+            ));
         };
         let labels = raw
             .labels
@@ -444,7 +519,10 @@ impl Firing {
 
     /// The labels and annotations, each quoted on `> ` lines.
     fn quoted(&self) -> String {
-        let labels = self.labels.iter().map(|(key, value)| format!("{key}={value}"));
+        let labels = self
+            .labels
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"));
         let lines: Vec<String> = labels
             .chain([self.summary.clone(), self.description.clone()])
             .map(|line| Quote::of(&line))
@@ -505,7 +583,12 @@ struct Runs {
 impl Runs {
     /// One read of the site's runs with `query` at `at`, to the second. A platform outside the exporter's fixed set
     /// reads as `other`.
-    fn read(kube: &impl Kube, cluster: &Cluster, query: &str, at: Timestamp) -> Result<Runs, ClusterError> {
+    fn read(
+        kube: &impl Kube,
+        cluster: &Cluster,
+        query: &str,
+        at: Timestamp,
+    ) -> Result<Runs, ClusterError> {
         let second = at.as_second().to_string();
         let path = format!(
             "{PROXY}/{PROMETHEUS}/proxy/api/v1/query?{}",
@@ -522,7 +605,8 @@ impl Runs {
         let mut runs = Runs::default();
         for series in answer.data.result {
             let platform = series.metric.get("platform").map_or("", String::as_str);
-            let fixed = (1..=16).contains(&platform.len()) && platform.bytes().all(|byte| byte.is_ascii_lowercase());
+            let fixed = (1..=16).contains(&platform.len())
+                && platform.bytes().all(|byte| byte.is_ascii_lowercase());
             let platform = if fixed { platform } else { "other" };
             let outcome = series.metric.get("outcome").cloned().unwrap_or_default();
             let value: f64 = series.value.1.parse().map_err(|_| shape())?;
@@ -573,7 +657,9 @@ impl Runs {
     fn on(&self, platform: Option<&str>) -> impl Iterator<Item = &BTreeMap<String, f64>> {
         self.counts
             .iter()
-            .filter(move |(name, _)| platform.is_none_or(|platform| platform == name.as_str()))
+            .filter(move |(name, _)| {
+                platform.is_none_or(|platform| platform == name.as_str())
+            })
             .map(|(_, by)| by)
     }
 
@@ -625,13 +711,20 @@ pub struct Kubectl {
 impl Kube for Kubectl {
     /// The answer's body; a failure names the context and the first 300 characters of kubectl's standard error.
     fn get(&self, context: &str, path: &str) -> Result<String, ClusterError> {
-        let failed =
-            |why: &dyn fmt::Display| ClusterError::new(format!("{context}: `kubectl get --raw` failed: {why}"));
-        let argv = ["kubectl", "--context", context, "get", "--raw", path].map(str::to_owned);
-        let done = self.runner.run(&Command::new(argv, KUBECTL)).map_err(|e| failed(&e))?;
+        let failed = |why: &dyn fmt::Display| {
+            ClusterError::new(format!("{context}: `kubectl get --raw` failed: {why}"))
+        };
+        let argv =
+            ["kubectl", "--context", context, "get", "--raw", path].map(str::to_owned);
+        let done = self
+            .runner
+            .run(&Command::new(argv, KUBECTL))
+            .map_err(|e| failed(&e))?;
         if !done.succeeded() {
             let stderr = String::from_utf8_lossy(&done.stderr);
-            return Err(failed(&stderr.trim().chars().take(STDERR_CUT).collect::<String>()));
+            return Err(failed(
+                &stderr.trim().chars().take(STDERR_CUT).collect::<String>(),
+            ));
         }
         String::from_utf8(done.stdout).map_err(|e| failed(&e))
     }
@@ -658,14 +751,15 @@ pub struct AlertsTold {
 
 impl<K: Kube + Send + 'static> Duty for SiteAlerts<K> {
     const NAME: &'static str = "alerts";
+    const EVERY: Duration = ALERT_WATCH;
     type Told = AlertsTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        ALERT_WATCH
-    }
-
-    fn pass(&mut self, told: &mut AlertsTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut AlertsTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         let read = self.source.due(&self.kube, &told.firing);
         told.firing = read.firing;
         self.tried = read.tried;
@@ -729,15 +823,20 @@ impl From<Day> for String {
 
 impl<K: Kube + Send + 'static> Duty for DailyLine<K> {
     const NAME: &'static str = "daily";
+    const EVERY: Duration = DAY;
     type Told = DailyTold;
     type Error = Infallible;
 
     /// Until the next `daily` UTC: today's while it is ahead, else tomorrow's.
-    fn every(&self, now: Timestamp) -> Duration {
-        self.source.until_daily(now)
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.source.next_daily(now)
     }
 
-    fn pass(&mut self, told: &mut DailyTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut DailyTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         if !self.source.daily_due(told.daily, now) {
             return Ok(Vec::new());
         }

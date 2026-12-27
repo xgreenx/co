@@ -1,23 +1,69 @@
 //! What a provider vouches for, and what the daemon sends it.
 
-use std::fs::{self, Permissions};
-use std::net::{IpAddr, Ipv4Addr};
-use std::os::unix::fs::PermissionsExt as _;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    net::{
+        IpAddr,
+        Ipv4Addr,
+    },
+    os::unix::fs::PermissionsExt as _,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use co_core::{Command, CommandRunner, Done, EachWay, Env, ProviderId, RunError, Way};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{
+        STANDARD,
+        URL_SAFE_NO_PAD,
+    },
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    EachWay,
+    Env,
+    ProviderId,
+    RunError,
+    Way,
+};
 use co_fixtures::clock::Hands;
 use co_messages::door::{
-    BACK, Claim, Errand, NotASecret, PageSecret, Pass, ProviderError, Providers, Returns, Trip, Turns, Vouched,
+    BACK,
+    Claim,
+    Errand,
+    NotASecret,
+    PageSecret,
+    Pass,
+    ProviderError,
+    Providers,
+    Returns,
+    Trip,
+    Turns,
+    Vouched,
 };
-use co_shown::{Identity, Provider};
+use co_shown::{
+    Identity,
+    Provider,
+};
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use tempfile::TempDir;
 
 const NOW: &str = "2026-12-18T12:00:00Z";
@@ -34,7 +80,11 @@ struct Answers {
 impl CommandRunner for Answers {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let asked = self.asked.lock().expect("the asks");
-        assert!(asked.iter().all(|expected| expected == command), "{:?}", command.argv());
+        assert!(
+            asked.iter().all(|expected| expected == command),
+            "{:?}",
+            command.argv()
+        );
         Ok(Done {
             program: "curl".to_owned(),
             code: Some(0),
@@ -144,7 +194,8 @@ impl Page {
     }
 
     pub(crate) fn told(says: &Says) -> Page {
-        let claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(says).expect("the claims"));
+        let claims =
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(says).expect("the claims"));
         let token = Token {
             id_token: format!("e30.{claims}.c2ln"),
         };
@@ -154,12 +205,17 @@ impl Page {
 
 /// The account `number` of `provider`, as it vouches for it on the way back from `errand`.
 pub(crate) fn vouched(provider: &str, number: &'static str, errand: Errand) -> Vouched {
-    let mut page = Page::told(&Says { sub: number, ..says() });
+    let mut page = Page::told(&Says {
+        sub: number,
+        ..says()
+    });
     let provider: ProviderId = provider.parse().expect("a provider's name");
     let mail = page.providers.all.remove(&id()).expect("the provider");
     page.providers.all.insert(provider.clone(), mail);
     let secret: PageSecret = "s3-cr".parse().expect("a secret");
-    secret.keep(page.secrets.path(), &provider).expect("it is kept");
+    secret
+        .keep(page.secrets.path(), &provider)
+        .expect("it is kept");
     let mut back = back(errand);
     back.trip.provider = provider;
     let answer = page.providers.account(Way::Inside, SENDER, &back);
@@ -171,8 +227,12 @@ pub(crate) fn vouched(provider: &str, number: &'static str, errand: Errand) -> V
 #[test]
 fn a_browser_leaves_with_what_its_way_back_has_to_repeat() {
     let page = Page::told(&says());
-    for (errand, scope) in [(Errand::SignIn, "openid"), (Errand::Join, "openid%20email")] {
-        let left = page.providers.leave(Way::Internet, &id(), errand).expect("an address");
+    for (errand, scope) in [(Errand::SignIn, "openid"), (Errand::Join, "openid%20email")]
+    {
+        let left = page
+            .providers
+            .leave(Way::Internet, &id(), errand)
+            .expect("an address");
         let text = |pass: &Pass| String::from(pass.clone());
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(text(&left.trip.verifier)));
         let (state, nonce) = (text(&left.trip.state), text(&left.trip.nonce));
@@ -225,7 +285,9 @@ fn the_secret_and_the_code_go_over_standard_input() {
         br#"{"error": "invalid_grant", "error_description": "..."}"#.to_vec(),
         vec![asked],
     );
-    let refused = page.providers.account(Way::Internet, SENDER, &back(Errand::SignIn));
+    let refused = page
+        .providers
+        .account(Way::Internet, SENDER, &back(Errand::SignIn));
     assert!(
         matches!(&refused, Err(ProviderError::Refused { why, .. }) if why == "invalid_grant"),
         "{refused:?}"
@@ -240,7 +302,10 @@ fn an_account_counts_only_in_an_answer_to_this_page_and_this_sign_in() {
         provider: id(),
         number: "1\"23".parse().expect("a number"),
     };
-    for (errand, called) in [(Errand::SignIn, None), (Errand::Join, Some("ada@mail.example"))] {
+    for (errand, called) in [
+        (Errand::SignIn, None),
+        (Errand::Join, Some("ada@mail.example")),
+    ] {
         let vouched = Page::told(&says())
             .providers
             .account(Way::Internet, SENDER, &back(errand))
@@ -279,12 +344,20 @@ fn an_account_counts_only_in_an_answer_to_this_page_and_this_sign_in() {
             },
             Claim::Nonce,
         ),
-        (Says { nonce: None, ..says() }, Claim::Nonce),
+        (
+            Says {
+                nonce: None,
+                ..says()
+            },
+            Claim::Nonce,
+        ),
     ];
     for (says, is) in wrong {
-        let refused = Page::told(&says)
-            .providers
-            .account(Way::Internet, SENDER, &back(Errand::SignIn));
+        let refused = Page::told(&says).providers.account(
+            Way::Internet,
+            SENDER,
+            &back(Errand::SignIn),
+        );
         assert!(
             matches!(&refused, Err(ProviderError::Claim { claim, .. }) if *claim == is),
             "{refused:?}"
@@ -304,7 +377,10 @@ fn an_account_counts_only_in_an_answer_to_this_page_and_this_sign_in() {
 /// can read; or take a missing nonce where the settings say that the provider sends one.
 #[test]
 fn another_way_back_an_open_secret_and_an_answer_without_a_shape_are_refused() {
-    let mut page = Page::told(&Says { nonce: None, ..says() });
+    let mut page = Page::told(&Says {
+        nonce: None,
+        ..says()
+    });
     let mut other = back(Errand::SignIn);
     other.state = pass("d");
     let refused = page.providers.account(Way::Internet, SENDER, &other);
@@ -319,18 +395,32 @@ fn another_way_back_an_open_secret_and_an_answer_without_a_shape_are_refused() {
 
     let secret = page.providers.secrets.join("mail");
     fs::set_permissions(&secret, Permissions::from_mode(0o640)).expect("its mode");
-    let refused = page.providers.account(Way::Internet, SENDER, &back(Errand::SignIn));
-    assert!(matches!(refused, Err(ProviderError::Secret { .. })), "{refused:?}");
+    let refused = page
+        .providers
+        .account(Way::Internet, SENDER, &back(Errand::SignIn));
+    assert!(
+        matches!(refused, Err(ProviderError::Secret { .. })),
+        "{refused:?}"
+    );
 
     page.providers.all.clear();
     let refused = page.providers.leave(Way::Inside, &id(), Errand::SignIn);
-    assert!(matches!(refused, Err(ProviderError::Unknown(_))), "{refused:?}");
+    assert!(
+        matches!(refused, Err(ProviderError::Unknown(_))),
+        "{refused:?}"
+    );
 
-    for answer in ["", "{}", r#"{"id_token": "a.b"}"#, r#"{"id_token": "e30.e30.c2ln"}"#] {
-        let refused =
-            Page::of(answer.into(), Vec::new())
-                .providers
-                .account(Way::Internet, SENDER, &back(Errand::SignIn));
+    for answer in [
+        "",
+        "{}",
+        r#"{"id_token": "a.b"}"#,
+        r#"{"id_token": "e30.e30.c2ln"}"#,
+    ] {
+        let refused = Page::of(answer.into(), Vec::new()).providers.account(
+            Way::Internet,
+            SENDER,
+            &back(Errand::SignIn),
+        );
         assert!(
             matches!(refused, Err(ProviderError::Unread(_))),
             "{answer}: {refused:?}"
@@ -346,7 +436,11 @@ struct Slow {
 
 impl CommandRunner for Slow {
     fn run(&self, _: &Command) -> Result<Done, RunError> {
-        self.asked.lock().expect("the asks").send(()).expect("the test waits");
+        self.asked
+            .lock()
+            .expect("the asks")
+            .send(())
+            .expect("the test waits");
         let _ = self.goes.lock().expect("the word to go on").recv();
         Ok(Done {
             program: "curl".to_owned(),
@@ -375,7 +469,8 @@ fn one_browser_an_address_and_eight_at_a_door_wait_for_a_provider() {
         let from = from.parse().expect("an address");
         providers.account(way, from, &back(Errand::SignIn))
     };
-    let busy = |way: Way, from: &str| matches!(comes(way, from), Err(ProviderError::Busy));
+    let busy =
+        |way: Way, from: &str| matches!(comes(way, from), Err(ProviderError::Busy));
     thread::scope(|scope| {
         let waits = |way: Way, from: &'static str| {
             scope.spawn(move || comes(way, from));
@@ -387,7 +482,13 @@ fn one_browser_an_address_and_eight_at_a_door_wait_for_a_provider() {
             assert!(busy(Way::Internet, from), "{from}");
         }
         waits(Way::Internet, "2001:db8:0:2::1");
-        for from in ["192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5", "192.0.2.6"] {
+        for from in [
+            "192.0.2.2",
+            "192.0.2.3",
+            "192.0.2.4",
+            "192.0.2.5",
+            "192.0.2.6",
+        ] {
             waits(Way::Internet, from);
         }
         assert!(busy(Way::Internet, "192.0.2.9"), "a ninth");
@@ -402,6 +503,10 @@ fn one_browser_an_address_and_eight_at_a_door_wait_for_a_provider() {
 #[test]
 fn a_text_that_is_no_secret_is_refused() {
     for text in ["", " \n", "two words", "s3\u{e9}", &"s".repeat(1025)] {
-        assert_eq!(text.parse::<PageSecret>().err(), Some(NotASecret), "{text:?}");
+        assert_eq!(
+            text.parse::<PageSecret>().err(),
+            Some(NotASecret),
+            "{text:?}"
+        );
     }
 }

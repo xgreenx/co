@@ -1,6 +1,9 @@
 //! Why a merge is the owner's, in the owner's words.
 
-use co_core::{Critical, HeldBy};
+use co_core::{
+    Critical,
+    HeldBy,
+};
 use co_review::plain::Plain as _;
 
 /// Break: hand on the rule's own words, or leave out the words written for a path.
@@ -17,7 +20,10 @@ fn the_owner_reads_each_reason_without_a_key_of_the_settings() {
     };
     for (why, says) in [
         (Critical::Unlisted, "GitHub doesn't list them all"),
-        (Critical::UnknownKey("nevr".into()), "Our settings have a mistake"),
+        (
+            Critical::UnknownKey("nevr".into()),
+            "Our settings have a mistake",
+        ),
         (
             Critical::UnknownImportance("high".into()),
             "Our settings have a mistake",
@@ -34,13 +40,22 @@ fn the_owner_reads_each_reason_without_a_key_of_the_settings() {
             path(HeldBy::Never, Some("it moves money")),
             "It changes src/pay.rs: it moves money. That always needs your yes.",
         ),
-        (path(HeldBy::Unnamed, None), "Changes there merge only with your yes."),
+        (
+            path(HeldBy::Unnamed, None),
+            "Changes there merge only with your yes.",
+        ),
         (
             path(HeldBy::Guard, None),
             "It changes src/pay.rs. That decides which checks run",
         ),
-        (path(HeldBy::Marked, None), "src/pay.rs. A line of it needs your yes"),
-        (path(HeldBy::Lines, None), "src/pay.rs. A line of it needs your yes"),
+        (
+            path(HeldBy::Marked, None),
+            "src/pay.rs. A line of it needs your yes",
+        ),
+        (
+            path(HeldBy::Lines, None),
+            "src/pay.rs. A line of it needs your yes",
+        ),
         (
             path(asked, None),
             "No security auditor has said that this is not critical, so",

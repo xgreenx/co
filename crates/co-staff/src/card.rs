@@ -1,30 +1,26 @@
 //! The card a standing member reads at start and after each compaction: its role card at main's head, its loop, and
 //! its persona when it has one.
 
-use std::fmt;
+use co_core::{
+    Build,
+    CompanyRoles,
+    ConfigError,
+    MANAGER,
+};
+use co_roles::roles::{
+    Part,
+    Templates,
+};
+use co_store::{
+    called::called,
+    roster::{
+        CLAUDE,
+        Member,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::{Build, CompanyRoles, ConfigError, MANAGER, Never};
-use co_roles::roles::{Part, Templates};
-use co_store::called::called;
-use co_store::roster::{CLAUDE, Member};
-
-/// The words a free row's offer opens with when it cites a decision the owner took within [`ASKED_HOURS`].
-pub const RECENT_ASK: RecentAsk = RecentAsk;
-
-/// [`RECENT_ASK`], printed with the owner's name.
-#[derive(Clone, Copy, Debug)]
-pub struct RecentAsk;
-
-impl fmt::Display for RecentAsk {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{OWNER}'s recent ask")
-    }
-}
-
-/// How recently the owner took a decision for a free row citing it to go first: a day, so one taken late on a UTC day
-/// keeps its place past midnight.
-pub const ASKED_HOURS: u32 = 24;
+/// How a Claude member gets its messages.
+const BROUGHT: &str = "Company messages come with their text, beside a prompt or with a tool result, and count as read";
 
 /// A standing member's card, with what the build's tables say of its role.
 #[derive(Clone, Debug)]
@@ -45,13 +41,12 @@ impl<'m> Card<'m> {
     /// `limits.toml`.
     pub fn of(member: &'m Member, build: &Build) -> Result<Card<'m>, ConfigError> {
         let position = CompanyRoles::position_of(&member.role);
-        let limits = build.limits()?;
-        let seatless = limits.of(&member.name).find(|limit| limit.never == Never::Reviews);
         Ok(Card {
             member,
             briefed: build.briefed(&member.role)?,
-            seat: member.harness == CLAUDE && build.seats()?.iter().any(|seat| seat == position),
-            seatless: seatless.map(ToString::to_string),
+            seat: member.harness == CLAUDE
+                && build.seats()?.iter().any(|seat| seat == position),
+            seatless: build.seatless(&member.name)?.map(|limit| limit.to_string()),
             templates: Templates::of(build),
         })
     }
@@ -64,15 +59,72 @@ impl<'m> Card<'m> {
     /// The card at `pin`, main's head, naming `co` as the command the member runs; a wake's loop has no wait, since
     /// the wake ends with its turn.
     pub fn text(&self, pin: &str, co: &str, in_wake: bool) -> String {
-        let (card, step) = match self.briefed {
-            true => (self.contractor(pin, co, in_wake), Part::ANGLE),
-            false => (self.standing(pin, co, in_wake), Part::PERSONA),
+        let (part, act, step) = match self.briefed {
+            true => (
+                Part::CONTRACTOR,
+                format!(
+                    "run what each ask names, and report with `{co} msg send {manager} --body-file <file>`; the \
+                     {manager} is the only member you message",
+                    manager = called(MANAGER)
+                ),
+                Part::ANGLE,
+            ),
+            false => (
+                Part::STANDING,
+                format!(
+                    "do the work each message asks, answer its sender with `{co} msg send <sender> --re <id> \
+                     --body-file -`, adding `--notice` when nothing waits on it and `--ask` when it asks something or \
+                     gives new work, or with `{co} msg taken <id>` alone when you have no more to say than that you \
+                     have it; an answer to your own message needs none back"
+                ),
+                Part::PERSONA,
+            ),
         };
+        let (run, idle) = self.waits(co, &act, in_wake);
+        let read = self.read(pin, co);
+        let role = called(&self.member.role).to_string();
+        let skills = self.skills();
+        let stop = self.part(Part::STOP, &[("co", co)]);
+        let standing = (!self.briefed).then(|| {
+            (
+                self.part(Part::LOAD, &[]),
+                self.review(co),
+                self.part(Part::TAGS, &[]),
+                self.part(Part::COMPONENTS, &[]),
+                self.take(co),
+            )
+        });
+        let mut values = vec![
+            ("name", self.member.name.as_str()),
+            ("role", &role),
+            ("read", &read),
+            ("run", &run),
+            ("skills", &skills),
+            ("idle", &idle),
+            ("stop", &stop),
+        ];
+        if let Some((load, review, tags, components, take)) = &standing {
+            values.extend([
+                ("co", co),
+                ("load", load.as_str()),
+                ("review", review.as_str()),
+                ("tags", tags.as_str()),
+                ("components", components.as_str()),
+                ("take", take.as_str()),
+            ]);
+        }
+        let card = self.frame(part, &values, &read, &run);
         let persona = &self.member.persona;
         match persona.is_empty() {
             true => card,
             false => card + &self.line(step, &[("persona", persona)]),
         }
+    }
+
+    /// What the member reads after its card where a compaction shortened its conversation; empty where the checkout's
+    /// file cannot be read, which `co settings check` tells.
+    pub fn compacted(&self) -> String {
+        self.line(Part::COMPACTED, &[])
     }
 
     /// `part` as whole lines of the card.
@@ -84,63 +136,17 @@ impl<'m> Card<'m> {
     }
 
     /// `part`, the card's frame, or its first two steps alone where the frame cannot be read.
-    fn frame(&self, part: Part, values: &[(&str, &str)], read: &str, run: &str) -> String {
+    fn frame(
+        &self,
+        part: Part,
+        values: &[(&str, &str)],
+        read: &str,
+        run: &str,
+    ) -> String {
         match self.line(part, values) {
             frame if frame.is_empty() => format!("{read}2. {run}\n"),
             frame => frame,
         }
-    }
-
-    /// The loop of a member whose role is a company brief: it runs what each ask names and reports to the manager
-    /// alone.
-    fn contractor(&self, pin: &str, co: &str, in_wake: bool) -> String {
-        let act = format!(
-            "run what each ask names, and report with `{co} msg send {manager} --body-file <file>`; the {manager} is the \
-             only member you message",
-            manager = called(MANAGER)
-        );
-        let (run, idle) = self.waits(co, &act, in_wake);
-        let read = self.read(pin, co);
-        let role = called(&self.member.role).to_string();
-        let values = [
-            ("name", self.member.name.as_str()),
-            ("role", &role),
-            ("read", &read),
-            ("run", &run),
-            ("skills", &self.skills()),
-            ("idle", &idle),
-            ("stop", &self.part(Part::STOP, &[("co", co)])),
-        ];
-        self.frame(Part::CONTRACTOR, &values, &read, &run)
-    }
-
-    /// The loop of a member holding the owner's card.
-    fn standing(&self, pin: &str, co: &str, in_wake: bool) -> String {
-        let act = format!(
-            "do the work each message asks, answer its sender with `{co} msg send <sender> --re <id> --body-file -`, \
-             adding `--notice` when nothing waits on it and `--ask` when it asks something or gives new work, or with `{co} \
-             msg taken <id>` alone when you have no more to say than that you have it; an answer to your own message \
-             needs none back"
-        );
-        let (run, idle) = self.waits(co, &act, in_wake);
-        let read = self.read(pin, co);
-        let role = called(&self.member.role).to_string();
-        let values = [
-            ("name", self.member.name.as_str()),
-            ("role", &role),
-            ("co", co),
-            ("read", &read),
-            ("run", &run),
-            ("load", &self.part(Part::LOAD, &[])),
-            ("skills", &self.skills()),
-            ("review", &self.review(co)),
-            ("tags", &self.part(Part::TAGS, &[])),
-            ("components", &self.part(Part::COMPONENTS, &[])),
-            ("take", &self.take(co)),
-            ("idle", &idle),
-            ("stop", &self.part(Part::STOP, &[("co", co)])),
-        ];
-        self.frame(Part::STANDING, &values, &read, &run)
     }
 
     /// Step 1, which re-reads the role card at `pin`. Claude Code cuts a long command's output to a preview, so there
@@ -197,12 +203,7 @@ impl<'m> Card<'m> {
         if self.member.harness != CLAUDE {
             return "With nothing in your inbox, ".to_owned();
         }
-        let values = [
-            ("co", co),
-            ("recent_ask", &RECENT_ASK.to_string()),
-            ("hours", &ASKED_HOURS.to_string()),
-        ];
-        self.part(Part::TAKE, &values)
+        self.part(Part::TAKE, &[("co", co)])
     }
 
     /// How the member takes its messages and does what `act` says with each, and what it does with none. Claude Code's
@@ -210,20 +211,23 @@ impl<'m> Card<'m> {
     fn waits(&self, co: &str, act: &str, in_wake: bool) -> (String, String) {
         if in_wake {
             return (
-                format!("This run is a wake: run `{co} msg inbox`, {act}, then end your turn."),
+                format!(
+                    "This run is a wake: run `{co} msg inbox`, {act}, then end your turn."
+                ),
                 "end your turn: the watcher wakes you for the next message.".to_owned(),
             );
         }
         let wait = format!(
-            "Run `{co} msg wait` as a background command, with no `--timeout`: it exits on a message, while a member's \
-             notice rides with the next one. When it exits, "
+            "Run `{co} msg wait` as a background command, with no `--timeout`: where one of yours still runs, it says \
+             so and ends, and you keep that one. When it exits, "
         );
         let run = match self.member.harness == CLAUDE {
-            true => format!(
-                "Company messages come with their text, beside a prompt or with a tool result, and count as read: \
-                 {act}. {wait}run it again, and the message comes with that call."
+            true if self.briefed => format!("{BROUGHT}: {act}. {wait}run it again."),
+            // What brings a message says beside it how to answer.
+            true => format!("{BROUGHT}: do the work each asks. {wait}run it again."),
+            false => format!(
+                "{wait}run `{co} msg inbox`, {act}, then run `{co} msg wait` again."
             ),
-            false => format!("{wait}run `{co} msg inbox`, {act}, then run `{co} msg wait` again."),
         };
         (
             run,

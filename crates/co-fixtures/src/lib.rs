@@ -5,7 +5,11 @@
 #![deny(missing_docs)]
 
 #[cfg(feature = "test-helpers")]
+mod any_system;
+#[cfg(feature = "test-helpers")]
 pub mod clock;
+#[cfg(feature = "test-helpers")]
+pub mod cost;
 #[cfg(feature = "test-helpers")]
 pub mod crowded;
 #[cfg(feature = "test-helpers")]
@@ -23,6 +27,8 @@ pub mod logs;
 #[cfg(feature = "test-helpers")]
 mod names;
 #[cfg(feature = "test-helpers")]
+pub mod orders;
+#[cfg(feature = "test-helpers")]
 mod prepared;
 #[cfg(feature = "test-helpers")]
 mod program;
@@ -31,6 +37,7 @@ pub mod renamed;
 #[cfg(feature = "test-helpers")]
 pub mod roles;
 #[cfg(feature = "test-helpers")]
+pub mod settings;
 pub mod staff;
 #[cfg(feature = "test-helpers")]
 pub mod store;
@@ -42,11 +49,16 @@ pub mod tasks;
 pub mod transcript;
 
 #[cfg(feature = "test-helpers")]
+pub use any_system::AnySystem;
+#[cfg(feature = "test-helpers")]
 pub use exits::ExitsWithin;
 #[cfg(feature = "test-helpers")]
 pub use helper::Helper;
 #[cfg(feature = "test-helpers")]
-pub use names::{company_session, member_name};
+pub use names::{
+    company_session,
+    member_name,
+};
 #[cfg(feature = "test-helpers")]
 pub use prepared::Prepared;
 #[cfg(feature = "test-helpers")]

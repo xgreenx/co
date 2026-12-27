@@ -1,3 +1,10 @@
+# The questions about calls to other services: which lines of which languages are such a call, and what each kind of
+# call is asked.
+# `co pr link` prints them for the author, who answers with `--answers`, and one reviewer judges the answers in the
+# findings of `co verdict`.
+# `mode` is `off`, `told`, which refuses nothing, or `held`, where an approve and the merge wait for them.
+# Without the file, nobody is asked.
+
 # The questions about calls to other services: `co pr link` asks the author, one reviewer judges the answers.
 # `off` asks nothing, `told` prints the questions, `held` also refuses an approve without the answers.
 mode = "off"
