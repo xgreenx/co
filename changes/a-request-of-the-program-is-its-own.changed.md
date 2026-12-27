@@ -1,1 +1,0 @@
-- **A call to review a request that `co` opened itself** no longer says that it is from outside the company.
