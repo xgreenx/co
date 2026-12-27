@@ -19,6 +19,7 @@ use co_core::{
     RoleNames,
     SessionRecord,
     SessionRecords,
+    SettingsStamp,
     StaffLimits,
     StaffList,
     Wakes,
@@ -28,17 +29,20 @@ use co_fixtures::{
     member_name,
     settings::settings,
 };
-use co_messages::messages::{
-    mailroom::{
-        History,
-        Mailroom,
+use co_messages::{
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            MessageId,
+            Record,
+            Sent,
+        },
+        room::Room,
     },
-    record::{
-        MessageId,
-        Record,
-        Sent,
-    },
-    room::Room,
+    msg::stamps::Stamps,
 };
 use co_staff::{
     harness::Launchers,
@@ -55,6 +59,7 @@ use co_store::{
     },
     store::Store,
 };
+use jiff::Timestamp;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -126,6 +131,7 @@ impl Staff {
                 }],
                 ..StaffLimits::default()
             }),
+            stamps: Arc::new(Stamps::of(suite.root().join("settings.json"))),
         };
         Ok(Staff { standings, suite })
     }
@@ -184,6 +190,38 @@ fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
     );
     assert_eq!(json, expected);
     drop(staff.suite);
+    Ok(())
+}
+
+/// A member whose session said another stamp than the main checkout's settings have is marked, in the row and in the
+/// printed line. Break: mark one that said none yet.
+#[test]
+fn a_member_on_older_settings_is_marked() -> Outcome {
+    let staff = Staff::open()?;
+    let text = r#"{"env": {"CO_SETTINGS_STAMP": ""}}"#;
+    let now = SettingsStamp::of(text);
+    fs::write(
+        staff.suite.root().join("settings.json"),
+        now.put(text).ok_or("a place for the stamp")?,
+    )?;
+    let old = SettingsStamp::of("{}");
+    for (member, stamp) in [("dev-1", old), ("rev-1", now)] {
+        staff.standings.stamps.hear(
+            &member_name(member),
+            Some(stamp),
+            Timestamp::UNIX_EPOCH,
+        );
+    }
+    let list = staff.standings.list()?;
+    let marked: Vec<&str> = list
+        .staff
+        .iter()
+        .filter(|row| row.older_settings)
+        .map(|row| row.name.as_str())
+        .collect();
+    assert_eq!(marked, ["dev-1"]);
+    let table = list.table(&RoleNames::default());
+    assert_eq!(table.matches("older settings at its last call").count(), 1);
     Ok(())
 }
 

@@ -727,6 +727,7 @@ pub(crate) fn standing(session: &str, role: &str) -> StaffRow {
         unread: 0,
         woke: None,
         limits: Vec::new(),
+        older_settings: false,
     }
 }
 
