@@ -636,6 +636,7 @@ impl Cli {
                         | RunCommand::Again(_)
                         | RunCommand::Stop(_)
                 )
+                | Area::Callers(CallersArgs::Make(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })

@@ -4,7 +4,10 @@
 use std::{
     error::Error,
     fs,
-    io::ErrorKind,
+    io::{
+        self,
+        ErrorKind,
+    },
     net::TcpListener,
     os::unix::{
         fs::{
@@ -18,6 +21,7 @@ use std::{
         PathBuf,
     },
     process::Command,
+    slice,
     sync::Mutex,
     time::{
         Duration,
@@ -44,7 +48,9 @@ use co_fixtures::github::Repo as _;
 use co_sys::{
     Bytes,
     Process,
+    Size,
 };
+use serde::Deserialize;
 use tempfile::TempDir;
 
 use crate::compiled::Written as _;
@@ -260,6 +266,62 @@ pub fn {long}() -> u8 {{
     assert!(index.contains("\"name\":\"calls\""), "{index}");
     assert!(index.contains(&"a".repeat(200)), "{index}");
     assert!(!index.contains(&long), "{index}");
+    Ok(())
+}
+
+/// What the test below reads of an index.
+#[derive(Deserialize)]
+struct Items {
+    items: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    name: String,
+    callers: Vec<Caller>,
+}
+
+/// A caller, by its place among the items.
+#[derive(Deserialize)]
+struct Caller {
+    by: usize,
+}
+
+/// A whole workspace, with the time and the memory of each step and the size of what is kept told on standard error.
+/// Break: refuse what a build script or a macro of a usual dependency needs.
+#[test]
+#[ignore = "compiles this repository and all its dependencies, which takes minutes"]
+fn this_repository_compiles_in_the_fence() -> Outcome {
+    tracing_subscriber::fmt()
+        .with_env_filter("info")
+        .with_writer(io::stderr)
+        .init();
+    let clone =
+        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).canonicalize()?;
+    let kept = tempfile::tempdir()?;
+    let kept = kept.path().canonicalize()?;
+    let build = Build {
+        clone: &clone,
+        folder: &kept,
+        program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+        whose: Whose::Fenced(Bounds {
+            time: Duration::from_secs(30 * 60),
+            memory: Bytes(8 * Bytes::GB),
+            processes: 256,
+            folder: Bytes(12 * Bytes::GB),
+        }),
+    };
+    let index = build.index(&clone.head().parse()?, &System::default())?;
+    let size = Bytes(Size::of(slice::from_ref(&kept))?);
+    tracing::info!(%size, "what is kept");
+    let Items { items } = serde_json::from_slice(&index.written()?)?;
+    let called = items.iter().find(|item| item.name.ends_with("of_compiled"));
+    let callers = called.ok_or("it is not in the index")?.callers.iter();
+    let callers: Vec<_> = callers.map(|caller| &items[caller.by].name).collect();
+    assert!(
+        callers.iter().any(|name| name.contains("write_compiled")),
+        "{callers:?}"
+    );
     Ok(())
 }
 

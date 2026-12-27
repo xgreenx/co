@@ -440,6 +440,7 @@ dependencies = [
  "co-sys",
  "flate2",
  "heck",
+ "jiff 0.2.46",
  "proc-macro2",
  "quote",
  "rustix",
@@ -449,6 +450,8 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

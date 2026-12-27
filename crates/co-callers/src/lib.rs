@@ -77,6 +77,7 @@ pub use reaches::{
 };
 pub use scip::NotScip;
 pub use shelf::{
+    Missing,
     Shelf,
     ShelfError,
     TraceShelf,

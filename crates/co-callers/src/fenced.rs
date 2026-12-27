@@ -322,6 +322,7 @@ impl CommandRunner for Steps<'_> {
             .then(|| self.fenced.variables.words());
         let argv = [program]
             .into_iter()
+            .chain(words.next())
             .chain(variables.into_iter().flatten())
             .chain(words);
         let done = self.runs.run(&command.clone().with_argv(argv))?;

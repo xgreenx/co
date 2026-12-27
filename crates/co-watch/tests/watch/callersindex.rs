@@ -6,8 +6,16 @@ use std::{
         BTreeSet,
     },
     fs,
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        Mutex,
+    },
     time::Duration,
 };
 
@@ -19,7 +27,6 @@ use co_callers::{
     Traces,
 };
 use co_core::{
-    At,
     Build,
     PullRequestRef,
     Repo,
@@ -30,32 +37,28 @@ use co_fixtures::github::{
     Repo as _,
 };
 use co_github::{
-    Conclusion,
     FetchLogin,
     Mirror,
     Mirrors,
     Source,
-    WorkflowRun,
 };
 use co_watch::{
     callersindex::{
         CallersIndex,
-        CallersIndexError,
+        Compiles,
         IndexNews,
+        KeepsNothing,
+        Main,
         Reviewed,
         UnderReview,
-        Without,
     },
     duty::Duty as _,
     event::GitHubEvent,
     hook::Kind,
     prs::Hears as _,
-    standings::OpenRequests,
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
-
-use crate::moves::room;
 
 /// The requests under review.
 struct Open(Vec<UnderReview>);
@@ -73,8 +76,58 @@ impl Reviewed for Open {
     }
 }
 
-/// A folder of indexes, and the runs that GitHub lists.
+/// A compiler that notes what it is asked for.
+#[derive(Clone, Default)]
+struct Noted(Arc<Mutex<Given>>);
+
+#[derive(Default)]
+struct Given {
+    busy: bool,
+    /// Why it makes no index.
+    refuses: Option<String>,
+    /// What stands in each index that it makes.
+    items: String,
+    /// The first letters of each commit it was asked for, with its repository.
+    asked: Vec<(String, String)>,
+    /// The repositories whose builds alone it was last told to keep.
+    kept: Option<BTreeSet<Repo>>,
+}
+
+impl Noted {
+    fn set(&self, change: impl FnOnce(&mut Given)) {
+        change(&mut self.0.lock().expect("it"));
+    }
+
+    fn asked(&self) -> Vec<(String, String)> {
+        self.0.lock().expect("it").asked.clone()
+    }
+}
+
+impl Compiles for Noted {
+    fn is_busy(&self) -> bool {
+        self.0.lock().expect("it").busy
+    }
+
+    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String> {
+        // The copy holds the commit.
+        copy.to_owned().run(&["cat-file", "-e", commit.as_str()]);
+        let mut given = self.0.lock().expect("it");
+        given.asked.push((repo.to_string(), commit.to_string()));
+        match &given.refuses {
+            Some(why) => Err(why.clone()),
+            None => Ok(Index::read(Desk::index(commit, &given.items).as_bytes())
+                .expect("an index")),
+        }
+    }
+
+    fn keep_only(&self, repos: &BTreeSet<Repo>) {
+        self.set(|given| given.kept = Some(repos.clone()));
+    }
+}
+
+/// A folder of indexes, and the repositories they are made of.
 struct Desk {
+    compiler: Noted,
     state: TempDir,
     repo: Repo,
 }
@@ -82,6 +135,7 @@ struct Desk {
 impl Desk {
     fn new() -> Desk {
         Desk {
+            compiler: Noted::default(),
             state: tempfile::tempdir().expect("a folder"),
             repo: "o/r".parse().expect("a repository"),
         }
@@ -91,63 +145,41 @@ impl Desk {
         name.repeat(40).parse().expect("a commit")
     }
 
-    /// One pass, where GitHub lists `runs` on the main branch, each with its commit, its end and the commit its index tells of.
-    fn pass(
-        &self,
-        runs: &[(u64, &str, Conclusion, &str)],
-    ) -> Result<(), CallersIndexError> {
-        self.pass_with("push", "trunk", runs, &[])
+    /// The repository `repo` at GitHub, with one commit on its main branch.
+    fn main_of(&self, repo: &str) -> (PathBuf, Sha) {
+        let origin = self.state.path().join(format!("origin/{repo}.git"));
+        fs::create_dir_all(origin.join("src")).expect("a folder");
+        origin.init("trunk");
+        (origin.clone(), Desk::merged(&origin, 1))
     }
 
-    /// One pass, where `event` started the runs, with the `heads` under review.
-    fn pass_with(
-        &self,
-        event: &str,
-        branch: &str,
-        runs: &[(u64, &str, Conclusion, &str)],
-        heads: &[&str],
-    ) -> Result<(), CallersIndexError> {
-        let mut github = FakeGitHub::new();
-        let mut listed = Vec::new();
-        for (id, head, conclusion, told) in runs {
-            let (head, told) = (Desk::commit(head), Desk::commit(told));
-            let index = Desk::index(&told, "");
-            github
-                .run_files
-                .insert((*id, format!("callers-{head}")), index);
-            listed.push(Desk::run(*id, &head, conclusion.clone()));
-        }
-        let asked = ["o/r", "callers.yml", event, branch].map(str::to_owned);
-        github
-            .workflow_runs
-            .lock()
-            .expect("the runs")
-            .insert(asked, listed);
-        let heads: Vec<Sha> = heads.iter().map(|head| Desk::commit(head)).collect();
-        // Their traces are kept already: no repository stands behind them.
-        for head in &heads {
-            self.traces().keep(&Desk::traces_of(head)).expect("kept");
-        }
-        assert_eq!(
-            self.duty(github, &heads)
-                .pass(&mut Without::default(), Timestamp::UNIX_EPOCH)?,
-            []
-        );
-        Ok(())
+    /// The commit that has `size` give `n`.
+    fn merged(origin: &Path, n: u32) -> Sha {
+        let text = format!("fn size() {{\n    {n};\n}}\n");
+        fs::write(origin.join("src/lib.rs"), text).expect("written");
+        let origin = origin.to_owned();
+        origin.commit_all("a change").parse().expect("a commit")
     }
 
-    fn run(id: u64, head: &Sha, conclusion: Conclusion) -> WorkflowRun {
-        WorkflowRun {
-            id,
-            workflow: "callers.yml".to_owned(),
-            head: head.clone(),
-            head_repo: "o/r".to_owned(),
-            url: format!("https://github.com/o/r/actions/runs/{id}"),
-            started: At::from(Timestamp::UNIX_EPOCH),
-            changed: At::from(Timestamp::UNIX_EPOCH),
-            conclusion: Some(conclusion),
-            attempt: 1,
-        }
+    /// Makes `repos` those of a project.
+    fn project(&self, repos: &[&str]) {
+        let build = self.state.path().join("build");
+        fs::create_dir_all(&build).expect("a folder");
+        fs::write(build.join("projects.toml"), format!("shop = {repos:?}\n"))
+            .expect("written");
+    }
+
+    fn at(minutes: u64) -> Timestamp {
+        Timestamp::UNIX_EPOCH + Duration::from_secs(minutes * 60)
+    }
+
+    fn shelf(&self) -> Shelf {
+        Shelf::of(self.state.path(), &self.repo)
+    }
+
+    /// Why the newest commit has no index.
+    fn missing(&self) -> Option<String> {
+        self.shelf().missing().expect("a look").map(|one| one.why)
     }
 
     fn origin(&self) -> Source {
@@ -158,37 +190,28 @@ impl Desk {
         }
     }
 
-    /// A GitHub on which a run at commit `a` of the main branch of each of `repos` passed.
-    fn passing(repos: &[&str]) -> FakeGitHub {
-        let mut github = FakeGitHub::new();
-        let head = Desk::commit("a");
-        for (id, repo) in (1..).zip(repos) {
-            github
-                .run_files
-                .insert((id, format!("callers-{head}")), Desk::index(&head, ""));
-            let asked = [*repo, "callers.yml", "push", "trunk"].map(str::to_owned);
-            let runs = vec![WorkflowRun {
-                head_repo: (*repo).to_owned(),
-                ..Desk::run(id, &head, Conclusion::Success)
-            }];
-            github
-                .workflow_runs
-                .lock()
-                .expect("the runs")
-                .insert(asked, runs);
-        }
-        github
+    /// The duty with one request, that GitHub told at the start of a main branch called `as-it-was`.
+    fn duty_as_it_was(&self) -> CallersIndex<FakeGitHub> {
+        let head = Desk::commit("b");
+        self.traces().keep(&Desk::traces_of(&head)).expect("kept");
+        let mut duty = self.duty(FakeGitHub::new(), slice::from_ref(&head));
+        let main = Main {
+            name: "as-it-was".to_owned(),
+            asked: Desk::at(0),
+        };
+        duty.mains.insert(self.repo.clone(), main);
+        duty
     }
 
     fn duty(&self, github: FakeGitHub, heads: &[Sha]) -> CallersIndex<FakeGitHub> {
         let open = heads.iter().map(|head| UnderReview {
             pr: self.pr(),
             head: head.clone(),
-            base: "main".to_owned(),
+            base: "trunk".to_owned(),
             ours: true,
         });
         let (news, heard) = IndexNews::of();
-        news.hear(&Desk::event("o/r", "callers.yml", false));
+        drop(news);
         let build = self.state.path().join("build");
         if !build.exists() {
             fs::create_dir(&build).expect("a folder");
@@ -209,25 +232,27 @@ impl Desk {
             build: Build::at(build),
             reviewed: Arc::new(Open(open.collect())),
             heard,
+            compiler: Box::new(self.compiler.clone()),
             mains: BTreeMap::new(),
-            looked: None,
-            without: None,
+            looked: BTreeMap::new(),
+            waits: BTreeMap::new(),
+            without: BTreeMap::new(),
         }
     }
 
-    /// What GitHub tells of a run of `workflow` in `repo`, which goes on or ended.
-    fn event(repo: &str, workflow: &str, going: bool) -> GitHubEvent {
+    /// What GitHub tells of a push to `branch` of `repo`.
+    fn push(repo: &str, branch: &str) -> GitHubEvent {
         GitHubEvent {
             delivery: None,
-            kind: Kind::WorkflowRun,
+            kind: Kind::Push,
             repo: repo.parse().expect("a repository"),
             number: None,
             head: None,
             outside: None,
-            going,
+            going: false,
             change: None,
-            branch: None,
-            workflow: Some(workflow.to_owned()),
+            branch: Some(branch.to_owned()),
+            workflow: None,
             base: None,
         }
     }
@@ -240,7 +265,7 @@ impl Desk {
         TraceShelf::of(self.state.path(), &self.pr())
     }
 
-    /// The index of `commit` with `items`, as a file of a run holds it.
+    /// The index of `commit` with `items`, as it is written.
     fn index(commit: &Sha, items: &str) -> String {
         format!(
             r#"{{"commit":"{commit}","items":[{items}],"traits":[],"used":[],"test_modules":[]}}"#
@@ -253,147 +278,209 @@ impl Desk {
         );
         Traces::read(text.as_bytes()).expect("traces")
     }
-
-    /// The commits whose index is kept.
-    fn kept(&self) -> Vec<String> {
-        self.kept_in("indexes/o/r")
-    }
-
-    fn kept_in(&self, folder: &str) -> Vec<String> {
-        let Ok(files) = fs::read_dir(self.state.path().join(folder)) else {
-            return Vec::new();
-        };
-        let name = |file: fs::DirEntry| {
-            file.file_name().to_string_lossy().chars().take(1).collect()
-        };
-        let mut kept: Vec<String> =
-            files.map(|file| name(file.expect("a file"))).collect();
-        kept.sort_unstable();
-        kept
-    }
 }
 
-/// Break: take the newest run whatever its end.
+/// Breaks: build a branch; build a commit that has its index; leave out what merged since; or build it at once, minutes
+/// after the last build.
 #[test]
-fn the_index_of_the_newest_run_that_passed_is_kept() {
+fn the_newest_main_is_compiled_once() {
     let desk = Desk::new();
-    let runs = [
-        (1, "a", Conclusion::Success, "a"),
-        (2, "b", Conclusion::Success, "b"),
-        (3, "c", Conclusion::Failure, "c"),
-    ];
-    desk.pass(&runs).expect("a pass");
-    assert_eq!(desk.kept(), ["b"]);
-}
-
-/// Break: keep the file under the run's commit without a look at its own.
-#[test]
-fn an_index_of_another_commit_is_not_kept() {
-    let desk = Desk::new();
-    let failed = desk
-        .pass(&[(1, "a", Conclusion::Success, "b")])
-        .expect_err("it is another's");
-    assert!(
-        failed.to_string().contains("it is that of bbbb"),
-        "{failed}"
-    );
-    assert_eq!(desk.kept(), Vec::<String>::new());
-}
-
-/// Break: fetch the file again though its index is kept: here it would tell of another commit.
-#[test]
-fn an_index_that_is_kept_is_not_fetched_again() {
-    let desk = Desk::new();
-    desk.pass(&[(1, "a", Conclusion::Success, "a")])
-        .expect("a pass");
-    desk.pass(&[(1, "a", Conclusion::Success, "b")])
-        .expect("nothing is fetched");
-    assert_eq!(desk.kept(), ["a"]);
-}
-
-/// Break: fetch whatever run passed, or leave the index of a head that is under review no more.
-#[test]
-fn a_head_under_review_has_an_index_until_it_moves() {
-    let desk = Desk::new();
-    let branches = "indexes/o/r/branches";
-    let runs = [
-        (1, "a", Conclusion::Success, "a"),
-        (2, "b", Conclusion::Success, "b"),
-    ];
-
-    desk.pass_with("pull_request", "", &runs, &["a"])
-        .expect("a pass");
-    assert_eq!(desk.kept_in(branches), ["a"]);
-    desk.pass_with("pull_request", "", &runs, &["b"])
-        .expect("a pass");
-    assert_eq!(desk.kept_in(branches), ["b"]);
-}
-
-/// Break: take a run by its commit alone, which a fork's request can have too.
-#[test]
-fn a_run_from_a_fork_gives_no_index() {
-    let desk = Desk::new();
-    let head = Desk::commit("a");
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
     desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
-    let mut github = FakeGitHub::new();
-    let index = Desk::index(&head, "");
-    github
-        .run_files
-        .insert((1, format!("callers-{head}")), index);
-    let asked = ["o/r", "callers.yml", "pull_request", ""].map(str::to_owned);
-    let forked = WorkflowRun {
-        head_repo: "guest/r".to_owned(),
-        ..Desk::run(1, &head, Conclusion::Success)
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let mut pass = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass")
     };
-    github
-        .workflow_runs
-        .lock()
-        .expect("the runs")
-        .insert(asked, vec![forked]);
-    let mut duty = desk.duty(github, slice::from_ref(&head));
+    pass(0);
+    let second = Desk::merged(&origin, 4);
+    pass(9);
+    let made = |commit: &Sha| ("o/r".to_owned(), commit.to_string());
     assert_eq!(
-        duty.pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
-            .expect("a pass"),
-        []
+        desk.compiler.asked(),
+        [made(&first)],
+        "ten minutes after a build"
     );
-    assert_eq!(desk.kept_in("indexes/o/r/branches"), Vec::<String>::new());
+    pass(10);
+    pass(20);
+    assert_eq!(desk.compiler.asked(), [made(&first), made(&second)]);
+    Desk::merged(&origin, 2);
+    let last = Desk::merged(&origin, 3);
+    pass(29);
+    assert_eq!(desk.compiler.asked().len(), 2, "ten minutes after a look");
+    pass(30);
+    let all = [made(&first), made(&second), made(&last)];
+    assert_eq!(desk.compiler.asked(), all);
+    assert!(desk.shelf().holds(&first).expect("a look"));
+    assert!(desk.shelf().holds(&last).expect("a look"));
 }
 
-/// Break: make them of the base's index, or for a request whose head has no index.
+/// Breaks: compile beside the queue's runs at once; or never while some go on.
 #[test]
-fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
+fn a_build_waits_an_hour_for_the_queue() {
     let desk = Desk::new();
-    let origin = desk.state.path().join("origin/o/r.git");
-    fs::create_dir_all(origin.join("src")).expect("a folder");
-    origin.init("main");
-    fs::write(origin.join("src/lib.rs"), "fn size() {\n    1;\n}\n").expect("written");
-    origin.commit_all("the base");
+    desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    desk.compiler.set(|given| given.busy = true);
+    let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
+    for (minutes, asked) in [(0, 0), (30, 0), (59, 0), (60, 1)] {
+        // The request's own head is at no repository, so its traces fail.
+        let _ = duty.pass(&mut KeepsNothing, Desk::at(minutes));
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+    }
+}
+
+/// Break: count the wait of a commit that needs no build any more for the next one, which then goes beside the queue.
+#[test]
+fn a_wait_ends_with_the_need_for_its_build() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    desk.compiler.set(|given| given.busy = true);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let mut asked = |minutes| {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        desk.compiler.asked().len()
+    };
+    assert_eq!(asked(0), 0);
+    let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
+    desk.shelf().keep(&index).expect("kept");
+    assert_eq!(asked(10), 0);
+    Desk::merged(&origin, 2);
+    for (minutes, builds) in [(70, 0), (129, 0), (130, 1)] {
+        assert_eq!(asked(minutes), builds, "after {minutes}");
+    }
+}
+
+/// Break: let the commit that mends main wait out the hour of the one that broke it.
+#[test]
+fn a_newer_commit_is_compiled_within_the_hour_of_a_failed_one() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    desk.compiler
+        .set(|given| given.refuses = Some("error: no".to_owned()));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    desk.compiler.set(|given| given.refuses = None);
+    let mended = Desk::merged(&origin, 2);
+    duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
+    assert!(desk.shelf().holds(&mended).expect("a look"));
+}
+
+/// Break: fetch at each pass for a branch that is older than every index.
+#[test]
+fn a_branch_older_than_every_index_is_asked_for_once() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
     origin.run(&["checkout", "--quiet", "-b", "wider"]);
-    fs::write(origin.join("src/lib.rs"), "fn size() {\n    2;\n}\n").expect("written");
-    let head: Sha = origin.commit_all("the change").parse().expect("a commit");
+    let head = Desk::merged(&origin, 2);
     origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
+    origin.run(&["checkout", "--quiet", "trunk"]);
+    Desk::merged(&origin, 3);
 
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    assert_eq!(
-        duty.pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
-            .expect("a pass"),
-        []
-    );
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert!(!desk.traces().holds(&head).expect("a look"));
+    fs::rename(&origin, origin.with_extension("away")).expect("moved");
+    duty.pass(&mut KeepsNothing, Desk::at(1))
+        .expect("nothing is fetched again");
+}
 
+/// Requests that nobody read yet, as after the start of the daemon.
+struct Unread;
+
+impl Reviewed for Unread {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        ["o/r".parse().expect("a repository")].into()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        None
+    }
+}
+
+/// Breaks: leave what the builds of a repository out of work left; or remove any before the open requests are known.
+#[test]
+fn builds_are_kept_for_the_repositories_in_work_alone() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let kept = || desk.compiler.0.lock().expect("it").kept.clone();
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let known = mem::replace(&mut duty.reviewed, Arc::new(Unread));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!(kept(), None);
+    duty.reviewed = known;
+    duty.pass(&mut KeepsNothing, Desk::at(1)).expect("a pass");
+    assert_eq!(kept(), Some([desk.repo.clone()].into()));
+}
+
+/// Breaks: try the same commit at each look; never again; keep the reason once an index is there; or call the pass failed,
+/// which a lead would hear of.
+#[test]
+fn a_commit_that_does_not_compile_is_told_and_left_for_an_hour() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::commit("b");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    desk.compiler
+        .set(|given| given.refuses = Some("error: no".to_owned()));
+    for (minutes, asked) in [(0, 1), (10, 1), (59, 1), (60, 2)] {
+        // Each after a start of the daemon.
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+        assert_eq!(desk.missing().as_deref(), Some("error: no"));
+    }
+    desk.compiler.set(|given| given.refuses = None);
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    duty.pass(&mut KeepsNothing, Desk::at(120)).expect("a pass");
+    assert_eq!(desk.missing(), None);
+}
+
+/// Break: compile what anybody links: its build scripts run here.
+#[test]
+fn the_code_of_a_repository_of_no_project_is_never_compiled() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    desk.project(&["o/other"]);
+    let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!(desk.compiler.asked(), []);
+    assert_eq!(
+        desk.missing().as_deref(),
+        Some("the repository stands in no project of `projects.toml`")
+    );
+}
+
+/// Breaks: wait for an index of the head itself; or leave the request that waited for the first index to the next pass.
+#[test]
+fn a_request_is_traced_by_the_index_of_main() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
     let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
         "entry":["command","fit"],"tested":true,"callers":[]}"#;
-    let index = Index::read(Desk::index(&head, size).as_bytes()).expect("an index");
-    let shelf = Shelf::of(desk.state.path(), &desk.repo);
-    shelf.keep_branch(&index).expect("kept");
-    assert_eq!(
-        duty.pass(
-            &mut Without::default(),
-            Timestamp::UNIX_EPOCH + Duration::from_secs(15 * 60)
-        )
-        .expect("a pass"),
-        []
-    );
+    desk.compiler.set(|given| given.items = size.to_owned());
+    origin.run(&["checkout", "--quiet", "-b", "wider"]);
+    let head = Desk::merged(&origin, 2);
+    origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
+    origin.run(&["checkout", "--quiet", "trunk"]);
+
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     let traces = desk
         .traces()
         .newest()
@@ -402,11 +489,83 @@ fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
     assert_eq!((&traces.head, traces.count("size")), (&head, Count::All(1)));
 }
 
+/// Break: end the pass at the first repository that does not answer.
+#[test]
+fn a_repository_that_does_not_come_keeps_no_other_back() {
+    let desk = Desk::new();
+    let (_, there) = desk.main_of("p/q");
+    desk.project(&["o/r", "p/q"]);
+    let request = |repo: &str| UnderReview {
+        pr: format!("https://github.com/{repo}/pull/7")
+            .parse()
+            .expect("a request"),
+        head: Desk::commit("b"),
+        base: "trunk".to_owned(),
+        ours: true,
+    };
+    let mut duty = CallersIndex {
+        reviewed: Arc::new(Open(vec![request("o/r"), request("p/q")])),
+        ..desk.duty(FakeGitHub::new(), &[])
+    };
+    duty.pass(&mut KeepsNothing, Desk::at(0))
+        .expect_err("o/r stands nowhere");
+    assert_eq!(
+        desk.compiler.asked(),
+        [("p/q".to_owned(), there.to_string())]
+    );
+}
+
+/// Break: ask for the name that GitHub told at the start for ever.
+#[test]
+fn a_main_branch_of_another_name_is_asked_for_after_a_failure() {
+    let desk = Desk::new();
+    desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let mut duty = desk.duty_as_it_was();
+    duty.pass(&mut KeepsNothing, Desk::at(0))
+        .expect_err("no branch has that name");
+    duty.pass(&mut KeepsNothing, Desk::at(10)).expect("a pass");
+    assert_eq!(desk.compiler.asked().len(), 1);
+}
+
+/// Break: follow the branch that was the main one for as long as it is there.
+#[test]
+fn another_main_branch_is_followed_within_an_hour_while_the_old_one_stays() {
+    let desk = Desk::new();
+    let (origin, old) = desk.main_of("o/r");
+    origin.run(&["branch", "as-it-was"]);
+    let new = Desk::merged(&origin, 2);
+    desk.project(&["o/r"]);
+    let mut duty = desk.duty_as_it_was();
+    for minute in [0, 30, 60] {
+        duty.pass(&mut KeepsNothing, Desk::at(minute))
+            .expect("a pass");
+    }
+    let asked = desk.compiler.asked();
+    assert_eq!(
+        asked
+            .into_iter()
+            .map(|(_, commit)| commit)
+            .collect::<Vec<_>>(),
+        [old.to_string(), new.to_string()]
+    );
+}
+
+/// What an older version kept between passes. Break: read a unit alone, and the duty fails at each start.
+#[test]
+fn the_record_of_an_older_version_reads() {
+    for record in [r#"["o/r"]"#, "[]", "null"] {
+        let read: KeepsNothing = serde_json::from_str(record).expect(record);
+        assert_eq!(read, KeepsNothing);
+    }
+}
+
 /// Breaks: bring none of the project's other repositories; ask for one that nobody pushed to; pass over a push to its main
 /// branch, or take one to another branch for that; or keep one for good.
 #[test]
 fn the_newest_commit_of_a_repository_beside_one_under_review_comes_after_a_push() {
     let desk = Desk::new();
+    desk.main_of("o/r");
     let scripts = desk.state.path().join("origin/o/scripts.git");
     fs::create_dir_all(&scripts).expect("a folder");
     scripts.init("trunk");
@@ -422,7 +581,7 @@ fn the_newest_commit_of_a_repository_beside_one_under_review_comes_after_a_push(
         .expect("written");
     let copy = desk.state.path().join("beside/o/scripts.git");
     assert!(!Mirror::has_newest(&copy));
-    let mut told = Without::default();
+    let mut told = KeepsNothing;
     let day = 24 * 60 * 60;
     for (n, after, pushed, there) in [
         (1, 0, None, 1),
@@ -435,11 +594,7 @@ fn the_newest_commit_of_a_repository_beside_one_under_review_comes_after_a_push(
         fs::write(scripts.join("run.sh"), format!("send {n}\n")).expect("written");
         scripts.commit_all("a script");
         if let Some(branch) = pushed {
-            news.hear(&GitHubEvent {
-                kind: Kind::Push,
-                branch: Some(branch.to_owned()),
-                ..Desk::event("o/scripts", "", false)
-            });
+            news.hear(&Desk::push("o/scripts", branch));
         }
         let now = Timestamp::UNIX_EPOCH + Duration::from_secs(after);
         duty.pass(&mut told, now).expect("a pass");
@@ -455,12 +610,13 @@ fn the_newest_commit_of_a_repository_beside_one_under_review_comes_after_a_push(
 #[test]
 fn a_repository_beside_that_does_not_come_is_asked_for_at_the_next_pass() {
     let desk = Desk::new();
+    desk.main_of("o/r");
     let head = Desk::commit("a");
     desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
     let projects = desk.state.path().join("build/projects.toml");
     fs::write(projects, "shop = [\"o/r\", \"o/scripts\"]\n").expect("written");
-    let mut told = Without::default();
+    let mut told = KeepsNothing;
     let mut pass = |seconds| {
         duty.pass(
             &mut told,
@@ -480,147 +636,9 @@ fn a_repository_beside_that_does_not_come_is_asked_for_at_the_next_pass() {
     ));
 }
 
-/// Break: take requests that are not read yet for none, as at each start of the daemon.
+/// Break: ring for no push, and the traces of a new head wait for the next look.
 #[test]
-fn the_indexes_of_branches_stay_while_the_requests_are_not_known() {
-    let desk = Desk::new();
-    let runs = [(1, "a", Conclusion::Success, "a")];
-    desk.pass_with("pull_request", "", &runs, &["a"])
-        .expect("a pass");
-    let mut starting = CallersIndex {
-        reviewed: Arc::new(OpenRequests::of(room(desk.state.path()))),
-        ..desk.duty(FakeGitHub::new(), &[])
-    };
-    assert_eq!(
-        starting
-            .pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
-            .expect("a pass"),
-        []
-    );
-    assert_eq!(desk.kept_in("indexes/o/r/branches"), ["a"]);
-}
-
-/// Break: end the pass at the first index that does not come.
-#[test]
-fn an_index_that_does_not_come_keeps_no_other_back() {
-    let desk = Desk::new();
-    let runs = [
-        (2, "b", Conclusion::Success, "c"),
-        (1, "a", Conclusion::Success, "a"),
-    ];
-    desk.pass_with("pull_request", "", &runs, &["a", "b"])
-        .expect_err("one is another commit's");
-    assert_eq!(desk.kept_in("indexes/o/r/branches"), ["a"]);
-}
-
-/// Break: take GitHub's word that there is no such workflow for a failure, which a lead would hear of.
-#[test]
-fn a_repository_without_the_workflow_has_no_index_and_no_failure() {
-    let desk = Desk::new();
-    let github = FakeGitHub::new();
-    github
-        .gone_workflows
-        .lock()
-        .expect("them")
-        .insert("callers.yml".to_owned());
-    let mut duty = desk.duty(github, &[Desk::commit("a")]);
-    let mut told = Without::default();
-    assert_eq!(
-        duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass"),
-        []
-    );
-    assert_eq!(desk.kept(), Vec::<String>::new());
-    assert_eq!(told, Without([desk.repo].into()));
-}
-
-/// Breaks: ask about each of them again after a start; or never, though the workflow came and ran.
-#[test]
-fn a_repository_without_the_workflow_is_asked_about_once_a_run_of_it_ended() {
-    let desk = Desk::new();
-    let mut duty = desk.duty(Desk::passing(&["o/r"]), &[Desk::commit("b")]);
-    let (news, heard) = IndexNews::of();
-    duty.heard = heard;
-    let mut told = Without([desk.repo.clone()].into());
-    duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
-    assert_eq!(desk.kept(), Vec::<String>::new());
-    news.hear(&Desk::event("o/r", "callers.yml", false));
-    duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
-    assert_eq!(
-        (desk.kept(), told),
-        (vec!["a".to_owned()], Without::default())
-    );
-}
-
-/// The record gives a pass what the last one that did not fail left. Break: begin from that alone, and the repository
-/// whose workflow came goes back among those without one.
-#[test]
-fn a_failure_at_one_repository_loses_nothing_learned_of_another() {
-    let desk = Desk::new();
-    let mut github = Desk::passing(&["o/r", "p/q"]);
-    let file = (2, format!("callers-{}", Desk::commit("a")));
-    github
-        .run_files
-        .insert(file, Desk::index(&Desk::commit("b"), ""));
-    let mut duty = desk.duty(github, &[]);
-    let (news, heard) = IndexNews::of();
-    duty.heard = heard;
-    for repo in ["o/r", "p/q"] {
-        news.hear(&Desk::event(repo, "callers.yml", false));
-    }
-    let record = Without([desk.repo.clone()].into());
-    for _ in 0..2 {
-        let mut told = record.clone();
-        duty.pass(&mut told, Timestamp::UNIX_EPOCH)
-            .expect_err("the index of p/q is another commit's");
-        assert_eq!(
-            (desk.kept(), told),
-            (vec!["a".to_owned()], Without::default())
-        );
-    }
-}
-
-/// Breaks: look at every repository at each run's end; or at those alone, and one whose news was lost gets no index.
-#[test]
-fn a_run_s_end_brings_a_look_at_its_own_repository() {
-    let desk = Desk::new();
-    let mut duty = desk.duty(Desk::passing(&["o/r", "p/q"]), &[Desk::commit("b")]);
-    let (news, heard) = IndexNews::of();
-    duty.heard = heard;
-    let minute = |at: i64| Timestamp::from_second(at * 60).expect("a time");
-    duty.looked = Some(minute(0));
-    news.hear(&Desk::event("p/q", "callers.yml", false));
-    let kept = |desk: &Desk| (desk.kept().len(), desk.kept_in("indexes/p/q").len());
-    let mut told = Without::default();
-    duty.pass(&mut told, minute(1)).expect("a pass");
-    assert_eq!(kept(&desk), (0, 1));
-    duty.pass(&mut told, minute(15)).expect("a pass");
-    assert_eq!(kept(&desk), (1, 1));
-}
-
-/// Break: look at the first repository alone.
-#[test]
-fn each_repository_whose_workflow_ran_has_its_index() {
-    let desk = Desk::new();
-    let mut duty = desk.duty(Desk::passing(&["o/r", "p/q"]), &[]);
-    let (news, heard) = IndexNews::of();
-    for repo in ["o/r", "p/q"] {
-        news.hear(&Desk::event(repo, "callers.yml", false));
-    }
-    duty.heard = heard;
-    assert_eq!(
-        duty.pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
-            .expect("a pass"),
-        []
-    );
-    assert_eq!(
-        (desk.kept(), desk.kept_in("indexes/p/q")),
-        (vec!["a".to_owned()], vec!["a".to_owned()])
-    );
-}
-
-/// Break: ring for a run that goes on, or for another workflow's.
-#[test]
-fn the_end_of_the_workflow_s_run_brings_the_next_pass() {
+fn a_push_brings_the_next_pass() {
     let desk = Desk::new();
     let (news, heard) = IndexNews::of();
     let duty = CallersIndex {
@@ -628,10 +646,8 @@ fn the_end_of_the_workflow_s_run_brings_the_next_pass() {
         ..desk.duty(FakeGitHub::new(), &[])
     };
     let mut bell = duty.news().expect("news").expect("a bell");
-    news.hear(&Desk::event("o/r", "callers.yml", true));
-    news.hear(&Desk::event("o/r", "ci.yml", false));
-    news.hear(&Desk::event("o/r", "callers.yml", false));
-    bell.wait().expect("the end of the run");
+    news.hear(&Desk::push("o/r", "topic"));
+    bell.wait().expect("the push");
     drop(news);
     assert!(bell.wait().is_err(), "it rang once");
 }

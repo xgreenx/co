@@ -402,7 +402,13 @@ fn a_shelf_answers_by_the_nearest_index_before_the_base() {
     let answer = shelf
         .reaches(&asked, &System::default())
         .expect("an answer");
-    assert_eq!(answer, Answer::NoIndex { base: base.clone() });
+    assert_eq!(
+        answer,
+        Answer::NoIndex {
+            base: base.clone(),
+            why: None
+        }
+    );
 
     shelf.keep(&post.index).expect("kept");
     let Answer::Reaches(reaches) = shelf
@@ -555,17 +561,6 @@ fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
         )
     );
 
-    shelf
-        .keep_branch(&post.indexed(&head, &scip()).expect("an index"))
-        .expect("kept");
-    let by_head = callers(
-        shelf
-            .reaches(&asked, &System::default())
-            .expect("an answer"),
-    );
-    assert_eq!(by_head, (head.clone(), 0, vec!["checked".into()]));
-
-    // Of a commit that main has too.
     let merged = tempfile::tempdir().expect("a folder");
     let shelf_of_main =
         Shelf::of(merged.path(), &"a/post".parse().expect("a repository"));
@@ -578,13 +573,7 @@ fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
             .reaches(&asked, &System::default())
             .expect("an answer"),
     );
-    assert_eq!(by_main, by_head);
-
-    shelf
-        .keep_branches(&[post.base.clone()].into())
-        .expect("let go");
-    assert!(!shelf.holds(&head).expect("a look"));
-    assert!(shelf.holds(&post.base).expect("a look"), "main's stays");
+    assert_eq!(by_main, (head.clone(), 0, vec!["checked".into()]));
 }
 
 /// Break: answer by an index that a member made as by one of a run.
@@ -606,7 +595,7 @@ fn an_answer_says_who_made_its_index() {
     }
 }
 
-/// Files of other forms are passed over, and go.
+/// Files of other forms are passed over, and go; so does the folder of the branches' own indexes.
 #[test]
 fn a_shelf_keeps_the_last_days_within_its_room() {
     let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
@@ -659,6 +648,9 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
             .reaches(&asked, &System::default())
             .expect("an answer");
     }
+    let branches = folder.join("branches");
+    std::fs::create_dir(&branches).expect("a folder");
+    std::fs::write(branches.join("one.2.gz"), "of a branch").expect("written");
     shelf
         .keep(&post.indexed(newest, &scip()).expect("an index"))
         .expect("kept");

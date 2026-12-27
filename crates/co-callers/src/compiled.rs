@@ -2,6 +2,8 @@
 //! commit to the next: then only the crates that a change reaches compile again.
 
 use crate::{
+    BuildError,
+    Index,
     fence::Bounds,
     fenced::{
         Fenced,
@@ -65,6 +67,9 @@ pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// The lists are there, and no index comes of them.
+    #[error(transparent)]
+    Index(#[from] BuildError),
     /// Cargo told the workspace's members in another form.
     #[error("the answer of `cargo metadata`: {0}")]
     Metadata(#[from] serde_json::Error),
@@ -85,6 +90,17 @@ pub enum CompileError {
 }
 
 impl Refuses for CompileError {}
+
+impl CompileError {
+    /// Why, in one line: of a compiler that refused the code, its first error and where.
+    pub fn sentence(&self) -> String {
+        let why = match self {
+            CompileError::Run(refused) => refused.first_error(),
+            other => other.to_string(),
+        };
+        why.lines().next().unwrap_or_default().to_owned()
+    }
+}
 
 /// What cargo says of a crate that it built or found built, among the lines of its messages.
 #[derive(Debug, Deserialize)]
@@ -282,6 +298,21 @@ impl Build<'_> {
             })
         });
         Ok(compiled)
+    }
+
+    /// The index of `commit`, which the clone holds.
+    pub fn index(
+        &self,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, CompileError> {
+        let compiled = self.run(commit, runner)?;
+        Ok(Index::of_compiled(
+            self.clone,
+            commit.clone(),
+            &compiled,
+            runner,
+        )?)
     }
 
     /// The folder of each workspace that `commit` holds, the outermost first: cargo keeps a `Cargo.lock` beside its

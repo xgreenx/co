@@ -352,7 +352,7 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 | What the project gets | Where it comes from |
 |---|---|
 | **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left | nothing to set up |
-| **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the workflow makes an index at each ready pull request and each push to the main branch, on the project's own minutes of GitHub Actions, with a token that only reads; it runs `callers.yml` and builds `co-callers`, both from `co`'s `main` |
+| **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch on its own machine, once the project stands in `projects.toml` and has an open pull request; a branch is answered by that index and its changed files |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.

@@ -1,15 +1,17 @@
-//! The index of who calls whom at the newest state of main and at the head of each request under review, which a workflow
-//! of the repository makes and `co callers of` answers from.
+//! The index of who calls whom at the newest state of main of each repository with an open request, which the daemon
+//! compiles from its own copy and `co callers` answers from. A branch is answered by that index and its changed files.
 
 use std::{
-    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
     },
     io,
     mem,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::{
         Arc,
         Mutex,
@@ -20,6 +22,7 @@ use std::{
 use co_callers::{
     Asked,
     Index,
+    Missing,
     Shelf,
     ShelfError,
     TraceShelf,
@@ -29,24 +32,22 @@ use co_core::{
     ConfigError,
     PullRequestRef,
     Repo,
-    RunRef,
     Sha,
     System,
     Whole as _,
 };
 use co_github::{
-    Conclusion,
     GitHub,
     GitHubError,
     Mirror,
     Mirrors,
-    WorkflowRun,
 };
 use co_ledger::Projects;
 use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
+    de::IgnoredAny,
 };
 use thiserror::Error;
 
@@ -66,14 +67,18 @@ use crate::{
     standings::OpenRequests,
 };
 
-/// The file of the workflow that makes it.
-const WORKFLOW: &str = "callers.yml";
-/// How often its runs are read though nobody told of one.
-const EVERY: Duration = Duration::from_secs(15 * 60);
+/// How often the main branch of each repository is looked at, and so the least time between two builds of one.
+const EVERY: Duration = Duration::from_secs(10 * 60);
+/// How long a commit that gave no index is left alone.
+const AGAIN: Duration = Duration::from_secs(60 * 60);
+/// How long a build waits for the runs of the queue before it goes beside them.
+const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
-/// The most bytes that an index may have.
-const MOST: u64 = 64 * 1024 * 1024;
+/// How long the name of a main branch stands: another branch can become the main one while the old one stays.
+const NAMED: Duration = Duration::from_secs(60 * 60);
+/// Why a repository of no project here has no index.
+const NOT_OURS: &str = "the repository stands in no project of `projects.toml`";
 
 /// A request under review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,11 +113,21 @@ impl Reviewed for OpenRequests {
     }
 }
 
-/// What tells the duty of a run of the workflow that ended.
+/// Makes the index of a commit on this machine.
+pub trait Compiles: Send {
+    /// Whether runs of the queue go on or wait here, behind which a build stands.
+    fn is_busy(&self) -> bool;
+
+    /// The index of `commit` of `repo`, which the repository at `copy` holds; else why there is none, in one sentence.
+    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String>;
+
+    /// Removes what the builds of each repository left that is none of `repos`.
+    fn keep_only(&self, repos: &BTreeSet<Repo>);
+}
+
+/// What tells the duty of a push.
 pub struct IndexNews {
     bell: Bell,
-    /// The repositories of those runs.
-    of: Arc<Mutex<BTreeSet<Repo>>>,
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
 }
 
@@ -120,8 +135,6 @@ pub struct IndexNews {
 #[derive(Clone)]
 pub struct IndexHeard {
     rung: BellNews,
-    /// The repositories whose runs ended since the last look, and those at which that look failed.
-    of: Arc<Mutex<BTreeSet<Repo>>>,
     /// The branches pushed to since the last look.
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
 }
@@ -130,39 +143,31 @@ impl IndexNews {
     /// What hears, and what the duty takes from it.
     pub fn of() -> (IndexNews, IndexHeard) {
         let (bell, rung) = Bell::hung();
-        let (of, pushed) = (Arc::new(Mutex::default()), Arc::new(Mutex::default()));
+        let pushed = Arc::new(Mutex::default());
         let heard = IndexHeard {
             rung,
-            of: Arc::clone(&of),
             pushed: Arc::clone(&pushed),
         };
-        (IndexNews { bell, of, pushed }, heard)
+        (IndexNews { bell, pushed }, heard)
     }
 }
 
 impl Hears for IndexNews {
     fn hear(&self, event: &GitHubEvent) {
-        if event.kind == Kind::WorkflowRun
-            && !event.going
-            && event.workflow.as_deref() == Some(WORKFLOW)
-        {
-            self.of.lock().whole().insert(event.repo.clone());
-            self.bell.ring();
-        }
-        // The next look is soon enough.
         if let (Kind::Push, Some(branch)) = (event.kind, &event.branch) {
             self.pushed
                 .lock()
                 .whole()
                 .insert((event.repo.clone(), branch.clone()));
+            self.bell.ring();
         }
     }
 }
 
-/// The duty: it keeps the index of the newest run on the main branch that passed, and of each head under review, for
-/// each repository that has the workflow.
+/// The duty: it keeps the index of the newest commit of the main branch, and the traces of each head under review, for
+/// each repository with an open request.
 pub struct CallersIndex<G> {
-    /// Tells the runs and gives their files.
+    /// Names the main branch of a repository.
     pub github: Arc<G>,
     /// The folder below which the indexes and the traces are kept.
     pub state: PathBuf,
@@ -174,21 +179,48 @@ pub struct CallersIndex<G> {
     pub newest: BTreeMap<Repo, Newest>,
     /// Tells which repositories make a project.
     pub build: Build,
-    /// Tells whose branches have one.
+    /// Tells whose requests are open.
     pub reviewed: Arc<dyn Reviewed>,
-    /// What tells of a run that ended.
+    /// Makes the indexes, one at a time.
+    pub compiler: Box<dyn Compiles>,
+    /// What tells of a push.
     pub heard: IndexHeard,
-    /// The main branch of each repository that has the workflow, as GitHub told it since the start.
-    pub mains: BTreeMap<Repo, String>,
-    /// When it last looked at every repository.
-    pub looked: Option<Timestamp>,
-    /// What the last pass knew at its end, since the record takes nothing from one that failed; none before the first.
-    pub without: Option<Without>,
+    /// The main branch of each repository, as GitHub told it since the start.
+    pub mains: BTreeMap<Repo, Main>,
+    /// When the main branch of each was last looked at.
+    pub looked: BTreeMap<Repo, Timestamp>,
+    /// Since when the build of each waits for the queue.
+    pub waits: BTreeMap<Repo, Timestamp>,
+    /// The heads of each that left main before its oldest index: none of so old a commit is made any more.
+    pub without: BTreeMap<Repo, BTreeSet<Untraced>>,
 }
 
-/// The repositories without the workflow, as GitHub said. One is asked about again once a run of it is heard of.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Without(pub BTreeSet<Repo>);
+/// A head that has no traces for want of an index, and the branch that it merges into.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Untraced {
+    head: Sha,
+    base: String,
+}
+
+impl Untraced {
+    fn of(request: &UnderReview) -> Untraced {
+        Untraced {
+            head: request.head.clone(),
+            base: request.base.clone(),
+        }
+    }
+}
+
+/// It keeps nothing between passes: what it knows stands beside the indexes. Whatever an older version kept is read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "IgnoredAny")]
+pub struct KeepsNothing;
+
+impl From<IgnoredAny> for KeepsNothing {
+    fn from(_: IgnoredAny) -> KeepsNothing {
+        KeepsNothing
+    }
+}
 
 /// The newest commit of a repository beside one under review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,6 +229,15 @@ pub struct Newest {
     pub main: String,
     /// When it came.
     pub came: Timestamp,
+}
+
+/// The main branch of a repository, as GitHub named it.
+#[derive(Clone, Debug)]
+pub struct Main {
+    /// Its name.
+    pub name: String,
+    /// When GitHub was asked for it.
+    pub asked: Timestamp,
 }
 
 /// The indexes of one repository.
@@ -208,7 +249,7 @@ struct Watched<'d, G> {
 /// Why no index came.
 #[derive(Debug, Error)]
 pub enum CallersIndexError {
-    /// GitHub did not tell the runs, give the file or let the commits be fetched.
+    /// GitHub did not name the main branch or let the commits be fetched.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
     /// The projects do not read.
@@ -217,64 +258,45 @@ pub enum CallersIndexError {
     /// The index was not kept.
     #[error(transparent)]
     Shelf(#[from] ShelfError),
-    /// The run's file is no index of its commit.
-    #[error("the file of {run} is no index of {head}: {why}")]
-    Other {
-        /// The run.
-        run: RunRef,
-        /// Its commit.
-        head: Sha,
-        /// What it is.
-        why: String,
-    },
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     const NAME: &'static str = "callers-index";
     const EVERY: Duration = EVERY;
-    type Told = Without;
+    /// Pushes come close together, and the first tells of all.
+    const REST: Duration = Duration::from_secs(60);
+    type Told = KeepsNothing;
     type Error = CallersIndexError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(self.heard.rung.taken())
     }
 
-    /// It looks at the repositories whose runs ended, and at all of them once in [`EVERY`]. One index that does not come
-    /// keeps none of the others back.
+    /// The traces come first, since a build takes minutes. One repository that fails keeps none of the others back.
     fn pass(
         &mut self,
-        told: &mut Without,
+        _told: &mut KeepsNothing,
         now: Timestamp,
     ) -> Result<Vec<Tell>, CallersIndexError> {
-        if let Some(without) = self.without.take() {
-            *told = without;
+        let repos = self.reviewed.repositories();
+        // While the requests are not known, neither is what no build needs any more.
+        if repos
+            .iter()
+            .any(|repo| self.reviewed.under_review(repo).is_some())
+        {
+            self.compiler.keep_only(&repos);
         }
-        let mut repos = mem::take(&mut *self.heard.of.lock().whole());
-        told.0.retain(|repo| !repos.contains(repo));
-        if self.looked.is_none_or(|at| at + EVERY <= now) {
-            let reviewed = self.reviewed.repositories();
-            // None are known for some moments after a start.
-            if !reviewed.is_empty() {
-                self.looked = Some(now);
-            }
-            repos.extend(reviewed);
-            repos.extend(self.mains.keys().cloned());
-        }
+        self.without.retain(|repo, _| repos.contains(repo));
         let mut kept = Ok(());
-        for repo in repos.difference(&told.0.clone()) {
-            match self.keep(repo) {
-                Ok(true) => {}
-                Ok(false) => {
-                    told.0.insert(repo.clone());
-                }
-                Err(error) => {
-                    self.heard.of.lock().whole().insert(repo.clone());
-                    kept = kept.and(Err(error));
-                }
-            }
+        for repo in &repos {
+            kept = kept.and(self.trace(repo));
         }
-        self.without = Some(told.clone());
-        kept.and(self.fetch_beside(now)).map(|()| Vec::new())
+        kept = kept.and(self.fetch_beside(now));
+        let projects = Projects::of(&self.build)?;
+        for repo in &repos {
+            kept = kept.and(self.keep(repo, &projects, now));
+        }
+        kept.map(|()| Vec::new())
     }
 }
 
@@ -314,19 +336,60 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(Newest { main, came: now })
     }
 
-    /// Keeps what is due of `repo`; false where it has no such workflow.
-    fn keep(&mut self, repo: &Repo) -> Result<bool, CallersIndexError> {
-        let main = match self.mains.get(repo) {
-            Some(main) => main.clone(),
-            None => self.github.repo_default_branch(repo)?,
+    /// Keeps the index of the newest commit of `repo` where it is due, and the traces that waited for it.
+    fn keep(
+        &mut self,
+        repo: &Repo,
+        projects: &Projects,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        if self.looked.get(repo).is_some_and(|at| *at + EVERY > now) {
+            return Ok(());
+        }
+        if projects.of_repo(repo).next().is_none() {
+            self.looked.insert(repo.clone(), now);
+            return Ok(self.watched(repo).lacks(None, NOT_OURS, now)?);
+        }
+        let named = self.mains.get(repo);
+        let main = match named.filter(|main| main.asked + NAMED > now) {
+            Some(main) => main.name.clone(),
+            None => {
+                let name = self.github.repo_default_branch(repo)?;
+                let main = Main {
+                    name: name.clone(),
+                    asked: now,
+                };
+                self.mains.insert(repo.clone(), main);
+                name
+            }
         };
-        let Some(runs) = self.watched(repo).passed("push", Some(&main))? else {
+        let due = self.watched(repo).due(&main, now).inspect_err(|_| {
+            // It may have another name by now: the next look asks.
             self.mains.remove(repo);
-            return Ok(false);
+        });
+        let Some(newest) = due? else {
+            self.looked.insert(repo.clone(), now);
+            self.waits.remove(repo);
+            return Ok(());
         };
-        self.mains.insert(repo.clone(), main);
-        self.watched(repo).pass(&runs)?;
-        Ok(true)
+        let since = *self.waits.entry(repo.clone()).or_insert(now);
+        if self.compiler.is_busy() && since + WAITS > now {
+            return Ok(());
+        }
+        self.waits.remove(repo);
+        self.looked.insert(repo.clone(), now);
+        if self.watched(repo).build(&newest, now)? {
+            self.trace(repo)?;
+        }
+        Ok(())
+    }
+
+    /// Keeps the traces of each request of `repo` that has none, but for the heads that no index stands before.
+    fn trace(&mut self, repo: &Repo) -> Result<(), CallersIndexError> {
+        let mut without = self.without.remove(repo).unwrap_or_default();
+        let traced = self.watched(repo).trace(&mut without);
+        self.without.insert(repo.clone(), without);
+        traced
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -335,40 +398,71 @@ impl<G: GitHub> CallersIndex<G> {
 }
 
 impl<G: GitHub> Watched<'_, G> {
-    /// Keeps what is due, where `main` are the runs on the main branch that passed.
-    fn pass(&self, main: &[WorkflowRun]) -> Result<(), CallersIndexError> {
-        let mut kept = self.keep_main(main);
-        let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
-            return kept;
-        };
-        let heads: BTreeSet<Sha> = requests
-            .iter()
-            .map(|request| request.head.clone())
-            .collect();
-        self.shelf().keep_branches(&heads)?;
-        let missing = self.missing(heads)?;
-        if !missing.is_empty() {
-            for run in self.passed("pull_request", None)?.into_iter().flatten() {
-                if missing.contains(&run.head) && !self.shelf().holds(&run.head)? {
-                    kept = kept.and(self.keep_branch(&run));
-                }
-            }
-        }
-        kept.and(self.trace(&requests))
-    }
-
     fn shelf(&self) -> Shelf {
         Shelf::of(&self.duty.state, self.repo)
     }
 
-    /// Keeps the traces of each of `requests` at a head that has its own index. One that gets none keeps none of the
-    /// others back.
-    fn trace(&self, requests: &[UnderReview]) -> Result<(), CallersIndexError> {
+    /// The newest commit of the branch `main` where it has no index and is not known to give none.
+    fn due(&self, main: &str, now: Timestamp) -> Result<Option<Sha>, CallersIndexError> {
+        let copy = self.duty.mirrors.of(self.repo);
+        copy.fetch(&[main.to_owned()].into(), &BTreeSet::new())?;
+        let newest = copy.base(main)?;
         let shelf = self.shelf();
+        let gave_none = shelf.missing()?.is_some_and(|missing| {
+            missing.commit.as_ref() == Some(&newest) && missing.at + AGAIN > now
+        });
+        Ok((!gave_none && !shelf.holds(&newest)?).then_some(newest))
+    }
+
+    /// Makes the index of `commit` and keeps it, or why there is none: says whether there is one.
+    fn build(&self, commit: &Sha, now: Timestamp) -> Result<bool, CallersIndexError> {
+        let copy = Mirrors::git_dir(&self.duty.mirrors.folder, self.repo);
+        match self.duty.compiler.index(self.repo, &copy, commit) {
+            Ok(index) => {
+                self.shelf().keep(&index)?;
+                Ok(true)
+            }
+            Err(why) => {
+                tracing::warn!(repo = %self.repo, %commit, why, "no index of callers");
+                self.lacks(Some(commit), &why, now)?;
+                Ok(false)
+            }
+        }
+    }
+
+    /// Keeps `why` there is no index of `commit`, or of any where it names none.
+    fn lacks(
+        &self,
+        commit: Option<&Sha>,
+        why: &str,
+        now: Timestamp,
+    ) -> Result<(), ShelfError> {
+        self.shelf().keep_missing(&Missing {
+            commit: commit.cloned(),
+            at: now,
+            why: why.to_owned(),
+        })
+    }
+
+    /// Keeps the traces of each request under review at its head, by the nearest index before it. One that gets none keeps
+    /// none of the others back. The heads `without` an index before them are left alone, and those found so join them.
+    fn trace(&self, without: &mut BTreeSet<Untraced>) -> Result<(), CallersIndexError> {
+        let shelf = self.shelf();
+        let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
+            return Ok(());
+        };
+        if shelf.is_empty()? {
+            return Ok(());
+        }
+        let open: BTreeSet<_> = requests.iter().map(Untraced::of).collect();
+        without.retain(|head| open.contains(head));
         let mut due = Vec::new();
-        for request in requests {
+        for request in &requests {
+            if without.contains(&Untraced::of(request)) {
+                continue;
+            }
             let traces = TraceShelf::of(&self.duty.state, &request.pr);
-            if shelf.holds(&request.head)? && !traces.holds(&request.head)? {
+            if !traces.holds(&request.head)? {
                 due.push((request, traces));
             }
         }
@@ -386,98 +480,33 @@ impl<G: GitHub> Watched<'_, G> {
         )?;
         let mut kept = Ok(());
         for (request, traces) in &due {
-            kept = kept.and(self.trace_one(&shelf, &copy, request, traces));
+            match self.trace_one(&shelf, &copy, request, traces) {
+                Ok(true) => {}
+                Ok(false) => drop(without.insert(Untraced::of(request))),
+                Err(error) => kept = kept.and(Err(error)),
+            }
         }
         kept
     }
 
+    /// Keeps the traces of `request`; says whether an index stands before it.
     fn trace_one(
         &self,
         shelf: &Shelf,
         copy: &Mirror<'_>,
         request: &UnderReview,
         kept: &TraceShelf,
-    ) -> Result<(), CallersIndexError> {
+    ) -> Result<bool, CallersIndexError> {
         let head = request.head.clone();
         let Some(base) = copy.fork(&copy.base(&request.base)?, &head)? else {
-            return Ok(());
+            return Ok(false);
         };
         let clone = copy.git_dir();
         let asked = Asked { clone, base, head };
-        if let Some(traces) = shelf.traces(&asked, &System::default())? {
-            kept.keep(&traces)?;
+        let traces = shelf.traces(&asked, &System::default())?;
+        if let Some(traces) = &traces {
+            kept.keep(traces)?;
         }
-        Ok(())
-    }
-
-    fn keep_main(&self, passed: &[WorkflowRun]) -> Result<(), CallersIndexError> {
-        if let Some(newest) = passed.first()
-            && !self.shelf().holds(&newest.head)?
-        {
-            self.shelf().keep(&self.index(newest)?)?;
-        }
-        Ok(())
-    }
-
-    fn keep_branch(&self, run: &WorkflowRun) -> Result<(), CallersIndexError> {
-        Ok(self.shelf().keep_branch(&self.index(run)?)?)
-    }
-
-    /// Those of `heads` that have no index yet.
-    fn missing(&self, heads: BTreeSet<Sha>) -> Result<BTreeSet<Sha>, ShelfError> {
-        let mut missing = BTreeSet::new();
-        for head in heads {
-            if !self.shelf().holds(&head)? {
-                missing.insert(head);
-            }
-        }
-        Ok(missing)
-    }
-
-    /// The runs of the workflow that `event` started from the repository itself and that passed, the newest first; none
-    /// where the repository has no such workflow.
-    fn passed(
-        &self,
-        event: &str,
-        branch: Option<&str>,
-    ) -> Result<Option<Vec<WorkflowRun>>, GitHubError> {
-        let mut runs = match self.duty.github.runs(self.repo, WORKFLOW, event, branch) {
-            Err(error @ (GitHubError::Failed { .. } | GitHubError::Refused { .. }))
-                if error.answered() =>
-            {
-                tracing::info!(repo = %self.repo, %error, "no workflow makes an index of callers");
-                return Ok(None);
-            }
-            runs => runs?,
-        };
-        // A fork's request can have the same head.
-        runs.retain(|run| {
-            run.conclusion == Some(Conclusion::Success)
-                && run.head_repo == self.repo.as_str()
-        });
-        runs.sort_by_key(|run| Reverse(run.id));
-        Ok(Some(runs))
-    }
-
-    /// The index that `made` has made of its commit.
-    fn index(&self, made: &WorkflowRun) -> Result<Index, CallersIndexError> {
-        let run = RunRef {
-            repo: self.repo.clone(),
-            id: made.id,
-        };
-        let text =
-            self.duty
-                .github
-                .run_file(&run, &format!("callers-{}", made.head), MOST)?;
-        let why = match Index::read(text.as_bytes()) {
-            Ok(index) if *index.commit() == made.head => return Ok(index),
-            Ok(index) => format!("it is that of {}", index.commit()),
-            Err(error) => error.to_string(),
-        };
-        Err(CallersIndexError::Other {
-            run,
-            head: made.head.clone(),
-            why,
-        })
+        Ok(traces.is_some())
     }
 }

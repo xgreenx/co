@@ -137,7 +137,8 @@ impl World {
     }
 }
 
-/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder.
+/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder; or promise an index to a branch
+/// that is older than each.
 #[test]
 fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     let world = World::new()?;
@@ -150,7 +151,7 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
 
     let refused = world.co(&["of"])?;
     assert_eq!(refused.code, Some(1), "{refused}");
-    assert!(refused.stderr.contains("there is no index of"), "{refused}");
+    assert!(refused.stderr.contains("no call paths at"), "{refused}");
 
     // An indexer that found nothing writes nothing.
     fs::write(world.folder.path().join("empty.scip"), "")?;
@@ -171,7 +172,20 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
         format!("fresh, src/main.rs:3\n  {OPEN}\nBy the index of {short}{OWN}.\n{GAP}");
     assert_eq!(named.stdout, expected, "{named}");
     let other = world.co_as("local_other", &["of"])?;
-    assert!(other.stderr.contains("there is no index of"), "{other}");
+    assert!(other.stderr.contains("no call paths at"), "{other}");
+
+    // The daemon's oldest index is of a commit after this one.
+    let index = format!(
+        r#"{{"commit":"{}","items":[],"traits":[],"used":[],"test_modules":[]}}"#,
+        "c".repeat(40)
+    );
+    Shelf::of(&world.state()?, &"acme/station".parse()?)
+        .keep(&Index::read(index.as_bytes())?)?;
+    let older = world.co_as("local_other", &["of"])?;
+    assert!(
+        older.stderr.contains("merge the main branch into it"),
+        "{older}"
+    );
     Ok(())
 }
 
@@ -490,7 +504,7 @@ fn a_change_is_counted_from_the_main_branch_that_origin_names() -> Outcome {
         // Without an index each of these names the commit that it counts from.
         for asks in ["of", "traces"] {
             let told = world.co(&[asks])?;
-            let from = format!("there is no index of {}", &world.base[..7]);
+            let from = format!("no call paths at {}", &world.base[..7]);
             assert!(told.stderr.contains(&from), "{branch}, {asks}: {told}");
         }
     }
