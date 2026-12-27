@@ -30,7 +30,6 @@ use std::{
     sync::{
         Mutex,
         OnceLock,
-        PoisonError,
         mpsc,
     },
     thread,
@@ -64,7 +63,10 @@ use super::{
         Say,
     },
 };
-use crate::refusal::Refuses;
+use crate::{
+    Whole as _,
+    refusal::Refuses,
+};
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -467,8 +469,7 @@ impl System {
             };
             child.fd_mappings(vec![mapping]).map_err(io::Error::other)?;
         }
-        let alone = cfg!(target_os = "macos")
-            .then(|| STARTS.lock().unwrap_or_else(PoisonError::into_inner));
+        let alone = cfg!(target_os = "macos").then(|| STARTS.lock().whole());
         let started = child.spawn();
         drop(alone);
         started

@@ -19,10 +19,7 @@ use std::{
     },
     path::Path,
     process::Command as Spawn,
-    sync::{
-        Barrier,
-        mpsc,
-    },
+    sync::mpsc,
     thread,
     time::{
         Duration,
@@ -169,41 +166,30 @@ fn of_a_guests_output_the_first_part_is_kept() {
     assert_eq!(done.stderr, b"end\n");
 }
 
-/// Each `cat` ends at the end of its input, though a program that stays starts at the same moment. Break: let commands start
-/// side by side on macOS, and one that stays holds the input of a `cat` open.
+/// A command holds no pipe of one that starts beside it, whose input would else stay open. Break: let commands start side by
+/// side on macOS.
 #[test]
-fn an_input_ends_while_others_start_and_stay() {
-    const PAIRS: usize = 32;
-    let folder = tempfile::tempdir().expect("a folder");
-    let argv = |line: &str| ["/bin/sh", "-c", line].map(str::to_owned);
-    let start = Barrier::new(2 * PAIRS);
-    let ran: Vec<_> = thread::scope(|scope| {
-        for _ in 0..PAIRS {
-            scope.spawn(|| {
-                let stays = argv("until [ -e over ]; do sleep 0.05; done");
-                let stays = Command::new(stays, Duration::from_secs(60)).cwd(&folder);
-                start.wait();
-                System::default().run(&stays).expect("it stays to the end");
-            });
-        }
-        let cats: Vec<_> = (0..PAIRS)
-            .map(|_| {
-                scope.spawn(|| {
-                    let cat = Command::new(argv("exec cat"), Duration::from_secs(20));
-                    start.wait();
-                    System::default().run(&cat.input("all of it"))
-                })
-            })
+fn commands_that_start_side_by_side_hold_nothing_of_each_other() {
+    let open = || {
+        let list = ["/bin/ls", "/dev/fd"].map(str::to_owned);
+        let list = Command::new(list, Duration::from_secs(20)).input("a word");
+        let done = System::default().run(&list).expect("it lists them");
+        String::from_utf8(done.stdout).expect("numbers")
+    };
+    let alone = open();
+
+    let beside: Vec<_> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..16)
+            .map(|_| scope.spawn(|| (0..40).map(|_| open()).collect::<Vec<_>>()))
             .collect();
-        let ran = cats.into_iter().map(|cat| cat.join().expect("no panic"));
-        let ran = ran.collect();
-        File::create(folder.path().join("over")).expect("the end");
-        ran
+        let each = threads
+            .into_iter()
+            .map(|thread| thread.join().expect("no panic"));
+        each.flatten().collect()
     });
 
-    for done in ran {
-        assert_eq!(done.expect("its input ended").stdout, b"all of it");
-    }
+    let more = beside.iter().filter(|open| **open != alone).count();
+    assert_eq!(more, 0, "of {} with more than {alone:?}", beside.len());
 }
 
 /// A command that ends within its deadline gives its output and exit code.
