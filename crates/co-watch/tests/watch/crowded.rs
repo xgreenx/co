@@ -147,7 +147,6 @@ pub(crate) fn open(n: u64, file: &str) -> OpenPull {
         lines: 1,
         files: vec![file.to_owned()],
         commits: Vec::new(),
-        passed: None,
     }
 }
 
@@ -301,13 +300,9 @@ impl Crowding {
         }
     }
 
-    /// The GitHub that shows `requests`, with the checks of those that passed.
+    /// The GitHub that shows `requests`.
     fn github(requests: Vec<OpenPull>) -> FakeGitHub {
         let mut github = FakeGitHub::default();
-        for one in requests.iter().filter(|one| one.passed.is_some()) {
-            let ci = ci_at(HEAD, Some(RollupState::Success), &one.branch, "main");
-            github.ci.insert(one.pr.to_string(), ci);
-        }
         github.open_in.insert(REPO.to_owned(), requests);
         github.hidden.insert(HIDDEN.parse().expect("a repository"));
         github
@@ -372,8 +367,8 @@ impl Crowding {
     }
 }
 
-/// Breaks: count a draft whose tests did not pass, or just now, a fork's or a stranger's; pass over one that is finished;
-/// refuse at one more than the setting; or let one in past the number that says why it stands alone.
+/// Breaks: count a draft, a fork's or a stranger's; refuse at one more than the setting; or let one in past the number that
+/// says why it stands alone.
 #[test]
 fn a_further_request_waits_while_as_many_as_may_be_are_done() {
     let first = open(5, "a.rs");
@@ -382,21 +377,12 @@ fn a_further_request_waits_while_as_many_as_may_be_are_done() {
         crowding.judge.refused(None, &["b.rs"], text).is_some()
     };
     let second = open(12, "b.rs");
-    let draft = |passed: Option<&str>| OpenPull {
+    assert!(refused(second.clone(), ""));
+    let draft = OpenPull {
         draft: true,
-        passed: passed.map(|at| at.parse().expect("a time")),
         ..second.clone()
     };
-    assert!(refused(second.clone(), ""));
-    assert!(
-        refused(draft(Some("2026-12-17T09:54:00+00:00")), ""),
-        "nobody pushed for eleven minutes"
-    );
-    assert!(
-        !refused(draft(Some("2026-12-17T09:56:00+00:00")), ""),
-        "pushed nine minutes ago"
-    );
-    assert!(!refused(draft(None), ""));
+    assert!(!refused(draft, ""), "a draft takes no place");
     let fork = OpenPull {
         fork: true,
         ..second.clone()
@@ -413,7 +399,7 @@ fn a_further_request_waits_while_as_many_as_may_be_are_done() {
     );
 }
 
-/// Breaks: count a design that is ready or finished; refuse one while as many changes as may be are done; or take a change
+/// Breaks: count a design that is ready; refuse one while as many changes as may be are done; or take a change
 /// that holds a design beside its code for one.
 #[test]
 fn a_design_takes_no_place_among_the_changes() {
@@ -1227,7 +1213,6 @@ fn no_change_is_sent_into_a_large_request() {
 #[test]
 fn a_request_made_a_draft_again_gives_its_place_to_the_next() {
     let ready = OpenPull {
-        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
         commits: vec!["b".repeat(40).parse().expect("a commit")],
         ..open(12, "b.rs")
     };
@@ -1639,7 +1624,6 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
 
     let aside = OpenPull {
         draft: true,
-        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
         ..open(12, "b.rs")
     };
     crowding.has(vec![open(5, "a.rs"), aside]);
@@ -1651,7 +1635,7 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
     );
     assert!(
         asks(&crowding, "sign", LAST).is_some(),
-        "the draft counts for the others"
+        "the free place is kept for `oven`"
     );
 }
 
@@ -1662,7 +1646,6 @@ fn a_draft_that_was_called_takes_one_place() {
     crowding.judge.0.line.join(waits(Some(URL), "change-9"));
     crowding.has(vec![OpenPull {
         draft: true,
-        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
         ..open(9, "a.rs")
     }]);
     assert!(
@@ -1681,7 +1664,6 @@ fn a_draft_that_was_called_takes_one_place() {
 fn a_draft_that_was_called_goes_in_past_another_in_line() {
     let draft = |n, file: &str| OpenPull {
         draft: true,
-        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
         ..open(n, file)
     };
     let mut crowding =
@@ -2180,7 +2162,6 @@ fn the_nearest_shares_files_then_folders_and_takes_others_in() {
     assert_eq!(nearest(&[none.clone(), folders]), Some(5));
     let draft = OpenPull {
         draft: true,
-        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
         ..open(3, "net/a.rs")
     };
     assert_eq!(nearest(&[draft, file.clone(), none.clone()]), Some(12));
@@ -2387,7 +2368,7 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
 
 /// Breaks, one for each line: say of one that conflicts, whose reviewer asks for changes or whose check failed that it waits
 /// for its checks; ask for the checks of one that is ready at its author's word; send a change into one that has all its
-/// reviews; or say of one that no duty follows, as one that is held, that it merges next.
+/// reviews; list a draft; or say of one that no duty follows, as one that is held, that it merges next.
 #[test]
 fn each_open_request_says_what_it_needs() {
     let head: Sha = HEAD.parse().expect("a commit");
@@ -2402,7 +2383,6 @@ fn each_open_request_says_what_it_needs() {
         ready(6, "d.rs"),
         OpenPull {
             draft: true,
-            passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
             ..ready(12, "e.rs")
         },
         ready(13, "f.rs"),
@@ -2472,12 +2452,6 @@ fn each_open_request_says_what_it_needs() {
             ),
             one(6, "has all it needs and merges next."),
             one(
-                12,
-                &format!(
-                    "is a finished draft and needs its author's `gh pr ready`. {into} no file of yours."
-                )
-            ),
-            one(
                 13,
                 &format!("waits for its checks: `co pr state {}`.", link(13))
             ),
@@ -2542,42 +2516,6 @@ fn github_tells_the_open_requests_once_until_an_event_comes() {
     assert_eq!(told(), 3);
 }
 
-/// Break: read the state of a draft's checks alone, and a workflow that leaves drafts out makes each one finished.
-#[test]
-fn a_draft_whose_tests_did_not_run_is_not_finished() {
-    let draft = OpenPull {
-        draft: true,
-        passed: Some(
-            "2026-12-17T08:00:00+00:00"
-                .parse()
-                .expect("a time or a repository"),
-        ),
-        ..open(1, "a.rs")
-    };
-    let read = |tested: &[&str]| -> bool {
-        let ci = Ci {
-            tests: vec!["ci".to_owned()],
-            passed: tested.iter().map(|&name| name.to_owned()).collect(),
-            ..ci_at(
-                "a".repeat(40),
-                Some(RollupState::Success),
-                "change-1",
-                "main",
-            )
-        };
-        let github = FakeGitHub {
-            open_in: BTreeMap::from([(REPO.to_owned(), vec![draft.clone()])]),
-            ci: BTreeMap::from([(draft.pr.to_string(), ci)]),
-            ..FakeGitHub::default()
-        };
-        let read = OpenPull::of(&github, &REPO.parse().expect("a repository"))
-            .expect("the requests");
-        read.iter().all(|one| one.passed.is_some())
-    };
-    assert!(!read(&["a draft is not tested"]));
-    assert!(read(&["ci"]));
-}
-
 /// Break: read the number of another repository's row, or none where the settings name none.
 #[test]
 fn a_repository_s_row_says_how_many_may_be_ready() {
@@ -2614,7 +2552,7 @@ fn the_author_of_the_youngest_hears_once_which_older_one_to_join() {
     let mut crowding =
         Crowding::new(vec![open(12, "a.rs"), open(9, "a.rs"), open(5, "b.rs")]);
     let text = format!(
-        "**{LEADS} goes into another request:** {REPO} has 3 that are ready or finished, and at most 2 may be.\n- **Nearest:** \
+        "**{LEADS} goes into another request:** {REPO} has 3 that are ready, and at most 2 may be.\n- **Nearest:** \
          {URL} (Change 9), dry-developer's, which changes a.rs too.\n- **Join it:** `co pr join {URL}`, from the folder of \
          your branch, puts your commits there, tells its author and closes yours.\n- Does yours merge within minutes, or that \
          one? Then leave it. This comes once."
@@ -2623,8 +2561,8 @@ fn the_author_of_the_youngest_hears_once_which_older_one_to_join() {
     assert_eq!(crowding.told(), []);
 }
 
-/// Breaks: count a draft somebody still works on; leave one that stands alone out of the count, or tell its author to join
-/// another; or pass over a finished draft.
+/// Breaks: count a draft; leave one that stands alone out of the count, or tell its author to join
+/// another.
 #[test]
 fn only_what_is_done_counts_and_only_what_may_be_joined_is_told() {
     let draft = OpenPull {
@@ -2633,7 +2571,7 @@ fn only_what_is_done_counts_and_only_what_may_be_joined_is_told() {
     };
     let with = |last: OpenPull| vec![open(5, "b.rs"), open(9, "a.rs"), last];
     let told = |last: OpenPull| Crowding::new(with(last)).told().len();
-    assert_eq!(told(draft.clone()), 0, "its checks did not pass yet");
+    assert_eq!(told(draft), 0, "a draft takes no place");
     let alone = OpenPull {
         body: "Alone: main is red".to_owned(),
         ..open(12, "a.rs")
@@ -2644,12 +2582,6 @@ fn only_what_is_done_counts_and_only_what_may_be_joined_is_told() {
         ..alone
     };
     assert_eq!(told(older), 1, "it takes a place");
-    let passed = Some("2026-12-17T09:54:00+00:00".parse().expect("a time"));
-    assert_eq!(
-        told(OpenPull { passed, ..draft }),
-        1,
-        "nobody pushed for eleven minutes"
-    );
 }
 
 /// Breaks: leave a second mend before all others once the main branch passes; or ask a team lead to make room for it then.
