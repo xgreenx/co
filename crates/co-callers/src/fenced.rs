@@ -115,22 +115,34 @@ struct Linker {
     /// The folder of its programs.
     programs: PathBuf,
     sdk: PathBuf,
+    /// The variable that names the oldest macOS to build for, and its value. A build script that compiles C asks `xcrun`
+    /// where it is not set, for tens of seconds in the fence.
+    oldest: (String, String),
 }
 
 impl Linker {
-    /// The one that is chosen on this machine, asked for in `folder`, which holds nothing of the project's.
-    fn of(folder: &Path, runner: &dyn CommandRunner) -> Result<Linker, RunError> {
-        let asked = |words: &[&str]| -> Result<PathBuf, RunError> {
-            let words = ["/usr/bin/xcrun"].iter().chain(words);
-            let words = words.map(|word| (*word).to_owned());
+    /// The one that is chosen on this machine for `toolchain`, asked for in `folder`, which holds nothing of the project's.
+    fn of(
+        toolchain: &Toolchain,
+        folder: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<Linker, RunError> {
+        let asked = |words: &[&str]| -> Result<String, RunError> {
+            let words = words.iter().map(|word| (*word).to_owned());
             let told = runner.run(&Command::new(words, ASK).cwd(folder))?;
             let told = told.checked()?.stdout;
-            Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
+            Ok(String::from_utf8_lossy(&told).trim().to_owned())
         };
-        let compiler = asked(&["--find", "cc"])?;
+        let xcrun = "/usr/bin/xcrun";
+        let compiler = PathBuf::from(asked(&[xcrun, "--find", "cc"])?);
+        let rustc = toolchain.program("rustc");
+        // It says `MACOSX_DEPLOYMENT_TARGET=11.0`, with the number it builds for itself.
+        let oldest = asked(&[&rustc.to_string_lossy(), "--print", "deployment-target"])?;
+        let (name, value) = oldest.split_once('=').unwrap_or((&oldest, ""));
         Ok(Linker {
             programs: compiler.parent().unwrap_or(&compiler).to_owned(),
-            sdk: asked(&["--show-sdk-path"])?,
+            sdk: PathBuf::from(asked(&[xcrun, "--show-sdk-path"])?),
+            oldest: (name.to_owned(), value.to_owned()),
         })
     }
 }
@@ -248,8 +260,8 @@ impl Fencing<'_> {
         }
         Ok(Fenced {
             fence,
+            linker: Linker::of(&toolchain, &folder, runner)?,
             toolchain,
-            linker: Linker::of(&folder, runner)?,
             code,
             store,
             built,
@@ -286,6 +298,8 @@ impl Fenced {
         ];
         env.0
             .extend(set.map(|(name, path)| (name.into(), path.into())));
+        let (name, value) = &self.linker.oldest;
+        env.0.insert(name.into(), value.into());
         env
     }
 
