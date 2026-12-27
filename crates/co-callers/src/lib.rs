@@ -23,6 +23,7 @@ mod fence;
 mod fenced;
 mod graph;
 mod index;
+mod known;
 mod lines;
 mod lints;
 mod names;
@@ -105,6 +106,7 @@ pub use uses::{
     Beside,
     FileNames,
     Found,
+    Read,
     TooManyNames,
     Use,
     Used,

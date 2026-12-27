@@ -20,6 +20,8 @@ use crate::{
         Index,
         Item,
     },
+    known::Known,
+    lines::is_public,
     lints::Lints,
     page::Page,
     rules::Rules,
@@ -27,7 +29,6 @@ use crate::{
         self,
         Document,
         NotScip,
-        TellsNames,
     },
     script,
     symbol::Symbol,
@@ -76,7 +77,10 @@ impl<'s> Defined<'s> {
 
 /// The names of the code and where each stands.
 pub(crate) struct Code<'s> {
-    told_by: TellsNames,
+    /// What the compiler tells of it, which knows whom each call runs, through a trait too; none where an indexer read the
+    /// code, which leaves out what runs by a trait.
+    pub(crate) known: Option<&'s Known<'s>>,
+    /// What the files hold that nothing was compiled of.
     pub(crate) texts: &'s Texts,
     tests: TestCode<'s>,
     pub(crate) documents: Vec<Document<'s>>,
@@ -133,8 +137,7 @@ impl Index {
         let scripts = documents.iter().any(is_script);
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
-        let mut index =
-            Index::build(commit, documents, TellsNames::Indexer, &texts, &rules);
+        let mut index = Index::build(commit, documents, None, &texts, &rules);
         let gaps = [
             (
                 scripts,
@@ -165,12 +168,7 @@ impl Index {
             commit: &commit,
             runner,
         };
-        let paths = files.paths()?;
-        let code = paths
-            .iter()
-            .map(String::as_str)
-            .filter(|file| file.ends_with(".rs") || *file == RULES);
-        let texts = files.texts(code)?;
+        let texts = files.texts([RULES])?;
         let mut unruled = None;
         let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
             None => Rules::default(),
@@ -181,19 +179,19 @@ impl Index {
             }
             Some(rules) => rules?,
         };
-        let known = Crates::of(&compiled.facts, &compiled.packages);
-        let joined = Joined::of(&compiled.facts, &known);
+        let crates = Crates::of(&compiled.facts, &compiled.packages);
+        let joined = Joined::of(&compiled.facts, &crates);
+        let known = Known::of(compiled, &crates);
         let mut index = Index::build(
             commit,
             joined.documents(),
-            TellsNames::Compiler,
-            &texts,
+            Some(&known),
+            &Texts::default(),
             &rules,
         );
-        let tests = TestCode::of(&texts);
         index
             .items
-            .extend(compiled.left_out().into_iter().map(|item| Item {
+            .extend(compiled.left_out().into_iter().map(|(item, test)| Item {
                 name: item.name.clone(),
                 at: Place {
                     file: item.file.clone(),
@@ -202,14 +200,15 @@ impl Index {
                 first: item.first,
                 last: item.last,
                 is_type: false,
-                test: tests.holds(&item.file, item.line),
+                test,
                 entry: None,
                 off: true,
                 tested: false,
                 callers: Vec::new(),
             }));
-        index.lints = Some(Lints::of(&compiled.facts, &known, &index.items));
+        index.lints = Some(Lints::of(&compiled.facts, &crates, &index.items));
         index.outside = Some(compiled.outside.clone());
+        index.shapes = Some(compiled.shapes());
         let files = compiled.facts.values().flatten();
         index.files = Some(
             files
@@ -247,11 +246,11 @@ impl Index {
     fn build(
         commit: Sha,
         documents: Vec<Document<'_>>,
-        told_by: TellsNames,
+        known: Option<&Known<'_>>,
         texts: &Texts,
         rules: &Rules,
     ) -> Index {
-        let code = Code::of(documents, told_by, texts);
+        let code = Code::of(documents, known, texts);
         let items = Items::of(&code).with_entries(rules);
         Index {
             commit,
@@ -261,6 +260,7 @@ impl Index {
             unread: BTreeMap::new(),
             outside: None,
             lints: None,
+            shapes: None,
             source: Source::Run,
         }
     }
@@ -269,11 +269,11 @@ impl Index {
 impl<'s> Code<'s> {
     fn of(
         documents: Vec<Document<'s>>,
-        told_by: TellsNames,
+        known: Option<&'s Known<'s>>,
         texts: &'s Texts,
     ) -> Code<'s> {
         let mut code = Code {
-            told_by,
+            known,
             texts,
             tests: TestCode::of(texts),
             documents,
@@ -349,8 +349,14 @@ impl<'s> Code<'s> {
 
     /// Whether `symbol` is defined in what serves tests alone.
     pub(crate) fn is_test(&self, symbol: &str) -> bool {
-        let defined = self.defined.get(symbol);
-        defined.is_some_and(|defined| self.tests.holds(defined.file, defined.line))
+        match self.known {
+            Some(known) => known.is_test(symbol),
+            None => {
+                let defined = self.defined.get(symbol);
+                defined
+                    .is_some_and(|defined| self.tests.holds(defined.file, defined.line))
+            }
+        }
     }
 
     /// The variants of the enum `symbol`, each with its name.
@@ -391,6 +397,28 @@ impl<'s> Code<'s> {
             .map(|name| name.symbol)
     }
 
+    /// Whether `symbol` is written as `pub`.
+    pub(crate) fn is_public(&self, symbol: &str) -> bool {
+        match self.known {
+            Some(known) => known.is_public(symbol),
+            None => self.head(symbol).lines().last().is_some_and(is_public),
+        }
+    }
+
+    /// The text in the tests, without its blanks.
+    fn spoken(&self) -> String {
+        match self.known {
+            Some(known) => known.spoken.clone(),
+            None => {
+                let texts = self.texts.iter();
+                texts
+                    .filter(|(file, _)| self.tests.is_file(file))
+                    .map(|(_, text)| text.split_whitespace().collect::<String>())
+                    .collect()
+            }
+        }
+    }
+
     /// The text of the definition of `symbol`.
     pub(crate) fn text(&self, symbol: &str) -> String {
         let Some(defined) = self.defined.get(symbol) else {
@@ -424,6 +452,9 @@ impl<'s> Code<'s> {
 
     /// The text that the constant `symbol` holds.
     fn literal(&self, symbol: &str) -> Option<String> {
+        if let Some(known) = self.known {
+            return known.text(symbol).map(str::to_owned);
+        }
         Some(
             self.text(symbol)
                 .split_once("= \"")?
@@ -493,7 +524,7 @@ impl<'c, 's> Items<'c, 's> {
                 first: *defined.lines.start(),
                 last: *defined.lines.end(),
                 is_type: code.symbols.get(symbol).is_some_and(Symbol::is_type),
-                test: code.tests.holds(defined.file, defined.line),
+                test: code.is_test(symbol),
                 entry: None,
                 off: false,
                 tested: false,
@@ -608,7 +639,7 @@ impl<'c, 's> Items<'c, 's> {
                     let line = self.items.get(*by as usize).map_or(0, |by| by.at.line);
                     self.call(item, *by, line, How::Trait);
                 }
-            } else if self.code.told_by == TellsNames::Indexer
+            } else if self.code.known.is_none()
                 || self
                     .items
                     .get(item as usize)
@@ -661,12 +692,7 @@ impl<'c, 's> Items<'c, 's> {
             .map(|symbol| (symbol.package, symbol.name()))
             .collect();
         let started = self.started();
-        let spoken: String = code
-            .texts
-            .iter()
-            .filter(|(file, _)| code.tests.is_file(file))
-            .map(|(_, text)| text.split_whitespace().collect::<String>())
-            .collect();
+        let spoken = code.spoken();
         let mut said: HashMap<&str, bool> = HashMap::new();
         let mut entries = Vec::new();
         for item in self.numbers() {

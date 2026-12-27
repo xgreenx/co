@@ -3,15 +3,6 @@
 
 use std::ops::RangeInclusive;
 
-/// Who tells the names of the code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TellsNames {
-    /// The compiler, which knows whom each call runs, through a trait too.
-    Compiler,
-    /// An indexer of code, which leaves out what runs by a trait.
-    Indexer,
-}
-
 /// A file that is no SCIP index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("no SCIP index: it breaks off, or holds what none holds")]

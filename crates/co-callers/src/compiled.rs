@@ -36,14 +36,12 @@ use co_facts::{
     ENDING,
     Facts,
     Kind,
-    LeftOut,
 };
 use serde::Deserialize;
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
-        HashSet,
     },
     ffi::OsStr,
     fs,
@@ -265,21 +263,6 @@ pub struct Compiled {
     pub(crate) unread: BTreeMap<String, Unread>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
-}
-
-impl Compiled {
-    /// What the compiler left out of each crate that holds it.
-    pub(crate) fn left_out(&self) -> BTreeSet<&LeftOut> {
-        let all = || self.facts.values().flatten();
-        let read: HashSet<(&str, u32)> = all()
-            .flat_map(|facts| &facts.items)
-            .map(|item| (item.file.as_str(), item.line))
-            .collect();
-        all()
-            .flat_map(|facts| &facts.left_out)
-            .filter(|item| !read.contains(&(item.file.as_str(), item.line)))
-            .collect()
-    }
 }
 
 /// A build under way.
@@ -539,6 +522,7 @@ impl Build<'_> {
         facts.left_out.retain_mut(|item| within(&mut item.file));
         facts.finds.retain_mut(|find| within(&mut find.file));
         facts.stored.retain_mut(|of| within(&mut of.file));
+        facts.shapes.retain_mut(|of| within(&mut of.file));
         facts.runs.retain_mut(|run| within(&mut run.file));
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);

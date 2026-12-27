@@ -3,6 +3,7 @@
 
 #![feature(rustc_private)]
 
+extern crate rustc_abi;
 extern crate rustc_ast;
 extern crate rustc_attr_ir;
 extern crate rustc_driver;
@@ -17,6 +18,9 @@ extern crate rustc_span;
 mod facts;
 mod lints;
 mod loops;
+mod opens;
+mod says;
+mod shapes;
 mod written;
 
 use std::{

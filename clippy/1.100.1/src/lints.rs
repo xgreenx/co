@@ -2,7 +2,6 @@
 
 use std::collections::BTreeSet;
 
-use clippy_utils::is_in_test;
 use co_facts::{
     Find,
     Stored,
@@ -247,7 +246,7 @@ impl<'tcx> Takes<'tcx> for TyCtxt<'tcx> {
 
 /// How serde stores a type.
 trait Stores {
-    /// Whether the type `id` is written and read by serde's derives, and serves more than tests.
+    /// Whether the type `id` is written and read by serde's derives.
     fn is_stored(self, id: LocalDefId) -> bool;
 
     /// The form of the type `id`.
@@ -268,9 +267,7 @@ impl Stores for TyCtxt<'_> {
                 from.as_str().starts_with("serde") && name.as_str() == wanted
             })
         };
-        derives("Serialize")
-            && derives("Deserialize")
-            && !is_in_test(self, self.local_def_id_to_hir_id(id))
+        derives("Serialize") && derives("Deserialize")
     }
 
     fn stored_form(self, id: LocalDefId) -> Stored {

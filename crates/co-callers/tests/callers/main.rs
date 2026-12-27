@@ -7,6 +7,7 @@ mod doors;
 #[cfg(target_os = "macos")]
 mod fence;
 mod lints;
+mod opens;
 mod page;
 mod uses;
 

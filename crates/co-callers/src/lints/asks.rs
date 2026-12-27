@@ -182,7 +182,7 @@ impl<'f> Asks<'f> {
                 compiled.iter().flat_map(move |facts| {
                     let functions = facts.items.iter().filter(|item| {
                         item.kind == Kind::Function
-                            && !item.test
+                            && !facts.with_tests
                             && !TestCode::is_beside(&item.file)
                     });
                     functions.map(move |item| (number, target, facts, item))

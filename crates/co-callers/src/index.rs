@@ -7,6 +7,11 @@ use crate::{
     lints::Lints,
 };
 use co_core::Sha;
+use co_facts::{
+    Given,
+    Shape,
+    ShapeField,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -46,6 +51,9 @@ pub struct Index {
     /// What the lints find in its Rust code; none where nothing was compiled.
     #[serde(default)]
     pub(crate) lints: Option<Lints>,
+    /// The types whose names clap or serde reads; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) shapes: Option<Vec<Shape>>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
@@ -140,6 +148,49 @@ impl Cut for String {
         };
         if self.chars().count() > most || !self.chars().all(|letter| stays(&letter)) {
             *self = self.chars().filter(stays).take(most).collect();
+        }
+    }
+}
+
+/// What holds texts that others wrote.
+pub(crate) trait EachText {
+    /// Gives each of them to `mend`.
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String));
+}
+
+impl EachText for Shape {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        [&mut self.file, &mut self.name, &mut self.path]
+            .into_iter()
+            .chain(&mut self.derives)
+            .for_each(&mut *mend);
+        self.given.each_text(mend);
+        self.fields.iter_mut().for_each(|one| one.each_text(mend));
+        for variant in &mut self.variants {
+            mend(&mut variant.name);
+            variant.given.each_text(mend);
+            let fields = variant.fields.iter_mut();
+            fields.for_each(|one| one.each_text(mend));
+        }
+    }
+}
+
+impl EachText for ShapeField {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        self.name.iter_mut().for_each(&mut *mend);
+        mend(&mut self.of);
+        self.holds.iter_mut().for_each(&mut *mend);
+        self.given.each_text(mend);
+    }
+}
+
+impl EachText for Vec<Given> {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        for given in self {
+            mend(&mut given.word);
+            mend(&mut given.text);
+            given.texts.iter_mut().for_each(&mut *mend);
+            given.within.each_text(mend);
         }
     }
 }

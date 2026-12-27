@@ -13,7 +13,6 @@ use std::{
     iter,
 };
 
-use clippy_utils::is_in_test;
 use co_facts::{
     ENDING,
     Facts,
@@ -91,6 +90,9 @@ use crate::{
         Loops,
         Repeats as _,
     },
+    opens::Opening as _,
+    says::Saying as _,
+    shapes::Shaped as _,
     written::Reading as _,
 };
 
@@ -210,7 +212,8 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                 Body::of(self, owner, Runs::Once, uses.entry(item).or_default());
             body.visit_body(self.hir_body_owned_by(owner));
             body.end();
-            if !is_in_test(self, self.local_def_id_to_hir_id(item)) {
+            // A build without tests holds the same code, but for what tests alone run.
+            if !self.sess.is_test_crate() {
                 let mut walk = Loops {
                     tcx: self,
                     typeck: self.typeck(owner),
@@ -262,7 +265,13 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                     .into_iter()
                     .map(|of| paths.number(self.path_of(of)))
                     .collect(),
-                test: is_in_test(self, hir),
+                public: self.local_visibility(id).is_public()
+                    && !self.is_impl_of_trait(id),
+                text: self.text_in(id.to_def_id()),
+                says: match self.sess.is_test_crate() {
+                    true => self.says(id),
+                    false => Vec::new(),
+                },
                 handed,
                 implements: self
                     .opt_associated_item(id.to_def_id())
@@ -296,10 +305,19 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             maker: co_facts::CODE.to_owned(),
             name: self.crate_name(LOCAL_CRATE).to_string(),
             compiler: self.sess.cfg_version.to_owned(),
+            with_tests: self.sess.is_test_crate(),
+            opens: self.opens(&mut paths),
+            shapes: match self.sess.is_test_crate() {
+                true => Vec::new(),
+                false => self.shapes(),
+            },
             paths: paths.into(),
             left_out,
             finds,
-            stored: self.stored(),
+            stored: match self.sess.is_test_crate() {
+                true => Vec::new(),
+                false => self.stored(),
+            },
             runs: written.runs,
             files: written.files,
             items,
@@ -574,7 +592,7 @@ impl Condition for CfgEntry {
 }
 
 /// The types that an item names in its head.
-trait Heads<'tcx> {
+pub(crate) trait Heads<'tcx> {
     /// Adds the types in the signature, the fields or the value of `id`, whose name stands on `line`.
     fn held_by(self, id: LocalDefId, line: u32, uses: &mut BTreeSet<Used>);
 

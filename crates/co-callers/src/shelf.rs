@@ -5,9 +5,12 @@ use crate::{
     Answer,
     Asked,
     Find,
+    Found,
     Index,
+    Read,
     Source,
     Traces,
+    Uses,
     index::MAKER,
 };
 use co_core::{
@@ -478,6 +481,40 @@ impl Shelf {
                 why: self.why(&asked.head)?,
             },
         })
+    }
+
+    /// Where the names are used that `change` takes away or alters, by the indexes of its base, else of the nearest commit
+    /// before that, and of its head.
+    pub fn uses(
+        &self,
+        change: &Uses<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Found, ShelfError> {
+        let asked = Asked {
+            clone: change.clone,
+            base: change.base.clone(),
+            head: change.head.clone(),
+        };
+        let Some(after) = self.read(change.head)? else {
+            let why = self.why(change.head)?.map_or_else(
+                || "its last commit is not built yet".to_owned(),
+                |why| why.to_string(),
+            );
+            return Ok(change.found(Read::Not(&why), runner)?);
+        };
+        let bases = self.bases();
+        let before = match bases.read(change.base)? {
+            None => bases.before(&asked, runner)?,
+            before => before,
+        };
+        let read = match &before {
+            Some(before) => Read::Compiled {
+                before,
+                after: &after,
+            },
+            None => Read::Not(NO_BASE),
+        };
+        Ok(change.found(read, runner)?)
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.

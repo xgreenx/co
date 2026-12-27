@@ -625,10 +625,20 @@ impl Program {
         self.kept.path().join("index.json")
     }
 
+    /// The clone.
+    pub(crate) fn path(&self) -> &Path {
+        self.clone.path()
+    }
+
     /// The index of the clone as it is now.
     pub(crate) fn indexed(&self) -> Outcome<Index> {
         let commit = self.clone.path().commit_all("the program");
-        let made = self.compile(&commit)?;
+        self.index_of(&commit.parse()?)
+    }
+
+    /// The index of `commit`.
+    pub(crate) fn index_of(&self, commit: &Sha) -> Outcome<Index> {
+        let made = self.compile(commit.as_str())?;
         let lists: Vec<_> = fs::read_dir(self.kept.path())?
             .flatten()
             .map(|one| one.path())
@@ -976,16 +986,33 @@ fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
     Ok(())
 }
 
-/// Break: tell of a constant in the body of a test as of code that serves, and that nobody calls it.
+/// Breaks: tell of a constant in the body of a test as of code that serves, and that nobody calls it; go by the words of
+/// one form of `cfg`; or pass over the `cfg` of what this build leaves out.
 #[test]
 fn what_stands_in_a_test_is_no_code_that_serves() -> Outcome {
-    let code = |lease: u8| {
-        format!(
-            "fn main() {{}}\n\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn it_ends() {{\n        \
-             const LEASE: u8 = {lease};\n        assert!(LEASE > 1);\n    }}\n}}\n"
-        )
+    let changed = |above: &str| -> Outcome<usize> {
+        let code = |lease: u8| {
+            format!(
+                "fn main() {{}}\n\n{above}\nmod tests {{\n    #[test]\n    fn it_ends() {{\n        const LEASE: u8 = \
+                 {lease};\n        assert!(LEASE > 1);\n    }}\n\n    pub const MORE: u8 = {lease};\n}}\n"
+            )
+        };
+        Ok(rewritten(&code(2), &code(3))?.changed.len())
     };
-    assert_eq!(rewritten(&code(2), &code(3))?.changed, []);
+    for above in [
+        "#[cfg(test)]",
+        "#[cfg(all(target_pointer_width = \"64\", test))]",
+        "#[cfg(any(test, target_pointer_width = \"16\"))]",
+        "#[allow(unused)] #[cfg(test)]",
+        "#[cfg(all(test, target_pointer_width = \"16\"))]",
+        "#[cfg(any(all(test, windows), all(windows, test)))]",
+    ] {
+        assert_eq!(changed(above)?, 0, "{above}");
+    }
+    for above in ["", "#[cfg(any(test, target_pointer_width = \"64\"))]"] {
+        assert_ne!(changed(above)?, 0, "{above}");
+    }
+    assert_ne!(changed("#[cfg(any(test, windows))]\n#[cfg(windows)]")?, 0);
     Ok(())
 }
 

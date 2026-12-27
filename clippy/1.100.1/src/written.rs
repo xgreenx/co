@@ -22,10 +22,12 @@ use rustc_ast::{
         AssocItem,
         AssocItemKind,
         AttrVec,
+        Attribute,
         Block,
         Item,
         ItemKind,
         MacCall,
+        MetaItemInner,
         StmtKind,
     },
     token::TokenKind as Kind,
@@ -54,6 +56,7 @@ use rustc_span::{
     Ident,
     SourceFile,
     Span,
+    sym,
 };
 
 use crate::facts::Reads as _;
@@ -100,6 +103,7 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
             function: None,
             level: 0,
             is_handed: false,
+            for_tests: false,
             items: BTreeSet::new(),
             handed: BTreeSet::new(),
             named: BTreeSet::new(),
@@ -133,6 +137,8 @@ pub(crate) struct Written<'tcx> {
     level: usize,
     /// Whether a module around is handed to a macro.
     is_handed: bool,
+    /// Whether what stands around is there for tests alone.
+    for_tests: bool,
     /// The items.
     items: BTreeSet<LeftOut>,
     /// The places of the functions that an attribute hands to a framework or a macro, by file and line.
@@ -202,12 +208,17 @@ impl Written<'_> {
         {
             self.handed.insert((file.clone(), line));
         }
+        // What stands inside of a function is part of that one.
+        if self.function.is_some() {
+            return;
+        }
         self.items.insert(LeftOut {
             file,
             line,
             first,
             last,
             name: format!("{}{name}", self.within),
+            test: self.for_tests || attributes.for_tests(),
         });
     }
 
@@ -300,16 +311,20 @@ impl<'ast> Visitor<'ast> for Written<'_> {
                     .span_to_snippet(of.self_ty.span)
                     .unwrap_or_default();
                 self.run(of.items.iter().map(|item| item.span));
+                let around = self.for_tests;
+                self.for_tests |= item.attrs.for_tests();
                 self.within(name, |written| visit::walk_item(written, item));
+                self.for_tests = around;
             }
             ItemKind::Mod(..) => {
-                let around = self.is_handed;
+                let around = (self.is_handed, self.for_tests);
+                self.for_tests |= item.attrs.for_tests();
                 self.is_handed |= item.attrs.iter().any(|one| {
                     !one.is_doc_comment()
                         && !one.path().iter().any(|word| KNOWN.contains(&word.as_str()))
                 });
                 self.deeper(|written| visit::walk_item(written, item));
-                self.is_handed = around;
+                (self.is_handed, self.for_tests) = around;
             }
             ItemKind::MacCall(call) if self.function.is_none() => self.name(call),
             _ => visit::walk_item(self, item),
@@ -387,5 +402,39 @@ impl Written<'_> {
             }
         }
         self.named.extend(names.into_iter().chain(last));
+    }
+}
+
+/// Attributes as they keep code from a program.
+trait Keeps {
+    /// Whether what they stand above is compiled for tests alone.
+    fn for_tests(&self) -> bool;
+}
+
+impl Keeps for [Attribute] {
+    fn for_tests(&self) -> bool {
+        self.iter().any(|one| {
+            let given = one.meta_item_list().unwrap_or_default();
+            one.has_name(sym::test)
+                || one.has_name(sym::cfg)
+                    && given.first().is_some_and(MetaItemInner::needs_test)
+        })
+    }
+}
+
+/// A condition of `cfg`.
+trait Condition {
+    /// Whether it holds in a test alone.
+    fn needs_test(&self) -> bool;
+}
+
+impl Condition for MetaItemInner {
+    fn needs_test(&self) -> bool {
+        let inner = self.meta_item_list().unwrap_or_default();
+        self.is_word() && self.has_name(sym::test)
+            || self.has_name(sym::all) && inner.iter().any(Condition::needs_test)
+            || self.has_name(sym::any)
+                && !inner.is_empty()
+                && inner.iter().all(Condition::needs_test)
     }
 }

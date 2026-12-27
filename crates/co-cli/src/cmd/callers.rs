@@ -238,7 +238,8 @@ impl Callers for InClone {
         let used = self.start(head).and_then(|base| {
             let neighbours =
                 Neighbours::of(self.state.clone(), &self.build, &self.here.repo)?;
-            neighbours.uses(&self.here.clone, (&base, head), past)
+            let shelf = self.shelf.clone().telling(pr.number, head)?;
+            neighbours.uses(&shelf, &self.here.clone, (&base, head), past)
         });
         used.inspect_err(|error| tracing::warn!(%pr, %error, "co callers: who uses its names is not looked for"))
             .ok()

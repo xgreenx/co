@@ -31,6 +31,8 @@ pub struct Facts {
     pub name: String,
     /// The compiler's version.
     pub compiler: String,
+    /// Whether it was compiled with its tests.
+    pub with_tests: bool,
     /// The paths, each once: elsewhere stands the number of one.
     pub paths: Vec<String>,
     /// The files of its code, as the compiler was given them.
@@ -45,6 +47,109 @@ pub struct Facts {
     pub stored: Vec<Stored>,
     /// The code of its files in pieces, those that follow one another in one list.
     pub runs: Vec<Run>,
+    /// Where a person or another program starts its functions.
+    pub opens: Vec<Opens>,
+    /// The types whose names clap or serde reads from outside; none in a crate that is compiled with its tests.
+    pub shapes: Vec<Shape>,
+}
+
+/// Texts that follow one another in code, a comma between each two.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Said {
+    /// They.
+    pub texts: Vec<String>,
+    /// Whether a list begins with them.
+    pub leads: bool,
+}
+
+/// A place at which a person or another program starts a function.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Opens {
+    /// The function, each by its path's number: the first of them that is known.
+    pub by: Vec<u32>,
+    /// What starts it.
+    pub to: Opened,
+    /// What it is known by, where that is not the function's name.
+    pub name: Option<String>,
+    /// The path or the option in it, which a test may name.
+    pub path: Option<String>,
+}
+
+/// What starts a function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Opened {
+    /// A server, for a request.
+    Route,
+    /// The program itself, beside the rest.
+    Task,
+    /// Another program or language, by its name.
+    Export,
+    /// A person who gives an option, which the function hands to clap.
+    Option,
+}
+
+/// A type that clap or serde reads.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Shape {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// The line of its name, from 1.
+    pub line: u32,
+    /// Its name.
+    pub name: String,
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// The traits of clap and serde that it derives.
+    pub derives: Vec<String>,
+    /// Whether it is an enum.
+    pub is_enum: bool,
+    /// What its attributes give, each by its name.
+    pub given: Vec<Given>,
+    /// Its fields; none of an enum.
+    pub fields: Vec<ShapeField>,
+    /// Its variants.
+    pub variants: Vec<ShapeVariant>,
+}
+
+/// A variant of a type that clap or serde reads.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ShapeVariant {
+    /// Its name.
+    pub name: String,
+    /// The line of its name, from 1.
+    pub line: u32,
+    /// What its attributes give, each by its name.
+    pub given: Vec<Given>,
+    /// Its fields.
+    pub fields: Vec<ShapeField>,
+}
+
+/// A field of a type that clap or serde reads.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ShapeField {
+    /// Its name; none where it has a number alone.
+    pub name: Option<String>,
+    /// The line of its name, from 1.
+    pub line: u32,
+    /// Its type, as it is written.
+    pub of: String,
+    /// The types that are named in it, by their paths.
+    pub holds: Vec<String>,
+    /// What its attributes give, each by its name.
+    pub given: Vec<Given>,
+}
+
+/// An attribute, or one word in its brackets.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Given {
+    /// The word, such as `rename`.
+    pub word: String,
+    /// All of it, without its blanks.
+    pub text: String,
+    /// Each text behind its `=`: one alone, or those of a list.
+    pub texts: Vec<String>,
+    /// What stands in its own brackets.
+    pub within: Vec<Given>,
 }
 
 /// A place that a lint asks about.
@@ -127,6 +232,8 @@ pub struct LeftOut {
     pub last: u32,
     /// Its name, behind that of the type or trait it belongs to.
     pub name: String,
+    /// Whether it is there for tests alone.
+    pub test: bool,
 }
 
 /// A function, a constant, a type, a trait or a macro.
@@ -150,8 +257,12 @@ pub struct Item {
     pub variants: Vec<Variant>,
     /// The traits of other packages that a type derives, each by its path's number.
     pub derives: Vec<u32>,
-    /// Whether it is a test or serves tests alone.
-    pub test: bool,
+    /// Whether it is written as `pub`.
+    pub public: bool,
+    /// The text that a constant holds.
+    pub text: Option<String>,
+    /// The texts that are written in it, in a crate that is compiled with its tests.
+    pub says: Vec<Said>,
     /// Whether it may run though no code names it: a trait asks for it, a macro made it, an attribute gives it to a
     /// framework, or it is there under a feature for tests.
     pub handed: bool,
