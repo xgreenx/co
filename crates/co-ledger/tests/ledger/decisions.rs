@@ -48,7 +48,6 @@ use co_ledger::{
         Moment,
         Over,
         Part,
-        PointId,
         Reach,
         Recall,
         Said,
@@ -2219,13 +2218,14 @@ fn a_point_keeps_its_number_when_the_features_are_written_again() -> Outcome {
 
 /// A point holds the part of the owner's line that it answers, as he wrote it, though the member's blanks differ, and
 /// that part may stand beyond the words the decision quotes. A part that names no feature of the decision, or words the
-/// line does not hold, is refused. Breaks: keep the words as the member typed them; look for them in the decision's
-/// words alone; or let a part name any feature.
+/// line does not hold, is refused; a number or a link ends no sentence. Breaks: keep the words as the member typed them;
+/// let a part's pieces stand where his words have no blank between them; end a sentence at each `.`; or let a part name
+/// any feature.
 #[test]
 fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
     let mut records = Records::new();
     records.task("T-0001", "Talk", &[]);
-    let said = "Make it fast.  Then keep it\n small! And tell me";
+    let said = "Make it fast.  Then keep it\n small! And tell me in 0.5 s at https://acme.io/a.b today";
     let mut first = row("2026-12-17", "chat:1", "Talk is fast", "Make it fast.");
     first.wanted = Some(features(&["Talk", "Files"]));
     let id = records.add(first)?.id;
@@ -2245,7 +2245,10 @@ fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
     );
     let ledger = records.ledger()?;
     let decision = ledger.recorded(id).ok_or("no such decision")?;
-    assert_eq!(ledger.untaken(decision, said), ["And tell me"]);
+    assert_eq!(
+        ledger.untaken(decision, said),
+        ["And tell me in 0.5 s at https://acme.io/a.b today"]
+    );
 
     let refused = |records: &mut Records, part: &str| {
         records
@@ -2255,6 +2258,10 @@ fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
     assert_eq!(
         refused(&mut records, "Pages=tell me"),
         Err("`Pages` is no one feature that it asks for: name it as its features are named, `T-…/Pages`".to_owned())
+    );
+    assert_eq!(
+        refused(&mut records, "Files=sm all"),
+        Err("\"sm all\" for `Files` is not in the owner's words: copy them as he said them".to_owned())
     );
     assert_eq!(
         refused(&mut records, "Talk=make it slow"),
@@ -2270,8 +2277,9 @@ fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
     Ok(())
 }
 
-/// Two decisions from one line of the owner take up its sentences together. Breaks: count the decision's own points
-/// alone.
+/// Two decisions from one line of the owner take up its sentences together, and one that comes to ask for nothing gives
+/// its words back. Breaks: count the decision's own points alone; or the words kept for a decision that asks for
+/// nothing.
 #[test]
 fn the_points_of_two_decisions_from_one_line_take_it_up_together() -> Outcome {
     let mut records = Records::new();
@@ -2292,6 +2300,11 @@ fn the_points_of_two_decisions_from_one_line_take_it_up_together() -> Outcome {
     let ledger = records.ledger()?;
     let decision = ledger.recorded(small).ok_or("no such decision")?;
     assert!(ledger.untaken(decision, said).is_empty());
+
+    records.want(fast, Wanted::Nothing)?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(small).ok_or("no such decision")?;
+    assert_eq!(ledger.untaken(decision, said), ["Make it fast."]);
     Ok(())
 }
 
@@ -2309,17 +2322,6 @@ fn a_row_with_or_without_the_owners_words_of_its_features_reads() -> Outcome {
     let ledger: Ledger = format!("{added}\n{worded}").parse()?;
     let decision = ledger.recorded(id).ok_or("no such decision")?;
     assert_eq!(decision.points()[0].words, Some("Make it fast."));
-    Ok(())
-}
-
-/// A point reads as it prints, and nothing else does. Breaks: take a point without a number, or numbered 0.
-#[test]
-fn a_point_reads_as_it_prints() -> Outcome {
-    let point: PointId = "P-0012.3".parse()?;
-    assert_eq!(point.to_string(), "P-0012.3");
-    for wrong in ["P-0012", "P-0012.0", "P-0012.x", "12.3"] {
-        assert!(wrong.parse::<PointId>().is_err(), "{wrong}");
-    }
     Ok(())
 }
 

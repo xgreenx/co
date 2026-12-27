@@ -26,28 +26,9 @@ pub struct PointId {
     pub number: usize,
 }
 
-/// A text that names no point.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("`{0}` names no point: a point is its decision and a number, `P-0001.2`")]
-pub struct PointIdError(String);
-
 impl fmt::Display for PointId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.decision, self.number)
-    }
-}
-
-impl FromStr for PointId {
-    type Err = PointIdError;
-
-    fn from_str(text: &str) -> Result<PointId, PointIdError> {
-        let wrong = || PointIdError(text.to_owned());
-        let (decision, number) = text.rsplit_once('.').ok_or_else(wrong)?;
-        let number = number.parse().ok().filter(|number| *number > 0);
-        Ok(PointId {
-            decision: decision.parse().map_err(|_| wrong())?,
-            number: number.ok_or_else(wrong)?,
-        })
     }
 }
 

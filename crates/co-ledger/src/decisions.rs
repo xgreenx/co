@@ -46,7 +46,6 @@ pub use point::{
     PartError,
     Point,
     PointId,
-    PointIdError,
 };
 pub use reach::{
     Ends,
