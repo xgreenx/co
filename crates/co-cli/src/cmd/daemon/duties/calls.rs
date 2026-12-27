@@ -67,6 +67,7 @@ impl Starting<'_> {
             calls,
             board,
             drafts,
+            checks,
             ..
         } = self.common;
         let calls = Calls {
@@ -74,6 +75,7 @@ impl Starting<'_> {
             store: Arc::clone(daemon.store.reading()),
             sends: self.duties.sends.clone(),
             github: daemon.github(),
+            checks: Arc::clone(checks),
             carry: Arc::clone(&daemon.carry),
             settings: daemon.settings.clone(),
             attendance: self.present()?,
