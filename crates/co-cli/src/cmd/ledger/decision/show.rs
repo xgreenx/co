@@ -73,6 +73,9 @@ impl fmt::Display for Whole<'_> {
             write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;
         }
         writeln!(f, "Settles: {}", decision.settles)?;
+        for point in decision.points() {
+            writeln!(f, "Point {point}")?;
+        }
         if let Some(keeps) = &decision.keeps {
             writeln!(f, "Keeps for {OWNER}: {keeps}")?;
         }

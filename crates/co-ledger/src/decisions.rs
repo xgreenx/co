@@ -12,6 +12,7 @@ mod kept;
 mod near;
 mod page;
 mod plain;
+mod point;
 mod reach;
 mod recall;
 mod said;
@@ -39,6 +40,12 @@ pub use page::{
 pub use plain::{
     Because,
     BecauseError,
+};
+pub use point::{
+    Part,
+    PartError,
+    Point,
+    PointId,
 };
 pub use reach::{
     Ends,
@@ -105,6 +112,7 @@ use co_core::{
 };
 use co_store::{
     log::LogRow,
+    spec::FeatureName,
     store::StoreError,
     task::{
         Task,
@@ -160,6 +168,14 @@ pub struct Decision {
     /// What the words ask to be built; none where nobody was asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wanted: Option<Wanted>,
+    /// The part of the owner's words that each of its features answers, as he said them, where whoever named the
+    /// feature gave one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<FeatureName, String>,
+    /// Each feature it has asked for, in the order it was first named: a point's number is its place here, from 1. No
+    /// row holds it.
+    #[serde(skip)]
+    pub named: Vec<FeatureName>,
     /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Spoken>,
@@ -173,6 +189,44 @@ pub struct Decision {
 }
 
 impl Decision {
+    /// The features it asks for now, each a point with its number and the part of the owner's words it answers, by
+    /// number.
+    pub fn points(&self) -> Vec<Point<'_>> {
+        let Some(Wanted::Features(features)) = &self.wanted else {
+            return Vec::new();
+        };
+        let mut points: Vec<Point<'_>> = features
+            .iter()
+            .filter_map(|feature| {
+                let at = self.named.iter().position(|named| named == feature)?;
+                Some(Point {
+                    id: PointId {
+                        decision: self.id,
+                        number: at + 1,
+                    },
+                    feature,
+                    words: self.parts.get(feature).map(String::as_str),
+                })
+            })
+            .collect();
+        points.sort_by_key(|point| point.id.number);
+        points
+    }
+
+    /// It asking for `wanted`, with the `parts` of the owner's words that features answer where they changed: the
+    /// features it had not named before are numbered after those it had.
+    fn wanting(&mut self, wanted: Wanted, parts: BTreeMap<FeatureName, String>) {
+        if let Wanted::Features(features) = &wanted {
+            for feature in features {
+                if !self.named.contains(feature) {
+                    self.named.push(feature.clone());
+                }
+            }
+        }
+        self.parts.extend(parts);
+        self.wanted = Some(wanted);
+    }
+
     /// The owner said the words before this moment: before the end of the minute or the day the decision names, and before
     /// the ledger recorded it.
     pub fn said_before(&self) -> Timestamp {
@@ -222,9 +276,17 @@ pub struct Sorting {
 pub struct Checked {
     draft: Draft,
     by: Option<String>,
+    parts: BTreeMap<FeatureName, String>,
 }
 
 impl Checked {
+    /// It with the parts `given` of the owner's words `said`, the whole line its source cites, that each of its
+    /// features answers. Refused where a part names a feature it does not ask for, or words that `said` does not hold.
+    pub fn answering(self, said: &str, given: &[Part]) -> Result<Checked, Refusal> {
+        let parts = point::parted(said, self.draft.wanted.as_ref(), given)?;
+        Ok(Checked { parts, ..self })
+    }
+
     /// It as `member` records it.
     #[must_use]
     pub fn by(self, member: String) -> Checked {
@@ -292,6 +354,9 @@ enum Row {
     Wanted {
         id: DecisionId,
         wanted: Wanted,
+        /// The part of the owner's words that features answer, each where it changed.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        parts: BTreeMap<FeatureName, String>,
         by: String,
         at: At,
     },
@@ -418,7 +483,11 @@ impl Draft {
             keeps,
             ..self
         };
-        Ok(Checked { draft, by: None })
+        Ok(Checked {
+            draft,
+            by: None,
+            parts: BTreeMap::new(),
+        })
     }
 }
 
@@ -442,7 +511,12 @@ impl FromStr for Ledger {
                         nothing.insert(decision.id, by.clone());
                     }
                     told.insert(decision.id, Told { line: lines, by });
-                    every.insert(decision.id, *decision);
+                    let mut decision = *decision;
+                    if let Some(wanted) = decision.wanted.take() {
+                        let parts = mem::take(&mut decision.parts);
+                        decision.wanting(wanted, parts);
+                    }
+                    every.insert(decision.id, decision);
                 }
                 Row::Corrected { id, said, .. } => {
                     if let Some(decision) = every.get_mut(&id) {
@@ -467,13 +541,19 @@ impl FromStr for Ledger {
                         ended.remove(&id);
                     }
                 }
-                Row::Wanted { id, wanted, by, .. } => {
+                Row::Wanted {
+                    id,
+                    wanted,
+                    parts,
+                    by,
+                    ..
+                } => {
                     match wanted == Wanted::Nothing {
                         true => nothing.insert(id, Some(by)),
                         false => nothing.remove(&id),
                     };
                     if let Some(decision) = every.get_mut(&id) {
-                        decision.wanted = Some(wanted);
+                        decision.wanting(wanted, parts);
                     }
                 }
                 Row::Confirmed { id, .. } => {
@@ -615,7 +695,7 @@ impl Ledger {
     /// ids never change. A `supersedes` that is no current decision is refused.
     pub fn add(
         &self,
-        Checked { draft, by }: Checked,
+        Checked { draft, by, parts }: Checked,
         now: At,
     ) -> Result<(Decision, Line), Refusal> {
         if let Some(older) = draft.supersedes.filter(|id| !self.current.contains_key(id))
@@ -637,7 +717,7 @@ impl Ledger {
             });
             word.unused(self.every().into_values(), &anew.collect())?;
         }
-        let decision = Decision {
+        let mut decision = Decision {
             id: DecisionId::after(self.added),
             at: now,
             said: draft.said,
@@ -648,11 +728,16 @@ impl Ledger {
             supersedes: draft.supersedes,
             reach: draft.reach,
             keeps: draft.keeps,
-            wanted: draft.wanted,
+            wanted: None,
+            parts: BTreeMap::new(),
+            named: Vec::new(),
             word: draft.word,
             by,
             asked: None,
         };
+        if let Some(wanted) = draft.wanted {
+            decision.wanting(wanted, parts);
+        }
         let line = decision.log_line();
         Ok((decision, line))
     }
@@ -725,26 +810,51 @@ impl Ledger {
         })
     }
 
-    /// The line that says `wanted`, what the words of decision `id` ask to be built, signed `signature`. Refused when the
-    /// ledger records no decision `id`, or when it reads so already.
+    /// The line that says `wanted`, what the words of decision `id` ask to be built, with the parts `given` of the
+    /// owner's words `said` that its features answer, signed `signature`. `said` is the whole line its source cites.
+    /// The decision as it reads after the line, and the line. Refused when the ledger records no decision `id`, when a
+    /// part names a feature `wanted` does not hold or words that `said` does not, or when it reads so already.
     pub fn want(
         &self,
         id: DecisionId,
-        wanted: Wanted,
+        (wanted, given): (Wanted, &[Part]),
+        said: &str,
         signature: Signature<'_>,
-    ) -> Result<Line, Refusal> {
-        if self.known(id)?.wanted.as_ref() == Some(&wanted) {
+    ) -> Result<(Decision, Line), Refusal> {
+        let mut decision = self.known(id)?.clone();
+        let mut parts = point::parted(said, Some(&wanted), given)?;
+        parts.retain(|feature, words| decision.parts.get(feature) != Some(words));
+        if decision.wanted.as_ref() == Some(&wanted) && parts.is_empty() {
             return Err(Refusal::new(format!("{id} says so already")));
         }
-        Ok(Line {
+        decision.wanting(wanted.clone(), parts.clone());
+        let line = Line {
             v: Version,
             row: Row::Wanted {
                 id,
                 wanted,
+                parts,
                 by: signature.by.to_owned(),
                 at: signature.at,
             },
-        })
+        };
+        Ok((decision, line))
+    }
+
+    /// What of `said`, the owner's whole line that `decision`'s source cites, no point of it or of another decision from
+    /// that line takes up: each sentence no point touches, and the longer pieces of one that a point leaves. `decision`
+    /// counts as it is given, not as the ledger holds it.
+    pub fn untaken<'s>(&self, decision: &Decision, said: &'s str) -> Vec<&'s str> {
+        let others = self
+            .current
+            .values()
+            .filter(|other| other.source == decision.source && other.id != decision.id);
+        // The words of a feature that it no longer asks for are taken up by none.
+        let points: Vec<Point<'_>> = others
+            .chain([decision])
+            .flat_map(Decision::points)
+            .collect();
+        point::untaken(said, points.iter().filter_map(|point| point.words))
     }
 
     /// The decisions `task` recorded of which nobody has said yet what they ask to be built; none that is over.

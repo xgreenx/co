@@ -45,6 +45,7 @@ use co_ledger::{
         Ledger,
         Level,
         OwnRows,
+        Part,
         Said,
         Settles as _,
         Spoken,
@@ -175,6 +176,10 @@ pub struct DecisionAdd {
     /// --feature the command prints what the file holds.
     #[arg(long)]
     pub features: Option<PathBuf>,
+    /// The part of the owner's words that a feature answers, `Talk=say it once`, as he said them on the line --source
+    /// cites; once for each feature.
+    #[arg(long, value_name = "FEATURE=WORDS")]
+    pub asked: Vec<Part>,
     /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
     /// the next write of that plan owes the answer.
     #[arg(long, requires = "features")]
@@ -223,6 +228,10 @@ pub struct DecisionWork {
     /// `co decision add` prints it.
     #[arg(long)]
     pub features: Option<PathBuf>,
+    /// The part of the owner's words that a feature answers, `Talk=say it once`, as he said them on the line its
+    /// source cites; once for each feature.
+    #[arg(long, value_name = "FEATURE=WORDS")]
+    pub asked: Vec<Part>,
     /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
     /// the next write of that plan owes the answer.
     #[arg(long, requires = "features")]
@@ -251,18 +260,63 @@ pub enum Added {
 /// What `co decision work` wrote.
 #[derive(Debug)]
 pub struct Worked {
-    /// The decision.
-    pub id: DecisionId,
+    /// The decision, as it reads now.
+    pub decision: Decision,
     /// The task its new features went to, with the files written there.
     pub planned: Option<(TaskId, Vec<Planned>)>,
     /// The features it names that stand and that no open row builds.
     pub idle: Vec<Idle>,
+    /// The owner's sentences on its line that no point takes up.
+    pub untaken: Untaken,
 }
 
 impl fmt::Display for Worked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "{}: recorded", self.id)?;
-        Unbuilt(self.id, &self.idle).fmt(f)
+        let id = self.decision.id;
+        writeln!(f, "{id}: recorded")?;
+        for point in self.decision.points() {
+            writeln!(f, "{point}")?;
+        }
+        self.untaken.fmt(f)?;
+        Unbuilt(id, &self.idle).fmt(f)
+    }
+}
+
+/// The owner's sentences on a decision's line that no point takes up, where it asks for features; none where it asks
+/// for nothing.
+#[derive(Debug, Default)]
+pub struct Untaken(Vec<String>);
+
+impl Untaken {
+    /// Those of `said`, the whole line `decision` cites, beside the points of the other decisions of `ledger` from it.
+    fn of(ledger: &Ledger, decision: &Decision, said: &str) -> Untaken {
+        match &decision.wanted {
+            Some(Wanted::Features(_)) => Untaken(
+                ledger
+                    .untaken(decision, said)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ),
+            Some(Wanted::Nothing | Wanted::Unsaid) | None => Untaken::default(),
+        }
+    }
+}
+
+impl fmt::Display for Untaken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Untaken(sentences) = self;
+        if sentences.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "No point takes up these words of {OWNER}: give each to a feature with --asked, or to a feature of its own."
+        )?;
+        for sentence in sentences {
+            writeln!(f, "> {sentence}")?;
+        }
+        Ok(())
     }
 }
 
@@ -313,6 +367,8 @@ pub struct Recorded {
     /// The session of its task's lead, who hears that it asks for nothing to be built; none where it asks for some, or
     /// the lead recorded it.
     pub lead: Option<String>,
+    /// The owner's sentences on its line that no point takes up.
+    pub untaken: Untaken,
 }
 
 impl fmt::Display for Recorded {
@@ -342,6 +398,7 @@ impl fmt::Display for Recorded {
         for (id, text) in &self.near {
             writeln!(f, "{id} {text}")?;
         }
+        self.untaken.fmt(f)?;
         Unbuilt(decision.id, &self.idle).fmt(f)
     }
 }
@@ -441,9 +498,12 @@ impl DecisionAdd {
                 wanted: Some(features.into()),
                 word: given.word.clone(),
             };
+            let said = given.source.said(&*write, &given.words)?;
             let checked = draft.checked(&office.config.approvals, &*write)?.by(office.caller()?);
+            let checked = checked.answering(&said, &self.asked)?;
             let ledger = Ledger::of(write)?;
             let (decision, line) = ledger.add(checked, office.now)?;
+            let untaken = Untaken::of(&ledger, &decision, &said);
             write.add_rows(&[line], "decision")?;
             let (notes, unread) = Notes::readable(&notes::Line::log_text(write)?);
             for error in unread {
@@ -506,6 +566,7 @@ impl DecisionAdd {
                 planned,
                 idle,
                 lead,
+                untaken,
             })))
         })
     }
@@ -575,7 +636,13 @@ impl DecisionWork {
                 by: &by,
                 at: office.now,
             };
-            let line = ledger.want(self.id, features.into(), signature)?;
+            let recorded = ledger.recorded(self.id).ok_or_else(|| {
+                Refusal::new(format!("{} is no decision of the ledger", self.id))
+            })?;
+            let said = recorded.source.said(&*write, &recorded.words)?;
+            let wanted = (features.into(), self.asked.as_slice());
+            let (decision, line) = ledger.want(self.id, wanted, &said, signature)?;
+            let untaken = Untaken::of(&ledger, &decision, &said);
             write.add_rows(&[line], "what a decision asks to be built")?;
             let planned = match (task, &new) {
                 (Some(task), Some(new)) => {
@@ -590,9 +657,10 @@ impl DecisionWork {
                 _ => None,
             };
             Ok(Worked {
-                id: self.id,
+                decision,
                 planned,
                 idle,
+                untaken,
             })
         })
     }
