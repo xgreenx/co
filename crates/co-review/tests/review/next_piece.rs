@@ -1,7 +1,10 @@
 //! The piece of work a member hears of as a turn ends: its own rows first, then the free ones, each once a day.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs,
     time::Duration,
 };
@@ -19,11 +22,16 @@ use co_core::{
     PrRow,
     PrState,
     RowMoved,
+    TakeSaid,
 };
 use co_fixtures::{
     orders::Orders as _,
     pr,
     tasks::pull,
+};
+use co_ledger::stages::{
+    Stages,
+    Standing,
 };
 use co_review::{
     at_rest::Moves,
@@ -36,8 +44,19 @@ use co_review::{
         PieceAsk,
     },
     untaken::OfferedRow,
+    wanted::Wanted,
 };
 use co_store::{
+    Need,
+    Needed,
+    Requested,
+    RowRequest,
+    RowState,
+    Stands,
+    Stood,
+    Wait,
+    What,
+    order::Subtask,
     roster::{
         Change,
         Member,
@@ -163,6 +182,71 @@ fn a_member_that_takes_none_of_many_free_rows_goes_on_once() -> Outcome {
         )
     );
     assert_eq!(desk.piece("dev-row", KeptGoing)?, None);
+    Ok(())
+}
+
+/// Breaks: hold a member to a piece that waits for another, for its own open request; or name it without what it waits for.
+#[test]
+fn who_holds_a_piece_that_waits_takes_the_one_it_waits_for() -> Outcome {
+    let desk = desk()?;
+    let plan = "| row | owner | files | after | points | state |\n|---|---|---|---|---|---|\n\
+                | A. bake | dev-row (took; was free (developer)) | a.rs | B | 1 | open |\n\
+                | B. mix | free (developer) | b.rs | | 1 | open |\n";
+    fs::write(desk.path("plan.md"), plan)?;
+    for stands in [Requested::Draft, Requested::InLine] {
+        let requests = [RowRequest {
+            pr: pull(pr!(21)),
+            stands,
+        }];
+        let need = Need {
+            text: "B".to_owned(),
+            what: What::Row {
+                task: None,
+                id: "B".to_owned(),
+            },
+        };
+        let state = RowState::Waits {
+            wait: Wait::For(vec![Needed {
+                need,
+                stands: Stands::Open,
+            }]),
+            by: Some("dev-row"),
+        };
+        let stood = Stood::of(&state, &requests, None, None);
+        let subtask = Subtask {
+            task: desk.id().clone(),
+            row: "A".to_owned(),
+        };
+        let told = Standing::of(&stood, &requests, None, None);
+        *desk.stages.0.borrow_mut() = Some(Stages {
+            rows: BTreeMap::from([(subtask, told)]),
+            failed: None,
+            before: BTreeMap::new(),
+            at: Some("2026-12-26T00:00:00+00:00".parse()?),
+        });
+        let beside = Beside {
+            unheard: true,
+            ..Beside::default()
+        };
+        let piece = desk
+            .piece_beside("dev-row", Ended, &beside)?
+            .ok_or("none")?;
+        let says = piece.to_string();
+        let free = "You are free: your open piece waits for others (A for `B`).\n";
+        assert!(
+            says.starts_with(free) && piece.free.row.id() == "B",
+            "{says}"
+        );
+    }
+    let wanted = Wanted {
+        rows: vec!["B".to_owned()],
+        said: TakeSaid {
+            alone: Some("the test's".to_owned()),
+            ..TakeSaid::default()
+        },
+    };
+    let took = desk.co("dev-row").take(desk.id(), wanted)?;
+    assert_eq!(took.row.id(), "B");
     Ok(())
 }
 

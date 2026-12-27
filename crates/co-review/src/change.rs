@@ -2,6 +2,7 @@
 //! left its base, and the tree diff `co pr diff` prints and whose size caps a since-read.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     fs,
     io,
@@ -226,6 +227,9 @@ pub struct Measure {
     pub whole: usize,
 }
 
+/// How many commits a fetch beside a clone is told of.
+const LENT: &str = "--count=64";
+
 /// A member's clone of a PR's repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout {
@@ -417,6 +421,54 @@ impl Checkout {
         Ok(borrowed)
     }
 
+    /// A repository over this one into which `source` brought `commits` of `repo`.
+    fn beside(
+        &self,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<Borrowed, ChangeError> {
+        let borrowed = self.borrowed()?;
+        if let Err(error) = self.lend(&borrowed) {
+            tracing::warn!(%error, "a fetch brings the whole history again");
+        }
+        source.bring(repo, commits, &borrowed.path())?;
+        Ok(borrowed)
+    }
+
+    /// Names its newest commits in `borrowed`, so that a fetch there brings only what they lack: git is kept from asking
+    /// the lender itself, whose settings could name a program for that. A shallow one names none, since what stands before
+    /// its commits is missing.
+    fn lend(&self, borrowed: &Borrowed) -> Result<(), ChangeError> {
+        let shallow = self.git(
+            &["rev-parse", "--is-shallow-repository"],
+            Checkout::literal(),
+        )?;
+        if shallow.checked()?.stdout.trim_ascii() != b"false" {
+            return Ok(());
+        }
+        let newest = [
+            "for-each-ref",
+            "--sort=-committerdate",
+            LENT,
+            "--format=create refs/lent/%(objectname) %(objectname)",
+            "refs/heads",
+            "refs/remotes",
+        ];
+        let named = self.git(&newest, Checkout::literal())?.checked()?.stdout;
+        // Two branches may stand at one commit.
+        let named: BTreeSet<&[u8]> =
+            named.split_inclusive(|byte| *byte == b'\n').collect();
+        let named: Vec<u8> = named.into_iter().flatten().copied().collect();
+        let path = borrowed.path();
+        let update = Command::git(["update-ref", "--stdin"], DEADLINE)
+            .cwd(&path)
+            .env(unconfigured())
+            .input(named);
+        System::default().run(&update)?.checked()?;
+        Ok(())
+    }
+
     /// The change from `since` to `head`. `start` is the base's commit `head` holds: where `since` lacks it, the step
     /// starts from the tree git merges the two into, so it shows what the PR changed and each place it merged
     /// otherwise. A conflict, or a merge git cannot make, leaves the step whole.
@@ -573,20 +625,33 @@ impl AtHand {
                 .as_ref()
                 == Some(repo)
         };
-        let brought = || -> Result<Borrowed, ChangeError> {
-            let borrowed = clone.borrowed()?;
-            source.bring(repo, commits, &borrowed.path())?;
-            Ok(borrowed)
-        };
-        let borrowed = (!clone.holds_all(commits) && same()).then(brought).and_then(|brought| {
-            brought
-                .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
-                .ok()
-        });
+        let borrowed = (!clone.holds_all(commits) && same())
+            .then(|| clone.beside(source, repo, commits))
+            .and_then(|brought| {
+                brought
+                    .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
+                    .ok()
+            });
         AtHand {
             checkout: borrowed.as_ref().map_or(clone, Borrowed::checkout),
             _borrowed: borrowed,
         }
+    }
+
+    /// The same for `copy`, a copy of `repo` that names no origin; refused where `source` does not bring what it lacks.
+    pub fn of_copy(
+        copy: Checkout,
+        source: &Source,
+        repo: &Repo,
+        commits: &[&Sha],
+    ) -> Result<AtHand, ChangeError> {
+        let borrowed = (!copy.holds_all(commits))
+            .then(|| copy.beside(source, repo, commits))
+            .transpose()?;
+        Ok(AtHand {
+            checkout: borrowed.as_ref().map_or(copy, Borrowed::checkout),
+            _borrowed: borrowed,
+        })
     }
 
     /// Where the change is read.
