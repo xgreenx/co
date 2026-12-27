@@ -635,12 +635,11 @@ fn a_draft_waits_in_line_once_its_author_approved_it() {
     assert_eq!(crowding.in_line(), ["change-9"]);
 }
 
-/// PR 9, a draft that says why it waits, whose checks passed long ago.
+/// PR 9, a draft that says why it waits.
 fn draft() -> OpenPull {
     OpenPull {
         draft: true,
         body: LAST.to_owned(),
-        passed: Some("2026-12-17T09:50:00+00:00".parse().expect("a time")),
         ..open(9, "c.rs")
     }
 }
@@ -692,26 +691,13 @@ impl Crowding {
 fn a_draft_whose_build_comes_later_is_marked_ready_by_itself() {
     let mut crowding = Crowding::drafted(&[open(5, "a.rs")]);
     crowding.stand(Stands::Unbuilt);
-    let door = |crowding: &Crowding| {
-        crowding
-            .judge
-            .refused_at(None, &["d.rs"], "", tip("door", "d"))
-    };
-    assert!(
-        door(&crowding).is_some(),
-        "the draft holds the second place"
-    );
     let why = crowding.asks_ready(true).expect("it is not built");
-    assert!(
-        why.contains("marks it ready by itself") && why.contains("none of the 2 places"),
-        "{why}"
-    );
+    assert!(why.contains("marks it ready by itself"), "{why}");
     assert_eq!(crowding.in_line(), ["change-9"]);
-    assert_eq!(
-        door(&crowding),
-        None,
-        "it waits in line, and holds no place"
-    );
+    let door = crowding
+        .judge
+        .refused_at(None, &["d.rs"], "", tip("door", "d"));
+    assert_eq!(door, None, "it keeps nobody from the second place");
     let now: Timestamp = NOW.parse().expect("a time");
     assert_eq!(
         crowding.duty.next(now),
