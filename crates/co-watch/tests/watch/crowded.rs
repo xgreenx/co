@@ -1662,10 +1662,11 @@ fn a_draft_that_was_called_takes_one_place() {
 /// daemon started anew.
 #[test]
 fn a_ready_request_that_stands_in_line_still_takes_one_place() {
-    let mut crowding = Crowding::new(vec![OpenPull {
+    let draft = OpenPull {
         draft: true,
         ..open(9, "a.rs")
-    }]);
+    };
+    let mut crowding = Crowding::new(vec![draft, open(5, "c.rs")]);
     let judge = &crowding.judge;
     assert_eq!(
         judge.refused_at(Some(URL), &[], "", tip("change-9", "a")),
