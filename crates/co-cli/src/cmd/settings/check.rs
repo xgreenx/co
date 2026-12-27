@@ -30,6 +30,7 @@ use co_command::{
 };
 use co_core::{
     Build,
+    Compaction,
     Config,
     Env,
     Home,
@@ -385,7 +386,12 @@ impl Found {
             self.wrong
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
-        let (printed, stand) = (Printed::of(&company.checkout), hooks.all());
+        self.compactions(build, &hooks);
+        let printed = Printed::of(build, &company.checkout);
+        let Some(printed) = self.hold("build/roles.toml", printed) else {
+            return;
+        };
+        let stand = hooks.all();
         let missing = printed
             .iter()
             .filter(|own| !stand.iter().any(|hook| own.is(hook)));
@@ -401,6 +407,28 @@ impl Found {
         self.told.extend(
             own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")),
         );
+    }
+
+    /// Every session starts with the window that `build` names; the sizes at which conversations are compacted are told.
+    fn compactions(&mut self, build: &Build, standings: &Standings) {
+        // Roles that do not load are told where the lines are asked.
+        let (Ok(Some(all)), Ok(own)) = (build.compaction(None), build.own_compactions())
+        else {
+            return;
+        };
+        let (name, window) = (Compaction::VARIABLE, all.window);
+        if standings.env.window.as_deref() != Some(window.to_string().as_str()) {
+            self.wrong.push(format!(
+                "{SETTINGS}: `env` lacks `{name}` = \"{window}\", the `compact_at` of build/roles.toml"
+            ));
+        }
+        let own: String = own
+            .into_iter()
+            .map(|(role, at)| format!(", those of role {role} at {at}"))
+            .collect();
+        self.told.push(format!(
+            "build/roles.toml: conversations are compacted at {window} tokens{own}"
+        ));
     }
 
     /// The fault of `laid`, a file that co lays, where another text stands there.

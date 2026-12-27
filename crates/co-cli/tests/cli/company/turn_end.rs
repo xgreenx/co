@@ -1,4 +1,4 @@
-//! The end of a turn: the next piece and the news it names.
+//! The end of a turn: the next piece and the news it names. The hold on a compaction.
 
 use super::*;
 
@@ -87,4 +87,26 @@ fn a_turn_s_end_names_the_news_of_the_tasks_its_member_runs() {
         "{}",
         ran.out
     );
+}
+
+/// Break: read the role from the staff alone, and a manager whom only an open task names has the others' size.
+#[test]
+fn a_manager_whom_only_a_task_names_keeps_its_longer_conversation() {
+    let case = Case::new();
+    let _post = case.daemon();
+    let start = r#"{"hook_event_name": "SessionStart", "source": "resume", "session_id": "claude-manager"}"#;
+    let ran = case.co("manager", &["staff", "card", "--hook"], start);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let transcript = case.home.path().join("manager.jsonl");
+    fs::write(
+        &transcript,
+        "{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":500000}}}\n",
+    )
+    .expect("a transcript");
+    let input = format!(
+        r#"{{"hook_event_name": "PreCompact", "trigger": "auto", "session_id": "claude-manager", "transcript_path": {transcript:?}}}"#
+    );
+    let ran = case.co("manager", &["hook", "compact"], &input);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(ran.out.contains("is compacted at 600000"), "{}", ran.out);
 }

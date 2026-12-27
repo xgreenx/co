@@ -552,6 +552,52 @@ fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
     Ok(())
 }
 
+/// Break: ask for the window alone, and the size of a role holds for nobody.
+#[test]
+fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook() -> Outcome
+{
+    let checkout = Checkout::open()?;
+    let (roles, settings) = (
+        checkout.0.path().join("build/roles.toml"),
+        checkout.0.path().join(".claude/settings.json"),
+    );
+    let named = fs::read_to_string(&roles)?
+        .replacen("[common]\n", "[common]\ncompact_at = 400000\n", 1)
+        .replacen(
+            "[role.manager]\n",
+            "[role.manager]\ncompact_at = 600000\n",
+            1,
+        );
+    fs::write(&roles, named)?;
+    let faults = checkout.faults()?.join("\n");
+    for told in [
+        "`env` lacks `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = \"400000\"",
+        "prints it: PreCompact for auto: ",
+    ] {
+        assert!(faults.contains(told), "{told}: {faults}");
+    }
+    let text = fs::read_to_string(&settings)?
+        .replacen(
+            "{",
+            r#"{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"},"#,
+            1,
+        )
+        .replacen(
+            r#""Stop": ["#,
+            r#""PreCompact": [{"matcher": "auto", "hooks": [{"type": "command", "timeout": 10,
+                "command": "\"$HOME/your-company/bin/co\" hook compact || true"}]}], "Stop": ["#,
+            1,
+        );
+    fs::write(&settings, text)?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert!(
+        said.contains("compacted at 400000 tokens, those of role manager at 600000"),
+        "{said}"
+    );
+    Ok(())
+}
+
 /// What co asks of every company. Each is written wrong alone; the break is to leave its question out of `Found::at`.
 #[test]
 fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {

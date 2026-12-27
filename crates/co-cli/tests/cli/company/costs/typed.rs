@@ -133,6 +133,7 @@ const BUILDS: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreT
 const FAILED: &str = r#"{"session_id":"claude-developer","hook_event_name":"PostToolUseFailure","tool_name":"Bash","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"command":"ls"},"error":"Exit code 1\nno"}"#;
 const START: &str = r#"{"session_id":"claude-developer","hook_event_name":"SessionStart","source":"startup"}"#;
 const STOP: &str = r#"{"session_id":"claude-developer","hook_event_name":"Stop","stop_hook_active":false,"transcript_path":"$TRANSCRIPT"}"#;
+const COMPACT: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreCompact","trigger":"auto","transcript_path":"$TRANSCRIPT"}"#;
 
 /// What git gives its hook before a push of a new branch.
 const PUSHED: &str = "refs/heads/the-page $HEAD refs/heads/the-page 0000000000000000000000000000000000000000\n";
@@ -150,6 +151,7 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git brings the pinned texts, and lists them",
     )]),
+    typed("developer", "hook compact").given(COMPACT),
     typed("developer", "hook settings"),
     typed("developer", "hook clones"),
     typed("developer", "msg read M-0001"),

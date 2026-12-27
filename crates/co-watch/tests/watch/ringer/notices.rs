@@ -14,7 +14,6 @@ use std::{
 
 use co_core::At;
 use co_messages::envelope::{
-    COMPACT_WINDOW,
     HandoverAsk,
     MessageId,
     SizedAsk,
@@ -32,6 +31,7 @@ use co_watch::ring::{
 
 use super::{
     Bench,
+    COMPACTED_AT,
     CONVERSATION,
     Doorbell,
     Machine,
@@ -69,6 +69,7 @@ impl Bench {
         SizedAsk {
             member: member(PEER),
             tokens,
+            limit: COMPACTED_AT,
         }
     }
 
@@ -201,8 +202,8 @@ fn the_managers_hear_once_when_a_wake_s_context_passes_the_notice_and_again_only
     let bench = Bench::peer();
     let sizes = [
         90_000,
-        COMPACT_WINDOW,
-        COMPACT_WINDOW + 1,
+        COMPACTED_AT,
+        COMPACTED_AT + 1,
         450_000,
         80_000,
         400_000,
@@ -223,7 +224,7 @@ fn the_managers_hear_once_when_a_wake_s_context_passes_the_notice_and_again_only
     );
     assert_eq!(
         *bench.notices.sized.lock().unwrap(),
-        [Bench::sized(COMPACT_WINDOW + 1), Bench::sized(400_000)]
+        [Bench::sized(COMPACTED_AT + 1), Bench::sized(400_000)]
     );
     assert_eq!(
         bench.ring().large,
