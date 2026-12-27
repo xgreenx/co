@@ -23,9 +23,10 @@ use crate::{
         Failure,
         JobLog,
     },
-    watched::LiveRows,
+    watched::WatchedRows,
 };
 use co_core::{
+    Live,
     MANAGER,
     PullRequestRef,
     Repo,
@@ -151,7 +152,7 @@ struct Hearers {
 
 /// The watch of the main branches.
 pub(crate) struct Trunk<G> {
-    rows: LiveRows,
+    rows: Live<WatchedRows>,
     /// The checks that were read since a row named them: each repository, branch, workflow and gate.
     begun: BTreeSet<(Repo, String, String, String)>,
     github: Arc<G>,
@@ -166,7 +167,7 @@ pub(crate) struct Trunk<G> {
 impl<G: GitHub> Trunk<G> {
     /// The watch of the main branches that `rows` name at each look, reading `github`.
     pub(crate) fn of(
-        rows: LiveRows,
+        rows: Live<WatchedRows>,
         github: Arc<G>,
         staff: Arc<KeptStaff>,
         settings: Settings,

@@ -789,13 +789,14 @@ impl Company {
         )
         .unwrap();
         let store = self.desk.store.reading();
+        let build = Build::at(build);
         WeeklyRuns::of(
-            &Build::at(build),
+            WeeklyRuns::schedules(&build).unwrap(),
+            build,
             self.staff(),
             Arc::clone(store),
             self.runs(),
         )
-        .unwrap()
     }
 
     /// What each of two turns of `duty` in a row asks for.

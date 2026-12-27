@@ -250,7 +250,7 @@ impl Desk {
             acts: Arc::new(
                 Acts::read(Path::new("no folder"), true).expect("the usual doers"),
             ),
-            deploys: BTreeSet::from([(run().repo, "deploy.yml".to_owned())]),
+            deploys: Arc::new(|| BTreeSet::from([(run().repo, "deploy.yml".to_owned())])),
             stops: Arc::new(|| BTreeSet::from([(run().repo, "ci.yml".to_owned())])),
             again: AskAgain {
                 times: 0,

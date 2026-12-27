@@ -335,8 +335,6 @@ pub struct ReportReader {
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
     /// The program to run, `Home::claude`.
     pub program: PathBuf,
-    /// The model, by its id in a model call.
-    pub model: String,
     /// The caller's environment, of which the session keeps its PATH, its home and its user.
     pub env: Env,
     /// The folder it runs in, which it has no tool to read.
@@ -344,9 +342,14 @@ pub struct ReportReader {
 }
 
 impl ReportReader {
-    /// The fields of `told`, each listed one from `lists`.
-    pub fn read(&self, told: &Told, lists: &[FieldList]) -> Result<Summary, ReportError> {
-        let command = Command::new(self.argv(lists)?, DEADLINE)
+    /// The fields of `told`, each listed one from `lists`, by `model`, its id in a model call.
+    pub fn read(
+        &self,
+        told: &Told,
+        lists: &[FieldList],
+        model: &str,
+    ) -> Result<Summary, ReportError> {
+        let command = Command::new(self.argv(lists, model)?, DEADLINE)
             .env(self.env.bare().signed_in())
             .cwd(&self.folder)
             .input(input(&told.given())?);
@@ -354,7 +357,7 @@ impl ReportReader {
         Summary::of(answer.map_err(ReportError::Unanswered)?, lists, told)
     }
 
-    fn argv(&self, lists: &[FieldList]) -> Result<Vec<String>, ReportError> {
+    fn argv(&self, lists: &[FieldList], model: &str) -> Result<Vec<String>, ReportError> {
         let schema = serde_json::to_string(&Schema::of(lists))?;
         let bounds = Bounds {
             schema: &schema,
@@ -363,7 +366,7 @@ impl ReportReader {
         };
         let session = Headless {
             program: &self.program,
-            model: &self.model,
+            model,
             prompt: PROMPT,
             tools: "",
         };

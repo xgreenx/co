@@ -20,6 +20,7 @@ use co_core::{
     Build,
     Env,
     Home,
+    Live,
     Refusal,
 };
 use co_github::{
@@ -34,7 +35,7 @@ use co_github::{
 };
 use co_watch::{
     ownlogin::Refused,
-    watched::LiveRows,
+    watched::WatchedRows,
 };
 
 use super::BUILD;
@@ -48,7 +49,7 @@ const NO_REPOSITORY: &str = "file:///dev/null/";
 /// What a daemon's reads of GitHub tell and ask on their way.
 pub struct GitHubParts<'a> {
     /// The jobs a head is tested by.
-    pub watched: &'a LiveRows,
+    pub watched: &'a Live<WatchedRows>,
     /// Hears of each account the App gives no token for.
     pub refused: &'a Refused,
     /// Hears of each call.

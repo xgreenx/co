@@ -62,6 +62,9 @@ use crate::cmd::settings::{
     Setting,
 };
 
+/// The files that no [`Setting`] names and the daemon reads at each use, in the checkout.
+const AT_EACH_USE: [&str; 2] = ["build/expected.toml", "docs/org.md"];
+
 /// What an update writes in `bin`: a binary, its settings, its acts, the link to its page, or the staging copy a killed
 /// update leaves.
 enum Built {
@@ -163,10 +166,13 @@ impl Job {
     fn read(self, path: &Path) -> Read {
         let its =
             |setting: &Setting| path.ends_with(Path::new("build").join(setting.file()));
-        let setting = Setting::ALL
-            .into_iter()
-            .find(its)
-            .filter(|_| self == Job::Daemon);
+        if self != Job::Daemon {
+            return Read::AtTheStart;
+        }
+        if AT_EACH_USE.iter().any(|file| path.ends_with(file)) {
+            return Read::AtEachUse;
+        }
+        let setting = Setting::ALL.into_iter().find(its);
         setting.map_or(Read::AtTheStart, Setting::when_read)
     }
 

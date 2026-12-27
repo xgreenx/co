@@ -41,6 +41,7 @@ use co_core::{
     Env,
     Home,
     Limit,
+    Live,
     MANAGER,
     MergesWithoutOwner,
     Never,
@@ -205,10 +206,11 @@ use co_watch::{
         Settles,
         TaskSettles,
         Unlinked,
+        WatchedIssues,
         WorkerReads,
     },
     mergelooks::HearsComplete,
-    watched::LiveRows,
+    watched::WatchedRows,
 };
 use jiff::SignedDuration;
 use serde_json::value::{
@@ -472,7 +474,7 @@ pub(crate) struct Ground {
     reach: Arc<dyn Reach>,
     limits: StaffLimits,
     claude: Prints,
-    pub(crate) mains: LiveRows,
+    pub(crate) mains: Live<WatchedRows>,
     roles: CompanyRoles,
     build: Build,
 }
@@ -490,7 +492,7 @@ impl Ground {
             reach: Arc::new(Lost::default()),
             limits: StaffLimits::default(),
             claude: Prints::default(),
-            mains: LiveRows::default(),
+            mains: Live::default(),
             roles: Build::compiled().roles().expect("the roles"),
             build: Build::compiled(),
         }
@@ -553,15 +555,18 @@ impl Worker {
         let staff = Arc::new(KeptStaff::of(Arc::clone(on.store.reading())));
         let unlinked = Unlinked {
             reviews: on.reviewing.clone().map(|task| Reviews {
-                task,
+                task: Some(task).into(),
                 owners: vec![OWNER_LOGIN.to_owned(), "elsewhere".to_owned()],
             }),
             reports: Some(Reports {
-                rows: vec![issue_watch()],
+                watched: Some(WatchedIssues {
+                    rows: vec![issue_watch()],
+                    model: "a-model".into(),
+                })
+                .into(),
                 reader: ReportReader {
                     runner: Arc::new(on.claude.clone()),
                     program: PathBuf::from("claude"),
-                    model: "a-model".into(),
                     env: Env::default(),
                     folder: PathBuf::from("/"),
                 },

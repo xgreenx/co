@@ -61,6 +61,7 @@ mod weekly;
 use std::sync::Arc;
 
 use co_core::{
+    Live,
     Refusal,
     SystemClock,
 };
@@ -332,7 +333,7 @@ pub(crate) struct Starting<'c> {
     /// What each turn reads and writes.
     duties: Arc<Duties>,
     running: Running,
-    /// The parts that did not start.
+    /// The parts that did not start, but for those whose settings did not read.
     starts: Starts,
 }
 
@@ -361,13 +362,14 @@ impl<'c> Starting<'c> {
             common,
             duties: Arc::new(duties),
             running: Running::default(),
-            starts: daemon.parts.starts.clone(),
+            starts: Starts::default(),
         };
         for timed in TIMED {
             (timed.start)(&mut starting)?;
         }
         let starts = starting.starts.clone();
-        starting.start(starts)?;
+        starting
+            .start_live(&daemon.parts.starts, move |parts| Some(starts.with(parts)))?;
         Ok(Some(starting.running))
     }
 
@@ -385,13 +387,34 @@ impl<'c> Starting<'c> {
 
     /// Starts `duty` on its thread; one that [`names`] does not name is refused.
     fn start<D: Duty>(&mut self, duty: D) -> Result<(), Refusal> {
-        if !names().any(|name| name == D::NAME) {
-            return Err(Refusal::new(format!(
-                "co daemon: no list names the duty `{}`",
-                D::NAME
-            )));
-        }
+        Self::named::<D>()?;
         let started = self.running.start(&self.duties, duty);
         started.map_err(|e| Refusal::new(format!("co daemon: a duty's thread: {e}")))
+    }
+
+    /// The same for the duty that `make` makes of `part`, anew at each change of it.
+    fn start_live<T, D>(
+        &mut self,
+        part: &Live<T>,
+        make: impl Fn(&T) -> Option<D> + Send + 'static,
+    ) -> Result<(), Refusal>
+    where
+        T: Send + Sync + 'static,
+        D: Duty,
+    {
+        Self::named::<D>()?;
+        let started = self.running.start_live(&self.duties, part, make);
+        started.map_err(|e| Refusal::new(format!("co daemon: a duty's thread: {e}")))
+    }
+
+    /// Refused where [`names`] does not name the duty.
+    fn named<D: Duty>() -> Result<(), Refusal> {
+        match names().any(|name| name == D::NAME) {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
+                "co daemon: no list names the duty `{}`",
+                D::NAME
+            ))),
+        }
     }
 }
