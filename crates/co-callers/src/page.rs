@@ -20,6 +20,7 @@ use crate::{
     script::{
         self,
         Aside,
+        Asides,
         Element,
     },
 };
@@ -73,7 +74,7 @@ struct Script<'d, 's> {
     document: &'d Document<'s>,
     text: &'s str,
     arguments: Arguments<'s>,
-    asides: Vec<(Range<usize>, Aside)>,
+    asides: Asides,
     imports: BTreeSet<u32>,
     /// Where each name begins that it defines.
     begins: HashMap<&'s str, usize>,
@@ -251,7 +252,7 @@ impl<'d, 's> Script<'d, 's> {
     }
 
     fn is_code(&self, at: usize) -> bool {
-        !self.asides.iter().any(|(aside, _)| aside.contains(&at))
+        self.asides.at(at).is_none()
     }
 
     /// What React runs in it by itself: where, and what it is.
@@ -274,10 +275,11 @@ impl<'d, 's> Script<'d, 's> {
     fn presses(&self) -> impl Iterator<Item = Start<'s>> {
         let is_jsx = self.document.file.ends_with('x');
         let bytes = script::Bytes(self.text.as_bytes());
+        let mut braces = HashMap::new();
         let opened = self.text.match_indices('<').filter(move |_| is_jsx);
         opened
             .filter(|(at, _)| self.is_code(*at))
-            .filter_map(move |(at, _)| bytes.element(at))
+            .filter_map(move |(at, _)| bytes.element(at, &mut braces))
             .flat_map(|element| {
                 let words = self.on(&element);
                 let named = element.attributes.into_iter().filter_map(|(name, value)| {

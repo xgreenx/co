@@ -5,7 +5,10 @@ use co_core::{
     regex::Regex,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
     ops::Range,
     sync::LazyLock,
 };
@@ -52,6 +55,29 @@ pub(crate) enum Aside {
     Other,
 }
 
+/// All that stands beside the code of a text, the first one first.
+pub(crate) struct Asides(Vec<(Range<usize>, Aside)>);
+
+impl Asides {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &(Range<usize>, Aside)> {
+        self.0.iter()
+    }
+
+    /// What `at` stands in; none in code.
+    pub(crate) fn at(&self, at: usize) -> Option<Aside> {
+        let next = self.0.partition_point(|(aside, _)| aside.end <= at);
+        let (aside, kind) = self.0.get(next)?;
+        aside.contains(&at).then_some(*kind)
+    }
+}
+
+/// What is open where a template or braces are read: braces by where they began.
+#[derive(Clone, Copy)]
+enum Open {
+    Template,
+    Braces(usize),
+}
+
 /// An element of a page, as JSX opens it.
 pub(crate) struct Element {
     /// Each attribute by its name, with its value: a string or what stands in braces.
@@ -60,12 +86,18 @@ pub(crate) struct Element {
     pub(crate) ends: usize,
 }
 
+/// The most bytes of a script that are read for its code: a larger one is no code that somebody wrote.
+const MOST: usize = 4 << 20;
+
 /// The bytes of a script.
 pub(crate) struct Bytes<'t>(pub(crate) &'t [u8]);
 
 impl Bytes<'_> {
     /// Each string, template, pattern and comment, the first one first.
-    pub(crate) fn asides(&self) -> Vec<(Range<usize>, Aside)> {
+    pub(crate) fn asides(&self) -> Asides {
+        if self.0.len() > MOST {
+            return Asides(vec![(0..self.0.len(), Aside::Other)]);
+        }
         let mut asides = Vec::new();
         let mut at = 0;
         while at < self.0.len() {
@@ -75,7 +107,7 @@ impl Bytes<'_> {
             }
             at = end;
         }
-        asides
+        Asides(asides)
     }
 
     fn from(&self, at: usize) -> &[u8] {
@@ -88,7 +120,10 @@ impl Bytes<'_> {
             [b'/', b'/', ..] => (self.after(at + 2, b"\n"), Some(Aside::Other)),
             [b'/', b'*', ..] => (self.after(at + 2, b"*/"), Some(Aside::Other)),
             [quote @ (b'"' | b'\''), ..] => (self.quoted(at, *quote), Some(Aside::Words)),
-            [b'`', ..] => (self.template(at), Some(Aside::Words)),
+            [b'`', ..] => {
+                let ends = self.closed(at + 1, Open::Template, &mut HashMap::new());
+                (ends, Some(Aside::Words))
+            }
             [b'/', ..] if self.begins_pattern(at) => {
                 (self.quoted(at, b'/'), Some(Aside::Other))
             }
@@ -124,31 +159,60 @@ impl Bytes<'_> {
         self.0.len()
     }
 
-    /// Where the template at `at` ends.
-    fn template(&self, at: usize) -> usize {
-        let mut at = at + 1;
-        while let Some(byte) = self.0.get(at) {
-            match byte {
-                b'\\' => at += 2,
-                b'`' => return at + 1,
-                b'$' if self.0.get(at + 1) == Some(&b'{') => at = self.braced(at + 1),
-                _ => at += 1,
+    /// Where `first` is closed, which opened right before `at`; `braces` gets where each pair met on the way is. A list holds
+    /// what is open, since templates and braces stand in each other.
+    fn closed(
+        &self,
+        mut at: usize,
+        first: Open,
+        braces: &mut HashMap<usize, usize>,
+    ) -> usize {
+        let mut open = vec![first];
+        while let (Some(within), Some(byte)) = (open.last(), self.0.get(at)) {
+            match (*within, byte) {
+                (Open::Template, b'\\') => at += 2,
+                (Open::Template, b'$') if self.0.get(at + 1) == Some(&b'{') => {
+                    open.push(Open::Braces(at + 1));
+                    at += 2;
+                }
+                (Open::Template, b'`') => {
+                    open.pop();
+                    at += 1;
+                }
+                (Open::Template, _) => at += 1,
+                (Open::Braces(began), b'}') => {
+                    open.pop();
+                    at += 1;
+                    braces.insert(began, at);
+                }
+                (Open::Braces(_), b'`') => {
+                    open.push(Open::Template);
+                    at += 1;
+                }
+                (Open::Braces(_), b'{') => {
+                    open.push(Open::Braces(at));
+                    at += 1;
+                }
+                (Open::Braces(_), _) => at = self.passed(at).0,
             }
         }
+        if open.is_empty() {
+            return at;
+        }
+        let never = open.into_iter().filter_map(|one| match one {
+            Open::Braces(began) => Some((began, self.0.len())),
+            Open::Template => None,
+        });
+        braces.extend(never);
         self.0.len()
     }
 
-    /// Where the braces that open at `at` are closed.
-    fn braced(&self, mut at: usize) -> usize {
-        let mut deep = 0;
-        while let Some(byte) = self.0.get(at) {
-            deep += i32::from(*byte == b'{') - i32::from(*byte == b'}');
-            at = self.passed(at).0;
-            if deep == 0 {
-                break;
-            }
+    /// Where the braces that open at `at` are closed, which `braces` keeps.
+    fn braced(&self, at: usize, braces: &mut HashMap<usize, usize>) -> usize {
+        match braces.get(&at) {
+            Some(end) => *end,
+            None => self.closed(at + 1, Open::Braces(at), braces),
         }
-        at
     }
 
     /// How long the name is that stands at `at`, with the signs that a tag or an attribute may hold.
@@ -166,8 +230,13 @@ impl Bytes<'_> {
             .count()
     }
 
-    /// The element of the browser's own that opens at `at` in JSX; none for a component, a type or a comparison.
-    pub(crate) fn element(&self, at: usize) -> Option<Element> {
+    /// The element of the browser's own that opens at `at` in JSX; none for a component, a type or a comparison. `braces` keeps
+    /// where braces are closed from one element to the next, since elements stand in each other's.
+    pub(crate) fn element(
+        &self,
+        at: usize,
+        braces: &mut HashMap<usize, usize>,
+    ) -> Option<Element> {
         let [b'<', b'a'..=b'z', ..] = self.from(at) else {
             return None;
         };
@@ -189,7 +258,7 @@ impl Bytes<'_> {
                     })
                 }
                 [b'/', b'/' | b'*', ..] => at = self.passed(at).0,
-                [b'{', ..] => at = self.braced(at),
+                [b'{', ..] => at = self.braced(at, braces),
                 _ => {
                     let name = at..at + self.name(at);
                     at = self.after_blanks(name.end);
@@ -198,7 +267,7 @@ impl Bytes<'_> {
                         at = self.after_blanks(at + 1);
                         let begins = at;
                         at = match self.from(at) {
-                            [b'{', ..] => self.braced(at),
+                            [b'{', ..] => self.braced(at, braces),
                             // A string of JSX holds the ends of lines and no sign that `\\` hides.
                             [quote @ (b'"' | b'\''), ..] => self.after(at + 1, &[*quote]),
                             _ => return None,

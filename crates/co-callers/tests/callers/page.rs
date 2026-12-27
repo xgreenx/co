@@ -211,6 +211,27 @@ fn a_button_is_named_by_its_words() {
     );
 }
 
+/// Breaks: read a template in a template by a call of the same function.
+#[test]
+fn templates_stand_in_each_other_as_deep_as_they_like() {
+    let deep = 100_000;
+    let (opens, closes) = ("`${".repeat(deep), "}`".repeat(deep));
+    let halted = "is ${{ a: '}' }.a} halted";
+    let nested = ways("page/card.js", halted, &format!("is ${{{opens}1{closes}}}"));
+    assert!(!nested.is_empty());
+    assert_eq!(nested, ways("page/card.js", halted, "stands"));
+}
+
+/// Breaks: read a script for its code, however large it is.
+#[test]
+fn a_script_that_nobody_wrote_shows_no_button() {
+    let halted = "is ${{ a: '}' }.a} halted";
+    assert_eq!(
+        ways("page/card.js", halted, &"=".repeat(4 << 20)),
+        [("page::card.js::halt".to_owned(), Vec::new())]
+    );
+}
+
 /// Breaks, each in turn: leave what stands at the top of a script to nobody; or call a scroll a button.
 #[test]
 fn a_listener_without_words_is_named_by_its_event() {

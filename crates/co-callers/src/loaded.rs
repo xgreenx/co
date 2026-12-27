@@ -82,11 +82,7 @@ impl<'c, 's> Loaded<'_, 'c, 's> {
             }
             if script::is_script(path) {
                 let asides = Bytes(text.as_bytes()).asides();
-                let is_code = |at: usize| {
-                    !asides
-                        .iter()
-                        .any(|(aside, kind)| *kind == Aside::Other && aside.contains(&at))
-                };
+                let is_code = |at: usize| asides.at(at) != Some(Aside::Other);
                 let named = IMPORTS.captures_iter(text).filter(|found| {
                     found.get(0).is_some_and(|whole| is_code(whole.start()))
                 });

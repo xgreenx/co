@@ -8,6 +8,10 @@ use crate::{
         Post,
     },
 };
+use std::time::{
+    Duration,
+    Instant,
+};
 
 const MAIN: &str = r#"import { createRoot } from 'react-dom/client'
 import { Shell } from './shell'
@@ -286,6 +290,16 @@ fn what_an_element_hears_is_an_entry_point() {
         told.iter().all(|way| !way.starts_with("Button")),
         "{told:?}"
     );
+}
+
+/// Breaks: follow the braces of each tag to the end of the text anew, which takes minutes here.
+#[test]
+fn braces_that_nothing_closes_are_followed_once() {
+    let open = format!("return 9 + {}", "<a {".repeat(100_000));
+    let began = Instant::now();
+    assert_eq!(ways("src/shell.tsx", "return 6", &open), [""; 0]);
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(20), "{took:?}");
 }
 
 /// Breaks: know no effect; or take words in a comment for code.
