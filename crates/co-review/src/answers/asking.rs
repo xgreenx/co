@@ -414,6 +414,8 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
     ) -> Result<Grounds, CompanyError> {
         match grounds {
             GivenGrounds::Cannot(why) => Ok(Grounds::Cannot(why.to_string())),
+            // An earlier co reads the answer as words.
+            GivenGrounds::Point(answer) => Ok(Grounds::Cannot(answer.to_string())),
             GivenGrounds::Shown { file, line } => {
                 let at = self
                     .text(file)?
@@ -699,16 +701,26 @@ impl Company<'_, Store> {
                 if answers.iter().any(|answer| answer.to == *to) {
                     return Err(Refusal::new(format!("{given}: answered twice")).into());
                 }
+                let point = match head.place_of(given) {
+                    Some(AskedPlace::Point(point)) => {
+                        let answer = grounds.point().ok_or_else(|| {
+                            Refusal::new(format!(
+                                "{given}: a point is answered with shown, changed or in"
+                            ))
+                        })?;
+                        self.answers_point(at.task_id, point, &answer)
+                            .map_err(|why| Refusal::new(format!("{given}: {why}")))?;
+                        Some(answer)
+                    }
+                    _ => None,
+                };
                 let grounds = texts.grounds(given, grounds)?;
-                if let Some(AskedPlace::Point(point)) = head.place_of(given) {
-                    self.answers_point(at.task_id, point, &grounds)
-                        .map_err(|why| Refusal::new(format!("{given}: {why}")))?;
-                }
                 self.clean(&grounds.to_string())?;
                 answers.push(Answered {
                     compared: head.side_of(to).cloned(),
                     to: to.clone(),
                     grounds,
+                    point,
                     mended: given
                         .mended
                         .as_ref()
@@ -1357,6 +1369,15 @@ impl fmt::Display for AskedOfAuthor<'_> {
                 continue;
             }
             writeln!(f, "{number}. {place}: {}", names.join(", "))?;
+        }
+        if blanks.iter().any(|blank| *blank.set == SetName::points()) {
+            writeln!(
+                f,
+                "\nA point of the owner is answered with `shown` where it is built as he asked, with \
+                 \"changed\": {{\"proposed\": \"<what is built in place of his words>\", \"why\": \"<why>\"}} in place of \
+                 `shown`, or with \"in\": {{\"row\": \"<an open row that names its feature>\", \"why\": \"<why>\"}}; never \
+                 with `cannot`."
+            )?;
         }
         let blanks: Vec<String> = blanks
             .iter()

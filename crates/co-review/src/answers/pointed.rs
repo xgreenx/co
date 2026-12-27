@@ -11,18 +11,17 @@ use std::{
 use co_core::{
     ARCHITECT,
     Body,
+    Elsewhere,
     Group,
-    PointId,
+    PointAnswer,
     PullRequestRef,
     TEAM_LEAD,
 };
 use co_ledger::decisions::{
-    Hold,
     Ledger,
     Moment,
 };
 use co_store::{
-    spec::FeatureName,
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
@@ -39,7 +38,6 @@ use super::{
     AskedLine,
     AskedPlace,
     AskedPoint,
-    Grounds,
     SetName,
 };
 use crate::{
@@ -53,12 +51,6 @@ use crate::{
         QuestionName,
     },
 };
-
-/// How an answer that a point was changed begins.
-const CHANGED: &str = "changed:";
-
-/// How an answer that another row builds a point begins.
-const IN: &str = "in ";
 
 /// A point of the owner, as an author is asked about it.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -93,103 +85,7 @@ impl fmt::Display for OwnerPoint {
     }
 }
 
-/// What an author says of a point.
-#[derive(Debug, PartialEq, Eq)]
-enum PointAnswer<'g> {
-    /// Built as the owner asked, where the answer shows.
-    AsAsked,
-    /// Built otherwise: what and why.
-    Changed,
-    /// Another row builds it.
-    In(&'g str),
-}
-
-impl<'g> PointAnswer<'g> {
-    /// What `grounds` say of a point; refused where they say none of the three.
-    fn of(grounds: &'g Grounds) -> Result<PointAnswer<'g>, String> {
-        let text = match grounds {
-            Grounds::Shown { .. } => return Ok(PointAnswer::AsAsked),
-            Grounds::Cannot(text) => text.trim(),
-        };
-        if let Some(why) = text.strip_prefix(CHANGED)
-            && !why.trim().is_empty()
-        {
-            return Ok(PointAnswer::Changed);
-        }
-        let row = text.strip_prefix(IN).and_then(|rest| {
-            let row = rest.split([':', ' ']).next()?;
-            (!row.is_empty()).then_some(row)
-        });
-        row.map(PointAnswer::In).ok_or_else(|| {
-            format!(
-                "a point is answered as asked with `shown`, or with `cannot` that begins `{CHANGED} <what and why>` or \
-                 `{IN}<row>: <why>`, not \"{text}\""
-            )
-        })
-    }
-}
-
-/// A feature that a row of the task `own` names, as a decision names it: `T-0001/Talk`.
-pub(crate) trait Named {
-    /// Its name.
-    fn named(&self, own: &str) -> String;
-}
-
-impl Named for FeatureName {
-    fn named(&self, own: &str) -> String {
-        format!("{}/{}", self.task(own), self.name)
-    }
-}
-
-/// A point of the owner that a feature names, by its decision and its number there.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AskedOf {
-    /// Its id.
-    pub(crate) id: PointId,
-    /// The feature, `T-0001/Talk`.
-    pub(crate) feature: String,
-    /// The part of the owner's words that it answers; empty where nobody named it.
-    pub(crate) said: String,
-}
-
-/// Its id and the owner's words, or its feature where none were named.
-impl fmt::Display for AskedOf {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let AskedOf { id, feature, said } = self;
-        match said.as_str() {
-            "" => write!(f, "{id} {feature}: no words of the owner named"),
-            said => write!(f, "{id}: \"{said}\""),
-        }
-    }
-}
-
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The points of `features` that decisions which hold ask for, by the decision's number and then the point's.
-    pub(crate) fn asked_of(
-        &self,
-        features: &BTreeSet<String>,
-    ) -> Result<Vec<AskedOf>, CompanyError> {
-        if features.is_empty() {
-            return Ok(Vec::new());
-        }
-        let store = self.store.as_ref();
-        let ledger = Ledger::of(store)?;
-        let moment = Moment::at(store, store.now().utc_day());
-        let mut decisions = ledger.newest();
-        decisions
-            .retain(|decision| !matches!(ledger.hold(decision, &moment), Hold::Over(_)));
-        decisions.sort_by_key(|decision| decision.id);
-        let points = decisions.iter().flat_map(|decision| decision.points());
-        Ok(points
-            .map(|point| AskedOf {
-                id: point.id,
-                feature: point.feature.to_string(),
-                said: point.words.unwrap_or_default().to_owned(),
-            })
-            .filter(|point| features.contains(&point.feature))
-            .collect())
-    }
-
     /// The points of the owner that the rows of `pr` build, each with `question`: every feature that a decision which
     /// holds asks for and a row of `pr` names, by the decision's number and then the point's.
     pub(crate) fn points_of(
@@ -201,20 +97,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let mut features: BTreeSet<String> = BTreeSet::new();
         for task in store.tasks()?.tasks.iter() {
             let rows = task.rows_of(pr);
-            if rows.is_empty() {
-                continue;
+            if !rows.is_empty() {
+                features.extend(store.plan(&task.id)?.features_of(&task.id, rows));
             }
-            let plan = store.plan(&task.id)?;
-            let built = plan
-                .every()
-                .iter()
-                .filter(|row| rows.iter().any(|one| one == row.id()));
-            features.extend(built.flat_map(|row| {
-                row.features.iter().map(|feature| feature.named(&task.id))
-            }));
         }
-        let points = self
-            .asked_of(&features)?
+        if features.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ledger = Ledger::of(store)?;
+        let moment = Moment::at(store, store.now().utc_day());
+        let points = ledger
+            .points_for(&features, &moment)
             .into_iter()
             .map(|point| AskedPoint {
                 set: SetName::points(),
@@ -222,29 +115,29 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     known: AskedLine {
                         id: CallId {
                             file: point.id.to_string(),
-                            text: point.feature,
+                            text: point.feature.to_string(),
                             nth: 1,
                         },
                         of: CallKind::fixed("point"),
                         line: 0,
                         says: None,
                     },
-                    said: point.said,
+                    said: point.words.unwrap_or_default().to_owned(),
                 }),
                 questions: vec![question.clone()],
             });
         Ok(points.collect())
     }
 
-    /// Refused unless `grounds` answer `point` for `pr` of the task `task_id`: as asked, changed, or in a row of that task
-    /// that is open and names the point's feature.
+    /// Refused unless `answer` fits `point` for a request of the task `task_id`: where it leaves the point to another row,
+    /// that row is open in that task and names the point's feature.
     pub(crate) fn answers_point(
         &self,
         task_id: &str,
         point: &OwnerPoint,
-        grounds: &Grounds,
+        answer: &PointAnswer,
     ) -> Result<(), String> {
-        let PointAnswer::In(row) = PointAnswer::of(grounds)? else {
+        let PointAnswer::In(Elsewhere { row, .. }) = answer else {
             return Ok(());
         };
         let plan = self
@@ -252,21 +145,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .as_ref()
             .plan(task_id)
             .map_err(|error| error.to_string())?;
-        let open = plan.open_rows();
-        let Some(open) = open.iter().find(|one| one.id() == row) else {
-            return Err(format!("{row} is no open row of {task_id}"));
-        };
-        match open
-            .features
-            .iter()
-            .any(|feature| feature.named(task_id) == point.feature())
-        {
-            true => Ok(()),
-            false => Err(format!(
-                "{row} does not name {}: a point is left to a row that builds its feature",
-                point.feature()
-            )),
-        }
+        plan.left_to(task_id, row, point.feature())
     }
 }
 

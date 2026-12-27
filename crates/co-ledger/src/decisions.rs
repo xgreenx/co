@@ -93,7 +93,6 @@ use std::{
         HashMap,
     },
     mem,
-    num::NonZeroUsize,
     str::FromStr,
 };
 
@@ -203,7 +202,7 @@ impl Decision {
                 Some(Point {
                     id: PointId {
                         decision: self.id,
-                        number: NonZeroUsize::MIN.saturating_add(at),
+                        number: at + 1,
                     },
                     feature,
                     words: self.parts.get(feature).map(String::as_str),

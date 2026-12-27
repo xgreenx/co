@@ -7,7 +7,7 @@ use co_core::AnsweredPoint;
 fn an_answered_point_reads_as_it_is_written_and_nothing_else_does() {
     for text in [
         "P-0001.1=as asked",
-        "P-0001.12=changed: a count = a sum because a list is long",
+        "P-0001.12=changed: a count = a sum; why: a list is long",
         "P-0001.1=in Later: the page is there",
     ] {
         let point: AnsweredPoint = text.parse().expect(text);
@@ -20,7 +20,7 @@ fn an_answered_point_reads_as_it_is_written_and_nothing_else_does() {
         "Q-0001.1=as asked",
         "P-0001.1=yes",
         "P-0001.1=changed: a count",
-        "P-0001.1=changed: because a list is long",
+        "P-0001.1=changed: ; why: a list is long",
         "P-0001.1=in Later",
         "P-0001.1=in : it is there",
     ] {

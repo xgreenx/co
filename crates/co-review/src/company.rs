@@ -1215,7 +1215,7 @@ impl Company<'_> {
                         rows().chain(&joined),
                         &wanted.points,
                     )?,
-                    None => PointsTaken::default(),
+                    None => PointsTaken::unasked(&wanted.points)?,
                 };
                 let filled = Filled {
                     task: task_id,

@@ -99,7 +99,7 @@ pub struct TakeArgs {
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
     /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
-    /// `P-0001.2=changed: <what> because <why>` or `P-0001.2=in <row>: <why>`.
+    /// `P-0001.2=changed: <what>; why: <why>` or `P-0001.2=in <row>: <why>`.
     #[arg(long = "point", value_name = "point=answer", requires = "row")]
     points: Vec<AnsweredPoint>,
     /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.

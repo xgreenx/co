@@ -218,6 +218,26 @@ pub(crate) struct Entry {
     pub(crate) finding: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) mended: Option<&'static str>,
+    /// Of a point: what is built in place of the owner's words, and why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) changed: Option<Changed>,
+    /// Of a point: the row that builds it, and why.
+    #[serde(rename = "in", skip_serializing_if = "Option::is_none")]
+    pub(crate) elsewhere: Option<Elsewhere>,
+}
+
+/// A point built otherwise, as its author writes it.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Changed {
+    pub(crate) proposed: &'static str,
+    pub(crate) why: &'static str,
+}
+
+/// A point left to another row, as its author writes it.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct Elsewhere {
+    pub(crate) row: &'static str,
+    pub(crate) why: &'static str,
 }
 
 /// The calls an entry speaks of, by their numbers.
@@ -251,6 +271,8 @@ pub(crate) const SILENT: Entry = Entry {
     held: None,
     finding: None,
     mended: None,
+    changed: None,
+    elsewhere: None,
 };
 const REFUSING: Entry = Entry {
     question: "refusing",

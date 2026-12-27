@@ -9,7 +9,9 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
-//! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared.
+//! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared. One of the set
+//! `points` holds `shown` where the owner's point is built as he asked, `"changed": {"proposed": "…", "why": "…"}`, or
+//! `"in": {"row": "…", "why": "…"}` where another row builds it.
 //!
 //! An entry with several places speaks of each. `mended` names the commit an answer led to.
 //!
@@ -40,6 +42,9 @@ use std::{
 };
 
 use co_core::{
+    Elsewhere,
+    Instead,
+    PointAnswer,
     PullRequestRef,
     Refusal,
     Sha,
@@ -184,6 +189,8 @@ pub enum GivenGrounds {
     },
     /// Why the question can't arise.
     Cannot(Line),
+    /// Of a point of the owner: changed, or left to another row.
+    Point(PointAnswer),
 }
 
 /// A reviewer's answer to a question of its role.
@@ -308,6 +315,9 @@ struct Fields {
     shown: Option<Line>,
     cannot: Option<Line>,
     compared: Option<Line>,
+    changed: Option<Instead>,
+    #[serde(rename = "in")]
+    elsewhere: Option<Elsewhere>,
     held: Option<bool>,
     finding: Option<usize>,
     mended: Option<Named>,
@@ -344,17 +354,44 @@ impl TryFrom<Fields> for Entry {
                     .to_owned(),
             );
         }
+        let points = fields.set == SetName::points();
+        let point = match (fields.changed, fields.elsewhere) {
+            (None, None) => None,
+            _ if !points => {
+                return Err("only an entry of `points` holds changed or in".to_owned());
+            }
+            (Some(changed), None) => Some(PointAnswer::Changed(changed).said()?),
+            (None, Some(elsewhere)) => Some(PointAnswer::In(elsewhere).said()?),
+            (Some(_), Some(_)) => {
+                return Err("an entry holds one of changed and in".to_owned());
+            }
+        };
+        if points && fields.cannot.is_some() {
+            return Err(
+                "an entry of `points` answers with shown where it is built as asked, changed with proposed and why, or \
+                 in with row and why; not with cannot"
+                    .to_owned(),
+            );
+        }
         let words = fields.cannot.or(fields.compared);
-        let says = match (fields.shown, words, fields.held, fields.finding) {
-            (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
-            (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
-            (None, None, Some(true), None) => Says::Judgement(Judgement::Held),
-            (None, None, None | Some(false), Some(finding)) => {
+        let says = match (fields.shown, words, point, fields.held, fields.finding) {
+            (Some(shown), None, None, None, None) => {
+                Says::Answer(shown.to_string().parse()?)
+            }
+            (None, Some(why), None, None, None) => {
+                Says::Answer(GivenGrounds::Cannot(why))
+            }
+            (None, None, Some(point), None, None) => {
+                Says::Answer(GivenGrounds::Point(point))
+            }
+            (None, None, None, Some(true), None) => Says::Judgement(Judgement::Held),
+            (None, None, None, None | Some(false), Some(finding)) => {
                 Says::Judgement(Judgement::Finding(finding))
             }
             _ => {
                 return Err(
-                    "an entry holds one of shown, cannot, held (true) and finding (the number of your finding)"
+                    "an entry holds one of shown, cannot, changed, in, held (true) and finding (the number of your \
+                     finding)"
                         .to_owned(),
                 );
             }
@@ -371,6 +408,17 @@ impl TryFrom<Fields> for Entry {
             mended: fields.mended.clone(),
         };
         Ok(Entry(places.into_iter().map(of).collect()))
+    }
+}
+
+impl GivenGrounds {
+    /// What they say of a point of the owner: built as asked where a line shows it; none for words alone.
+    pub(crate) fn point(&self) -> Option<PointAnswer> {
+        match self {
+            GivenGrounds::Shown { .. } => Some(PointAnswer::Asked),
+            GivenGrounds::Point(answer) => Some(answer.clone()),
+            GivenGrounds::Cannot(_) => None,
+        }
     }
 }
 

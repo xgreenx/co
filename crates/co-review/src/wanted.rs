@@ -237,7 +237,7 @@ impl fmt::Display for TakeAsks<'_> {
                         write!(f, "\n- {point}")?;
                     }
                     f.write_str(
-                        "\nThe answer to each: `as asked`, `changed: <what> because <why>`, or `in <row>: <why>` where \
+                        "\nThe answer to each: `as asked`, `changed: <what>; why: <why>`, or `in <row>: <why>` where \
                          another open row builds it.",
                     )?;
                 }

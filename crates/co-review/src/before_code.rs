@@ -1,29 +1,29 @@
 //! What whoever takes a row is asked before its code: whether each point of the owner that the row builds is built as he
 //! asked. The answer stands in the task's log under the row, and the newest one holds.
 
-use std::{
-    collections::BTreeSet,
-    fmt,
-};
+use std::fmt;
 
 use co_core::{
     AnsweredPoint,
     Elsewhere,
     PointAnswer,
     PointAnswered,
+    PointId,
     Refusal,
+};
+use co_ledger::decisions::{
+    Ledger,
+    Moment,
+    Point,
 };
 use co_store::{
     Plan,
     Row,
+    stamp::UtcDay as _,
     task::Task,
 };
 
 use crate::{
-    answers::{
-        AskedOf,
-        Named as _,
-    },
     company::{
         Company,
         CompanyError,
@@ -39,12 +39,34 @@ pub(crate) struct BeforeCode {
     points: Vec<AskedOf>,
 }
 
+/// A point of the owner that a feature names.
+struct AskedOf {
+    /// Its id.
+    id: PointId,
+    /// The feature, `T-0001/Talk`.
+    feature: String,
+    /// It with the owner's words.
+    said: String,
+}
+
+impl From<Point<'_>> for AskedOf {
+    fn from(point: Point<'_>) -> AskedOf {
+        AskedOf {
+            id: point.id,
+            feature: point.feature.to_string(),
+            said: point.to_string(),
+        }
+    }
+}
+
 /// A point that a row builds and nobody answered for it.
 pub(crate) struct OpenPoint {
     /// The row's id.
     row: String,
     /// The point.
-    point: AskedOf,
+    id: PointId,
+    /// It with the owner's words.
+    said: String,
 }
 
 /// What the points of the rows a member takes come to.
@@ -58,16 +80,34 @@ pub(crate) struct PointsTaken {
     pub(crate) answered: Vec<PointAnswered>,
 }
 
+impl PointsTaken {
+    /// Those of rows that build no point which is asked about. Refused where the answers `given` are about one.
+    pub(crate) fn unasked(given: &[AnsweredPoint]) -> Result<PointsTaken, Refusal> {
+        match given.first() {
+            Some(one) => Err(PointsTaken::stray(one)),
+            None => Ok(PointsTaken::default()),
+        }
+    }
+
+    /// Why `one` answers nothing.
+    fn stray(one: &AnsweredPoint) -> Refusal {
+        Refusal::new(format!(
+            "no row that you take builds {}: leave out its `--point`.",
+            one.point
+        ))
+    }
+}
+
 impl fmt::Display for OpenPoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} (row {})", self.point, self.row)
+        write!(f, "{} (row {})", self.said, self.row)
     }
 }
 
 impl OpenPoint {
-    /// The point's id, as a command names it.
-    pub(crate) fn id(&self) -> String {
-        self.point.id.to_string()
+    /// The point's id.
+    pub(crate) fn id(&self) -> PointId {
+        self.id
     }
 }
 
@@ -84,11 +124,16 @@ impl Company<'_> {
             return Ok(None);
         };
         let rows = plan.open_rows();
-        let features: BTreeSet<String> = rows
-            .iter()
-            .flat_map(|row| row.features.iter().map(|feature| feature.named(own)))
-            .collect();
-        let points = self.asked_of(&features)?;
+        let rows: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
+        let features = plan.features_of(own, &rows);
+        if features.is_empty() {
+            return Ok(None);
+        }
+        let store = self.store;
+        let ledger = Ledger::of(store)?;
+        let moment = Moment::at(store, store.now().utc_day());
+        let points = ledger.points_for(&features, &moment);
+        let points: Vec<AskedOf> = points.into_iter().map(AskedOf::from).collect();
         Ok((!points.is_empty()).then(|| BeforeCode {
             text: text.to_owned(),
             points,
@@ -123,7 +168,15 @@ impl BeforeCode {
                         if let PointAnswer::In(Elsewhere { row: other, .. }) =
                             &answered.answer
                         {
-                            point.left_to(other, row, &task.id, plan)?;
+                            if other == row.id() {
+                                return Err(Refusal::new(format!(
+                                    "{} is left to {other} by {other} itself: answer whether it is built as asked.",
+                                    point.id
+                                )));
+                            }
+                            plan.left_to(&task.id, other, &point.feature).map_err(
+                                |why| Refusal::new(format!("{}: {why}.", point.id)),
+                            )?;
                         }
                         taken.answered.push(PointAnswered {
                             row: row.id().to_owned(),
@@ -133,7 +186,8 @@ impl BeforeCode {
                     None if before.is_some_and(|said| said.contains_key(&point.id)) => {}
                     None => taken.open.push(OpenPoint {
                         row: row.id().to_owned(),
-                        point: point.clone(),
+                        id: point.id,
+                        said: point.said.clone(),
                     }),
                 }
             }
@@ -145,10 +199,7 @@ impl BeforeCode {
                 .any(|kept| kept.answered.point == one.point)
         });
         match stray {
-            Some(one) => Err(Refusal::new(format!(
-                "no row that you take builds {}: leave out its `--point`.",
-                one.point
-            ))),
+            Some(one) => Err(PointsTaken::stray(one)),
             None => Ok(taken),
         }
     }
@@ -159,28 +210,6 @@ impl AskedOf {
     fn built_by(&self, row: &Row, own: &str) -> bool {
         row.features
             .iter()
-            .any(|feature| feature.named(own) == self.feature)
-    }
-
-    /// Refused unless `other` is an open row of `plan`, the plan of the task `own`, that builds it and is not `row`, which
-    /// leaves it.
-    fn left_to(
-        &self,
-        other: &str,
-        row: &Row,
-        own: &str,
-        plan: &Plan,
-    ) -> Result<(), Refusal> {
-        let open = plan.open_rows();
-        let builds = open.iter().any(|one| {
-            one.id() == other && one.id() != row.id() && self.built_by(one, own)
-        });
-        match builds {
-            true => Ok(()),
-            false => Err(Refusal::new(format!(
-                "{} is left to a row that builds it: {other} is no other open row of {own} that names {}.",
-                self.id, self.feature
-            ))),
-        }
+            .any(|feature| feature.qualified(own) == self.feature)
     }
 }

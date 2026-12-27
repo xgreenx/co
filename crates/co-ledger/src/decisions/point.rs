@@ -2,7 +2,10 @@
 //! the owner's words that it answers.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     ops::Range,
     str::FromStr,
@@ -12,10 +15,19 @@ use co_core::{
     PointId,
     Refusal,
 };
-use co_store::spec::FeatureName;
+use co_store::{
+    spec::FeatureName,
+    task::Tasks,
+};
 use thiserror::Error;
 
-use crate::decisions::Wanted;
+use crate::decisions::{
+    Decision,
+    Hold,
+    Ledger,
+    Moment,
+    Wanted,
+};
 
 /// A feature a decision asks for, with its number and the part of the owner's words it answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,4 +217,27 @@ fn sentences(words: &str) -> impl Iterator<Item = Range<usize>> + '_ {
             sentence
         })
     })
+}
+
+impl Ledger {
+    /// The points of the decisions that hold at `moment` which ask for one of `features`, each with its task as
+    /// [`FeatureName::qualified`] writes it: by the decision's number and then the point's.
+    pub fn points_for(
+        &self,
+        features: &BTreeSet<String>,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Vec<Point<'_>> {
+        if features.is_empty() {
+            return Vec::new();
+        }
+        let mut decisions = self.newest();
+        decisions
+            .retain(|decision| !matches!(self.hold(decision, moment), Hold::Over(_)));
+        decisions.sort_by_key(|decision| decision.id);
+        decisions
+            .into_iter()
+            .flat_map(Decision::points)
+            .filter(|point| features.contains(&point.feature.to_string()))
+            .collect()
+    }
 }

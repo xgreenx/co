@@ -67,7 +67,7 @@ impl Case {
 }
 
 /// Breaks: give the row before each point is answered; leave out the owner's words; ask of a row that builds none; or ask
-/// where the settings hold no such question.
+/// where the settings hold no such question, or drop an answer unsaid there.
 #[test]
 fn a_take_asks_about_each_point_of_the_owner_before_the_code() -> Outcome {
     let case = Case::of_free_rows()?;
@@ -84,7 +84,9 @@ fn a_take_asks_about_each_point_of_the_owner_before_the_code() -> Outcome {
 
     let why = case.takes("Oven", &[])?;
     assert!(
-        why.contains("- P-0001.1: \"Show the marks\" (row Oven)"),
+        why.contains(&format!(
+            "- P-0001.1 {task}/Marks: \"Show the marks\" (row Oven)"
+        )),
         "{why}"
     );
     assert_eq!(case.takes("Alone", &[])?, "");
@@ -92,6 +94,8 @@ fn a_take_asks_about_each_point_of_the_owner_before_the_code() -> Outcome {
     let case = Case::of_free_rows()?;
     let silent = ASKED.replace("before = \"Do you build it as the owner asked?\"\n", "");
     case.set("questions.toml", &silent)?;
+    let unasked = case.takes("Oven", &["P-0001.1=as asked"])?;
+    assert!(unasked.contains("leave out its `--point`"), "{unasked}");
     assert_eq!(case.takes("Oven", &[])?, "");
     Ok(())
 }
@@ -100,7 +104,7 @@ fn a_take_asks_about_each_point_of_the_owner_before_the_code() -> Outcome {
 #[test]
 fn the_answers_of_a_take_stand_under_its_row() -> Outcome {
     let case = Case::of_free_rows()?;
-    let changed = "P-0001.1=changed: a count because a list is long";
+    let changed = "P-0001.1=changed: a count; why: a list is long";
     let left = "P-0002.1=in Later: the marks show there";
     assert_eq!(case.takes("Oven", &[changed, left])?, "");
     assert_eq!(case.kept("Oven")?, [changed, left]);
@@ -132,13 +136,14 @@ fn an_answer_is_about_a_point_of_the_row_and_leaves_it_to_one_that_builds_it() -
         stray.contains("no row that you take builds P-0002.1"),
         "{stray}"
     );
-    for row in ["Oven", "Gone", "Alone"] {
+    for (row, says) in [
+        ("Oven", "by Oven itself"),
+        ("Gone", "Gone is no open row of"),
+        ("Alone", "Alone does not name"),
+    ] {
         let left = format!("P-0001.1=in {row}: it is there");
         let why = case.takes("Oven", &[&left, other])?;
-        assert!(
-            why.contains(&format!("{row} is no other open row")),
-            "{why}"
-        );
+        assert!(why.contains(says), "{why}");
     }
     assert!(case.kept("Oven")?.is_empty());
     Ok(())

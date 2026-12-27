@@ -16,6 +16,7 @@ use std::{
 use co_core::{
     At,
     InScope,
+    PointAnswer,
     PullRequestRef,
     RoleKey,
     ScopeName,
@@ -90,11 +91,7 @@ pub use linted::{
     LintCounts,
 };
 pub use pointed::OwnerPoint;
-pub(crate) use pointed::{
-    AskedOf,
-    Named,
-    PointJudge,
-};
+pub(crate) use pointed::PointJudge;
 use traces::{
     TraceAnswered,
     Traced,
@@ -523,6 +520,9 @@ struct Answered {
     /// The commit of a bond's other side that it was compared with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compared: Option<Sha>,
+    /// What it says of a point of the owner; its grounds hold the same in words for an earlier co.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    point: Option<PointAnswer>,
 }
 
 /// A reviewer's answer to a question of its role.

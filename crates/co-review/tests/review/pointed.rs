@@ -27,6 +27,8 @@ use co_store::{
 use crate::{
     answers::{
         Case,
+        Changed,
+        Elsewhere,
         Entry,
         Place,
     },
@@ -53,6 +55,8 @@ const FIRST: Entry = Entry {
     held: None,
     finding: None,
     mended: None,
+    changed: None,
+    elsewhere: None,
 };
 
 /// The second point's answer.
@@ -202,39 +206,49 @@ fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take a `cannot` that says neither `changed` nor `in` a row; take `changed` without why; or leave a point to a
-/// row that is not open or does not name its feature.
+/// Breaks: take `cannot` for a point; take a change without what or why; leave a point to a row that is not open or does
+/// not name its feature; or keep the answer as words alone.
 #[test]
 fn a_point_is_built_as_asked_changed_or_left_to_an_open_row_that_names_it() -> Outcome {
     let case = Case::of_points()?;
-    let refused = |cannot: &'static str| -> Outcome<String> {
-        let answer = Entry {
-            cannot: Some(cannot),
-            ..FIRST
-        };
+    let refused = |answer: Entry| -> Outcome<String> {
         Ok(case
             .link("developer", Some(&[answer]))
             .err()
             .map(|error| error.to_string())
             .unwrap_or_default())
     };
-    let neither = refused("it is not needed")?;
-    assert!(
-        neither.contains("begins `changed: <what and why>`"),
-        "{neither}"
-    );
-    assert!(
-        !refused("changed:")?.is_empty(),
-        "a change says what and why"
-    );
-    let gone = refused("in Gone: it waits")?;
+    let words = refused(Entry {
+        cannot: Some("changed: the marks show as a count"),
+        ..FIRST
+    })?;
+    assert!(words.contains("not with cannot"), "{words}");
+    let changed = |proposed, why| Entry {
+        changed: Some(Changed { proposed, why }),
+        ..FIRST
+    };
+    let blank = refused(changed("the marks show as a count", " "))?;
+    assert!(blank.contains("`proposed`, and `why`"), "{blank}");
+    let left = |row| Entry {
+        elsewhere: Some(Elsewhere {
+            row,
+            why: "it waits",
+        }),
+        ..FIRST
+    };
+    let gone = refused(left("Gone"))?;
     assert!(gone.contains("Gone is no open row of"), "{gone}");
-    let alone = refused("in Alone: it waits")?;
+    let alone = refused(left("Alone"))?;
     assert!(alone.contains("Alone does not name"), "{alone}");
-    assert_eq!(refused("in Later: the marks show there")?, "");
+    assert_eq!(refused(left("Later"))?, "");
     assert_eq!(
-        refused("changed: the marks show as a count, since a list is long")?,
+        refused(changed("the marks show as a count", "a list is long"))?,
         ""
+    );
+    let kept = case.record()?;
+    assert!(
+        kept.contains(r#""point": {"changed": {"proposed": "the marks show as a count", "why": "a list is long"}}"#),
+        "{kept}"
     );
     Ok(())
 }
