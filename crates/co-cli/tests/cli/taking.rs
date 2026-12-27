@@ -222,6 +222,22 @@ fn a_file_mended_after_the_start_is_taken() -> Outcome {
     Ok(())
 }
 
+/// Breaks: take a list of deployments that does not read for an empty one; or forget the last good one for a broken file.
+#[test]
+fn deployments_are_unknown_until_their_file_reads_once() -> Outcome {
+    let company = Company::holding(&[("deploys.toml", "[half")])?;
+    let deploys = || company.taking.parts.deploys.now();
+    assert_eq!(*deploys(), None);
+
+    company.takes("deploys.toml", "")?;
+    assert_eq!(deploys().as_ref().as_ref().map(Vec::len), Some(0));
+
+    let took = company.takes("deploys.toml", "[half")?;
+    assert!(matches!(took, Took::Refused(_)), "{took:?}");
+    assert_eq!(deploys().as_ref().as_ref().map(Vec::len), Some(0));
+    Ok(())
+}
+
 /// A daemon over a copy of a store watches nothing. Break: have it take the rows, and a test's daemon asks GitHub.
 #[test]
 fn a_daemon_that_watches_nothing_takes_the_other_files() -> Outcome {

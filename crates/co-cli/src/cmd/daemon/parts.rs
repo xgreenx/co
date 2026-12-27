@@ -80,8 +80,9 @@ pub struct PartsRead {
     pub room: Room,
     /// Where `budget.toml` has the accounts' use read.
     pub budget: Budget,
-    /// The workflows whose runs deploy something, by `deploys.toml`.
-    pub deploys: Vec<DeployRow>,
+    /// The workflows whose runs deploy something, by `deploys.toml`; none where it does not read, so that nobody takes a
+    /// run for one that deploys nothing.
+    pub deploys: Option<Vec<DeployRow>>,
     /// What `docker.toml` lets Docker's machine take.
     pub docker: Option<DockerRules>,
     /// The company's App, by `app.toml`.
@@ -127,8 +128,10 @@ impl PartsRead {
             ),
             budget: starts
                 .part("the weekly budget's pace is not told", Budget::of(build)),
-            deploys: starts
-                .part("the deployments are not followed", DeployRow::all(build)),
+            deploys: starts.part(
+                "the deployments are not followed, and no order on a run is taken",
+                DeployRow::all(build).map(Some),
+            ),
             docker: starts.part(
                 "nobody can hold Docker's machine, and nothing stops it",
                 DockerRules::of(build),
@@ -278,7 +281,7 @@ pub struct Parts {
     /// [`PartsRead::budget`].
     pub budget: Live<Budget>,
     /// [`PartsRead::deploys`].
-    pub deploys: Live<Vec<DeployRow>>,
+    pub deploys: Live<Option<Vec<DeployRow>>>,
     /// [`PartsRead::docker`]; none where nobody keeps the machine.
     pub docker: Option<Live<DockerRules>>,
     /// [`PartsRead::app`].

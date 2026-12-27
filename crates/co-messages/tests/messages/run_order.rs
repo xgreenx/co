@@ -250,7 +250,9 @@ impl Desk {
             acts: Arc::new(
                 Acts::read(Path::new("no folder"), true).expect("the usual doers"),
             ),
-            deploys: Arc::new(|| BTreeSet::from([(run().repo, "deploy.yml".to_owned())])),
+            deploys: Arc::new(|| {
+                Some(BTreeSet::from([(run().repo, "deploy.yml".to_owned())]))
+            }),
             stops: Arc::new(|| BTreeSet::from([(run().repo, "ci.yml".to_owned())])),
             again: AskAgain {
                 times: 0,
@@ -507,6 +509,24 @@ fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_ha
         let why = refused.expect_err(said);
         assert!(why.contains(said), "{said}: {why}");
         assert_eq!((hands.started(), desk.next()), (Vec::new(), 1), "{said}");
+    }
+}
+
+/// Break: take a list of deployments that does not read for an empty one, and a failed deployment is started again.
+#[test]
+fn no_order_is_taken_while_nobody_can_tell_what_deploys() {
+    for does in [OnRun::Again, OnRun::Stop] {
+        let desk = Desk::new();
+        let github = ScriptedGh::new(&[Answer::ok(github_run(HEAD, &[]))]);
+        let hands = Hands::showing(runs());
+        let orders = RunOrders {
+            deploys: Arc::new(|| None),
+            ..desk.orders(&github, &hands, nowhere())
+        };
+        let refused = desk.order(orders, BOSS, &ordered(does, Some(run()), None));
+        let why = refused.expect_err("a refusal");
+        assert!(why.contains("deploys.toml does not read"), "{why}");
+        assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
     }
 }
 

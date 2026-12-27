@@ -24,7 +24,8 @@ impl Starting<'_> {
         let (store, settings) = (daemon.store.clone(), daemon.settings.clone());
         let (heard, underway) = (runs_heard.clone(), underway.clone());
         self.start_live(&daemon.parts.deploys, move |rows| {
-            (!rows.is_empty()).then(|| Deploys {
+            let rows = rows.as_ref().filter(|rows| !rows.is_empty())?;
+            Some(Deploys {
                 rows: rows.clone(),
                 github: Arc::clone(&github),
                 staffed: StoreStaffed::of(

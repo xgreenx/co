@@ -30,7 +30,7 @@ use crate::cmd::{
 
 impl Common<'_> {
     /// The handler of the orders on runs; none for a daemon over a copy of the store, which starts nothing on GitHub,
-    /// and none where nobody can tell who does an act or which workflows deploy.
+    /// and none where nobody can tell who does an act.
     pub fn orders(&self) -> Handlers {
         if self.daemon.serves != Serves::Company {
             return Vec::new();
@@ -80,9 +80,12 @@ impl Common<'_> {
             acts: Arc::new(acts),
             deploys: Arc::new(move || {
                 let rows = deploys.now();
-                rows.iter()
-                    .map(|row| (row.repo.clone(), row.workflow.clone()))
-                    .collect()
+                let named = rows.as_ref().as_ref()?.iter();
+                Some(
+                    named
+                        .map(|row| (row.repo.clone(), row.workflow.clone()))
+                        .collect(),
+                )
             }),
             stops: Arc::new(move || watched.now().stops.clone()),
             again: AskAgain::default(),

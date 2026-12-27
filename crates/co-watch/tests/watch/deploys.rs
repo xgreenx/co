@@ -142,7 +142,8 @@ impl Desk {
                 .expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
-        let (news, heard) = RunNews::of(vec![row.clone()].into(), Arc::clone(&underway));
+        let (news, heard) =
+            RunNews::of(Some(vec![row.clone()]).into(), Arc::clone(&underway));
         // Two jobs, the second after a person's approval; run 7 was tried twice.
         let job = |attempt, name: &str, status: RunStatus, conclusion| JobAttempt {
             id: 0,

@@ -63,6 +63,9 @@ const WHOLE_CONTEXT: &str = r"tojson[[:space:]]*\([[:space:]]*github[[:space:]]*
 const CALLED: &str =
     r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
 
+/// Workflows, each by its repository and file name.
+pub type Workflows = BTreeSet<(Repo, String)>;
+
 /// The daemon's answer to managers' orders on runs.
 pub struct RunOrders {
     /// Writes the orders down.
@@ -75,10 +78,11 @@ pub struct RunOrders {
     pub acting: Arc<dyn Acting + Send + Sync>,
     /// Who does each act.
     pub acts: Arc<Acts>,
-    /// The workflows that deploy, by repository and file name, whose runs no order touches, as the company names them now.
-    pub deploys: Arc<dyn Fn() -> BTreeSet<(Repo, String)> + Send + Sync>,
+    /// The workflows that deploy, by repository and file name, whose runs no order touches, as the company names them now;
+    /// none where that does not read, and then no order touches any run.
+    pub deploys: Arc<dyn Fn() -> Option<Workflows> + Send + Sync>,
     /// The workflows, by repository and file name, whose runs a stop ends, as the company names them now.
-    pub stops: Arc<dyn Fn() -> BTreeSet<(Repo, String)> + Send + Sync>,
+    pub stops: Arc<dyn Fn() -> Workflows + Send + Sync>,
     /// How GitHub is asked again for an end it doesn't show yet.
     pub again: AskAgain,
     /// The copies of the repositories, in which a start again reads the workflows at the run's head.
@@ -146,7 +150,12 @@ impl RunOrders {
     /// workflow that `[[stops]]` doesn't name, or a start again of one whose inputs GitHub doesn't tell again.
     fn refuses(&self, run: &RunRef, now: &ActionsRun, does: OnRun) -> Option<String> {
         let file = now.workflow();
-        let deploys = (self.deploys)().contains(&(run.repo.clone(), file.to_owned()));
+        let Some(deploys) = (self.deploys)() else {
+            return Some(format!(
+                "build/deploys.toml does not read, so nobody can tell whether {run} deploys: mend it first"
+            ));
+        };
+        let deploys = deploys.contains(&(run.repo.clone(), file.to_owned()));
         if !now.head_repo.eq_ignore_ascii_case(&run.repo.to_string()) {
             Some(format!(
                 "{run} runs code of {}, another repository",

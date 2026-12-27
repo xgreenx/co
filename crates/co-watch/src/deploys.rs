@@ -151,7 +151,7 @@ impl DeployRow {
 /// What tells the duty of a run between its looks: GitHub's event of one or of a job of one that goes on, and a member's
 /// command that started one.
 pub struct RunNews {
-    rows: Live<Vec<DeployRow>>,
+    rows: Live<Option<Vec<DeployRow>>>,
     underway: Arc<Underway>,
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
     bell: Bell,
@@ -167,7 +167,10 @@ pub struct Heard {
 impl RunNews {
     /// What hears of the runs of the workflows `rows` name and of the jobs of those `underway`, and what the duty
     /// takes from it.
-    pub fn of(rows: Live<Vec<DeployRow>>, underway: Arc<Underway>) -> (RunNews, Heard) {
+    pub fn of(
+        rows: Live<Option<Vec<DeployRow>>>,
+        underway: Arc<Underway>,
+    ) -> (RunNews, Heard) {
         let started = Arc::new(Mutex::default());
         let (bell, rung) = Bell::hung();
         let news = RunNews {
@@ -185,7 +188,7 @@ impl Hears for RunNews {
     fn hear(&self, event: &GitHubEvent) {
         let ours = match event.kind {
             // One that does not name its workflow may be of ours.
-            Kind::WorkflowRun => self.rows.now().iter().any(|row| {
+            Kind::WorkflowRun => self.rows.now().iter().flatten().any(|row| {
                 let named = event.workflow.as_ref();
                 row.repo == event.repo
                     && named.is_none_or(|workflow| row.workflow == *workflow)
@@ -208,7 +211,7 @@ impl Starts for RunNews {
         let rows = self.rows.now();
         let ours: Vec<&RunRef> = runs
             .iter()
-            .filter(|run| rows.iter().any(|row| row.repo == run.repo))
+            .filter(|run| rows.iter().flatten().any(|row| row.repo == run.repo))
             .collect();
         if ours.is_empty() {
             return;
