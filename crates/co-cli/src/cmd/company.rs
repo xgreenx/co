@@ -316,14 +316,22 @@ impl crate::Company<'_> {
 impl crate::Company<'_> {
     /// Sends `text` to `member`, a session id, as `kind`: who got it and whose session rang.
     fn send(&self, member: &str, text: String, kind: Kind) -> Result<SentTo, Refusal> {
-        let outgoing = Outgoing {
+        self.post(&Outgoing {
             address: member.to_owned(),
             text,
             kind,
             no_deadline: false,
             merge: None,
-        };
-        Ok(ask::<SendRoute>(self.daemon()?, &outgoing, ANSWER)?)
+        })
+    }
+
+    fn post(&self, outgoing: &Outgoing) -> Result<SentTo, Refusal> {
+        Ok(ask::<SendRoute>(self.daemon()?, outgoing, ANSWER)?)
+    }
+
+    /// Sends `outgoing`. Answers who got it with which message.
+    pub(crate) fn deliver(&self, outgoing: &Outgoing) -> Result<String, Refusal> {
+        self.post(outgoing).map(|sent| sent.receipt())
     }
 
     /// Sends `text` to `member` as `kind`. Answers who got it with which message.
@@ -333,9 +341,7 @@ impl crate::Company<'_> {
         text: String,
         kind: Kind,
     ) -> Result<String, Refusal> {
-        let sent = self.send(member, text, kind)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
-        Ok(format!("{} with {}", names.join(", "), sent.id))
+        self.send(member, text, kind).map(|sent| sent.receipt())
     }
 }
 

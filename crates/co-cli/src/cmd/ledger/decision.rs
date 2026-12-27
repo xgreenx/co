@@ -60,7 +60,10 @@ use co_ledger::{
     },
 };
 use co_messages::{
-    envelope::Kind,
+    envelope::{
+        Kind,
+        Outgoing,
+    },
     word::ShowRoute,
 };
 use co_review::{
@@ -693,7 +696,7 @@ impl Office<'_> {
         new: &Decision,
         projects: &Projects,
     ) -> Result<Vec<String>, Refusal> {
-        let level = |decision: &'_ Decision| {
+        let level = |decision: &Decision| {
             decision.reach.as_ref().map(|reach| reach.level().clone())
         };
         let Some(before @ Level::Task { task: id, .. }) = &level(old) else {
@@ -702,7 +705,7 @@ impl Office<'_> {
         let plan = self.store.plan(id.as_str())?;
         let task = self.store.load(id.as_str())?;
         let now = level(new);
-        let work = Work::of([&*task], projects);
+        let work = Work::of([&task], projects);
         if now.as_ref().is_some_and(|now| work.within(now)) {
             return Ok(Vec::new());
         }
@@ -719,40 +722,39 @@ impl Office<'_> {
 }
 
 impl Recorded {
-    /// Tells `member`, a session, beside its next message that a decision its row stood under is over. Answers who got
-    /// it.
-    pub fn release(
-        &self,
-        member: &str,
-        company: &crate::Company<'_>,
-    ) -> Result<String, Refusal> {
+    /// What the caller tells beside the next message of each: the released members that the decision their row stood
+    /// under is over, and the lead that this one asks for nothing to be built, with the commands that confirm it and
+    /// that say otherwise.
+    pub fn notices(&self) -> Vec<Outgoing> {
         let Decision {
-            id: new,
+            id,
+            settles,
             supersedes,
             ..
         } = &self.decision;
-        let old =
-            supersedes.map_or_else(|| "a decision".to_owned(), |old| old.to_string());
-        let text = format!(
-            "{old} held for your open row and is over: {OWNER} replaced it by {new}, which holds for others: \
-             `co decision show {new}`."
-        );
-        company.tell(member, text, Kind::Notice)
-    }
-
-    /// Tells `lead`, a session, beside its next message that the decision asks for nothing to be built, with the commands that confirm it and
-    /// that say otherwise.
-    /// Answers who got it.
-    pub fn tell_lead(
-        &self,
-        lead: &str,
-        company: &crate::Company<'_>,
-    ) -> Result<String, Refusal> {
-        let Decision { id, settles, .. } = &self.decision;
-        let text = format!(
-            "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
+        let notice = |member: &String, text| Outgoing {
+            address: member.clone(),
+            text,
+            kind: Kind::Notice,
+            no_deadline: false,
+            merge: None,
+        };
+        let released = supersedes.iter().flat_map(|old| {
+            self.released.iter().map(move |member| {
+                let text = format!(
+                    "{old} held for your open row and is over: {OWNER} replaced it by {id}, which holds for others: \
+                     `co decision show {id}`."
+                );
+                notice(member, text)
+            })
+        });
+        let lead = self.lead.iter().map(|lead| {
+            let text = format!(
+                "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
                  Where it asks for something: `co decision work {id} --features <file>`"
-        );
-        company.tell(lead, text, Kind::Notice)
+            );
+            notice(lead, text)
+        });
+        released.chain(lead).collect()
     }
 }

@@ -340,6 +340,14 @@ pub struct SentTo {
     pub draft: Option<PullRequestRef>,
 }
 
+impl SentTo {
+    /// Who got it, with its id.
+    pub fn receipt(&self) -> String {
+        let names: Vec<&str> = self.to.iter().map(|to| to.name.as_str()).collect();
+        format!("{} with {}", names.join(", "), self.id)
+    }
+}
+
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Arrived {
