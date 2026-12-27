@@ -117,6 +117,24 @@ fn what_the_script_tells_is_found_in_the_change() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read a project at the top alone; or take the scripts beside one for a part of it.
+#[test]
+fn a_project_in_a_folder_is_read_and_scripts_without_one_are_not() -> Outcome {
+    let place = Place::that_writes(TOLD)?;
+    let read = |settings: &str| -> Outcome<Result<Index, NoPart>> {
+        let station = Station::of(&[(settings, "{}"), ("page/page.js", "1\n")])?;
+        Ok(station.scripts(place.path()))
+    };
+    read("page/package.json")??;
+    read("page/tsconfig.json")??;
+    let refused = read("pages/package.json")?.expect_err("no project");
+    assert_eq!(
+        refused.to_string(),
+        "this repository holds no code that can be read here"
+    );
+    Ok(())
+}
+
 /// Breaks: ask about what stood before, wherever its line went; about a chain that lost a branch; or not about one that grew,
 /// or about a short new one beside a long one that stood.
 #[test]
