@@ -227,6 +227,11 @@ impl Fence {
         }
     }
 
+    /// Whether the time of the build is up, for the work between its programs.
+    pub(crate) fn is_over(&self) -> bool {
+        Instant::now() >= self.inside.until
+    }
+
     /// Where the programs write for a moment.
     pub(crate) fn moment(&self) -> &Path {
         &self.moment
@@ -388,6 +393,18 @@ struct Watched {
     passed: Option<String>,
     /// The most memory that they held at one look.
     most: Bytes,
+}
+
+/// What a build in this folder, by its path without links, left running when its watch was itself ended.
+#[derive(Clone, Copy, Debug)]
+pub struct LeftIn<'f>(pub &'f Path);
+
+impl LeftIn<'_> {
+    /// Ends it, and waits until it is gone.
+    pub fn end(self) -> Result<(), FenceError> {
+        let inside = Inside::of(self.0, Bounds::default(), Instant::now());
+        inside.end().map_err(FenceError::Remain)
+    }
 }
 
 /// The processes inside one build's fences.

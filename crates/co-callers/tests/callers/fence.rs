@@ -57,7 +57,11 @@ use co_sys::{
 use serde::Deserialize;
 use tempfile::TempDir;
 
-use crate::compiled::Written as _;
+use crate::{
+    code,
+    compiled::Written as _,
+    contracts,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -452,6 +456,19 @@ fn main() {
     fs::write(out.join("Makefile"), "made:\n\ttouch made\n").unwrap();
     let done = Command::new("make").current_dir(&out).output().unwrap();
     assert!(out.join("made").exists(), "{done:?}");
+}
+"#;
+    Project::of(&[("build.rs", build)])?.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
+/// Break: leave out the variable that names the oldest macOS to build for: a package that compiles C asks `xcrun` for it then,
+/// which takes tens of seconds in the fence.
+#[test]
+fn a_build_script_is_told_the_oldest_macos_to_build_for() -> Outcome {
+    let build = r#"fn main() {
+    let oldest = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap();
+    assert!(oldest.starts_with(|first: char| first.is_ascii_digit()), "{oldest:?}");
 }
 "#;
     Project::of(&[("build.rs", build)])?.build(Whose::Fenced(Bounds::default()))??;
@@ -992,7 +1009,8 @@ impl Page {
             whose: Whose::Others(Bounds::default()),
         };
         let commit = self.code.path().commit_all("a page").parse()?;
-        let index = Readers::of(build).index(&commit, &System::default())?;
+        let index =
+            Readers::of(build, self.kept.path()).index(&commit, &System::default())?;
         Ok(String::from_utf8(index.written()?)?)
     }
 }
@@ -1075,5 +1093,85 @@ fn the_facts_of_others_are_no_link_and_bounded() -> Outcome {
         );
         assert!(!said.contains("a secret"), "{said}");
     }
+    Ok(())
+}
+
+/// Breaks: leave the fetch without a network, or without its git; or let solc read, write, start a program or reach another
+/// machine.
+#[test]
+fn contracts_get_their_libraries_and_solc_reaches_nothing() -> Outcome {
+    let clone = contracts::Clone::new();
+    let fixtures = Path::new(contracts::FIXTURES);
+    let home = clone.home.path();
+    code::write(home, "secret.txt", "a key");
+    let program = home.join(contracts::KEPT).join("solc-0.8.33");
+    fs::remove_file(&program)?;
+    let built = Command::new("rustc")
+        .args(["--edition=2024", "-o"])
+        .arg(&program)
+        .arg(fixtures.join("reaching.rs"))
+        .env("TREES", fixtures.join("trees.json"))
+        .status();
+    assert!(built?.success());
+    let library =
+        "import {DSTest} from \"ds-test/test.sol\";\n\nabstract contract Alone {";
+    clone.lay(
+        &[("src/Diamond.sol", "abstract contract Alone {", library)],
+        |_| true,
+    );
+    let at = clone.folder.path();
+    code::write(
+        at,
+        ".gitmodules",
+        "[submodule \"ds-test\"]\n\tpath = chain/lib/ds-test\n\turl = https://github.com/dapphub/ds-test\n",
+    );
+    at.run(&["add", "."]);
+    let link = "160000,e282159d5170298eb2455a6c05280ab5a73a4ef0,chain/lib/ds-test";
+    at.run(&["update-index", "--add", "--cacheinfo", link]);
+    at.run(&["commit", "-q", "-m", "the contracts"]);
+    let head = at.head().parse()?;
+    let whose = Whose::Others(Bounds::default());
+    let index = clone.read_as(whose, &System::default(), &head)?;
+    let text = String::from_utf8(index.written()?)?;
+    assert!(text.contains("Shop::pay"), "{text}");
+    Ok(())
+}
+
+/// Break: tell what a file of others says as it says it.
+#[test]
+fn what_contracts_of_others_say_is_cut() -> Outcome {
+    let clone = contracts::Clone::new();
+    let pragma = "pragma solidity ^0.8.20;";
+    let long = format!("pragma solidity ^99.0.0\n\u{1b}[2J{};", "x".repeat(500));
+    let settings = ("foundry.toml", "solc = \"0.8.33\"\n", "");
+    let head = clone.commit(&[settings, ("src/Roots.sol", pragma, &long)]);
+    let whose = Whose::Others(Bounds::default());
+    let refused = clone.read_as(whose, &System::default(), &head);
+    let Err(refused) = refused else {
+        return Err("an index".into());
+    };
+    let refused = refused.to_string();
+    assert!(refused.contains("^99.0.0"), "{refused}");
+    assert!(refused.len() < 300, "{refused}");
+    assert!(!refused.contains(['\n', '\u{1b}']), "{refused}");
+    Ok(())
+}
+
+/// Break: read on once the time of the build is up.
+#[test]
+fn contracts_of_others_are_read_in_time() -> Outcome {
+    let clone = contracts::Clone::new();
+    let whose = Whose::Others(Bounds {
+        time: Duration::ZERO,
+        ..Bounds::default()
+    });
+    let refused = clone.read_as(whose, &System::default(), &clone.commit(&[]));
+    let Err(refused) = refused else {
+        return Err("an index".into());
+    };
+    assert_eq!(
+        refused.to_string(),
+        "the contracts take longer to read than a build may"
+    );
     Ok(())
 }

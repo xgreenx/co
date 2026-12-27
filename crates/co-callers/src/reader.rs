@@ -7,6 +7,7 @@ use crate::{
     Files,
     Index,
     Why,
+    contracts::Contracts,
     typescript::TypeScript,
     workspaces::{
         NoWorkspace,
@@ -89,17 +90,28 @@ impl Reader for Build<'_> {
 pub struct Readers<'r> {
     rust: Build<'r>,
     scripts: TypeScript<'r>,
+    contracts: Contracts<'r>,
 }
 
 impl<'r> Readers<'r> {
-    /// All there are, by the clone, the folder and the bounds of `rust`, which reads Rust.
-    pub fn of(rust: Build<'r>) -> Readers<'r> {
+    /// All there are, by the clone, the folder and the bounds of `rust`, which reads Rust. Below the folder `home` stand the
+    /// compilers of contracts.
+    pub fn of(rust: Build<'r>, home: &'r Path) -> Readers<'r> {
         let scripts = TypeScript {
             folder: rust.folder,
             place: rust.typescript,
             whose: rust.whose,
         };
-        Readers { rust, scripts }
+        let contracts = Contracts {
+            folder: rust.folder,
+            whose: rust.whose,
+            home,
+        };
+        Readers {
+            rust,
+            scripts,
+            contracts,
+        }
     }
 
     /// Why no reader finds anything to read at `commit` of the repository at `clone`; none where one does. Where git gives no
@@ -115,7 +127,7 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths().ok()?;
-        if TypeScript::is_among(&paths) {
+        if TypeScript::is_among(&paths) || Contracts::is_among(&paths) {
             return None;
         }
         match Workspaces::among(&paths) {
@@ -141,13 +153,14 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths()?;
-        let each: [(&str, &dyn Reader); 2] = [
-            ("The Rust was not read", &self.rust),
-            ("The JavaScript and TypeScript was not read", &self.scripts),
+        let each: [(&str, &dyn Reader); 3] = [
+            ("Rust", &self.rust),
+            ("JavaScript and TypeScript", &self.scripts),
+            ("Solidity", &self.contracts),
         ];
         let mut whole: Option<Index> = None;
         let mut missing = Vec::new();
-        for (without, reader) in each {
+        for (language, reader) in each {
             if !reader.reads(&paths) {
                 continue;
             }
@@ -157,7 +170,7 @@ impl<'r> Readers<'r> {
                     None => whole = Some(part),
                 },
                 Err(why @ (NoPart::InCommit(_) | NoPart::NotInstalled(_))) => {
-                    missing.push((without, why));
+                    missing.push((language, why));
                 }
                 Err(why) => return Err(why),
             }
@@ -165,10 +178,11 @@ impl<'r> Readers<'r> {
         let Some(mut whole) = whole else {
             return Err(NoPart::of(missing));
         };
-        for (what, why) in missing {
+        for (language, why) in missing {
+            let what = format!("The {language} was not read");
             whole.gaps.push(format!("{what}: {why}."));
             if let NoPart::InCommit(why) = why {
-                whole.unread.insert(what.to_owned(), why);
+                whole.unread.insert(what, why);
             }
         }
         Ok(match self.rust.whose.is_others() {

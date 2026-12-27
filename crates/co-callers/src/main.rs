@@ -102,7 +102,7 @@ impl WritesCompiled for Whose {
             .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
         let program = env::current_exe().map_err(refused)?;
         let compiler = Compiler::SERVES;
-        let home = Home::of_user().map_err(refused)?;
+        let home = Home::of_env().map_err(refused)?;
         let build = Build {
             clone: Path::new("."),
             folder: &Path::new(folder).canonicalize().map_err(refused)?,
@@ -112,7 +112,7 @@ impl WritesCompiled for Whose {
             typescript: &ScriptPrograms::place(home.path()),
             whose: self,
         };
-        Readers::of(build)
+        Readers::of(build, home.path())
             .index(&commit, &System::default())?
             .write_to(index)
     }

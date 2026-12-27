@@ -18,6 +18,7 @@ mod change;
 mod checkout;
 mod commands;
 mod compiled;
+mod contracts;
 mod doors;
 mod facts;
 mod fence;
@@ -60,6 +61,7 @@ pub use compiled::{
 pub use fence::{
     Bounds,
     FenceError,
+    LeftIn,
     STOP,
 };
 pub use fenced::FencedError;

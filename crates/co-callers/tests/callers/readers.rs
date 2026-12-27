@@ -129,7 +129,7 @@ impl Station {
         with: impl FnOnce(Readers<'_>) -> T,
     ) -> T {
         let kept = self.kept.path().canonicalize().expect("a folder");
-        with(Readers::of(Build {
+        let build = Build {
             clone: self.code.path(),
             folder: &kept,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
@@ -137,7 +137,8 @@ impl Station {
             compiler: Compiler::SERVES,
             typescript,
             whose: Whose::Ours,
-        }))
+        };
+        with(Readers::of(build, self.kept.path()))
     }
 
     fn written(&self, typescript: &Path) -> Outcome<String> {
