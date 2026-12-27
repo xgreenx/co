@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    ffi::OsStr,
     fs,
     io,
     os::unix::fs::symlink,
@@ -141,9 +142,12 @@ impl Renamed {
     }
 
     /// The version that serves tries `bin/co` as it tries the next version before it installs it: by its own trial, on a
-    /// store under `home`.
-    pub fn tried_by_serving(&self, home: &Path) -> io::Result<Output> {
-        Command::new(self.at("bin/co-current"))
+    /// store under `home`. It is started by `lead`, a program and its arguments, where that names one.
+    pub fn tried_by_serving(&self, lead: &[&str], home: &Path) -> io::Result<Output> {
+        let serving = self.at("bin/co-current");
+        let mut argv = lead.iter().map(OsStr::new).chain([serving.as_os_str()]);
+        Command::new(argv.next().unwrap_or_default())
+            .args(argv)
             .args(["update", "try", "co"])
             .current_dir(self.at("bin"))
             .env("HOME", home)

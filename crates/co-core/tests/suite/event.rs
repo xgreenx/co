@@ -56,6 +56,7 @@ fn a_shape_s_answer_proposes_what_its_last_line_names() {
             row: "Core".into(),
             pr: None,
             answer: answer.map(str::to_owned),
+            failed: None,
             seconds: 90,
         };
         asked.proposes().map(str::to_owned)

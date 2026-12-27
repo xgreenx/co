@@ -251,8 +251,8 @@ pub struct Approvals {
     secrets: Arc<[Regex]>,
     /// The kinds of credential refused in a note alone.
     note_secrets: Arc<[Regex]>,
-    /// The checkout that alone writes the company's task store, none when the file names none. Its `~/` is the user's
-    /// home as the user database has it, which no variable moves.
+    /// The checkout that alone writes the company's task store; where the file names none, the main checkout of the
+    /// settings writes it. Its `~/` is the user's home as the user database has it, which no variable moves.
     pub writer: Option<PathBuf>,
 }
 

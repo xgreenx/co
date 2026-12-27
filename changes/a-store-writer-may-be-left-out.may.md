@@ -1,0 +1,1 @@
+- **`[store] writer` of `approvals.toml` may be left out:** the company's main checkout then writes its task store.

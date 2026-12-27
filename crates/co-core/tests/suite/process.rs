@@ -20,6 +20,7 @@ use std::{
     path::Path,
     process::Command as Spawn,
     sync::mpsc,
+    thread,
     time::{
         Duration,
         Instant,
@@ -163,6 +164,32 @@ fn of_a_guests_output_the_first_part_is_kept() {
         (Some(0), &b"a line\n"[..])
     );
     assert_eq!(done.stderr, b"end\n");
+}
+
+/// A command holds no pipe of one that starts beside it, whose input would else stay open. Break: let commands start side by
+/// side on macOS.
+#[test]
+fn commands_that_start_side_by_side_hold_nothing_of_each_other() {
+    let open = || {
+        let list = ["/bin/ls", "/dev/fd"].map(str::to_owned);
+        let list = Command::new(list, Duration::from_secs(20)).input("a word");
+        let done = System::default().run(&list).expect("it lists them");
+        String::from_utf8(done.stdout).expect("numbers")
+    };
+    let alone = open();
+
+    let beside: Vec<_> = thread::scope(|scope| {
+        let threads: Vec<_> = (0..16)
+            .map(|_| scope.spawn(|| (0..40).map(|_| open()).collect::<Vec<_>>()))
+            .collect();
+        let each = threads
+            .into_iter()
+            .map(|thread| thread.join().expect("no panic"));
+        each.flatten().collect()
+    });
+
+    let more = beside.iter().filter(|open| **open != alone).count();
+    assert_eq!(more, 0, "of {} with more than {alone:?}", beside.len());
 }
 
 /// A command that ends within its deadline gives its output and exit code.
@@ -355,7 +382,7 @@ fn within<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (send, answer) = mpsc::channel();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         // A receiver gone at its deadline wants no answer.
         send.send(work()).ok();
     });
@@ -383,7 +410,7 @@ fn a_command_run_beside_the_held_one_does_not_inherit_the_lock() {
         &fd,
     ]
     .map(String::from);
-    let held = std::thread::scope(|scope| {
+    let held = thread::scope(|scope| {
         let held = scope.spawn(|| {
             probe(Command::new(check.clone(), Duration::from_secs(10)).hold(lock.as_fd()))
         });

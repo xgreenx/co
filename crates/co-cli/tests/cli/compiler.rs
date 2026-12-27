@@ -4,6 +4,7 @@ use std::{
     error::Error,
     fs::{
         self,
+        File,
         Permissions,
     },
     io::Write as _,
@@ -15,6 +16,10 @@ use std::{
     process::Command,
     sync::Mutex,
     thread,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use co_cli::cmd::daemon::compiler::{
@@ -76,7 +81,8 @@ fn a_build_needs_room_without_a_setting_too() -> Outcome {
 #[test]
 fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
     let world = tempfile::tempdir()?;
-    let compiler = compiler(world.path(), &["acme/station", "other/yard"])?;
+    let left = ["acme/station/main", "other/yard/7"];
+    let compiler = compiler(world.path(), &left)?;
     fill(world.path())?;
     let commit = "a".repeat(40).parse()?;
     let why = compiler
@@ -91,9 +97,57 @@ fn a_full_disk_gets_back_what_every_build_left() -> Outcome {
         matches!(&why, Unmade::ForNow(why) if why.ends_with("no build starts with fewer than 1000000002")),
         "{why}"
     );
-    for repo in ["acme/station", "other/yard"] {
-        assert!(!compiler.folder.join(repo).exists(), "{repo}");
+    for folder in left {
+        assert!(!compiler.folder.join(folder).exists(), "{folder}");
     }
+    Ok(())
+}
+
+/// Breaks: remove more than is lacking; main's folder before a request's; one used lately before one unused for longer; the
+/// one that builds next before others; or one that builds now.
+#[test]
+fn a_short_disk_takes_no_more_than_it_lacks() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = [
+        "acme/station/7",
+        "acme/yard/8",
+        "acme/station/9",
+        "acme/station/main",
+        "acme/yard/main",
+        "acme/yard/building",
+    ];
+    let compiler = compiler(world.path(), &left)?;
+    // The first of the list was used last.
+    for (ago, folder) in left.iter().enumerate() {
+        let lock = File::create(compiler.folder.join(folder).join("lock"))?;
+        let ago = Duration::from_secs(60 * u64::try_from(ago)?);
+        lock.set_modified(SystemTime::now() - ago)?;
+    }
+    let next = compiler.folder.join("acme/station/9");
+    let stands = || left.map(|folder| compiler.folder.join(folder).exists());
+    let mut gone = Vec::new();
+    for _ in 1..=5 {
+        let before = stands();
+        let mut asked = 0;
+        compiler.give_until(&next, || {
+            asked += 1;
+            Ok(asked > 1)
+        })?;
+        let after = stands();
+        let went = (0..left.len()).filter(|&one| before[one] && !after[one]);
+        gone.push(went.map(|one| left[one]).collect::<Vec<_>>());
+    }
+    assert_eq!(
+        gone,
+        [
+            ["acme/yard/8"],
+            ["acme/station/7"],
+            ["acme/yard/main"],
+            ["acme/station/main"],
+            ["acme/station/9"]
+        ]
+    );
+    assert_eq!(stands(), [false, false, false, false, false, true]);
     Ok(())
 }
 
@@ -375,7 +429,8 @@ fn a_stop_at_the_end_of_the_first_build_stops_the_head_s() -> Outcome {
     Ok(())
 }
 
-/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network.
+/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network; take a line of its
+/// log for the reason; or hide the signal that ended it.
 #[test]
 fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -402,6 +457,16 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
         made(broke, Place::Request(7))?,
         Unmade::ForNow(said("it broke"))
     );
+    let step =
+        "echo '2026-12-27T22:01:13Z  INFO co_callers::fence: a fenced step ended' >&2";
+    for (end, why) in [
+        ("kill -9 $$", "signal 9 ended the build"),
+        ("exit 1", "the build ended without a word"),
+        ("echo it broke >&2; exit 1", "it broke"),
+    ] {
+        let made = made(&format!("{step}; {end}"), Place::Main)?;
+        assert_eq!(made, Unmade::ForNow(said(why)));
+    }
     Ok(())
 }
 

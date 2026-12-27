@@ -2935,6 +2935,23 @@ fn the_companys_store_takes_the_writer_of_the_approvals() {
     );
 }
 
+/// Break: leave a store without a named writer with none, and nothing writes it.
+#[test]
+fn the_companys_store_is_written_from_its_own_checkout_where_the_approvals_name_none() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let mut approvals = Config::load(&Build::compiled())
+        .expect("this checkout's build files load")
+        .approvals;
+    approvals.writer = None;
+    let store = Store::company(&main, &approvals, System::default());
+    store
+        .log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec!["{}".to_owned()])
+        })
+        .expect("its own checkout writes");
+}
+
 /// What a log's lines or a file's change refuse with in these tests: the store's error, or their own.
 #[derive(Debug, thiserror::Error)]
 enum Refused {

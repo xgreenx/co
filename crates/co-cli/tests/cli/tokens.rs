@@ -2,11 +2,7 @@
 
 use std::{
     fs,
-    process::{
-        self,
-        Command,
-        Stdio,
-    },
+    process,
     sync::{
         Arc,
         Mutex,
@@ -48,6 +44,8 @@ use co_messages::answer::{
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+use crate::other_program::OtherProgram;
 
 /// Every caller is a member, or none is.
 enum Roster {
@@ -181,17 +179,12 @@ fn no_other_program_gets_one() {
         repo: "ada/company".to_owned(),
         token: Secret("old".to_owned()),
     };
-    let mut other = Command::new("/bin/cat")
-        .stdin(Stdio::piped())
-        .spawn()
-        .expect("another program");
+    let other = OtherProgram::runs();
     let desk = Desk::new(Roster::Member);
     let why = desk
         .ask::<TokenRoute>(other.id(), &pushes())
         .expect_err("a refusal");
     let forgets = desk.ask::<ForgetRoute>(other.id(), &refused);
-    drop(other.stdin.take());
-    other.wait().expect("it ends");
     assert!(why.contains("the installed co alone"), "{why}");
     assert!(forgets.is_err() && desk.app.forgot.lock().expect("the list").is_empty());
 }
