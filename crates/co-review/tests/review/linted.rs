@@ -82,6 +82,7 @@ fn linted(functions: &[&str], from: usize) -> Outcome<Linted> {
         finds: finds.collect(),
         unread: Vec::new(),
         waits: false,
+        unbuilt: false,
     })
 }
 

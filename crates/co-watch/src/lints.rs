@@ -207,6 +207,7 @@ impl Linter {
                     linted.read.remove(lint.name);
                 }
                 linted.waits = true;
+                linted.unbuilt = why.is_none();
                 linted.unread.push(why.map_or_else(
                     || NOT_YET.to_owned(),
                     |why| format!("the lints of Rust have not looked yet: {why}"),

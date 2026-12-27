@@ -2178,7 +2178,8 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; refuse for a file that alone does not read; or refuse where the daemon has
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way; hold one whose build failed for a cause
+/// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2203,7 +2204,18 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                 },
             }],
             waits: false,
+            unbuilt: false,
             unread: Vec::new(),
+        },
+        Linted {
+            waits: true,
+            unbuilt: true,
+            ..Linted::default()
+        },
+        Linted {
+            waits: true,
+            unread: vec!["the disk is full".to_owned()],
+            ..Linted::default()
         },
         Linted {
             unread: vec!["a/c.rs does not read".to_owned()],
@@ -2231,9 +2243,16 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        !said.contains("stays a draft") && said.contains("no App token"),
+        said.contains("stays a draft: the lints of Rust have not looked"),
         "{said}"
     );
+    for passes in ["a build that failed for now", "a file that does not read"] {
+        let said = ready();
+        assert!(
+            !said.contains("stays a draft") && said.contains("no App token"),
+            "{passes}: {said}"
+        );
+    }
     let said = ready();
     assert!(
         said.contains("did not look at it") && said.contains("no App token"),

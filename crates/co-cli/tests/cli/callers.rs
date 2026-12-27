@@ -466,8 +466,8 @@ fn a_file_that_is_no_index_is_refused_by_its_name() -> Outcome {
     Ok(())
 }
 
-/// Breaks: look in this repository alone, or in another folder than the daemon's copies; or fail where the daemon has no
-/// copy yet.
+/// Breaks: look in this repository alone, or in another folder than the daemon's copies; fail where the daemon has no
+/// copy yet; or say that nobody uses a name while the change is not built.
 #[test]
 fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Outcome {
     let world = World::new()?;
@@ -488,7 +488,24 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     let base = clone.commit_all("an option");
     clone.run(&["update-ref", "refs/remotes/origin/main", &base]);
     fs::write(clone.join("src/args.rs"), args("trial"))?;
-    clone.commit_all("another name");
+    let head = clone.commit_all("another name");
+    let told = world.co(&["uses"])?;
+    let unread = "Not read: \"src/args.rs\", the Rust code that the change touches: its last commit is not built yet.\n";
+    assert!(told.stdout.starts_with(unread), "{told}");
+    assert!(!told.stdout.contains("No script"), "{told}");
+
+    let shelf = Shelf::of(&world.state()?, &"acme-labs/indexer".parse()?);
+    for (commit, option) in [(&base, "dry_run"), (&head, "trial")] {
+        let given = r#"[{"word":"arg","text":"","texts":[],"within":[{"word":"long","text":"long","texts":[],"within":[]}]}]"#;
+        let field = format!(
+            r#"{{"name":"{option}","line":4,"of":"bool","holds":[],"given":{given}}}"#
+        );
+        let shape = format!(
+            r#"{{"file":"src/args.rs","line":2,"name":"Send","path":"station::args::Send","derives":["Args"],"is_enum":false,"given":[],"fields":[{field}],"variants":[]}}"#
+        );
+        let index = format!(r#"{{"commit":"{commit}","items":[],"shapes":[{shape}]}}"#);
+        shelf.keep(&Index::read(index.as_bytes())?, None)?;
+    }
 
     let read = "Read: the names in \"src/args.rs\", the Rust code that the change touches, tests aside.\n";
     let own =

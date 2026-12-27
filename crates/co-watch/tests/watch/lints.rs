@@ -18,6 +18,7 @@ use std::{
 
 use co_callers::{
     Index,
+    MainBranch,
     NoIndex,
     Shelf,
     Why,
@@ -318,19 +319,21 @@ fn a_change_is_told_what_the_build_of_its_head_finds() {
 }
 
 /// Breaks: take a head without its build for one that brings nothing; end the wait at a failure that may pass, of the head or
-/// of the commit that its branch began from; keep why to itself; or let a head that never compiles wait for ever.
+/// of the commit that its branch began from; keep why to itself; let a head that never compiles wait for ever, or one
+/// of a repository that nobody builds; or take the wait of a failure for the one of the first build.
 #[test]
 fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let case = Case::new();
     let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
-    let waits = |said: &str| {
+    let waits = |said: &str, unbuilt: bool| {
         let linted = case.says(&head);
         let looked = linted.read.contains("free-function");
         assert!(linted.waits && !looked, "{linted:?}");
+        assert_eq!(linted.unbuilt, unbuilt, "{linted:?}");
         let unread = linted.unread().expect("a line");
         assert!(unread.contains(said), "{unread}");
     };
-    waits("the head waits for its build");
+    waits("the head waits for its build", true);
     let not_now = || NoIndex::NotNow {
         why: "the disk is full".to_owned(),
         again: Timestamp::UNIX_EPOCH,
@@ -338,10 +341,13 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let base = Some(&case.base);
     let shelf = case.shelf();
     shelf.keep_none(&head, base, not_now()).expect("kept");
-    waits("not looked yet: the disk is full; the next try is at 1970-01-01T00:00:00Z");
+    waits(
+        "not looked yet: the disk is full; the next try is at 1970-01-01T00:00:00Z",
+        false,
+    );
     case.built(&head, &[NEXT]);
     shelf.keep_none(&case.base, None, not_now()).expect("kept");
-    waits("the commit where the branch began: the disk is full");
+    waits("the commit where the branch began: the disk is full", false);
 
     let why = Why::Hindered("error: no `Row`, at next.rs:1:19".to_owned());
     shelf
@@ -355,6 +361,15 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
     let unread = linted.unread().expect("a line");
     assert!(unread.contains("no `Row`, at next.rs:1:19"), "{unread}");
     assert_eq!(case.refused(&linted), None);
+
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) -> u8 {}\n");
+    let unread = MainBranch::Unread("it stands in no project".to_owned());
+    shelf.keep_main(&unread).expect("kept");
+    let linted = case.says(&head);
+    assert!(
+        !linted.waits && !linted.unbuilt,
+        "nobody builds it: {linted:?}"
+    );
 }
 
 /// Breaks: say nothing of a changed file that the compiler did not read; name one that is not there or was read; or refuse a

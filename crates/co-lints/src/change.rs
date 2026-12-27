@@ -71,6 +71,7 @@ impl Added {
                 })
                 .collect(),
             waits: false,
+            unbuilt: false,
         }
     }
 }

@@ -261,8 +261,19 @@ impl<'tcx> Opening<'tcx> for TyCtxt<'tcx> {
             self.def_kind(id),
             DefKind::Const { .. } | DefKind::AssocConst { .. }
         );
-        if !is_constant || self.generics_of(id).requires_monomorphization(self) {
+        if !is_constant {
             return None;
+        }
+        // Its value waits for the types of what stands around, but a text that is written there does not.
+        if self.generics_of(id).requires_monomorphization(self) {
+            let body = self.hir_maybe_body_owned_by(id.as_local()?)?;
+            return match body.value.kind {
+                ExprKind::Lit(lit) => match lit.node {
+                    LitKind::Str(text, _) => Some(text.to_string()),
+                    _ => None,
+                },
+                _ => None,
+            };
         }
         let of = self.type_of(id).instantiate_identity().skip_norm_wip();
         let is_text = matches!(of.kind(), ty::Ref(_, of, _) if of.is_str());

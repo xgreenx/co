@@ -549,7 +549,10 @@ impl Shelf {
                 Some(Reading::None(why)) => {
                     Brought::NotYet(Some(why.into_why().to_string()))
                 }
-                Some(Reading::Index { .. }) | None => Brought::NotYet(None),
+                Some(Reading::Index { .. }) => Brought::NotYet(None),
+                None => self
+                    .why(&asked.head)?
+                    .map_or(Brought::NotYet(None), |why| Brought::Never(why.to_string())),
             });
         };
         let bases = self.bases();

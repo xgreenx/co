@@ -110,6 +110,7 @@ fn app() -> Router {
         )
         .route("/raw", get(|| raw()))
         .route(REST, any(rest))
+        .route(Shelf::<u8>::PLACE, get(placed))
         .layer(from_fn_with_state(1, admit))
 }
 
@@ -122,6 +123,14 @@ impl Begins for Router {
         Router
     }
 }
+
+struct Shelf<T>(T);
+
+impl<T> Shelf<T> {
+    const PLACE: &'static str = "/shelf";
+}
+
+fn placed() {}
 
 fn status() {}
 
@@ -249,7 +258,7 @@ struct Entry {
 }
 
 /// Breaks, each in turn: name a route by its function; take the function that a handler's layer calls for the handler; read
-/// a path as the code writes it where a constant holds it; pass over a closure; leave out one of the kinds; take a function
+/// a path as the code writes it where a constant holds it, one of a generic type too; pass over a closure; leave out one of the kinds; take a function
 /// of another language that the code names for one that it opens; or take one that a test hands to a server.
 #[test]
 fn what_starts_a_function_is_known_by_the_compiler() -> Outcome {
@@ -301,6 +310,7 @@ fn what_starts_a_function_is_known_by_the_compiler() -> Outcome {
         ("main", "command post, tested"),
         ("methods", "route eth_send"),
         ("options", "command post with loud, quiet, tested"),
+        ("placed", "route GET /shelf"),
         ("rest", "route /rest"),
         ("status", "route GET /status"),
         ("watch", "task watch"),

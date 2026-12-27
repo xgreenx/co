@@ -111,6 +111,9 @@ pub struct Linted {
     /// Whether some have not looked yet and will, once the head is built.
     #[serde(default)]
     pub waits: bool,
+    /// Whether they wait for the first build of the head, which nothing hindered so far.
+    #[serde(default)]
+    pub unbuilt: bool,
 }
 
 impl Linted {
@@ -120,6 +123,7 @@ impl Linted {
         self.finds.extend(other.finds);
         self.unread.extend(other.unread);
         self.waits |= other.waits;
+        self.unbuilt |= other.unbuilt;
         self
     }
 
@@ -131,6 +135,12 @@ impl Linted {
             .filter(|found| rules.mode(found.lint.as_str()) == LintMode::Refuse);
         let lines: String = refused.map(|found| format!("- {found}\n")).collect();
         (!lines.is_empty()).then_some(lines)
+    }
+
+    /// Whether a lint that may keep the request a draft by `rules` has not looked, since the head is not built yet.
+    pub fn is_unlooked(&self, rules: &LintRules) -> bool {
+        let refuses = |lint: &Lint| rules.mode(lint.name) == LintMode::Refuse;
+        self.unbuilt && rules.in_rust().any(refuses)
     }
 
     /// Adds that `lint` looked at the whole change, and what it `finds`: each with its file.

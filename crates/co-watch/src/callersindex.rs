@@ -93,7 +93,8 @@ pub struct UnderReview {
     pub head: Sha,
     /// The branch it goes into.
     pub base: String,
-    /// Whether the company opened it: a stranger who may write opens one from a branch of the repository's own too.
+    /// Whether the company opened it, from a branch of the repository's own: a stranger who may write opens one from there
+    /// too.
     pub ours: bool,
     /// Whether it is a draft.
     pub draft: bool,
@@ -104,7 +105,7 @@ pub trait Reviewed: Send + Sync {
     /// Each repository that may have one.
     fn repositories(&self) -> BTreeSet<Repo>;
 
-    /// Each open request of `repo` whose branch is the repository's own; none while they are not known.
+    /// Each open request of `repo`; none while they are not known.
     fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
 
