@@ -95,9 +95,13 @@ impl PreInput {
     }
 }
 
-/// Whether `path` is the memory folder of a Claude project under `home`, or in one.
+/// Whether `path` is the memory folder of a Claude project under `home`, or in one: its `..` resolved, and in any case,
+/// since the disk of a Mac takes `Memory` for `memory`.
 fn in_memory_folder(home: &Path, path: &Path) -> bool {
-    let mut parts = path.strip_prefix(home.join(PROJECTS)).into_iter().flatten();
+    let folded = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    let path = folded(&at(home, home, &path.to_string_lossy()));
+    let projects = folded(&home.join(PROJECTS));
+    let mut parts = path.strip_prefix(projects).into_iter().flatten();
     parts.nth(1).is_some_and(|folder| folder == "memory")
 }
 

@@ -138,6 +138,24 @@ fn a_file_tool_is_refused_in_a_memory_folder_and_reading_is_free() {
     assert!(!on.refuses_file("Read", &note));
 }
 
+/// Breaks: the path judged as it is spelt, its `..` or its case.
+#[test]
+fn a_memory_folder_is_found_however_its_path_is_spelt() {
+    let on = Switch::new(true);
+    for file in [
+        ".claude/projects/-tmp-repo/x/../memory/a.md",
+        ".claude/projects/-tmp-repo/Memory/a.md",
+        ".Claude/projects/-tmp-repo/memory/a.md",
+    ] {
+        assert!(
+            on.refuses_file("Write", &format!("{HOME}/{file}")),
+            "{file}"
+        );
+    }
+    let out = format!("{HOME}/{FOLDER}/../notes.md");
+    assert!(!on.refuses_file("Write", &out), "{out}");
+}
+
 /// Break: the `memory` part of the path unchecked, or the home.
 #[test]
 fn a_file_beside_a_memory_folder_is_free() {
