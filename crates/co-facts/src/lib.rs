@@ -8,6 +8,7 @@ use serde::{
     Deserialize,
     Serialize,
 };
+use std::collections::HashMap;
 
 /// The number of the form below, raised with each change of it.
 pub const FORM: u32 = 1;
@@ -23,11 +24,30 @@ pub struct Facts {
     pub name: String,
     /// The compiler's version.
     pub compiler: String,
+    /// The paths, each once: elsewhere stands the number of one.
+    pub paths: Vec<String>,
     /// Its functions, constants, types and traits, by their place.
     pub items: Vec<Item>,
+    /// What its files hold and it leaves out: code for another system, for tests, or under a feature that is off.
+    pub left_out: Vec<LeftOut>,
 }
 
-/// A function, a constant, a type or a trait.
+/// An item that the compiler left out.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LeftOut {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// The line of its name, from 1.
+    pub line: u32,
+    /// Its first line, that of its comment and attributes.
+    pub first: u32,
+    /// Its last line.
+    pub last: u32,
+    /// Its name, behind that of the type or trait it belongs to.
+    pub name: String,
+}
+
+/// A function, a constant, a type, a trait or a macro.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Item {
     /// The file, as the compiler was given it.
@@ -38,16 +58,35 @@ pub struct Item {
     pub first: u32,
     /// Its last line.
     pub last: u32,
-    /// Its path from its crate's name on, the same in each crate that names it.
-    pub path: String,
+    /// Its path from its crate's name on, the same in each crate that names it, by its number.
+    pub path: u32,
+    /// Its place in its crate, as an indexer of code writes it: `duty/impl#[Drill][Duty]pass().`.
+    pub place: String,
     /// What it is.
     pub kind: Kind,
+    /// The variants of an enum.
+    pub variants: Vec<Variant>,
+    /// The traits of other packages that a type derives, each by its path's number.
+    pub derives: Vec<u32>,
     /// Whether it is a test or serves tests alone.
     pub test: bool,
-    /// The path of the trait's item that it stands for in an `impl`.
-    pub implements: Option<String>,
+    /// The trait's item that it stands for in an `impl`, by its path's number.
+    pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
+}
+
+/// A variant of an enum.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Variant {
+    /// Its name.
+    pub name: String,
+    /// The line of its name, from 1.
+    pub line: u32,
+    /// Its first line, that of its comment and attributes.
+    pub first: u32,
+    /// Its last line.
+    pub last: u32,
 }
 
 /// What an item is.
@@ -61,13 +100,15 @@ pub enum Kind {
     Type,
     /// A trait.
     Trait,
+    /// A macro.
+    Macro,
 }
 
 /// An item that another one uses.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Use {
-    /// Its path.
-    pub path: String,
+    /// Its path's number.
+    pub path: u32,
     /// The line, from 1.
     pub line: u32,
     /// How.
@@ -87,7 +128,36 @@ pub enum How {
     Held,
 }
 
+/// Numbers paths as they are met.
+#[derive(Debug, Default)]
+pub struct Paths {
+    numbers: HashMap<String, u32>,
+}
+
+impl Paths {
+    /// The number of `path`.
+    pub fn number(&mut self, path: String) -> u32 {
+        // A crate has fewer names than 2³²: the compiler itself numbers them so.
+        let next = u32::try_from(self.numbers.len()).unwrap_or(u32::MAX);
+        *self.numbers.entry(path).or_insert(next)
+    }
+}
+
+impl From<Paths> for Vec<String> {
+    fn from(paths: Paths) -> Vec<String> {
+        let mut paths: Vec<(String, u32)> = paths.numbers.into_iter().collect();
+        paths.sort_unstable_by_key(|(_, number)| *number);
+        paths.into_iter().map(|(path, _)| path).collect()
+    }
+}
+
 impl Facts {
+    /// The path of a number.
+    pub fn path(&self, number: u32) -> Option<&str> {
+        let number = usize::try_from(number).ok()?;
+        self.paths.get(number).map(String::as_str)
+    }
+
     /// The facts as a file holds them.
     pub fn written(&self) -> serde_json::Result<Vec<u8>> {
         serde_json::to_vec(self)

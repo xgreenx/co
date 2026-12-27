@@ -30,6 +30,7 @@ use co_callers::{
     Build as Compiling,
     Caller,
     Changed,
+    Compiler,
     Found,
     Index,
     ORIGIN_HEAD,
@@ -383,10 +384,14 @@ impl MakeArgs {
         let lock = self.folder.join("lock");
         let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
         let held = held.map_err(refused(&lock))?;
+        let program = env::current_exe().map_err(refused(Path::new("this program")))?;
+        let compiler = Compiler::SERVES;
         let build = Compiling {
             clone: Path::new("."),
             folder: &self.folder.canonicalize().map_err(refused(&self.folder))?,
-            program: &env::current_exe().map_err(refused(Path::new("this program")))?,
+            program: &program,
+            clippy: &compiler.clippy_beside(&program),
+            compiler,
             whose: Whose::Fenced(Bounds::default()),
         };
         let index = match build.index(&self.commit, &System::default()) {

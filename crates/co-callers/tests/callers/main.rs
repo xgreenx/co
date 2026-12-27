@@ -6,7 +6,6 @@ mod compiled;
 mod doors;
 #[cfg(target_os = "macos")]
 mod fence;
-mod lists;
 mod newcode;
 mod page;
 mod uncalled;
@@ -37,10 +36,26 @@ use code::{
     scip,
     scip_with,
 };
-use std::time::{
-    Duration,
-    SystemTime,
+use std::{
+    path::PathBuf,
+    sync::LazyLock,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
+
+/// The clippy that reads the code of these tests: the one that `TESTED_CLIPPY` names as they are built, else what `cargo build --release`
+/// makes in its folder.
+pub(crate) static CLIPPY: LazyLock<PathBuf> = LazyLock::new(|| {
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../clippy/1.100.1/target/release/co-clippy"
+    );
+    let clippy = PathBuf::from(option_env!("TESTED_CLIPPY").unwrap_or(made));
+    assert!(clippy.is_file(), "no clippy at {}", clippy.display());
+    clippy
+});
 
 /// A way as a test reads it.
 trait Told {

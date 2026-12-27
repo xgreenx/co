@@ -19,12 +19,11 @@ mod change;
 mod commands;
 mod compiled;
 mod doors;
+mod facts;
 mod fence;
 mod fenced;
 mod graph;
 mod index;
-mod join;
-pub mod lists;
 mod names;
 mod page;
 mod reaches;
@@ -32,10 +31,10 @@ mod rules;
 mod scip;
 mod script;
 mod shelf;
-mod source;
 mod symbol;
 mod testcode;
 mod texts;
+mod toolchain;
 mod traces;
 mod uses;
 mod walk;
@@ -85,6 +84,10 @@ pub use shelf::{
     Why,
 };
 pub use texts::Files;
+pub use toolchain::{
+    Compiler,
+    hand_over,
+};
 pub use traces::{
     COUNTED,
     Count,

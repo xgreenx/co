@@ -34,6 +34,7 @@ use co_callers::{
     Build,
     CompileError,
     Compiled,
+    Compiler,
     Index,
     Whose,
 };
@@ -121,6 +122,8 @@ impl Project {
             clone: self.clone.path(),
             folder: &self.kept()?,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy: &crate::CLIPPY,
+            compiler: Compiler::SERVES,
             whose,
         };
         Ok(build.run(&commit.parse()?, runner))
@@ -304,6 +307,8 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
         clone: &clone,
         folder: &kept,
         program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+        clippy: &crate::CLIPPY,
+        compiler: Compiler::SERVES,
         whose: Whose::Fenced(Bounds {
             time: Duration::from_secs(30 * 60),
             memory: Bytes(8 * Bytes::GB),

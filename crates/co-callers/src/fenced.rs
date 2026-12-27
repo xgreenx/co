@@ -1,11 +1,14 @@
-//! Cargo and rustc in a fence: those of this machine's toolchains alone, whatever a project says of them.
+//! Cargo and rustc in a fence: those of our own compiler alone, whatever a project says of them.
 
-use crate::fence::{
-    Bounds,
-    Fence,
-    FenceError,
-    May,
-    Runs,
+use crate::{
+    fence::{
+        Bounds,
+        Fence,
+        FenceError,
+        May,
+        Runs,
+    },
+    toolchain::Compiler,
 };
 use co_core::{
     Command,
@@ -66,32 +69,17 @@ pub enum FencedError {
 struct Toolchain(PathBuf);
 
 impl Toolchain {
-    /// The one that is installed for the version `named`; the machine's default where none is, or none is named. It is
-    /// asked for in `folder`, which holds nothing of the project's.
+    /// That of `compiler`, as this machine has it. It is asked for in `folder`, which holds nothing of the project's.
     fn of(
-        named: Option<&Channel>,
-        folder: &Path,
-        runner: &dyn CommandRunner,
-    ) -> Result<Toolchain, RunError> {
-        let named =
-            named.and_then(|named| Toolchain::asked(Some(named), folder, runner).ok());
-        match named.filter(|found| found.program("cargo").is_file()) {
-            Some(found) => Ok(found),
-            None => Toolchain::asked(None, folder, runner),
-        }
-    }
-
-    fn asked(
-        named: Option<&Channel>,
+        compiler: Compiler,
         folder: &Path,
         runner: &dyn CommandRunner,
     ) -> Result<Toolchain, RunError> {
         let mut env = Env::current();
         // Rustup would fetch a toolchain that is not there.
         env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
-        if let Some(Channel(named)) = named {
-            env.0.insert("RUSTUP_TOOLCHAIN".into(), named.into());
-        }
+        env.0
+            .insert("RUSTUP_TOOLCHAIN".into(), compiler.version().into());
         let words = ["rustc", "--print", "sysroot"].map(str::to_owned);
         let asked = Command::new(words, ASK).cwd(folder).env(env);
         let told = runner.run(&asked)?.checked()?.stdout;
@@ -165,9 +153,13 @@ pub(crate) struct Fencing<'b> {
     /// The workspace, by its folder there.
     pub(crate) workspace: &'b str,
     /// What the compiling writes to, in the build's folder.
-    pub(crate) built: [PathBuf; 2],
+    pub(crate) built: PathBuf,
+    /// The compiler that reads the code.
+    pub(crate) compiler: Compiler,
     /// The program that cargo starts in the compiler's place.
     pub(crate) program: &'b Path,
+    /// The clippy that it hands over to.
+    pub(crate) clippy: &'b Path,
     /// Whether other people write what the programs say, so that none of it is told.
     pub(crate) others: bool,
     /// How much it may take.
@@ -185,15 +177,16 @@ pub(crate) struct Fenced {
     code: PathBuf,
     /// The packages that cargo fetched for this build alone.
     store: PathBuf,
-    built: [PathBuf; 2],
-    program: PathBuf,
+    built: PathBuf,
+    /// The one that cargo starts in the compiler's place, and the clippy that it hands over to.
+    programs: [PathBuf; 2],
     others: bool,
     variables: Variables,
 }
 
 impl Fencing<'_> {
-    /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the version and the
-    /// variables that it names are read as text, into `left`.
+    /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the variables that it
+    /// names are read as text, into `left`.
     pub(crate) fn stand(
         self,
         left: &mut Left,
@@ -207,22 +200,20 @@ impl Fencing<'_> {
         if !real(&workspace).is_ok_and(|real| real == workspace) {
             return Err(FencedError::Linked);
         }
-        let mut named = None;
         let mut variables = Variables::default();
         for above in Path::new(self.workspace).ancestors() {
             let above = code.join(above);
-            let said = left.of(&above)?;
-            named = named.or_else(|| said.version.clone());
-            if let Some(text) = &said.settings {
+            let said = left.of(&above)?.as_ref();
+            if let Some(text) = said {
                 variables.take(text, &above);
             }
         }
-        let toolchain = Toolchain::of(named.as_ref(), self.folder, runner)?;
+        let toolchain = Toolchain::of(self.compiler, self.folder, runner)?;
         let store = folder.join("store");
-        for made in self.built.iter().chain([&store]) {
+        for made in [&self.built, &store] {
             fs::create_dir_all(made).map_err(io_at(made))?;
         }
-        let built = [real(&self.built[0])?, real(&self.built[1])?];
+        let built = real(&self.built)?;
         let fence = Fence::around(
             &folder,
             vec![toolchain.0.clone(), code.clone(), store.clone()],
@@ -236,7 +227,7 @@ impl Fencing<'_> {
             code,
             store,
             built,
-            program: real(self.program)?,
+            programs: [real(self.program)?, real(self.clippy)?],
             others: self.others,
             variables,
         })
@@ -244,9 +235,9 @@ impl Fencing<'_> {
 }
 
 impl Fenced {
-    /// The program that cargo starts in the compiler's place, by the path without links.
-    pub(crate) fn program(&self) -> &Path {
-        &self.program
+    /// The program that cargo starts in the compiler's place and the clippy, by their paths without links.
+    pub(crate) fn programs(&self) -> [&Path; 2] {
+        self.programs.each_ref().map(PathBuf::as_path)
     }
 
     /// The environment of a program.
@@ -286,14 +277,14 @@ impl Fenced {
                     toolchain,
                     self.code.clone(),
                     self.store.clone(),
-                    self.program.clone(),
+                    self.built.clone(),
                 ]
                 .into_iter()
-                .chain(self.built.clone())
+                .chain(self.programs.clone())
                 .chain([self.fence.moment().to_owned()])
                 .collect(),
                 system: true,
-                writes: self.built.to_vec(),
+                writes: vec![self.built.clone()],
                 ..May::default()
             },
         };
@@ -346,27 +337,17 @@ impl CommandRunner for Steps<'_> {
 /// What the folders of a checkout said of cargo and of the compiler before it was taken away, for the whole build: the
 /// workspaces below a folder go by it too.
 #[derive(Default)]
-pub(crate) struct Left(BTreeMap<PathBuf, Said>);
-
-/// That of one folder.
-struct Said {
-    /// The version of the compiler.
-    version: Option<Channel>,
-    /// The text of cargo's settings.
-    settings: Option<String>,
-}
+pub(crate) struct Left(BTreeMap<PathBuf, Option<String>>);
 
 impl Left {
-    /// What the folder `at` said, which is taken away from there the first time.
-    fn of(&mut self, at: &Path) -> Result<&Said, FencedError> {
+    /// The text of cargo's settings in the folder `at`, which is taken away from there the first time.
+    fn of(&mut self, at: &Path) -> Result<&Option<String>, FencedError> {
         let entry = match self.0.entry(at.to_owned()) {
             Entry::Occupied(said) => return Ok(said.into_mut()),
             Entry::Vacant(entry) => entry,
         };
-        let mut version = None;
         for file in ["rust-toolchain.toml", "rust-toolchain"] {
             let file = at.join(file);
-            version = version.or_else(|| Channel::of(&file.text()?));
             file.leave().map_err(io_at(&file))?;
         }
         let folder = at.join(".cargo");
@@ -379,7 +360,7 @@ impl Left {
             })
             .flatten();
         folder.leave().map_err(io_at(&folder))?;
-        Ok(entry.insert(Said { version, settings }))
+        Ok(entry.insert(settings))
     }
 }
 
@@ -433,35 +414,6 @@ impl Variables {
             let value = toml::Value::from(value.as_str());
             ["--config".to_owned(), format!("env.{name}={value}")]
         })
-    }
-}
-
-/// The version of the compiler that a `rust-toolchain.toml` names, as rustup knows its toolchains.
-#[derive(Clone)]
-struct Channel(String);
-
-impl Channel {
-    /// The one that `text` names: in TOML, or as its only line. None where it is no plain name, as a path is none.
-    fn of(text: &str) -> Option<Channel> {
-        #[derive(Deserialize)]
-        struct File {
-            toolchain: Named,
-        }
-        #[derive(Deserialize)]
-        struct Named {
-            channel: Option<String>,
-        }
-        let named = match toml::from_str::<File>(text) {
-            Ok(file) => file.toolchain.channel?,
-            Err(_) => text.trim().to_owned(),
-        };
-        let plain = |letter: char| {
-            letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-' | '_')
-        };
-        let is_name = named.starts_with(|first: char| first.is_ascii_alphanumeric())
-            && named.len() < 64
-            && named.chars().all(plain);
-        is_name.then_some(Channel(named))
     }
 }
 

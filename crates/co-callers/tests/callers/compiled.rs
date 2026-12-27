@@ -18,6 +18,7 @@ use co_callers::{
     Build,
     Changed,
     CompileError,
+    Compiler,
     Index,
     Reaches,
     Whose,
@@ -269,9 +270,9 @@ macro_rules! handed {
     };
 }
 
-// Without clap it does not compile.
-#[cfg(target_os = \"none\")]
 pub mod cli {
+    use clap::{Parser, Subcommand};
+
     #[derive(Parser)]
     pub struct Cli {
         area: Area,
@@ -393,8 +394,7 @@ const MAIN: &str = "fn main() {
 }
 ";
 
-const TEST: &str = "#[cfg(target_os = \"none\")]
-#[derive(Parser)]
+const TEST: &str = "#[derive(clap::Parser)]
 struct Typed {
     wait: shop::cli::WaitArgs,
 }
@@ -420,10 +420,41 @@ pub mod routing {
 }
 ";
 
-const FILES: [(&str, &str); 12] = [
+/// Another one, which hands on the derives of a third.
+const CLAP: &str = "pub use clap_derive::{Parser, Subcommand};
+
+pub trait Parser {}
+pub trait Subcommand {}
+";
+
+const CLAP_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
+
+fn derived(of: &str, item: TokenStream) -> TokenStream {
+    let mut words = item.into_iter().filter_map(|word| match word {
+        TokenTree::Ident(word) => Some(word.to_string()),
+        _ => None,
+    });
+    words.find(|word| word == \"struct\" || word == \"enum\");
+    let name = words.next().unwrap();
+    let code = format!(\"#[automatically_derived] impl ::clap::{of} for {name} {{}}\");
+    code.parse().unwrap()
+}
+
+#[proc_macro_derive(Parser)]
+pub fn parser(item: TokenStream) -> TokenStream {
+    derived(\"Parser\", item)
+}
+
+#[proc_macro_derive(Subcommand)]
+pub fn subcommand(item: TokenStream) -> TokenStream {
+    derived(\"Subcommand\", item)
+}
+";
+
+const FILES: [(&str, &str); 16] = [
     (
         "Cargo.toml",
-        "[workspace]\nmembers = [\"lend\", \"shop\"]\nexclude = [\"axum\"]\nresolver = \"3\"\n",
+        "[workspace]\nmembers = [\"lend\", \"shop\"]\nexclude = [\"axum\", \"clap\", \"clap_derive\"]\nresolver = \"3\"\n",
     ),
     (
         "lend/Cargo.toml",
@@ -431,13 +462,23 @@ const FILES: [(&str, &str); 12] = [
     ),
     (
         "shop/Cargo.toml",
-        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\naxum = { path = \"../axum\" }\nlend = { path = \"../lend\" }\n",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\naxum = { path = \"../axum\" }\nclap = { path = \"../clap\" }\nlend = { path = \"../lend\" }\n",
     ),
     (
         "axum/Cargo.toml",
         "[package]\nname = \"axum\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
     ),
     ("axum/src/lib.rs", AXUM),
+    (
+        "clap/Cargo.toml",
+        "[package]\nname = \"clap\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nclap_derive = { path = \"../clap_derive\" }\n",
+    ),
+    ("clap/src/lib.rs", CLAP),
+    (
+        "clap_derive/Cargo.toml",
+        "[package]\nname = \"clap_derive\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\nproc-macro = true\n",
+    ),
+    ("clap_derive/src/lib.rs", CLAP_DERIVE),
     ("lend/src/lib.rs", LEND),
     ("lend/src/inner.rs", INNER),
     ("shop/src/lib.rs", SHOP),
@@ -527,7 +568,8 @@ impl Program {
             .arg(self.index())
             .current_dir(self.clone.path())
             // As GitHub's machines have it.
-            .env("CARGO_TERM_COLOR", "always");
+            .env("CARGO_TERM_COLOR", "always")
+            .env("CO_CLIPPY", &*crate::CLIPPY);
         compile
     }
 
@@ -537,10 +579,29 @@ impl Program {
             clone: self.clone.path(),
             folder: self.kept.path(),
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy: &crate::CLIPPY,
+            compiler: Compiler::SERVES,
             whose: Whose::Ours,
         };
         let made = build.run(commit, &System::default()).map(drop);
         made.expect_err("it does not compile")
+    }
+
+    /// The files of the crates' facts.
+    fn facts(&self) -> Outcome<Vec<std::path::PathBuf>> {
+        let mut folders = vec![self.kept.path().join("target")];
+        let mut found = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for one in fs::read_dir(folder)? {
+                let path = one?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|ending| ending == "facts") {
+                    found.push(path);
+                }
+            }
+        }
+        Ok(found)
     }
 
     fn index(&self) -> std::path::PathBuf {
@@ -915,7 +976,7 @@ fn code_for_another_system_is_told_as_not_compiled() -> Outcome {
     Ok(())
 }
 
-/// Break: take another compiler. Read how it writes each kind of call, then name it in `lists::TRIED`.
+/// Break: take another compiler. Read how it writes each kind of call, then name it in `Compiler`.
 #[test]
 fn nothing_is_missing_from_the_index_of_a_program_that_compiles() -> Outcome {
     let gaps = reaches("shop/src/lib.rs", "    80\n", "    81\n")?.gaps;
@@ -953,13 +1014,12 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
             .open(path)?
             .set_modified(fresh)?;
     }
-    let lists = program.kept.path().join("lists");
     let times = || -> Outcome<Vec<(String, std::time::SystemTime)>> {
         let mut times = Vec::new();
-        for file in fs::read_dir(&lists)? {
-            let file = file?;
+        for file in program.facts()? {
+            let name = file.file_name().unwrap_or_default();
             times.push((
-                file.file_name().to_string_lossy().into_owned(),
+                name.to_string_lossy().into_owned(),
                 file.metadata()?.modified()?,
             ));
         }
@@ -1078,9 +1138,8 @@ impl Pot {
 ";
     program.write("shop/src/lib.rs", &format!("{SHOP}\n{made}"))?;
     let index = String::from_utf8(program.indexed()?.written()?)?;
-    let gap = "The calls of 5 functions are missing, such as `made::made_0`: their places are in no item.";
-    assert!(index.contains(gap), "{index}");
-    assert_eq!(index.matches("in no item").count(), 1);
+    let gap = "The calls of what a build script writes are missing, such as those of `shop::made::made_0`.";
+    assert_eq!(index.matches(gap).count(), 1, "{index}");
     Ok(())
 }
 
@@ -1263,6 +1322,8 @@ fn code_without_a_workspace_is_told_so() -> Outcome {
         "lend/Cargo.toml",
         "shop/Cargo.toml",
         "axum/Cargo.toml",
+        "clap/Cargo.toml",
+        "clap_derive/Cargo.toml",
     ] {
         fs::remove_file(clone.join(file))?;
     }
@@ -1320,8 +1381,8 @@ fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {
 fn a_crate_without_its_list_is_built_anew() -> Outcome {
     let program = Program::new()?;
     program.indexed()?;
-    for file in fs::read_dir(program.kept.path().join("lists"))? {
-        fs::remove_file(file?.path())?;
+    for file in program.facts()? {
+        fs::remove_file(file)?;
     }
     let commit = program.clone.path().head();
     let refused = program.compile(&commit)?;
@@ -1437,6 +1498,8 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             clone: program.clone.path(),
             folder: &kept,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy: &crate::CLIPPY,
+            compiler: Compiler::SERVES,
             whose: whose(Bounds::default()),
         };
         let refused = build.run(&commit, &NoSandbox).map(drop);

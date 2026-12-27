@@ -11,20 +11,20 @@ use crate::{
         Door,
         Doors,
     },
+    facts::Joined,
     index::{
         Call,
         How,
         Index,
         Item,
     },
-    join::Joined,
-    lists::List,
     page::Page,
     rules::Rules,
     scip::{
         self,
         Document,
         NotScip,
+        TellsNames,
     },
     script,
     symbol::Symbol,
@@ -73,6 +73,7 @@ impl<'s> Defined<'s> {
 
 /// The names of the code and where each stands.
 pub(crate) struct Code<'s> {
+    told_by: TellsNames,
     pub(crate) texts: &'s Texts,
     tests: TestCode<'s>,
     pub(crate) documents: Vec<Document<'s>>,
@@ -129,7 +130,8 @@ impl Index {
         let scripts = documents.iter().any(is_script);
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
-        let mut index = Index::build(commit, documents, &texts, &rules);
+        let mut index =
+            Index::build(commit, documents, TellsNames::Indexer, &texts, &rules);
         let gaps = [
             (
                 scripts,
@@ -148,7 +150,7 @@ impl Index {
         Ok(index)
     }
 
-    /// The index of `commit` in `clone`, where `compiled` are the lists of its calls.
+    /// The index of `commit` in `clone`, where `compiled` are the facts of its crates.
     pub fn of_compiled(
         clone: &Path,
         commit: Sha,
@@ -176,19 +178,37 @@ impl Index {
             }
             Some(rules) => rules?,
         };
-        let crates = compiled.lists.iter().map(|(target, lists)| {
-            let lists = lists.iter().filter_map(|list| List::read(list));
-            (target.clone(), lists.collect())
-        });
-        let joined = Joined::of(&crates.collect::<Vec<_>>(), &compiled.packages, &texts);
-        let mut index = Index::build(commit, joined.documents(), &texts, &rules);
-        for item in &mut index.items {
-            item.off = joined
-                .not_compiled
-                .contains(&(item.at.file.clone(), item.at.line));
-        }
-        index.gaps = joined.gaps;
+        let joined = Joined::of(&compiled.facts, &compiled.packages);
+        let mut index = Index::build(
+            commit,
+            joined.documents(),
+            TellsNames::Compiler,
+            &texts,
+            &rules,
+        );
+        index
+            .items
+            .extend(compiled.left_out().into_iter().map(|item| Item {
+                name: item.name.clone(),
+                at: Place {
+                    file: item.file.clone(),
+                    line: item.line,
+                },
+                first: item.first,
+                last: item.last,
+                is_type: false,
+                test: false,
+                entry: None,
+                off: true,
+                tested: false,
+                callers: Vec::new(),
+            }));
         index.outside = Some(compiled.outside.clone());
+        index.gaps.extend(compiled.written.first().map(|name| {
+            format!(
+                "The calls of what a build script writes are missing, such as those of `{name}`."
+            )
+        }));
         index
             .gaps
             .extend(compiled.no_tests.iter().map(
@@ -213,10 +233,11 @@ impl Index {
     fn build(
         commit: Sha,
         documents: Vec<Document<'_>>,
+        told_by: TellsNames,
         texts: &Texts,
         rules: &Rules,
     ) -> Index {
-        let code = Code::of(documents, texts);
+        let code = Code::of(documents, told_by, texts);
         let items = Items::of(&code).with_entries(rules);
         let used = items.used_packages();
         let files = items
@@ -245,8 +266,13 @@ impl Index {
 }
 
 impl<'s> Code<'s> {
-    fn of(documents: Vec<Document<'s>>, texts: &'s Texts) -> Code<'s> {
+    fn of(
+        documents: Vec<Document<'s>>,
+        told_by: TellsNames,
+        texts: &'s Texts,
+    ) -> Code<'s> {
         let mut code = Code {
+            told_by,
             texts,
             tests: TestCode::of(texts),
             documents,
@@ -539,10 +565,9 @@ impl<'c, 's> Items<'c, 's> {
                     continue;
                 };
                 if let Some(item) = self.by_symbol.get(name.symbol).copied() {
-                    let how = match (symbol.is_type(), name.sure) {
-                        (true, _) => How::Type,
-                        (false, true) => How::Named,
-                        (false, false) => How::Word,
+                    let how = match symbol.is_type() {
+                        true => How::Type,
+                        false => How::Named,
                     };
                     self.call(item, by, name.line, how);
                 }
@@ -582,7 +607,13 @@ impl<'c, 's> Items<'c, 's> {
                     let line = self.items.get(*by as usize).map_or(0, |by| by.at.line);
                     self.call(item, *by, line, How::Trait);
                 }
-            } else {
+            } else if self.code.told_by == TellsNames::Indexer
+                || self
+                    .items
+                    .get(item as usize)
+                    .is_some_and(|item| item.callers.is_empty())
+            {
+                // The compiler knows who runs it, but for what it runs itself, as a `drop`.
                 for (by, line) in self
                     .mentions
                     .get(&(symbol.package, of))

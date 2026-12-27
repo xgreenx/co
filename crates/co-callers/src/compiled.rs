@@ -1,9 +1,10 @@
-//! A repository compiled so that each of its crates leaves the list of its calls, in a folder that is kept from one
-//! commit to the next: then only the crates that a change reaches compile again.
+//! A repository compiled by a clippy of ours, so that each of its crates leaves its facts, in a folder that is kept from
+//! one commit to the next: then only the crates that a change reaches compile again.
 
 use crate::{
     BuildError,
     Index,
+    facts::Target,
     fence::Bounds,
     fenced::{
         Fenced,
@@ -13,13 +14,10 @@ use crate::{
         Step,
         Written as _,
     },
-    lists::{
-        COMPILER,
-        ENDING,
-        FOLDER,
-        List,
+    toolchain::{
+        CLIPPY,
+        Compiler,
     },
-    source::Target,
     workspaces::{
         NoWorkspace,
         Workspaces,
@@ -33,15 +31,24 @@ use co_core::{
     RunError,
     Sha,
 };
+use co_facts::{
+    ENDING,
+    FORM,
+    Facts,
+    Kind,
+    LeftOut,
+};
 use serde::Deserialize;
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
+        HashSet,
     },
     ffi::OsStr,
     fs,
     io,
+    mem,
     path::{
         Path,
         PathBuf,
@@ -64,7 +71,7 @@ const LIBRARY: &str = "--lib";
 /// The variable by which cargo starts a program in the place of the compiler.
 const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
-/// Why a repository gave no lists.
+/// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]
 pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
@@ -73,15 +80,15 @@ pub enum CompileError {
     /// Cargo has nothing to compile there.
     #[error(transparent)]
     Nothing(#[from] NoWorkspace),
-    /// The lists are there, and no index comes of them.
+    /// The facts are there, and no index comes of them.
     #[error(transparent)]
     Index(#[from] BuildError),
     /// Cargo told the workspace's members in another form.
     #[error("the answer of `cargo metadata`: {0}")]
     Metadata(#[from] serde_json::Error),
-    /// Cargo took a crate for built whose list is not there. All is built anew the next time.
-    #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
-    NoList(PathBuf),
+    /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
+    #[error("no facts {} of this form: its build is taken away, so run it again", .0.display())]
+    NoFacts(PathBuf),
     /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
     Fenced(#[from] FencedError),
@@ -196,21 +203,38 @@ impl Workspace {
     }
 }
 
-/// The lists of a repository at a commit.
+/// The facts of a repository at a commit.
 #[derive(Debug, Default)]
 pub struct Compiled {
-    /// The text of each list, by what it was compiled from.
-    pub(crate) lists: BTreeMap<Target, Vec<String>>,
-    /// The package of each crate without a list, by the crate's name: most are another repository's.
+    /// Those of each crate, by what it was compiled from.
+    pub(crate) facts: BTreeMap<Target, Vec<Facts>>,
+    /// The package of each crate without facts, by the crate's name: most are another repository's.
     pub(crate) packages: BTreeMap<String, String>,
-    /// The packages in the repository that are no members of its workspace, by their folders: their crates have no list.
+    /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
     pub(crate) outside: BTreeMap<String, String>,
+    /// The functions that a build script writes, by their paths: they stand in no file of the repository.
+    pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each workspace whose tests do not compile.
     pub(crate) no_tests: BTreeMap<String, String>,
     /// Why nothing was read of a workspace, by its folder.
     pub(crate) unread: BTreeMap<String, String>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
+}
+
+impl Compiled {
+    /// What the compiler left out of each crate that holds it.
+    pub(crate) fn left_out(&self) -> BTreeSet<&LeftOut> {
+        let all = || self.facts.values().flatten();
+        let read: HashSet<(&str, u32)> = all()
+            .flat_map(|facts| &facts.items)
+            .map(|item| (item.file.as_str(), item.line))
+            .collect();
+        all()
+            .flat_map(|facts| &facts.left_out)
+            .filter(|item| !read.contains(&(item.file.as_str(), item.line)))
+            .collect()
+    }
 }
 
 /// A build under way.
@@ -259,8 +283,12 @@ pub struct Build<'b> {
     pub clone: &'b Path,
     /// The folder, which holds nothing else.
     pub folder: &'b Path,
-    /// The program that writes the lists: `co-callers` itself.
+    /// The program that cargo starts in the compiler's place, which calls [`crate::hand_over`].
     pub program: &'b Path,
+    /// The clippy that it hands over to.
+    pub clippy: &'b Path,
+    /// The compiler that it is of.
+    pub compiler: Compiler,
     /// Whose code the clone holds.
     pub whose: Whose,
 }
@@ -273,8 +301,6 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
         let Workspaces(folders) = Workspaces::of(self.clone, commit, runner)?;
-        let lists = self.lists();
-        fs::create_dir_all(&lists).map_err(io_at(&lists))?;
         self.check_out(commit, runner)?;
         let mut so_far = SoFar {
             began: Instant::now(),
@@ -308,9 +334,9 @@ impl Build<'_> {
         }
         let mut compiled = so_far.compiled;
         // What is outside of one workspace may be a member of another.
-        let lists = &compiled.lists;
+        let facts = &compiled.facts;
         compiled.outside.retain(|folder, package| {
-            !lists.keys().any(|target| {
+            !facts.keys().any(|target| {
                 target.package == *package && Path::new(&target.root).starts_with(folder)
             })
         });
@@ -339,7 +365,7 @@ impl Build<'_> {
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
-        let (at, lists) = (self.code().join(folder), self.lists());
+        let at = self.code().join(folder);
         let fenced = self.fenced(folder, so_far, runner)?;
         let outer = runner;
         let compiles = fenced
@@ -348,7 +374,7 @@ impl Build<'_> {
         let runner = compiles
             .as_ref()
             .map_or(outer, |steps| steps as &dyn CommandRunner);
-        let env = self.env(&at, &lists, fenced.as_ref(), runner)?;
+        let env = self.env(fenced.as_ref());
         if let Some(fenced) = &fenced {
             let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
             let mut bare = env.clone();
@@ -378,7 +404,7 @@ impl Build<'_> {
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
         {
-            self.take(message, &workspace, &lists, &mut so_far.compiled)?;
+            self.take(message, &workspace, &mut so_far.compiled)?;
         }
         so_far.done.insert(workspace.folder);
         Ok(())
@@ -389,7 +415,6 @@ impl Build<'_> {
         &self,
         message: Message,
         workspace: &Workspace,
-        lists: &Path,
         into: &mut Compiled,
     ) -> Result<(), CompileError> {
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
@@ -412,44 +437,61 @@ impl Build<'_> {
             into.packages.insert(name, package);
             return Ok(());
         };
-        let stem = message
-            .filenames
-            .iter()
-            .find_map(|file| file.file_stem()?.to_str());
+        // Beside `lib<crate>-<cargo's mark>.rmeta`, by the same name without `lib`.
+        let made = message.filenames.first();
+        let stem = made.and_then(|file| file.file_stem()?.to_str());
         let stem = stem.map(|stem| {
             stem.strip_prefix("lib")
                 .filter(|stem| stem.starts_with(&name))
                 .unwrap_or(stem)
         });
-        let file = lists.join(format!("{}{ENDING}", stem.unwrap_or(&name)));
-        let text = file.text().filter(|text| List::read(text).is_some());
-        let Some(text) = text else {
-            for folder in [lists, &self.target()] {
-                fs::remove_dir_all(folder).map_err(io_at(folder))?;
-            }
+        let file = made
+            .map_or(Path::new(""), |file| file.as_path())
+            .with_file_name(format!("{}.{ENDING}", stem.unwrap_or(&name)));
+        let facts = file
+            .text()
+            .and_then(|text| Facts::read(text.as_bytes()).ok())
+            .filter(|facts| facts.form == FORM);
+        let Some(mut facts) = facts else {
+            let built = self.target();
+            fs::remove_dir_all(&built).map_err(io_at(&built))?;
             // The file is named by what the build says of itself.
-            return Err(CompileError::NoList(match self.whose.is_others() {
-                true => lists.to_owned(),
+            return Err(CompileError::NoFacts(match self.whose.is_others() {
+                true => built,
                 false => file,
             }));
         };
+        // The compiler names files from the workspace's folder on.
+        let within = |file: &mut String| {
+            let ours = workspace
+                .within(&workspace.folder.join(&*file))
+                .map(str::to_owned);
+            ours.map(|ours| *file = ours).is_some()
+        };
+        facts.left_out.retain_mut(|item| within(&mut item.file));
+        // What a build script writes stands in no file of the repository.
+        let items = mem::take(&mut facts.items);
+        for mut item in items {
+            if within(&mut item.file) {
+                facts.items.push(item);
+            } else if item.kind == Kind::Function && !item.uses.is_empty() {
+                into.written
+                    .extend(facts.path(item.path).map(str::to_owned));
+            }
+        }
         let target = Target {
             package,
             name,
             root: root.to_owned(),
             library: built.is_library(),
         };
-        into.lists.entry(target).or_default().push(text);
+        into.facts.entry(target).or_default().push(facts);
         Ok(())
     }
 
     /// The checkout.
     fn code(&self) -> PathBuf {
         self.folder.join("code")
-    }
-
-    fn lists(&self) -> PathBuf {
-        self.folder.join("lists")
     }
 
     fn target(&self) -> PathBuf {
@@ -468,8 +510,10 @@ impl Build<'_> {
             folder: self.folder,
             code: &code,
             workspace: folder,
-            built: [self.target(), self.lists()],
+            built: self.target(),
+            compiler: self.compiler,
             program: self.program,
+            clippy: self.clippy,
             others: self.whose.is_others(),
             bounds,
             began: so_far.began,
@@ -479,38 +523,31 @@ impl Build<'_> {
             .transpose()
     }
 
-    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where nothing is `fenced`.
-    fn env(
-        &self,
-        at: &Path,
-        lists: &Path,
-        fenced: Option<&Fenced>,
-        runner: &dyn CommandRunner,
-    ) -> Result<Env, CompileError> {
+    /// The environment of a build, by our compiler whatever the project names.
+    fn env(&self, fenced: Option<&Fenced>) -> Env {
         let mut env = fenced.map_or_else(|| Env::current().for_repo(), Fenced::env);
         // Behind a link lies another path, and the fence lets only the program itself start.
-        let program = fenced.map_or(self.program, Fenced::program);
-        let words = ["rustc", "-vV"].map(str::to_owned);
-        let asked = Command::new(words, ASK).cwd(at).env(env.clone());
-        let told = runner.run(&asked)?.checked()?.stdout;
-        let told = String::from_utf8_lossy(&told);
-        let compiler = told
-            .lines()
-            .find_map(|line| line.strip_prefix("commit-hash: "));
+        let [program, clippy] =
+            fenced.map_or([self.program, self.clippy], Fenced::programs);
+        env.0
+            .insert("RUSTUP_TOOLCHAIN".into(), self.compiler.version().into());
         for (name, value) in [
-            (COMPILER, compiler.unwrap_or("unknown").into()),
-            (FOLDER, lists.as_os_str().to_owned()),
             ("CARGO_TARGET_DIR", self.target().into_os_string()),
             (WRAPPER, program.as_os_str().to_owned()),
-            // An incremental build looks at changed functions alone, and the others would be in no list.
-            ("CARGO_INCREMENTAL", "0".into()),
+            (CLIPPY, clippy.as_os_str().to_owned()),
+            // Of a changed crate only what the change reaches is read again.
+            ("CARGO_INCREMENTAL", "1".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
             // The first error is found by how its line begins.
             ("CARGO_TERM_COLOR", "never".into()),
         ] {
             env.0.insert(name.into(), value);
         }
-        Ok(env)
+        if fenced.is_none() {
+            // A cache of whole crates, which a machine may name for every build, refuses incremental ones.
+            env.0.insert("RUSTC_WRAPPER".into(), "".into());
+        }
+        env
     }
 
     fn workspace(
