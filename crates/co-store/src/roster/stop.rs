@@ -93,6 +93,13 @@ impl Except {
         self.whole(task) || self.0.contains(&format!("{task}/{row}"))
     }
 
+    /// Whether a pull request of `task` linked for `rows` goes on: with its whole task, or where it names at least one row
+    /// and each goes on, so a request linked for no row waits too.
+    fn lets_request(&self, task: &str, rows: &[String]) -> bool {
+        self.whole(task)
+            || (!rows.is_empty() && rows.iter().all(|row| self.lets(task, row)))
+    }
+
     /// Whether something of `task` goes on.
     fn touches(&self, task: &str) -> bool {
         self.whole(task) || self.rows_of(task).next().is_some()
@@ -133,6 +140,11 @@ impl EndedHold {
     /// Whether it held `row` of `task` while it stood.
     pub fn holds(&self, task: &str, row: &str) -> bool {
         !self.except.lets(task, row)
+    }
+
+    /// Whether it stopped a pull request of `task` linked for `rows` while it stood.
+    pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
+        !self.except.lets_request(task, rows)
     }
 
     /// Whether it held every row of `task` while it stood.
@@ -183,11 +195,9 @@ impl Hold {
         !self.except.touches(task)
     }
 
-    /// Whether it stops a pull request of `task` linked for `rows`: unless the whole task goes on, or it names at least
-    /// one row and each is excepted, so a request linked for no row waits too.
+    /// Whether it stops a pull request of `task` linked for `rows`, by [`Except::lets_request`].
     pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
-        !self.except.whole(task)
-            && (rows.is_empty() || rows.iter().any(|row| self.holds(task, row)))
+        !self.except.lets_request(task, rows)
     }
 
     /// Whether it stops the work of `row` of `task`: as [`Hold::holds`] says, but for the review of a request that someone

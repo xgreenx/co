@@ -118,6 +118,12 @@ impl<'t> Arguments<'t> {
         Some(first.trim_matches('"')).filter(|first| !first.is_empty())
     }
 
+    /// The first of the arguments `given`, where that is a string.
+    pub(crate) fn string(&self, given: &Range<usize>) -> Option<&'t str> {
+        let first = self.text.get(self.each(given).into_iter().next()?)?;
+        first.strip_prefix('"')?.strip_suffix('"')
+    }
+
     /// The path that a `.route(` around `at` gives as its first argument.
     pub(crate) fn path_around(&self, at: usize) -> Option<&'t str> {
         const ROUTE: &str = ".route(";

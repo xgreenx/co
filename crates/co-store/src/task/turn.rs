@@ -445,6 +445,21 @@ impl Task {
         tagged.flat_map(|by| by.values().flatten()).collect()
     }
 
+    /// Since when `pr`, the design of a row, calls the first of its roles; none for any other request, and once no role of
+    /// it is called any more.
+    pub fn design_called(&self, pr: &PullRequestRef) -> Option<At> {
+        if self.design_seats(pr).is_empty() {
+            return None;
+        }
+        let mut called = self.events.iter().filter(|event| match &event.body {
+            Body::PrTagged(tagged) => {
+                pr.is(&tagged.url) && Designs::is_seat(&tagged.importance)
+            }
+            _ => false,
+        });
+        called.next().map(|event| event.at)
+    }
+
     /// The roles that `pr`, the design of a row, calls while it is a draft; none for any other request.
     pub fn design_seats(&self, pr: &PullRequestRef) -> Vec<&Group> {
         let tagged = self.tagged.get(pr).into_iter().flatten();

@@ -332,6 +332,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "pr take", &["calls.take"]),
     asks(
         "developer",
+        "pr propose $PR --none busy",
+        &["designs.hand-in"],
+    ),
+    asks(
+        "developer",
         "self-merge try $PR",
         &["self_merge.look", "self_merge.standing"],
     ),

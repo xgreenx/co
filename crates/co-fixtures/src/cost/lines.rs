@@ -167,6 +167,18 @@ const LINES: &[Line] = &[
         ],
     },
     Line {
+        of: "design-drafts",
+        first: &[
+            STAMP,
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+        ],
+        again: &[],
+    },
+    Line {
         of: "last-merge",
         first: &[
             STAMP,

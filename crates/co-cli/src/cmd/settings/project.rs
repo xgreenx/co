@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use co_callers::ORIGIN_HEAD;
 use co_command::ghapp::{
     AppConfig,
     AppError,
@@ -36,8 +37,6 @@ use thiserror::Error;
 const WORKFLOW: &str = ".github/workflows/callers.yml";
 /// How long git may take for an answer.
 const GIT: Duration = Duration::from_secs(60);
-/// Where a clone says which branch is its repository's main one.
-const MAIN: &str = "refs/remotes/origin/HEAD";
 
 /// A clone of a repository that holds Rust.
 pub(crate) struct RustProject {
@@ -115,8 +114,9 @@ impl RustProject {
         if git.run(&crates)?.checked()?.stdout.is_empty() {
             return Err(ProjectError::NoRust(clone));
         }
-        let named =
-            git.run(&Command::git(["symbolic-ref", "--quiet", MAIN], GIT).cwd(&clone))?;
+        let named = git.run(
+            &Command::git(["symbolic-ref", "--quiet", ORIGIN_HEAD], GIT).cwd(&clone),
+        )?;
         let main = String::from_utf8_lossy(&named.stdout)
             .trim()
             .strip_prefix("refs/remotes/origin/")

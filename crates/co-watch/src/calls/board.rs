@@ -176,6 +176,16 @@ impl CallBoard {
         self.drafts.lock().whole().get(pr).cloned()
     }
 
+    /// The role as which `member` has a seat of the design `pr`, a draft still; none where they have none.
+    pub(crate) fn designs(&self, pr: &PullRequestRef, member: &str) -> Option<String> {
+        self.drafted(pr)?;
+        let seats = self.seats(pr)?.seats;
+        let seat = seats
+            .into_iter()
+            .find(|seat| seat.to.as_deref() == Some(member))?;
+        seat.group.into_iter().next()
+    }
+
     /// The open seats of `pr`; none where the duty calls nobody for it.
     pub fn seats(&self, pr: &PullRequestRef) -> Option<Followed> {
         self.followed.lock().whole().get(pr).cloned()
