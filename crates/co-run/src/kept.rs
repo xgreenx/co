@@ -1,5 +1,5 @@
-//! The daemon's copies of each toolchain's cargo, which a session starts for the light commands while the lock refuses
-//! the toolchain's own: one folder for each toolchain, with the copy and the original's stamp at the time it was laid.
+//! The daemon's copies of each toolchain's cargo and of forge, which a session starts for the light commands while the
+//! lock refuses the originals: one folder for each, with the copy and the original's stamp at the time it was laid.
 
 use std::{
     ffi::OsStr,
@@ -43,6 +43,9 @@ use thiserror::Error;
 
 /// The program a toolchain builds with, in its folder `bin`.
 const CARGO: &str = "cargo";
+
+/// Foundry's program that builds and tests contracts.
+const FORGE: &str = "forge";
 
 /// The words that have `cp` clone folders without copying their bytes, where the file system can.
 #[cfg(target_os = "macos")]
@@ -98,35 +101,61 @@ impl fmt::Display for Toolchain {
     }
 }
 
-/// `cargo.lay`: the daemon lays the copy of a toolchain's cargo where the original changed or no copy stands, and
-/// answers where it lies.
+/// A program the daemon keeps a copy of, which a session starts while the lock refuses the original.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// The cargo of one of rustup's toolchains.
+    Cargo(Toolchain),
+    /// Foundry's forge.
+    Forge,
+}
+
+impl Kept {
+    /// The program's name, which its copy bears too.
+    fn name(&self) -> &'static str {
+        match self {
+            Kept::Cargo(_) => CARGO,
+            Kept::Forge => FORGE,
+        }
+    }
+}
+
+impl fmt::Display for Kept {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Kept::Cargo(toolchain) => write!(f, "cargo of the toolchain `{toolchain}`"),
+            Kept::Forge => f.write_str(FORGE),
+        }
+    }
+}
+
+/// `kept.lay`: the daemon lays the copy of a program where the original changed or no copy stands, and answers where
+/// it lies.
 pub struct LayRoute;
 
 impl Route for LayRoute {
-    const NAME: &'static str = "cargo.lay";
-    type Ask = Toolchain;
+    const NAME: &'static str = "kept.lay";
+    type Ask = Kept;
     type Answer = PathBuf;
     const WRITES: bool = true;
 }
 
-/// Why no copy of a toolchain's cargo is laid or started.
+/// Why no copy of a program is laid or started.
 #[derive(Debug, Error)]
 pub enum KeptError {
-    /// The toolchain's folder is a link, or lies outside rustup's toolchains, as `rustup toolchain link` makes one.
+    /// The program, or its toolchain's folder, is a link or lies outside its folder, as `rustup toolchain link` makes
+    /// one.
     #[error(
-        "the toolchain `{0}` lies outside {1}, or is a link: co starts cargo of rustup's own toolchains alone"
+        "{0} lies outside {1}, or is a link: co starts the programs of rustup's own toolchains and of Foundry's folder alone"
     )]
-    Outside(Toolchain, PathBuf),
-    /// The toolchain is not installed.
-    #[error(
-        "the toolchain `{0}` is not installed: whoever runs this machine installs it"
-    )]
-    Missing(Toolchain),
+    Outside(Kept, PathBuf),
+    /// The program is not installed.
+    #[error("{0} is not installed: whoever runs this machine installs it")]
+    Missing(Kept),
     /// The copy's bytes differ from the original's after the copy.
-    #[error(
-        "the copy of cargo of `{0}` differs from the original after the copy; nothing was laid"
-    )]
-    Differs(Toolchain),
+    #[error("the copy of {0} differs from the original after the copy; nothing was laid")]
+    Differs(Kept),
     /// The file system refused a read or a write.
     #[error("{what} {path}: {source}")]
     Io {
@@ -170,22 +199,26 @@ impl<T> Doing<T> for io::Result<T> {
     }
 }
 
-/// The copies of cargo: rustup's folder of toolchains, and the daemon's folder of copies, which only it writes.
+/// The copies of cargo and forge: rustup's folder of toolchains, Foundry's folder of programs, and the daemon's folder of
+/// copies, which only it writes.
 #[derive(Clone, Debug)]
-pub struct KeptCargo {
+pub struct KeptPrograms {
     /// rustup's folder of toolchains, `~/.rustup/toolchains`.
     pub toolchains: PathBuf,
-    /// The daemon's folder of copies, one folder in it for each toolchain.
+    /// Foundry's folder of programs, `~/.foundry/bin`.
+    pub foundry: PathBuf,
+    /// The daemon's folder of copies: one folder in it for each toolchain's cargo, and one for forge.
     pub copies: PathBuf,
 }
 
-impl KeptCargo {
-    /// The copies in the daemon's folder `state`, of rustup's toolchains under `home`. `RUSTUP_HOME` is not read: a
-    /// session sets it.
-    pub fn of(home: &Home, state: &Path) -> KeptCargo {
-        KeptCargo {
+impl KeptPrograms {
+    /// The copies in the daemon's folder `state`, of the programs under `home`. `RUSTUP_HOME` and `FOUNDRY_DIR` are not
+    /// read: a session sets them.
+    pub fn of(home: &Home, state: &Path) -> KeptPrograms {
+        KeptPrograms {
             toolchains: home.path().join(".rustup").join("toolchains"),
-            copies: state.join("cargo"),
+            foundry: home.path().join(".foundry").join("bin"),
+            copies: state.join("kept"),
         }
     }
 
@@ -240,15 +273,15 @@ impl KeptCargo {
 
     /// The folder of `toolchain`'s own programs, rustc and rustfmt among them, once it is one of rustup's toolchains.
     pub fn programs(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
-        let cargo = self.original(toolchain)?;
+        let cargo = self.cargo_of(toolchain)?;
         Ok(cargo.parent().map_or_else(PathBuf::new, Path::to_owned))
     }
 
-    /// The copy of `toolchain`'s cargo, if it stands and the original is the file it was copied from: one stat of the
-    /// original and one read of the stamp. None asks the daemon to lay it.
-    pub fn ready(&self, toolchain: &Toolchain) -> Result<Option<PathBuf>, KeptError> {
-        let original = self.original(toolchain)?;
-        let folder = self.copies.join(&toolchain.0);
+    /// The copy of `kept`, if it stands and the original is the file it was copied from: one stat of the original and
+    /// one read of the stamp. None asks the daemon to lay it.
+    pub fn ready(&self, kept: &Kept) -> Result<Option<PathBuf>, KeptError> {
+        let original = self.original(kept)?;
+        let folder = self.folder(kept);
         let stamp = folder.join(STAMP);
         let Some(laid) = fs::read(&stamp).if_there().doing("read", &stamp)? else {
             return Ok(None);
@@ -256,19 +289,18 @@ impl KeptCargo {
         let laid: FileStamp = serde_json::from_slice(&laid)
             .map_err(|error| KeptError::Stamp(stamp, error))?;
         let now = FileStamp::of(&original).doing("stat", &original)?;
-        let copy = folder.join(CARGO);
+        let copy = folder.join(kept.name());
         Ok((now == Some(laid) && copy.is_file()).then_some(copy))
     }
 
-    /// Lays the copy of `toolchain`'s cargo where it is not [`ready`](KeptCargo::ready): copied to a new file, then
-    /// the copy and the original hashed and compared, then moved in place with the original's stamp beside it. Where it
-    /// lies.
-    pub fn lay(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
-        if let Some(copy) = self.ready(toolchain)? {
+    /// Lays the copy of `kept` where it is not [`ready`](KeptPrograms::ready): copied to a new file, then the copy and
+    /// the original hashed and compared, then moved in place with the original's stamp beside it. Where it lies.
+    pub fn lay(&self, kept: &Kept) -> Result<PathBuf, KeptError> {
+        if let Some(copy) = self.ready(kept)? {
             return Ok(copy);
         }
-        let original = self.original(toolchain)?;
-        let folder = self.copies.join(&toolchain.0);
+        let original = self.original(kept)?;
+        let folder = self.folder(kept);
         fs::create_dir_all(&folder).doing("create", &folder)?;
         let stamp = fs::metadata(&original)
             .and_then(|meta| FileStamp::told_by(&meta))
@@ -277,14 +309,14 @@ impl KeptCargo {
         let fresh = NamedTempFile::new_in(&folder).doing("create", &folder)?;
         fs::copy(&original, fresh.path()).doing("copy", &original)?;
         if fresh.path().sha256()? != original.sha256()? {
-            return Err(KeptError::Differs(toolchain.clone()));
+            return Err(KeptError::Differs(kept.clone()));
         }
         // The stamp of the time it was read: a change of the original during the copy makes the next start lay it again.
         let written = serde_json::to_vec(&stamp)
             .map_err(|error| KeptError::Stamp(folder.join(STAMP), error))?;
         let mut stamped = NamedTempFile::new_in(&folder).doing("create", &folder)?;
         stamped.write_all(&written).doing("write", stamped.path())?;
-        let copy = folder.join(CARGO);
+        let copy = folder.join(kept.name());
         fresh
             .persist(&copy)
             .map_err(|error| error.error)
@@ -297,14 +329,41 @@ impl KeptCargo {
         Ok(copy)
     }
 
+    /// The daemon's folder of the copy of `kept`.
+    fn folder(&self, kept: &Kept) -> PathBuf {
+        match kept {
+            Kept::Cargo(toolchain) => self.copies.join(CARGO).join(&toolchain.0),
+            Kept::Forge => self.copies.join(FORGE),
+        }
+    }
+
+    /// The original of `kept`: a toolchain's cargo, or forge as a file of Foundry's folder and no link.
+    fn original(&self, kept: &Kept) -> Result<PathBuf, KeptError> {
+        match kept {
+            Kept::Cargo(toolchain) => self.cargo_of(toolchain),
+            Kept::Forge => {
+                let forge = self.foundry.join(FORGE);
+                let meta = fs::symlink_metadata(&forge)
+                    .if_there()
+                    .doing("stat", &forge)?
+                    .ok_or(KeptError::Missing(Kept::Forge))?;
+                if !meta.is_file() {
+                    return Err(KeptError::Outside(Kept::Forge, self.foundry.clone()));
+                }
+                Ok(forge)
+            }
+        }
+    }
+
     /// The toolchain's own cargo, once its folder is a folder of rustup's toolchains and no link.
-    fn original(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
+    fn cargo_of(&self, toolchain: &Toolchain) -> Result<PathBuf, KeptError> {
         let folder = self.toolchains.join(&toolchain.0);
-        let outside = || KeptError::Outside(toolchain.clone(), self.toolchains.clone());
+        let kept = || Kept::Cargo(toolchain.clone());
+        let outside = || KeptError::Outside(kept(), self.toolchains.clone());
         let meta = fs::symlink_metadata(&folder)
             .if_there()
             .doing("stat", &folder)?
-            .ok_or_else(|| KeptError::Missing(toolchain.clone()))?;
+            .ok_or_else(|| KeptError::Missing(kept()))?;
         if !meta.is_dir() {
             return Err(outside());
         }
@@ -318,7 +377,7 @@ impl KeptCargo {
         }
         let cargo = real.join("bin").join(CARGO);
         if !cargo.is_file() {
-            return Err(KeptError::Missing(toolchain.clone()));
+            return Err(KeptError::Missing(kept()));
         }
         Ok(cargo)
     }

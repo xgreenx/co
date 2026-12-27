@@ -10,7 +10,10 @@ use std::{
         Write as _,
     },
     iter,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::{
         self,
         ExitCode,
@@ -32,7 +35,8 @@ use co_core::{
 use co_messages::queue::QueueCheck;
 use co_run::{
     CommandLine as _,
-    KeptCargo,
+    Kept,
+    KeptPrograms,
     Lanes,
     LayRoute,
     PastBuilds as _,
@@ -102,7 +106,7 @@ pub enum Program {
 /// The exit code of a stand-in's call whose run waits in the queue: `EX_TEMPFAIL`, so `cargo test && git push` stops.
 pub const QUEUED: u8 = 75;
 
-/// How long a light command waits for the daemon to lay the copy of its toolchain's cargo: a copy and two hashes.
+/// How long a light command waits for the daemon to lay the copy of its program: a copy and two hashes.
 const LAY: Duration = Duration::from_secs(60);
 
 /// The words that ask a program for its help, wherever they stand, and start nothing heavy.
@@ -368,10 +372,11 @@ impl CliCommand for StartCommand {
                 }
             }
             if light || asked.asks() || lanes.free(&judged) {
-                if program == Program::Cargo {
-                    return Self::copied(ctx, &asked, &lanes, &words);
-                }
-                return Ok(Self::now(program, &words));
+                return match program {
+                    Program::Cargo => Self::copied(ctx, &asked, &lanes, &words),
+                    Program::Forge => Self::forge(ctx, &words),
+                    Program::Playwright => Ok(Self::now(program, &words)),
+                };
             }
             let instead = asked
                 .verb
@@ -444,16 +449,13 @@ impl StartCommand {
             )));
         }
         let home = ctx.company.home()?;
-        let kept = KeptCargo::of(home, &ctx.company.state_dir()?);
+        let kept = KeptPrograms::of(home, &ctx.company.state_dir()?);
         let folder = env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let rustup = home.path().join(".cargo").join("bin").join("rustup");
         let named = asked.formatter(&folder, lanes);
         let toolchain = kept.toolchain(&rustup, &folder, named.as_deref())?;
-        let copy = match kept.ready(&toolchain)? {
-            Some(copy) => copy,
-            None => ask::<LayRoute>(ctx.company.daemon()?, &toolchain, LAY)?,
-        };
+        let copy = Self::copy(ctx, &kept, &Kept::Cargo(toolchain.clone()))?;
         let programs = kept.programs(&toolchain)?;
         let sessions = SessionsCargo {
             shared: home.path().join(".cargo"),
@@ -473,6 +475,29 @@ impl StartCommand {
         Ok(process::Command::new(copy)
             .args(words.iter().filter(|word| !word.starts_with('+')))
             .started(Program::Cargo.name(), Env(env)))
+    }
+
+    /// Starts forge's light command `words` with the daemon's copy of forge, as the lock refuses the original: its exit
+    /// code.
+    fn forge(ctx: &Context<'_>, words: &[String]) -> Result<ExitCode, Refusal> {
+        let kept = KeptPrograms::of(ctx.company.home()?, &ctx.company.state_dir()?);
+        let copy = Self::copy(ctx, &kept, &Kept::Forge)?;
+        Ok(process::Command::new(copy)
+            .args(words)
+            .here_and_now(Program::Forge.name()))
+    }
+
+    /// The daemon's copy of `program`: the one that stands where its original is unchanged, else the one the daemon
+    /// lays on this ask.
+    fn copy(
+        ctx: &Context<'_>,
+        kept: &KeptPrograms,
+        program: &Kept,
+    ) -> Result<PathBuf, Refusal> {
+        match kept.ready(program)? {
+            Some(copy) => Ok(copy),
+            None => Ok(ask::<LayRoute>(ctx.company.daemon()?, program, LAY)?),
+        }
     }
 
     /// Starts the real `program` with `words` here and now, past its shim on PATH: its own exit code.

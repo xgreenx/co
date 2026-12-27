@@ -73,8 +73,9 @@ pub use in_turn::{
     InTurn,
 };
 pub use kept::{
-    KeptCargo,
+    Kept,
     KeptError,
+    KeptPrograms,
     LayRoute,
     NoToolchain,
     SessionsCargo,

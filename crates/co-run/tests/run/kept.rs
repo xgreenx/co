@@ -13,8 +13,9 @@ use std::{
 use co_core::Home;
 use co_fixtures::Program as _;
 use co_run::{
-    KeptCargo,
+    Kept,
     KeptError,
+    KeptPrograms,
     SessionsCargo,
     Toolchain,
 };
@@ -52,13 +53,13 @@ impl Machine {
             .join("bin/cargo")
     }
 
-    fn kept(&self) -> KeptCargo {
-        KeptCargo::of(&Home::at(self.home.path()), &self.home.path().join("state"))
+    fn kept(&self) -> KeptPrograms {
+        KeptPrograms::of(&Home::at(self.home.path()), &self.home.path().join("state"))
     }
 }
 
-fn nightly() -> Toolchain {
-    NIGHTLY.parse().expect("a toolchain")
+fn nightly() -> Kept {
+    Kept::Cargo(NIGHTLY.parse().expect("a toolchain"))
 }
 
 /// A copy is laid with the original's bytes and is ready until the original is replaced, as a rustup update replaces
@@ -97,9 +98,9 @@ fn a_toolchain_outside_rustup_s_own_has_no_copy() {
     )
     .expect("a link");
     let kept = machine.kept();
-    let linked = kept.lay(&"linked".parse().expect("a name"));
+    let linked = kept.lay(&Kept::Cargo("linked".parse().expect("a name")));
     assert!(matches!(linked, Err(KeptError::Outside(..))), "{linked:?}");
-    let missing = kept.lay(&"stable-x".parse().expect("a name"));
+    let missing = kept.lay(&Kept::Cargo("stable-x".parse().expect("a name")));
     assert!(
         matches!(missing, Err(KeptError::Missing(..))),
         "{missing:?}"
@@ -107,7 +108,29 @@ fn a_toolchain_outside_rustup_s_own_has_no_copy() {
     for name in ["../elsewhere", "a/b", "..", "."] {
         assert!(name.parse::<Toolchain>().is_err(), "{name}");
     }
-    assert!(!machine.home.path().join("state/cargo/linked").exists());
+    assert!(!machine.home.path().join("state/kept/cargo/linked").exists());
+}
+
+/// forge's copy is laid from Foundry's folder like cargo's and laid again once forge is replaced; a forge that is a link
+/// has none. Breaks: lay forge from a link, or start a copy of an old forge.
+#[test]
+fn forge_has_a_copy_of_its_own() {
+    let machine = Machine::new();
+    let forge = machine.home.path().join(".foundry/bin/forge");
+    machine.put(&forge, "#!/bin/sh\necho one\n");
+    let kept = machine.kept();
+    let copy = kept.lay(&Kept::Forge).expect("laid");
+    assert_eq!(copy, machine.home.path().join("state/kept/forge/forge"));
+    assert_eq!(
+        fs::read(&copy).expect("the copy"),
+        fs::read(&forge).expect("forge")
+    );
+    machine.put(&forge, "#!/bin/sh\necho two\n");
+    assert_eq!(kept.ready(&Kept::Forge).expect("a look"), None);
+    fs::remove_file(&forge).expect("removed");
+    symlink(machine.cargo(NIGHTLY), &forge).expect("a link");
+    let linked = kept.lay(&Kept::Forge);
+    assert!(matches!(linked, Err(KeptError::Outside(..))), "{linked:?}");
 }
 
 /// The toolchain is the one whose cargo `rustup which` names, once that lies in rustup's toolchains; a path of its own,
@@ -122,7 +145,7 @@ fn the_toolchain_is_the_one_rustup_names_in_its_folder() {
         kept.toolchain(&rustup, machine.home.path(), None)
     };
     let named = names(&machine.cargo(NIGHTLY)).expect("a toolchain");
-    assert_eq!(named, nightly());
+    assert_eq!(Kept::Cargo(named), nightly());
     let elsewhere = machine.home.path().join("elsewhere/bin/cargo");
     machine.put(&elsewhere, "#!/bin/sh\n");
     let refused = names(&elsewhere);

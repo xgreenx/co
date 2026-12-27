@@ -53,7 +53,10 @@ use co_messages::{
         RunOrderRoute,
     },
 };
-use co_run::KeptCargo;
+use co_run::{
+    Kept,
+    KeptPrograms,
+};
 use co_store::{
     log::LogRow as _,
     roster::{
@@ -132,8 +135,8 @@ impl Case {
     }
 
     /// rustup's toolchains [`STABLE`] and [`FORMAT`], whose cargo writes into the journal, the second with its name as
-    /// `+toolchain` would put it; a rustup that names `stable` for each folder, or the one `--toolchain` names; and the
-    /// daemon's copies of both, laid as the daemon lays them.
+    /// `+toolchain` would put it; a rustup that names `stable` for each folder, or the one `--toolchain` names; a forge
+    /// that writes into the journal; and the daemon's copies of the three, laid as the daemon lays them.
     fn toolchains(&self) {
         let journal = self.path("journal");
         for (name, says) in [
@@ -159,11 +162,20 @@ impl Case {
             .expect("a rustup");
         let home = Home::at(self.home.path());
         let store = StoreId::of(self.folder.root()).expect("a store");
-        let kept = KeptCargo::of(&home, &home.state_dir(&store));
+        let kept = KeptPrograms::of(&home, &home.state_dir(&store));
+        let forge = self.path(".foundry/bin/forge");
+        fs::create_dir_all(forge.parent().expect("a folder")).expect("its folder");
+        forge
+            .script(&format!(
+                "#!/bin/sh\necho \"forge $*\" >> '{}'\n",
+                journal.display()
+            ))
+            .expect("a forge");
         for name in [STABLE, FORMAT] {
-            kept.lay(&name.parse().expect("a toolchain"))
+            kept.lay(&Kept::Cargo(name.parse().expect("a toolchain")))
                 .expect("a copy");
         }
+        kept.lay(&Kept::Forge).expect("a copy of forge");
     }
 
     /// A company of its own whose settings give the clone's repository `setting`, the script of a lane.

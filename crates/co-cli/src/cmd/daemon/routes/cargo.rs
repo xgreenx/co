@@ -1,4 +1,4 @@
-//! The copies of each toolchain's cargo that a session starts for the light commands.
+//! The copies of each toolchain's cargo and of forge that a session starts for the light commands.
 
 use std::{
     path::PathBuf,
@@ -12,28 +12,28 @@ use co_messages::answer::{
     Served,
 };
 use co_run::{
-    KeptCargo,
+    Kept,
+    KeptPrograms,
     LayRoute,
-    Toolchain,
 };
 
 use super::Handlers;
 use crate::cmd::daemon::common::Common;
 
 /// The daemon's copies, which it alone writes.
-struct Laying(KeptCargo);
+struct Laying(KeptPrograms);
 
 impl Answer<LayRoute> for Laying {
-    fn answer(&self, _: &Asking, toolchain: Toolchain) -> Result<PathBuf, Refusal> {
-        Ok(self.0.lay(&toolchain)?)
+    fn answer(&self, _: &Asking, kept: Kept) -> Result<PathBuf, Refusal> {
+        Ok(self.0.lay(&kept)?)
     }
 }
 
 impl Common<'_> {
-    /// The handler that lays a toolchain's copy of cargo.
+    /// The handler that lays the copy of a toolchain's cargo or of forge.
     pub fn cargo(&self) -> Handlers {
         let state = self.daemon.home.state_dir(&self.daemon.id);
-        let laying = Laying(KeptCargo::of(&self.daemon.home, &state));
+        let laying = Laying(KeptPrograms::of(&self.daemon.home, &state));
         vec![Arc::new(Served::<LayRoute, _>::of(
             laying,
             self.identify.clone(),
