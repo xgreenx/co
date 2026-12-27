@@ -19,7 +19,11 @@ use std::{
     },
     path::Path,
     process::Command as Spawn,
-    sync::mpsc,
+    sync::{
+        Barrier,
+        mpsc,
+    },
+    thread,
     time::{
         Duration,
         Instant,
@@ -163,6 +167,43 @@ fn of_a_guests_output_the_first_part_is_kept() {
         (Some(0), &b"a line\n"[..])
     );
     assert_eq!(done.stderr, b"end\n");
+}
+
+/// Each `cat` ends at the end of its input, though a program that stays starts at the same moment. Break: let commands start
+/// side by side on macOS, and one that stays holds the input of a `cat` open.
+#[test]
+fn an_input_ends_while_others_start_and_stay() {
+    const PAIRS: usize = 32;
+    let folder = tempfile::tempdir().expect("a folder");
+    let argv = |line: &str| ["/bin/sh", "-c", line].map(str::to_owned);
+    let start = Barrier::new(2 * PAIRS);
+    let ran: Vec<_> = thread::scope(|scope| {
+        for _ in 0..PAIRS {
+            scope.spawn(|| {
+                let stays = argv("until [ -e over ]; do sleep 0.05; done");
+                let stays = Command::new(stays, Duration::from_secs(60)).cwd(&folder);
+                start.wait();
+                System::default().run(&stays).expect("it stays to the end");
+            });
+        }
+        let cats: Vec<_> = (0..PAIRS)
+            .map(|_| {
+                scope.spawn(|| {
+                    let cat = Command::new(argv("exec cat"), Duration::from_secs(20));
+                    start.wait();
+                    System::default().run(&cat.input("all of it"))
+                })
+            })
+            .collect();
+        let ran = cats.into_iter().map(|cat| cat.join().expect("no panic"));
+        let ran = ran.collect();
+        File::create(folder.path().join("over")).expect("the end");
+        ran
+    });
+
+    for done in ran {
+        assert_eq!(done.expect("its input ended").stdout, b"all of it");
+    }
 }
 
 /// A command that ends within its deadline gives its output and exit code.
@@ -355,7 +396,7 @@ fn within<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (send, answer) = mpsc::channel();
-    std::thread::spawn(move || {
+    thread::spawn(move || {
         // A receiver gone at its deadline wants no answer.
         send.send(work()).ok();
     });
@@ -383,7 +424,7 @@ fn a_command_run_beside_the_held_one_does_not_inherit_the_lock() {
         &fd,
     ]
     .map(String::from);
-    let held = std::thread::scope(|scope| {
+    let held = thread::scope(|scope| {
         let held = scope.spawn(|| {
             probe(Command::new(check.clone(), Duration::from_secs(10)).hold(lock.as_fd()))
         });
