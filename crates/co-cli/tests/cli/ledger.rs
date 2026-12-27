@@ -63,6 +63,7 @@ use co_cli::cmd::{
     },
 };
 use co_core::{
+    Assigned,
     At,
     Blocker,
     Body,
@@ -2410,11 +2411,31 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
 /// A decision that replaces another tells the owners of the open rows the old one held for that it is over, where the new
 /// one holds for no row of theirs; the others read the new one among their new decisions. It rings nobody. Breaks: tell
 /// every owner under the old one, and who the new one holds for hears it twice; tell none, and who still works by the old
-/// rule never hears; send it as a prompt.
+/// rule never hears; send it as a prompt; look at the old one's task alone, and who the new one holds for by another task
+/// hears that it holds for others; tell the manager who records it.
 #[test]
 fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> Outcome {
     let desk = Desk::open();
-    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let manager = session("local_manager");
+    let writer = desk.folder.store().load(&desk.task)?.names["local_manager"].clone();
+    let rows = format!("{ROWS}| **D.** the key | {writer} | acme/widgets | open |\n");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), rows)?;
+    let garden = desk.folder.create("The garden", &manager).id;
+    let developer = Assigned {
+        role: "developer".into(),
+        member: "local_developer".into(),
+        name: "dry-developer".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    let repos = ReposAdded {
+        repos: vec!["acme/garden".to_owned()],
+    };
+    for body in [developer.into(), repos.into()] {
+        desk.folder.append(&garden, &manager, body, None)?;
+    }
+    fs::write(desk.folder.root().join(&garden).join("plan.md"), ROWS)?;
+    let its_repo = || reach("acme/garden", None, "replaced");
     let company = || reach("company", None, "replaced");
     let task = |rows| reach(&desk.task, Some(rows), "task");
     let other = || reach("acme/other", None, "replaced");
@@ -2429,6 +2450,13 @@ fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> 
             other(),
             vec!["local_architect", "local_developer"],
         ),
+        (task("A"), reach(&garden, Some("A"), "task"), vec![]),
+        (
+            task("A"),
+            reach(&garden, Some("B"), "task"),
+            vec!["local_developer"],
+        ),
+        (task("all"), its_repo(), vec!["local_architect"]),
         (company(), task("A"), vec![]),
     ];
     for (before, now, released) in cases {

@@ -685,8 +685,8 @@ impl Office<'_> {
         Ok(lead.map(str::to_owned))
     }
 
-    /// The members with an open row under `old` and none that `new` holds for, but the caller. An `old` wider than a
-    /// task has none.
+    /// The members with an open row under `old` for whom `new` does not hold, by all their open tasks, but the caller.
+    /// An `old` wider than a task has none.
     fn released(
         &self,
         old: &Decision,
@@ -701,20 +701,36 @@ impl Office<'_> {
         };
         let plan = self.store.plan(id.as_str())?;
         let task = self.store.load(id.as_str())?;
-        let now = level(new);
-        let work = Work::of([&task], projects);
-        if now.as_ref().is_some_and(|now| work.within(now)) {
-            return Ok(Vec::new());
-        }
         let writer = task.member_of(self.session);
-        let released = task.names.iter().filter(|(member, name)| {
+        let under = task.names.iter().filter(|(member, name)| {
             let mut own = OwnRows::default();
             own.add(id, plan.every(), name);
-            Some(member.as_str()) != writer
-                && own.under(before)
-                && !now.as_ref().is_some_and(|now| own.under(now))
+            Some(member.as_str()) != writer && own.under(before)
         });
-        Ok(released.map(|(member, _)| member.clone()).collect())
+        let mut under: Vec<String> = under.map(|(member, _)| member.clone()).collect();
+        let Some(now) = level(new).filter(|_| !under.is_empty()) else {
+            return Ok(under);
+        };
+        let listing = self.store.tasks()?;
+        let mut open = Vec::new();
+        for task in listing.iter().filter(|task| task.open()) {
+            if under.iter().any(|member| task.names.contains_key(member)) {
+                let id: TaskId = task.id.parse().map_err(Refusal::of)?;
+                open.push((id, task, self.store.plan(&task.id)?));
+            }
+        }
+        under.retain(|member| {
+            let on = || {
+                open.iter().filter_map(|(id, task, plan)| {
+                    Some((id, *task, plan, task.names.get(member)?))
+                })
+            };
+            let mut own = OwnRows::default();
+            on().for_each(|(id, _, plan, name)| own.add(id, plan.every(), name));
+            let work = Work::of(on().map(|(_, task, ..)| task), projects);
+            !own.under(&now) && !work.within(&now)
+        });
+        Ok(under)
     }
 }
 
