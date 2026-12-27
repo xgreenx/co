@@ -12,7 +12,7 @@ RuntimeMaxSec=35min
 KillMode=control-group
 # A user made for this job; its files go with it.
 DynamicUser=yes
-SupplementaryGroups=kvm asks
+SupplementaryGroups=kvm asks folder-asks
 PrivateTmp=yes
 PrivateNetwork=yes
 PrivateIPC=yes

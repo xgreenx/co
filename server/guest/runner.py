@@ -18,6 +18,9 @@ CHECKOUT = Path("/home/dev/checkout")
 NEW = Path("/home/dev/new")
 DEV = pwd.getpwnam("dev")
 SUBMODULE = "160000"
+# The disk of the branch's build folder, and where it hangs.
+FOLDER = "/dev/disk/by-id/virtio-folder"
+KEPT = Path("/home/dev/folder")
 OWN = Path("/usr/local/lib/build-job.sh")
 # How that script ends where the image lacks what the job's files need.
 LACKING = 75
@@ -86,6 +89,35 @@ def apply(disk: int, length: int):
     must(["git", "commit", "-q", "--allow-empty", "--no-verify", "-m", "job"], stdin=subprocess.DEVNULL)
 
 
+def hang(disk: int, at: int, folder: dict):
+    """The branch's build folder over the image's, which stays below it. Each file of the checkout that the branch changed
+    gets the time at which its content came, so cargo builds what changed since that folder was built, and nothing else."""
+    if folder["taken"] is None:
+        subprocess.run(["mkfs.ext4", "-q", FOLDER], check=True)
+    KEPT.mkdir()
+    subprocess.run(["mount", "-o", "nosuid,nodev,noatime,discard", FOLDER, str(KEPT)], check=True)
+    if folder["taken"] is not None:
+        # A job may have dated what it built into the future, where it would pass for fresh for good.
+        for place, _, names in os.walk(KEPT):
+            for path in (place, *(os.path.join(place, name) for name in names)):
+                if os.lstat(path).st_mtime_ns > folder["taken"]:
+                    os.utime(path, ns=(folder["taken"],) * 2, follow_symlinks=False)
+    target = CHECKOUT / "target"
+    for part in (KEPT / "up", KEPT / "work", target):
+        part.mkdir(exist_ok=True)
+        os.chown(part, DEV.pw_uid, DEV.pw_gid)
+    options = f"nosuid,nodev,lowerdir={target},upperdir={KEPT}/up,workdir={KEPT}/work"
+    subprocess.run(["mount", "-t", "overlay", "overlay", "-o", options, str(target)], check=True)
+    os.lseek(disk, at, os.SEEK_SET)
+    said = b""
+    while len(said) < folder["times"]:
+        said += os.read(disk, folder["times"] - len(said))
+    for name, came in json.loads(said).items():
+        # One that the branch took away has none.
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+            os.utime(CHECKOUT / name, ns=(came, came), follow_symlinks=False)
+
+
 def shell_code(code: int) -> int:
     return code if code >= 0 else 128 - code
 
@@ -150,6 +182,8 @@ def main():
             else:
                 unpack(disk, order["files"])
                 bring_in()
+            if order.get("folder"):
+                hang(disk, PAGE + order["files"], order["folder"])
             code = make_own(order["command"], port)
         code = code or work(order["command"], port)
         # Such an end says nothing of the code, so the job has none.
@@ -159,6 +193,9 @@ def main():
         os.write(port, f"{error}\n".encode())
         os._exit(1)
     subprocess.run(["pkill", "-KILL", "-u", "dev"])
+    if order.get("folder"):
+        # The machine is cut off at its last line.
+        os.sync()
     os.write(port, f"\n{order['word']} {code}\n".encode())
 
 
