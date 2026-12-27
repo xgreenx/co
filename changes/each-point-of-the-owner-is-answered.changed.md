@@ -1,4 +1,4 @@
-- **Each point of the owner that a request builds is put to its author** at `co pr link`, with his words: every feature
+- **Each point of the owner that a request builds is put to its author** at `co pr link`, with his words, all those of the decision where nobody named its part: every feature
   of a decision that holds which a row of the request names. The author answers it as asked with `shown`, with
   `"changed": {"proposed": "<what is built in place of his words>", "why": "<why>"}`, or with
   `"in": {"row": "<row>", "why": "<why>"}`, the row open and naming that feature; `cannot` is refused there. The request

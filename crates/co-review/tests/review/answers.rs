@@ -180,7 +180,7 @@ text = "The guard is empty?"
 card = "cards/auditor.md:4"
 "#;
 /// The file the change adds, with one call and the line that bounds it.
-const ONE: &[&str] = &[
+pub(crate) const ONE: &[&str] = &[
     "fn go() {",
     "    http.get(first);",
     "    within(LIMIT);",

@@ -19,8 +19,10 @@ use co_messages::question::{
     Change,
 };
 use co_store::{
-    raised::Answer,
-    spec::FeatureName,
+    raised::{
+        Answer,
+        TaskQuestions,
+    },
     store::{
         ReadStore,
         Store,
@@ -103,28 +105,57 @@ impl ChangedPoint {
     }
 }
 
+/// The points of a change that are built otherwise than the owner said, with his answers.
+pub(crate) struct OwnersAnswers<'c> {
+    changed: &'c [ChangedPoint],
+    told: TaskQuestions,
+}
+
+impl OwnersAnswers<'_> {
+    fn each(&self) -> impl Iterator<Item = (&ChangedPoint, Option<&Answer>)> {
+        self.changed.iter().map(|point| {
+            let asked = point.asked.as_ref();
+            (point, asked.and_then(|asked| self.told.answer(asked)))
+        })
+    }
+
+    /// Why the change can't be approved yet; none where he said yes to each.
+    pub(crate) fn waits(&self) -> Option<String> {
+        let waits: Vec<String> = self
+            .each()
+            .filter_map(|(point, answer)| point.waits(answer))
+            .collect();
+        (!waits.is_empty()).then(|| waits.join("; "))
+    }
+}
+
+/// His words on each point that he answered, a line each: what he adds to a yes counts as much.
+impl fmt::Display for OwnersAnswers<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.each()
+            .try_for_each(|(point, answer)| match answer.and_then(Answer::words) {
+                Some(words) => writeln!(f, "{point} The owner answered: “{words}”"),
+                None => Ok(()),
+            })
+    }
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// Why a change of the task `task_id` that builds `changed` can't be approved yet; none where the owner said yes to
-    /// each.
-    pub(crate) fn unagreed(
+    /// The owner's answers about the points `changed` of the task `task_id`.
+    pub(crate) fn owners_answers<'c>(
         &self,
         task_id: &str,
-        changed: &[ChangedPoint],
-    ) -> Result<Option<String>, CompanyError> {
-        if changed.is_empty() {
-            return Ok(None);
-        }
-        let task: TaskId = task_id
-            .parse()
-            .map_err(|_| Refusal::new(format!("{task_id} is no task")))?;
-        let told = self.questions.of(&[task])?;
-        let waits: Vec<String> = changed
-            .iter()
-            .filter_map(|point| {
-                point.waits(point.asked.as_ref().and_then(|asked| told.answer(asked)))
-            })
-            .collect();
-        Ok((!waits.is_empty()).then(|| waits.join("; ")))
+        changed: &'c [ChangedPoint],
+    ) -> Result<OwnersAnswers<'c>, CompanyError> {
+        let told = if changed.is_empty() {
+            TaskQuestions::default()
+        } else {
+            let task: TaskId = task_id
+                .parse()
+                .map_err(|_| Refusal::new(format!("{task_id} is no task")))?;
+            self.questions.of(&[task])?
+        };
+        Ok(OwnersAnswers { changed, told })
     }
 }
 
@@ -197,18 +228,17 @@ impl Company<'_, Store> {
         Ok(new)
     }
 
-    /// The row of the request at `at` that builds `point`.
+    /// The row of the request at `at` that builds `point`; its first where a row of another task names the feature.
     fn about(&self, at: AskedAt<'_>, point: &OwnerPoint) -> Result<About, CompanyError> {
         let task = self.store.load(at.task_id)?;
         let plan = self.store.plan(at.task_id)?;
         let rows = task.rows_of(at.pr);
-        let row = plan.every().iter().find(|row| {
-            let builds =
-                |feature: &FeatureName| feature.qualified(at.task_id) == point.feature();
-            rows.iter().any(|one| one == row.id()) && row.features.iter().any(builds)
-        });
-        let about = match row {
-            Some(row) => format!("{}/{}", at.task_id, row.id()),
+        let builds = |row: &&String| {
+            plan.features_of(at.task_id, slice::from_ref(*row))
+                .contains(point.feature())
+        };
+        let about = match rows.iter().find(builds).or_else(|| rows.first()) {
+            Some(row) => format!("{}/{row}", at.task_id),
             None => at.task_id.to_owned(),
         };
         let about: Result<About, AboutError> = about.parse();

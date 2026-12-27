@@ -14,6 +14,7 @@ use co_core::{
     ScopePlaces,
 };
 use co_fixtures::tasks::{
+    HEAD,
     URL,
     pull,
 };
@@ -33,9 +34,11 @@ use crate::{
         Changed,
         Elsewhere,
         Entry,
+        ONE,
         Place,
     },
     fixture::Outcome,
+    merge,
 };
 
 /// One question for each point.
@@ -123,7 +126,7 @@ impl Case {
                 vec![marks.clone(), feature("Talk")?],
                 BTreeMap::from([(marks.clone(), "Show the marks".to_owned())]),
             ),
-            ("P-0002", vec![marks], BTreeMap::new()),
+            ("P-0002", vec![marks, feature("Talk")?], BTreeMap::new()),
         ];
         let mut lines = String::new();
         for (id, features, parts) in decisions {
@@ -197,19 +200,22 @@ impl Case {
     }
 }
 
-/// Breaks: ask about a feature that no row of the request names; ask nothing; leave out the owner's words; let the request
-/// go ready with a point open; or hold it back once each is answered.
+/// Breaks: ask about a feature that no row of the request names; ask nothing; leave out the owner's words, or a
+/// decision's whole words where nobody named a point's part; let the request go ready with a point open; or hold it
+/// back once each is answered.
 #[test]
 fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
     let case = Case::of_points()?;
     let task = &case.desk.task;
     let why = case.held_back()?;
     let first = format!("1. P-0001.1 {task}/Marks: \"Show the marks\": as-asked");
-    let second =
-        format!("2. P-0002.1 {task}/Marks: no words of the owner named: as-asked");
+    let second = format!(
+        "2. P-0002.1 {task}/Marks, one of 2 features, under all the owner's words of the decision, since nobody named \
+         its part: \"Show the marks. Talk too.\": as-asked"
+    );
     assert!(why.contains(&first), "{why}");
     assert!(why.contains(&second), "{why}");
-    assert!(!why.contains("Talk"), "{why}");
+    assert!(!why.contains(&format!("{task}/Talk")), "{why}");
     assert!(why.contains("Is it built as the owner asked?"), "{why}");
 
     assert!(
@@ -316,7 +322,8 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
 }
 
 /// Breaks: let the lead's approve through before the owner said yes; hold back another role's; ask him again of the same
-/// proposal, or not of another one; or take his no, or a question taken back, for a yes.
+/// proposal, or not of another one; or take his no, or a question taken back, for a yes; or keep
+/// from the lead what he adds to it.
 #[test]
 fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     let case = Case::of_points()?;
@@ -377,8 +384,46 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     answers("Q-0102", words("yes"))?;
     let other = case.approve("team-lead", &HELD)?;
     assert!(other.contains("Q-0103 waits"), "{other}");
-    answers("Q-0103", words("Yes"))?;
-    assert_eq!(case.approve("team-lead", &HELD)?, "");
+    answers("Q-0103", words("Yes, but name the largest"))?;
+    let agreed = case.weigh("team-lead", &[], &HELD)?;
+    assert!(agreed.refused.is_none(), "{agreed:?}");
+    assert!(
+        agreed
+            .said
+            .contains("The owner answered: “Yes, but name the largest”"),
+        "{agreed:?}"
+    );
+    Ok(())
+}
+
+/// Break: let a merge pass over the owner's answer.
+#[test]
+fn a_merge_of_a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
+    let mut case = Case::of_points()?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    let changed = Entry {
+        changed: Some(Changed {
+            proposed: "a count",
+            why: "a list is long",
+        }),
+        ..FIRST
+    };
+    case.link("developer", Some(&[changed, AS_ASKED[1]]))?;
+    let waits = || -> Outcome<bool> {
+        let stops = case.stops()?;
+        Ok(stops
+            .iter()
+            .any(|stop| stop.why.contains("Q-0101 waits for the owner's answer")))
+    };
+    assert!(waits()?);
+    let yes = (
+        "Q-0101".parse::<QuestionId>()?,
+        Answer::Words("yes".to_owned()),
+    );
+    case.desk.questions.1.replace(vec![yes]);
+    assert!(!waits()?);
     Ok(())
 }
 

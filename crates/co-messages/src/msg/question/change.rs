@@ -2,9 +2,8 @@
 //! is proposed in their place, why, a yes and a no. It is the owner's alone to answer.
 
 use co_core::{
-    LONGEST_TEXT,
-    OneLine as _,
     Refusal,
+    TooLong,
     details::{
         Choice,
         Draft,
@@ -30,9 +29,6 @@ use crate::{
     },
 };
 
-/// How much of the owner's words the question shows, so that it stays a text the owner reads whole.
-const SHOWN: usize = LONGEST_TEXT - 50;
-
 impl Change {
     /// It as a question that shows `said`, the owner's words on its point.
     fn asking(self, said: &str) -> Result<Asking, Refusal> {
@@ -43,11 +39,15 @@ impl Change {
             why,
             request,
         } = self;
-        let mut said = said.one_line();
-        if let Some((end, _)) = said.char_indices().nth(SHOWN) {
-            said.truncate(end);
-            said.push('…');
-        }
+        let said = format!("You said: “{}”", said.trim());
+        TooLong::check(&said).map_err(|_| {
+            Refusal::new(format!(
+                "the owner's words on {point} are too long for one question, and co cuts none of them: have a lead of the \
+                 task or a manager name the part that the point answers, `co decision work {decision} --feature \
+                 \"<each of its features>\" --asked \"<the point's feature>=<the owner's words>\"`, then answer it again.",
+                decision = point.decision
+            ))
+        })?;
         let proposed = proposed.trim().trim_end_matches('.');
         let (step, by) = match request {
             Some(pr) => (
@@ -68,7 +68,7 @@ impl Change {
             what: format!(
                 "May it be built otherwise than you said in {point}, so: {proposed}?"
             ),
-            why: format!("You said: “{said}”"),
+            why: said,
             recommend: choices.first().map(|choice| choice.say.clone()),
             choices,
             because: Some(why.trim().to_owned()),

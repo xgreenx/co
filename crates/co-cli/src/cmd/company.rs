@@ -82,7 +82,12 @@ use co_messages::{
     },
 };
 use co_review::{
-    answers::ToldAuthor,
+    answers::{
+        Answering,
+        AskedAt,
+        GivenAnswers,
+        ToldAuthor,
+    },
     company::{
         Assignment,
         Company,
@@ -356,7 +361,7 @@ struct Post<'p, 'c> {
     out: &'p mut dyn Write,
 }
 
-impl Post<'_, '_> {
+impl<'p> Post<'p, '_> {
     /// Prints the piece the caller, who ended a row or let one go, starts next, where there is one to name.
     fn next_piece(&mut self) -> Result<(), Refusal> {
         match ask::<PieceRoute>(self.place.daemon()?, &PieceAsk::Ended, ANSWER) {
@@ -732,13 +737,20 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Prints what the author of `url` is asked, and tells the leads of `id`, but the author, of the points of the owner
-    /// that wait for his yes now. The managers hear of each question from the daemon.
+    /// `answers` of an author, whose changed points this command puts to the owner.
+    fn answering(&self, answers: Option<&'p GivenAnswers>) -> Option<Answering<'p>> {
+        answers.map(|answers| Answering {
+            answers,
+            owner: self.place,
+        })
+    }
+
+    /// Prints what the author of the request at `at` is asked, and tells the task's leads, but the author, of the points of
+    /// the owner that wait for his yes now. The managers hear of each question from the daemon.
     fn asked(
         &mut self,
         co: &Company<'_>,
-        id: &TaskId,
-        url: &PullRequestRef,
+        at: AskedAt<'_>,
         told: &ToldAuthor,
     ) -> Result<(), Refusal> {
         self.out.print(&told.text)?;
@@ -750,17 +762,18 @@ impl Post<'_, '_> {
             .iter()
             .map(|point| format!("\n- {point}"))
             .collect();
+        let pr = at.pr;
         let text = format!(
-            "**{url} would build a part of what the owner asked for otherwise. It is not approved before he says yes:**\
+            "**{pr} would build a part of what the owner asked for otherwise. It is not approved before he says yes:**\
              {changed}"
         );
         self.out.print(format_args!("{text}\n"))?;
-        let task = co.store.load(id.as_str())?;
+        let task = co.store.load(at.task_id)?;
         let author = BTreeSet::from([task.member_id(&co.session.id).to_owned()]);
         for lead in task.holding(&[TEAM_LEAD], &author) {
             Post::landed(
                 self.tell(lead, text.clone(), Kind::Notice),
-                format!("the notice to {lead} of what {url} changes"),
+                format!("the notice to {lead} of what {pr} changes"),
             );
         }
         Ok(())

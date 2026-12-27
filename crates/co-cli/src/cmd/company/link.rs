@@ -25,7 +25,6 @@ use co_messages::{
 };
 use co_review::{
     answers::{
-        Answering,
         AskedAt,
         Callers,
         GivenAnswers,
@@ -175,12 +174,9 @@ impl Command for LinkArgs {
                     callers,
                     linted: linted.as_ref(),
                 };
-                let given = answers.as_ref().map(|answers| Answering {
-                    answers,
-                    owner: place,
-                });
-                let asked = co.ask_author(&github, at, given, all)?;
-                post.asked(co, &id, &url, &asked)?;
+                let given = post.answering(answers.as_ref());
+                let told = co.ask_author(&github, at, given, all)?;
+                post.asked(co, at, &told)?;
             }
             post.out.print(co.asks_looks(&id, &url)?)?;
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
@@ -268,12 +264,9 @@ impl Command for LinkArgs {
             callers,
             linted: linted.as_ref(),
         };
-        let given = answers.as_ref().map(|answers| Answering {
-            answers,
-            owner: place,
-        });
-        let asked = co.ask_author(&github, at, given, all)?;
-        post.asked(co, &id, &url, &asked)?;
+        let given = post.answering(answers.as_ref());
+        let told = co.ask_author(&github, at, given, all)?;
+        post.asked(co, at, &told)?;
         post.out.print(co.asks_looks(&id, &url)?)?;
         post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
         Ok(ExitCode::SUCCESS)
