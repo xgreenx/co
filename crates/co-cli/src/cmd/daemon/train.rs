@@ -50,12 +50,10 @@ use super::{
 use crate::cmd::update::{
     BUILDS,
     live::CompanyRequests,
-    next::LOG,
     pin::{
         LOCKED,
         PIN,
     },
-    proofs::Proofs,
     version::{
         Trials,
         Way,
@@ -189,7 +187,7 @@ impl Daemon {
             github,
             sends,
             main: self.main.clone(),
-            log: Proofs::folder_in(&builds).join(LOG),
+            log: Way::log(&builds),
             follow: Arc::clone(&common.main),
             company: REPOSITORY.parse()?,
             merges: common.merges.clone(),

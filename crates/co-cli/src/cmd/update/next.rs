@@ -70,7 +70,7 @@ const KNOWN: &str = "known.json";
 /// How far the daemon's last call came, in the same folder.
 pub(crate) const LAST_CALL: &str = "next.json";
 /// What the daemon's last call said, in the same folder.
-pub(crate) const LOG: &str = "next.log";
+const LOG: &str = "next.log";
 /// What a call of the daemon writes that finds another one under way, in the same folder.
 const KNOCK: &str = "knock";
 /// The history of co's repository, in the same folder.
@@ -177,7 +177,7 @@ impl Way<'_> {
             out.print(format_args!(
                 "the answer is kept, and the daemon goes on with `co version {}`: {} says how far it came\n",
                 next.version,
-                self.folder().join(LOG).display()
+                Way::log(&self.update.builds).display()
             ))?;
             return Ok(End::Answered);
         }
@@ -261,6 +261,11 @@ impl Way<'_> {
     /// Where a call writes how far it came, in the update's folder `builds`.
     pub(crate) fn last_call(builds: &Path) -> PathBuf {
         Proofs::folder_in(builds).join(LAST_CALL)
+    }
+
+    /// Where the daemon writes what its last call says, in the update's folder `builds`.
+    pub(crate) fn log(builds: &Path) -> PathBuf {
+        Proofs::folder_in(builds).join(LOG)
     }
 
     /// What is begun and not over: a way back; the version that main names while it has not passed its look, for the

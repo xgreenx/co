@@ -4647,6 +4647,18 @@ impl Versions {
         self.called("next", None, Some(done))
     }
 
+    /// 0.5.0 comes out, with a note on what the company has to do.
+    fn asks(&mut self) {
+        let program = self.checkout._folder.path().join("program");
+        fs::write(
+            program.join("changes").join("a-key.do.md"),
+            "- **Name a key** in `x.toml`.\n",
+        )
+        .expect("a note");
+        self.commits[1] = program.commit_all("a release");
+        program.run(&["tag", "0.5.0"]);
+    }
+
     /// Whether `head` may merge by itself.
     fn merges(&self, head: &str) -> Result<(), Refusal> {
         let (github, env) = self.world();
@@ -5523,14 +5535,7 @@ fn next_waits_until_the_company_did_what_a_note_says() {
 #[test]
 fn the_daemon_goes_on_after_an_answer() {
     let mut versions = Versions::open(BY_DAEMON);
-    let program = versions.checkout._folder.path().join("program");
-    fs::write(
-        program.join("changes").join("a-key.do.md"),
-        "- **Name a key** in `x.toml`.\n",
-    )
-    .expect("a note");
-    versions.commits[1] = program.commit_all("a release");
-    program.run(&["tag", "0.5.0"]);
+    versions.asks();
     let tried = |versions: &Versions| versions.tried.lock().whole().len();
 
     let noted = versions.done("named it").expect("an answer");
@@ -5569,14 +5574,7 @@ fn the_daemon_goes_on_after_an_answer() {
 #[test]
 fn a_note_of_a_version_tried_again_is_answered_beside_again() {
     let mut versions = Versions::open("");
-    let program = versions.checkout._folder.path().join("program");
-    fs::write(
-        program.join("changes").join("a-key.do.md"),
-        "- **Name a key** in `x.toml`.\n",
-    )
-    .expect("a note");
-    versions.commits[1] = program.commit_all("a release");
-    program.run(&["tag", "0.5.0"]);
+    versions.asks();
     versions.approved = true;
     for to in ["0.5.0", "0.5.0", "back", "back"] {
         versions.go(to).expect("a step");
