@@ -88,7 +88,7 @@ const HELD: [Entry; 2] = [
 impl Case {
     /// PR 9 is for the row `Stream`, which names the feature `Marks`. P-0001 asks for `Marks` with the owner's words and
     /// for `Talk`, which no row of PR 9 names; P-0002 asks for `Marks` with no words named.
-    fn of_points() -> Outcome<Case> {
+    pub(crate) fn of_points() -> Outcome<Case> {
         let case = Case::open("off")?;
         case.set("questions.toml", POINTS)?;
         let plan = "| task | owner | files | feature | state |\n|---|---|---|---|---|\n\

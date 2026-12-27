@@ -90,7 +90,11 @@ pub use linted::{
     LintCounts,
 };
 pub use pointed::OwnerPoint;
-pub(crate) use pointed::PointJudge;
+pub(crate) use pointed::{
+    AskedOf,
+    Named,
+    PointJudge,
+};
 use traces::{
     TraceAnswered,
     Traced,

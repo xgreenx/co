@@ -34,6 +34,7 @@ use co_core::{
     Needed,
     OneLine as _,
     Pinned,
+    PointAnswered,
     PrLinked,
     PrRow,
     PullRequestRef,
@@ -123,6 +124,7 @@ use thiserror::Error;
 use crate::{
     allowance::InWork,
     at_work::Known,
+    before_code::PointsTaken,
     beside::{
         Area,
         Group,
@@ -1008,6 +1010,9 @@ impl Company<'_> {
             }
             self.clean(said)?;
         }
+        for point in &wanted.points {
+            self.clean(&point.answer.to_string())?;
+        }
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
         let stages = self.stages.stages();
@@ -1098,6 +1103,14 @@ impl Company<'_> {
         let plan = TaskFile::Plan;
         let last = LastPlanned::of(self.store, task_id.as_str())?;
         let now = write.now();
+        let before_code = match board {
+            Some(_) => {
+                let plan = write.plan(task_id.as_str())?;
+                self.before_code(task_id.as_str(), &plan)?
+            }
+            None => None,
+        };
+        let mut answered = Vec::new();
         let mut given: Vec<(&str, Row)> = Vec::new();
         let (mut joined, mut gone, mut said) =
             (Vec::new(), Vec::new(), TakeSaid::default());
@@ -1195,6 +1208,15 @@ impl Company<'_> {
                 free.retain(|row| !joined.iter().any(|one| one.line == row.line));
                 let area = Area::of(first, &task.repos);
                 free.sort_by_cached_key(|row| area.near(&Area::of(row, &task.repos)));
+                let points = match &before_code {
+                    Some(asked) => asked.of_take(
+                        &task,
+                        &plan,
+                        rows().chain(&joined),
+                        &wanted.points,
+                    )?,
+                    None => PointsTaken::default(),
+                };
                 let filled = Filled {
                     task: task_id,
                     named: given.iter().map(|(words, row)| (*words, row)).collect(),
@@ -1207,8 +1229,9 @@ impl Company<'_> {
                         .filter(|row| !task.kept_whole().any(|kept| kept == row.id()))
                         .collect(),
                     said: &wanted.said,
+                    points,
                 };
-                said = filled.asks()?;
+                (said, answered) = filled.asks()?;
             }
             let rows = given.iter().map(|(_, row)| row).chain(&joined);
             let owners: HashMap<String, String> = rows
@@ -1244,6 +1267,11 @@ impl Company<'_> {
                 },
             };
             now = self.append(write, task_id.as_str(), taken.into(), None)?;
+            for said in
+                answered.extract_if(.., |said: &mut PointAnswered| said.row == row.id())
+            {
+                now = self.append(write, task_id.as_str(), said.into(), None)?;
+            }
             for url in now.goes_with(row.id()) {
                 let linked = PrLinked {
                     url: url.clone(),

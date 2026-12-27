@@ -45,7 +45,6 @@ pub use point::{
     Part,
     PartError,
     Point,
-    PointId,
 };
 pub use reach::{
     Ends,
@@ -94,6 +93,7 @@ use std::{
         HashMap,
     },
     mem,
+    num::NonZeroUsize,
     str::FromStr,
 };
 
@@ -103,6 +103,7 @@ use co_core::{
     ClosedTasks,
     DecisionId,
     OneLine as _,
+    PointId,
     Refusal,
     Refuses,
     TaskId,
@@ -202,7 +203,7 @@ impl Decision {
                 Some(Point {
                     id: PointId {
                         decision: self.id,
-                        number: at + 1,
+                        number: NonZeroUsize::MIN.saturating_add(at),
                     },
                     feature,
                     words: self.parts.get(feature).map(String::as_str),

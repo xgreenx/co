@@ -8,6 +8,7 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    AnsweredPoint,
     Left,
     MANAGER,
     PushRef,
@@ -97,8 +98,12 @@ pub struct TakeArgs {
     /// What of your own broke live: its mend goes before the piece you have in work.
     #[arg(long, value_name = "what", requires = "row")]
     mend: Option<String>,
+    /// How you build a point of the owner that a row names, once for each: `P-0001.2=as asked`,
+    /// `P-0001.2=changed: <what> because <why>` or `P-0001.2=in <row>: <why>`.
+    #[arg(long = "point", value_name = "point=answer", requires = "row")]
+    points: Vec<AnsweredPoint>,
     /// Why you leave the free row to others, which the task's team lead reads where nobody takes it: takes nothing.
-    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend"])]
+    #[arg(long, value_name = "why", requires = "row", conflicts_with_all = ["with", "alone", "because", "whole", "mend", "points"])]
     not: Option<String>,
 }
 
@@ -127,6 +132,7 @@ impl Command for TakeArgs {
             because,
             whole,
             mend,
+            points,
             not,
         } = self;
         let place = &ctx.company;
@@ -158,6 +164,7 @@ impl Command for TakeArgs {
                 whole,
                 mend,
             },
+            points,
         };
         let took = co.take(&id, wanted)?;
         for gone in &took.gone {

@@ -1,8 +1,13 @@
 //! What a member names and says with a take, and what the take asks before it gives anything.
 
-use std::fmt;
+use std::{
+    collections::HashSet,
+    fmt,
+};
 
 use co_core::{
+    AnsweredPoint,
+    PointAnswered,
     Refusal,
     TakeSaid,
     TaskId,
@@ -12,7 +17,10 @@ use co_store::{
     Row,
 };
 
-use crate::allowance::InWork;
+use crate::{
+    allowance::InWork,
+    before_code::PointsTaken,
+};
 
 /// The most other rows a take names.
 const NAMED: usize = 5;
@@ -24,13 +32,15 @@ pub struct Wanted {
     pub rows: Vec<String>,
     /// Why it takes them so.
     pub said: TakeSaid,
+    /// How it builds the points of the owner that they name.
+    pub points: Vec<AnsweredPoint>,
 }
 
 impl From<&str> for Wanted {
     fn from(row: &str) -> Wanted {
         Wanted {
             rows: vec![row.to_owned()],
-            said: TakeSaid::default(),
+            ..Wanted::default()
         }
     }
 }
@@ -51,6 +61,8 @@ pub(crate) struct Filled<'a> {
     pub(crate) big: Vec<&'a Row>,
     /// What the member says.
     pub(crate) said: &'a TakeSaid,
+    /// What it says of the points of the owner that the rows build, and those it says nothing of.
+    pub(crate) points: PointsTaken,
 }
 
 /// What a take asks for.
@@ -61,6 +73,8 @@ enum TakeAsk {
     OneArea,
     /// Why nobody else can do a part of these big rows now.
     Whole(Vec<String>),
+    /// How each point of the owner is built that nobody answered.
+    Points,
 }
 
 /// Everything a take asks at once, before it gives anything.
@@ -72,14 +86,18 @@ struct TakeAsks<'a> {
 impl Filled<'_> {
     /// What of the member's words is kept with the take: the answers it asked for. Everything that is missing, where
     /// something is.
-    pub(crate) fn asks(self) -> Result<TakeSaid, Refusal> {
+    pub(crate) fn asks(self) -> Result<(TakeSaid, Vec<PointAnswered>), Refusal> {
         let mut missing = Vec::new();
         let mut kept = TakeSaid {
             mend: self.said.mend.clone(),
             ..TakeSaid::default()
         };
+        if !self.points.open.is_empty() {
+            missing.push(TakeAsk::Points);
+        }
         let mut asked = |ask: TakeAsk| {
             let (said, keeps) = match ask {
+                TakeAsk::Points => return,
                 TakeAsk::More(_) => (&self.said.alone, &mut kept.alone),
                 TakeAsk::OneArea => (&self.said.because, &mut kept.because),
                 TakeAsk::Whole(_) => (&self.said.whole, &mut kept.whole),
@@ -108,7 +126,7 @@ impl Filled<'_> {
             asked(TakeAsk::Whole(big));
         }
         match missing.is_empty() {
-            true => Ok(kept),
+            true => Ok((kept, self.points.answered)),
             false => Err(Refusal::of(TakeAsks {
                 filled: self,
                 missing,
@@ -155,12 +173,25 @@ impl TakeAsks<'_> {
                 TakeAsk::More(_) => flag == "alone" && more.is_none(),
                 TakeAsk::OneArea => flag == "because",
                 TakeAsk::Whole(_) => flag == "whole",
+                TakeAsk::Points => false,
             });
             match said {
                 Some(said) => command += &format!(" --{flag} {}", TakeAsks::quoted(said)),
                 None if asked => command += &format!(" --{flag} \"<why>\""),
                 None => {}
             }
+        }
+        let PointsTaken { open, answered, .. } = &self.filled.points;
+        let mut points: Vec<String> = answered
+            .iter()
+            .map(|one| TakeAsks::quoted(&one.answered.to_string()))
+            .chain(open.iter().map(|one| format!("\"{}=<answer>\"", one.id())))
+            .collect();
+        // Two rows may build one point: its answer is for both.
+        let mut seen = HashSet::new();
+        points.retain(|point| seen.insert(point.clone()));
+        for point in points {
+            command += &format!(" --point {point}");
         }
         command
     }
@@ -199,6 +230,17 @@ impl fmt::Display for TakeAsks<'_> {
                      why not.",
                     rows.join(", ")
                 )?,
+                TakeAsk::Points => {
+                    let PointsTaken { text, open, .. } = &self.filled.points;
+                    write!(f, "\n{text}")?;
+                    for point in open {
+                        write!(f, "\n- {point}")?;
+                    }
+                    f.write_str(
+                        "\nThe answer to each: `as asked`, `changed: <what> because <why>`, or `in <row>: <why>` where \
+                         another open row builds it.",
+                    )?;
+                }
             }
         }
         write!(f, "\nRun: `{}`", self.command(None))

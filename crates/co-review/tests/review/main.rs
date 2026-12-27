@@ -7,6 +7,7 @@ mod answers;
 mod approval;
 mod assign;
 mod at_rest;
+mod before_code;
 mod beside;
 mod block;
 mod bonded;

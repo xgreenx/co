@@ -12,6 +12,7 @@ use co_core::{
     ARCHITECT,
     Body,
     Group,
+    PointId,
     PullRequestRef,
     TEAM_LEAD,
 };
@@ -129,7 +130,8 @@ impl<'g> PointAnswer<'g> {
 }
 
 /// A feature that a row of the task `own` names, as a decision names it: `T-0001/Talk`.
-trait Named {
+pub(crate) trait Named {
+    /// Its name.
     fn named(&self, own: &str) -> String;
 }
 
@@ -139,7 +141,55 @@ impl Named for FeatureName {
     }
 }
 
+/// A point of the owner that a feature names, by its decision and its number there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct AskedOf {
+    /// Its id.
+    pub(crate) id: PointId,
+    /// The feature, `T-0001/Talk`.
+    pub(crate) feature: String,
+    /// The part of the owner's words that it answers; empty where nobody named it.
+    pub(crate) said: String,
+}
+
+/// Its id and the owner's words, or its feature where none were named.
+impl fmt::Display for AskedOf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let AskedOf { id, feature, said } = self;
+        match said.as_str() {
+            "" => write!(f, "{id} {feature}: no words of the owner named"),
+            said => write!(f, "{id}: \"{said}\""),
+        }
+    }
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The points of `features` that decisions which hold ask for, by the decision's number and then the point's.
+    pub(crate) fn asked_of(
+        &self,
+        features: &BTreeSet<String>,
+    ) -> Result<Vec<AskedOf>, CompanyError> {
+        if features.is_empty() {
+            return Ok(Vec::new());
+        }
+        let store = self.store.as_ref();
+        let ledger = Ledger::of(store)?;
+        let moment = Moment::at(store, store.now().utc_day());
+        let mut decisions = ledger.newest();
+        decisions
+            .retain(|decision| !matches!(ledger.hold(decision, &moment), Hold::Over(_)));
+        decisions.sort_by_key(|decision| decision.id);
+        let points = decisions.iter().flat_map(|decision| decision.points());
+        Ok(points
+            .map(|point| AskedOf {
+                id: point.id,
+                feature: point.feature.to_string(),
+                said: point.words.unwrap_or_default().to_owned(),
+            })
+            .filter(|point| features.contains(&point.feature))
+            .collect())
+    }
+
     /// The points of the owner that the rows of `pr` build, each with `question`: every feature that a decision which
     /// holds asks for and a row of `pr` names, by the decision's number and then the point's.
     pub(crate) fn points_of(
@@ -163,33 +213,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 row.features.iter().map(|feature| feature.named(&task.id))
             }));
         }
-        if features.is_empty() {
-            return Ok(Vec::new());
-        }
-        let ledger = Ledger::of(store)?;
-        let moment = Moment::at(store, store.now().utc_day());
-        let mut decisions = ledger.newest();
-        decisions
-            .retain(|decision| !matches!(ledger.hold(decision, &moment), Hold::Over(_)));
-        decisions.sort_by_key(|decision| decision.id);
-        let points = decisions
-            .iter()
-            .flat_map(|decision| decision.points())
-            .filter(|point| features.contains(&point.feature.to_string()))
+        let points = self
+            .asked_of(&features)?
+            .into_iter()
             .map(|point| AskedPoint {
                 set: SetName::points(),
                 place: AskedPlace::Point(OwnerPoint {
                     known: AskedLine {
                         id: CallId {
                             file: point.id.to_string(),
-                            text: point.feature.to_string(),
+                            text: point.feature,
                             nth: 1,
                         },
                         of: CallKind::fixed("point"),
                         line: 0,
                         says: None,
                     },
-                    said: point.words.unwrap_or_default().to_owned(),
+                    said: point.said,
                 }),
                 questions: vec![question.clone()],
             });

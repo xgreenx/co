@@ -9,28 +9,13 @@ use std::{
 };
 
 use co_core::{
-    DecisionId,
+    PointId,
     Refusal,
 };
 use co_store::spec::FeatureName;
 use thiserror::Error;
 
 use crate::decisions::Wanted;
-
-/// A point of a decision, `P-0001.2`: its decision and its number there, from 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PointId {
-    /// The decision.
-    pub decision: DecisionId,
-    /// Its number among the decision's points.
-    pub number: usize,
-}
-
-impl fmt::Display for PointId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.decision, self.number)
-    }
-}
 
 /// A feature a decision asks for, with its number and the part of the owner's words it answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

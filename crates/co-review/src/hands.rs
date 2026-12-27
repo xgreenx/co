@@ -284,6 +284,7 @@ impl Hands {
             | Body::PrHelped(_)
             | Body::ShapeAsked(_)
             | Body::ShapeSettled(_)
+            | Body::PointAnswered(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
