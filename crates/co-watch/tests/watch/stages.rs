@@ -219,6 +219,7 @@ impl Epic {
             name: "dry-developer".to_owned(),
             row: row.to_owned(),
             repos: Vec::new(),
+            word: None,
             said: TakeSaid::default(),
         };
         let taken = self
@@ -688,6 +689,7 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
             name: "dry-peer".to_owned(),
             row: "Door".to_owned(),
             repos: Vec::new(),
+            word: None,
             said: TakeSaid::default(),
         };
         let row = PrRow {
@@ -746,6 +748,7 @@ fn a_change_that_another_task_s_request_took_in_leaves_nothing_to_write() {
         name: "dry-peer".to_owned(),
         row: "Roof".to_owned(),
         repos: Vec::new(),
+        word: None,
         said: TakeSaid::default(),
     };
     let joined = PrJoined {

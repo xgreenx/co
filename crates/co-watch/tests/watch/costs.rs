@@ -392,6 +392,7 @@ impl Company {
                 name: "dry-peer".to_owned(),
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
+                word: None,
                 said: TakeSaid::default(),
             };
             let row = PrRow {

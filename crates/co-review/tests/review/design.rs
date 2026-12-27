@@ -237,6 +237,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
         name: "dry-developer".to_owned(),
         row: "Menu".to_owned(),
         repos: Vec::new(),
+        word: None,
         said: TakeSaid::default(),
     };
     desk.write_as("developer", taken)?;

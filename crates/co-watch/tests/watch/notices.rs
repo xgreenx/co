@@ -4676,6 +4676,7 @@ fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
                 name: "dry-developer".to_owned(),
                 row: "Menu".to_owned(),
                 repos: vec![REPO.to_owned()],
+                word: None,
                 said: TakeSaid::default(),
             };
             let linked = PrRow {
