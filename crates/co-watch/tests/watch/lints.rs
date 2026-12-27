@@ -438,9 +438,43 @@ fn a_changed_file_that_the_compiler_did_not_read_is_named() {
     assert!(case.refused(&linted).is_some(), "it is new");
 }
 
-/// Break: have a change without Rust wait for a build.
+/// Breaks: leave a change of scripts alone unread by the compiler; or keep it a draft until its build, though none of its
+/// lints refuses.
 #[test]
-fn a_change_without_rust_says_nothing() {
+fn a_change_of_scripts_alone_is_told_what_its_build_finds() {
+    let case = Case::new();
+    let index = |commit: &Sha, places: &str| {
+        let scripts = format!(
+            r#""uncalled":[],"scripts":{{"read":["page/open.ts"],"places":[{places}]}}"#
+        );
+        let index =
+            Case::written(commit, &[], "null").replace(r#""uncalled":[]"#, &scripts);
+        Index::read(index.as_bytes()).expect("an index")
+    };
+    let shelf = case.shelf();
+    shelf.keep(&index(&case.base, ""), None).expect("kept");
+    let head = case.push("page/open.ts", "const spare = 1\n");
+    let linted = case.says(&head);
+    assert!(linted.waits && !linted.unbuilt, "{linted:?}");
+    let place = r#"{"file":"page/open.ts","line":1,"lint":"unused-code","of":["spare"],"says":"nobody uses `spare`"}"#;
+    shelf
+        .keep(&index(&head, place), Some(&case.base))
+        .expect("kept");
+    let linted = case.says(&head);
+    assert!(
+        !linted.waits && linted.read.contains("unused-code"),
+        "{linted:?}"
+    );
+    let told = linted.to_string();
+    assert!(
+        told.contains("- page/open.ts:1: nobody uses `spare`"),
+        "{told}"
+    );
+}
+
+/// Break: have a change of a text alone wait for a build.
+#[test]
+fn a_change_without_code_says_nothing() {
     let case = Case::new();
     let linted = case.says(&case.push("README.md", "fn (\n"));
     assert!(
