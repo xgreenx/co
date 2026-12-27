@@ -34,7 +34,6 @@ use crate::{
         SetName,
         TouchedLine,
     },
-    design::DESIGNED,
     outside::{
         ChangedFile,
         Mode,
@@ -75,6 +74,10 @@ pub struct QuestionSets {
     /// What an author and each reviewer is asked about the other side of each bond of its rows; none for nothing.
     #[serde(default)]
     bonds: Option<BondsAsked>,
+    /// What an author is asked about each point of the owner that a row of the change builds, which one reviewer judges;
+    /// none for nothing.
+    #[serde(default)]
+    points: Option<BondsAsked>,
     /// What is told of the names that the change takes away or alters and that are used outside the code; none for nothing.
     #[serde(default)]
     uses: Option<UsesTold>,
@@ -93,7 +96,7 @@ pub(crate) struct WaysAsked {
     pub(crate) question: SetQuestion,
 }
 
-/// What is asked about the rows of other repositories with which the rows of a change do one thing.
+/// One question put once for each of a kind of place: the other side of a bond, or a point of the owner.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BondsAsked {
@@ -252,7 +255,8 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds or of the closing question.
+    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds, of
+    /// the points or of the closing question.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -317,6 +321,7 @@ impl Questions {
             sets.ways.is_some()
                 || sets.traces.is_some()
                 || sets.bonds.is_some()
+                || sets.points.is_some()
                 || sets.uses.is_some()
         };
         let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
@@ -330,7 +335,7 @@ impl Questions {
 
     /// Whether an approve may have to wait for answers.
     pub(crate) fn held(&self) -> bool {
-        self.holds_calls() || self.lints.hold()
+        self.holds_calls() || self.lints.hold() || self.owner_points().is_some()
     }
 
     fn holds_calls(&self) -> bool {
@@ -346,6 +351,7 @@ impl Questions {
             set if *set == SetName::lints() => {
                 self.lints.mode(name.as_str()) == LintMode::Ask
             }
+            set if *set == SetName::points() => self.owner_points().is_some(),
             _ => false,
         }
     }
@@ -379,6 +385,11 @@ impl Questions {
         Some(&self.sets.as_ref()?.bonds.as_ref()?.question)
     }
 
+    /// What is asked about each point of the owner that the change builds.
+    pub(crate) fn owner_points(&self) -> Option<&SetQuestion> {
+        Some(&self.sets.as_ref()?.points.as_ref()?.question)
+    }
+
     /// What is told of the names of a change that are used outside the code.
     pub(crate) fn uses(&self) -> Option<&UsesTold> {
         self.sets.as_ref()?.uses.as_ref()
@@ -404,7 +415,8 @@ impl Questions {
             .flat_map(|set| &set.question)
             .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
             .chain(self.ways().map(|ways| &ways.question))
-            .chain(self.bonds());
+            .chain(self.bonds())
+            .chain(self.owner_points());
         of_calls
             .or_else(|| {
                 of_sets
@@ -593,6 +605,10 @@ impl QuestionSets {
                 self.traces.as_ref().map(|of| &of.question),
             ),
             (SetName::bonds(), self.bonds.as_ref().map(|of| &of.question)),
+            (
+                SetName::points(),
+                self.points.as_ref().map(|of| &of.question),
+            ),
         ] {
             if let Some(question) = asked
                 && (!names.insert(&question.name) || !texts.insert(question.text.trim()))
@@ -610,6 +626,7 @@ impl QuestionSets {
             SetName::ways(),
             SetName::traces(),
             SetName::bonds(),
+            SetName::points(),
         ]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {
@@ -618,10 +635,8 @@ impl QuestionSets {
             if set.any != set.scopes.is_empty() {
                 return Err(QuestionsError::When(set.name.clone()));
             }
-            let held = |scope: &&ScopeName| {
-                scope.to_string() == DESIGNED
-                    || scopes.is_some_and(|scopes| scopes.holds(scope))
-            };
+            let held =
+                |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
                 return Err(QuestionsError::NoScope {
                     set: set.name.clone(),

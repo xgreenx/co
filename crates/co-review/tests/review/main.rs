@@ -53,6 +53,7 @@ mod picks;
 mod pins;
 mod plain;
 mod plan;
+mod pointed;
 mod press;
 mod program;
 mod push;

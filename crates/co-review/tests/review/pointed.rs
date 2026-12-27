@@ -1,0 +1,285 @@
+//! What an author is asked about each point of the owner that a row of its request builds, and who judges the answer.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+};
+
+use co_core::{
+    PlanSplit,
+    PrRow,
+    PrTagged,
+    ScopePlaces,
+};
+use co_fixtures::tasks::{
+    URL,
+    pull,
+};
+use co_ledger::decisions::{
+    Decision,
+    Wanted,
+};
+use co_store::{
+    log::LogRow as _,
+    spec::FeatureName,
+};
+
+use crate::{
+    answers::{
+        Case,
+        Entry,
+        Place,
+    },
+    fixture::Outcome,
+};
+
+/// One question for each point.
+const POINTS: &str = r#"
+author = "Answer each."
+asked_at_once = { small = 5, large = 5, lines = 10 }
+[points.question]
+name = "as-asked"
+text = "Is it built as the owner asked?"
+card = "cards/developer.md:4"
+"#;
+
+/// The first point's answer, by its place.
+const FIRST: Entry = Entry {
+    set: "points",
+    place: Place::One(1),
+    question: "as-asked",
+    shown: None,
+    cannot: None,
+    held: None,
+    finding: None,
+    mended: None,
+};
+
+/// The second point's answer.
+const SECOND: Entry = Entry {
+    place: Place::One(2),
+    ..FIRST
+};
+
+/// Each point built as asked.
+const AS_ASKED: [Entry; 2] = [
+    Entry {
+        shown: Some("src/net.rs:1"),
+        ..FIRST
+    },
+    Entry {
+        shown: Some("src/net.rs:1"),
+        ..SECOND
+    },
+];
+
+/// A judge's word on each answer.
+const HELD: [Entry; 2] = [
+    Entry {
+        held: Some(true),
+        ..FIRST
+    },
+    Entry {
+        held: Some(true),
+        ..SECOND
+    },
+];
+
+impl Case {
+    /// PR 9 is for the row `Stream`, which names the feature `Marks`. P-0001 asks for `Marks` with the owner's words and
+    /// for `Talk`, which no row of PR 9 names; P-0002 asks for `Marks` with no words named.
+    fn of_points() -> Outcome<Case> {
+        let case = Case::open("off")?;
+        case.set("questions.toml", POINTS)?;
+        let plan = "| task | owner | files | feature | state |\n|---|---|---|---|---|\n\
+                    | Stream: it runs [no build] | dry-developer | acme/app | Marks | open |\n\
+                    | Later: it shows later [no build] | dry-peer | acme/app | Marks | open |\n\
+                    | Alone: it stands alone [no build] | dry-peer | acme/app | | open |\n";
+        fs::write(case.desk.path("plan.md"), plan)?;
+        let row = PrRow {
+            url: pull(URL).into(),
+            row: "Stream".to_owned(),
+            beside: Vec::new(),
+        };
+        case.desk.write_as("local_developer", row)?;
+        let task = &case.desk.task;
+        let feature = |name: &str| -> Outcome<FeatureName> {
+            Ok(FeatureName {
+                task: Some(task.parse()?),
+                name: name.to_owned(),
+            })
+        };
+        let marks = feature("Marks")?;
+        let decisions = [
+            (
+                "P-0001",
+                vec![marks.clone(), feature("Talk")?],
+                BTreeMap::from([(marks.clone(), "Show the marks".to_owned())]),
+            ),
+            ("P-0002", vec![marks], BTreeMap::new()),
+        ];
+        let mut lines = String::new();
+        for (id, features, parts) in decisions {
+            let decision = Decision {
+                id: id.parse()?,
+                at: "2026-12-01T10:00:00+00:00".parse()?,
+                said: "2026-12-01".parse()?,
+                words: "Show the marks. Talk too.".to_owned(),
+                settles: format!("what {id} asks"),
+                task: Some(task.clone()),
+                source: format!(".tasks/{task}/intake.md:1").parse()?,
+                supersedes: None,
+                reach: None,
+                keeps: None,
+                wanted: Some(Wanted::Features(features)),
+                parts,
+                named: Vec::new(),
+                word: None,
+                by: None,
+                asked: None,
+            };
+            lines += &(decision.log_line().line()? + "\n");
+        }
+        let folder = case.desk.store().root().join("decisions");
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("events.jsonl"), lines)?;
+        Ok(case)
+    }
+
+    /// Why the request stays a draft; empty where nothing keeps it.
+    fn held_back(&self) -> Outcome<String> {
+        let pr = self.github.prs.get(URL).ok_or("the request")?;
+        let co = self.desk.co("developer");
+        Ok(co.stays_draft(&self.github, pr, None)?.unwrap_or_default())
+    }
+
+    /// A merge of PR 9 needs a review of the developer, the team lead and the architect.
+    fn seats(&self) -> Outcome {
+        let seat = PrTagged {
+            url: pull(URL).into(),
+            importance: "design:architect".to_owned(),
+            groups: ["developer", "team-lead", "architect"]
+                .map(|role| vec![role.to_owned()])
+                .to_vec(),
+            holds: ScopePlaces::default(),
+        };
+        self.desk.write_as("local_developer", seat)
+    }
+
+    /// Why the approve of `key` with `answers` is refused; empty where it goes through.
+    fn approve(&self, key: &str, answers: &[Entry]) -> Outcome<String> {
+        let weighed = self.weigh(key, &[], answers)?;
+        Ok(weighed
+            .refused
+            .map(|why| why.to_string())
+            .unwrap_or_default())
+    }
+}
+
+/// Breaks: ask about a feature that no row of the request names; ask nothing; leave out the owner's words; let the request
+/// go ready with a point open; or hold it back once each is answered.
+#[test]
+fn a_request_waits_until_its_author_answered_each_point() -> Outcome {
+    let case = Case::of_points()?;
+    let task = &case.desk.task;
+    let why = case.held_back()?;
+    let first = format!("1. P-0001.1 {task}/Marks: \"Show the marks\": as-asked");
+    let second =
+        format!("2. P-0002.1 {task}/Marks: no words of the owner named: as-asked");
+    assert!(why.contains(&first), "{why}");
+    assert!(why.contains(&second), "{why}");
+    assert!(!why.contains("Talk"), "{why}");
+    assert!(why.contains("Is it built as the owner asked?"), "{why}");
+
+    assert!(
+        case.link("developer", Some(&AS_ASKED[..1]))?
+            .contains(&second)
+    );
+    assert!(!case.held_back()?.is_empty(), "the second point is open");
+    let done = format!("each question on {URL} is answered.\n");
+    assert_eq!(case.link("developer", Some(&AS_ASKED[1..]))?, done);
+    assert_eq!(case.held_back()?, "");
+    Ok(())
+}
+
+/// Breaks: take a `cannot` that says neither `changed` nor `in` a row; take `changed` without why; or leave a point to a
+/// row that is not open or does not name its feature.
+#[test]
+fn a_point_is_built_as_asked_changed_or_left_to_an_open_row_that_names_it() -> Outcome {
+    let case = Case::of_points()?;
+    let refused = |cannot: &'static str| -> Outcome<String> {
+        let answer = Entry {
+            cannot: Some(cannot),
+            ..FIRST
+        };
+        Ok(case
+            .link("developer", Some(&[answer]))
+            .err()
+            .map(|error| error.to_string())
+            .unwrap_or_default())
+    };
+    let neither = refused("it is not needed")?;
+    assert!(
+        neither.contains("begins `changed: <what and why>`"),
+        "{neither}"
+    );
+    assert!(
+        !refused("changed:")?.is_empty(),
+        "a change says what and why"
+    );
+    let gone = refused("in Gone: it waits")?;
+    assert!(gone.contains("Gone is no open row of"), "{gone}");
+    let alone = refused("in Alone: it waits")?;
+    assert!(alone.contains("Alone does not name"), "{alone}");
+    assert_eq!(refused("in Later: the marks show there")?, "");
+    assert_eq!(
+        refused("changed: the marks show as a count, since a list is long")?,
+        ""
+    );
+    Ok(())
+}
+
+/// Breaks: let another role judge the points; let the lead judge where it wrote the row; let the lead's approve through
+/// with a point unjudged; or hold the developer's approve back for the points.
+#[test]
+fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    case.link("developer", Some(&AS_ASKED))?;
+    let other = case
+        .approve("peer", &HELD)
+        .expect_err("a developer judges no point");
+    assert!(
+        other
+            .to_string()
+            .contains("the team-lead judges the author's answers about points"),
+        "{other}"
+    );
+    assert_eq!(
+        case.approve("peer", &[])?,
+        "",
+        "the developer judges no point"
+    );
+    let unjudged = case.approve("team-lead", &[])?;
+    assert!(unjudged.starts_with("approve refused"), "{unjudged}");
+    assert_eq!(case.approve("team-lead", &HELD)?, "");
+
+    let case = Case::of_points()?;
+    case.seats()?;
+    case.link("developer", Some(&AS_ASKED))?;
+    let split = PlanSplit {
+        rows: vec!["Stream".to_owned()],
+        answer: None,
+    };
+    case.desk.write_as("team-lead", split)?;
+    let lead = case
+        .approve("team-lead", &HELD)
+        .expect_err("the lead wrote the row");
+    assert!(
+        lead.to_string()
+            .contains("the architect judges the author's answers about points"),
+        "{lead}"
+    );
+    assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}

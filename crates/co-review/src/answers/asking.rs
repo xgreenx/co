@@ -54,6 +54,7 @@ use super::{
     Answered,
     AskedHead,
     AskedHere,
+    AskedPlace,
     AskedPoint,
     Callers,
     Followed,
@@ -63,6 +64,7 @@ use super::{
     Judged,
     Judgement,
     NoCallers,
+    PointJudge as _,
     Question,
     RowBody,
     SetName,
@@ -469,6 +471,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => (Sides::Unread, Vec::new()),
         };
         let asked = AskedHere::bonded(asked, here, bonds, sides);
+        let asked = match questions.owner_points() {
+            Some(question) => {
+                let points = self.points_of(pr, &question.name)?;
+                AskedHere::pointed(asked, here, points)
+            }
+            None => asked,
+        };
         Ok((log, asked))
     }
 
@@ -691,6 +700,10 @@ impl Company<'_, Store> {
                     return Err(Refusal::new(format!("{given}: answered twice")).into());
                 }
                 let grounds = texts.grounds(given, grounds)?;
+                if let Some(AskedPlace::Point(point)) = head.place_of(given) {
+                    self.answers_point(at.task_id, point, &grounds)
+                        .map_err(|why| Refusal::new(format!("{given}: {why}")))?;
+                }
                 self.clean(&grounds.to_string())?;
                 answers.push(Answered {
                     compared: head.side_of(to).cloned(),
@@ -723,8 +736,9 @@ impl Company<'_, Store> {
         Ok(asked.to_string())
     }
 
-    /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
-    /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
+    /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them, never the author: about
+    /// calls and lints the security auditor where a review group is the auditor's alone, else a developer; about points
+    /// the role [`PointJudge::point_judge`] names, else that same one. The verdict records its
     /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
     /// live head; `linted` gives what the lints say of it, asked for the one that judges alone.
     pub fn weigh(
@@ -763,7 +777,10 @@ impl Company<'_, Store> {
         linted: impl FnOnce() -> Option<Linted>,
         questions: &Questions,
     ) -> Result<Weighed, CompanyError> {
-        if questions.calls.is_none() && !questions.lints.ask() {
+        if questions.calls.is_none()
+            && !questions.lints.ask()
+            && questions.owner_points().is_none()
+        {
             return Ok(Weighed::default());
         }
         let (Some(pr), Some(sha)) = (asked.subject.pull_request(), asked.sha) else {
@@ -790,17 +807,38 @@ impl Company<'_, Store> {
             };
         }
         let judge = judge_of(&live.required);
+        let points_judge = task.point_judge(pr, &live.required).unwrap_or(judge);
         let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
-        if reviewer.role.as_str() != judge
-            || author.is_none_or(|author| *author == reviewer.member)
-        {
+        let is_author = author.is_none_or(|author| *author == reviewer.member);
+        let judge_of_set = |set: &SetName| match *set == SetName::points() {
+            true => points_judge,
+            false => judge,
+        };
+        let is_asked = |set: &SetName| match *set == SetName::points() {
+            true => questions.owner_points().is_some(),
+            false => questions.calls.is_some() || questions.lints.ask(),
+        };
+        let judges = |set: &SetName| {
+            !is_author && is_asked(set) && reviewer.role.as_str() == judge_of_set(set)
+        };
+        if !judges(&SetName::calls()) && !judges(&SetName::points()) {
+            let by_set = [
+                (SetName::calls(), "calls and lints"),
+                (SetName::points(), "points"),
+            ];
+            let judged: Vec<String> = by_set
+                .iter()
+                .filter(|(set, _)| is_asked(set))
+                .map(|(set, of)| {
+                    format!(
+                        "the {} judges the author's answers about {of}",
+                        called(judge_of_set(set))
+                    )
+                })
+                .collect();
             return match given {
                 [] => Ok(Weighed::default()),
-                _ => Err(Refusal::new(format!(
-                    "answers: the {} judges the author's answers",
-                    called(judge)
-                ))
-                .into()),
+                _ => Err(Refusal::new(format!("answers: {}", judged.join("; "))).into()),
             };
         }
         let linted = linted();
@@ -832,6 +870,14 @@ impl Company<'_, Store> {
                 .into());
             };
             let (of, standing) = head.named(given).map_err(Refusal::new)?;
+            if !judges(&of.set) {
+                return Err(Refusal::new(format!(
+                    "{given}: the {} judges the author's answers about {}",
+                    called(judge_of_set(&of.set)),
+                    of.set
+                ))
+                .into());
+            }
             if *standing == Standing::Open {
                 return Err(Refusal::new(format!(
                     "{given}: the author has not answered it"
@@ -891,11 +937,14 @@ impl Company<'_, Store> {
                 names.join(", ")
             ));
         }
-        let holds =
-            |question: &Question| questions.holds(&question.set, &question.question);
+        // A reviewer's approve waits for the answers it judges alone.
+        let holds = |question: &Question| {
+            judges(&question.set) && questions.holds(&question.set, &question.question)
+        };
         let held = head.waits(holds);
         let is_held = held.is_some();
-        let Some(waits) = held.or_else(|| head.waits(Question::is_judged)) else {
+        let ours = |question: &Question| judges(&question.set) && question.is_judged();
+        let Some(waits) = held.or_else(|| head.waits(ours)) else {
             return Ok(weighed);
         };
         let author = author.map(String::as_str).unwrap_or_default();

@@ -52,6 +52,7 @@ mod asking;
 mod bonded;
 mod given;
 mod linted;
+mod pointed;
 mod traces;
 mod uses;
 mod ways;
@@ -88,6 +89,8 @@ pub use linted::{
     LintCount,
     LintCounts,
 };
+pub use pointed::OwnerPoint;
+pub(crate) use pointed::PointJudge;
 use traces::{
     TraceAnswered,
     Traced,
@@ -136,6 +139,11 @@ impl SetName {
     /// The set asked once for each other side of a bond of the change's rows.
     pub(crate) fn bonds() -> SetName {
         SetName("bonds".to_owned())
+    }
+
+    /// The set asked once for each point of the owner that a row of the change builds.
+    pub(crate) fn points() -> SetName {
+        SetName("points".to_owned())
     }
 
     /// The set asked once for each place that a lint finds: its questions have the lints' names.
@@ -342,6 +350,8 @@ pub enum AskedPlace {
     Way(AskedWay),
     /// The other side of a bond, tried before a line for the same reason.
     Bond(AskedBond),
+    /// A point of the owner that a row of the change builds, tried before a line for the same reason.
+    Point(OwnerPoint),
     /// A line.
     Line(AskedLine),
     /// The whole change.
@@ -398,6 +408,7 @@ impl AskedPlace {
         match self {
             AskedPlace::Way(way) => PlaceId::Line(way.id().clone()),
             AskedPlace::Bond(bond) => PlaceId::Line(bond.id().clone()),
+            AskedPlace::Point(point) => PlaceId::Line(point.id().clone()),
             AskedPlace::Line(line) => PlaceId::Line(line.id.clone()),
             AskedPlace::Change { .. } => PlaceId::Change,
         }
@@ -406,7 +417,10 @@ impl AskedPlace {
     /// The lines it keeps of those that put the change in its scopes.
     fn touched(&self) -> &[TouchedLine] {
         match self {
-            AskedPlace::Way(_) | AskedPlace::Bond(_) | AskedPlace::Line(_) => &[],
+            AskedPlace::Way(_)
+            | AskedPlace::Bond(_)
+            | AskedPlace::Point(_)
+            | AskedPlace::Line(_) => &[],
             AskedPlace::Change { touched, .. } => touched,
         }
     }
@@ -424,6 +438,7 @@ impl fmt::Display for AskedPlace {
         match self {
             AskedPlace::Way(way) => way.fmt(f),
             AskedPlace::Bond(bond) => bond.fmt(f),
+            AskedPlace::Point(point) => point.fmt(f),
             AskedPlace::Line(AskedLine { id, of, line, says }) => match says {
                 Some(says) => write!(f, "{}:{line} {says}", id.file),
                 None => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
@@ -487,7 +502,7 @@ struct Question {
 impl Question {
     /// Whether a reviewer judges its answer.
     fn is_judged(&self) -> bool {
-        [SetName::calls(), SetName::lints()].contains(&self.set)
+        [SetName::calls(), SetName::lints(), SetName::points()].contains(&self.set)
     }
 }
 
@@ -874,6 +889,12 @@ impl AskedHead {
         }
         let unjudged = within(|standing| matches!(standing, Standing::Answered(_)));
         (!unjudged.is_empty()).then_some(Waiting::Unjudged(unjudged))
+    }
+
+    /// The place `given` names by its number; none where this head has no such one.
+    fn place_of(&self, given: &Given) -> Option<&AskedPlace> {
+        let at = given.place.checked_sub(1)?;
+        self.points.get(at).map(|(place, _)| place)
     }
 
     /// The question `given` names by the number of its place; refused where this head asks no such one.
