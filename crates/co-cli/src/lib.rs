@@ -718,7 +718,9 @@ pub enum Area {
     /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
     Timeout(TimeoutArgs),
     /// Starts Claude Code with the arguments given, signed in as every claude that co starts, by `[claude]` in
-    /// `company.toml`.
+    /// `company.toml`. In the company's checkout or a worktree of it, it reads the user's settings and the main checkout's,
+    /// as a member that co wakes does: not the folder's own settings, `CLAUDE.md`, skills and agents. Give `--settings` or
+    /// `--setting-sources` to choose others.
     Claude(ClaudeArgs),
     /// `hook`: Claude Code's hooks into co.
     #[command(flatten)]

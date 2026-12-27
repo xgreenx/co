@@ -47,6 +47,7 @@ fn row(session: &str, state: Presence) -> StaffRow {
         unread: 0,
         woke: None,
         limits: Vec::new(),
+        older_settings: false,
     }
 }
 
