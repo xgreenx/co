@@ -248,6 +248,17 @@ pub struct CrowdAsk {
     pub unbuilt: bool,
 }
 
+impl CrowdAsk {
+    /// The change that has no request yet.
+    fn change(&self) -> Change<'_> {
+        Change {
+            own: None,
+            files: &self.files,
+            text: &self.text,
+        }
+    }
+}
+
 /// How a draft in line stands before it is marked ready.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stands {
@@ -723,10 +734,10 @@ impl<G: GitHub> Crowd<G> {
         &self,
         asking: &Asking,
         ask: &CrowdAsk,
-        change: &Change<'_>,
         open: &[OpenPull],
         few: &Few,
     ) -> Result<Option<String>, PassError> {
+        let change = &ask.change();
         if change.alone() {
             return Ok(None);
         }
@@ -795,14 +806,7 @@ impl<G: GitHub> Crowd<G> {
         let open = self.changes(&ask.repo, now)?;
         self.let_go(&ask.repo, &open, now)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
-        let change = own.map_or(
-            Change {
-                own: None,
-                files: &ask.files,
-                text: &ask.text,
-            },
-            OpenPull::change,
-        );
+        let change = own.map_or(ask.change(), OpenPull::change);
         if let Some(tip) = &ask.tip {
             let mends = || {
                 let named = change.mends()?;
@@ -838,7 +842,7 @@ impl<G: GitHub> Crowd<G> {
         })?;
         if ask.own.is_none()
             && (free || ask.draft)
-            && let Some(why) = self.sent_into(asking, ask, &change, &open, &few)?
+            && let Some(why) = self.sent_into(asking, ask, &open, &few)?
         {
             return Ok(Some(why));
         }
