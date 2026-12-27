@@ -157,6 +157,30 @@ jobs:
             target
           key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/macos.yml') }}
 
+      - name: Restore our clippy
+        # It is built once for each change of it, by main, and a request takes main's.
+        id: clippy-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: co-clippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clippy/**', 'crates/co-facts/**') }}
+
+      - name: Build our clippy
+        # It links the compiler itself, whose parts the toolchain leaves out.
+        if: steps.clippy-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
+          sh clippy/fetch.sh 1.100.1
+          cd clippy/1.100.1
+          cargo build --release --locked
+
+      - name: Save our clippy
+        if: github.ref == 'refs/heads/main' && steps.clippy-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
+
       - name: ${{ matrix.name }}
         run: |
           # The tests commit, and a runner has no git identity.
