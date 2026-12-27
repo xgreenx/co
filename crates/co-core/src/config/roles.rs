@@ -36,8 +36,8 @@ pub(crate) enum BadRoles {
     Name(#[from] BadRoleName),
     /// A size that Claude Code does not take.
     #[error(
-        "`compact_at` of `[common]` is {0}: Claude Code takes {} tokens or more",
-        Compaction::LEAST
+        "`compact_at` of `[common]` is {0}: Claude Code takes {least} tokens or more",
+        least = Compaction::LEAST
     )]
     Small(u64),
     /// A role's own number, with none for the others.
