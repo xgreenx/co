@@ -8,9 +8,6 @@ roles = [
 ]
 peer_review = "reviewer"
 
-[store]
-writer = "~/company"
-
 [threads]
 refuse = ["made-up-key-[A-Za-z0-9]{36,}", "ghp_[A-Za-z0-9]{36,}", "AKIA[0-9A-Z]{16}", "sk-[A-Za-z0-9]{32,}"]
 

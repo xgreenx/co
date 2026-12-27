@@ -236,15 +236,17 @@ impl Store {
         &self.read
     }
 
-    /// The company's store, `.tasks/` in the main checkout `main`, written from the checkout the approvals name.
+    /// The company's store, `.tasks/` in the main checkout `main`, written from the checkout the approvals name, else from
+    /// `main` itself.
     pub fn company(
         main: &Path,
         approvals: &Approvals,
         process: impl CommandRunner + Send + Sync + 'static,
     ) -> Store {
+        let writer = approvals.writer.clone().unwrap_or_else(|| main.to_owned());
         Store::branch(
             Store::company_folder(main),
-            Writers::Only(approvals.writer.clone()),
+            Writers::Only(Some(writer)),
             process,
         )
     }
