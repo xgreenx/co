@@ -469,6 +469,9 @@ impl Build<'_> {
             ours.map(|ours| *file = ours).is_some()
         };
         facts.left_out.retain_mut(|item| within(&mut item.file));
+        facts.finds.retain_mut(|find| within(&mut find.file));
+        facts.stored.retain_mut(|of| within(&mut of.file));
+        facts.runs.retain_mut(|run| within(&mut run.file));
         // What a build script writes stands in no file of the repository.
         let items = mem::take(&mut facts.items);
         for mut item in items {

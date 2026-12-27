@@ -11,7 +11,7 @@ use serde::{
 use std::collections::HashMap;
 
 /// The number of the form below, raised with each change of it.
-pub const FORM: u32 = 1;
+pub const FORM: u32 = 2;
 /// The ending of the file, which stands beside what the compiler made of the crate.
 pub const ENDING: &str = "facts";
 
@@ -30,6 +30,79 @@ pub struct Facts {
     pub items: Vec<Item>,
     /// What its files hold and it leaves out: code for another system, for tests, or under a feature that is off.
     pub left_out: Vec<LeftOut>,
+    /// What the lints find that need to see one crate alone.
+    pub finds: Vec<Find>,
+    /// The types of its program that serde writes and reads.
+    pub stored: Vec<Stored>,
+    /// The code of its files in pieces, those that follow one another in one list.
+    pub runs: Vec<Run>,
+}
+
+/// A place that a lint asks about.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Find {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// The line, from 1.
+    pub line: u32,
+    /// The lint's name.
+    pub lint: String,
+    /// What it is known by in its file where its line moves.
+    pub key: String,
+    /// One sentence that says what was found.
+    pub says: String,
+}
+
+/// A type that serde writes and reads.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Stored {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// Its path from its crate's name on.
+    pub path: String,
+    /// Whether it refuses a field that it does not know.
+    pub strict: bool,
+    /// Whether it reads a kind that it does not know.
+    pub takes_any_kind: bool,
+    /// Its fields.
+    pub fields: Vec<StoredField>,
+    /// Each of its kinds, with the line.
+    pub kinds: Vec<(String, u32)>,
+}
+
+/// A field that serde writes and reads.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct StoredField {
+    /// Its name, or its number where it has none.
+    pub name: String,
+    /// The kind it belongs to.
+    pub kind: Option<String>,
+    /// Its line, from 1.
+    pub line: u32,
+    /// Whether the type does not read without it.
+    pub required: bool,
+}
+
+/// Statements, or items, that follow one another in one list.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Run {
+    /// The file, as the compiler was given it.
+    pub file: String,
+    /// They, in their order.
+    pub pieces: Vec<Piece>,
+}
+
+/// A statement or an item, by its words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Piece {
+    /// Its first line, from 1.
+    pub first: u32,
+    /// Its last line.
+    pub last: u32,
+    /// How many words it has.
+    pub words: u32,
+    /// What two pieces of the same words have in common.
+    pub mark: u64,
 }
 
 /// An item that the compiler left out.
@@ -74,6 +147,9 @@ pub struct Item {
     pub implements: Option<u32>,
     /// Whom it uses, each once for each line.
     pub uses: Vec<Use>,
+    /// Whom each of its loops over items calls for one of them: not what a loop inside it calls, nor what it starts to run
+    /// beside it. A loop whose number of items the code says is none.
+    pub loops: Vec<Vec<Use>>,
 }
 
 /// A variant of an enum.

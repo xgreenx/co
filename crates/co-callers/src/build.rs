@@ -11,13 +11,17 @@ use crate::{
         Door,
         Doors,
     },
-    facts::Joined,
+    facts::{
+        Crates,
+        Joined,
+    },
     index::{
         Call,
         How,
         Index,
         Item,
     },
+    lints::Lints,
     page::Page,
     rules::Rules,
     scip::{
@@ -178,7 +182,8 @@ impl Index {
             }
             Some(rules) => rules?,
         };
-        let joined = Joined::of(&compiled.facts, &compiled.packages);
+        let known = Crates::of(&compiled.facts, &compiled.packages);
+        let joined = Joined::of(&compiled.facts, &known);
         let mut index = Index::build(
             commit,
             joined.documents(),
@@ -203,6 +208,7 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
+        index.lints = Some(Lints::of(&compiled.facts, &known));
         index.outside = Some(compiled.outside.clone());
         index.gaps.extend(compiled.written.first().map(|name| {
             format!(
@@ -260,6 +266,7 @@ impl Index {
             test_modules: code.tests.modules,
             gaps: Vec::new(),
             outside: None,
+            lints: None,
             source: Source::Run,
         }
     }

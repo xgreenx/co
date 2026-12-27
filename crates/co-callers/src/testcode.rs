@@ -90,10 +90,15 @@ impl<'t> TestCode<'t> {
                 .is_some_and(|marked| marked.iter().any(|lines| lines.contains(&line)))
     }
 
+    /// Whether `file` stands beside the program's own, in a folder of tests.
+    pub(crate) fn is_beside(file: &str) -> bool {
+        file.split('/')
+            .any(|part| matches!(part, "tests" | "benches" | "examples"))
+    }
+
     /// Whether all of `file` does.
     pub(crate) fn is_file(&self, file: &str) -> bool {
-        let beside = |part: &str| matches!(part, "tests" | "benches" | "examples");
-        file.split('/').any(beside)
+        TestCode::is_beside(file)
             || file.contains(".spec.")
             || self.modules.iter().any(|module| {
                 let rest = file.strip_prefix(module.as_str());

@@ -36,7 +36,7 @@ use tempfile::TempDir;
 
 use crate::Told as _;
 
-type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 const LEND: &str = "mod inner;
 pub use inner::Cup;
@@ -522,19 +522,24 @@ impl Written for Path {
 }
 
 /// The program in a clone, with the folder of its build.
-struct Program {
+pub(crate) struct Program {
     clone: TempDir,
     kept: TempDir,
 }
 
 impl Program {
     fn new() -> Outcome<Program> {
+        Program::of(&FILES)
+    }
+
+    /// That of `files`, each with its text.
+    pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Program> {
         let program = Program {
             clone: tempfile::tempdir()?,
             kept: tempfile::tempdir()?,
         };
         program.clone.path().init("main");
-        for (file, text) in FILES {
+        for (file, text) in files {
             program.write(file, text)?;
         }
         program.lock()?;
@@ -550,7 +555,7 @@ impl Program {
         self.clone.path().join(folder).lock()
     }
 
-    fn write(&self, file: &str, text: &str) -> Outcome {
+    pub(crate) fn write(&self, file: &str, text: &str) -> Outcome {
         self.clone.path().put(file, text)
     }
 
@@ -609,7 +614,7 @@ impl Program {
     }
 
     /// The index of the clone as it is now.
-    fn indexed(&self) -> Outcome<Index> {
+    pub(crate) fn indexed(&self) -> Outcome<Index> {
         let commit = self.clone.path().commit_all("the program");
         let made = self.compile(&commit)?;
         let lists: Vec<_> = fs::read_dir(self.kept.path())?

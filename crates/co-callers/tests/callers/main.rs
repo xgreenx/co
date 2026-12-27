@@ -6,6 +6,7 @@ mod compiled;
 mod doors;
 #[cfg(target_os = "macos")]
 mod fence;
+mod lints;
 mod newcode;
 mod page;
 mod uncalled;
@@ -625,7 +626,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
     }
     let folder = state.path().join("indexes/a/post");
     let file = |commit: &Sha| {
-        let path = folder.join(format!("{commit}.2.gz"));
+        let path = folder.join(format!("{commit}.3.gz"));
         std::fs::File::options()
             .write(true)
             .open(path)
@@ -665,7 +666,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
     }
     let branches = folder.join("branches");
     std::fs::create_dir(&branches).expect("a folder");
-    std::fs::write(branches.join("one.2.gz"), "of a branch").expect("written");
+    std::fs::write(branches.join("one.3.gz"), "of a branch").expect("written");
     shelf
         .keep(&post.indexed(newest, &scip()).expect("an index"))
         .expect("kept");
@@ -681,7 +682,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
     kept.sort_unstable();
     let mut last: Vec<String> = commits[4..]
         .iter()
-        .map(|commit| format!("{commit}.2.gz"))
+        .map(|commit| format!("{commit}.3.gz"))
         .collect();
     last.sort_unstable();
     assert_eq!(kept, last);

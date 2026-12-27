@@ -4,6 +4,7 @@ use crate::{
     Kind,
     Place,
     Source,
+    lints::Lints,
 };
 use co_core::Sha;
 use serde::{
@@ -19,7 +20,7 @@ use std::{
 };
 
 /// The number of the form below, raised with each change of a field: a file of another form is passed over.
-pub(crate) const FORM: u32 = 2;
+pub(crate) const FORM: u32 = 3;
 
 /// Who calls whom at one commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +42,9 @@ pub struct Index {
     /// None where nothing was compiled.
     #[serde(default)]
     pub(crate) outside: Option<BTreeMap<String, String>>,
+    /// What the lints find in its Rust code; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) lints: Option<Lints>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,

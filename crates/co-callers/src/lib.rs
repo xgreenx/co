@@ -24,6 +24,7 @@ mod fence;
 mod fenced;
 mod graph;
 mod index;
+mod lints;
 mod names;
 mod page;
 mod reaches;
@@ -44,6 +45,7 @@ mod workspaces;
 pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 
 pub use build::BuildError;
+pub use co_facts::Find;
 pub use compiled::{
     Build,
     CompileError,

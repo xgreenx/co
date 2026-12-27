@@ -48,7 +48,7 @@ struct Name {
 const CLAP: [&str; 2] = ["Parser", "Subcommand"];
 
 /// The last name of a path.
-fn last(path: &str) -> &str {
+pub(crate) fn last(path: &str) -> &str {
     // What the name is generic over stands behind it.
     let path = path.strip_suffix('>').map_or(path, |path| {
         let mut depth = 1_u32;
@@ -69,13 +69,13 @@ fn last(path: &str) -> &str {
 }
 
 /// The crate that a path begins in: `<co_core::at::At as core::fmt::Display>::fmt` stands in the type's.
-fn library(path: &str) -> &str {
+pub(crate) fn crate_of(path: &str) -> &str {
     let path = path.trim_start_matches(['<', '&', '[', '(']);
     path.split("::").next().unwrap_or(path)
 }
 
 /// The crates of a repository and the symbols of their items.
-struct Crates<'c> {
+pub(crate) struct Crates<'c> {
     /// The package of each crate of another repository, by the crate's name.
     packages: &'c BTreeMap<String, String>,
     /// The symbol of each item, by its path, of each crate.
@@ -85,7 +85,7 @@ struct Crates<'c> {
 }
 
 impl<'c> Crates<'c> {
-    fn of(
+    pub(crate) fn of(
         crates: &'c BTreeMap<Target, Vec<Facts>>,
         packages: &'c BTreeMap<String, String>,
     ) -> Crates<'c> {
@@ -118,12 +118,12 @@ impl<'c> Crates<'c> {
     }
 
     /// The symbol of what the crate `number` calls `path`; none for a type of another repository.
-    fn symbol(&self, number: usize, path: &str, how: How) -> Option<String> {
+    pub(crate) fn symbol(&self, number: usize, path: &str, how: How) -> Option<String> {
         let own = self.own.get(number).and_then(|own| own.get(path));
         if let Some(symbol) = own.or_else(|| self.shared.get(path)) {
             return Some(symbol.clone());
         }
-        let library = library(path);
+        let library = crate_of(path);
         // Cargo names no package for the standard library.
         let package = self.packages.get(library).map_or(library, String::as_str);
         let called = matches!(how, How::Named | How::Trait);
@@ -133,7 +133,7 @@ impl<'c> Crates<'c> {
 
 impl Target {
     /// The symbol of `item`, in the form of [`crate::symbol::Symbol`].
-    fn symbol(&self, item: &Item) -> String {
+    pub(crate) fn symbol(&self, item: &Item) -> String {
         format!(
             "rust-analyzer cargo {} {} {}",
             self.package, self.name, item.place
@@ -145,14 +145,13 @@ impl Joined {
     /// The code of `crates`, each with what the compiler said of it: once, and once more with its own tests.
     pub(crate) fn of(
         crates: &BTreeMap<Target, Vec<Facts>>,
-        packages: &BTreeMap<String, String>,
+        known: &Crates<'_>,
     ) -> Joined {
-        let known = Crates::of(crates, packages);
         let mut joined = Joined::default();
         for (number, (target, compiled)) in crates.iter().enumerate() {
             for facts in compiled {
                 for item in &facts.items {
-                    joined.take(&known, (number, target), facts, item);
+                    joined.take(known, (number, target), facts, item);
                 }
             }
         }
@@ -178,7 +177,7 @@ impl Joined {
             defines: Some((variant.first, variant.last)),
         }));
         let derives = item.derives.iter().filter_map(|number| facts.path(*number));
-        for derived in derives.filter(|path| library(path).starts_with("clap")) {
+        for derived in derives.filter(|path| crate_of(path).starts_with("clap")) {
             if CLAP.contains(&last(derived)) {
                 names.insert(Name {
                     line: item.line,

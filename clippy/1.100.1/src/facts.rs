@@ -26,6 +26,7 @@ use co_facts::{
 };
 use rustc_hir::{
     Attribute,
+    BodyId,
     Expr,
     ExprKind,
     HirId,
@@ -81,12 +82,27 @@ use rustc_span::{
     hygiene::AstPass,
 };
 
-use crate::leftout::Written as _;
+use crate::{
+    loops::{
+        Loops,
+        Repeats as _,
+    },
+    lints::Lints as _,
+    written::Reading as _,
+};
 
-/// The crates of the standard library, of whose items a use is told of [`STARTS`] alone.
+/// The crates of the standard library, of whose items a use is told of [`TOLD`] alone.
 const STANDARD: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
-/// Starts a thread, at which a part of a program begins.
-const STARTS: &str = "std::thread::functions::spawn";
+/// What the facts tell of the standard library: what starts a thread, at which a part of a program begins, and what asks
+/// another program.
+const TOLD: [&str; 6] = [
+    "std::net::tcp::TcpStream::connect",
+    "std::os::unix::net::stream::UnixStream::connect",
+    "std::process::Command::output",
+    "std::process::Command::spawn",
+    "std::process::Command::status",
+    "std::thread::functions::spawn",
+];
 
 /// The compiler's answers to whom an item uses.
 pub(crate) trait Reads<'tcx> {
@@ -129,10 +145,27 @@ pub(crate) trait Reads<'tcx> {
 
 /// A use whose path stands in it.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Used {
+pub(crate) struct Used {
     path: String,
     line: u32,
-    how: How,
+    pub(crate) how: How,
+}
+
+/// The uses of one item or loop.
+trait Uses {
+    /// They, with the number of each path in `paths`.
+    fn told(self, paths: &mut Paths) -> Vec<Use>;
+}
+
+impl Uses for BTreeSet<Used> {
+    fn told(self, paths: &mut Paths) -> Vec<Use> {
+        let uses = self.into_iter().map(|used| Use {
+            path: paths.number(used.path),
+            line: used.line,
+            how: used.how,
+        });
+        uses.collect()
+    }
 }
 
 /// What `kind` is in the facts; none for what is no item there.
@@ -156,6 +189,7 @@ fn kind_of(kind: DefKind) -> Option<Kind> {
 impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
     fn leave_facts(self) -> io::Result<()> {
         let mut uses: HashMap<LocalDefId, BTreeSet<Used>> = HashMap::new();
+        let mut loops: HashMap<LocalDefId, Vec<BTreeSet<Used>>> = HashMap::new();
         for owner in self.hir_body_owners() {
             let Some(item) = self
                 .item_of(owner)
@@ -163,16 +197,18 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             else {
                 continue;
             };
-            let mut body = Body {
-                tcx: self,
-                typeck: self.typeck(owner),
-                env: TypingEnv::post_analysis(self, owner),
-                expanded: HashSet::new(),
-                held: BTreeMap::new(),
-                uses: uses.entry(item).or_default(),
-            };
+            let mut body = Body::of(self, owner, Runs::Once, uses.entry(item).or_default());
             body.visit_body(self.hir_body_owned_by(owner));
             body.end();
+            if !is_in_test(self, self.local_def_id_to_hir_id(item)) {
+                let mut walk = Loops {
+                    tcx: self,
+                    typeck: self.typeck(owner),
+                    owner,
+                    found: loops.entry(item).or_default(),
+                };
+                walk.visit_body(self.hir_body_owned_by(owner));
+            }
         }
         self.hir_walk_toplevel_module(&mut Aliases {
             tcx: self,
@@ -218,14 +254,13 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
                     .and_then(|item| item.trait_item_def_id())
                     .filter(|of| *of != id.to_def_id())
                     .map(|of| paths.number(self.path_of(of))),
-                uses: uses
+                loops: loops
+                    .remove(&id)
+                    .unwrap_or_default()
                     .into_iter()
-                    .map(|used| Use {
-                        path: paths.number(used.path),
-                        line: used.line,
-                        how: used.how,
-                    })
+                    .map(|calls| calls.told(&mut paths))
                     .collect(),
+                uses: uses.told(&mut paths),
             });
         }
         items.sort_unstable();
@@ -233,13 +268,19 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             .iter()
             .map(|item| (item.file.as_str(), item.line))
             .collect();
-        let left_out = self.left_out(&known);
+        let written = self.written();
+        let left_out = written.left_out(&known);
+        let mut finds = self.free_functions(&written);
+        finds.extend(written.finds);
         let facts = Facts {
             form: FORM,
             name: self.crate_name(LOCAL_CRATE).to_string(),
             compiler: self.sess.cfg_version.to_owned(),
             paths: paths.into(),
             left_out,
+            finds,
+            stored: self.stored(),
+            runs: written.runs,
             items,
         };
         let path = self.output_filenames(()).with_extension(ENDING);
@@ -587,8 +628,18 @@ impl<'tcx> Visitor<'tcx> for Aliases<'_, 'tcx> {
     }
 }
 
+/// How often a piece of code runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Runs {
+    /// As often as the item it belongs to.
+    Once,
+    /// For each item of a loop: what a loop inside it runs is that loop's, and what it starts to run beside it runs apart.
+    ForEach,
+}
+
 /// A piece of code being read.
-struct Body<'b, 'tcx> {
+pub(crate) struct Body<'b, 'tcx> {
+    runs: Runs,
     tcx: TyCtxt<'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
     env: TypingEnv<'tcx>,
@@ -599,9 +650,22 @@ struct Body<'b, 'tcx> {
     uses: &'b mut BTreeSet<Used>,
 }
 
-impl<'tcx> Body<'_, 'tcx> {
+impl<'b, 'tcx> Body<'b, 'tcx> {
+    /// A piece of what `owner` holds, which has to be walked.
+    pub(crate) fn of(tcx: TyCtxt<'tcx>, owner: LocalDefId, runs: Runs, uses: &'b mut BTreeSet<Used>) -> Self {
+        Body {
+            runs,
+            tcx,
+            typeck: tcx.typeck(owner),
+            env: TypingEnv::post_analysis(tcx, owner),
+            expanded: HashSet::new(),
+            held: BTreeMap::new(),
+            uses,
+        }
+    }
+
     /// Takes in the types of its values.
-    fn end(self) {
+    pub(crate) fn end(self) {
         self.uses
             .extend(self.held.into_iter().map(|(path, line)| Used {
                 path,
@@ -617,7 +681,7 @@ impl<'tcx> Body<'_, 'tcx> {
             return;
         };
         let path = self.tcx.path_of(id);
-        if !self.tcx.is_standard(id) || path == STARTS {
+        if !self.tcx.is_standard(id) || TOLD.contains(&path.as_str()) {
             self.uses.insert(Used {
                 path,
                 line: self.tcx.lines(span).1,
@@ -769,7 +833,23 @@ impl<'tcx> Body<'_, 'tcx> {
 }
 
 impl<'tcx> Visitor<'tcx> for Body<'_, 'tcx> {
+    fn visit_nested_body(&mut self, id: BodyId) {
+        // A closure of an item is read by itself. A constant has types of its own.
+        let owner = self.tcx.hir_body_owner_def_id(id);
+        if self.runs == Runs::ForEach && self.tcx.def_kind(owner) == DefKind::Closure {
+            self.visit_body(self.tcx.hir_body(id));
+        }
+    }
+
     fn visit_expr(&mut self, expr: &'tcx Expr<'tcx>) {
+        if self.runs == Runs::ForEach {
+            if expr.waits() {
+                return;
+            }
+            if let Some([over, _]) = expr.each_item(self.typeck, self.tcx) {
+                return self.visit_expr(over);
+            }
+        }
         let of = self.typeck.expr_ty(expr);
         self.hold(of, expr.span);
         self.expand(expr.span);
@@ -803,7 +883,10 @@ impl<'tcx> Visitor<'tcx> for Body<'_, 'tcx> {
                 }
             }
         }
-        intravisit::walk_expr(self, expr);
+        match (self.runs, expr.starts_beside(self.typeck, self.tcx)) {
+            (Runs::ForEach, Some(on)) => on.into_iter().for_each(|on| self.visit_expr(on)),
+            _ => intravisit::walk_expr(self, expr),
+        }
     }
 
     fn visit_pat(&mut self, pat: &'tcx Pat<'tcx>) {
