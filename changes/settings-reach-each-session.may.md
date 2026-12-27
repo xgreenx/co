@@ -1,0 +1,1 @@
+- **`co settings stamp` writes into `.claude/settings.json` a stamp of the file itself,** `CO_SETTINGS` in its `env`, and `co settings check` refuses one that does not fit. Add `"CO_SETTINGS": ""` to `env` first; without it the check only says that nobody sees which session runs with older settings.

@@ -598,6 +598,51 @@ fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook()
     Ok(())
 }
 
+/// A session says by the stamp which settings it runs with, so a change of the file without a new stamp is refused. Breaks:
+/// sum the stamp too, and none ever fits; or write the file anew and lose how it is laid out.
+#[test]
+fn the_settings_hold_the_stamp_that_fits_them() -> Outcome {
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join(".claude/settings.json");
+    let stamp = |checkout: &Checkout| -> Result<Output, Box<dyn Error>> {
+        Ok(
+            Command::new(Installed::with(&settings("office"))?.program()?)
+                .args(["settings", "stamp"])
+                .arg(checkout.0.path())
+                .env("HOME", checkout.1.path())
+                .output()?,
+        )
+    };
+    let bare = fs::read_to_string(&file)?;
+    assert!(checkout.said()?.contains("`env` has no `CO_SETTINGS`"));
+    let none = stamp(&checkout)?;
+    let said = String::from_utf8(none.stderr)?;
+    assert!(
+        said.contains("no place for the stamp"),
+        "{}: {said}",
+        none.status
+    );
+
+    let placed = bare.replacen('{', r#"{"env": {"CO_SETTINGS": ""},"#, 1);
+    fs::write(&file, &placed)?;
+    let [fault] = checkout
+        .faults()?
+        .try_into()
+        .map_err(|all| format!("{all:?}"))?;
+    assert!(fault.contains("`co settings stamp` writes it"), "{fault}");
+    let printed = String::from_utf8(stamp(&checkout)?.stdout)?;
+    let stamped = fs::read_to_string(&file)?;
+    let entry = format!(r#""CO_SETTINGS": "{}""#, printed.trim());
+    assert_eq!(stamped, placed.replacen(r#""CO_SETTINGS": """#, &entry, 1));
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    stamp(&checkout)?;
+    assert_eq!(fs::read_to_string(&file)?, stamped);
+
+    fs::write(&file, stamped.replacen('{', "{ ", 1))?;
+    assert_eq!(checkout.faults()?.len(), 1);
+    Ok(())
+}
+
 /// What co asks of every company. Each is written wrong alone; the break is to leave its question out of `Found::at`.
 #[test]
 fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
