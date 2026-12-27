@@ -16,6 +16,9 @@ use std::{
 /// Set for a build of `main` between two numbers.
 const OF_MAIN: &str = "CO_OF_MAIN";
 
+/// Names the clippy of ours that the program carries, packed by gzip.
+const CLIPPY: &str = "CO_CLIPPY_PACKED";
+
 /// The checkout the crate is built from.
 struct Checkout(PathBuf);
 
@@ -60,6 +63,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ancestors()
         .nth(2)
         .ok_or("the crate stands in no workspace")?;
+    println!("cargo::rerun-if-env-changed={CLIPPY}");
+    let packed = match env::var(CLIPPY) {
+        Ok(packed) => {
+            println!("cargo::rerun-if-changed={packed}");
+            fs::read(&packed).map_err(|error| format!("{CLIPPY}: {packed}: {error}"))?
+        }
+        Err(_) => Vec::new(),
+    };
+    let out = env::var_os("OUT_DIR").ok_or("no OUT_DIR")?;
+    fs::write(Path::new(&out).join("co-clippy.gz"), packed)?;
     println!("cargo::rerun-if-env-changed={OF_MAIN}");
     let of_main = env::var_os(OF_MAIN).is_some();
     let (built_as, commit) = if env::var("PROFILE")? == "release" {

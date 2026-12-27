@@ -1,0 +1,451 @@
+//! What a change brings by the lints. A program is compiled before the change and after it, in one folder, and each test
+//! reads the two indexes.
+
+use crate::compiled::{
+    Outcome,
+    Program,
+};
+use co_callers::Index;
+use std::{
+    collections::BTreeSet,
+    sync::LazyLock,
+};
+
+/// A crate of another repository, by the traits and the derives of the real one.
+const SERDE: &str = "pub use serde_derive::{Deserialize, Serialize};
+
+pub trait Serialize {}
+pub trait Deserialize {}
+";
+
+const SERDE_DERIVE: &str = "use proc_macro::{TokenStream, TokenTree};
+
+fn derived(of: &str, item: TokenStream) -> TokenStream {
+    let mut words = item.into_iter().filter_map(|word| match word {
+        TokenTree::Ident(word) => Some(word.to_string()),
+        _ => None,
+    });
+    words.find(|word| word == \"struct\" || word == \"enum\");
+    let name = words.next().unwrap();
+    let code = format!(\"#[automatically_derived] impl ::serde::{of} for {name} {{}}\");
+    code.parse().unwrap()
+}
+
+#[proc_macro_derive(Serialize, attributes(serde))]
+pub fn serialize(item: TokenStream) -> TokenStream {
+    derived(\"Serialize\", item)
+}
+
+#[proc_macro_derive(Deserialize, attributes(serde))]
+pub fn deserialize(item: TokenStream) -> TokenStream {
+    derived(\"Deserialize\", item)
+}
+";
+
+/// The library beside the program: `heat` starts a program, and `cool` none.
+const OVEN: &str = "use std::process::Command;
+
+pub struct Oven;
+pub struct Bun;
+
+pub trait Heats {
+    fn heat(&self, bun: &Bun) -> bool;
+}
+
+impl Heats for Oven {
+    fn heat(&self, _: &Bun) -> bool {
+        Command::new(\"gas\").status().is_ok()
+    }
+}
+
+pub fn idle() {}
+
+fn size() -> u8 {
+    4
+}
+";
+
+/// What the library loses: `cool` calls `size` before the change alone.
+const COOLED: &str = "
+pub fn cool(_: u8) -> bool {
+    size() > 3
+}
+";
+
+/// What it gets.
+const COOLS: &str = "
+pub fn cool(_: u8) -> bool {
+    true
+}
+
+pub fn lonely() -> u8 {
+    below()
+}
+
+fn below() -> u8 {
+    8
+}
+
+#[must_use]
+#[inline]
+pub fn again(times: u8) -> u8 {
+    if times > 0 { again(times - 1) } else { 0 }
+}
+
+pub fn tested() {}
+
+#[test]
+fn a_test() {
+    tested();
+}
+
+#[unsafe(no_mangle)]
+pub fn handed() {}
+
+#[cfg(feature = \"test-helpers\")]
+pub mod helpers {
+    pub fn helps() {}
+}
+
+pub trait Reads {
+    fn read(&self) -> u8 {
+        1
+    }
+}
+
+impl Reads for Oven {
+    fn read(&self) -> u8 {
+        2
+    }
+}
+";
+
+/// What stands before the change and after it.
+const STOOD: &str = "use oven::{Bun, Heats, Oven, cool};
+
+pub fn stood(oven: &Oven) -> bool {
+    let _ = oven;
+    true
+}
+
+macro_rules! handed {
+    ($name:ident) => {
+        pub fn started() { let _ = $name(&Oven); }
+    };
+}
+";
+
+const BEFORE: &str = "
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Stored {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Strict {
+    pub had: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Kinds {
+    Had,
+}
+
+#[derive(serde::Serialize)]
+pub struct Written {
+    pub had: u8,
+}
+";
+
+const AFTER: &str = "
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Stored {
+    pub had: u8,
+    pub must: u8,
+    pub may: Option<u8>,
+    #[serde(default)]
+    pub spared: u8,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Strict {
+    pub had: u8,
+    pub may: Option<u8>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Kinds {
+    Had,
+    New { with: u8 },
+}
+
+#[derive(serde::Serialize)]
+pub struct Written {
+    pub had: u8,
+    pub must: u8,
+}
+
+pub fn lent(oven: &Oven) -> bool {
+    let _ = oven;
+    true
+}
+
+pub fn makes(_oven: Oven) -> Bun {
+    Bun
+}
+
+pub fn plain(text: &str, all: Vec<Oven>) -> usize {
+    text.len() + all.len()
+}
+
+pub fn any(any: &impl Heats) -> bool {
+    any.heat(&Bun)
+}
+
+pub fn wanted(oven: &Oven) -> bool {
+    lent(oven)
+}
+
+handed!(wanted);
+
+pub fn asks(oven: &dyn Heats, buns: &[Bun]) {
+    for bun in buns {
+        oven.heat(bun);
+    }
+}
+
+pub fn asks_by_a_closure(buns: &[Bun]) -> usize {
+    buns.iter().map(|bun| Oven.heat(bun)).filter(|hot| *hot).count()
+}
+
+pub fn asks_nobody(buns: &[Bun], bun: &Bun) {
+    for _ in buns {
+        Oven.heat(bun);
+    }
+    for _some in 0..3 {
+        Oven.heat(bun);
+    }
+    for bun in [Bun, Bun] {
+        Oven.heat(&bun);
+    }
+    for (at, _bun) in buns.iter().enumerate() {
+        cool(at as u8);
+    }
+    let _ = buns.first().map(|bun| Oven.heat(bun));
+}
+
+pub fn deep(all: &[Vec<Vec<Vec<Vec<u8>>>>]) {
+    for one in all {
+        for one in one {
+            for one in one {
+                for one in one {
+                    for one in one {
+                        cool(*one);
+                    }
+                }
+            }
+        }
+    }
+}
+";
+
+/// Lines that say the same in two files.
+const BLOCK: &str = "    let mut sum = first + 1;
+    sum += second * 2;
+    sum += first * 3 + second;
+    sum -= second * 4 - first;
+    sum += first * 5 + second * 5;
+    sum -= second * 6;
+    sum += first * 7 + second;
+    sum -= second * 8 - first;
+    sum += first * 9;
+    sum -= second * 10;
+";
+
+const MANIFEST: &str =
+    "[package]\nname = \"NAME\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+
+/// The indexes before the change and after it.
+static TWO: LazyLock<[Index; 2]> = LazyLock::new(|| compiled().expect("both compile"));
+
+fn compiled() -> Outcome<[Index; 2]> {
+    let package = |name: &str, more: &str| MANIFEST.replace("NAME", name) + more;
+    let count = |name: &str| {
+        format!("pub fn {name}(first: i64, second: i64) -> i64 {{\n{BLOCK}    sum\n}}\n")
+    };
+    let of = |text: &str| format!("pub mod count;\npub mod more;\n{STOOD}{text}");
+    let program = Program::of(&[
+        (
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"oven\", \"shop\"]\nexclude = [\"serde\", \"serde_derive\"]\nresolver = \"3\"\n",
+        ),
+        (
+            "serde/Cargo.toml",
+            &package(
+                "serde",
+                "[dependencies]\nserde_derive = { path = \"../serde_derive\" }\n",
+            ),
+        ),
+        ("serde/src/lib.rs", SERDE),
+        (
+            "serde_derive/Cargo.toml",
+            &package("serde_derive", "[lib]\nproc-macro = true\n"),
+        ),
+        ("serde_derive/src/lib.rs", SERDE_DERIVE),
+        (
+            "oven/Cargo.toml",
+            &package(
+                "oven",
+                "[features]\ndefault = [\"test-helpers\"]\ntest-helpers = []\n",
+            ),
+        ),
+        ("oven/src/lib.rs", &[OVEN, COOLED].concat()),
+        (
+            "shop/Cargo.toml",
+            &package(
+                "shop",
+                "[dependencies]\noven = { path = \"../oven\" }\nserde = { path = \"../serde\" }\n",
+            ),
+        ),
+        ("shop/src/count.rs", &count("one")),
+        ("shop/src/more.rs", ""),
+        (
+            "shop/src/main.rs",
+            "fn main() {\n    shop::stood(&oven::Oven);\n}\n",
+        ),
+        ("shop/src/lib.rs", &of(BEFORE)),
+    ])?;
+    let before = program.indexed()?;
+    program.write("shop/src/lib.rs", &of(AFTER))?;
+    program.write("shop/src/more.rs", &count("other"))?;
+    program.write("oven/src/lib.rs", &[OVEN, COOLS].concat())?;
+    Ok([before, program.indexed()?])
+}
+
+/// What `lint` finds in the change, a sentence each.
+fn brings(lint: &str) -> Vec<String> {
+    let [before, after] = &*TWO;
+    let touched = BTreeSet::from(["shop/src/lib.rs", "shop/src/more.rs"]);
+    let finds = after
+        .brings(before, &touched)
+        .expect("our clippy made both");
+    let finds = finds.into_iter().filter(|find| find.lint == lint);
+    finds.map(|find| find.says).collect()
+}
+
+/// Breaks: name a function that stood, one that makes a value of another, one that takes plain data or any type, or one that
+/// a macro gets by its name.
+#[test]
+fn a_new_function_that_belongs_on_a_type_is_named() {
+    assert_eq!(
+        brings("free-function"),
+        [
+            "fn lent belongs on Oven: make it a method, or a trait's where the type is another crate's"
+        ]
+    );
+}
+
+/// Breaks: ask about a field that may be missing, about any where the version before takes what it does not know, about a
+/// type that is written alone, or twice about a new kind and its field.
+#[test]
+fn a_change_of_a_stored_form_is_named_by_its_type() {
+    assert_eq!(
+        brings("stored-form"),
+        [
+            "`Stored` got the required field `must`",
+            "`Strict` got the field `may`, which the version before refuses",
+            "`Kinds` got the kind `New`",
+        ]
+    );
+}
+
+/// Breaks: leave out what asks in another crate or by its trait, or a closure that runs for each item; or take a range, a
+/// list in the code, an `Option` or a loop that passes its items over for one.
+#[test]
+fn a_loop_that_asks_for_each_item_is_named_with_the_way_to_what_asks() {
+    assert_eq!(
+        brings("ask-in-loop"),
+        [
+            "a loop in `asks` calls `heat` once for each item, which asks through `Command::status`",
+            "a loop in `asks_by_a_closure` calls `heat` once for each item, which asks through `Command::status`",
+        ]
+    );
+}
+
+/// Breaks: count a block too few or too many, or name the ones inside the outermost.
+#[test]
+fn a_block_that_stands_too_deep_is_named_once() {
+    assert_eq!(
+        brings("nested-deep"),
+        ["a block in `deep` stands more than 5 levels deep"]
+    );
+    assert_eq!(brings("nested-too-deep"), [""; 0]);
+}
+
+/// Breaks: name the block that stood too, or one of fewer lines.
+#[test]
+fn a_block_that_the_change_copies_is_named_with_the_other_one() {
+    assert_eq!(
+        brings("copied-block"),
+        ["11 lines stand at shop/src/count.rs:2 too"]
+    );
+}
+
+/// `size` stands in a file that this names as left alone. Breaks: name `below`, whose caller nobody calls; take a test or
+/// the function itself for a caller; name `idle`, which nobody called before
+/// either, though no program used its library then; read no attribute; or name what a trait
+/// asks for.
+#[test]
+fn what_nothing_outside_tests_calls_is_named() {
+    let [before, after] = &*TWO;
+    let finds = after.brings(before, &BTreeSet::new());
+    let finds = finds.expect("our clippy made both").into_iter();
+    let of_oven = finds.filter(|find| find.file == "oven/src/lib.rs");
+    assert_eq!(
+        of_oven.map(|find| find.says).collect::<Vec<_>>(),
+        [
+            "the change takes the last caller of `size` outside tests",
+            "nothing outside tests calls the new `lonely`",
+            "nothing outside tests calls the new `again`",
+            "nothing outside tests calls the new `tested`",
+        ]
+    );
+}
+
+/// Break: tell what stands in a file that the change leaves alone.
+#[test]
+fn a_file_that_the_change_leaves_alone_brings_nothing() {
+    let [before, after] = &*TWO;
+    let finds = after.brings(before, &BTreeSet::from(["oven/Cargo.toml"]));
+    let mut finds = finds.expect("our clippy made both");
+    finds.retain(|find| find.lint != "no-caller");
+    assert_eq!(finds, []);
+}
+
+/// Breaks: hand on what a lint says at any length, or with signs that move the cursor of who reads it: the build of a
+/// stranger's head writes it.
+#[test]
+fn what_a_lint_says_is_cut() -> Outcome {
+    let index = |finds: &str| {
+        let commit = "a".repeat(40);
+        let text = format!(
+            r#"{{"commit":"{commit}","items":[],
+                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+        );
+        Index::read(text.as_bytes())
+    };
+    let long = "a".repeat(5000);
+    let find = format!(
+        r#"{{"file":"src/lib.rs","line":1,"lint":"free-function","key":"{long}","says":"\u001b[2K\n{long}"}}"#
+    );
+    let finds = index(&find)?.brings(&index("")?, &BTreeSet::from(["src/lib.rs"]));
+    let finds = finds.ok_or("both have lints")?;
+    let [find] = finds.as_slice() else {
+        return Err(format!("one find: {finds:?}").into());
+    };
+    assert_eq!(find.says, format!("[2K{}", "a".repeat(997)));
+    assert_eq!(find.key.len(), 1000);
+    Ok(())
+}

@@ -154,7 +154,7 @@ struct Changed<'f> {
 
 /// A commit whose code has no index of who calls whom.
 struct Unindexed {
-    base: Sha,
+    head: Sha,
     /// Why, where the daemon knows it.
     why: Option<Why>,
 }
@@ -166,7 +166,7 @@ impl fmt::Display for Unindexed {
             None => write!(
                 f,
                 "who calls what you changed is not asked: the code has no index at {} yet. Run this again later.",
-                self.base
+                self.head
             ),
         }
     }
@@ -320,8 +320,8 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
                     why: Some(Why::NoCode),
                     ..
                 }) => None,
-                Some(Answer::NoIndex { base, why }) => {
-                    self.unindexed = Some(Unindexed { base, why });
+                Some(Answer::NoIndex { head, why }) => {
+                    self.unindexed = Some(Unindexed { head, why });
                     None
                 }
                 None => None,

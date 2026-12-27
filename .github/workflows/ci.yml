@@ -59,12 +59,16 @@ jobs:
             os: ubuntu-24.04-arm
             run: |
               cargo "+$NIGHTLY" fmt --all -- --check
-              cargo clippy --locked --all-targets -- -D warnings
+              # The clippy is a workspace of its own.
+              (cd clippy/1.100.1 && cargo "+$NIGHTLY" fmt -- --check)
+              # By our clippy, which refuses a free function that belongs on a type too.
+              clippy/check.sh 1.100.1 --locked --all-targets
               # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
               rustup target add aarch64-apple-darwin
               CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
-                cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
+                clippy/check.sh 1.100.1 --locked --all-targets --target aarch64-apple-darwin
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
+              sh clippy/fetch.sh 1.100.1
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
               python3 -I changes/changes.py > /dev/null
@@ -175,6 +179,31 @@ jobs:
             ~/.cargo/registry/cache
             target
           key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
+
+      - name: Restore our clippy
+        # It is built once for each change of it, by main, and a request takes main's.
+        id: clippy-cache
+        if: matrix.id == 'tests' || matrix.id == 'lints'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: co-clippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clippy/**', 'crates/co-facts/**') }}
+
+      - name: Build our clippy
+        # It links the compiler itself, whose parts the toolchain leaves out.
+        if: (matrix.id == 'tests' || matrix.id == 'lints') && steps.clippy-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
+          sh clippy/fetch.sh 1.100.1
+          cd clippy/1.100.1
+          cargo build --release --locked
+
+      - name: Save our clippy
+        if: matrix.id == 'tests' && github.ref == 'refs/heads/main' && steps.clippy-cache.outputs.cache-hit != 'true' && matrix.part == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
 
       - name: ${{ matrix.name }}
         env:
@@ -313,8 +342,6 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
-              # Fails for a new free function that takes an object first.
-              target/debug/co-lints
               # What a job of the build server makes of its own end, with a stand-in for qemu: a minute of waits.
               [ "$SERVER" = no ] || python3 -I server/end_test.py
               # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.

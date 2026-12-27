@@ -444,7 +444,15 @@ impl VerdictArgs {
         let linted = place.lint_rules().and_then(|rules| match rules.ask() {
             true => {
                 let repo = pr.repo.clone();
-                place.linted_at(&LintAsk { repo, base, head }).map(Some)
+                let pr = Some(pr.clone());
+                place
+                    .linted_at(&LintAsk {
+                        repo,
+                        base,
+                        head,
+                        pr,
+                    })
+                    .map(Some)
             }
             false => Ok(None),
         });

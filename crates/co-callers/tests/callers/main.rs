@@ -6,25 +6,28 @@ mod compiled;
 mod doors;
 #[cfg(target_os = "macos")]
 mod fence;
-mod lists;
-mod newcode;
+mod lints;
+mod opens;
 mod page;
-mod uncalled;
 mod uses;
 
 use co_callers::{
     Answer,
+    Brought,
     BuildError,
     Changed,
     Count,
     Entries,
     Index,
     Kind,
+    MainBranch,
+    NoIndex,
     Shelf,
     Source,
     TraceShelf,
     WIDE,
     Way,
+    Why,
 };
 use co_core::{
     Sha,
@@ -32,15 +35,41 @@ use co_core::{
 };
 use code::{
     LIB,
+    Name,
     Post,
     TESTS,
     scip,
-    scip_with,
 };
-use std::time::{
-    Duration,
-    SystemTime,
+use jiff::Timestamp;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::PathBuf,
+    sync::LazyLock,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
+
+/// The clippy that reads the code of these tests: the one that `TESTED_CLIPPY` names as they are built, else what `cargo build --release`
+/// makes in its folder.
+pub(crate) static CLIPPY: LazyLock<PathBuf> = LazyLock::new(|| {
+    let made = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../clippy/1.100.1/target/release/co-clippy"
+    );
+    let clippy = PathBuf::from(option_env!("TESTED_CLIPPY").unwrap_or(made));
+    assert!(
+        clippy.is_file(),
+        "no clippy at {}. Build it: `rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools`, \
+         `sh clippy/fetch.sh 1.100.1`, then `cargo build --release --locked` in clippy/1.100.1",
+        clippy.display()
+    );
+    clippy
+});
 
 /// A way as a test reads it.
 trait Told {
@@ -146,7 +175,13 @@ fn a_comment_changes_nothing() {
 fn a_new_function_is_reached_from_its_new_callers() {
     let post = Post::new();
     let new = "    fresh();\n}\n\nfn fresh() {\n    fresher();\n}\n\nfn fresher() {\n    8;\n}\n";
-    let changed = post.changed(&[("    1;\n}\n", new)]);
+    let names: &[Name] = &[
+        ("    fresh();", "fresh().", None),
+        ("fn fresh()", "fresh().", Some("fn fresh()")),
+        ("    fresher();", "fresher().", None),
+        ("fn fresher()", "fresher().", Some("fn fresher()")),
+    ];
+    let changed = post.changed_with(&[("    1;\n}\n", new)], names);
     let fresh = changed
         .iter()
         .find(|changed| changed.name == "fresh")
@@ -167,43 +202,24 @@ fn a_new_function_is_reached_from_its_new_callers() {
 }
 
 #[test]
-fn a_word_on_a_new_line_that_many_have_means_none_of_them() {
-    let new = "    self.pass();\n    Drill::pass();\n    Other::pass();\n    1;\n";
-    let drill = (
-        "        deliver();\n    }\n}\n\nfn deliver",
-        "        deliver();\n        8;\n    }\n}\n\nfn deliver",
-    );
-    let changed = Post::new().changed(&[
-        drill,
-        ("fn size() {\n    1;\n", &format!("fn size() {{\n{new}")),
-    ]);
-    let pass = changed
-        .iter()
-        .find(|changed| changed.name == "Drill::pass")
-        .expect("it is told");
-    let ways: Vec<String> = pass.ways.iter().map(Way::told).collect();
-    assert_eq!(
-        ways[1],
-        "Command send: size < checked < deliver < SendArgs::run"
-    );
-    let line = |name: &str| {
-        changed
-            .iter()
-            .find(|changed| changed.name == name)
-            .expect("it is told")
-            .at
-            .line
-    };
-    assert_eq!(pass.ways[1].through[0].at.line, line("size") + 2);
-}
-
-#[test]
 fn a_new_duty_is_an_entry_point() {
-    let duty = "impl<T: Copy> Duty for Sweep<T> {\n    fn pass() {\n        1;\n    }\n}\n\nfn listed";
-    let (name, ways) = only(Post::new().changed(&[("fn listed", duty)]));
+    let duty = "pub struct Sweep {}\n\nimpl Duty for Sweep {\n    fn pass() {\n        1;\n    }\n}\n\nfn listed";
+    let changed = Post::new().changed_with(
+        &[("fn listed", duty)],
+        &[
+            ("struct Sweep", "Sweep#", Some("pub struct Sweep")),
+            (
+                "    fn pass() {\n        1;",
+                "impl#[Sweep][Duty]pass().",
+                Some("    fn pass() {\n        1;"),
+            ),
+        ],
+    );
+    let pass = changed.iter().find(|one| one.name == "Sweep::pass");
+    let ways = &pass.expect("it is told").ways;
     assert_eq!(
-        (name.as_str(), ways),
-        ("Sweep::pass", vec!["Duty Sweep, untested: ".to_owned()])
+        ways.iter().map(Way::told).collect::<Vec<_>>(),
+        ["Duty Sweep, untested: "]
     );
 }
 
@@ -222,7 +238,11 @@ fn a_call_that_is_taken_out_leads_nowhere() {
 fn the_body_of_each_function_on_a_way_is_told() {
     let post = Post::new();
     let new = "    fresh();\n}\n\n/// New.\n#[inline]\nfn fresh() {\n    8;\n}\n";
-    let changed = post.changed(&[("    1;\n}\n", new)]);
+    let names: &[Name] = &[
+        ("    fresh();", "fresh().", None),
+        ("fn fresh()", "fresh().", Some("/// New.")),
+    ];
+    let changed = post.changed_with(&[("    1;\n}\n", new)], names);
     let fresh = changed
         .iter()
         .find(|changed| changed.name == "fresh")
@@ -251,13 +271,19 @@ fn the_body_of_each_function_on_a_way_is_told() {
 #[test]
 fn a_function_that_moves_and_leaves_its_body_is_one_change() {
     let post = Post::new();
-    let changed = post.changed(&[
-        ("fn checked() {", "fn other() {"),
-        (
-            "fn listed() {",
-            "fn checked() {\n    3;\n}\n\nfn listed() {",
-        ),
-    ]);
+    let changed = post.changed_with(
+        &[
+            ("fn checked() {", "fn other() {"),
+            (
+                "fn listed() {",
+                "fn checked() {\n    3;\n}\n\nfn listed() {",
+            ),
+        ],
+        &[
+            ("fn other()", "other().", Some("fn other()")),
+            ("fn checked()", "checked().", Some("fn checked()")),
+        ],
+    );
     let checked: Vec<&Changed> =
         changed.iter().filter(|one| one.name == "checked").collect();
     let line = post
@@ -275,7 +301,10 @@ fn a_function_that_moves_and_leaves_its_body_is_one_change() {
 fn a_function_that_moves_keeps_its_callers() {
     let body = "fn size() {\n    1;\n}\n\n";
     let moved = format!("{body}fn read_settings");
-    let changed = Post::new().changed(&[(body, ""), ("fn read_settings", &moved)]);
+    let changed = Post::new().changed_with(
+        &[(body, ""), ("fn read_settings", &moved)],
+        &[("fn size()", "size().", Some("fn size()"))],
+    );
     let (name, ways) = only(changed);
     assert_eq!(name, "size");
     assert_eq!(ways[0], "Command send: checked < deliver < SendArgs::run");
@@ -310,15 +339,15 @@ fn the_places_are_those_of_the_head() {
 }
 
 #[test]
-fn the_index_of_an_earlier_commit_serves_and_tells_the_own_changes_alone() {
+fn what_others_changed_before_the_base_is_not_told() {
     let post = Post::new();
     let base = post.change(&[
         ("u32 = 3", "u32 = 4"),
         ("#[derive(Parser)]\n", "// One.\n#[derive(Parser)]\n"),
     ]);
     let head = post.change(&[("    1;", "    4;")]);
-    let reaches = post.reaches(&base, head);
-    assert_eq!((&reaches.index, reaches.behind), (&post.base, 1));
+    let reaches = post.reaches(&base, head.clone());
+    assert_eq!(&reaches.index, &head);
     let (name, ways) = only(reaches.changed);
     assert_eq!(name, "size");
     assert_eq!(ways.len(), 2);
@@ -329,8 +358,14 @@ fn the_index_of_an_earlier_commit_serves_and_tells_the_own_changes_alone() {
 fn a_function_that_another_change_added_beside_the_own_one_is_not_told() {
     let post = Post::new();
     let beside = |name: &str| format!("fn {name}() {{\n    8;\n}}\n\nfn size() {{");
-    let base = post.change(&[("fn size() {", &beside("merged"))]);
-    let head = post.change(&[("fn size() {", &beside("fresh"))]);
+    let base = post.change_with(
+        &[("fn size() {", &beside("merged"))],
+        &[("fn merged()", "merged().", Some("fn merged()"))],
+    );
+    let head = post.change_with(
+        &[("fn size() {", &beside("fresh"))],
+        &[("fn fresh()", "fresh().", Some("fn fresh()"))],
+    );
     let changed = post.reaches(&base, head).changed;
     let names: Vec<&str> = changed
         .iter()
@@ -371,11 +406,8 @@ fn a_file_that_breaks_off_is_no_index() {
 fn a_repository_without_settings_has_its_commands_as_entry_points() {
     let post = Post::new();
     let bare = post.without_rules();
-    let index = post.indexed(&bare, &scip()).expect("an index");
     let head = post.change(&[("    1;", "    4;")]);
-    let reaches = index
-        .reaches(&post.asked(&bare, &head), &System::default())
-        .expect("git answers");
+    let reaches = post.reaches(&bare, head);
     assert_eq!(
         only(reaches.changed).1,
         ["Command send: checked < deliver < SendArgs::run"]
@@ -392,32 +424,42 @@ fn the_kinds_have_the_names_the_settings_use() {
     }
 }
 
+/// Break: answer by the index of the base.
 #[test]
-fn a_shelf_answers_by_the_nearest_index_before_the_base() {
+fn a_shelf_answers_by_the_index_of_the_head_alone() {
     let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
-    let base = post.change(&[("u32 = 3", "u32 = 4")]);
     let head = post.change(&[("    1;", "    4;")]);
-    let asked = post.asked(&base, &head);
-    let answer = shelf
-        .reaches(&asked, &System::default())
-        .expect("an answer");
-    assert_eq!(
-        answer,
-        Answer::NoIndex {
-            base: base.clone(),
-            why: None
-        }
-    );
+    let asked = post.asked(&post.base, &head);
+    let answer = || {
+        shelf
+            .reaches(&asked, &System::default())
+            .expect("an answer")
+    };
+    shelf.keep(&post.index, None).expect("kept");
+    let none = |why| Answer::NoIndex {
+        head: head.clone(),
+        why,
+    };
+    assert_eq!(answer(), none(None));
 
-    shelf.keep(&post.index).expect("kept");
-    let Answer::Reaches(reaches) = shelf
-        .reaches(&asked, &System::default())
-        .expect("an answer")
-    else {
+    let why = Why::Hindered("it does not compile".to_owned());
+    let never = NoIndex::Never(why.clone());
+    shelf.keep_none(&head, None, never).expect("kept");
+    assert_eq!(answer(), none(Some(why)));
+    let not_now = NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: "2026-12-17T10:00:00Z".parse().expect("a time"),
+    };
+    shelf.keep_none(&head, None, not_now).expect("kept");
+    let why = "the disk is full; the next try is at 2026-12-17T10:00:00Z".to_owned();
+    assert_eq!(answer(), none(Some(Why::Hindered(why))));
+
+    shelf.keep(&post.index_now(&head), None).expect("kept");
+    let Answer::Reaches(reaches) = answer() else {
         panic!("it has an index");
     };
-    assert_eq!(reaches.index, post.base);
+    assert_eq!(reaches.index, head);
     assert_eq!(only(reaches.changed).0, "size");
 }
 
@@ -427,7 +469,10 @@ fn each_direct_caller_is_told_though_two_lead_to_one_command() {
         "        deliver();\n    }\n}\n\npub struct Watch",
         "        deliver();\n        size();\n    }\n}\n\npub struct Watch",
     );
-    let changed = Post::new().changed(&[twice, ("    1;", "    4;")]);
+    let changed = Post::new().changed_with(
+        &[twice, ("    1;", "    4;")],
+        &[("        size();", "size().", None)],
+    );
     let size = changed
         .iter()
         .find(|changed| changed.name == "size")
@@ -481,7 +526,13 @@ fn each_entry_point_is_told_once_with_a_trace_to_each_changed_name() {
         "        listed();\n    }\n}\n\npub struct Stop",
         "        listed();\n        fresh();\n    }\n}\n\npub struct Stop",
     );
-    let head = post.change(&[("    1;\n}\n", new), ("u32 = 3", "u32 = 4"), watch]);
+    let head = post.change_with(
+        &[("    1;\n}\n", new), ("u32 = 3", "u32 = 4"), watch],
+        &[
+            ("        fresh();", "fresh().", None),
+            ("fn fresh()", "fresh().", Some("fn fresh()")),
+        ],
+    );
     let reaches = post.reaches(&post.base, head);
 
     let all = reaches.entries(&[]);
@@ -523,59 +574,6 @@ fn a_name_that_many_entry_points_reach_has_no_trace_unless_it_is_marked() {
     assert_eq!((marked.of.len(), marked.wide.len()), (WIDE + 2, 0));
 }
 
-#[test]
-fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
-    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
-    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
-    // The indexer knows nothing of the new caller, so that the answer shows whose index served.
-    let head = post.change(&[("    1;", "    4;"), ("        2;", "        size();")]);
-    let asked = post.asked(&post.base, &head);
-    shelf.keep(&post.index).expect("kept");
-    let callers = |answer: Answer| -> (Sha, u32, Vec<String>) {
-        let Answer::Reaches(reaches) = answer else {
-            panic!("it has an index")
-        };
-        let size = reaches
-            .changed
-            .iter()
-            .find(|changed| changed.name == "size")
-            .expect("it is told");
-        let names = size
-            .callers
-            .iter()
-            .map(|caller| caller.step.name.clone())
-            .collect();
-        (reaches.index, reaches.behind, names)
-    };
-    let by_base = callers(
-        shelf
-            .reaches(&asked, &System::default())
-            .expect("an answer"),
-    );
-    assert_eq!(
-        by_base,
-        (
-            post.base.clone(),
-            0,
-            vec!["checked".into(), "Post::carry".into()]
-        )
-    );
-
-    let merged = tempfile::tempdir().expect("a folder");
-    let shelf_of_main =
-        Shelf::of(merged.path(), &"a/post".parse().expect("a repository"));
-    for commit in [&post.base, &head] {
-        let index = post.indexed(commit, &scip()).expect("an index");
-        shelf_of_main.keep(&index).expect("kept");
-    }
-    let by_main = callers(
-        shelf_of_main
-            .reaches(&asked, &System::default())
-            .expect("an answer"),
-    );
-    assert_eq!(by_main, (head.clone(), 0, vec!["checked".into()]));
-}
-
 /// Break: answer by an index that a member made as by one of a run.
 #[test]
 fn an_answer_says_who_made_its_index() {
@@ -583,7 +581,7 @@ fn an_answer_says_who_made_its_index() {
     let head = post.change(&[("    1;", "    4;")]);
     let state = tempfile::tempdir().expect("a folder");
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
-    shelf.keep(&post.index).expect("kept");
+    shelf.keep(&post.index_now(&head), None).expect("kept");
     for (shelf, source) in [
         (shelf.clone(), Source::Run),
         (shelf.by_hand(), Source::Member),
@@ -595,81 +593,160 @@ fn an_answer_says_who_made_its_index() {
     }
 }
 
-/// Files of other forms are passed over, and go; so does the folder of the branches' own indexes.
+/// Breaks: read what another program made, or leave it there; let one that an open request needs go by its age or its size,
+/// its head or the commit that it is compared with, or the newest of main; or keep the others past the days or the room.
 #[test]
-fn a_shelf_keeps_the_last_days_within_its_room() {
+fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
     let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
     let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
     let commits: Vec<Sha> = (1..=8)
         .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]))
         .collect();
+    let [main, base, head, old, large, older, newer, newest] = commits.as_slice() else {
+        panic!("eight")
+    };
     for commit in &commits {
-        shelf
-            .keep(&post.indexed(commit, &scip()).expect("an index"))
-            .expect("kept");
+        let of_head = (commit == head).then_some(base);
+        let index = post.indexed(commit, &scip()).expect("an index");
+        shelf.keep(&index, of_head).expect("kept");
     }
+    shelf
+        .keep_main(&MainBranch::At(main.clone()))
+        .expect("kept");
     let folder = state.path().join("indexes/a/post");
-    let file = |commit: &Sha| {
-        let path = folder.join(format!("{commit}.2.gz"));
-        std::fs::File::options()
-            .write(true)
-            .open(path)
+    let names = || -> BTreeSet<String> {
+        let files = std::fs::read_dir(&folder).expect("the folder");
+        files
+            .map(|file| file.expect("a file").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect()
+    };
+    let name = |commit: &Sha| -> String {
+        let mut names = names().into_iter();
+        names
+            .find(|name| name.starts_with(commit.as_str()))
             .expect("it is kept")
     };
-    // With the fourth all of them take more than they may.
-    file(&commits[3]).set_len(300 * 1024 * 1024).expect("grown");
+    let file = |commit: &Sha| {
+        let path = folder.join(name(commit));
+        let file = std::fs::File::options().write(true).open(path);
+        file.expect("it is kept")
+    };
     let hour = Duration::from_secs(3600);
-    let ages = [
-        120 * hour,
-        97 * hour,
-        9 * hour,
-        8 * hour,
-        7 * hour,
-        3 * hour,
-        2 * hour,
-        hour,
-    ];
-    for (commit, age) in commits.iter().zip(ages) {
+    for (commit, age) in [
+        (main, 200 * hour),
+        (base, 200 * hour),
+        (head, 200 * hour),
+        (old, 97 * hour),
+        (large, 9 * hour),
+        (older, 10 * hour),
+        (newer, 3 * hour),
+        (newest, hour),
+    ] {
+        // Together they take more than all may, and so with each that is older; one of the two is needed.
+        for (one, megabytes) in [(base, 200), (large, 100)] {
+            if commit == one {
+                file(commit).set_len(megabytes << 20).expect("grown");
+            }
+        }
         file(commit)
             .set_modified(SystemTime::now() - age)
             .expect("set back");
     }
-
-    let newest = commits.last().expect("the newest");
-    let asked = post.asked(newest, newest);
-    for ending in ["0.gz", "gz"] {
-        std::fs::write(
-            folder.join(format!("{}.{ending}", post.base)),
-            "of another form",
-        )
-        .expect("written");
+    let maker = name(main).replace(main.as_str(), "");
+    for left in ["3.gz", "0123456789abcdef.gz"] {
+        let path = folder.join(format!("{}.{left}", post.base));
+        std::fs::write(path, "of another program").expect("written");
         assert!(!shelf.holds(&post.base).expect("a look"));
-        shelf
-            .reaches(&asked, &System::default())
-            .expect("an answer");
     }
-    let branches = folder.join("branches");
-    std::fs::create_dir(&branches).expect("a folder");
-    std::fs::write(branches.join("one.2.gz"), "of a branch").expect("written");
+    std::fs::write(folder.join("missing.json"), "{}").expect("written");
+    for left in ["branches", "heads"] {
+        std::fs::create_dir(folder.join(left)).expect("a folder");
+        std::fs::write(folder.join(left).join("one.3.gz"), "").expect("written");
+    }
+
     shelf
-        .keep(&post.indexed(newest, &scip()).expect("an index"))
+        .keep_only(&[head.clone()].into(), &BTreeMap::new())
         .expect("kept");
-    let mut kept: Vec<String> = std::fs::read_dir(&folder)
+    let mut stay: BTreeSet<String> = [main, base, head, newer, newest]
+        .map(|commit| format!("{commit}{maker}"))
+        .into();
+    stay.insert("main.json".to_owned());
+    assert_eq!(names(), stay);
+}
+
+/// Breaks: tell of it in another request, or not in its own; look beside it for the commit that it is compared with; or keep it
+/// for an older head or a closed request, or let that commit go.
+#[test]
+fn a_stranger_s_head_is_read_for_its_own_request_alone() {
+    let (post, state) = (Post::new(), tempfile::tempdir().expect("a folder"));
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    let [older, head] = [4, 5]
+        .map(|n| post.change(&[("    size();\n", &format!("    size();\n    {n};\n"))]));
+    shelf
+        .keep_main(&MainBranch::Unread("no build".to_owned()))
+        .expect("kept");
+    shelf.keep(&post.index_now(&post.base), None).expect("kept");
+    let stranger_s = shelf.stranger_s(7);
+    for commit in [&older, &head] {
+        stranger_s
+            .keep(&post.index_now(commit), Some(&post.base))
+            .expect("kept");
+    }
+
+    assert!(!shelf.holds(&head).expect("a look"), "ours");
+    let has = |number, commit: &Sha| {
+        let telling = shelf.clone().telling(number, commit).expect("a look");
+        telling.holds(commit).expect("a look")
+    };
+    assert_eq!([has(7, &head), has(8, &head)], [true, false]);
+    let waits = NoIndex::NotNow {
+        why: "later".to_owned(),
+        again: Timestamp::MAX,
+    };
+    shelf.keep_none(&post.base, None, waits).expect("kept");
+    let asked = post.asked(&post.base, &head);
+    let brought = stranger_s.brings(&asked, &[LIB].into(), &System::default());
+    let Ok(Brought::NotYet(Some(waits))) = brought else {
+        panic!("{brought:?}")
+    };
+    assert!(waits.contains("branch began: later"), "{waits}");
+    let unknown = "a".repeat(40).parse().expect("a commit");
+    let why = stranger_s.why(&unknown);
+    assert_eq!(
+        why.expect("a look"),
+        Some(Why::Hindered("no build".to_owned())),
+        "main's reason"
+    );
+
+    let base = state.path().join("indexes/a/post");
+    let base = std::fs::read_dir(base)
         .expect("the folder")
-        .map(|file| {
-            file.expect("a file")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    kept.sort_unstable();
-    let mut last: Vec<String> = commits[4..]
-        .iter()
-        .map(|commit| format!("{commit}.2.gz"))
-        .collect();
-    last.sort_unstable();
-    assert_eq!(kept, last);
+        .find_map(|file| {
+            let path = file.expect("a file").path();
+            path.display()
+                .to_string()
+                .contains(post.base.as_str())
+                .then_some(path)
+        });
+    let base = std::fs::File::options()
+        .write(true)
+        .open(base.expect("it is kept"));
+    base.expect("it opens")
+        .set_modified(SystemTime::now() - Duration::from_secs(200 * 3600))
+        .expect("set back");
+    let none = BTreeSet::new();
+    shelf
+        .keep_only(&none, &[(7, head.clone())].into())
+        .expect("kept");
+    let held = [&older, &head].map(|commit| stranger_s.holds(commit).expect("a look"));
+    assert_eq!(held, [false, true]);
+    assert!(
+        shelf.note(&post.base).expect("a look").is_some(),
+        "it is compared with it"
+    );
+    shelf.keep_only(&none, &BTreeMap::new()).expect("kept");
+    assert!(!stranger_s.holds(&head).expect("a look"), "it is closed");
 }
 
 #[test]
@@ -685,7 +762,8 @@ fn every_way_is_kept_and_read_again() {
         "        deliver();\n    }\n}\n\npub struct Watch",
         "        deliver();\n        checked();\n    }\n}\n\npub struct Watch",
     );
-    let base = post.change(&[by_itself]);
+    let base =
+        post.change_with(&[by_itself], &[("        checked();", "checked().", None)]);
     let head = post.change(&[
         ("    1;", "    4;"),
         (
@@ -699,7 +777,7 @@ fn every_way_is_kept_and_read_again() {
             .expect("a look"),
         None
     );
-    shelf.keep(&post.index).expect("kept");
+    shelf.keep(&post.index_now(&head), None).expect("kept");
     let traces = shelf.traces(&post.asked(&post.base, &head), &System::default());
     let traces = traces.expect("an answer").expect("it has an index");
 
@@ -735,15 +813,15 @@ fn every_way_is_kept_and_read_again() {
 #[test]
 fn a_loop_is_named_and_gone_through_once() {
     let post = Post::new();
-    let head = post.change(&[
-        ("    1;", "    deliver();"),
-        ("u32 = 3", "u32 = 4"),
-        ("fn deliver() {\n", "fn deliver() {\n    7;\n"),
-    ]);
-    let traces = post
-        .index
-        .traces(&post.asked(&post.base, &head), &System::default())
-        .expect("git answers");
+    let head = post.change_with(
+        &[
+            ("    1;", "    deliver();"),
+            ("u32 = 3", "u32 = 4"),
+            ("fn deliver() {\n", "fn deliver() {\n    7;\n"),
+        ],
+        &[("    deliver();\n}", "deliver().", None)],
+    );
+    let traces = post.traces(&head);
     let mut circle = traces.loops();
     assert_eq!(traces.count("size"), Count::All(2));
     circle.iter_mut().for_each(|names| names.sort_unstable());
@@ -764,10 +842,7 @@ fn a_loop_is_named_and_gone_through_once() {
 fn a_trace_holds_the_repository_s_own_code_alone_and_no_test() {
     let post = Post::new();
     let head = post.change(&[("    1;", "    4;"), ("        3;", "        5;")]);
-    let traces = post
-        .index
-        .traces(&post.asked(&post.base, &head), &System::default())
-        .expect("git answers");
+    let traces = post.traces(&head);
     let changed: Vec<&str> = traces.changed().map(|(name, _)| name).collect();
     assert_eq!(changed, ["size", "Settings::from_str"]);
     let ways: Vec<Way> = changed.iter().flat_map(|name| traces.each(*name)).collect();
@@ -785,14 +860,20 @@ fn a_changed_type_reaches_who_names_it() {
         "pub struct Settings {}",
         "pub struct Settings {\n    limit: u32,\n}",
     );
-    let (name, ways) = only(Post::new().changed(&[field]));
+    let (name, ways) = only(Post::new().changed_with(
+        &[field],
+        &[("struct Settings", "Settings#", Some("pub struct Settings"))],
+    ));
     assert_eq!(name, "Settings");
     assert_eq!(ways, ["FileForm read_settings, untested: read_settings?"]);
     let flag = (
         "pub struct SendArgs {}",
         "pub struct SendArgs {\n    loud: bool,\n}",
     );
-    let (name, ways) = only(Post::new().changed(&[flag]));
+    let (name, ways) = only(Post::new().changed_with(
+        &[flag],
+        &[("struct SendArgs", "SendArgs#", Some("pub struct SendArgs"))],
+    ));
     assert_eq!(
         (name.as_str(), ways),
         ("SendArgs", vec!["Command send: ".to_owned()])
@@ -839,14 +920,16 @@ fn a_line_inside_an_attribute_is_of_the_item_below_it() {
 #[test]
 fn who_names_the_type_is_told_beside_a_direct_call() {
     let post = Post::new();
-    let direct = post.change(&[("    LIMIT;", "    Settings::from_str();")]);
-    let called =
-        scip_with(&[("    LIMIT;", "impl#[Settings][FromStr]from_str().", None)]);
-    let index = post.indexed(&direct, &called).expect("an index");
+    let direct = post.change_with(
+        &[("    LIMIT;", "    Settings::from_str();")],
+        &[(
+            "    Settings::from_str();",
+            "impl#[Settings][FromStr]from_str().",
+            None,
+        )],
+    );
     let head = post.change(&[("        3;", "        5;")]);
-    let reaches = index
-        .reaches(&post.asked(&direct, &head), &System::default())
-        .expect("git answers");
+    let reaches = post.reaches(&direct, head);
     let callers = &reaches.changed[0].callers;
     let callers: Vec<(&str, bool)> = callers
         .iter()
@@ -862,13 +945,24 @@ fn code_that_serves_tests_alone_is_left_out() {
     let post = Post::new();
     let tests =
         "#[cfg(test)]\nmod tests {\n    fn helper() {\n        size();\n    }\n}\n";
-    let changed = post.changed(&[
+    let names: &[Name] = &[
+        ("mod tests", "tests/", Some("#[cfg(test)]\nmod tests")),
+        ("fn helper()", "tests/helper().", Some("    fn helper()")),
+        ("        size();", "size().", None),
+        (
+            "fn double()",
+            "double().",
+            Some("#[cfg(test)]\nfn double()"),
+        ),
+        ("    size();\n}\n\nfn read_settings", "size().", None),
+    ];
+    let changed = post.changed_with(&[
         ("    1;", "    4;"),
         (
             "fn read_settings",
             &format!("{tests}\n#[cfg(test)]\nfn double() {{\n    size();\n}}\n\nfn read_settings"),
         ),
-    ]);
+    ], names);
     let (name, _) = only(changed.clone());
     assert_eq!(name, "size");
     let callers: Vec<&str> = changed[0]
@@ -880,9 +974,14 @@ fn code_that_serves_tests_alone_is_left_out() {
 
     let post = Post::new();
     for folder in ["benches", "examples", "tests", "contests/src"] {
-        post.write(
+        let own = format!("{folder}/new/fresh().");
+        post.add(
             &format!("crates/{folder}/new.rs"),
             "fn fresh() {\n    size();\n}\n",
+            &[
+                ("fn fresh()", &own, Some("fn fresh()")),
+                ("    size();", "size().", None),
+            ],
         );
     }
     let head = post.change(&[("    1;", "    4;")]);
@@ -893,6 +992,67 @@ fn code_that_serves_tests_alone_is_left_out() {
         .collect();
     assert_eq!(
         told,
-        [("size", LIB), ("new::fresh", "crates/contests/src/new.rs")]
+        [
+            ("contests::src::new::fresh", "crates/contests/src/new.rs"),
+            ("size", LIB),
+        ]
+    );
+}
+
+/// Break: tell it by the name that it had.
+#[test]
+fn a_function_with_another_name_is_told_by_that_alone() {
+    let changed = Post::new().changed_with(
+        &[
+            ("fn size() {", "fn length() {"),
+            (
+                "    size();\n}\n\nfn length",
+                "    length();\n}\n\nfn length",
+            ),
+        ],
+        &[
+            ("    length();", "length().", None),
+            ("fn length()", "length().", Some("fn length()")),
+        ],
+    );
+    let told: Vec<(&str, bool)> = changed
+        .iter()
+        .map(|changed| (changed.name.as_str(), changed.new))
+        .collect();
+    assert_eq!(told, [("checked", false), ("length", true)]);
+    assert_eq!(
+        changed[1].ways[0].told(),
+        "Command send: checked < deliver < SendArgs::run"
+    );
+}
+
+#[test]
+fn a_new_implementation_is_reached_by_its_trait() {
+    let letter = "pub struct Letter {}\n\nimpl Carries for Letter {\n    fn carry() {\n        9;\n    }\n}\n\npub \
+                  struct Post {}";
+    let changed = Post::new().changed_with(
+        &[("pub struct Post {}", letter)],
+        &[
+            ("struct Letter", "Letter#", Some("pub struct Letter")),
+            (
+                "    fn carry() {\n        9;",
+                "impl#[Letter][Carries]carry().",
+                Some("    fn carry() {\n        9;"),
+            ),
+        ],
+    );
+    let carry = changed.iter().find(|one| one.name == "Letter::carry");
+    let ways: Vec<String> = carry
+        .expect("it is told")
+        .ways
+        .iter()
+        .map(Way::told)
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            "Command look, untested: Carries::carry? < listed < WatchArgs::run",
+            "Hook hook before-stop, untested: Carries::carry? < listed < StopArgs::run",
+        ]
     );
 }

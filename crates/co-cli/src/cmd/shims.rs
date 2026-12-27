@@ -556,11 +556,18 @@ impl RealGh<'_> {
                     &cwd,
                 )?;
                 let rules = self.company.lint_rules()?;
-                if let Some(refused) =
-                    self.linted(&own).and_then(|linted| linted.refused(&rules))
-                {
+                let linted = self.linted(&own);
+                if let Some(refused) = linted.and_then(|linted| linted.refused(&rules)) {
                     return Ok(Some(format!(
                         "{} stays a draft until each of these is mended:\n{refused}",
+                        own.reference
+                    )));
+                }
+                if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
+                    return Ok(Some(format!(
+                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
+                         its way. Send the command again in a minute or two; it goes through once they have looked, or \
+                         once the build gives them nothing to look at",
                         own.reference
                     )));
                 }

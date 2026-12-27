@@ -1,9 +1,10 @@
-//! A repository compiled so that each of its crates leaves the list of its calls, in a folder that is kept from one
-//! commit to the next: then only the crates that a change reaches compile again.
+//! A repository compiled by a clippy of ours, so that each of its crates leaves its facts, in a folder that is kept from
+//! one commit to the next: then only the crates that a change reaches compile again.
 
 use crate::{
     BuildError,
     Index,
+    facts::Target,
     fence::Bounds,
     fenced::{
         Fenced,
@@ -11,15 +12,13 @@ use crate::{
         Fencing,
         Left,
         Step,
+        Toolchain,
         Written as _,
     },
-    lists::{
-        COMPILER,
-        ENDING,
-        FOLDER,
-        List,
+    toolchain::{
+        CLIPPY,
+        Compiler,
     },
-    source::Target,
     workspaces::{
         NoWorkspace,
         Workspaces,
@@ -28,10 +27,16 @@ use crate::{
 use co_core::{
     Command,
     CommandRunner,
+    Done,
     Env,
     Refuses,
     RunError,
     Sha,
+};
+use co_facts::{
+    ENDING,
+    Facts,
+    Kind,
 };
 use serde::Deserialize;
 use std::{
@@ -41,7 +46,11 @@ use std::{
     },
     ffi::OsStr,
     fs,
-    io,
+    io::{
+        self,
+        Read as _,
+    },
+    mem,
     path::{
         Path,
         PathBuf,
@@ -64,24 +73,37 @@ const LIBRARY: &str = "--lib";
 /// The variable by which cargo starts a program in the place of the compiler.
 const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
-/// Why a repository gave no lists.
+/// How many bytes the facts of one build may take together. Those of a workspace with 25 crates take a fifth of it.
+const MOST_FACTS: u64 = 256 * 1024 * 1024;
+
+/// Why a repository gave no facts.
 #[derive(Debug, thiserror::Error)]
 pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// The compiling of other people's code gave nothing. It ran by itself, so their code ended it, by a bound of the fence
+    /// too.
+    #[error(transparent)]
+    Theirs(RunError),
     /// Cargo has nothing to compile there.
     #[error(transparent)]
     Nothing(#[from] NoWorkspace),
-    /// The lists are there, and no index comes of them.
+    /// The facts are there, and no index comes of them.
     #[error(transparent)]
     Index(#[from] BuildError),
     /// Cargo told the workspace's members in another form.
     #[error("the answer of `cargo metadata`: {0}")]
     Metadata(#[from] serde_json::Error),
-    /// Cargo took a crate for built whose list is not there. All is built anew the next time.
-    #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
-    NoList(PathBuf),
+    /// Cargo took a crate for built whose facts are not there. All is built anew the next time.
+    #[error("no facts {} by the clippy of this program: its build is taken away, so run it again", .0.display())]
+    NoFacts(PathBuf),
+    /// The packages of other people's code were not fetched, and this machine reaches nothing itself.
+    #[error("this machine has no network now, so the packages were not fetched")]
+    NoNetwork,
+    /// The facts take more than this program reads.
+    #[error("the facts of its crates take more than {} MB", MOST_FACTS >> 20)]
+    TooMuch,
     /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
     Fenced(#[from] FencedError),
@@ -101,20 +123,43 @@ impl CompileError {
     /// Why, in one line: of a compiler that refused the code, its first error and where.
     pub fn sentence(&self) -> String {
         let why = match self {
-            CompileError::Run(refused) => refused.first_error(),
+            CompileError::Run(refused) | CompileError::Theirs(refused) => {
+                refused.first_error()
+            }
             other => other.to_string(),
         };
         why.lines().next().unwrap_or_default().to_owned()
     }
 
     /// Whether the commit itself gives no index, whenever it is tried: the compiler refuses a place in its code, or cargo has
-    /// nothing to compile. Anything else may pass, such as a network that fails or a bound of the fence.
+    /// nothing to compile. Anything else may pass, such as a network that fails or, where people of ours wrote the code, a
+    /// bound of the fence. Another try at the code of others would let them keep this machine at work.
     pub fn lies_in_commit(&self) -> bool {
         match self {
             CompileError::Run(refused) => refused.names_a_place(),
+            CompileError::Theirs(_) | CompileError::TooMuch => true,
             CompileError::Nothing(nothing) => !matches!(nothing, NoWorkspace::Run(_)),
             _ => false,
         }
+    }
+}
+
+/// The way to other machines.
+struct Network;
+
+impl Network {
+    /// Whether this machine reaches the registry of crates by itself.
+    fn is_there(runner: &dyn CommandRunner) -> bool {
+        let words = [
+            "curl",
+            "--silent",
+            "--fail",
+            "--max-time",
+            "20",
+            "https://index.crates.io/config.json",
+        ];
+        let asked = Command::new(words.map(str::to_owned), ASK);
+        runner.run(&asked).is_ok_and(|done| done.succeeded())
     }
 }
 
@@ -196,19 +241,49 @@ impl Workspace {
     }
 }
 
-/// The lists of a repository at a commit.
+/// Why a part of a commit was not read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unread {
+    /// The first error.
+    pub(crate) why: String,
+    /// Whether the compiler refused a place in its code, so that another try gives the same.
+    pub(crate) by_code: bool,
+}
+
+impl From<&RunError> for Unread {
+    fn from(refused: &RunError) -> Unread {
+        Unread {
+            why: refused.first_error(),
+            by_code: refused.names_a_place(),
+        }
+    }
+}
+
+impl Unread {
+    /// For a cause that may pass.
+    fn for_now(why: String) -> Unread {
+        Unread {
+            why,
+            by_code: false,
+        }
+    }
+}
+
+/// The facts of a repository at a commit.
 #[derive(Debug, Default)]
 pub struct Compiled {
-    /// The text of each list, by what it was compiled from.
-    pub(crate) lists: BTreeMap<Target, Vec<String>>,
-    /// The package of each crate without a list, by the crate's name: most are another repository's.
+    /// Those of each crate, by what it was compiled from.
+    pub(crate) facts: BTreeMap<Target, Vec<Facts>>,
+    /// The package of each crate without facts, by the crate's name: most are another repository's.
     pub(crate) packages: BTreeMap<String, String>,
-    /// The packages in the repository that are no members of its workspace, by their folders: their crates have no list.
+    /// The packages in the repository that are no members of its workspace, by their folders: their crates have no facts.
     pub(crate) outside: BTreeMap<String, String>,
+    /// The functions that a build script writes, by their paths: they stand in no file of the repository.
+    pub(crate) written: BTreeSet<String>,
     /// Why no test was read, by the folder of each workspace whose tests do not compile.
-    pub(crate) no_tests: BTreeMap<String, String>,
+    pub(crate) no_tests: BTreeMap<String, Unread>,
     /// Why nothing was read of a workspace, by its folder.
-    pub(crate) unread: BTreeMap<String, String>,
+    pub(crate) unread: BTreeMap<String, Unread>,
     /// Whether other people wrote all of this.
     pub(crate) others: bool,
 }
@@ -221,6 +296,8 @@ struct SoFar {
     done: BTreeSet<PathBuf>,
     /// What the project said of cargo and of the compiler, which a fence leaves out of the checkout.
     left: Left,
+    /// How many bytes of facts it may still read.
+    room: u64,
     /// What they gave.
     compiled: Compiled,
 }
@@ -259,8 +336,12 @@ pub struct Build<'b> {
     pub clone: &'b Path,
     /// The folder, which holds nothing else.
     pub folder: &'b Path,
-    /// The program that writes the lists: `co-callers` itself.
+    /// The program that cargo starts in the compiler's place, which calls [`crate::hand_over`].
     pub program: &'b Path,
+    /// The clippy that it hands over to.
+    pub clippy: &'b Path,
+    /// The compiler that it is of.
+    pub compiler: Compiler,
     /// Whose code the clone holds.
     pub whose: Whose,
 }
@@ -273,13 +354,12 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<Compiled, CompileError> {
         let Workspaces(folders) = Workspaces::of(self.clone, commit, runner)?;
-        let lists = self.lists();
-        fs::create_dir_all(&lists).map_err(io_at(&lists))?;
         self.check_out(commit, runner)?;
         let mut so_far = SoFar {
             began: Instant::now(),
             done: BTreeSet::new(),
             left: Left::default(),
+            room: MOST_FACTS,
             compiled: Compiled {
                 others: self.whose.is_others(),
                 ..Compiled::default()
@@ -290,27 +370,28 @@ impl Build<'_> {
                 && so_far.began.elapsed() >= bounds.time
             {
                 let over = "the time for all of it was over".to_owned();
-                so_far.compiled.unread.insert(folder, over);
+                so_far.compiled.unread.insert(folder, Unread::for_now(over));
                 continue;
             }
             // The outermost must compile. A later one that does not is told as missing.
             match self.compile(&folder, &mut so_far, runner) {
                 Err(CompileError::Run(refused)) if !so_far.done.is_empty() => {
-                    so_far.compiled.unread.insert(folder, refused.first_error());
+                    so_far.compiled.unread.insert(folder, (&refused).into());
                 }
                 Err(CompileError::Fenced(linked @ FencedError::Linked))
                     if !so_far.done.is_empty() =>
                 {
-                    so_far.compiled.unread.insert(folder, linked.to_string());
+                    let linked = Unread::for_now(linked.to_string());
+                    so_far.compiled.unread.insert(folder, linked);
                 }
                 other => other?,
             }
         }
         let mut compiled = so_far.compiled;
         // What is outside of one workspace may be a member of another.
-        let lists = &compiled.lists;
+        let facts = &compiled.facts;
         compiled.outside.retain(|folder, package| {
-            !lists.keys().any(|target| {
+            !facts.keys().any(|target| {
                 target.package == *package && Path::new(&target.root).starts_with(folder)
             })
         });
@@ -339,7 +420,7 @@ impl Build<'_> {
         so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
-        let (at, lists) = (self.code().join(folder), self.lists());
+        let at = self.code().join(folder);
         let fenced = self.fenced(folder, so_far, runner)?;
         let outer = runner;
         let compiles = fenced
@@ -348,16 +429,28 @@ impl Build<'_> {
         let runner = compiles
             .as_ref()
             .map_or(outer, |steps| steps as &dyn CommandRunner);
-        let env = self.env(&at, &lists, fenced.as_ref(), runner)?;
+        let env = self.env(fenced.as_ref(), outer)?;
+        let theirs = |error| match error {
+            CompileError::Run(refused) if self.whose.is_others() => {
+                CompileError::Theirs(refused)
+            }
+            other => other,
+        };
         if let Some(fenced) = &fenced {
             let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
             let mut bare = env.clone();
             // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
             bare.0.remove(OsStr::new(WRAPPER));
             let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
-            fenced.step(Step::Fetch, outer).run(&fetch)?.checked()?;
+            let fetched = fenced.step(Step::Fetch, outer).run(&fetch);
+            if let Err(refused) = fetched.and_then(Done::checked) {
+                if self.whose.is_others() && !Network::is_there(outer) {
+                    return Err(CompileError::NoNetwork);
+                }
+                return Err(theirs(refused.into()));
+            }
         }
-        let workspace = self.workspace(&at, &env, runner)?;
+        let workspace = self.workspace(&at, &env, runner).map_err(theirs)?;
         if so_far.done.contains(&workspace.folder) {
             return Ok(());
         }
@@ -366,11 +459,13 @@ impl Build<'_> {
         let said = match workspace.check(&targets, &env, runner) {
             Ok(said) => said,
             Err(refused) => {
-                let said = workspace.check(&[], &env, runner)?;
+                let said = workspace
+                    .check(&[], &env, runner)
+                    .map_err(|refused| theirs(refused.into()))?;
                 so_far
                     .compiled
                     .no_tests
-                    .insert(folder.to_owned(), refused.first_error());
+                    .insert(folder.to_owned(), (&refused).into());
                 said
             }
         };
@@ -378,7 +473,7 @@ impl Build<'_> {
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
         {
-            self.take(message, &workspace, &lists, &mut so_far.compiled)?;
+            self.take(message, &workspace, so_far)?;
         }
         so_far.done.insert(workspace.folder);
         Ok(())
@@ -389,9 +484,9 @@ impl Build<'_> {
         &self,
         message: Message,
         workspace: &Workspace,
-        lists: &Path,
-        into: &mut Compiled,
+        so_far: &mut SoFar,
     ) -> Result<(), CompileError> {
+        let into = &mut so_far.compiled;
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
         };
@@ -412,44 +507,75 @@ impl Build<'_> {
             into.packages.insert(name, package);
             return Ok(());
         };
-        let stem = message
-            .filenames
-            .iter()
-            .find_map(|file| file.file_stem()?.to_str());
+        // Beside `lib<crate>-<cargo's mark>.rmeta`, by the same name without `lib`.
+        let made = message.filenames.first();
+        let stem = made.and_then(|file| file.file_stem()?.to_str());
         let stem = stem.map(|stem| {
             stem.strip_prefix("lib")
                 .filter(|stem| stem.starts_with(&name))
                 .unwrap_or(stem)
         });
-        let file = lists.join(format!("{}{ENDING}", stem.unwrap_or(&name)));
-        let text = file.text().filter(|text| List::read(text).is_some());
-        let Some(text) = text else {
-            for folder in [lists, &self.target()] {
-                fs::remove_dir_all(folder).map_err(io_at(folder))?;
-            }
+        let file = made
+            .map_or(Path::new(""), |file| file.as_path())
+            .with_file_name(format!("{}.{ENDING}", stem.unwrap_or(&name)));
+        let mut text = Vec::new();
+        if let Some(file) = file.open_below(self.folder) {
+            file.take(so_far.room + 1)
+                .read_to_end(&mut text)
+                .map_err(io_at(self.folder))?;
+        }
+        so_far.room = so_far
+            .room
+            .checked_sub(text.len() as u64)
+            .ok_or(CompileError::TooMuch)?;
+        let facts = Facts::read(&text)
+            .ok()
+            .filter(|facts| facts.maker == co_facts::CODE);
+        let Some(mut facts) = facts else {
+            let built = self.target();
+            fs::remove_dir_all(&built).map_err(io_at(&built))?;
             // The file is named by what the build says of itself.
-            return Err(CompileError::NoList(match self.whose.is_others() {
-                true => lists.to_owned(),
+            return Err(CompileError::NoFacts(match self.whose.is_others() {
+                true => built,
                 false => file,
             }));
         };
+        // The compiler names files from the workspace's folder on.
+        let within = |file: &mut String| {
+            let ours = workspace
+                .within(&workspace.folder.join(&*file))
+                .map(str::to_owned);
+            ours.map(|ours| *file = ours).is_some()
+        };
+        facts.files.retain_mut(within);
+        facts.left_out.retain_mut(|item| within(&mut item.file));
+        facts.finds.retain_mut(|find| within(&mut find.file));
+        facts.stored.retain_mut(|of| within(&mut of.file));
+        facts.shapes.retain_mut(|of| within(&mut of.file));
+        facts.runs.retain_mut(|run| within(&mut run.file));
+        // What a build script writes stands in no file of the repository.
+        let items = mem::take(&mut facts.items);
+        for mut item in items {
+            if within(&mut item.file) {
+                facts.items.push(item);
+            } else if item.kind == Kind::Function && !item.uses.is_empty() {
+                into.written
+                    .extend(facts.path(item.path).map(str::to_owned));
+            }
+        }
         let target = Target {
             package,
             name,
             root: root.to_owned(),
             library: built.is_library(),
         };
-        into.lists.entry(target).or_default().push(text);
+        into.facts.entry(target).or_default().push(facts);
         Ok(())
     }
 
     /// The checkout.
     fn code(&self) -> PathBuf {
         self.folder.join("code")
-    }
-
-    fn lists(&self) -> PathBuf {
-        self.folder.join("lists")
     }
 
     fn target(&self) -> PathBuf {
@@ -468,8 +594,10 @@ impl Build<'_> {
             folder: self.folder,
             code: &code,
             workspace: folder,
-            built: [self.target(), self.lists()],
+            built: self.target(),
+            compiler: self.compiler,
             program: self.program,
+            clippy: self.clippy,
             others: self.whose.is_others(),
             bounds,
             began: so_far.began,
@@ -479,36 +607,44 @@ impl Build<'_> {
             .transpose()
     }
 
-    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where nothing is `fenced`.
+    /// The environment of a build, by our compiler whatever the project names.
     fn env(
         &self,
-        at: &Path,
-        lists: &Path,
         fenced: Option<&Fenced>,
         runner: &dyn CommandRunner,
-    ) -> Result<Env, CompileError> {
-        let mut env = fenced.map_or_else(|| Env::current().for_repo(), Fenced::env);
+    ) -> Result<Env, RunError> {
+        let mut env = match fenced {
+            Some(fenced) => fenced.env(),
+            None => {
+                // Cargo may name the compiler without its folder, in which the clippy finds its libraries.
+                let toolchain = Toolchain::of(self.compiler, self.folder, runner)?;
+                let mut env = Env::current().for_repo();
+                env.0
+                    .insert("RUSTC".into(), toolchain.program("rustc").into());
+                env
+            }
+        };
         // Behind a link lies another path, and the fence lets only the program itself start.
-        let program = fenced.map_or(self.program, Fenced::program);
-        let words = ["rustc", "-vV"].map(str::to_owned);
-        let asked = Command::new(words, ASK).cwd(at).env(env.clone());
-        let told = runner.run(&asked)?.checked()?.stdout;
-        let told = String::from_utf8_lossy(&told);
-        let compiler = told
-            .lines()
-            .find_map(|line| line.strip_prefix("commit-hash: "));
+        let [program, clippy] =
+            fenced.map_or([self.program, self.clippy], Fenced::programs);
+        env.0
+            .insert("RUSTUP_TOOLCHAIN".into(), self.compiler.version().into());
         for (name, value) in [
-            (COMPILER, compiler.unwrap_or("unknown").into()),
-            (FOLDER, lists.as_os_str().to_owned()),
             ("CARGO_TARGET_DIR", self.target().into_os_string()),
             (WRAPPER, program.as_os_str().to_owned()),
-            // An incremental build looks at changed functions alone, and the others would be in no list.
-            ("CARGO_INCREMENTAL", "0".into()),
+            (CLIPPY, clippy.as_os_str().to_owned()),
+            (co_facts::MAKER, co_facts::CODE.into()),
+            // Of a changed crate only what the change reaches is read again.
+            ("CARGO_INCREMENTAL", "1".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
             // The first error is found by how its line begins.
             ("CARGO_TERM_COLOR", "never".into()),
         ] {
             env.0.insert(name.into(), value);
+        }
+        if fenced.is_none() {
+            // A cache of whole crates, which a machine may name for every build, refuses incremental ones.
+            env.0.insert("RUSTC_WRAPPER".into(), "".into());
         }
         Ok(env)
     }

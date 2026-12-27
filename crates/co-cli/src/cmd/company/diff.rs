@@ -10,6 +10,7 @@ use std::{
 };
 
 use clap::Args;
+use co_callers::Shelf;
 use co_core::{
     PullRequestRef,
     Refusal,
@@ -92,8 +93,12 @@ impl Command for DiffArgs {
         let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
         let followed = InClone::at(place, &cwd.join(&self.clone));
-        ctx.out
-            .print(self.diff(&co, acting, (&github, &source, followed), &cwd)?)?;
+        ctx.out.print(self.diff(
+            &co,
+            acting,
+            (&github, &source, followed),
+            (&cwd, &place.state_dir()?),
+        )?)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -118,7 +123,7 @@ impl DiffArgs {
         co: &Company<'_, ReadStore>,
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
-        cwd: &Path,
+        (cwd, state): (&Path, &Path),
     ) -> Result<String, Refusal> {
         let DiffArgs {
             pr,
@@ -139,11 +144,13 @@ impl DiffArgs {
             on_behalf: on_behalf.as_deref(),
         };
         let mut change = co.diff(&asked)?;
-        // The daemon parses no stranger's text, so the lint of a request from outside the company is read here.
+        // The daemon parses no stranger's text, so what the lints find in a request from outside the company is read here.
         if pull.outside() {
             change.push_str(&match LintRules::of(co.build) {
                 Ok(rules) => {
-                    whole.linted_here((&pr.repo, clone.checkout().path()), &rules)
+                    let shelf =
+                        Shelf::of(state, &pr.repo).telling(pr.number, &pull.head_sha)?;
+                    whole.linted_here((&pr.repo, clone.checkout().path()), &shelf, &rules)
                 }
                 Err(why) => format!("the lints did not read this request: {why}\n"),
             });

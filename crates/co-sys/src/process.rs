@@ -96,33 +96,41 @@ pub struct Entry {
     pub name: String,
 }
 
-/// What the kernel holds of the peer of `socket` under `option`.
+/// A socket whose other end is another program.
 #[cfg(target_os = "linux")]
-fn peer_option<T: Copy>(socket: BorrowedFd<'_>, option: libc::c_int) -> io::Result<T> {
-    let mut value = std::mem::MaybeUninit::<T>::uninit();
-    let size = size_of::<T>() as libc::socklen_t;
-    let mut written = size;
-    // SAFETY: `value` has room for `size` bytes and outlives the call; the kernel writes at most `written` bytes into it
-    // and says there how many it wrote.
-    let failed = unsafe {
-        libc::getsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            option,
-            value.as_mut_ptr().cast(),
-            &raw mut written,
-        )
-    };
-    if failed != 0 {
-        return Err(io::Error::last_os_error());
+trait Peered {
+    /// What the kernel holds of the peer under `option`.
+    fn peer_option<T: Copy>(&self, option: libc::c_int) -> io::Result<T>;
+}
+
+#[cfg(target_os = "linux")]
+impl Peered for BorrowedFd<'_> {
+    fn peer_option<T: Copy>(&self, option: libc::c_int) -> io::Result<T> {
+        let mut value = std::mem::MaybeUninit::<T>::uninit();
+        let size = size_of::<T>() as libc::socklen_t;
+        let mut written = size;
+        // SAFETY: `value` has room for `size` bytes and outlives the call; the kernel writes at most `written` bytes into it
+        // and says there how many it wrote.
+        let failed = unsafe {
+            libc::getsockopt(
+                self.as_raw_fd(),
+                libc::SOL_SOCKET,
+                option,
+                value.as_mut_ptr().cast(),
+                &raw mut written,
+            )
+        };
+        if failed != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if written != size {
+            return Err(io::Error::other(
+                "the kernel answers another size for the socket's peer",
+            ));
+        }
+        // SAFETY: the kernel wrote all `size` bytes, and each caller's `T` is plain C data.
+        Ok(unsafe { value.assume_init() })
     }
-    if written != size {
-        return Err(io::Error::other(
-            "the kernel answers another size for the socket's peer",
-        ));
-    }
-    // SAFETY: the kernel wrote all `size` bytes, and each caller's `T` is plain C data.
-    Ok(unsafe { value.assume_init() })
 }
 
 impl Process {
@@ -386,8 +394,8 @@ impl Process {
     /// [`io::ErrorKind::Unsupported`] where the kernel is older than Linux 6.5 and gives no handle.
     #[cfg(target_os = "linux")]
     pub fn connected(socket: BorrowedFd<'_>) -> io::Result<(Process, i32)> {
-        let peer: libc::ucred = peer_option(socket, libc::SO_PEERCRED)?;
-        let handle = peer_option::<libc::c_int>(socket, libc::SO_PEERPIDFD).map_err(|error| {
+        let peer: libc::ucred = socket.peer_option(libc::SO_PEERCRED)?;
+        let handle = socket.peer_option::<libc::c_int>(libc::SO_PEERPIDFD).map_err(|error| {
             if error.raw_os_error() == Some(libc::ENOPROTOOPT) {
                 let needs = "this kernel does not tell which process connected: co needs Linux 6.5 or later";
                 return io::Error::new(io::ErrorKind::Unsupported, needs);

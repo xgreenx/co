@@ -1,17 +1,17 @@
 //! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
 //! such as rust-analyzer wrote of it.
 //!
-//! `co-callers compile <folder> <commit> <index>`: makes it out of the calls that the compiler lists. The folder keeps the
+//! `co-callers compile <folder> <commit> <index>`: makes it out of what our clippy, which stands beside this program, says of each crate. The folder keeps the
 //! build for the next commit. `--fenced` before the folder does it in a sandbox of macOS, `--others` too, with code of
 //! other people.
-//! As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
+//! As cargo's `RUSTC_WORKSPACE_WRAPPER` it hands over to the clippy.
 
 use co_callers::{
     Bounds,
     Build,
+    Compiler,
     Index,
     Whose,
-    lists::Compile,
 };
 use co_core::{
     Refusal,
@@ -30,8 +30,10 @@ use std::{
 };
 
 fn main() -> ExitCode {
-    if let Some(ended) = Compile::asked() {
-        return ended;
+    if let Some(error) = co_callers::hand_over() {
+        // Standard error may be closed; cargo reads the exit code.
+        writeln!(io::stderr(), "the clippy did not start: {error}").ok();
+        return ExitCode::FAILURE;
     }
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [scip, commit, index] => make(scip, commit, index),
@@ -95,10 +97,14 @@ impl WritesCompiled for Whose {
         let commit: Sha = commit
             .parse()
             .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
+        let program = env::current_exe().map_err(refused)?;
+        let compiler = Compiler::SERVES;
         let build = Build {
             clone: Path::new("."),
             folder: &Path::new(folder).canonicalize().map_err(refused)?,
-            program: &env::current_exe().map_err(refused)?,
+            program: &program,
+            clippy: &compiler.clippy_beside(&program),
+            compiler,
             whose: self,
         };
         let runner = System::default();
