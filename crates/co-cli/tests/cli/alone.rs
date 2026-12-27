@@ -60,12 +60,13 @@ fn main_is_the_checkout_s_own_without_a_remote() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Breaks: take origin's settings where the checkout's own name no repository, and an old `origin` gives the company one
-/// back; or take the checkout's own where they name one, which nobody may have reviewed.
+/// Breaks: take the checkout's own settings where they name a repository, or where origin's main still names one: nobody
+/// may have reviewed them; or ask for an `origin` that the company has not.
 #[test]
 fn an_update_lays_missing_settings_from_the_company_s_own_main()
 -> Result<(), Box<dyn Error>> {
-    for leaves in [true, false] {
+    // Whether the checkout's own settings leave GitHub, and whether an `origin` is there.
+    for (leaves, origin) in [(false, true), (true, true), (true, false)] {
         let company = Renamed::open()?;
         let (laid, held) = (company.at("bin/co.toml"), company.at("build/company.toml"));
         let checkout = company.at(".");
@@ -73,7 +74,9 @@ fn an_update_lays_missing_settings_from_the_company_s_own_main()
         let reviewed = fs::read_to_string(&laid)?;
         fs::write(&held, &reviewed)?;
         checkout.commit_all("reviewed");
-        checkout.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        if origin {
+            checkout.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        }
         if leaves {
             company.leaves_github()?;
         }
@@ -92,8 +95,16 @@ fn an_update_lays_missing_settings_from_the_company_s_own_main()
             .output()?;
 
         let said = String::from_utf8_lossy(&ran.stderr);
-        let now = fs::read_to_string(&laid).map_err(|e| format!("{e}: {said}"))?;
-        assert_eq!(now, if leaves { own } else { reviewed }, "{said}");
+        let now = fs::read_to_string(&laid).ok();
+        let expected = match (leaves, origin) {
+            (false, _) => Some(reviewed),
+            (true, false) => Some(own),
+            (true, true) => {
+                assert!(said.contains("git remote remove origin"), "{said}");
+                None
+            }
+        };
+        assert_eq!(now, expected, "leaves {leaves}, origin {origin}: {said}");
     }
     Ok(())
 }

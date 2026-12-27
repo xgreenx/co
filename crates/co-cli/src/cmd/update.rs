@@ -211,8 +211,8 @@ pub enum Only {
 impl UpdateArgs {
     /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to
     /// `missing`, the file the program lacks beside it: they are those of the company's main in the checkout around
-    /// the program: origin's as last fetched, or the checkout's own where that names no repository. Answers only why it did
-    /// not.
+    /// the program: origin's as last fetched, or the checkout's own where that names no repository. Where the two
+    /// disagree on that, it takes neither. Answers only why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
         let refused = |why: &dyn fmt::Display| {
             let e = SettingsError::Missing(missing.clone());
@@ -228,12 +228,24 @@ impl UpdateArgs {
                 .and_then(Done::checked)
                 .map(|shown| shown.stdout)
         };
-        let alone = |text: &Vec<u8>| {
+        let remote = |text: &[u8]| {
             let read = Settings::read(&missing, &String::from_utf8_lossy(text));
-            read.is_ok_and(|settings| !settings.remote)
+            read.ok().map(|settings| settings.remote)
         };
-        let own = held(LOCAL_MAIN).ok().filter(alone);
-        let written = match own.map_or_else(|| held(ORIGIN_MAIN), Ok) {
+        let origins = held(ORIGIN_MAIN);
+        let own = held(LOCAL_MAIN).ok();
+        let own = own.filter(|text| remote(text) == Some(false));
+        // An `origin` left over from before and a commit that nobody reviewed look the same here.
+        if own.is_some()
+            && let Ok(text) = &origins
+            && remote(text) != Some(false)
+        {
+            return refused(&format!(
+                "{LOCAL_MAIN} names no repository, and {ORIGIN_MAIN} does. If the company left GitHub, \
+                 run `git remote remove origin`; else take the change out of main"
+            ));
+        }
+        let written = match own.map_or(origins, Ok) {
             Ok(text) => missing.replace_with(&text),
             Err(e) => return refused(&e),
         };
