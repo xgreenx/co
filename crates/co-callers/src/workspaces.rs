@@ -29,12 +29,12 @@ pub enum NoWorkspace {
 
 /// The folder of each workspace in a commit, the outermost first: `""` or one that ends with `/`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Workspaces(pub(crate) Vec<String>);
+pub(crate) struct Workspaces(pub(crate) Vec<String>);
 
 impl Workspaces {
     /// Those of `commit`, which the repository at `clone` holds: cargo keeps a `Cargo.lock` beside its `Cargo.toml`, and
     /// builds none without.
-    pub fn of(
+    pub(crate) fn of(
         clone: &Path,
         commit: &Sha,
         runner: &dyn CommandRunner,

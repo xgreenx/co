@@ -190,8 +190,7 @@ impl Reader for TypeScript<'_> {
                 .written(&there, &files, false)?
                 .ok_or_else(|| NoPart::InCommit(format!("`{INDEXER}` wrote nothing")))?,
         };
-        let index = Index::of(at.clone, at.commit.clone(), &scip, at.runner);
-        let mut index = index.map_err(|error| NoPart::InCommit(error.to_string()))?;
+        let mut index = Index::of(at.clone, at.commit.clone(), &scip, at.runner)?;
         index.files = Some(files.into_iter().map(str::to_owned).collect());
         Ok(index)
     }

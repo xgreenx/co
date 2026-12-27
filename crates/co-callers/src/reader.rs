@@ -2,6 +2,7 @@
 
 use crate::{
     Build,
+    BuildError,
     CompileError,
     Files,
     Index,
@@ -42,6 +43,15 @@ impl Refuses for NoPart {}
 impl From<RunError> for NoPart {
     fn from(error: RunError) -> NoPart {
         NoPart::ForNow(error.to_string())
+    }
+}
+
+impl From<BuildError> for NoPart {
+    fn from(error: BuildError) -> NoPart {
+        match error {
+            BuildError::Git(refused) => refused.into(),
+            error => NoPart::InCommit(error.to_string()),
+        }
     }
 }
 

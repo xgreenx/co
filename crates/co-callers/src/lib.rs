@@ -121,7 +121,4 @@ pub use uses::{
     Used,
     Uses,
 };
-pub use workspaces::{
-    NoWorkspace,
-    Workspaces,
-};
+pub use workspaces::NoWorkspace;

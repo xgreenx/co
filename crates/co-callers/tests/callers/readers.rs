@@ -310,17 +310,27 @@ fn code_that_nobody_reads_is_told_so() -> Outcome {
     Ok(())
 }
 
-/// Break: fail for ever at the lock that a killed git left in the checkout.
+/// Breaks: fail for ever at the locks that a killed git left in the checkout; or make it anew, whose times have cargo compile
+/// all of it again.
 #[test]
-fn a_checkout_that_was_cut_off_is_made_anew() -> Outcome {
+fn a_checkout_that_was_cut_off_goes_on() -> Outcome {
     let station = Station::of_two()?;
     let twice = Machine::that_writes(vec![Some(page()), Some(page())]);
     station.written(&twice)?;
-    fs::write(station.kept.path().join("code/.git/index.lock"), "")?;
+    let code = station.kept.path().join("code");
+    for left in [
+        ".git/config.lock",
+        ".git/index.lock",
+        ".git/HEAD.lock",
+        "kept",
+    ] {
+        fs::write(code.join(left), "")?;
+    }
     station
         .code
         .path()
         .put("src/main.rs", &RUST.replace("drop(1)", "drop(2)"))?;
     station.written(&twice)?;
+    assert!(code.join("kept").exists());
     Ok(())
 }

@@ -24,6 +24,9 @@ use std::{
 /// How long git may take for a step.
 const GIT: Duration = Duration::from_secs(60);
 
+/// What git holds while it writes its settings, the list of files and the commit.
+const LOCKS: [&str; 3] = ["config.lock", "index.lock", "HEAD.lock"];
+
 /// Why the files of a commit do not lie there.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CheckoutError {
@@ -46,20 +49,6 @@ impl Files<'_> {
     /// Brings the checkout in `folder` to them: git writes only what differs from the commit before. The clone stays as it
     /// is, with its edits. The checkout holds no commit itself: it reads them from the clone.
     pub(crate) fn lay(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
-        if self.fill(folder, whose).is_ok() {
-            return Ok(());
-        }
-        // A git that was killed leaves its lock there, which stops each later one. What fails in a new folder too is told.
-        fs::remove_dir_all(folder)
-            .if_there()
-            .map_err(|source| CheckoutError::Io {
-                path: folder.to_owned(),
-                source,
-            })?;
-        self.fill(folder, whose)
-    }
-
-    fn fill(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
         let failed = |path: &Path| {
             let path = path.to_owned();
             move |source| CheckoutError::Io { path, source }
@@ -83,6 +72,11 @@ impl Files<'_> {
             "objects",
         ];
         let objects = git(&objects, self.clone)?.checked()?.stdout;
+        // A git that was killed leaves its locks there, which stop each later one. Nobody else writes to this folder now.
+        for lock in LOCKS {
+            let lock = folder.join(".git").join(lock);
+            fs::remove_file(&lock).if_there().map_err(failed(&lock))?;
+        }
         git(&["init", "--quiet"], folder)?.checked()?;
         let from = folder.join(".git/objects/info/alternates");
         fs::write(&from, objects).map_err(failed(&from))?;
