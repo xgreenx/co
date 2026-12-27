@@ -77,6 +77,7 @@ use crate::{
     hook::Kind,
     prs::Hears,
     standings::OpenRequests,
+    state::StateError,
     turns::Turns,
 };
 
@@ -401,8 +402,8 @@ pub enum CallersIndexError {
     #[error(transparent)]
     GitHub(#[from] GitHubError),
     /// The order of the builds was not read or kept.
-    #[error("the order of the builds: {0}")]
-    Turns(io::Error),
+    #[error(transparent)]
+    Turns(#[from] StateError),
     /// The projects do not read.
     #[error(transparent)]
     Projects(#[from] ConfigError),
@@ -451,7 +452,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         }
         let mut kept = self.fetch_beside(now);
         let projects = Projects::of(&self.build)?;
-        let mut turns = Turns::of(&self.state).map_err(CallersIndexError::Turns)?;
+        let mut turns = Turns::of(&self.state)?;
         for repo in &repos {
             if projects.of_repo(repo).next().is_some() {
                 if !self.mains.contains_key(repo) {
@@ -465,10 +466,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
         let followed: Vec<_> = repos.iter().cloned().collect();
         if !followed.is_empty() {
-            turns.mains.keep_only(&followed);
+            turns.lines.mains.keep_only(&followed);
         }
-        turns.mains.join(&followed);
-        for repo in turns.mains.waiting().to_vec() {
+        turns.lines.mains.join(&followed);
+        for repo in turns.lines.mains.waiting().to_vec() {
             kept = kept.and(self.keep(&repo, &projects, &mut turns, now));
             // One that came meanwhile waits for no other main branch.
             kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
@@ -565,10 +566,10 @@ impl<G: GitHub> CallersIndex<G> {
             let due: Vec<_> = due.into_iter().map(|(_, one)| one).collect();
             let waiting: Vec<_> = due.iter().map(|one| one.pr.clone()).collect();
             if known {
-                turns.requests.keep_only(&waiting);
+                turns.lines.requests.keep_only(&waiting);
             }
-            turns.requests.join(&waiting);
-            let next = turns.requests.waiting().iter().find_map(|pr| {
+            turns.lines.requests.join(&waiting);
+            let next = turns.lines.requests.waiting().iter().find_map(|pr| {
                 due.iter().find(|one| {
                     one.pr == *pr
                         && self.mains.contains_key(&pr.repo)
@@ -576,19 +577,15 @@ impl<G: GitHub> CallersIndex<G> {
                 })
             });
             let Some(next) = next else {
-                return kept.and(self.keep_turns(turns));
+                return kept.and(turns.save().map_err(CallersIndexError::from));
             };
             tried.insert((next.pr.clone(), next.head.clone()));
-            turns.requests.begins(&next.pr);
-            kept = kept.and(self.keep_turns(turns));
+            turns.lines.requests.begins(&next.pr);
+            kept = kept.and(turns.save().map_err(CallersIndexError::from));
             let watched = self.watched(&next.pr.repo);
             kept = kept.and(watched.build_request(next, now));
             kept = kept.and(watched.trace());
         }
-    }
-
-    fn keep_turns(&self, turns: &Turns) -> Result<(), CallersIndexError> {
-        turns.keep(&self.state).map_err(CallersIndexError::Turns)
     }
 
     /// Keeps the index of the newest commit of `repo` where it is due.
@@ -623,11 +620,11 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        turns.mains.begins(repo);
-        self.keep_turns(turns)?;
+        turns.lines.mains.begins(repo);
+        let saved = turns.save().map_err(CallersIndexError::from);
         let at = (Place::Main, Pace::Awaited);
         let watched = self.watched(repo);
-        watched.build(at, &watched.shelf(), (&newest, None), now)
+        saved.and(watched.build(at, &watched.shelf(), (&newest, None), now))
     }
 
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin.
