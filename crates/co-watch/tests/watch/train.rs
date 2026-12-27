@@ -126,6 +126,7 @@ fn a_daemon_that_starts_and_a_version_that_is_live_begin_the_next() {
     for end in [End::Newest, End::Waits] {
         assert_eq!(line.after(end.clone()).0, [""; 0], "{end:?}");
     }
+    assert_eq!(line.after(End::Answered).0, ["start"]);
     // What rang, or the hour.
     assert_eq!(line.pass().0, ["start"]);
 }
@@ -140,6 +141,8 @@ fn a_lead_hears_of_a_stop_once_until_the_way_goes_on() {
     let again = line.after(stop()).1;
     line.after(End::Newest);
     let anew = line.after(stop()).1;
+    line.after(End::Answered);
+    let answered = line.after(stop()).1;
 
     let [tell] = told.as_slice() else {
         panic!("one message: {told:?}");
@@ -148,7 +151,7 @@ fn a_lead_hears_of_a_stop_once_until_the_way_goes_on() {
         tell.address == "team-lead" && tell.text.contains("the trial failed"),
         "{tell:?}"
     );
-    assert_eq!((again.len(), anew.len()), (0, 1));
+    assert_eq!((again.len(), anew.len(), answered.len()), (0, 1, 1));
 }
 
 /// Breaks: tell of a step that one call alone missed; tell of none that two in a row did.

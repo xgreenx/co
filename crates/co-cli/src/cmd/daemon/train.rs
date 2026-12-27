@@ -50,6 +50,7 @@ use super::{
 use crate::cmd::update::{
     BUILDS,
     live::CompanyRequests,
+    next::LOG,
     pin::{
         LOCKED,
         PIN,
@@ -61,8 +62,6 @@ use crate::cmd::update::{
     },
 };
 
-/// What the last call said, in the folder of the trials.
-const LOG: &str = "next.log";
 /// The branch that each request goes into.
 const MAIN: &str = "main";
 

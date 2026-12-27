@@ -69,6 +69,8 @@ use crate::{
 const KNOWN: &str = "known.json";
 /// How far the daemon's last call came, in the same folder.
 pub(crate) const LAST_CALL: &str = "next.json";
+/// What the daemon's last call said, in the same folder.
+pub(crate) const LOG: &str = "next.log";
 /// What a call of the daemon writes that finds another one under way, in the same folder.
 const KNOCK: &str = "knock";
 /// The history of co's repository, in the same folder.
@@ -171,6 +173,14 @@ impl Way<'_> {
             out.print(format_args!("nothing newer than {named} is out\n"))?;
             return Ok(End::Newest);
         };
+        if self.leaves_to_daemon(args).at(Stage::Checks)? {
+            out.print(format_args!(
+                "the answer is kept, and the daemon goes on with `co version {}`: {} says how far it came\n",
+                next.version,
+                self.folder().join(LOG).display()
+            ))?;
+            return Ok(End::Answered);
+        }
         let went = self.to(To::Version(next.version), stands, args, out);
         went.map_err(|halt| match halt.stage {
             Some(Stage::Trial) => {
@@ -188,6 +198,13 @@ impl Way<'_> {
             }
             _ => halt,
         })
+    }
+
+    /// Whether the daemon goes on after the answer that `args` give: a trial starts sandboxes, which the session of who
+    /// answers may not. A call with a row of its own opens the request itself, for that row.
+    fn leaves_to_daemon(&self, args: &VersionArgs) -> Result<bool, Refusal> {
+        let answers = args.done.is_some() || args.again;
+        Ok(answers && args.row.is_none() && self.by_daemon()?)
     }
 
     fn to(

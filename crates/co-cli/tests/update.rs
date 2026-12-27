@@ -5518,6 +5518,52 @@ fn next_waits_until_the_company_did_what_a_note_says() {
     assert!(live.contains("live: "), "{live}");
 }
 
+/// The session of who answers may start no sandbox. Breaks: try the version in the call that answers; tell the daemon
+/// nothing; lose the answer.
+#[test]
+fn the_daemon_goes_on_after_an_answer() {
+    let mut versions = Versions::open(BY_DAEMON);
+    let program = versions.checkout._folder.path().join("program");
+    fs::write(
+        program.join("changes").join("a-key.do.md"),
+        "- **Name a key** in `x.toml`.\n",
+    )
+    .expect("a note");
+    versions.commits[1] = program.commit_all("a release");
+    program.run(&["tag", "0.5.0"]);
+    let tried = |versions: &Versions| versions.tried.lock().whole().len();
+
+    let noted = versions.done("named it").expect("an answer");
+    assert_eq!(
+        (versions.told(), tried(&versions)),
+        (Some(End::Answered), 0)
+    );
+    versions.by_itself = true;
+    versions.faulty = true;
+    let failed = versions.end();
+    versions.by_itself = false;
+    versions.faulty = false;
+    versions.again = true;
+    let again = versions.go("next").expect("an answer");
+    assert_eq!(
+        (versions.told(), tried(&versions)),
+        (Some(End::Answered), 1)
+    );
+    versions.by_itself = true;
+    versions.again = false;
+    let opened = versions.end();
+
+    for said in [noted, again] {
+        assert!(
+            said.contains("the daemon goes on with `co version 0.5.0`")
+                && said.contains("co-update/versions/next.log"),
+            "{said}"
+        );
+    }
+    assert!(matches!(&failed, End::Stopped(_)), "{failed:?}");
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
 /// A version that came by its number has notes that nobody answered. Break: name `--done` alone, which passes the version
 /// over.
 #[test]
