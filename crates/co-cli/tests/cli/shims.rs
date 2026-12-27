@@ -230,6 +230,12 @@ struct Start {
     file: PathBuf,
 }
 
+/// The shells that source a start's file: the sessions' own, zsh, where the machine has it, as macOS does.
+#[cfg(target_os = "macos")]
+const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
+#[cfg(not(target_os = "macos"))]
+const SHELLS: [&str; 2] = ["sh", "bash"];
+
 impl Start {
     fn new() -> Result<Start, Box<dyn Error>> {
         let home = short_home();
@@ -315,7 +321,7 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
             foundry = foundry.display(),
         )
     );
-    for shell in ["sh", "zsh"] {
+    for shell in SHELLS {
         let path = Command::new(shell)
             .arg("-c")
             .arg(". \"$1\" && . \"$1\" && printf %s \"$PATH\"")
@@ -413,7 +419,7 @@ fn a_session_start_puts_links_in_place_of_the_real_programs() -> Result<(), Box<
         cargo.join("rustfmt")
     );
     let before = format!("/usr/bin:{}:/bin:{}", cargo.display(), foundry.display());
-    for shell in ["sh", "zsh"] {
+    for shell in SHELLS {
         let path = Command::new(shell)
             .arg("-c")
             .arg(". \"$1\" && . \"$1\" && printf %s \"$PATH\"")
