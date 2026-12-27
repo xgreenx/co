@@ -135,6 +135,7 @@ use co_watch::{
     },
 };
 use serde::{
+    Deserialize,
     Serialize,
     de::IgnoredAny,
 };
@@ -2175,6 +2176,49 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
         ran.err.contains("no App token") && !ran.err.contains("not looked at"),
         "{}",
         ran.err
+    );
+}
+
+/// What the shim asks the daemon at `gh pr ready`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReadyAsk {
+    Lint(LintAsk),
+    Crowd(Box<CrowdAsk>),
+}
+
+/// Breaks: refuse a draft that is not built before the daemon hears of it, so that its author asks again; or leave out
+/// that its build is what it waits for.
+#[test]
+fn a_draft_that_is_not_built_is_put_in_line() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<ReadyAsk>| match asked.ask {
+        ReadyAsk::Lint(_) => Answer::of(&Linted {
+            waits: true,
+            unbuilt: true,
+            ..Linted::default()
+        }),
+        ReadyAsk::Crowd(ask) => {
+            assert!(ask.unbuilt);
+            assert_eq!(ask.own.map(|own| own.to_string()), Some(URL.to_owned()));
+            Answer::of(&Some("It waits in line"))
+        }
+    });
+    let case = Case {
+        home,
+        ..joining.case
+    };
+    let call = ["gh-app", "gh", "pr", "ready", URL];
+    let said = case.co("developer", &call, &joining.checkout.path()).err;
+    assert!(
+        said.contains("have not looked at its last commit yet")
+            && said.contains("It waits in line"),
+        "{said}"
     );
 }
 

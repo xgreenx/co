@@ -121,6 +121,10 @@ use help::{
     Shared,
 };
 
+/// What the author of a draft in line reads: one ask is enough.
+const BY_ITSELF: &str = "`co` marks it ready by itself once its last commit is built and it has a place, or tells you what \
+                         else is missing: do not send the command again";
+
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(10 * 60);
 /// How long a list of open requests stands where no event told of a change: one may have been lost.
@@ -240,6 +244,29 @@ pub struct CrowdAsk {
     /// Whether a draft is to be opened, which takes no place.
     #[serde(default)]
     pub draft: bool,
+    /// Whether the lints wait for the build of its last commit: it is ready only after that.
+    #[serde(default)]
+    pub unbuilt: bool,
+}
+
+/// How a draft in line stands before it is marked ready.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// The lints wait for the build of its last commit.
+    Unbuilt,
+    /// Something keeps it a draft, and what its author does.
+    Held(String),
+    /// Nothing but a place keeps it a draft.
+    Free,
+}
+
+/// Marks a draft in line ready for its author, who asked for it.
+pub trait Marks: Send + Sync {
+    /// How `pr` stands at `head`, by what its author's own call is held against.
+    fn stands(&self, pr: &PullRequestRef, head: &Sha) -> Result<Stands, Refusal>;
+
+    /// Marks `pr` ready.
+    fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal>;
 }
 
 /// `pr.through`: what a join into an open request starts anew, where that merges within minutes without it; else none.
@@ -306,6 +333,8 @@ pub struct Crowd<G> {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The queue, whose runs of a draft keep its place; none where it does not open.
     pub runs: Option<Runs>,
+    /// What marks a draft ready once it has a place.
+    pub marks: Arc<dyn Marks>,
 }
 
 /// Why a change gets no request of its own.
@@ -812,6 +841,8 @@ impl<G: GitHub> Crowd<G> {
             own: ask.own.clone(),
             row,
             mends,
+            asked: ask.own.is_some(),
+            unbuilt: ask.unbuilt,
             ..Finished::of(
                 (asking.member.as_str(), asking.name.as_str()),
                 &ask.repo,
@@ -821,6 +852,25 @@ impl<G: GitHub> Crowd<G> {
             )
         };
         Ok(match refused {
+            None if ask.unbuilt => {
+                let finished = self.staff.read(|index, roster| {
+                    let look = Look::of((index, roster), &self.board, &open, now);
+                    ask.own.as_ref().is_none_or(|own| look.finished(own, tip))
+                })?;
+                if !finished {
+                    return Ok(Some(format!(
+                        "Its last commit is not built yet, and your own review of it at {} is not recorded. Record it, then \
+                         ask once more: `co` marks it ready by itself then",
+                        tip.head.short_sha()
+                    )));
+                }
+                self.line.join(change_in_line(None, None));
+                Some(format!(
+                    "It stays a draft until its last commit is built, and holds none of the {} places until then. {BY_ITSELF}. \
+                     A push to `{}` takes it out of the line",
+                    few.most, tip.branch
+                ))
+            }
             None => {
                 match ask.own {
                     Some(_) => self.line.goes_in(change_in_line(None, None), now),
@@ -860,9 +910,13 @@ impl<G: GitHub> Crowd<G> {
                         one.tip.branch, first.by, first.because
                     ))
                 });
+                let then = match ask.own {
+                    Some(_) => format!(". {BY_ITSELF}"),
+                    None => ", and you hear of it".to_owned(),
+                };
                 Some(format!(
                     "{}{}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it{}. \
-                     {held}Help one of those above meanwhile: that is what frees a place, and you hear of it. A push to `{}` takes \
+                     {held}Help one of those above meanwhile: that is what frees a place{then}. A push to `{}` takes \
                      yours out of the line",
                     text.start,
                     text.rest,
@@ -1057,6 +1111,52 @@ impl<G: GitHub> Crowd<G> {
         .max()
     }
 
+    /// Looks at `now` whether the changes in the line of `repo` that waited for their build have it. The author of one that
+    /// something else keeps a draft hears why.
+    fn build(&self, repo: &Repo, now: Timestamp) -> Vec<Tell> {
+        let mut tells = Vec::new();
+        for one in self.line.unbuilt(repo) {
+            let Some(own) = &one.own else {
+                self.line.built(&one);
+                continue;
+            };
+            match self.marks.stands(own, &one.tip.head) {
+                Ok(Stands::Unbuilt) => {}
+                Ok(Stands::Free) => self.line.built(&one),
+                Ok(Stands::Held(why)) => {
+                    self.line.holds_back(&one, now);
+                    tells.push(one.is_held(&why));
+                }
+                Err(error) => {
+                    tracing::warn!(pr = %own, %error, "crowded: whether a draft in line is built did not read");
+                }
+            }
+        }
+        tells
+    }
+
+    /// Marks the draft of `one`, which has one of the `most` places, ready at `now`, and says what its author hears: how to do
+    /// it themself where that failed.
+    fn mark(&self, one: &Finished, most: usize, now: Timestamp) -> Option<Tell> {
+        let own = one.own.as_ref()?;
+        let marked = match self.marks.stands(own, &one.tip.head) {
+            Ok(Stands::Held(why)) => {
+                self.line.holds_back(one, now);
+                return Some(one.is_held(&why));
+            }
+            Ok(Stands::Free) => self.marks.ready(own),
+            Ok(Stands::Unbuilt) => Err(Refusal::new("its last commit is not built")),
+            Err(error) => Err(error),
+        };
+        Some(match marked {
+            Ok(()) => one.is_ready(),
+            Err(error) => {
+                tracing::warn!(pr = %own, %error, "crowded: a draft in line was not marked ready");
+                one.call(most)
+            }
+        })
+    }
+
     /// Whom of those in line a place is free for at `now`.
     fn call(&self, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let rows = MainRow::all(&self.build)?;
@@ -1077,8 +1177,9 @@ impl<G: GitHub> Crowd<G> {
             self.let_go(&repo, &open, now)?;
             self.line
                 .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
+            tells.extend(self.build(&repo, now));
             let few = Few::of(&rows, repo.as_str());
-            tells.extend(self.staff.read(|index, roster| {
+            let called = self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open, now);
                 let places = Places {
                     repo: &repo,
@@ -1089,7 +1190,11 @@ impl<G: GitHub> Crowd<G> {
                 };
                 self.line
                     .call(&places, &open, &RowPlans { crowd: self, index })
-            })?);
+            })?;
+            tells.extend(called.tells);
+            // GitHub is asked with no lock held.
+            let marked = called.ready.iter();
+            tells.extend(marked.filter_map(|one| self.mark(one, few.most, now)));
         }
         Ok(tells)
     }

@@ -7,6 +7,7 @@ use std::{
     os::unix::fs::PermissionsExt as _,
     sync::{
         Arc,
+        Mutex,
         atomic::Ordering,
     },
 };
@@ -19,6 +20,8 @@ use co_core::{
     PrJoined,
     PrRow,
     PrState,
+    PullRequestRef,
+    Refusal,
     RowCancelled,
     Sha,
     StaffLimits,
@@ -88,8 +91,10 @@ use co_watch::{
         CrowdRoute,
         Crowded,
         FirstRoute,
+        Marks,
         OpenPulls,
         PutFirst,
+        Stands,
         ThroughRoute,
     },
     duty::{
@@ -115,7 +120,10 @@ use co_watch::{
         RequestSources,
     },
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::duties::Desk;
 
@@ -160,12 +168,53 @@ fn asking(member: &str) -> Asking {
     }
 }
 
+/// What marks drafts ready: how each stands, why none is marked, and those it marked.
+struct Marking {
+    stands: Mutex<Stands>,
+    fails: Mutex<Option<String>>,
+    marked: Mutex<Vec<PullRequestRef>>,
+}
+
+impl Default for Marking {
+    fn default() -> Marking {
+        Marking {
+            stands: Mutex::new(Stands::Free),
+            fails: Mutex::default(),
+            marked: Mutex::default(),
+        }
+    }
+}
+
+impl Marks for Marking {
+    fn stands(&self, _: &PullRequestRef, _: &Sha) -> Result<Stands, Refusal> {
+        Ok(self.stands.lock().expect("how they stand").clone())
+    }
+
+    fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
+        if let Some(why) = self.fails.lock().expect("why").clone() {
+            return Err(Refusal::new(why));
+        }
+        self.marked.lock().expect("the marked").push(pr.clone());
+        Ok(())
+    }
+}
+
 /// What says whether a change gets a request of its own.
 pub(crate) struct Judge(Arc<Crowd<FakeGitHub>>);
 
 impl Judge {
     /// The judge over the members of `desk` and what `github` tells, where two may be ready.
     pub(crate) fn over(desk: &Desk, github: Arc<FakeGitHub>, board: CallBoard) -> Judge {
+        Judge::marking(desk, github, board, Arc::default())
+    }
+
+    /// The same, whose drafts `marks` marks ready.
+    fn marking(
+        desk: &Desk,
+        github: Arc<FakeGitHub>,
+        board: CallBoard,
+        marks: Arc<Marking>,
+    ) -> Judge {
         let build = desk.tasks.root().join("build");
         fs::create_dir_all(&build).expect("the settings' folder");
         let row = |repo: &str| {
@@ -200,6 +249,7 @@ impl Judge {
             secrets: Arc::new(Planted),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
             runs: Some(Runs::at(desk.tasks.root().join("queue")).expect("a queue")),
+            marks,
         }))
     }
 
@@ -229,6 +279,7 @@ impl Judge {
             text: text.to_owned(),
             tip,
             draft: false,
+            unbuilt: false,
         };
         self.answers("local_developer", ask)
     }
@@ -243,6 +294,7 @@ impl Judge {
             text: String::new(),
             tip: None,
             draft: false,
+            unbuilt: false,
         };
         let why = self.answers(member, ask).expect("no place");
         let lines = why.lines().filter_map(|line| line.strip_prefix("- "));
@@ -276,6 +328,7 @@ struct Crowding {
     judge: Judge,
     duty: Crowded<FakeGitHub>,
     github: Arc<FakeGitHub>,
+    marks: Arc<Marking>,
 }
 
 impl Crowding {
@@ -291,13 +344,16 @@ impl Crowding {
             }
         }
         let github = Arc::new(Crowding::github(requests));
-        let judge = Judge::over(&desk, github.clone(), CallBoard::default());
+        let marks = Arc::new(Marking::default());
+        let board = CallBoard::default();
+        let judge = Judge::marking(&desk, github.clone(), board, marks.clone());
         let duty = judge.duty();
         Crowding {
             desk,
             judge,
             duty,
             github,
+            marks,
         }
     }
 
@@ -316,7 +372,8 @@ impl Crowding {
     /// The daemon starts anew, and GitHub shows `requests` in place of those before.
     fn has(&mut self, requests: Vec<OpenPull>) {
         self.github = Arc::new(Crowding::github(requests));
-        self.judge = Judge::over(&self.desk, self.github.clone(), CallBoard::default());
+        let (github, marks) = (self.github.clone(), self.marks.clone());
+        self.judge = Judge::marking(&self.desk, github, CallBoard::default(), marks);
         self.duty = Crowded(self.judge.0.clone());
     }
 
@@ -592,6 +649,171 @@ fn a_draft_waits_in_line_once_its_author_approved_it() {
     assert_eq!(crowding.in_line(), ["change-9"]);
 }
 
+/// PR 9, a draft that says why it waits, whose checks passed long ago.
+fn draft() -> OpenPull {
+    OpenPull {
+        draft: true,
+        body: LAST.to_owned(),
+        passed: Some("2026-12-17T09:50:00+00:00".parse().expect("a time")),
+        ..open(9, "c.rs")
+    }
+}
+
+impl Crowding {
+    /// One with `requests` and the draft of PR 9, which its author approved at its last commit.
+    fn drafted(requests: &[OpenPull]) -> Crowding {
+        let crowding = Crowding::new([requests, &[draft()]].concat());
+        let own = verdict_of("developer", Decision::Approve);
+        let tasks = &crowding.desk.tasks;
+        tasks
+            .append(TASK, &session("local_developer"), own.into(), None)
+            .expect("a verdict");
+        crowding
+    }
+
+    /// What the author of PR 9 reads as they ask to have it ready, with its last commit built or not.
+    fn asks_ready(&self, unbuilt: bool) -> Option<String> {
+        let ask = CrowdAsk {
+            repo: REPO.parse().expect("a repository"),
+            own: Some(pull(URL)),
+            files: Vec::new(),
+            lines: None,
+            text: String::new(),
+            tip: Some(Tip {
+                branch: "change-9".to_owned(),
+                head: HEAD.parse().expect("a commit"),
+            }),
+            draft: false,
+            unbuilt,
+        };
+        self.judge.answers("local_developer", ask)
+    }
+
+    /// From now on each draft stands so.
+    fn stand(&self, stands: Stands) {
+        *self.marks.stands.lock().expect("how they stand") = stands;
+    }
+
+    /// The requests marked ready so far.
+    fn marked(&self) -> Vec<PullRequestRef> {
+        self.marks.marked.lock().expect("the marked").clone()
+    }
+}
+
+/// Breaks: have its author ask again once the build is there; mark it before; mark it twice; count it among those that
+/// hold a place while it is not built; or look for its build no sooner than for a place.
+#[test]
+fn a_draft_whose_build_comes_later_is_marked_ready_by_itself() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs")]);
+    crowding.stand(Stands::Unbuilt);
+    let door = |crowding: &Crowding| {
+        crowding
+            .judge
+            .refused_at(None, &["d.rs"], "", tip("door", "d"))
+    };
+    assert!(
+        door(&crowding).is_some(),
+        "the draft holds the second place"
+    );
+    let why = crowding.asks_ready(true).expect("it is not built");
+    assert!(
+        why.contains("marks it ready by itself") && why.contains("none of the 2 places"),
+        "{why}"
+    );
+    assert_eq!(crowding.in_line(), ["change-9"]);
+    assert_eq!(
+        door(&crowding),
+        None,
+        "it waits in line, and holds no place"
+    );
+    let now: Timestamp = NOW.parse().expect("a time");
+    assert_eq!(
+        crowding.duty.next(now),
+        Some(now + SignedDuration::from_mins(1))
+    );
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.marked(), []);
+
+    crowding.stand(Stands::Free);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].0 == "local_developer",
+        "{told:?}"
+    );
+    assert!(told[0].1.contains("is ready for its reviewers"), "{told:?}");
+    assert_eq!(crowding.marked(), [pull(URL)]);
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.marked(), [pull(URL)]);
+}
+
+/// Break: put a draft in line whose author has not approved it, as its build is on its way.
+#[test]
+fn a_draft_that_is_not_built_waits_in_line_once_its_author_approved_it() {
+    let crowding = Crowding::new(vec![open(5, "a.rs"), draft()]);
+    let why = crowding.asks_ready(true).expect("it is not built");
+    assert!(why.contains("your own review of it"), "{why}");
+    assert_eq!(crowding.in_line(), Vec::<String>::new());
+}
+
+/// Breaks: call its author to a place, for them to ask a second time; or mark it while no place is free.
+#[test]
+fn a_draft_whose_place_comes_later_is_marked_ready_by_itself() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    let why = crowding.asks_ready(false).expect("both places are taken");
+    assert!(
+        why.contains("0 before it") && why.contains("marks it ready by itself"),
+        "{why}"
+    );
+    assert_eq!(crowding.told(), []);
+    assert_eq!(crowding.marked(), []);
+
+    crowding.has(vec![open(5, "a.rs"), draft()]);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("is ready for its reviewers"),
+        "{told:?}"
+    );
+    assert_eq!(crowding.marked(), [pull(URL)]);
+}
+
+/// Breaks: mark a draft that something else holds back; tell its author nothing; tell them twice; or keep the place from
+/// the next in line.
+#[test]
+fn an_author_hears_what_else_holds_the_draft_back_once_it_is_built() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs"), open(12, "b.rs")]);
+    assert!(crowding.asks_ready(true).is_some());
+    crowding.judge.0.line.join(waits(None, "oven"));
+    crowding.stand(Stands::Held("a/b.rs:2: fn next belongs on Row".to_owned()));
+    crowding.has(vec![open(5, "a.rs"), draft()]);
+    let told = crowding.told();
+    let [(_, held), (_, next)] = told.as_slice() else {
+        panic!("both hear: {told:?}")
+    };
+    assert!(
+        held.contains("stays a draft") && held.contains("fn next belongs on Row"),
+        "{held}"
+    );
+    assert!(next.contains("is free for your branch `oven`"), "{next}");
+    assert_eq!(crowding.marked(), []);
+    assert_eq!(crowding.told(), []);
+}
+
+/// Break: say nothing, or that it is ready, where GitHub did not take the mark.
+#[test]
+fn an_author_marks_the_draft_themself_where_that_failed() {
+    let mut crowding = Crowding::drafted(&[open(5, "a.rs")]);
+    crowding.stand(Stands::Unbuilt);
+    assert!(crowding.asks_ready(true).is_some());
+    crowding.stand(Stands::Free);
+    *crowding.marks.fails.lock().expect("why") = Some("GitHub is away".to_owned());
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains("gh pr ready"),
+        "{told:?}"
+    );
+    assert_eq!(crowding.marked(), []);
+}
+
 /// The line outlives the daemon. Breaks: tell each who waits; tell one twice; give the place to nobody else once its first
 /// has let it go by; or tell of one that has its request by now.
 #[test]
@@ -741,6 +963,8 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         took: 0,
         together: None,
         apart: None,
+        asked: false,
+        unbuilt: false,
     }
 }
 
@@ -823,6 +1047,7 @@ fn two_finished_changes_go_into_one_request_and_that_gets_the_place() {
             text: String::new(),
             tip: tip(branch, "a"),
             draft,
+            unbuilt: false,
         };
         crowding.judge.answers("local_developer", ask)
     };
