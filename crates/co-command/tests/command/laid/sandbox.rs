@@ -119,7 +119,7 @@ impl Home {
     }
 }
 
-/// Break: leave one of the three files out of the sandbox, or open the folder of one.
+/// Break: leave one of the four files out of the sandbox, or open the folder of one.
 #[test]
 fn the_application_in_slack_reads_what_co_reads_at_its_start() -> Outcome {
     let home = Home::open()?;
@@ -138,6 +138,7 @@ fn the_application_in_slack_reads_what_co_reads_at_its_start() -> Outcome {
         "work/co-1.toml".to_owned(),
         format!("{build}/routing.toml"),
         format!("{build}/approvals.toml"),
+        format!("{build}/roles.toml"),
     ] {
         assert!(read(&file)?, "{file} stays closed");
     }
@@ -179,12 +180,14 @@ fn the_application_in_slack_reaches_its_own_folder_the_clones_and_the_door() -> 
     fs::copy("/usr/bin/true", application.join("A"))?;
     assert!(!home.does("/usr/bin/open", &["-g", &home.at(".config/co/slack/A.app")])?);
 
-    // A service of the system, the settings of other programs, and a process outside.
+    // The accounts' names are open. Closed are a service that says more of them, the settings of other programs, and a
+    // process outside.
+    assert!(home.does("/usr/bin/id", &["-un"])?);
     assert!(!home.does(
         "/usr/bin/dscl",
         &[".", "-read", "/Groups/wheel", "PrimaryGroupID"]
     )?);
-    assert!(!home.does("/usr/bin/defaults", &["write", "co.made-up", "a", "1"])?);
+    assert!(!home.does("/usr/bin/defaults", &["read", "-g", "AppleLanguages"])?);
     assert!(!home.does("/bin/kill", &["-0", &process::id().to_string()])?);
 
     assert!(!home.does("/usr/bin/nc", &["-z", "127.0.0.1", &port])?);
