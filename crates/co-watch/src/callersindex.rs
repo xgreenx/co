@@ -2,6 +2,7 @@
 //! compiles from its own copy, and that of the head of each such request, which goes on from main's build.
 
 use std::{
+    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -108,6 +109,8 @@ pub struct UnderReview {
     pub ours: bool,
     /// Whether it is a draft.
     pub draft: bool,
+    /// When we last pushed to it, as far as it is known.
+    pub pushed: Option<Timestamp>,
 }
 
 /// Tells the requests under review.
@@ -464,7 +467,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         }
         let mut tried = BTreeSet::new();
         kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
-        let followed: Vec<_> = repos.iter().cloned().collect();
+        let mut followed: Vec<_> = repos.iter().cloned().collect();
+        followed.sort_by_cached_key(|repo| Reverse(self.last_push(repo)));
         if !followed.is_empty() {
             turns.lines.mains.keep_only(&followed);
         }
@@ -480,6 +484,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
 }
 
 impl<G: GitHub> CallersIndex<G> {
+    /// When we last pushed to an open request of `repo`.
+    fn last_push(&self, repo: &Repo) -> Option<Timestamp> {
+        let requests = self.reviewed.under_review(repo)?;
+        requests.iter().filter_map(|request| request.pushed).max()
+    }
+
     /// Brings the newest commit of each repository beside one under review where it never came, its main branch was pushed
     /// to, or it is older than [`STANDS`] at `now`. One that does not come is asked for at the next pass too, and keeps none
     /// of the others back.
@@ -554,16 +564,15 @@ impl<G: GitHub> CallersIndex<G> {
                     continue;
                 }
                 match self.watched(repo).due_heads(true, now) {
-                    Ok(heads) => due.extend(heads.into_iter().enumerate()),
+                    Ok(heads) => due.extend(heads),
                     Err(error) => {
                         known = false;
                         kept = kept.and(Err(error));
                     }
                 }
             }
-            // Those that are due together, as all are by a new clippy, come one from each repository in turn.
-            due.sort_by_key(|(nth, _)| *nth);
-            let due: Vec<_> = due.into_iter().map(|(_, one)| one).collect();
+            // Those that are due together, as all are by a new clippy, go by what is worked on.
+            due.sort_by_key(|one| Reverse(one.pushed));
             let waiting: Vec<_> = due.iter().map(|one| one.pr.clone()).collect();
             if known {
                 turns.lines.requests.keep_only(&waiting);

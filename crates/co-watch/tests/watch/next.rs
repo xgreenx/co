@@ -2111,8 +2111,17 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
     let desk = Desk::open();
     let cache = TempDir::new().expect("a folder");
     let standings = OpenRequests::of(room(cache.path()));
+    let pushed: At = "2026-07-20T10:00:00+00:00".parse().expect("a moment");
     let look = |ci: Ci| {
-        let github = Arc::new(github(ci));
+        let activity = Activity {
+            pushed: Some(pushed),
+            notes: Vec::new(),
+            opener: ci.opener.clone(),
+        };
+        let github = Arc::new(FakeGitHub {
+            activities: [(URL.to_owned(), activity)].into(),
+            ..github(ci)
+        });
         let reading = github.clone();
         let looks = RequestSources {
             store: Arc::clone(desk.folder.shared().reading()),
@@ -2142,6 +2151,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         base: ready.base.clone(),
         ours: true,
         draft: false,
+        pushed: Some(pushed.into()),
     };
     let begun = UnderReview {
         draft: true,
