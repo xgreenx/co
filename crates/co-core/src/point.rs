@@ -11,7 +11,10 @@ use serde::{
 };
 use thiserror::Error;
 
-use crate::row_id::DecisionId;
+use crate::{
+    refusal::Refuses,
+    row_id::DecisionId,
+};
 
 /// A point of a decision, `P-0001.2`: its decision and its number there, from 1.
 #[derive(
@@ -34,6 +37,8 @@ impl fmt::Display for PointId {
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("`{0}` is no point: write its decision and its number there, such as `P-0001.2`")]
 pub struct PointIdError(String);
+
+impl Refuses for PointIdError {}
 
 impl FromStr for PointId {
     type Err = PointIdError;

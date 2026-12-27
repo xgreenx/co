@@ -52,13 +52,14 @@ use super::{
     AnswerLog,
     AnswerRow,
     Answered,
+    Answering,
     AskedHead,
     AskedHere,
     AskedPlace,
     AskedPoint,
     Callers,
+    ChangedPoint,
     Followed,
-    GivenAnswers,
     GivenGrounds,
     Grounds,
     Judged,
@@ -115,6 +116,15 @@ pub struct AskedAt<'a> {
     pub callers: &'a dyn Callers,
     /// What the lints say of the change; none where nobody asked them.
     pub linted: Option<&'a Linted>,
+}
+
+/// What an author is told once its answers are recorded.
+#[derive(Debug, Default)]
+pub struct ToldAuthor {
+    /// What it reads: the questions that are open.
+    pub text: String,
+    /// The points of the owner that these answers say were changed, each with the new question that asks him.
+    pub changed: Vec<ChangedPoint>,
 }
 
 /// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
@@ -526,6 +536,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
+        let changed = head.as_ref().map_or(&[][..], |head| &head.changed);
+        if let Some(why) = self.unagreed(at.task_id, changed)? {
+            return Ok(Some(why));
+        }
         // GitHub is asked for the files only where a lint that asks has not looked.
         let unlooked = head
             .as_ref()
@@ -631,16 +645,16 @@ impl Company<'_, Store> {
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
-        given: Option<&GivenAnswers>,
+        given: Option<Answering<'_>>,
         all: bool,
-    ) -> Result<String, CompanyError> {
+    ) -> Result<ToldAuthor, CompanyError> {
         let Some(questions) = self.questions_asked()? else {
             return match given {
                 Some(_) => Err(Refusal::new(
                     "no questions are on, so no answer is recorded.",
                 )
                 .into()),
-                None => Ok(String::new()),
+                None => Ok(ToldAuthor::default()),
             };
         };
         if self.by_outsider(at)? {
@@ -650,7 +664,7 @@ impl Company<'_, Store> {
                     at.pr
                 ))
                 .into()),
-                None => Ok(String::new()),
+                None => Ok(ToldAuthor::default()),
             };
         }
         let mut texts = HeadTexts::new(github, at);
@@ -661,11 +675,19 @@ impl Company<'_, Store> {
         };
         let mut head = match self.ask(&mut texts, &questions, sides) {
             Err(why) if !questions.held() && given.is_none() => {
-                return Ok(NotAsked(&why).to_string())
+                return Ok(ToldAuthor {
+                    text: NotAsked(&why).to_string(),
+                    ..ToldAuthor::default()
+                })
             }
             asked => asked?,
         };
-        if let Some(given) = given {
+        let mut changed = Vec::new();
+        if let Some(Answering {
+            answers: given,
+            owner,
+        }) = given
+        {
             let task = self.store.load(at.task_id)?;
             if task.prs.get(at.pr).map(String::as_str)
                 != Some(task.member_id(&self.session.id))
@@ -721,6 +743,7 @@ impl Company<'_, Store> {
                     to: to.clone(),
                     grounds,
                     point,
+                    asked: None,
                     mended: given
                         .mended
                         .as_ref()
@@ -728,6 +751,8 @@ impl Company<'_, Store> {
                         .transpose()?,
                 });
             }
+            // Asked last: the owner hears of no answer that is refused.
+            changed = self.put_to_owner(at, &head, owner, &mut answers)?;
             if let Some(named) = &given.stricter {
                 self.log(at, head.stricter(named)?, "stricter")?;
             }
@@ -745,7 +770,10 @@ impl Company<'_, Store> {
             head: &head,
             all,
         };
-        Ok(asked.to_string())
+        Ok(ToldAuthor {
+            text: asked.to_string(),
+            changed,
+        })
     }
 
     /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them, never the author: about
@@ -948,6 +976,14 @@ impl Company<'_, Store> {
                 names.len(),
                 names.join(", ")
             ));
+        }
+        if judges(&SetName::points())
+            && let Some(why) = self.unagreed(asked.task_id, &head.changed)?
+        {
+            weighed.refused = Some(Refusal::new(format!(
+                "approve refused: {why}. What differs from the owner's words merges once he agreed."
+            )));
+            return Ok(weighed);
         }
         // A reviewer's approve waits for the answers it judges alone.
         let holds = |question: &Question| {

@@ -556,7 +556,8 @@ impl Case {
         Ok(self
             .desk
             .co(key)
-            .ask_author(&self.github, at, given.as_ref(), all)?)
+            .ask_author(&self.github, at, self.desk.answering(given.as_ref()), all)?
+            .text)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.

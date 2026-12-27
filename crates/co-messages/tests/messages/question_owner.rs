@@ -2254,13 +2254,10 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
     assert_eq!(placed.item, Some(item.n));
     assert_eq!(
         item.what,
-        "May P-0001.1 be built otherwise than you said, so: The menu stands on a screen?"
+        "May it be built otherwise than you said in P-0001.1, so: The menu stands on a screen?"
     );
     let details = item.details.as_ref().ok_or("its details")?;
-    assert_eq!(
-        details.why,
-        "You said of P-0001.1: “Print the menu on paper”"
-    );
+    assert_eq!(details.why, "You said: “Print the menu on paper”");
     assert_eq!(details.because, "The printer is late.");
     assert_eq!(details.his, Some(His::Decision(decision.id)));
     assert_eq!(asks(&change)?.id, placed.id, "it is asked once");

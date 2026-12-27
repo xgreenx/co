@@ -9,6 +9,7 @@ use co_core::{
     PlanSplit,
     PrRow,
     PrTagged,
+    QuestionId,
     ScopePlaces,
 };
 use co_fixtures::tasks::{
@@ -21,6 +22,7 @@ use co_ledger::decisions::{
 };
 use co_store::{
     log::LogRow as _,
+    raised::Answer,
     spec::FeatureName,
 };
 
@@ -295,5 +297,72 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
         "{lead}"
     );
     assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}
+
+/// Breaks: let the lead's approve through before the owner said yes; hold back another role's; ask him again of the same
+/// proposal, or not of another one; or take his no, or a question taken back, for a yes.
+#[test]
+fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let changes = |proposed, why| {
+        let changed = Entry {
+            changed: Some(Changed { proposed, why }),
+            ..FIRST
+        };
+        case.link("developer", Some(&[changed]))
+    };
+    case.link("developer", Some(&AS_ASKED[1..]))?;
+    changes("a count", "a list is long")?;
+    let put = |n: usize| case.desk.owner.0.borrow().get(n).cloned();
+    let first = put(0).ok_or("a question to the owner")?;
+    assert_eq!(
+        first.about.to_string(),
+        format!("{}/Stream", case.desk.task)
+    );
+    assert_eq!(first.point.to_string(), "P-0001.1");
+    assert_eq!(
+        (first.proposed.as_str(), first.why.as_str()),
+        ("a count", "a list is long")
+    );
+    assert_eq!(first.request, Some(pull(URL)));
+    let answers = |id: &str, answer: Answer| -> Outcome {
+        let id = id.parse::<QuestionId>()?;
+        case.desk.questions.1.replace(vec![(id, answer)]);
+        Ok(())
+    };
+    let words = |words: &str| Answer::Words(words.to_owned());
+
+    assert_eq!(
+        case.approve("peer", &[])?,
+        "",
+        "the developer judges no point"
+    );
+    let open = case.approve("team-lead", &HELD)?;
+    assert!(
+        open.contains("Q-0101 waits for the owner's answer"),
+        "{open}"
+    );
+    answers("Q-0101", words("no, show the list"))?;
+    let no = case.approve("team-lead", &HELD)?;
+    assert!(no.contains("the owner did not say yes to Q-0101"), "{no}");
+    changes("a count", "it is short")?;
+    assert_eq!(put(1), None, "the same proposal is asked once");
+    answers("Q-0101", Answer::TakenBack)?;
+    let back = case.approve("team-lead", &HELD)?;
+    assert!(
+        back.contains("Q-0101 about") && back.contains("was taken back"),
+        "{back}"
+    );
+    changes("a count", "it is short")?;
+    assert!(put(1).is_some(), "a question taken back is asked anew");
+    changes("a sum", "it is short")?;
+    assert!(put(2).is_some(), "another proposal is another question");
+    answers("Q-0102", words("yes"))?;
+    let other = case.approve("team-lead", &HELD)?;
+    assert!(other.contains("Q-0103 waits"), "{other}");
+    answers("Q-0103", words("Yes"))?;
+    assert_eq!(case.approve("team-lead", &HELD)?, "");
     Ok(())
 }

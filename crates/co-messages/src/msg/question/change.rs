@@ -59,20 +59,16 @@ impl Change {
                 "before the work on it begins",
             ),
         };
-        let choice = |text: String| {
-            text.parse::<Choice>()
-                .map_err(|error| Refusal::new(error.to_string()))
-        };
-        let choices = vec![
-            choice(format!("yes: {point} is built so: {proposed}."))?,
-            choice(format!("no: {point} is built as it was said."))?,
+        let choices: Vec<Choice> = vec![
+            format!("yes: it is built so: {proposed}.").parse()?,
+            "no: it is built as you said.".parse()?,
         ];
         Ok(Asking {
             about,
             what: format!(
-                "May {point} be built otherwise than you said, so: {proposed}?"
+                "May it be built otherwise than you said in {point}, so: {proposed}?"
             ),
-            why: format!("You said of {point}: “{said}”"),
+            why: format!("You said: “{said}”"),
             recommend: choices.first().map(|choice| choice.say.clone()),
             choices,
             because: Some(why.trim().to_owned()),
