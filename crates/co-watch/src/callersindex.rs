@@ -17,7 +17,6 @@ use std::{
         Path,
         PathBuf,
     },
-    slice,
     sync::{
         Arc,
         Mutex,
@@ -414,6 +413,14 @@ pub struct Main {
     pub name: String,
     /// When GitHub was asked for it.
     pub asked: Timestamp,
+}
+
+/// The newest commits of the branches that a request is compared with.
+struct Ends {
+    /// Of the main branch.
+    main: Sha,
+    /// Of the branch that the request goes into.
+    base: Sha,
 }
 
 /// The indexes of one repository.
@@ -879,44 +886,44 @@ impl<G: GitHub> Watched<'_, G> {
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let copy = self.duty.mirrors.of(self.repo);
-        match self.fetched(&copy, slice::from_ref(request))? {
-            Some(main) => self.build_head((&copy, &main), request, now),
+        match self.fetched(&copy, request)? {
+            Some(ends) => self.build_head((&copy, &ends), request, now),
             None => Ok(()),
         }
     }
 
-    /// The newest commit of the main branch, brought into `copy` with the commits of `due`; none until that has a name.
+    /// Brings into `copy` the commits of `request` and the newest of the main branch; none until that has a name.
     fn fetched(
         &self,
         copy: &Mirror<'_>,
-        due: &[UnderReview],
-    ) -> Result<Option<Sha>, CallersIndexError> {
+        request: &UnderReview,
+    ) -> Result<Option<Ends>, CallersIndexError> {
         let Some(main) = self.duty.mains.get(self.repo) else {
             return Ok(None);
         };
-        copy.fetch(
-            &due.iter()
-                .map(|request| &request.base)
-                .chain([&main.name])
-                .cloned()
-                .collect(),
-            &due.iter().map(|request| request.pr.number).collect(),
+        let gone = copy.fetch(
+            &[&request.base, &main.name].map(String::clone).into(),
+            &[request.pr.number].into(),
         )?;
-        Ok(Some(copy.base(&main.name)?))
+        let main = copy.base(&main.name)?;
+        let base = match gone.contains(&request.base) {
+            // A merge deleted it, and what it held is in main.
+            true => main.clone(),
+            false => copy.base(&request.base)?,
+        };
+        Ok(Some(Ends { main, base }))
     }
 
-    /// The commit that the head of `request` is compared with, by `copy` that holds both and the newest of `main`: where the
+    /// The commit that the head of `request` is compared with, by `copy` that holds both and the newest of `ends`: where the
     /// branch begins at a commit of another one, it is the last one of main before that.
     fn compared(
-        (copy, main): (&Mirror<'_>, &Sha),
+        (copy, ends): (&Mirror<'_>, &Ends),
         request: &UnderReview,
     ) -> Result<Option<Sha>, CallersIndexError> {
-        Ok(
-            match copy.fork(&copy.base(&request.base)?, &request.head)? {
-                Some(began) => copy.fork(main, &began)?,
-                None => None,
-            },
-        )
+        Ok(match copy.fork(&ends.base, &request.head)? {
+            Some(began) => copy.fork(&ends.main, &began)?,
+            None => None,
+        })
     }
 
     /// The build of the head of `request`, a stranger's; none where there is nothing to build, which is kept.
@@ -926,10 +933,10 @@ impl<G: GitHub> Watched<'_, G> {
         now: Timestamp,
     ) -> Result<Option<StrangerBuild>, CallersIndexError> {
         let copy = self.duty.mirrors.of(self.repo);
-        let Some(main) = self.fetched(&copy, slice::from_ref(request))? else {
+        let Some(ends) = self.fetched(&copy, request)? else {
             return Ok(None);
         };
-        let base = Watched::<G>::compared((&copy, &main), request)?;
+        let base = Watched::<G>::compared((&copy, &ends), request)?;
         if let Some(nothing) = Watched::<G>::nothing(&copy, &request.head) {
             self.shelf_of(request)
                 .keep_none(&request.head, base.as_ref(), nothing)?;
@@ -954,15 +961,15 @@ impl<G: GitHub> Watched<'_, G> {
         }))
     }
 
-    /// Reads the head of `request`, one of ours, whose commits `copy` holds, with the newest of `main`.
+    /// Reads the head of `request`, one of ours, whose commits `copy` holds, with the newest of `ends`.
     fn build_head(
         &self,
-        (copy, main): (&Mirror<'_>, &Sha),
+        (copy, ends): (&Mirror<'_>, &Ends),
         request: &UnderReview,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         let head = &request.head;
-        let base = Watched::<G>::compared((copy, main), request)?;
+        let base = Watched::<G>::compared((copy, ends), request)?;
         let shelf = self.shelf();
         if let Some(nothing) = Watched::<G>::nothing(copy, head) {
             return Ok(shelf.keep_none(head, base.as_ref(), nothing)?);
@@ -1004,28 +1011,31 @@ impl<G: GitHub> Watched<'_, G> {
             return Ok(());
         }
         let copy = self.duty.mirrors.of(self.repo);
-        copy.fetch(
-            &due.iter()
-                .map(|(request, _)| request.base.clone())
-                .collect(),
+        let main = self.duty.mains.get(self.repo).map(|main| &main.name);
+        let bases = due.iter().map(|(request, _)| &request.base);
+        let gone = copy.fetch(
+            &bases.chain(main).cloned().collect(),
             &due.iter().map(|(request, _)| request.pr.number).collect(),
         )?;
         let mut kept = Ok(());
         for (request, traces) in &due {
-            kept = kept.and(self.trace_one(&copy, request, traces));
+            // What a base held that a merge deleted is in main.
+            let base = main.filter(|_| gone.contains(&request.base));
+            let into = base.unwrap_or(&request.base);
+            kept = kept.and(self.trace_one(&copy, (request, into), traces));
         }
         kept
     }
 
-    /// Keeps the traces of `request`; none where its branch shares no commit with its base.
+    /// Keeps the traces of `request`; none where its branch shares no commit with the branch `into` which it goes.
     fn trace_one(
         &self,
         copy: &Mirror<'_>,
-        request: &UnderReview,
+        (request, into): (&UnderReview, &str),
         kept: &TraceShelf,
     ) -> Result<(), CallersIndexError> {
         let head = request.head.clone();
-        let Some(base) = copy.fork(&copy.base(&request.base)?, &head)? else {
+        let Some(base) = copy.fork(&copy.base(into)?, &head)? else {
             return Ok(());
         };
         let clone = copy.git_dir();
