@@ -65,11 +65,6 @@ pub struct Lock {
     /// what a locked command may write: the laying and the check say nothing of it, nor of what lies below it.
     #[serde(default)]
     pub harmless: Vec<OnePath>,
-    /// Folders of public text, such as the packages a registry hands out unpacked: in them a locked command overwrites
-    /// and removes a file of a name that a place closes at any depth, and reads none. Each lies outside every place, holds
-    /// the start of none and lies below the start of none at any depth.
-    #[serde(default)]
-    pub public: Vec<OnePath>,
     /// The variables that a locked command starts with, each a path: a program then reads the file made for it in place of
     /// one whose keys the lock closes. A command can set another value.
     #[serde(default)]
@@ -637,24 +632,6 @@ impl Lock {
             let why = format!("port {twice} stands twice in `[lock] ports`");
             return Err(io::Error::new(io::ErrorKind::InvalidData, why));
         }
-        for OnePath(folder) in &self.public {
-            let spelled = folder.spelled(home);
-            // Below the start of a place at any depth its names hold however a folder there is spelled.
-            let lower =
-                |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
-            let near = |place: &&LockedPath| {
-                let start = place.split(home).0;
-                place.holds(&spelled, home)
-                    || folder.holds(&start, home)
-                    || place.is_deep() && lower(&spelled).starts_with(lower(&start))
-            };
-            if let Some(place) = self.places.iter().find(near) {
-                let why = format!(
-                    "`{folder}` of `[lock] public` lies in the place `{place}` or holds its start"
-                );
-                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
-            }
-        }
         let mut said = Vec::new();
         let mut places = Vec::new();
         for place in self.places {
@@ -954,17 +931,6 @@ impl LockFolder {
         }
     }
 
-    /// The filter of what a place closes at any depth inside a folder of public text, after a space; empty where there is
-    /// none.
-    fn public(&self, lock: &Lock) -> String {
-        let deep = self.filters(lock.places.iter().filter(|place| place.is_deep()));
-        let public = self.filters(lock.public.iter().map(|OnePath(path)| path));
-        match deep.is_empty() || public.is_empty() {
-            true => String::new(),
-            false => format!(" (require-all (require-any{public}) (require-any{deep}))"),
-        }
-    }
-
     /// The filters of a profile that hold `paths` and all below them, each after a space.
     fn filters<'p>(&self, paths: impl IntoIterator<Item = &'p LockedPath>) -> String {
         paths
@@ -1036,7 +1002,6 @@ impl LockFolder {
                 "deny file-write-unlink file-link",
                 &format!("{again}{again_above}"),
             ),
-            rule("allow file-write-unlink", &self.public(lock)),
             rule("deny network-outbound", &again),
             rule("deny file-clone", &format!("{places}{above}")),
             "(deny file-mount)\n".to_owned(),
@@ -1085,14 +1050,10 @@ impl LockFolder {
             // macOS goes by the rules of the narrowest operation first, and by the last of them that fits. So a place of
             // its own refuses by name what is allowed at any depth, and closes such a file in it whole. One at any depth is
             // made where none stands, and never overwritten. To macOS a rename is a removal, and a renamed file reads:
-            // neither goes. In a folder of public text one is overwritten and removed, as a package unpacks again.
+            // neither goes.
             rule("deny file*", &deep),
             rule("allow file-write* file-read-metadata", &deep),
             rule("deny file-write-data file-write-unlink", &deep),
-            rule(
-                "allow file-write-data file-write-unlink",
-                &self.public(lock),
-            ),
             rule("deny file* file-write* file-read-metadata", &places),
             rule(
                 "deny file-write*",
