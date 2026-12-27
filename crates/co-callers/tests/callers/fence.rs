@@ -440,6 +440,21 @@ fn main() {
     Ok(())
 }
 
+/// Break: hide that the licence of Xcode is accepted: `make` then ends, by which a package builds a library from its source.
+#[test]
+fn a_build_script_starts_make() -> Outcome {
+    let build = r#"use std::{env, fs, path::PathBuf, process::Command};
+fn main() {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("Makefile"), "made:\n\ttouch made\n").unwrap();
+    let done = Command::new("make").current_dir(&out).output().unwrap();
+    assert!(out.join("made").exists(), "{done:?}");
+}
+"#;
+    Project::of(&[("build.rs", build)])?.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
 /// Breaks: hide the libraries of Homebrew, by which a build script finds OpenSSL; or show its settings and data too.
 #[test]
 fn the_libraries_of_homebrew_are_read_and_nothing_else_of_it() -> Outcome {

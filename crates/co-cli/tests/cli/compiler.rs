@@ -14,7 +14,10 @@ use std::{
     thread,
 };
 
-use co_cli::cmd::daemon::compiler::OwnCompiler;
+use co_cli::cmd::daemon::compiler::{
+    Carried,
+    OwnCompiler,
+};
 use co_core::{
     Build,
     Env,
@@ -43,7 +46,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
     Ok(OwnCompiler {
         folder,
         program: env!("CARGO_BIN_EXE_co").into(),
-        clippy: &[],
+        clippy: Carried(&[]),
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
@@ -313,7 +316,7 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
     for said in ["the first", "the first", "the next"] {
         let compiler = OwnCompiler {
             program: program.clone(),
-            clippy: saying(said)?,
+            clippy: Carried(saying(said)?),
             ..compiler(world.path(), &[])?
         };
         let why = compiler
@@ -329,6 +332,28 @@ fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
         let files = entries.iter().filter(|entry| entry.path().is_file());
         assert_eq!(files.count(), 1, "beside the folders that builds write in");
     }
+    Ok(())
+}
+
+/// Breaks: pass over the clippy that somebody names, whose place may be written wrongly; take the one beside the program before
+/// the one that it carries; or look for one where the program carries none.
+#[test]
+fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let laid = tempfile::tempdir()?;
+    let beside = world.path().join("co-clippy-1.100.1");
+    fs::write(&beside, "")?;
+    let program = world.path().join("co");
+    let plain = Env::default();
+    let carries = Carried(saying("carried")?);
+    let named = Env([("CO_CLIPPY".into(), "/no/clippy".into())].into());
+    assert_eq!(
+        carries.serves(&named, &program, laid.path())?,
+        Path::new("/no/clippy")
+    );
+    let carried = carries.serves(&plain, &program, laid.path())?;
+    assert_eq!(Command::new(carried).output()?.stdout, b"carried\n");
+    assert_eq!(Carried(&[]).serves(&plain, &program, laid.path())?, beside);
     Ok(())
 }
 
