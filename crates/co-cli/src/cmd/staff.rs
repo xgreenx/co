@@ -45,7 +45,6 @@ use co_messages::{
     envelope::{
         Delivery,
         HeldRoute,
-        Kind,
         Outgoing,
         PromptRoute,
         SendRoute,
@@ -1196,13 +1195,7 @@ impl Mail for DaemonMail<'_> {
     }
 
     fn tell_managers(&self, text: &str) -> Result<(), Unanswered> {
-        let notice = Outgoing {
-            address: MANAGER.to_owned(),
-            text: text.to_owned(),
-            kind: Kind::Notice,
-            no_deadline: false,
-            merge: None,
-        };
+        let notice = Outgoing::notice(MANAGER, text.to_owned());
         daemon::ask::<SendRoute>(self.0, &notice, ANSWER).map(drop)
     }
 }

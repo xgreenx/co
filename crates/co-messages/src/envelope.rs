@@ -269,6 +269,19 @@ pub struct Outgoing {
     pub merge: Option<MergeAsk>,
 }
 
+impl Outgoing {
+    /// A notice of `text` to `address`, which rides with its reader's next message.
+    pub fn notice(address: &str, text: String) -> Outgoing {
+        Outgoing {
+            address: address.to_owned(),
+            text,
+            kind: Kind::Notice,
+            no_deadline: false,
+            merge: None,
+        }
+    }
+}
+
 /// What a merge line asks: the pull request to merge, the head its author names and the main commit that head was
 /// tested on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

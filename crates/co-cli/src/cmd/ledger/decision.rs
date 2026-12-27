@@ -60,10 +60,7 @@ use co_ledger::{
     },
 };
 use co_messages::{
-    envelope::{
-        Kind,
-        Outgoing,
-    },
+    envelope::Outgoing,
     word::ShowRoute,
 };
 use co_review::{
@@ -732,20 +729,13 @@ impl Recorded {
             supersedes,
             ..
         } = &self.decision;
-        let notice = |member: &String, text| Outgoing {
-            address: member.clone(),
-            text,
-            kind: Kind::Notice,
-            no_deadline: false,
-            merge: None,
-        };
         let released = supersedes.iter().flat_map(|old| {
             self.released.iter().map(move |member| {
                 let text = format!(
                     "{old} held for your open row and is over: {OWNER} replaced it by {id}, which holds for others: \
                      `co decision show {id}`."
                 );
-                notice(member, text)
+                Outgoing::notice(member, text)
             })
         });
         let lead = self.lead.iter().map(|lead| {
@@ -753,7 +743,7 @@ impl Recorded {
                 "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
                  Where it asks for something: `co decision work {id} --features <file>`"
             );
-            notice(lead, text)
+            Outgoing::notice(lead, text)
         });
         released.chain(lead).collect()
     }
