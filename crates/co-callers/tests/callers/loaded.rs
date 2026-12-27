@@ -64,7 +64,7 @@ const sent = (what: Array<string>) => 3;
 
 const told = () => 4;
 
-const measure = () => 5
+const measure = () => 5;
 
 export function never() {
   return 6
@@ -279,17 +279,13 @@ fn what_an_element_hears_is_an_entry_point() {
     let shell = "Handler effect in src::shell.tsx::Shell, untested: src::shell.tsx::Panel < src::shell.tsx::Shell";
     let all = [PANEL.to_owned(), shell.to_owned(), format!("{LOAD}{up}")];
     for (old, new) in [
-        ("const halt = () => 1", "const halt = () => 9"),
-        ("const shut = () => 2", "const shut = () => 9"),
-        ("string>) => 3", "string>) => 9"),
+        ("=> 1;", "=> 9;"),
+        ("=> 2;", "=> 9;"),
+        ("=> 3;", "=> 9;"),
     ] {
         assert_eq!(ways("src/shell.tsx", old, new), all, "{old}");
     }
-    let told = ways(
-        "src/shell.tsx",
-        "const told = () => 4",
-        "const told = () => 9",
-    );
+    let told = ways("src/shell.tsx", "=> 4;", "=> 9;");
     assert!(
         told.iter().all(|way| !way.starts_with("Button")),
         "{told:?}"
@@ -299,11 +295,7 @@ fn what_an_element_hears_is_an_entry_point() {
 /// Breaks: know no effect; or take words in a comment for code.
 #[test]
 fn an_effect_is_an_entry_point_and_a_comment_is_none() {
-    let measured = ways(
-        "src/shell.tsx",
-        "const measure = () => 5",
-        "const measure = () => 9",
-    );
+    let measured = ways("src/shell.tsx", "=> 5;", "=> 9;");
     let effect =
         "Handler effect in src::shell.tsx::Shell, untested: src::shell.tsx::Shell";
     assert!(measured.contains(&effect.to_owned()), "{measured:?}");
