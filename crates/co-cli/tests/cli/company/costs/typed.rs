@@ -174,7 +174,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "run list"),
     typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     // It ends with 1: the row builds no point of the owner.
-    typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]"),
+    typed("developer", "point $TASK Bar 'P-0001.1=as asked' || [ $? = 1 ]").may(&[NAMED]),
     typed(
         "developer",
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
