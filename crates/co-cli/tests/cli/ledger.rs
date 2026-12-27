@@ -63,6 +63,7 @@ use co_cli::cmd::{
     },
 };
 use co_core::{
+    Assigned,
     At,
     Blocker,
     Body,
@@ -863,7 +864,8 @@ fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell nobody of a decision that asks for nothing to be built, or tell the lead of one with no task.
+/// Breaks: tell nobody of a decision that asks for nothing to be built, ring the lead for it, or tell the lead of one with
+/// no task.
 #[test]
 fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     let desk = Desk::open();
@@ -874,6 +876,12 @@ fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     };
     let recorded = desk.recorded("manager", none)?;
     assert_eq!(recorded.lead.as_deref(), Some("local_team-lead"));
+    let told = recorded.notices();
+    let told: Vec<_> = told
+        .iter()
+        .map(|told| (told.address.as_str(), told.kind))
+        .collect();
+    assert_eq!(told, [("local_team-lead", Kind::Notice)], "it rings nobody");
     let wider = desk.recorded("manager", decision("Be briefer"))?;
     assert_eq!(wider.lead, None);
     let some = desk.recorded("manager", desk.touching("Talk")?)?;
@@ -2400,41 +2408,86 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
     Ok(())
 }
 
-/// A decision that replaces another wakes the owners of the open rows the old one held for, whomever the new one is
-/// for; one that replaces none wakes nobody. Break: wake the owners of the new one's rows, and who still works by the
-/// old rule sleeps on.
+/// A decision that replaces another tells the owners of the open rows the old one held for that it is over, where the new
+/// one holds for no row of theirs; the others read the new one among their new decisions. It rings nobody. Breaks: tell
+/// every owner under the old one, and who the new one holds for hears it twice; tell none, and who still works by the old
+/// rule never hears; send it as a prompt; look at the old one's task alone, and who the new one holds for by another task
+/// hears that it holds for others; tell the manager who records it.
 #[test]
-fn a_replacing_decision_wakes_the_owners_of_the_rows_under_the_old_one() -> Outcome {
+fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> Outcome {
     let desk = Desk::open();
-    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let manager = session("local_manager");
+    let on = |role: &str| Assigned {
+        role: role.to_owned(),
+        member: format!("local_{role}"),
+        name: format!("dry-{role}"),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.folder
+        .append(&desk.task, &manager, on("manager").into(), None)?;
+    let rows = format!("{ROWS}| **D.** the key | dry-manager | acme/widgets | open |\n");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), rows)?;
+    let garden = desk.folder.create("The garden", &manager).id;
+    let repos = ReposAdded {
+        repos: vec!["acme/garden".to_owned()],
+    };
+    for body in [on("developer").into(), repos.into()] {
+        desk.folder.append(&garden, &manager, body, None)?;
+    }
+    fs::write(desk.folder.root().join(&garden).join("plan.md"), ROWS)?;
+    let its_repo = || reach("acme/garden", None, "replaced");
+    let company = || reach("company", None, "replaced");
+    let task = |rows| reach(&desk.task, Some(rows), "task");
+    let other = || reach("acme/other", None, "replaced");
     let cases = [
+        (task("A"), company(), vec![]),
+        (task("A"), task("all"), vec![]),
+        (task("A"), task("A"), vec![]),
+        (task("A"), task("B"), vec!["local_developer"]),
+        (task("all"), task("A"), vec!["local_architect"]),
         (
-            reach(&desk.task, Some("A"), "rows"),
-            vec!["local_developer"],
-        ),
-        (
-            reach(&desk.task, Some("all"), "task"),
+            task("all"),
+            other(),
             vec!["local_architect", "local_developer"],
         ),
-        (reach("company", None, "replaced"), Vec::new()),
+        (task("A"), reach(&garden, Some("A"), "task"), vec![]),
+        (
+            task("A"),
+            reach(&garden, Some("B"), "task"),
+            vec!["local_developer"],
+        ),
+        (task("all"), its_repo(), vec!["local_architect"]),
+        (company(), task("A"), vec![]),
     ];
-    for (held, owners) in cases {
+    for (before, now, released) in cases {
         let old = desk.recorded(
             "manager",
             DecisionAdd {
-                reach: held,
+                reach: before,
                 ..decision("w")
             },
         )?;
-        assert_eq!(old.woken, [""; 0]);
+        assert_eq!(old.notices(), []);
+        let old = old.decision.id;
         let add = DecisionAdd {
-            reach: reach("company", None, "replaced"),
-            replaces: Some(old.decision.id.to_string().parse()?),
+            reach: now,
+            replaces: Some(old.to_string().parse()?),
             ..decision("w")
         };
-        let mut woken = desk.recorded("manager", add)?.woken;
-        woken.sort();
-        assert_eq!(woken, owners);
+        let new = desk.recorded("manager", add)?;
+        let mut told = new.notices();
+        told.sort_by(|a, b| a.address.cmp(&b.address));
+        let whom: Vec<&str> = told.iter().map(|told| told.address.as_str()).collect();
+        assert_eq!(whom, released, "{old}");
+        for told in &told {
+            assert_eq!(told.kind, Kind::Notice);
+            assert!(
+                told.text.starts_with(&format!("{old} held")),
+                "{}",
+                told.text
+            );
+        }
     }
     let unknown = DecisionAdd {
         reach: reach(&desk.task, Some("Z"), "rows"),

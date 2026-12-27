@@ -269,6 +269,19 @@ pub struct Outgoing {
     pub merge: Option<MergeAsk>,
 }
 
+impl Outgoing {
+    /// A notice of `text` to `address`, which rides with its reader's next message.
+    pub fn notice(address: &str, text: String) -> Outgoing {
+        Outgoing {
+            address: address.to_owned(),
+            text,
+            kind: Kind::Notice,
+            no_deadline: false,
+            merge: None,
+        }
+    }
+}
+
 /// What a merge line asks: the pull request to merge, the head its author names and the main commit that head was
 /// tested on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +351,14 @@ pub struct SentTo {
     /// The draft it names beside a word of a review: nobody reviews one. The sender alone reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<PullRequestRef>,
+}
+
+impl SentTo {
+    /// Who got it, with its id.
+    pub fn receipt(&self) -> String {
+        let names: Vec<&str> = self.to.iter().map(|to| to.name.as_str()).collect();
+        format!("{} with {}", names.join(", "), self.id)
+    }
 }
 
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.

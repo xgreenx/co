@@ -315,26 +315,14 @@ impl Command for LedgerArgs {
                     };
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
-                for member in recorded
-                    .woken
-                    .iter()
-                    .filter(|_| company.copy_folder().is_none())
-                {
-                    printed.push_str(&match recorded.wake(member, company) {
-                        Ok(sent) => format!("woken: {sent}\n"),
-                        Err(error) => format!("not woken: {member}: {error}\n"),
-                    });
-                }
-                if let Some(lead) = recorded
-                    .lead
-                    .as_ref()
-                    .filter(|_| company.copy_folder().is_none())
-                {
-                    printed.push_str(&match recorded.tell_lead(lead, company) {
+                let notices = match company.copy_folder() {
+                    Some(_) => Vec::new(),
+                    None => recorded.notices(),
+                };
+                for notice in notices {
+                    printed.push_str(&match company.deliver(&notice) {
                         Ok(sent) => format!("told: {sent}\n"),
-                        Err(error) => {
-                            format!("the task's lead is not told that it asks for nothing to be built: {error}\n")
-                        }
+                        Err(error) => format!("not told: {}: {error}\n", notice.address),
                     });
                 }
                 printed
