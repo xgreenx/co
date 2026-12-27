@@ -382,8 +382,40 @@ impl Drop for Attached {
     }
 }
 
-/// Under either lock nothing is mounted over a folder, a kept one too. Break: leave the mounts out of either profile,
-/// and the kept folder shows the image's file.
+/// Mounts the volume its first word names over the folder its second names, by the system's disk arbitration, as diskutil
+/// does. diskutil itself first asks for every disk of the machine, and on GitHub's macOS machines no answer comes.
+#[cfg(target_os = "macos")]
+const MOUNT: &str = r#"
+import ctypes, os, sys
+frameworks = "/System/Library/Frameworks/"
+da = ctypes.CDLL(frameworks + "DiskArbitration.framework/DiskArbitration")
+cf = ctypes.CDLL(frameworks + "CoreFoundation.framework/CoreFoundation")
+ref = ctypes.c_void_p
+done = ctypes.CFUNCTYPE(None, ref, ref, ref)
+def call(of, name, answer, *takes):
+    function = getattr(of, name)
+    function.restype, function.argtypes = answer, takes
+    return function
+folder = os.path.abspath(sys.argv[2]).encode()
+url = call(cf, "CFURLCreateFromFileSystemRepresentation", ref, ref, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool)(
+    None, folder, len(folder), True)
+session = call(da, "DASessionCreate", ref, ref)(None)
+disk = call(da, "DADiskCreateFromBSDName", ref, ref, ref, ctypes.c_char_p)(None, session, sys.argv[1].encode())
+loop = call(cf, "CFRunLoopGetCurrent", ref)()
+mode = ref.in_dll(cf, "kCFRunLoopDefaultMode")
+call(da, "DASessionScheduleWithRunLoop", None, ref, ref, ref)(session, loop, mode)
+said = []
+@done
+def ended(disk, refused, _):
+    said.append("refused" if refused else "mounted")
+    call(cf, "CFRunLoopStop", None, ref)(loop)
+call(da, "DADiskMountWithArguments", None, ref, ref, ctypes.c_uint32, done, ref, ref)(disk, url, 0, ended, None, None)
+call(cf, "CFRunLoopRunInMode", ctypes.c_int32, ref, ctypes.c_double, ctypes.c_bool)(mode, 30, False)
+print(said or "no answer")
+"#;
+
+/// Under either lock nothing is mounted over a folder, a kept one too, though the same lines mount it outside the lock.
+/// Break: leave the mounts out of either profile, and the kept folder shows the image's file.
 #[test]
 #[cfg(target_os = "macos")]
 fn nothing_is_mounted_over_a_folder() -> Outcome {
@@ -392,6 +424,7 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
         fs::create_dir_all(home.folder.join(folder))?;
         fs::write(home.folder.join(folder).join("word"), word)?;
     }
+    fs::write(home.folder.join("mount.py"), MOUNT)?;
     let table = TABLE.replace(
         "kept = [\"~/settings.json\"]",
         "kept = [\"~/settings.json\", \"~/held\"]",
@@ -406,22 +439,20 @@ fn nothing_is_mounted_over_a_folder() -> Outcome {
     }
     let attached = Attached::of(&home.folder.join("disk.dmg"))?;
     let held = home.folder.join("held");
-    for session in ["member", "lead"] {
+    // The session under no lock is the last, since an image goes with its mount.
+    for (session, word) in [("member", "kept"), ("lead", "kept"), ("owner", "theirs")] {
         for line in [
             "hdiutil attach -nobrowse -mountpoint held own.dmg".to_owned(),
-            format!("diskutil mount -mountPoint held {}", attached.volume),
+            format!("/usr/bin/python3 mount.py {} held", attached.volume),
         ] {
             let ran = home.runs(session, &line);
+            let shown = fs::read_to_string(held.join("word"));
             let _ = Command::new("hdiutil")
                 .args(["detach", "-force"])
                 .arg(&held)
                 .output();
             let (_, said) = ran?;
-            assert_eq!(
-                fs::read_to_string(held.join("word"))?,
-                "kept",
-                "{session}: {line}: {said}"
-            );
+            assert_eq!(shown?, word, "{session}: {line}: {said}");
         }
     }
     Ok(())
