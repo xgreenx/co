@@ -12,6 +12,7 @@ use crate::{
         Fencing,
         Left,
         Step,
+        Toolchain,
         Written as _,
     },
     index::MAKER,
@@ -411,7 +412,7 @@ impl Build<'_> {
         let runner = compiles
             .as_ref()
             .map_or(outer, |steps| steps as &dyn CommandRunner);
-        let env = self.env(fenced.as_ref());
+        let env = self.env(fenced.as_ref(), outer)?;
         if let Some(fenced) = &fenced {
             let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
             let mut bare = env.clone();
@@ -573,8 +574,22 @@ impl Build<'_> {
     }
 
     /// The environment of a build, by our compiler whatever the project names.
-    fn env(&self, fenced: Option<&Fenced>) -> Env {
-        let mut env = fenced.map_or_else(|| Env::current().for_repo(), Fenced::env);
+    fn env(
+        &self,
+        fenced: Option<&Fenced>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Env, RunError> {
+        let mut env = match fenced {
+            Some(fenced) => fenced.env(),
+            None => {
+                // Cargo may name the compiler without its folder, in which the clippy finds its libraries.
+                let toolchain = Toolchain::of(self.compiler, self.folder, runner)?;
+                let mut env = Env::current().for_repo();
+                env.0
+                    .insert("RUSTC".into(), toolchain.program("rustc").into());
+                env
+            }
+        };
         // Behind a link lies another path, and the fence lets only the program itself start.
         let [program, clippy] =
             fenced.map_or([self.program, self.clippy], Fenced::programs);
@@ -597,7 +612,7 @@ impl Build<'_> {
             // A cache of whole crates, which a machine may name for every build, refuses incremental ones.
             env.0.insert("RUSTC_WRAPPER".into(), "".into());
         }
-        env
+        Ok(env)
     }
 
     fn workspace(

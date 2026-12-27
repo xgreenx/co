@@ -575,6 +575,7 @@ impl Program {
             .current_dir(self.clone.path())
             // As GitHub's machines have it.
             .env("CARGO_TERM_COLOR", "always")
+            .env("RUSTC", "rustc")
             .env("CO_CLIPPY", &*crate::CLIPPY);
         compile
     }

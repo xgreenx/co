@@ -181,6 +181,12 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     let bad = clone.commit_all("a call of nothing").parse()?;
     let mut env = Env::current();
     env.0.insert("STATION_TOKEN".into(), "a secret".into());
+    // The one that this test is built with, else what `cargo build --release` makes in the clippy's folder.
+    let clippy = option_env!("TESTED_CLIPPY").unwrap_or(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../clippy/1.100.1/target/release/co-clippy"
+    ));
+    env.0.insert("CO_CLIPPY".into(), clippy.into());
     let link = world.path().join("co-current");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_co"), &link)?;
     let compiler = OwnCompiler {

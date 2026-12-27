@@ -69,11 +69,11 @@ pub enum FencedError {
 
 /// One toolchain of this machine, by its folder without links.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Toolchain(PathBuf);
+pub(crate) struct Toolchain(PathBuf);
 
 impl Toolchain {
     /// That of `compiler`, as this machine has it. It is asked for in `folder`, which holds nothing of the project's.
-    fn of(
+    pub(crate) fn of(
         compiler: Compiler,
         folder: &Path,
         runner: &dyn CommandRunner,
@@ -94,7 +94,7 @@ impl Toolchain {
         self.0.join("bin")
     }
 
-    fn program(&self, name: &str) -> PathBuf {
+    pub(crate) fn program(&self, name: &str) -> PathBuf {
         self.programs().join(name)
     }
 }
