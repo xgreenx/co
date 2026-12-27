@@ -607,6 +607,13 @@ impl RestArgs {
         let (_, me) =
             company.seated(store, &[MANAGER, TEAM_LEAD], "a member's rest belongs")?;
         let RestArgs { name, because, .. } = &self;
+        if let Some(why) = because
+            && let Some(found) = company.config()?.approvals.secret(why)
+        {
+            return Err(Refusal::new(format!(
+                "the words hold a credential ({found}); the staff log is pushed to the tasks branch."
+            )));
+        }
         store.write(|write| {
             let (roster, now) = (Roster::of(write)?, company.now());
             let line = match because {

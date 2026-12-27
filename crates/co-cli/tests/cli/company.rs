@@ -212,6 +212,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        Rest,
     },
     store::{
         Store,

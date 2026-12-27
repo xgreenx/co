@@ -575,3 +575,28 @@ fn who_has_a_look_is_not_free_between_two_turns() {
     let offer = case.offer("D", row, &["dev-free"]);
     assert_eq!(offers.next(), [("dev-free".to_owned(), offer)]);
 }
+
+/// Break: count who was put to rest among the free, and it gets a look or hears of a row.
+#[test]
+fn who_was_put_to_rest_gets_neither_a_look_nor_a_row() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-free", "dev-rest"] {
+        case.hire(key, "developer");
+    }
+    case.staff(Change::Rest(Rest {
+        at: "2026-12-17T10:30:00+00:00".parse().expect("a moment"),
+        name: "dev-rest".to_owned(),
+        by: "local_manager".to_owned(),
+        why: "little is left of its plan".to_owned(),
+    }));
+    let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
+    case.plan(&format!("{POINTED}{row}\n"));
+    case.commit_plan();
+    let mut offers = case.offers();
+    let free = offers.duty.offers.at_rest().expect("who is at rest");
+    let names: Vec<_> = free.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["dev-free"]);
+    let offer = case.offer("D", row, &["dev-free"]);
+    assert_eq!(offers.next(), [("dev-free".to_owned(), offer)]);
+}

@@ -971,6 +971,23 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
     );
 }
 
+/// Break: remind a holder that was put to rest, which wakes it each hour.
+#[test]
+fn who_was_put_to_rest_is_not_reminded_of_its_look() {
+    let mut case = Case::merged();
+    case.desk.tasks.clock().set(NOW.parse().unwrap());
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    assert_eq!(case.given().len(), 1);
+    case.desk.rests("dev-2");
+    case.rest(&[]);
+    case.desk.at("2026-12-17T11:05:00Z");
+    assert_eq!(case.told(), []);
+    let hour = "2026-12-17T12:05:00Z".parse().unwrap();
+    let next = case.duty.next("2026-12-17T11:05:00Z".parse().unwrap());
+    assert_eq!(next, Some(hour));
+}
+
 /// Dev-2 lets the look go, and dev-3 takes it before the next pass. Break: leave dev-2's ask open.
 #[test]
 fn a_look_that_changed_hands_between_two_passes_leaves_no_ask_behind() {

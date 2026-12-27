@@ -80,7 +80,9 @@ const PAUSES: [&str; 2] = [
 ];
 
 /// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
-const WRITTEN: [&str; 11] = [
+const WRITTEN: [&str; 13] = [
+    r#"{"v": 1, "kind": "rest", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "local_m", "why": "a pause"}"#,
+    r#"{"v": 1, "kind": "called", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "local_m"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "zo\u00eb-9", "role": "developer", "harness": "codex"}"#,
     r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,

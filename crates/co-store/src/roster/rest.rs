@@ -54,11 +54,6 @@ impl Roster {
         self.rests.get(name)
     }
 
-    /// The names of the members put to rest.
-    pub fn resting(&self) -> impl Iterator<Item = &str> {
-        self.rests.keys().map(String::as_str)
-    }
-
     /// The line at `now` by which `by` puts the member `name` to rest.
     pub fn put_to_rest(
         &self,

@@ -662,11 +662,12 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
     ) -> Result<Vec<Tell>, PassError> {
         let (tasks, hold, names, resting, fired) = self.staff.read(|index, roster| {
             let names = roster.members().iter().map(|one| one.name.clone());
+            let rests = |name: &String| roster.rest_of(name).is_some();
             (
                 index.shared(),
                 roster.hold.clone(),
-                names.collect::<BTreeSet<_>>(),
-                roster.resting().map(str::to_owned).collect(),
+                names.clone().collect::<BTreeSet<_>>(),
+                names.filter(rests).collect(),
                 roster.fired.clone(),
             )
         })?;
