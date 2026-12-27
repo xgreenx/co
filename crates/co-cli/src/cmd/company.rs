@@ -82,9 +82,7 @@ use co_messages::{
 };
 use co_review::{
     answers::{
-        Answering,
         AskedAt,
-        GivenAnswers,
         ToldAuthor,
     },
     company::{
@@ -358,7 +356,7 @@ struct Post<'p, 'c> {
     out: &'p mut dyn Write,
 }
 
-impl<'p> Post<'p, '_> {
+impl Post<'_, '_> {
     /// Prints the piece the caller, who ended a row or let one go, starts next, where there is one to name.
     fn next_piece(&mut self) -> Result<(), Refusal> {
         match ask::<PieceRoute>(self.place.daemon()?, &PieceAsk::Ended, ANSWER) {
@@ -732,14 +730,6 @@ impl<'p> Post<'p, '_> {
             );
         }
         Ok(())
-    }
-
-    /// `answers` of an author, whose changed points this command puts to the owner.
-    fn answering(&self, answers: Option<&'p GivenAnswers>) -> Option<Answering<'p>> {
-        answers.map(|answers| Answering {
-            answers,
-            owner: self.place,
-        })
     }
 
     /// Prints what the author of the request at `at` is asked, and tells the task's leads, but the author, of the points of
