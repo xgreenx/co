@@ -195,7 +195,10 @@ impl Reader for ScriptLints<'_> {
                     writes: vec![told],
                     ..May::default()
                 };
-                let command = command.env(fence.env(&[]));
+                let mut env = fence.env(&[]);
+                // Else `node` ends at the settings of its OpenSSL, which the fence keeps closed.
+                env.0.insert("OPENSSL_CONF".into(), "/dev/null".into());
+                let command = command.env(env);
                 fence.lets(may, at.runner).run(&command)
             }
         };

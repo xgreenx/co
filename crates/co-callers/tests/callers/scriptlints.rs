@@ -167,8 +167,8 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell the place in the script in place of the error; say nothing of an end without an error; take it for this machine's fault, so that each later look tries
-/// again; or keep the end by a signal as the commit's.
+/// Breaks: tell the place in the script in place of the error; say nothing of an end without an error; take it for this
+/// machine's fault, so that each later look tries again; or keep the end by a signal as the commit's.
 #[test]
 fn a_script_that_fails_says_why() -> Outcome {
     let fails = "printf 'scripts.mjs:7\\n  const x\\nTypeError: no tree\\n' >&2; exit 1";
