@@ -5184,6 +5184,41 @@ fn next_tries_a_version_again_that_the_company_went_back_from() {
     }
 }
 
+/// The daemon's call finds the way back anew. Breaks: forget with the answer that the version was left; keep `--again`
+/// past the trial that it asks for.
+#[test]
+fn the_daemon_tries_a_version_again_that_the_company_went_back_from() {
+    let mut versions = Versions::open(BY_DAEMON);
+    versions.approved = true;
+    for to in ["0.3.0", "0.3.0", "back", "back"] {
+        versions.go(to).expect("a step");
+    }
+    let again = |versions: &mut Versions| {
+        versions.by_itself = false;
+        versions.again = true;
+        versions.go("next").expect("an answer");
+        assert_eq!(versions.told(), Some(End::Answered));
+        versions.by_itself = true;
+        versions.again = false;
+        versions.end()
+    };
+    versions.faulty = true;
+    let before = versions.tried.lock().whole().len();
+    let failed = again(&mut versions);
+    let waits = versions.end();
+    assert_eq!(versions.tried.lock().whole().len(), before + 1);
+    versions.faulty = false;
+    let opened = again(&mut versions);
+
+    for stopped in [failed, waits] {
+        assert!(
+            matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
+            "{stopped:?}"
+        );
+    }
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
 /// The way back from a version that laid another text undoes that text too, and says so: the check before a merge lets a
 /// text pass by that word alone. Break: name none.
 #[test]
@@ -5570,6 +5605,21 @@ fn the_daemon_goes_on_after_an_answer() {
     }
     assert!(matches!(&failed, End::Stopped(_)), "{failed:?}");
     assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
+/// The daemon's request is for the row of the settings. Break: leave a call with a row of its own to the daemon.
+#[test]
+fn an_answer_with_a_row_opens_the_request_itself() {
+    let mut versions = Versions::open(BY_DAEMON);
+    versions.asks();
+    versions.row = Some("T-0001/Menu".parse().expect("a row"));
+    let opened = versions.done("named it").expect("a request");
+
+    assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
+    assert!(opened.contains("T-0001/Menu"), "{opened}");
+    assert_eq!(versions.tried.lock().whole().len(), 1);
+    assert_eq!(versions.requests.lock().whole().len(), 1);
+    assert_eq!(versions.told(), None);
 }
 
 /// A version that came by its number has notes that nobody answered. Break: name `--done` alone, which passes the version
