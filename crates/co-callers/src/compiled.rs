@@ -29,6 +29,7 @@ use co_core::{
     CommandRunner,
     Done,
     Env,
+    IfThere as _,
     Refuses,
     RunError,
     Sha,
@@ -680,6 +681,11 @@ impl Build<'_> {
     ) -> Result<(), CompileError> {
         let code = self.code();
         fs::create_dir_all(&code).map_err(io_at(&code))?;
+        // Whoever builds has the folder alone, so these are of a build that was cut while git wrote. A copy has them too.
+        for lock in GIT_LOCKS {
+            let lock = code.join(lock);
+            fs::remove_file(&lock).if_there().map_err(io_at(&lock))?;
+        }
         // A git hook hands on the names of its own repository, which would otherwise be the one written to.
         let env = Env::current().real().for_repo();
         let env = match self.whose.is_others() {
@@ -710,6 +716,9 @@ impl Build<'_> {
         Ok(())
     }
 }
+
+/// What git locks where [`Build::check_out`] has it write.
+const GIT_LOCKS: [&str; 3] = [".git/config.lock", ".git/index.lock", ".git/HEAD.lock"];
 
 /// Of a path, the error that names it.
 fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
