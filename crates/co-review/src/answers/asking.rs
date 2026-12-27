@@ -751,10 +751,12 @@ impl Company<'_, Store> {
                         .transpose()?,
                 });
             }
+            let stricter = given.stricter.as_ref();
+            let stricter = stricter.map(|named| head.stricter(named)).transpose()?;
             // Asked last: the owner hears of no answer that is refused.
             changed = self.put_to_owner(at, &head, owner, &mut answers)?;
-            if let Some(named) = &given.stricter {
-                self.log(at, head.stricter(named)?, "stricter")?;
+            if let Some(stricter) = stricter {
+                self.log(at, stricter, "stricter")?;
             }
             if !answers.is_empty() {
                 self.log(at, RowBody::Answered { answers }, "answered")?;

@@ -318,8 +318,20 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
         case.link("developer", Some(&[changed]))
     };
     case.link("developer", Some(&AS_ASKED[1..]))?;
-    changes("a count", "a list is long")?;
     let put = |n: usize| case.desk.owner.0.borrow().get(n).cloned();
+    let refused = [
+        Entry {
+            changed: Some(Changed {
+                proposed: "a count",
+                why: "a list is long",
+            }),
+            ..FIRST
+        },
+        AS_ASKED[0],
+    ];
+    assert!(case.link("developer", Some(&refused)).is_err());
+    assert_eq!(put(0), None, "the owner hears of no refused answer");
+    changes("a count", "a list is long")?;
     let first = put(0).ok_or("a question to the owner")?;
     assert_eq!(
         first.about.to_string(),
