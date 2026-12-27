@@ -1862,11 +1862,17 @@ fn a_stand_in_s_call_that_github_answered_red_ends_without_success() {
     assert_eq!(case.journal(), "");
 }
 
-/// A light command starts at once for a stand-in and for `co cargo` typed by hand alike. Breaks: refuse either one's
-/// `cargo update`, or keep a light list for each.
+/// A light command starts at once for a stand-in and for `co cargo` typed by hand alike. Breaks: refuse a stand-in's
+/// `cargo clean`, refuse either one's `cargo update`, or keep a light list for each.
 #[test]
 fn a_stand_in_and_co_cargo_start_the_same_light_commands() {
     let case = Case::new();
+    let cleaned = case.stand_in("cargo", &["clean", "-p", "engine"]);
+    assert!(
+        cleaned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cleaned.stderr)
+    );
     let updated = case.stand_in("cargo", &["update", "--dry-run"]);
     assert!(
         updated.status.success(),
@@ -1885,12 +1891,12 @@ fn a_stand_in_and_co_cargo_start_the_same_light_commands() {
     );
     assert_eq!(
         case.journal(),
-        "cargo update --dry-run\ncargo update --dry-run\n"
+        "cargo clean -p engine\ncargo update --dry-run\ncargo update --dry-run\n"
     );
 }
 
 /// A stand-in's command that is neither light nor the queue's is refused, as `co cargo` refuses it, and the refusal
-/// names the way on. Breaks: start a stand-in's `cargo install` or `cargo clean` at once, or refuse them without a way.
+/// names the way on. Breaks: start a stand-in's `cargo install` or `cargo package` at once, or refuse them without a way.
 #[test]
 fn a_stand_in_refuses_what_is_neither_light_nor_queued() {
     let case = Case::new();
@@ -1899,10 +1905,7 @@ fn a_stand_in_refuses_what_is_neither_light_nor_queued() {
             &["install", "cargo-deny", "--locked"],
             "`co run add`, or ask the lead",
         ),
-        (
-            &["clean"],
-            "delete the clone's own target folder by its literal path",
-        ),
+        (&["package"], "a help, a version or a list"),
         (&["fix"], "a help, a version or a list"),
     ];
     for (words, way) in ways {

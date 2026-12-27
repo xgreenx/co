@@ -147,6 +147,9 @@ impl Program {
                 "update",
                 "generate-lockfile",
                 "fetch",
+                "clean",
+                "info",
+                "search",
                 "metadata",
                 "tree",
                 "pkgid",
@@ -163,9 +166,6 @@ impl Program {
     /// Where a member goes instead of `verb`, which is neither light nor started by the queue.
     fn instead(self, verb: &str) -> Option<&'static str> {
         match (self, verb) {
-            (Program::Cargo, "clean") => {
-                Some("delete the clone's own target folder by its literal path")
-            }
             (Program::Cargo, "install") => {
                 Some("the queue builds a program by `co run add`, or ask the lead")
             }
