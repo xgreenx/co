@@ -521,7 +521,8 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
 }
 
 /// A commit that the clone lacks is read beside it: the clone gets no object, and its hooks and its address of the origin
-/// have no say. Breaks: fetch into the clone; fetch from its `origin`; or do either for a clone of another repository.
+/// have no say. Breaks: fetch into the clone; fetch the history that it holds too; fetch from its `origin`; or do either
+/// for a clone of another repository.
 #[test]
 fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
     let c = Clone::new()?;
@@ -570,6 +571,9 @@ fn what_a_clone_lacks_is_fetched_beside_it() -> Outcome {
     let beside = read("acme/tool")?;
     let changed = beside.checkout().tree_diff(&c.head, next.as_str())?;
     assert!(String::from_utf8(changed)?.contains("-two\n+three\n"));
+    // The commit, its folder and its one new file: what the clone holds is not fetched again.
+    let brought = beside.checkout().path().run(&["count-objects", "-v"]);
+    assert!(brought.contains("\nin-pack: 3\n"), "{brought}");
     assert!(matches!(
         c.checkout().resolve(next.as_str()),
         Err(ChangeError::Missing { .. })

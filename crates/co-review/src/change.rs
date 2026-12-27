@@ -2,6 +2,7 @@
 //! left its base, and the tree diff `co pr diff` prints and whose size caps a since-read.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     fs,
     io,
@@ -226,6 +227,9 @@ pub struct Measure {
     pub whole: usize,
 }
 
+/// How many commits a fetch beside a clone is told of.
+const LENT: &str = "--count=64";
+
 /// A member's clone of a PR's repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout {
@@ -425,8 +429,44 @@ impl Checkout {
         commits: &[&Sha],
     ) -> Result<Borrowed, ChangeError> {
         let borrowed = self.borrowed()?;
+        if let Err(error) = self.lend(&borrowed) {
+            tracing::warn!(%error, "a fetch brings the whole history again");
+        }
         source.bring(repo, commits, &borrowed.path())?;
         Ok(borrowed)
+    }
+
+    /// Names its newest commits in `borrowed`, so that a fetch there brings only what they lack: git is kept from asking
+    /// the lender itself, whose settings could name a program for that. A shallow one names none, since what stands before
+    /// its commits is missing.
+    fn lend(&self, borrowed: &Borrowed) -> Result<(), ChangeError> {
+        let shallow = self.git(
+            &["rev-parse", "--is-shallow-repository"],
+            Checkout::literal(),
+        )?;
+        if shallow.checked()?.stdout.trim_ascii() != b"false" {
+            return Ok(());
+        }
+        let newest = [
+            "for-each-ref",
+            "--sort=-committerdate",
+            LENT,
+            "--format=create refs/lent/%(objectname) %(objectname)",
+            "refs/heads",
+            "refs/remotes",
+        ];
+        let named = self.git(&newest, Checkout::literal())?.checked()?.stdout;
+        // Two branches may stand at one commit.
+        let named: BTreeSet<&[u8]> =
+            named.split_inclusive(|byte| *byte == b'\n').collect();
+        let named: Vec<u8> = named.into_iter().flatten().copied().collect();
+        let path = borrowed.path();
+        let update = Command::git(["update-ref", "--stdin"], DEADLINE)
+            .cwd(&path)
+            .env(unconfigured())
+            .input(named);
+        System::default().run(&update)?.checked()?;
+        Ok(())
     }
 
     /// The change from `since` to `head`. `start` is the base's commit `head` holds: where `since` lacks it, the step
