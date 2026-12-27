@@ -320,9 +320,8 @@ impl Company<'_> {
     ) -> Result<PointsPut, CompanyError> {
         let store = self.store;
         let known = store.load(task.as_str())?;
-        let about: About = format!("{task}/{row}")
-            .parse()
-            .map_err(|error: AboutError| Refusal::new(error.to_string()))?;
+        let about: Result<About, AboutError> = format!("{task}/{row}").parse();
+        let about = about.map_err(Refusal::from)?;
         let mut put = PointsPut {
             row: row.to_owned(),
             asked: Vec::new(),
