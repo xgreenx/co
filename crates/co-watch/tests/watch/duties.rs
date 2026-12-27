@@ -936,25 +936,27 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     running.stop();
 }
 
-/// A duty that says the setting it was made of at each pass, where a file or its pace alone brings another.
+/// A duty that says at each pass the setting it was made of and what its file holds; a change of the file or its pace alone
+/// brings another.
 struct Set {
     to: u8,
     file: PathBuf,
-    passes: Sender<u8>,
+    passes: Sender<(u8, String)>,
 }
 
 impl Duty for Set {
     const NAME: &'static str = "set";
     const EVERY: Duration = Heard::EVERY;
     type Told = ();
-    type Error = mpsc::SendError<u8>;
+    type Error = mpsc::SendError<(u8, String)>;
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![self.file.clone()]
     }
 
     fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Self::Error> {
-        self.passes.send(self.to)?;
+        let held = fs::read_to_string(&self.file).expect("the file it follows");
+        self.passes.send((self.to, held))?;
         Ok(Vec::new())
     }
 }
@@ -981,23 +983,32 @@ fn a_duty_is_made_anew_when_its_setting_changes() {
         })
         .unwrap();
 
+    // A thread that saw a change before its bell passes once more by the same setting.
+    let passes_until = |to: u8, held: &str| -> Vec<u8> {
+        iter::repeat_with(|| passed.recv_timeout(BOUND))
+            .map(|pass| {
+                pass.unwrap_or_else(|e| panic!("no pass by {to} with {held:?}: {e}"))
+            })
+            .take_while(|(by, holds)| (*by, holds.as_str()) != (to, held))
+            .map(|(by, _)| by)
+            .collect()
+    };
     for to in [1, 2] {
         assert!(setting.take(Some(to)));
-        assert_eq!(passed.recv_timeout(BOUND), Ok(to));
+        let before = passes_until(to, "");
+        assert!(before.iter().all(|by| *by + 1 == to), "{before:?}");
     }
     assert!(!setting.take(Some(2)), "the same");
     fs::write(&file, "more").unwrap();
-    assert_eq!(passed.recv_timeout(BOUND), Ok(2), "the file changed");
+    let before = passes_until(2, "more");
+    assert!(before.iter().all(|by| *by == 2), "{before:?}");
 
     // The third one's first pass shows that the thread took the change to none before it.
     assert!(setting.take(None));
     fs::write(&file, "again").unwrap();
     assert!(setting.take(Some(3)));
-    let next: Vec<u8> = iter::repeat_with(|| passed.recv_timeout(BOUND))
-        .map(|pass| pass.expect("a pass"))
-        .take_while(|to| *to != 3)
-        .collect();
-    assert!(next.iter().all(|to| *to == 2), "{next:?}");
+    let before = passes_until(3, "again");
+    assert!(before.iter().all(|by| *by == 2), "{before:?}");
     running.stop();
 }
 
