@@ -17,7 +17,6 @@ use std::{
         Condvar,
         Mutex,
     },
-    thread,
     time::Duration,
 };
 
@@ -153,9 +152,14 @@ impl Compiles for Noted {
             && given.holds_strangers
         {
             let goes_on = |given: &mut Given| given.stops != Some(number);
-            given = self.1.wait_while(given, goes_on).expect("it");
+            let long = Duration::from_secs(10);
+            let (mut given, waited) =
+                self.1.wait_timeout_while(given, long, goes_on).expect("it");
             given.stops = None;
-            return Err(Unmade::Stopped);
+            return Err(match waited.timed_out() {
+                true => Unmade::ByCommit("nobody stopped it".to_owned()),
+                false => Unmade::Stopped,
+            });
         }
         let gives_none = given.refused.as_ref().is_none_or(|one| one == commit);
         match given.refuses.as_ref().filter(|_| gives_none) {
@@ -804,16 +808,18 @@ impl Yard {
     fn pass(&mut self, minutes: u64, open: &[UnderReview]) -> Vec<Place> {
         let places = || self.desk.compiler.0.lock().expect("it").places.clone();
         let before = places().len();
-        let thread = |duty: &CallersIndex<FakeGitHub>| {
-            let building = duty.building.as_ref();
-            building.map(|building| building.thread.thread().id())
-        };
-        let earlier = thread(&self.duty);
+        let earlier = self
+            .duty
+            .building
+            .as_ref()
+            .map(|one| Arc::clone(&one.ended));
         self.duty.reviewed = Arc::new(Open(open.to_vec()));
         self.duty
             .pass(&mut KeepsNothing, Desk::at(minutes))
             .expect("a pass");
-        if self.duty.building.is_some() && thread(&self.duty) != earlier {
+        if let Some(building) = &self.duty.building
+            && earlier.is_none_or(|one| !Arc::ptr_eq(&one, &building.ended))
+        {
             self.desk.compiler.begun(|places| {
                 let mut new = places.iter().skip(before);
                 new.any(|place| matches!(place, Place::Stranger(_)))
@@ -828,10 +834,8 @@ impl Yard {
     }
 
     fn ends(duty: &CallersIndex<FakeGitHub>) {
-        while let Some(building) = &duty.building
-            && !building.thread.is_finished()
-        {
-            thread::yield_now();
+        if let Some(building) = &duty.building {
+            building.ended.wait();
         }
     }
 }

@@ -805,7 +805,11 @@ fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
         scope.spawn(|| {
             // It is there once the build script runs; without one the build ends by its time.
             while !pid.exists() && began.elapsed() < Duration::from_secs(120) {
-                thread::yield_now();
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "nothing tells what a program behind the fence writes"
+                )]
+                thread::sleep(Duration::from_millis(20));
             }
             fs::write(&stop, "").expect("written");
         });

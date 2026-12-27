@@ -8,6 +8,10 @@ use std::{
     },
     io,
     mem,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
     path::{
         Path,
         PathBuf,
@@ -16,11 +20,9 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        OnceLock,
     },
-    thread::{
-        self,
-        JoinHandle,
-    },
+    thread,
     time::Duration,
 };
 
@@ -260,17 +262,19 @@ pub struct CallersIndex<G> {
 pub struct Building {
     /// Whose head.
     pub pr: PullRequestRef,
-    /// Its end.
-    pub thread: JoinHandle<Result<Ended, CallersIndexError>>,
+    /// Its end, once it came.
+    pub ended: Arc<OnceLock<Ended>>,
 }
 
 /// How the build of a stranger's head came to an end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ended {
     /// With an answer, which is kept.
     Answered,
     /// By one of ours that came. It goes on later.
     Stopped,
+    /// With an answer that was not kept: why.
+    Unkept(String),
 }
 
 /// Makes the indexes of one repository.
@@ -401,9 +405,9 @@ pub enum CallersIndexError {
     /// No thread began for a stranger's head.
     #[error("no thread for the build of a stranger's head: {0}")]
     Thread(io::Error),
-    /// The build of a stranger's head panicked.
-    #[error("the build of a stranger's head panicked")]
-    Panicked,
+    /// What the build of a stranger's head gave was not kept.
+    #[error("the build of a stranger's head: {0}")]
+    Unkept(String),
 }
 
 impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
@@ -538,7 +542,7 @@ impl<G: GitHub> CallersIndex<G> {
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin.
     fn stop_stranger_s(&self) {
         if let Some(building) = &self.building
-            && !building.thread.is_finished()
+            && building.ended.get().is_none()
         {
             let pr = &building.pr;
             tracing::info!(%pr, "the build of a stranger's head is stopped for one of ours");
@@ -554,19 +558,17 @@ impl<G: GitHub> CallersIndex<G> {
         projects: &Projects,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        if self
-            .building
-            .as_ref()
-            .is_some_and(|one| !one.thread.is_finished())
-        {
-            return Ok(());
-        }
-        if let Some(Building { pr, thread }) = self.building.take() {
-            let ended = thread.join().unwrap_or(Err(CallersIndexError::Panicked));
-            if !matches!(ended, Ok(Ended::Stopped)) {
-                self.last_stranger = Some(pr);
+        if let Some(Building { pr, ended }) = &self.building {
+            let Some(ended) = ended.get().cloned() else {
+                return Ok(());
+            };
+            if ended != Ended::Stopped {
+                self.last_stranger = Some(pr.clone());
             }
-            ended?;
+            self.building = None;
+            if let Ended::Unkept(why) = ended {
+                return Err(CallersIndexError::Unkept(why));
+            }
         }
         let mut due = Vec::new();
         for repo in repos {
@@ -592,13 +594,18 @@ impl<G: GitHub> CallersIndex<G> {
         };
         let named = thread::Builder::new().name("co stranger's build".to_owned());
         let part = Part::here();
-        let thread = named
-            .spawn(move || part.does(|| build.run(now)))
-            .map_err(CallersIndexError::Thread)?;
-        self.building = Some(Building {
-            pr: next.pr,
-            thread,
-        });
+        let ended = Arc::new(OnceLock::new());
+        let end = Arc::clone(&ended);
+        let run = move || {
+            let ran = AssertUnwindSafe(|| part.does(|| build.run(now)));
+            let ran = match panic::catch_unwind(ran) {
+                Ok(ran) => ran.map_err(|error| error.to_string()),
+                Err(_) => Err("it panicked".to_owned()),
+            };
+            end.get_or_init(|| ran.unwrap_or_else(Ended::Unkept));
+        };
+        named.spawn(run).map_err(CallersIndexError::Thread)?;
+        self.building = Some(Building { pr: next.pr, ended });
         Ok(())
     }
 

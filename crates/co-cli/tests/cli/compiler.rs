@@ -9,6 +9,7 @@ use std::{
     io::Write as _,
     os::unix::fs::PermissionsExt as _,
     path::Path,
+    process::Command,
     sync::Mutex,
     thread,
 };
@@ -157,11 +158,16 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
     // In the place of the program that compiles: it tells what it finds, leaves something and goes on until it is stopped.
     let program = world.path().join("co");
     let goes_on = world.path().join("goes-on");
+    // A pipe with a name: whoever reads it waits until the build began.
+    let begun = world.path().join("begun");
+    let piped = Command::new("mkfifo").arg(&begun).status()?;
+    assert!(piped.success());
     fs::write(
         &program,
         format!(
-            "#!/bin/sh\necho $(ls \"$3/target\")\ntouch \"$3/target/more\"\nwhile [ -e {} ] && [ ! -e \"$3.stop\" ]; do sleep 0.01; done\nexit 3\n",
-            goes_on.display()
+            "#!/bin/sh\necho $(ls \"$3/target\")\ntouch \"$3/target/more\"\n[ -e {0} ] && echo > {1}\nwhile [ -e {0} ] && [ ! -e \"$3.stop\" ]; do sleep 0.01; done\nexit 3\n",
+            goes_on.display(),
+            begun.display()
         ),
     )?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
@@ -178,12 +184,9 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
     };
     let stopped = |digit: &str| -> Outcome {
         fs::write(&goes_on, "")?;
-        let more = compiler.folder.join("acme/station/8/target/more");
         thread::scope(|scope| {
             scope.spawn(|| {
-                while !more.exists() {
-                    thread::yield_now();
-                }
+                fs::read(&begun).expect("it began");
                 compiler.stop(&repo, 8);
             });
             assert_eq!(made(digit)?, Unmade::Stopped);
