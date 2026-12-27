@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use co_core::PullRequestRef;
+use co_core::ChangeName;
 
 use crate::{
     plan::Row,
@@ -21,11 +21,10 @@ impl LargeRow<'_> {
     /// How far its design is, and what comes next.
     pub fn design(&self) -> String {
         let (id, row) = (&self.task.id, self.row.id());
-        let of_row = |(_, rows): &(&PullRequestRef, &Vec<String>)| {
-            rows.iter().any(|one| one == row)
-        };
+        let of_row =
+            |(_, rows): &(&ChangeName, &Vec<String>)| rows.iter().any(|one| one == row);
         let designs = self.task.designs.iter().filter(of_row).map(|(pr, _)| pr);
-        let is_open = |pr: &PullRequestRef| !self.task.settled.contains_key(pr);
+        let is_open = |pr: &ChangeName| !self.task.settled.contains_key(pr);
         let furthest = designs
             .filter(|pr| is_open(pr) || self.task.merged(pr))
             .max_by_key(|pr| self.task.merged(pr));
