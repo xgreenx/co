@@ -348,7 +348,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             .last();
         if let Some(derived) = derived {
             let of = self.type_of(derived).instantiate_identity().skip_norm_wip();
-            return of.ty_adt_def()?.did().as_local();
+            return self.item_of(of.ty_adt_def()?.did().as_local()?);
         }
         // `const _` holds what macros add.
         let items = || {

@@ -53,6 +53,7 @@ use co_store::{
 };
 use co_watch::{
     diskspace::Room,
+    ends::Builds,
     train::{
         End,
         Opened,
@@ -149,11 +150,12 @@ pub struct VersionArgs {
     #[arg(long, value_name = "WHY")]
     pub seen: Option<String>,
     /// With `next`: what you did about what stopped it, a note on what a company has to do, a trial that failed or a way
-    /// back. It is kept, and `next` goes on past it.
+    /// back. It is kept, and `next` goes on past it: in the daemon where that brings the versions, unless `--row`
+    /// is given.
     #[arg(long, value_name = "WHAT", conflicts_with = "seen")]
     pub done: Option<String>,
     /// With `next`: try the version again that a failed trial or a way back left, once what stopped it is mended elsewhere.
-    /// `--done` beside it answers a note of that version.
+    /// `--done` beside it answers a note of that version. It goes on where `--done` does.
     #[arg(long, conflicts_with = "seen")]
     pub again: bool,
     /// With `next`, as the daemon calls it: an open request is left to the daemon, which merges it, and how far this call
@@ -426,6 +428,8 @@ impl CliCommand for VersionArgs {
                 page: &tell,
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
+                indexing: tell.indexing(),
+                longest_wait: Builds::LONGEST,
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
@@ -955,6 +959,13 @@ impl Way<'_> {
             ))
             .at(Stage::Install);
         }
+        // Before the merge, whose hook updates too. The version that serves misbehaves, so none of its builds is waited for.
+        let at_once = self.update.indexing.as_ref().filter(|_| *to == To::Back);
+        let at_once = at_once
+            .map(Builds::at_once)
+            .transpose()
+            .map_err(|e| format!("the lock of the builds: {e}"))
+            .at(Stage::Install)?;
         main.git(&["merge", "--ff-only", "--quiet", head.as_str()])
             .at(Stage::Install)?;
         // The hook of the merge may update too: this waits for that one and finds its work done.
@@ -963,6 +974,7 @@ impl Way<'_> {
         updated
             .map_err(|_| String::from_utf8_lossy(&said).trim().to_owned())
             .at(Stage::Install)?;
+        drop(at_once);
         out.print(format_args!("installed {version}\n"))?;
         self.leave(&self.proofs().own(version).join(CHECKOUT))?;
         self.look(version, to, out)

@@ -40,6 +40,7 @@ use co_core::{
     HookRoom,
     Pid,
     Refusal,
+    SettingsStamp,
     daemon::{
         Daemon,
         Unanswered,
@@ -378,6 +379,7 @@ impl StopHook {
                     room,
                     requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
+                    settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
                 ask::<PostRoute>(&daemon, &asked, DEADLINE)

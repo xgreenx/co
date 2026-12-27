@@ -390,6 +390,18 @@ struct Watched {
     most: Bytes,
 }
 
+/// What a build in this folder, by its path without links, left running when its watch was itself ended.
+#[derive(Clone, Copy, Debug)]
+pub struct LeftIn<'f>(pub &'f Path);
+
+impl LeftIn<'_> {
+    /// Ends it, and waits until it is gone.
+    pub fn end(self) -> Result<(), FenceError> {
+        let inside = Inside::of(self.0, Bounds::default(), Instant::now());
+        inside.end().map_err(FenceError::Remain)
+    }
+}
+
 /// The processes inside one build's fences.
 #[derive(Clone, Debug)]
 struct Inside {

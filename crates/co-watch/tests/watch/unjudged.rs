@@ -73,6 +73,7 @@ impl Case {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         };
         let desk = Desk::new();
         for (name, role, _) in members {
