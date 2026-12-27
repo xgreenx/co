@@ -359,24 +359,60 @@ impl Noted {
     }
 }
 
+/// A project with one package that git serves.
+const GIT_MANIFEST: &str = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = { git = \"https://github.com/rust-lang/cfg-if\", rev = \"e60fa1efeab0ec6e90c50d93ec526e1410459c23\" }\n";
+const GIT_LOCK: &str = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/rust-lang/cfg-if?rev=e60fa1efeab0ec6e90c50d93ec526e1410459c23#e60fa1efeab0ec6e90c50d93ec526e1410459c23\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
+
 /// Break: leave the fetch without the service by which cargo's git checks the certificate of another machine.
 #[test]
 fn a_package_that_git_serves_is_fetched() -> Outcome {
     let project = Project::of(&[
-        (
-            "Cargo.toml",
-            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = { git = \"https://github.com/rust-lang/cfg-if\", rev = \"e60fa1efeab0ec6e90c50d93ec526e1410459c23\" }\n",
-        ),
-        (
-            "Cargo.lock",
-            "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/rust-lang/cfg-if?rev=e60fa1efeab0ec6e90c50d93ec526e1410459c23#e60fa1efeab0ec6e90c50d93ec526e1410459c23\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n",
-        ),
+        ("Cargo.toml", GIT_MANIFEST),
+        ("Cargo.lock", GIT_LOCK),
         (
             "src/lib.rs",
             "cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        pub fn told() {}\n    }\n}\n",
         ),
     ])?;
     project.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
+/// Breaks: keep a package that git serves from writing beside its own code, as some do; or let a build write to what the
+/// next fetch reads with a network, git's own copies and the packages of the registry.
+#[test]
+fn a_package_that_git_serves_writes_beside_its_code_alone() -> Outcome {
+    let build = r#"use std::{fs, path::Path};
+fn main() {
+    let store = std::env::var("CARGO_HOME").unwrap();
+    let git = Path::new(&store).join("git");
+    let first = |folder: &Path| fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let code = first(&first(&git.join("checkouts")));
+    fs::write(code.join("made.bin"), "made").unwrap();
+    assert!(fs::write(first(&git.join("db")).join("config"), "").is_err());
+    assert!(fs::write(git.join("made"), "").is_err());
+    assert!(fs::write(Path::new(&store).join("config.toml"), "").is_err());
+}
+"#;
+    let project = Project::of(&[
+        ("Cargo.toml", GIT_MANIFEST),
+        ("Cargo.lock", GIT_LOCK),
+        ("build.rs", build),
+    ])?;
+    project.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
+/// Breaks: hide the libraries of Homebrew, by which a build script finds OpenSSL; or show its settings and data too.
+#[test]
+fn the_libraries_of_homebrew_are_read_and_nothing_else_of_it() -> Outcome {
+    let build = r#"fn main() {
+    let reads = |folder: &str| std::fs::read_dir(format!("/opt/homebrew/{folder}")).is_ok();
+    assert!(reads("opt") && reads("Cellar"));
+    assert!(!reads("etc") && !reads("var"));
+}
+"#;
+    Project::of(&[("build.rs", build)])?.build(Whose::Fenced(Bounds::default()))??;
     Ok(())
 }
 

@@ -82,11 +82,14 @@ const SYSTEM: [&str; 9] = [
     "/Library/Apple",
     "/Library/Developer",
 ];
-/// What else is read of the system: which compiler is chosen, and the certificates it trusts.
-const CHOSEN: [&str; 3] = [
+/// What else is read of the system: which compiler is chosen, the certificates it trusts, and the libraries that Homebrew
+/// installs, by which build scripts look for one such as OpenSSL. None of its programs starts.
+const CHOSEN: [&str; 5] = [
     "/private/var/select",
     "/private/var/db/xcode_select_link",
     "/private/etc/ssl",
+    "/opt/homebrew/Cellar",
+    "/opt/homebrew/opt",
 ];
 /// What every fence begins with. The system's own rules let a program start; all they allow of writing, of the network and
 /// of other processes' services is taken back.

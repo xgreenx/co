@@ -287,7 +287,8 @@ impl Fenced {
                 .chain([self.fence.moment().to_owned()])
                 .collect(),
                 system: true,
-                writes: vec![self.built.clone()],
+                // The build script of a package that git serves may write beside its own code.
+                writes: vec![self.built.clone(), self.store.join("git/checkouts")],
                 ..May::default()
             },
         };
