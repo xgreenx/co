@@ -13,6 +13,7 @@ use co_core::{
     ScopePlaces,
 };
 use co_fixtures::tasks::{
+    HEAD,
     URL,
     pull,
 };
@@ -32,9 +33,11 @@ use crate::{
         Changed,
         Elsewhere,
         Entry,
+        ONE,
         Place,
     },
     fixture::Outcome,
+    merge,
 };
 
 /// One question for each point.
@@ -364,5 +367,36 @@ fn a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     assert!(other.contains("Q-0103 waits"), "{other}");
     answers("Q-0103", words("Yes"))?;
     assert_eq!(case.approve("team-lead", &HELD)?, "");
+    Ok(())
+}
+
+/// Break: let a merge pass over the owner's answer.
+#[test]
+fn a_merge_of_a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
+    let mut case = Case::of_points()?;
+    case.github = merge::github();
+    case.push(HEAD, ONE);
+    case.desk = case.desk.approved(URL)?.later();
+    let changed = Entry {
+        changed: Some(Changed {
+            proposed: "a count",
+            why: "a list is long",
+        }),
+        ..FIRST
+    };
+    case.link("developer", Some(&[changed, AS_ASKED[1]]))?;
+    let waits = || -> Outcome<bool> {
+        let stops = case.stops()?;
+        Ok(stops
+            .iter()
+            .any(|stop| stop.why.contains("Q-0101 waits for the owner's answer")))
+    };
+    assert!(waits()?);
+    let yes = (
+        "Q-0101".parse::<QuestionId>()?,
+        Answer::Words("yes".to_owned()),
+    );
+    case.desk.questions.1.replace(vec![yes]);
+    assert!(!waits()?);
     Ok(())
 }
