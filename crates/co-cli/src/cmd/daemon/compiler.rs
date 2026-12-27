@@ -10,8 +10,10 @@ use std::{
     fs::{
         self,
         File,
+        OpenOptions,
     },
     io,
+    os::unix::fs::OpenOptionsExt as _,
     path::{
         Path,
         PathBuf,
@@ -23,7 +25,10 @@ use std::{
     },
 };
 
-use co_callers::Index;
+use co_callers::{
+    CLIPPY,
+    Index,
+};
 use co_core::{
     Build,
     Command,
@@ -53,12 +58,19 @@ use co_watch::callersindex::{
     Place,
     Unmade,
 };
+use flate2::read::GzDecoder;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 use crate::{
     NO,
     cmd::callers::LOCK,
 };
 
+/// The clippy of ours that this program carries, packed by gzip; empty where its build was given none.
+pub const CARRIED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/co-clippy.gz"));
 /// How long one may take: cargo ends its own steps before.
 const LONGEST: Duration = Duration::from_secs(90 * 60);
 /// A GB, as the settings count it.
@@ -99,6 +111,8 @@ pub struct OwnCompiler {
     pub folder: PathBuf,
     /// This program.
     pub program: PathBuf,
+    /// The clippy that it carries, packed by gzip; empty where it has none, and then the one beside it serves.
+    pub clippy: &'static [u8],
     /// Whose queue goes first.
     pub home: Home,
     /// The settings, which say what stays free on the disk.
@@ -254,7 +268,11 @@ impl OwnCompiler {
             file.display().to_string(),
         ]);
         let words = words.chain(is_others.then(|| "--others".to_owned()));
-        let command = Command::new(words, LONGEST).cwd(copy).env(self.env());
+        let mut env = self.env();
+        if let Some(clippy) = self.lay_clippy()? {
+            env.0.entry(CLIPPY.into()).or_insert(clippy.into());
+        }
+        let command = Command::new(words, LONGEST).cwd(copy).env(env);
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);
         for line in said
@@ -279,6 +297,38 @@ impl OwnCompiler {
         let left = Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
         tracing::info!(copy = %copy.display(), %commit, took = ?began.elapsed(), left_mb = left / 1_000_000, "compiled an index of callers");
         Ok(Ok(index))
+    }
+
+    /// The clippy that this program carries, laid beside the folders of the builds, where no build may write; none where it
+    /// carries none. It stays for each later build, and those of other versions go.
+    fn lay_clippy(&self) -> Result<Option<PathBuf>, Refusal> {
+        if self.clippy.is_empty() {
+            return Ok(None);
+        }
+        let folder = &self.folder;
+        let named = "co-clippy-";
+        let digest = hex::encode(Sha256::digest(self.clippy));
+        let laid = folder.join(format!("{named}{digest}"));
+        if laid.exists() {
+            return Ok(Some(laid));
+        }
+        for entry in fs::read_dir(folder).map_err(folder.refused())? {
+            let entry = entry.map_err(folder.refused())?;
+            if entry.file_name().to_string_lossy().starts_with(named) {
+                fs::remove_file(entry.path()).map_err(folder.refused())?;
+            }
+        }
+        // Under another name until it is whole.
+        let half = laid.with_extension("half");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&half)
+            .map_err(half.refused())?;
+        io::copy(&mut GzDecoder::new(self.clippy), &mut file).map_err(half.refused())?;
+        fs::rename(&half, &laid).map_err(laid.refused())?;
+        Ok(Some(laid))
     }
 
     /// This program's own with the folder where rustup puts cargo, which launchd leaves out. What the code starts gets one of

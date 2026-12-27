@@ -38,7 +38,7 @@ impl Compiler {
 }
 
 /// The variable that names the clippy, by which cargo's wrapper knows whom it hands over to.
-pub(crate) const CLIPPY: &str = "CO_CLIPPY";
+pub const CLIPPY: &str = "CO_CLIPPY";
 
 /// Hands over to the clippy where cargo called this program in the compiler's place; none where somebody else called it.
 /// The clippy links libraries of the compiler, and the system tells nobody where they are whom a program of its own

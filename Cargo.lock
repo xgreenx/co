@@ -488,6 +488,7 @@ dependencies = [
  "co-usage",
  "co-watch",
  "co-web",
+ "flate2",
  "hex",
  "jiff 0.2.46",
  "nix",

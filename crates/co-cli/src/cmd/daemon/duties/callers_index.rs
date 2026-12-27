@@ -16,7 +16,10 @@ use co_watch::callersindex::{
 use super::Starting;
 use crate::cmd::daemon::{
     common::Common,
-    compiler::OwnCompiler,
+    compiler::{
+        CARRIED,
+        OwnCompiler,
+    },
     copies::CopyUse,
 };
 
@@ -37,6 +40,7 @@ impl Starting<'_> {
             compiler: Box::new(OwnCompiler {
                 folder: state.join("compiled"),
                 program,
+                clippy: CARRIED,
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),

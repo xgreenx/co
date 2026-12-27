@@ -90,6 +90,7 @@ pub use shelf::{
 };
 pub use texts::Files;
 pub use toolchain::{
+    CLIPPY,
     Compiler,
     hand_over,
 };

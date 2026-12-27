@@ -2,7 +2,12 @@
 
 use std::{
     error::Error,
-    fs,
+    fs::{
+        self,
+        Permissions,
+    },
+    io::Write as _,
+    os::unix::fs::PermissionsExt as _,
     path::Path,
 };
 
@@ -19,6 +24,11 @@ use co_watch::callersindex::{
     Unmade,
 };
 
+use flate2::{
+    Compression,
+    write::GzEncoder,
+};
+
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// A compiler whose builds left something for each of `repos` in `world`.
@@ -30,6 +40,7 @@ fn compiler(world: &Path, repos: &[&str]) -> Result<OwnCompiler, Box<dyn Error>>
     Ok(OwnCompiler {
         folder,
         program: env!("CARGO_BIN_EXE_co").into(),
+        clippy: &[],
         home: Home::at(world),
         build: Build::at(world.join("build")),
         env: Env::current(),
@@ -90,6 +101,45 @@ fn what_builds_left_goes_with_the_work_on_a_repository_and_a_request() -> Outcom
     compiler.keep_only(&[("acme/station".parse()?, [7].into())].into());
     let stands = left.map(|folder| compiler.folder.join(folder).exists());
     assert_eq!(stands, [true, true, false, false]);
+    Ok(())
+}
+
+/// `said` by a program, packed by gzip.
+fn saying(said: &str) -> Result<&'static [u8], Box<dyn Error>> {
+    let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+    write!(packed, "#!/bin/sh\necho {said}\n")?;
+    Ok(packed.finish()?.leak())
+}
+
+/// Breaks: start a build without the clippy that the program carries, or with that of the version before; keep what a version
+/// left; or lay it where a build may write.
+#[test]
+fn a_build_gets_the_clippy_that_the_program_carries() -> Outcome {
+    let world = tempfile::tempdir()?;
+    // In the place of the program that compiles: it tells as the fault of the commit what the clippy says.
+    let program = world.path().join("co");
+    fs::write(&program, "#!/bin/sh\n\"$CO_CLIPPY\"\nexit 3\n")?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let commit = "a".repeat(40).parse()?;
+    for said in ["the first", "the first", "the next"] {
+        let compiler = OwnCompiler {
+            program: program.clone(),
+            clippy: saying(said)?,
+            ..compiler(world.path(), &[])?
+        };
+        let why = compiler
+            .index(
+                &"acme/station".parse()?,
+                (Place::Main, Pace::Awaited),
+                world.path(),
+                &commit,
+            )
+            .expect_err("no commit");
+        assert_eq!(why, Unmade::ByCommit(said.to_owned()));
+        let entries = fs::read_dir(&compiler.folder)?.collect::<Result<Vec<_>, _>>()?;
+        let files = entries.iter().filter(|entry| entry.path().is_file());
+        assert_eq!(files.count(), 1, "beside the folders that builds write in");
+    }
     Ok(())
 }
 
