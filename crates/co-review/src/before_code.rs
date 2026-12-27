@@ -30,10 +30,7 @@ use co_messages::question::{
 use co_store::{
     Plan,
     Row,
-    raised::{
-        Answer,
-        TellsQuestions as _,
-    },
+    raised::Answer,
     stamp::UtcDay as _,
     task::{
         Task,
@@ -46,6 +43,7 @@ use crate::{
     company::{
         Company,
         CompanyError,
+        NotOne as _,
     },
     sets::Questions,
 };
