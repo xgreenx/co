@@ -73,6 +73,7 @@ use co_github::{
     Login,
     OpenPull,
     RollupState,
+    Size,
 };
 use co_messages::{
     answer::Answer,
@@ -227,9 +228,11 @@ impl Told {
         github.add(url, told.sha, &[told.file]);
         let head = Head {
             sha: commit_id(told.sha),
-            additions: 10,
-            deletions: 2,
-            files: 1,
+            size: Size {
+                files: 1,
+                added: 10,
+                removed: 2,
+            },
             state: told.state,
             draft: told.draft,
             fork: false,

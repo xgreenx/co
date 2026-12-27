@@ -200,6 +200,7 @@ pub use github::{
         SearchHit,
         SearchKind,
         Settlement,
+        Size,
         Tips,
         Title,
         WrittenBy,

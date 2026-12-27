@@ -58,6 +58,7 @@ use co_github::{
     ReviewDecision,
     ReviewState,
     RollupState,
+    Size,
     Tips,
 };
 use tempfile::TempDir;
@@ -170,9 +171,11 @@ fn a_head_names_each_user_asked_to_review_it_and_when_last() {
         .expect("the heads");
     let head = Head {
         sha: commit_id(HEAD),
-        additions: 10,
-        deletions: 2,
-        files: 3,
+        size: Size {
+            files: 3,
+            added: 10,
+            removed: 2,
+        },
         state: PrState::Open,
         draft: false,
         fork: true,

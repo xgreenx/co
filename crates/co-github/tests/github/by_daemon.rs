@@ -66,6 +66,7 @@ use co_github::{
     ReviewState,
     RollupState,
     Settlement,
+    Size,
     Title,
     Told,
     Touched,
@@ -262,9 +263,11 @@ fn full() -> FakeGitHub {
         url(),
         Head {
             sha: sha(HEAD),
-            additions: 3,
-            deletions: 2,
-            files: 1,
+            size: Size {
+                files: 1,
+                added: 3,
+                removed: 2,
+            },
             state: PrState::Open,
             draft: false,
             fork: false,

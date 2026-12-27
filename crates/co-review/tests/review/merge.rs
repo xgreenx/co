@@ -85,6 +85,7 @@ use co_github::{
     ReviewState,
     RollupState,
     Seen,
+    Size,
     Tips,
 };
 use co_messages::queue::HeldPr;
@@ -2036,9 +2037,11 @@ pub(crate) fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
     for part in parts {
         let head = Head {
             sha: commit_id(OLD),
-            additions: 1,
-            deletions: 0,
-            files: 1,
+            size: Size {
+                files: 1,
+                added: 1,
+                removed: 0,
+            },
             state: PrState::Open,
             draft: false,
             fork: false,

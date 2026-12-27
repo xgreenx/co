@@ -44,6 +44,7 @@ use co_github::{
     Login,
     MergeMethod,
     Mirrors,
+    Size,
     Source,
 };
 use co_messages::{
@@ -110,9 +111,11 @@ impl Desk {
             URL.to_owned(),
             Head {
                 sha: commit_id(HEAD),
-                additions: 1,
-                deletions: 1,
-                files: 1,
+                size: Size {
+                    files: 1,
+                    added: 1,
+                    removed: 1,
+                },
                 state: PrState::Open,
                 draft: false,
                 fork: false,

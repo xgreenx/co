@@ -36,6 +36,7 @@ use co_github::{
     Login,
     SearchHit,
     SearchKind,
+    Size,
     github::pull_request::Account,
 };
 use co_ledger::decisions::{
@@ -61,9 +62,11 @@ const PR: &str = "https://github.com/o/tool/pull/7";
 fn opened(member: bool) -> Head {
     Head {
         sha: commit_id(&"c".repeat(40)),
-        additions: 1,
-        deletions: 0,
-        files: 1,
+        size: Size {
+            files: 1,
+            added: 1,
+            removed: 0,
+        },
         state: PrState::Open,
         draft: false,
         fork: false,

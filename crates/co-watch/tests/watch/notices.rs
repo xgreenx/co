@@ -127,6 +127,7 @@ use co_github::{
     SearchHit,
     SearchKind,
     Settlement,
+    Size,
     Title,
     github::pull_request::Account,
 };
@@ -1197,9 +1198,11 @@ fn asking_at(at: Option<&str>) -> Head {
 fn asking() -> Head {
     Head {
         sha: commit_id(HEAD),
-        additions: 10,
-        deletions: 2,
-        files: 3,
+        size: Size {
+            files: 3,
+            added: 10,
+            removed: 2,
+        },
         state: PrState::Open,
         draft: false,
         fork: false,
@@ -2530,8 +2533,11 @@ fn a_pr_told_at_a_head_is_not_told_again_when_its_size_changes() {
     assert_eq!(watched.next(), watched.requested(HEAD));
 
     let moved = Head {
-        additions: 500,
-        files: 40,
+        size: Size {
+            files: 40,
+            added: 500,
+            removed: 2,
+        },
         ..asking()
     };
     let moved = watched.reading(12, moved);

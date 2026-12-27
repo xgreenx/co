@@ -48,6 +48,7 @@ use co_fixtures::{
 use co_github::{
     Head,
     Login,
+    Size,
 };
 use co_messages::{
     members::KeptStaff,
@@ -247,9 +248,11 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
     github.add(URL, sha, &[]);
     let head = Head {
         sha: commit_id(sha),
-        additions: 10,
-        deletions: 2,
-        files: 3,
+        size: Size {
+            files: 3,
+            added: 10,
+            removed: 2,
+        },
         state,
         draft: true,
         fork: false,

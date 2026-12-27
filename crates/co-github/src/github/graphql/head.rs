@@ -21,6 +21,7 @@ use crate::github::{
         Asked,
         Association,
         Head,
+        Size,
     },
     stamp::Stamp,
 };
@@ -99,9 +100,11 @@ impl From<HeadRaw> for Head {
             .collect();
         Self {
             sha: raw.head_ref_oid,
-            additions: raw.additions,
-            deletions: raw.deletions,
-            files: raw.changed_files,
+            size: Size {
+                files: raw.changed_files,
+                added: raw.additions,
+                removed: raw.deletions,
+            },
             state: raw.state,
             draft: raw.is_draft,
             fork: raw.is_cross_repository,

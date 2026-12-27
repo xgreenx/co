@@ -48,6 +48,7 @@ use co_github::{
     Login,
     MergeMethod,
     Seen,
+    Size,
 };
 use co_messages::{
     doubles::{
@@ -169,9 +170,11 @@ impl Desk {
         let mut github = FakeGitHub::new();
         let head = Head {
             sha: commit_id(HEAD),
-            additions: 1,
-            deletions: 1,
-            files: 1,
+            size: Size {
+                files: 1,
+                added: 1,
+                removed: 1,
+            },
             state: PrState::Open,
             draft: false,
             fork: false,

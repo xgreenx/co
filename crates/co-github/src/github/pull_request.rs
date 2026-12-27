@@ -857,17 +857,27 @@ impl Ci {
     }
 }
 
+/// How much a PR changes against its base, by GitHub's own count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    /// Files changed.
+    pub files: u64,
+    /// Lines added.
+    #[serde(rename = "additions")]
+    pub added: u64,
+    /// Lines removed.
+    #[serde(rename = "deletions")]
+    pub removed: u64,
+}
+
 /// A PR's head commit and its size against the base, and whether its opener is one of the repo's own people.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Head {
     /// The head commit.
     pub sha: Sha,
-    /// Lines added.
-    pub additions: u64,
-    /// Lines deleted.
-    pub deletions: u64,
-    /// Files changed.
-    pub files: u64,
+    /// How much it changes.
+    #[serde(flatten)]
+    pub size: Size,
     /// Open, merged or closed.
     pub state: PrState,
     /// Whether GitHub marks it a draft.

@@ -81,6 +81,7 @@ use co_github::{
     OpenPull,
     RollupState,
     Seen,
+    Size,
 };
 use co_messages::{
     doubles::{
@@ -341,9 +342,11 @@ impl Tells for FakeGitHub {
         let head_at = sha.clone();
         let head = Head {
             sha,
-            additions: 1,
-            deletions: 1,
-            files: 1,
+            size: Size {
+                files: 1,
+                added: 1,
+                removed: 1,
+            },
             state,
             draft: false,
             fork: false,

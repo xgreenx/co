@@ -40,6 +40,7 @@ use co_github::{
     Login,
     MergeState,
     MergeStatus,
+    Size,
 };
 use co_messages::{
     members::KeptStaff,
@@ -75,9 +76,11 @@ const OWNERS: &str = "https://github.com/acme/site/pull/7";
 fn open() -> Head {
     Head {
         sha: commit_id(HEAD),
-        additions: 10,
-        deletions: 2,
-        files: 3,
+        size: Size {
+            files: 3,
+            added: 10,
+            removed: 2,
+        },
         state: PrState::Open,
         draft: false,
         fork: false,
