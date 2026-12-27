@@ -440,7 +440,7 @@ fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
             )),
         ),
     ] {
-        let url = pull(DESIGN);
+        let url = pull(DESIGN).into();
         desk.write_as("manager", PrSettled { url, state })?;
         assert_eq!(refused("Menu", true)?, Some(then), "{state:?}");
     }
