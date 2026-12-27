@@ -1282,7 +1282,7 @@ fn a_name_hired_again_self_reviews_the_pr_its_predecessor_linked() -> Outcome {
 fn a_name_hired_again_keeps_the_rows_of_its_predecessor_s_pr() -> Outcome {
     let bench = Bench::replaced(&["developer"], "developer")?;
     let named = PrRow {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "Lock".to_owned(),
         beside: vec!["Fence".to_owned()],
     };
