@@ -116,7 +116,7 @@ impl Case {
     }
 }
 
-/// Breaks: ask the owner about a point built as asked, or twice about one; keep no number, and the row goes on; let the
+/// Breaks: ask the owner about a point built as asked, or twice about one, answered or not; keep no number, and the row goes on; let the
 /// row rest once he answered; or let another row rest with it.
 #[test]
 fn a_changed_point_is_put_to_the_owner_and_its_row_alone_rests_until_he_answers()
@@ -152,6 +152,7 @@ fn a_changed_point_is_put_to_the_owner_and_its_row_alone_rests_until_he_answers(
     let ended = Stands::Ended(LATER.parse()?);
     case.stands(ended, Some(Answer::Words("no".to_owned())))?;
     assert_eq!(case.rests("Oven")?, None);
+    assert_eq!(case.put("Oven")?, "", "he answered it");
     Ok(())
 }
 
