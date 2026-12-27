@@ -7,6 +7,7 @@ use std::{
 
 use co_core::{
     PlanSplit,
+    PointAnswered,
     PrRow,
     PrTagged,
     QuestionId,
@@ -153,6 +154,20 @@ impl Case {
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("events.jsonl"), lines)?;
         Ok(case)
+    }
+
+    /// The author of PR 9 builds P-0001.1 as a count, which the owner is asked about, and P-0002.1 as asked.
+    pub(crate) fn answers_as_designed(&self) -> Outcome {
+        let changed = Entry {
+            changed: Some(Changed {
+                proposed: "a count",
+                why: "a list is long",
+            }),
+            ..FIRST
+        };
+        let [_, second] = AS_ASKED;
+        self.link("developer", Some(&[changed, second]))?;
+        Ok(())
     }
 
     /// Why the request stays a draft; empty where nothing keeps it.
@@ -421,5 +436,42 @@ fn a_merge_of_a_changed_point_waits_until_the_owner_says_yes() -> Outcome {
     );
     case.desk.questions.1.replace(vec![yes]);
     assert!(!waits()?);
+    Ok(())
+}
+
+/// Breaks: ask the owner again in the review about what the row put to him before its code; or take that question for one
+/// about another proposal, or go on with it once it was taken back.
+#[test]
+fn a_change_put_to_the_owner_before_the_code_is_not_asked_again() -> Outcome {
+    let case = Case::of_points()?;
+    let said = PointAnswered {
+        row: "Stream".to_owned(),
+        answered: "P-0001.1=changed: a count; why: a list is long".parse()?,
+        asked: Some("Q-0042".parse()?),
+    };
+    case.desk.write_as("local_developer", said)?;
+    let changes = |proposed| {
+        let changed = Entry {
+            changed: Some(Changed {
+                proposed,
+                why: "a list is long",
+            }),
+            ..FIRST
+        };
+        case.link("developer", Some(&[changed]))
+    };
+    let asked = || case.desk.owner.0.borrow().len();
+    case.link("developer", Some(&AS_ASKED[1..]))?;
+    changes("a count")?;
+    assert_eq!(asked(), 0, "he was asked before the code");
+    case.seats()?;
+    let open = case.approve("team-lead", &HELD)?;
+    assert!(open.contains("Q-0042 waits"), "{open}");
+    changes("a sum")?;
+    assert_eq!(asked(), 1, "another proposal is another question");
+    let back = ("Q-0042".parse()?, Answer::TakenBack);
+    case.desk.questions.1.replace(vec![back]);
+    changes("a count")?;
+    assert_eq!(asked(), 2, "a question taken back is asked anew");
     Ok(())
 }

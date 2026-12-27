@@ -218,6 +218,15 @@ pub enum AnsweredPointError {
     Answer(#[from] PointAnswerError),
 }
 
+impl AnsweredPoint {
+    /// The answer that `line` of a longer text holds alone, in a list or not; none where it says something else.
+    pub fn of_line(line: &str) -> Option<AnsweredPoint> {
+        let line = line.trim();
+        let line = line.strip_prefix("- ").unwrap_or(line);
+        line.trim_matches('`').parse().ok()
+    }
+}
+
 impl fmt::Display for AnsweredPoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}={}", self.point, self.answer)

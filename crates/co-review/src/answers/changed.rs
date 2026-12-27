@@ -177,7 +177,7 @@ impl AskedHead {
 
 impl Company<'_, Store> {
     /// Puts each point that `answers` say was changed to the owner, and keeps the question's number with the answer.
-    /// What an earlier answer proposed already is not asked again, unless that question was taken back. Answers the
+    /// What an answer proposed already, there or before the code, is not asked again, unless that question was taken back. Answers the
     /// points that are newly asked.
     pub(crate) fn put_to_owner(
         &self,
@@ -187,6 +187,7 @@ impl Company<'_, Store> {
         answers: &mut [Answered],
     ) -> Result<Vec<ChangedPoint>, CompanyError> {
         let log = AnswerLog::of(self.store.as_ref(), at.task_id, at.pr)?;
+        let task = self.store.load(at.task_id)?;
         let mut new = Vec::new();
         for answer in answers {
             let (Some(PointAnswer::Changed(changed)), Some(point)) =
@@ -194,18 +195,25 @@ impl Company<'_, Store> {
             else {
                 continue;
             };
-            let put = log.put_to_owner(&answer.to, &changed.proposed);
+            let number = point.number()?;
             let about = self.about(at, point)?;
-            if let Some(put) = put {
+            let before = [
+                task.asked_before_code(at.pr, number, &changed.proposed),
+                log.put_to_owner(&answer.to, &changed.proposed),
+            ];
+            let mut before = before.into_iter().flatten().peekable();
+            if before.peek().is_some() {
                 let told = self.questions.of(slice::from_ref(&about.task))?;
-                if told.answer(&put) != Some(&Answer::TakenBack) {
+                let mut stands =
+                    before.filter(|put| told.answer(put) != Some(&Answer::TakenBack));
+                if let Some(put) = stands.next() {
                     answer.asked = Some(put);
                     continue;
                 }
             }
             let asked = owner.change(&Change {
                 about,
-                point: point.number()?,
+                point: number,
                 proposed: changed.proposed.clone(),
                 why: changed.why.clone(),
                 request: Some(at.pr.clone()),

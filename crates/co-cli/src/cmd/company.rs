@@ -20,6 +20,7 @@ mod link;
 mod look;
 mod merge;
 mod plan;
+mod point;
 mod propose;
 mod push;
 mod resolve;
@@ -143,6 +144,7 @@ pub use link::LinkArgs;
 pub use look::LookArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
+pub use point::PointArgs;
 pub use propose::ProposeArgs;
 pub use push::{
     Landing,
@@ -226,6 +228,7 @@ handed! {
         Handover(HandoverArgs),
         Plan(PlanArgs),
         Route(RouteArgs),
+        Point(PointArgs),
         Step(StepArgs),
     }
 }

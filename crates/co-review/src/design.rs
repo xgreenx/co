@@ -28,6 +28,7 @@ use co_store::{
 };
 
 use crate::{
+    before_code::RowPoints,
     company::{
         Company,
         CompanyError,
@@ -156,8 +157,13 @@ impl Briefs for ReadStore {
         let names: Vec<RowName> =
             rows.iter().filter_map(|row| row.parse().ok()).collect();
         let decided = self.decided_for(&task, &names, projects)?;
+        let points = RowPoints::of(self, &task.id, &plan, rows)?.to_string();
+        let points = match points.is_empty() {
+            true => points,
+            false => format!("{points}\n\n"),
+        };
         Ok(format!(
-            "{}\n{decided}\n{SPECIAL}\n\n{DATA}",
+            "{}\n{decided}\n{points}{SPECIAL}\n\n{DATA}",
             goals.join("\n")
         ))
     }

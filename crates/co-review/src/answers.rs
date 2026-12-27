@@ -6,6 +6,7 @@
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashMap,
         HashSet,
@@ -14,9 +15,12 @@ use std::{
 };
 
 use co_core::{
+    AnsweredPoint,
     At,
     InScope,
     PointAnswer,
+    PointAnswered,
+    PointId,
     PullRequestRef,
     QuestionId,
     RoleKey,
@@ -774,6 +778,31 @@ impl AnswerLog {
                 }
             })
             .collect()
+    }
+
+    /// The newest answer to each point of the owner, at any head, as the answers of the row `row`.
+    fn points_said(self, row: &str) -> BTreeMap<PointId, PointAnswered> {
+        let given = self.0.into_iter().filter_map(|line| match line.body {
+            RowBody::Answered { answers } => Some(answers),
+            _ => None,
+        });
+        let said = given.flatten().filter_map(|answer| {
+            let (Some(said), PlaceId::Line(place)) = (answer.point, answer.to.place)
+            else {
+                return None;
+            };
+            let point: PointId = place.file.parse().ok()?;
+            let said = PointAnswered {
+                row: row.to_owned(),
+                answered: AnsweredPoint {
+                    point,
+                    answer: said,
+                },
+                asked: answer.asked,
+            };
+            Some((point, said))
+        });
+        said.collect()
     }
 
     /// The question by which `proposed`, in an answer to `question` at any head, was put to the owner.

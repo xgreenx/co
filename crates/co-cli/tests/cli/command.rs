@@ -1379,6 +1379,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "task new Postcards --repo a/b --slack S-0007",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
+                "point T-0001 Core 'P-0001.1=as asked'",
                 "finish T-0001 Core",
                 "look take T-0001 Core",
                 "look works T-0001 Core w",
@@ -1460,7 +1461,11 @@ fn each_command_meets_the_queue_as_it_says() {
     ];
     for (check, lines) in table {
         for line in lines {
-            let words: Vec<&str> = ["co"].into_iter().chain(line.split(' ')).collect();
+            let typed = shlex::split(line).expect("its quotes are closed");
+            let words: Vec<&str> = ["co"]
+                .into_iter()
+                .chain(typed.iter().map(String::as_str))
+                .collect();
             let parsed =
                 Words::try_parse_from(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(parsed.area.queue(), check, "{line}");
