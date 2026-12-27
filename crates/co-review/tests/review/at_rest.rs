@@ -130,6 +130,33 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     Ok(())
 }
 
+/// Breaks: count a member whose only row has an open request, or one without a row.
+#[test]
+fn a_member_has_a_row_to_work_on_until_its_request_is_open() -> Outcome {
+    let desk = Desk::open()?;
+    for key in ["dev-row", "dev-two", "dev-three"] {
+        desk.hire(key, "developer", "claude")?;
+    }
+    desk.plan(&[
+        ("A", "dev-row", "any", "open"),
+        ("C", "dev-two", "any", "open"),
+    ])?;
+    let with_rows = || -> Outcome<Vec<String>> {
+        let roster = Roster::of(desk.store())?;
+        let sessions = desk.co("dev-row").with_rows(&roster)?;
+        Ok(sessions.into_iter().collect())
+    };
+    assert_eq!(with_rows()?, ["local_dev-row", "local_dev-two"]);
+    let task: TaskId = desk.task.parse()?;
+    let mut co = desk.co("dev-row");
+    co.take(&task, "A")?;
+    desk.linked_to(&desk.task, pr!(21))?;
+    let begun = co.open_row(&task, "A")?;
+    co.row_of(&task, &pull(pr!(21)), Some(begun))?;
+    assert_eq!(with_rows()?, ["local_dev-two"]);
+    Ok(())
+}
+
 /// A taken row that its lead lets wait for a question is not asked about while that is open, and again once it is
 /// answered. Break: read the board without the questions, and the answered row stays silent.
 #[test]

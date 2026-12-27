@@ -2001,6 +2001,29 @@ fn a_draft_that_was_called_takes_one_place() {
     assert!(told.len() == 1 && told[0].1.contains("`oven`"), "{told:?}");
 }
 
+/// Break: count a request that is ready among the open ones and once more in line, where the event of that was lost as the
+/// daemon started anew.
+#[test]
+fn a_ready_request_that_stands_in_line_still_takes_one_place() {
+    let mut crowding = Crowding::new(vec![OpenPull {
+        draft: true,
+        ..open(9, "a.rs")
+    }]);
+    let judge = &crowding.judge;
+    assert_eq!(
+        judge.refused_at(Some(URL), &[], "", tip("change-9", "a")),
+        None
+    );
+    crowding.has(vec![open(9, "a.rs")]);
+    assert_eq!(
+        crowding.judge.refused(None, &["b.rs"], ""),
+        None,
+        "one of the two places is free"
+    );
+    crowding.has(vec![open(9, "a.rs"), open(5, "c.rs")]);
+    assert!(crowding.judge.refused(None, &["b.rs"], "").is_some());
+}
+
 /// Breaks: count a draft that waits in line as one that has a place, and the one that was called is refused and called again;
 /// or tell the author of the other to join another request while it waits.
 #[test]

@@ -60,7 +60,11 @@ use co_review::{
         Over,
         Tells,
     },
-    fresh_reviews::FreshReviews,
+    fresh_reviews::{
+        FreshRest,
+        FreshReviews,
+        LastCall,
+    },
     next_piece::PieceAsk::Ended,
 };
 use co_store::{
@@ -75,7 +79,10 @@ use co_store::{
     },
     task::Step,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::fixture::{
     Desk,
@@ -584,6 +591,7 @@ fn rule(members: ForWhom, after: u8, latest: u8) -> FreshReviews {
         members,
         after: number(after),
         latest: number(latest),
+        rest: None,
     }
 }
 
@@ -607,6 +615,82 @@ fn the_settings_say_whose_reviews_end_a_conversation_and_how_many() -> Outcome {
         fs::write(build.path().join("fresh.toml"), good.replace(part, bad))?;
         read().expect_err(bad);
     }
+    let rest = "[rest]\nover = 100000\ncached = \"1h\"\n";
+    fs::write(build.path().join("fresh.toml"), format!("{good}{rest}"))?;
+    assert_eq!(read()?.and_then(|rule| rule.rest), Some(REST));
+    for (part, bad) in [("1h", "soon"), ("cached", "kept"), ("over = 100000\n", "")] {
+        let written = format!("{good}{}", rest.replace(part, bad));
+        fs::write(build.path().join("fresh.toml"), written)?;
+        read().expect_err(bad);
+    }
+    Ok(())
+}
+
+/// When a long conversation at rest is over.
+const REST: FreshRest = FreshRest {
+    over: 100_000,
+    cached: Duration::from_secs(3600),
+};
+
+/// Breaks: end a short conversation, a team lead's or one whose member writes a row it took; clear one that the cache still
+/// holds, or whose note is missing; or keep one whose account reached its limit.
+#[test]
+fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
+    let work = tempfile::tempdir()?;
+    let desk = desk(ForWhom::Every(Every::All))?;
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    for key in ["dev-row", TEAM_LEAD] {
+        desk.begins(key, "c-1", HEARD, false)?;
+    }
+    let desk = desk.later();
+    let now = desk.store().now();
+    let ago = |minutes: i64, tokens: u64, limited: bool| LastCall {
+        tokens,
+        at: now - SignedDuration::from_mins(minutes),
+        limited,
+    };
+    let due = |key: &str, last: LastCall| -> Outcome<Option<Due>> {
+        let Some(cold) = REST.cold(last, now) else {
+            return Ok(None);
+        };
+        let (roster, session) = (Roster::of(desk.store())?, format!("local_{key}"));
+        let co = desk.co("dev-row");
+        Ok(co.due_at_rest(&roster, work.path(), &session, cold)?)
+    };
+    let clears = |last: LastCall| -> Outcome<Option<bool>> {
+        Ok(due("dev-row", last)?.map(|due| due.clears()))
+    };
+    let cold = ago(60, 100_001, false);
+    assert_eq!(
+        due("dev-row", ago(60, 100_000, false))?,
+        None,
+        "it is short"
+    );
+    assert_eq!(due(TEAM_LEAD, cold)?, None, "a lead keeps its own");
+    assert_eq!(clears(cold)?, Some(false), "it has no note");
+    let HandOver(note) = HandOver::of(work.path(), "dev-row");
+    fs::create_dir(note.parent().ok_or("a folder")?)?;
+    fs::write(&note, "Wait for the review")?;
+    let written = SystemTime::from(now - SignedDuration::from_mins(1));
+    File::options()
+        .write(true)
+        .open(&note)?
+        .set_modified(written)?;
+    assert_eq!(clears(cold)?, Some(true));
+    assert_eq!(
+        clears(ago(59, 100_001, false))?,
+        Some(false),
+        "the cache holds it"
+    );
+    assert_eq!(
+        clears(ago(1, 100_001, true))?,
+        Some(true),
+        "another account serves"
+    );
+    desk.co("dev-row").take(desk.id(), "A")?;
+    assert_eq!(due("dev-row", cold)?, None, "it writes row A");
+    desk.begins("dev-row", "c-2", CLEARED, true)?;
+    assert_eq!(due("dev-row", cold)?, None, "it took A before this one");
     Ok(())
 }
 

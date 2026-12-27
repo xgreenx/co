@@ -621,7 +621,8 @@ impl Taken {
 impl Places<'_> {
     /// What takes them before the change `own` on `branch`: a draft has none, but whoever in `line` heard of one keeps
     /// it for a while, whoever joins the line before it, and among the others whoever waits longer goes first. One that goes
-    /// into the request of another in line takes none.
+    /// into the request of another in line takes none, and one that is ready already counts as that alone: it stays in line
+    /// until an event tells of it.
     fn taken(
         &self,
         line: &[Finished],
@@ -641,8 +642,15 @@ impl Places<'_> {
             .position(|one| is_own(one))
             .unwrap_or(line.len());
         let called = line.get(at).is_some_and(|one| one.told.is_some());
+        let is_done = |one: &Finished| {
+            self.done
+                .iter()
+                .any(|done| Some(&done.pr) == one.own.as_ref())
+        };
         let first = |(place, one): &(usize, &&Finished)| {
-            !is_own(one) && (one.told.is_some() || !called && *place < at)
+            !is_own(one)
+                && !is_done(one)
+                && (one.told.is_some() || !called && *place < at)
         };
         Taken {
             done: self.done.iter().filter(|one| Some(&one.pr) != own).count(),

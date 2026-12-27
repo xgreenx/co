@@ -13,6 +13,7 @@ pub mod free;
 pub mod fresh;
 pub mod gaps;
 mod givesback;
+mod have_rows;
 pub mod hearing;
 pub mod idlelints;
 pub mod installed;
