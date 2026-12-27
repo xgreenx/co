@@ -313,8 +313,8 @@ impl Cut {
     }
 }
 
-/// Breaks: let a build end with its daemon; begin it again; lose what came of it, by its end before the next daemon asks or
-/// after; or take that for another commit.
+/// Breaks: let a build end with its daemon; begin it again; or lose what came of it, by its end before the next daemon asks
+/// or after.
 #[test]
 fn a_build_outlives_its_daemon_and_the_next_one_takes_what_came_of_it() -> Outcome {
     let name =
@@ -351,27 +351,30 @@ fn a_build_outlives_its_daemon_and_the_next_one_takes_what_came_of_it() -> Outco
     Ok(())
 }
 
-/// Breaks: take a failure that may have passed since; or an index that another version of this program wrote.
+/// Breaks: take what came of another commit; a failure that may have passed since; or an index that another version of this
+/// program wrote.
 #[test]
 fn what_another_try_may_answer_otherwise_is_built_again() -> Outcome {
     let name = "compiler::what_another_try_may_answer_otherwise_is_built_again";
-    for passing in [true, false] {
+    for (digit, passing) in [("b", false), ("a", true), ("a", false)] {
         let Some(cut) = Cut::of(name, Place::Request(7))? else {
             return Ok(());
         };
         let world = cut.world.path();
         if passing {
             cut.ends_by(r#"printf '{"not-now":"no network"}' > "$came""#)?;
-        } else {
+        } else if digit == "a" {
             let asked = world.join("compiled/acme/station/7.asked");
             let text = fs::read_to_string(&asked)?;
             let other = text.replace(MAKER, "another maker");
             assert_ne!(text, other);
             asked.replace_with(other.as_bytes())?;
             cut.ends()?;
+        } else {
+            cut.ends()?;
         }
-        Cut::asks(world, Place::Request(7), "a")?;
-        assert_eq!(cut.pids()?.len(), 2, "{passing}");
+        Cut::asks(world, Place::Request(7), digit)?;
+        assert_eq!(cut.pids()?.len(), 2, "{digit} {passing}");
     }
     Ok(())
 }
