@@ -179,8 +179,8 @@ pub struct Resume {
     pub home: Home,
     /// The build whose `roles.toml` sets the effort and the servers of each role.
     pub build: Build,
-    /// The settings file each wake is given beside the user's own; without one, or while it does not exist, a wake
-    /// starts with the user's alone.
+    /// The settings file each wake is given beside the user's own; without one a wake starts with the user's alone,
+    /// and while it does not exist none starts.
     pub settings: Option<PathBuf>,
     /// The tool servers each wake is handed.
     pub servers: WakeServers,
@@ -192,22 +192,20 @@ pub struct Resume {
 
 impl Resume {
     /// The settings a wake of any session reads: the user's and those of [`Resume::settings`], none of the folder it
-    /// starts in, whose copy may be older.
-    fn sources(&self, session: &str) -> Vec<OsString> {
+    /// starts in, whose copy may be older. A file that is not there fails the wake: it holds the hooks and the refused
+    /// commands, and a session without them runs unguarded.
+    fn sources(&self) -> Result<Vec<OsString>, WakeError> {
         let mut flags = ["--setting-sources", "user"].map(OsString::from).to_vec();
-        // Claude ends at once on a file that is not there.
-        match &self.settings {
-            Some(settings) if settings.is_file() => {
-                flags.extend([OsString::from("--settings"), settings.into()]);
+        if let Some(settings) = &self.settings {
+            if !settings.is_file() {
+                return Err(WakeError::Failed(format!(
+                    "the settings file {} is not there",
+                    settings.display()
+                )));
             }
-            Some(settings) => tracing::warn!(
-                member = session,
-                settings = %settings.display(),
-                "co_staff::wake::Resume: the settings file is not there: the user's settings alone hold"
-            ),
-            None => {}
+            flags.extend([OsString::from("--settings"), settings.into()]);
         }
-        flags
+        Ok(flags)
     }
 
     /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
@@ -259,7 +257,7 @@ impl Resume {
             .chain(["--model", &self.model, "--output-format", "json"])
             .map(OsString::from)
             .collect();
-        argv.extend(self.sources(wake.member));
+        argv.extend(self.sources()?);
         argv.extend(flags);
         let thinking: Vec<OsString> = THINKING
             .iter()

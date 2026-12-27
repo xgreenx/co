@@ -299,33 +299,29 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
     );
 }
 
-/// A wake reads the user's settings and the file it is given, none of the folder it starts in. Break: name no
-/// sources, or only for the staff's members, and the folder's own file holds too; or name a file that is not there, and
-/// claude ends at once.
+/// A wake reads the user's settings and the file it is given, none of the folder it starts in, and none starts while
+/// that file is gone. Break: name no sources, or only for the staff's members, and the folder's own file holds too; or
+/// start without the file, and the session runs without its hooks.
 #[test]
-fn a_wake_is_given_its_settings_file_while_it_is_there() {
-    let given = |member: &str, file: Option<&str>| {
-        let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
-        fs::write(fake.path("there.json"), "{}").expect("a settings file");
-        fake.resume.settings = file.map(|file| fake.path(file));
-        let ((answer, _), log) = Warnings::during(|| fake.wake(member));
-        assert_eq!(answer, Ok(Some("c-next".to_owned())), "{file:?}");
-        let argv = fake.argvs().remove(0);
-        let after = |flag: &str| {
-            let at = argv.iter().position(|arg| arg == flag)?;
-            argv.get(at + 1).cloned()
-        };
-        assert_eq!(after("--setting-sources").as_deref(), Some("user"));
-        let named = after("--settings").map(PathBuf::from);
-        let file =
-            named.map(|path| path.strip_prefix(fake.dir.path()).map(Path::to_owned));
-        (file, log.contains("the settings file is not there"))
-    };
-    let there = Some(Ok(PathBuf::from("there.json")));
+fn a_wake_is_given_its_settings_file_and_none_starts_without_it() {
     for member in ["local_peer", "local_no_staff"] {
-        assert_eq!(given(member, Some("there.json")), (there.clone(), false));
-        assert_eq!(given(member, Some("gone.json")), (None, true));
-        assert_eq!(given(member, None), (None, false));
+        let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+        let file = fake.path("settings.json");
+        fake.resume.settings = Some(file.clone());
+        let gone = WakeError::Failed(format!(
+            "the settings file {} is not there",
+            file.display()
+        ));
+        assert_eq!(fake.wake(member), (Err(gone), vec![]), "{member}");
+        assert_eq!(fake.argvs(), Vec::<Vec<String>>::new(), "{member}");
+
+        fs::write(&file, "{}").expect("a settings file");
+        let (answer, _) = fake.wake(member);
+        assert_eq!(answer, Ok(Some("c-next".to_owned())), "{member}");
+        let file = file.to_str().expect("a plain path");
+        let given = ["--setting-sources", "user", "--settings", file];
+        let argvs = fake.argvs();
+        assert!(argvs[0].windows(4).any(|flags| flags == given), "{argvs:?}");
     }
 }
 
