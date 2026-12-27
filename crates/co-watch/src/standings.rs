@@ -384,8 +384,8 @@ impl Standing {
             && activity(self) == activity(last)
     }
 
-    /// The head its files are to be listed at; none for a draft that no button is about, or where GitHub refused them
-    /// there within [`PERIOD`] before `now`.
+    /// The head its files are to be listed at; none for a draft that no item of the owner's list or open press is about,
+    /// or where GitHub refused them there within [`PERIOD`] before `now`.
     fn listable(&self, now: Timestamp) -> Option<&Sha> {
         let ci = self.ci.as_ref().filter(|ci| self.named || !ci.draft)?;
         let refused = |(head, at): &(Sha, Timestamp)| {

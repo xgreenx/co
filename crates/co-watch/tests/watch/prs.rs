@@ -93,6 +93,8 @@ struct Board {
     github: Arc<FakeGitHub>,
     judge: Arc<Judge>,
     clock: Arc<Hands>,
+    /// The checks that `prs` reads.
+    checks: Arc<HeadChecks<FakeGitHub>>,
     prs: Arc<Prs<FakeGitHub>>,
     room: Arc<Room>,
     /// Where the room's messages lie.
@@ -148,14 +150,16 @@ impl Board {
         let judge = Arc::new(Judge::sample());
         let messages = tempfile::tempdir().expect("a folder");
         let room = room(messages.path());
+        let checks = Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&room)));
         Board {
             prs: Arc::new(Prs::of(
                 staff,
-                Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&room))),
+                Arc::clone(&checks),
                 judge.clone(),
                 clock.clone(),
                 Arc::clone(&room),
             )),
+            checks,
             room,
             _messages: messages,
             folder,
@@ -479,12 +483,21 @@ fn own_titles_leave_a_stranger_s_out() {
 }
 
 /// The size of an open PR is the one at its newest head, and that of a merged one stands from the read of its title on,
-/// which the page is told of. Breaks: keep the size of the first head; or tell the page nothing of a merged PR's.
+/// which the page is told of. Breaks: keep the size of the first head, also where the checks told of one before the merge;
+/// or tell the page nothing of a merged PR's.
 #[test]
 fn a_size_is_that_of_the_newest_head() {
-    let board = Board::open();
+    let board = Board::where_github(|github| {
+        let before = checks(OTHER, Some(RollupState::Success));
+        github.ci.insert(MERGED.to_owned(), before);
+    });
     let sized = |url: &str| board.prs.size(&pr(url));
     assert_eq!([URL, MERGED, HIDDEN].map(sized), [None; 3]);
+    let read = board
+        .checks
+        .read(&[pr(MERGED)], AT.parse().expect("a moment"));
+    read.expect("the checks");
+    assert_eq!(sized(MERGED), Some(size(0)));
     let moves = || board.room.moves(Part::Prs);
     let before = moves();
     board.draw(&[URL, MERGED]);
