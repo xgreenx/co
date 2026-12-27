@@ -195,6 +195,7 @@ impl Decision {
         let Some(Wanted::Features(features)) = &self.wanted else {
             return Vec::new();
         };
+        let among = features.len();
         let mut points: Vec<Point<'_>> = features
             .iter()
             .filter_map(|feature| {
@@ -206,6 +207,8 @@ impl Decision {
                     },
                     feature,
                     words: self.parts.get(feature).map(String::as_str),
+                    whole: &self.words,
+                    among,
                 })
             })
             .collect();
