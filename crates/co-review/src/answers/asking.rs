@@ -54,7 +54,6 @@ use super::{
     Answered,
     AskedHead,
     AskedHere,
-    AskedPlace,
     AskedPoint,
     Callers,
     Followed,
@@ -73,6 +72,7 @@ use super::{
     Waiting,
     bonded::Sides,
     given::Says,
+    pointed::TaskPlan,
     traces::Reached,
 };
 use crate::{
@@ -682,6 +682,7 @@ impl Company<'_, Store> {
             });
             texts.fetch(grounds)?;
             let mut answers: Vec<Answered> = Vec::new();
+            let plan = TaskPlan::of(at.task_id);
             for given in &given.answers {
                 let Says::Answer(grounds) = &given.says else {
                     return Err(Refusal::new(format!(
@@ -701,19 +702,7 @@ impl Company<'_, Store> {
                 if answers.iter().any(|answer| answer.to == *to) {
                     return Err(Refusal::new(format!("{given}: answered twice")).into());
                 }
-                let point = match head.place_of(given) {
-                    Some(AskedPlace::Point(point)) => {
-                        let answer = grounds.point().ok_or_else(|| {
-                            Refusal::new(format!(
-                                "{given}: a point is answered with shown, changed or in"
-                            ))
-                        })?;
-                        self.answers_point(at.task_id, point, &answer)
-                            .map_err(|why| Refusal::new(format!("{given}: {why}")))?;
-                        Some(answer)
-                    }
-                    _ => None,
-                };
+                let point = self.point_of(&plan, head.place_of(given), given, grounds)?;
                 let grounds = texts.grounds(given, grounds)?;
                 self.clean(&grounds.to_string())?;
                 answers.push(Answered {
