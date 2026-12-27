@@ -133,10 +133,10 @@ impl Compaction {
         tokens >= self.at / 10 * 9
     }
 
-    /// Whether a compaction that Claude Code begins at `tokens` waits. One that begins under half the window comes from
-    /// a model with a smaller context, which would overflow.
+    /// Whether a compaction that Claude Code begins at `tokens` waits: only for a role with a size above the window. One
+    /// that begins under half the window comes from a model with a smaller context, which would overflow.
     pub fn waits(&self, tokens: u64) -> bool {
-        (self.window / 2..self.at).contains(&tokens)
+        self.at > self.window && (self.window / 2..self.at).contains(&tokens)
     }
 }
 

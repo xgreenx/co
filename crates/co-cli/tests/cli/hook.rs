@@ -163,8 +163,8 @@ fn a_compaction_waits_until_the_conversation_has_its_role_s_size()
         (Some("manager"), holding(199_999), ""),
         (Some("manager"), holding(500_000), r#","agent_id":"a-1""#),
         (Some("manager"), "no call yet".to_owned(), ""),
-        (Some("developer"), holding(400_000), ""),
-        (None, holding(400_000), ""),
+        (Some("developer"), holding(380_000), ""),
+        (None, holding(380_000), ""),
     ] {
         assert_eq!(compact(role, &context, more)?, "", "{role:?} {context}");
     }
