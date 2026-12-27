@@ -1086,7 +1086,7 @@ fn the_facts_of_others_are_no_link_and_bounded() -> Outcome {
             "import fs from 'node:fs'\nconst facts = process.argv[4]\n{tells}\nprocess.exit(0)\n"
         );
         let refused = Page::read_by(&does)?.index();
-        let said = refused.map_or_else(|why| why.to_string(), |index| index);
+        let said = refused.unwrap_or_else(|why| why.to_string());
         assert!(
             said.contains("the script told nothing, or too much"),
             "{said}"
