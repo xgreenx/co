@@ -556,11 +556,13 @@ fn a_wakes_last_call_context_counts_its_last_iteration_alone() {
 }
 
 #[test]
-fn a_session_the_staff_does_not_hold_wakes_without_flags() {
+fn a_session_the_staff_does_not_hold_wakes_with_no_flag_but_its_settings() {
     let fake = Fake::claude(&recording("{}"));
     fake.wake("local_other").0.expect("a wake");
     let argv = &fake.argvs()[0];
-    assert_eq!(argv[7..], ["--thinking-display", "summarized", PROMPT]);
+    let settings = ["--setting-sources", "user"];
+    assert_eq!(argv[7..9], settings);
+    assert_eq!(argv[9..], ["--thinking-display", "summarized", PROMPT]);
 }
 
 #[test]
