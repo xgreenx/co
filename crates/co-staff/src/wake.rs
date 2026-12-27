@@ -73,6 +73,7 @@ use thiserror::Error;
 use crate::{
     profile::Profile,
     servers::WakeServers,
+    sources::Sources,
 };
 
 /// The variables a woken claude keeps from the watcher's environment, which launchd gives it: where it runs, who for,
@@ -195,17 +196,12 @@ impl Resume {
     /// starts in, whose copy may be older. A file that is not there fails the wake: it holds the hooks and the refused
     /// commands, and a session without them runs unguarded.
     fn sources(&self) -> Result<Vec<OsString>, WakeError> {
-        let mut flags = ["--setting-sources", "user"].map(OsString::from).to_vec();
-        if let Some(settings) = &self.settings {
-            if !settings.is_file() {
-                return Err(WakeError::Failed(format!(
-                    "the settings file {} is not there",
-                    settings.display()
-                )));
-            }
-            flags.extend([OsString::from("--settings"), settings.into()]);
+        match &self.settings {
+            Some(settings) => Sources(settings.clone())
+                .flags()
+                .map_err(|gone| WakeError::Failed(gone.to_string())),
+            None => Ok(Sources::of_user()),
         }
-        Ok(flags)
     }
 
     /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
