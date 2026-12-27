@@ -26,6 +26,7 @@ mod index;
 mod known;
 mod lines;
 mod lints;
+mod loaded;
 mod names;
 mod page;
 mod reaches;

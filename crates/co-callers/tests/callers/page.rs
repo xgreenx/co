@@ -165,7 +165,7 @@ fn page(file: &str) -> Post {
         .position(|(name, ..)| *name == file)
         .expect("a script");
     scripts.swap(0, at);
-    Post::page(&scripts, SPEC)
+    Post::page(&scripts, SPEC, &[])
 }
 
 /// Each name that the change of `old` to `new` in `file` changes, with the ways up from it.

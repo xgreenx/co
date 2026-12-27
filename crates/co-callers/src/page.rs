@@ -2,6 +2,8 @@
 //!
 //! A listener often goes through functions of the page's own, such as one that makes a button: what such a function hands
 //! on to `addEventListener` is a parameter of it, so each call of it gives a listener as well.
+//!
+//! In JSX an element names its listeners as attributes, and React runs the effects of what it draws.
 
 use crate::{
     Kind,
@@ -18,19 +20,34 @@ use crate::{
     script::{
         self,
         Aside,
+        Element,
     },
 };
+use co_core::{
+    pattern,
+    regex::Regex,
+};
 use std::{
+    borrow::Cow,
     collections::{
         BTreeMap,
         BTreeSet,
         HashMap,
     },
     ops::Range,
+    sync::LazyLock,
 };
 
 /// What the browser calls to have a listener called.
 const LISTENS: &str = "addEventListener";
+/// The event of a signal that ends work: something else began that.
+const ENDS: &str = "abort";
+/// What React runs once it has drawn, and what has it draw a page.
+static RUNS: LazyLock<Regex> = pattern!(
+    r"\b(?:use(?:Layout|Insertion)?(Effect)|(?:create|hydrate)(Root))\s*(?:<[^()]*>)?\("
+);
+/// A script that uses it.
+static REACT: LazyLock<Regex> = pattern!(r#"["'](?:p?react)(?:-dom)?(?:/[\w/-]+)?["']"#);
 
 /// A function that hands one of its arguments on as a listener.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -69,7 +86,15 @@ struct Script<'d, 's> {
 struct Heard<'s> {
     /// The words on its buttons.
     words: Vec<String>,
-    events: BTreeSet<&'s str>,
+    events: BTreeSet<Cow<'s, str>>,
+}
+
+/// Where something is heard, the event, and the words on what a person presses for it.
+type Start<'s> = (usize, Cow<'s, str>, Option<String>);
+
+/// Whether a person's press, writing or choice is the event `event`.
+fn by_hand(event: &str) -> bool {
+    matches!(event, "click" | "submit" | "change" | "input")
 }
 
 /// The scripts of a page.
@@ -106,7 +131,9 @@ impl Page<'_, '_, '_> {
                         continue;
                     };
                     let event = takes.event.or_else(|| script.string(given.first()?));
-                    let Some(event) = event else { continue };
+                    let Some(event) = event.filter(|event| *event != ENDS) else {
+                        continue;
+                    };
                     let words = script.words(&given, takes.argument);
                     let handed: Vec<Takes<'_>> = script
                         .handed_on(listener)
@@ -118,10 +145,20 @@ impl Page<'_, '_, '_> {
                             self.items.innermost(script.document.file, name.line)
                     {
                         let heard = heard.entry(item).or_default();
-                        heard.events.insert(event);
+                        heard.events.insert(event.into());
                         heard.words.extend(words);
                     }
                     open.extend(handed.into_iter().filter(|takes| known.insert(*takes)));
+                }
+            }
+        }
+        for script in &scripts {
+            for (at, event, words) in script.runs().chain(script.presses()) {
+                let line = script.arguments.line(at);
+                if let Some(item) = self.items.innermost(script.document.file, line) {
+                    let heard = heard.entry(item).or_default();
+                    heard.events.insert(event);
+                    heard.words.extend(words);
                 }
             }
         }
@@ -213,6 +250,70 @@ impl<'d, 's> Script<'d, 's> {
         Some(self.arguments.each(&given))
     }
 
+    fn is_code(&self, at: usize) -> bool {
+        !self.asides.iter().any(|(aside, _)| aside.contains(&at))
+    }
+
+    /// What React runs in it by itself: where, and what it is.
+    fn runs(&self) -> impl Iterator<Item = Start<'s>> {
+        let text = Some(self.text).filter(|text| REACT.is_match(text));
+        let found = text.into_iter().flat_map(|text| RUNS.captures_iter(text));
+        found.filter_map(|found| {
+            let at = found.get(0)?.start();
+            let what = if found.get(1).is_some() {
+                "effect"
+            } else {
+                "drawing"
+            };
+            self.is_code(at).then_some((at, what.into(), None))
+        })
+    }
+
+    /// The listeners that the elements of its JSX name: where, for which event, and what stands on the element where a
+    /// person presses it.
+    fn presses(&self) -> impl Iterator<Item = Start<'s>> {
+        let is_jsx = self.document.file.ends_with('x');
+        let bytes = script::Bytes(self.text.as_bytes());
+        let opened = self.text.match_indices('<').filter(move |_| is_jsx);
+        opened
+            .filter(|(at, _)| self.is_code(*at))
+            .filter_map(move |(at, _)| bytes.element(at))
+            .flat_map(|element| {
+                let words = self.on(&element);
+                let named = element.attributes.into_iter().filter_map(|(name, value)| {
+                    let event = self.text.get(name.clone())?.strip_prefix("on")?;
+                    let is_event = event.starts_with(|c: char| c.is_ascii_uppercase());
+                    (is_event && self.text.get(value?)?.starts_with('{')).then_some(())?;
+                    let event = event.strip_suffix("Capture").unwrap_or(event);
+                    Some((name.start, event.to_ascii_lowercase()))
+                });
+                let named: Vec<_> = named.collect();
+                named.into_iter().map(move |(at, event)| {
+                    let words = words.clone().filter(|_| by_hand(&event));
+                    (at, event.into(), words)
+                })
+            })
+    }
+
+    /// What stands on `element`: the text it begins with, or what it says of itself to a reader of the screen.
+    fn on(&self, element: &Element) -> Option<String> {
+        let own = self.text.get(element.ends..)?;
+        let own = own.get(..own.find(['<', '{'])?)?;
+        let says = element.attributes.iter().filter_map(|(name, value)| {
+            let is_said = ["aria-label", "title"].contains(&self.text.get(name.clone())?);
+            let value = value.as_ref().filter(|_| is_said)?;
+            self.text.get(value.start + 1..value.end - 1)
+        });
+        let mut words = [own].into_iter().chain(says);
+        words.find_map(|words| {
+            let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            // A single letter is a sign, such as that of a logo.
+            let says =
+                words.starts_with(char::is_uppercase) && words.chars().nth(1).is_some();
+            says.then_some(words)
+        })
+    }
+
     /// The text of the string that `at` holds alone.
     fn string(&self, at: &Range<usize>) -> Option<&'s str> {
         let (whole, _) = self
@@ -300,9 +401,7 @@ impl<'d, 's> Script<'d, 's> {
 impl Heard<'_> {
     /// A button for what a person presses, writes or chooses.
     fn kind(&self) -> Kind {
-        let by_hand =
-            |event: &&str| matches!(*event, "click" | "submit" | "change" | "input");
-        match self.events.iter().any(by_hand) {
+        match self.events.iter().any(|event| by_hand(event)) {
             true => Kind::Button,
             false => Kind::Handler,
         }
@@ -313,7 +412,7 @@ impl Heard<'_> {
         let words = Words::of(self.words.iter().map(String::as_str));
         match words.is_empty() {
             true => {
-                let events: Vec<&str> = self.events.iter().copied().collect();
+                let events: Vec<&str> = self.events.iter().map(Cow::as_ref).collect();
                 format!("{} in {own}", events.join(", "))
             }
             false => words.to_string(),

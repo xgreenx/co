@@ -23,6 +23,10 @@ use crate::{
     known::Known,
     lines::is_public,
     lints::Lints,
+    loaded::{
+        self,
+        Loaded,
+    },
     page::Page,
     rules::Rules,
     scip::{
@@ -119,22 +123,25 @@ impl Index {
         runner: &dyn CommandRunner,
     ) -> Result<Index, BuildError> {
         let documents = scip::documents(scip)?;
-        let files = documents
-            .iter()
-            .map(|document| document.file)
-            .chain([RULES]);
         let held = Files {
             clone,
             commit: &commit,
             runner,
         };
+        let is_script = |document: &Document<'_>| script::is_script(document.file);
+        let scripts = documents.iter().any(is_script);
+        let paths = if scripts { held.paths()? } else { Vec::new() };
+        let beside = paths.iter().map(String::as_str);
+        let files = documents
+            .iter()
+            .map(|document| document.file)
+            .chain([RULES])
+            .chain(beside.filter(|path| loaded::tells(path)));
         let texts = held.texts(files)?;
         let rules = match texts.get(RULES) {
             Some(rules) => toml::from_str(rules)?,
             None => Rules::default(),
         };
-        let is_script = |document: &Document<'_>| script::is_script(document.file);
-        let scripts = documents.iter().any(is_script);
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
         let code = Code::of(documents, None, &texts);
@@ -349,6 +356,11 @@ impl<'s> Code<'s> {
                     .is_some_and(|defined| self.tests.holds(defined.file, defined.line))
             }
         }
+    }
+
+    /// Whether all of `file` serves tests alone.
+    pub(crate) fn is_test_file(&self, file: &str) -> bool {
+        self.tests.is_file(file)
     }
 
     /// The variants of the enum `symbol`, each with its name.
@@ -762,6 +774,8 @@ impl<'c, 's> Items<'c, 's> {
             items: &self,
             spoken: &spoken,
         };
+        // A page that is loaded is told as that, though it has effects of its own.
+        doors.extend(Loaded { items: &self }.doors());
         doors.extend(page.doors());
         for Door {
             item,
@@ -825,6 +839,39 @@ impl<'c, 's> Items<'c, 's> {
         });
         let inner = holds.max_by_key(|(_, item)| (item.first, Reverse(item.last)));
         inner.map(|(number, _)| number)
+    }
+
+    /// The item of what stands at the top of the script `file`.
+    pub(crate) fn module(&self, file: &str) -> Option<u32> {
+        self.numbers().zip(&self.items).find_map(|(number, item)| {
+            (item.at.file == file && self.symbol(number)?.is_module()).then_some(number)
+        })
+    }
+
+    /// The item `name` of `file` that stands in no other but its module.
+    pub(crate) fn named(&self, file: &str, name: &str) -> Option<u32> {
+        let module = self.items.get(self.module(file)? as usize)?;
+        let whole = format!("{}::{name}", module.name);
+        self.numbers().zip(&self.items).find_map(|(number, item)| {
+            (item.at.file == file && item.name == whole).then_some(number)
+        })
+    }
+
+    /// The functions `method` of each class of a script that is named `class`.
+    pub(crate) fn of_class(
+        &self,
+        class: &str,
+        method: &str,
+    ) -> impl Iterator<Item = u32> {
+        let ends = format!("::{class}::{method}");
+        self.numbers()
+            .zip(&self.items)
+            .filter(move |(_, item)| {
+                script::is_script(&item.at.file)
+                    && !item.test
+                    && item.name.ends_with(&ends)
+            })
+            .map(|(number, _)| number)
     }
 
     /// Whether the repository defines a type or a trait of the name `name`.

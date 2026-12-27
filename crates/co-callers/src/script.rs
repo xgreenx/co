@@ -46,6 +46,14 @@ pub(crate) enum Aside {
     Other,
 }
 
+/// An element of a page, as JSX opens it.
+pub(crate) struct Element {
+    /// Each attribute by its name, with its value: a string or what stands in braces.
+    pub(crate) attributes: Vec<(Range<usize>, Option<Range<usize>>)>,
+    /// Where its tag is over.
+    pub(crate) ends: usize,
+}
+
 /// The bytes of a script.
 pub(crate) struct Bytes<'t>(pub(crate) &'t [u8]);
 
@@ -117,21 +125,85 @@ impl Bytes<'_> {
             match byte {
                 b'\\' => at += 2,
                 b'`' => return at + 1,
-                b'$' if self.0.get(at + 1) == Some(&b'{') => {
-                    let mut deep = 0;
-                    at += 1;
-                    while let Some(byte) = self.0.get(at) {
-                        deep += i32::from(*byte == b'{') - i32::from(*byte == b'}');
-                        at = self.passed(at).0;
-                        if deep == 0 {
-                            break;
-                        }
-                    }
-                }
+                b'$' if self.0.get(at + 1) == Some(&b'{') => at = self.braced(at + 1),
                 _ => at += 1,
             }
         }
         self.0.len()
+    }
+
+    /// Where the braces that open at `at` are closed.
+    fn braced(&self, mut at: usize) -> usize {
+        let mut deep = 0;
+        while let Some(byte) = self.0.get(at) {
+            deep += i32::from(*byte == b'{') - i32::from(*byte == b'}');
+            at = self.passed(at).0;
+            if deep == 0 {
+                break;
+            }
+        }
+        at
+    }
+
+    /// How long the name is that stands at `at`, with the signs that a tag or an attribute may hold.
+    fn name(&self, at: usize) -> usize {
+        let is_part =
+            |byte: &&u8| byte.is_ascii_alphanumeric() || b"-_:.$".contains(byte);
+        self.from(at).iter().take_while(is_part).count()
+    }
+
+    fn after_blanks(&self, at: usize) -> usize {
+        at + self
+            .from(at)
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace())
+            .count()
+    }
+
+    /// The element of the browser's own that opens at `at` in JSX; none for a component, a type or a comparison.
+    pub(crate) fn element(&self, at: usize) -> Option<Element> {
+        let [b'<', b'a'..=b'z', ..] = self.from(at) else {
+            return None;
+        };
+        let mut at = at + 1 + self.name(at + 1);
+        let mut attributes = Vec::new();
+        loop {
+            at = self.after_blanks(at);
+            match self.from(at) {
+                [b'>', ..] => {
+                    return Some(Element {
+                        attributes,
+                        ends: at + 1,
+                    })
+                }
+                [b'/', b'>', ..] => {
+                    return Some(Element {
+                        attributes,
+                        ends: at + 2,
+                    })
+                }
+                [b'/', b'/' | b'*', ..] => at = self.passed(at).0,
+                [b'{', ..] => at = self.braced(at),
+                _ => {
+                    let name = at..at + self.name(at);
+                    at = self.after_blanks(name.end);
+                    let mut value = None;
+                    if self.from(at).starts_with(b"=") {
+                        at = self.after_blanks(at + 1);
+                        let begins = at;
+                        at = match self.from(at) {
+                            [b'{', ..] => self.braced(at),
+                            // A string of JSX holds the ends of lines and no sign that `\\` hides.
+                            [quote @ (b'"' | b'\''), ..] => self.after(at + 1, &[*quote]),
+                            _ => return None,
+                        };
+                        value = Some(begins..at);
+                    }
+                    (!name.is_empty()).then_some(())?;
+                    attributes.push((name, value));
+                }
+            }
+        }
     }
 
     /// Whether the `/` at `at` begins a pattern: it divides after a value.
