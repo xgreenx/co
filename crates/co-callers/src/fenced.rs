@@ -17,6 +17,10 @@ use co_core::{
 use co_sys::PlainFile as _;
 use serde::Deserialize;
 use std::{
+    collections::{
+        BTreeMap,
+        btree_map::Entry,
+    },
     fs,
     io::{
         self,
@@ -184,12 +188,17 @@ pub(crate) struct Fenced {
     built: [PathBuf; 2],
     program: PathBuf,
     others: bool,
+    variables: Variables,
 }
 
 impl Fencing<'_> {
-    /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the version that it names
-    /// is read as text.
-    pub(crate) fn stand(self, runner: &dyn CommandRunner) -> Result<Fenced, FencedError> {
+    /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the version and the
+    /// variables that it names are read as text, into `left`.
+    pub(crate) fn stand(
+        self,
+        left: &mut Left,
+        runner: &dyn CommandRunner,
+    ) -> Result<Fenced, FencedError> {
         let real = |path: &Path| path.canonicalize().map_err(io_at(path));
         let (folder, code) = (real(self.folder)?, real(self.code)?);
         // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
@@ -199,15 +208,14 @@ impl Fencing<'_> {
             return Err(FencedError::Linked);
         }
         let mut named = None;
+        let mut variables = Variables::default();
         for above in Path::new(self.workspace).ancestors() {
             let above = code.join(above);
-            for file in ["rust-toolchain.toml", "rust-toolchain"] {
-                let file = above.join(file);
-                named = named.or_else(|| Channel::of(&file.text()?));
-                file.leave().map_err(io_at(&file))?;
+            let said = left.of(&above)?;
+            named = named.or_else(|| said.version.clone());
+            if let Some(text) = &said.settings {
+                variables.take(text, &above);
             }
-            let settings = above.join(".cargo");
-            settings.leave().map_err(io_at(&settings))?;
         }
         let toolchain = Toolchain::of(named.as_ref(), self.folder, runner)?;
         let store = folder.join("store");
@@ -230,6 +238,7 @@ impl Fencing<'_> {
             built,
             program: real(self.program)?,
             others: self.others,
+            variables,
         })
     }
 }
@@ -308,7 +317,13 @@ impl CommandRunner for Steps<'_> {
             .program(&name)
             .to_string_lossy()
             .into_owned();
-        let argv = [program].into_iter().chain(words);
+        // In the fetch no word of the project's reaches a program that has a network.
+        let variables = (self.step == Step::Compile && name == "cargo")
+            .then(|| self.fenced.variables.words());
+        let argv = [program]
+            .into_iter()
+            .chain(variables.into_iter().flatten())
+            .chain(words);
         let done = self.runs.run(&command.clone().with_argv(argv))?;
         Ok(Done {
             stderr: match (self.fenced.others, done.succeeded()) {
@@ -322,7 +337,101 @@ impl CommandRunner for Steps<'_> {
     }
 }
 
+/// What the folders of a checkout said of cargo and of the compiler before it was taken away, for the whole build: the
+/// workspaces below a folder go by it too.
+#[derive(Default)]
+pub(crate) struct Left(BTreeMap<PathBuf, Said>);
+
+/// That of one folder.
+struct Said {
+    /// The version of the compiler.
+    version: Option<Channel>,
+    /// The text of cargo's settings.
+    settings: Option<String>,
+}
+
+impl Left {
+    /// What the folder `at` said, which is taken away from there the first time.
+    fn of(&mut self, at: &Path) -> Result<&Said, FencedError> {
+        let entry = match self.0.entry(at.to_owned()) {
+            Entry::Occupied(said) => return Ok(said.into_mut()),
+            Entry::Vacant(entry) => entry,
+        };
+        let mut version = None;
+        for file in ["rust-toolchain.toml", "rust-toolchain"] {
+            let file = at.join(file);
+            version = version.or_else(|| Channel::of(&file.text()?));
+            file.leave().map_err(io_at(&file))?;
+        }
+        let folder = at.join(".cargo");
+        // A link could lead to this user's own settings. Where both files stand, cargo reads the one without an ending.
+        let settings = fs::symlink_metadata(&folder)
+            .is_ok_and(|held| held.is_dir())
+            .then(|| {
+                let mut files = ["config", "config.toml"].iter();
+                files.find_map(|file| folder.join(file).text())
+            })
+            .flatten();
+        folder.leave().map_err(io_at(&folder))?;
+        Ok(entry.insert(Said { version, settings }))
+    }
+}
+
+/// The variables that the project's `.cargo/config.toml` sets for what a build starts, each with its value.
+#[derive(Default)]
+struct Variables(BTreeMap<String, String>);
+
+impl Variables {
+    /// Takes those of `text` too, the settings in the folder `at`, but for the names that it has: cargo goes by the
+    /// innermost folder.
+    fn take(&mut self, text: &str, at: &Path) {
+        #[derive(Deserialize)]
+        struct File {
+            #[serde(default)]
+            env: BTreeMap<String, Value>,
+        }
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value {
+            Plain(String),
+            // `force` changes nothing here: of the variables that are set already, each is the fence's own.
+            Named {
+                value: String,
+                #[serde(default)]
+                relative: bool,
+            },
+        }
+        // Cargo would refuse a file of another form; here its variables are missing.
+        let Ok(file) = toml::from_str::<File>(text) else {
+            return;
+        };
+        for (name, value) in file.env {
+            let value = match value {
+                Value::Named {
+                    value,
+                    relative: true,
+                } => at.join(value).to_string_lossy().into_owned(),
+                Value::Plain(value) | Value::Named { value, .. } => value,
+            };
+            let plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '_';
+            if !name.is_empty() && name.chars().all(plain) {
+                self.0.entry(name).or_insert(value);
+            }
+        }
+    }
+
+    /// The words that hand them to cargo: it sets them for what it starts and goes by none itself, and a variable that is
+    /// set already wins.
+    fn words(&self) -> impl Iterator<Item = String> {
+        self.0.iter().flat_map(|(name, value)| {
+            let value = toml::Value::from(value.as_str());
+            ["--config".to_owned(), format!("env.{name}={value}")]
+        })
+    }
+}
+
 /// The version of the compiler that a `rust-toolchain.toml` names, as rustup knows its toolchains.
+#[derive(Clone)]
 struct Channel(String);
 
 impl Channel {

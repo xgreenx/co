@@ -7,6 +7,7 @@ use crate::{
         Fenced,
         FencedError,
         Fencing,
+        Left,
         Step,
         Written as _,
     },
@@ -186,6 +187,8 @@ struct SoFar {
     began: Instant,
     /// The workspaces that are compiled, each by its folder.
     done: BTreeSet<PathBuf>,
+    /// What the project said of cargo and of the compiler, which a fence leaves out of the checkout.
+    left: Left,
     /// What they gave.
     compiled: Compiled,
 }
@@ -243,6 +246,7 @@ impl Build<'_> {
         let mut so_far = SoFar {
             began: Instant::now(),
             done: BTreeSet::new(),
+            left: Left::default(),
             compiled: Compiled {
                 others: self.whose.is_others(),
                 ..Compiled::default()
@@ -317,7 +321,7 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
         let (at, lists) = (self.code().join(folder), self.lists());
-        let fenced = self.fenced(folder, so_far.began, runner)?;
+        let fenced = self.fenced(folder, so_far, runner)?;
         let outer = runner;
         let compiles = fenced
             .as_ref()
@@ -437,7 +441,7 @@ impl Build<'_> {
     fn fenced(
         &self,
         folder: &str,
-        began: Instant,
+        so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Fenced>, FencedError> {
         let code = self.code();
@@ -449,9 +453,11 @@ impl Build<'_> {
             program: self.program,
             others: self.whose.is_others(),
             bounds,
-            began,
+            began: so_far.began,
         });
-        fencing.map(|fencing| fencing.stand(runner)).transpose()
+        fencing
+            .map(|fencing| fencing.stand(&mut so_far.left, runner))
+            .transpose()
     }
 
     /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where nothing is `fenced`.
