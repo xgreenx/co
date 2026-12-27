@@ -279,7 +279,7 @@ impl CliCommand for UpdateArgs {
             tell: &tell,
             page: &tell,
             min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
-            indexing: Builds::of(&ctx.company.state_dir()?),
+            indexing: tell.indexing(),
             longest_wait: LONGEST_WAIT,
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
@@ -509,8 +509,8 @@ pub struct Update<'a> {
     pub page: &'a dyn Page,
     /// The free space, in bytes, a build needs on the checkout's disk: 43 GB for `co update`.
     pub min_free: u64,
-    /// The daemon's builds of indexes, which its restart ends.
-    pub indexing: Builds,
+    /// The daemon's builds of indexes, which its restart ends; none where the checkout has no store that one serves.
+    pub indexing: Option<Builds>,
     /// How long its restart waits for them.
     pub longest_wait: Duration,
 }

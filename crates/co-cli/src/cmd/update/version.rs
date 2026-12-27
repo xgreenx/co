@@ -429,7 +429,7 @@ impl CliCommand for VersionArgs {
                 page: &tell,
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
-                indexing: Builds::of(&ctx.company.state_dir()?),
+                indexing: tell.indexing(),
                 longest_wait: LONGEST_WAIT,
             },
             requests: &CompanyRequests { main: &main, env },
@@ -961,8 +961,9 @@ impl Way<'_> {
             .at(Stage::Install);
         }
         // Before the merge, whose hook updates too. The version that serves misbehaves, so none of its builds is waited for.
-        let at_once = (*to == To::Back).then(|| self.update.indexing.at_once());
+        let at_once = self.update.indexing.as_ref().filter(|_| *to == To::Back);
         let at_once = at_once
+            .map(Builds::at_once)
             .transpose()
             .map_err(|e| format!("the lock of the builds: {e}"))
             .at(Stage::Install)?;

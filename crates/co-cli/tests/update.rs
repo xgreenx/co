@@ -849,7 +849,7 @@ impl Checkout {
             tell: heard,
             page: self,
             min_free,
-            indexing: self.indexing(),
+            indexing: Some(self.indexing()),
             longest_wait: self.longest_wait,
         };
         let launched = self.launches().len();
@@ -1930,7 +1930,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 tell: &heard,
                 page: checkout,
                 min_free: 0,
-                indexing: checkout.indexing(),
+                indexing: Some(checkout.indexing()),
                 longest_wait: checkout.longest_wait,
             };
             let mut err = Vec::new();
@@ -2381,7 +2381,7 @@ fn a_new_program_waits_for_the_daemon_s_build() {
                 tell: heard,
                 page: checkout,
                 min_free: 0,
-                indexing: checkout.indexing(),
+                indexing: Some(checkout.indexing()),
                 longest_wait: checkout.longest_wait,
             };
             update.run(&mut Handed(says), &mut Vec::new())
@@ -4911,7 +4911,7 @@ impl Versions {
                 tell: &heard,
                 page: &self.checkout,
                 min_free: 0,
-                indexing: self.checkout.indexing(),
+                indexing: Some(self.checkout.indexing()),
                 longest_wait: self.checkout.longest_wait,
             },
             requests: self,

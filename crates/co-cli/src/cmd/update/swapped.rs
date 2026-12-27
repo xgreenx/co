@@ -38,6 +38,7 @@ use super::{
     Source,
 };
 use co_watch::ends::{
+    Builds,
     Halted,
     Waited,
 };
@@ -397,7 +398,8 @@ impl Update<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> Option<Halted> {
-        self.waited(out)
+        let indexing = self.indexing.as_ref()?;
+        self.waited(indexing, out)
             .inspect_err(|e| {
                 writeln!(
                     err,
@@ -409,8 +411,8 @@ impl Update<'_> {
             .ok()
     }
 
-    fn waited(&self, out: &mut dyn Write) -> io::Result<Halted> {
-        let halted = self.indexing.halt()?;
+    fn waited(&self, indexing: &Builds, out: &mut dyn Write) -> io::Result<Halted> {
+        let halted = indexing.halt()?;
         let builds = halted.under_way()?.join(" and ");
         if builds.is_empty() {
             return Ok(halted);

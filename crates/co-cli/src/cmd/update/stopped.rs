@@ -30,6 +30,7 @@ use co_core::{
 };
 use co_messages::server::Peer as _;
 use co_sys::Process;
+use co_watch::ends::Builds;
 use co_web::{
     PageSocket,
     Served,
@@ -266,6 +267,20 @@ pub(crate) struct CompanyDaemon {
 }
 
 /// The page's server beside it.
+impl CompanyDaemon {
+    /// Its builds of indexes; none where the store or the home is not there, and so no daemon of it.
+    pub(crate) fn indexing(&self) -> Option<Builds> {
+        let state = || -> Result<PathBuf, Refusal> {
+            let home = StoreKind::Company.home().map_err(NoSocket::NoHome)?;
+            Ok(home.state_dir(&StoreId::of(&self.tasks)?))
+        };
+        let state = state().inspect_err(|error| {
+            tracing::debug!(%error, "no daemon serves this checkout, so its restart waits for no build");
+        });
+        state.ok().map(|state| Builds::of(&state))
+    }
+}
+
 impl Page for CompanyDaemon {
     fn serves(&self, commit: &Sha, within: Duration) -> Result<Served, Refusal> {
         let home = StoreKind::Company.home().map_err(NoSocket::NoHome)?;
