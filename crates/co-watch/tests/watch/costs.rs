@@ -808,19 +808,19 @@ impl Company {
 }
 
 /// A company of each size, for several duties: its store takes longer to write than a duty to look at it.
-struct Sizes([Company; 2]);
+struct Pair([Company; 2]);
 
-impl Sizes {
+impl Pair {
     /// Those whose requests are open.
-    fn open() -> Sizes {
-        Sizes([FEW, MANY].map(|size| Company::of(size, PrState::Open)))
+    fn open() -> Pair {
+        Pair([FEW, MANY].map(|size| Company::of(size, PrState::Open)))
     }
 
     /// Those whose requests are open and have each approve they need.
-    fn approved() -> Sizes {
-        let sizes = Sizes::open();
-        sizes.0.iter().for_each(Company::approves);
-        sizes
+    fn approved() -> Pair {
+        let pair = Pair::open();
+        pair.0.iter().for_each(Company::approves);
+        pair
     }
 
     /// Two turns in a row of the duty that `duty` makes ask for what its line says.
@@ -897,33 +897,33 @@ fn the_authorless_duty_asks_for_all_requests_at_once() {
 /// Breaks, each in turn: have one of them read a task again, or the store though nothing changed.
 #[test]
 fn a_duty_over_open_requests_reads_an_unchanged_store_once() {
-    let sizes = Sizes::open();
-    sizes.hold(|company| company.desk.leadless());
-    sizes.hold(Company::left_rows);
-    sizes.hold(Company::reminders);
+    let pair = Pair::open();
+    pair.hold(|company| company.desk.leadless());
+    pair.hold(Company::left_rows);
+    pair.hold(Company::reminders);
 }
 
 /// Breaks, each in turn: ask for each request's head by a call of its own; read a task twice, or the store though nothing
 /// changed; or ask of a request or a release that no row names.
 #[test]
 fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
-    let sizes = Sizes::approved();
-    sizes.hold(Company::approved);
-    sizes.hold(Company::calls);
-    sizes.hold(Company::overtime);
-    sizes.hold(Company::openers);
-    sizes.hold(Company::published);
-    sizes.hold(Company::runs_over);
-    sizes.hold(Company::still_needed);
-    sizes.hold(Company::resolved);
-    sizes.hold(Company::rowfree);
-    sizes.hold(Company::gripes);
-    sizes.hold(Company::unjudged);
-    sizes.hold(Company::unbegun);
-    sizes.hold(Company::store_link);
-    sizes.hold(Company::run_ends);
-    sizes.hold(Company::left_approvals);
-    sizes.hold(Company::weekly);
-    sizes.hold(Company::crowded);
-    sizes.hold(Company::offers);
+    let pair = Pair::approved();
+    pair.hold(Company::approved);
+    pair.hold(Company::calls);
+    pair.hold(Company::overtime);
+    pair.hold(Company::openers);
+    pair.hold(Company::published);
+    pair.hold(Company::runs_over);
+    pair.hold(Company::still_needed);
+    pair.hold(Company::resolved);
+    pair.hold(Company::rowfree);
+    pair.hold(Company::gripes);
+    pair.hold(Company::unjudged);
+    pair.hold(Company::unbegun);
+    pair.hold(Company::store_link);
+    pair.hold(Company::run_ends);
+    pair.hold(Company::left_approvals);
+    pair.hold(Company::weekly);
+    pair.hold(Company::crowded);
+    pair.hold(Company::offers);
 }
