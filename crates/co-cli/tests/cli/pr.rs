@@ -723,7 +723,7 @@ fn a_draft_that_leaves_out_a_point_of_the_owner_is_not_handed_in()
     let draft = draft.display().to_string();
     let handed = case.co(
         "developer",
-        &["propose", NEW, "--body-file", &draft],
+        &["pr", "propose", NEW, "--body-file", &draft],
         &checkout.path(),
     );
     assert_ne!(handed.code, Some(0), "{}", handed.out);
