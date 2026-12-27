@@ -1,6 +1,10 @@
 //! The main branch of a company without a repository on GitHub.
 
-use std::error::Error;
+use std::{
+    error::Error,
+    fs,
+    process::Command,
+};
 
 use co_cli::main_head::MainHead;
 use co_command::git::GitShimError;
@@ -9,6 +13,7 @@ use co_core::{
     company::remote,
 };
 use co_fixtures::{
+    Program as _,
     github::Repo as _,
     renamed::Renamed,
 };
@@ -52,5 +57,54 @@ fn main_is_the_checkout_s_own_without_a_remote() -> Result<(), Box<dyn Error>> {
     };
     let refused = refused.to_string();
     assert!(refused.contains("`git clone ~/company`"), "{refused}");
+    Ok(())
+}
+
+/// Breaks: take the checkout's own settings where they name a repository, or where origin's main still names one: nobody
+/// may have reviewed them; or ask for an `origin` that the company has not.
+#[test]
+fn an_update_lays_missing_settings_from_the_company_s_own_main()
+-> Result<(), Box<dyn Error>> {
+    // Whether the checkout's own settings leave GitHub, and whether an `origin` is there.
+    for (leaves, origin) in [(false, true), (true, true), (true, false)] {
+        let company = Renamed::open()?;
+        let (laid, held) = (company.at("bin/co.toml"), company.at("build/company.toml"));
+        let checkout = company.at(".");
+        checkout.init("main");
+        let reviewed = fs::read_to_string(&laid)?;
+        fs::write(&held, &reviewed)?;
+        checkout.commit_all("reviewed");
+        if origin {
+            checkout.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        }
+        if leaves {
+            company.leaves_github()?;
+        }
+        let own = fs::read_to_string(&laid)? + "\n# its own\n";
+        fs::write(&held, &own)?;
+        checkout.commit_all("its own");
+        fs::remove_file(&laid)?;
+        company
+            .at("bin/co")
+            .copy_of(env!("CARGO_BIN_EXE_co").as_ref())?;
+
+        let home = TempDir::new()?;
+        let ran = Command::new(company.at("bin/co"))
+            .args(["update", "try", "no-program"])
+            .env("HOME", home.path())
+            .output()?;
+
+        let said = String::from_utf8_lossy(&ran.stderr);
+        let now = fs::read_to_string(&laid).ok();
+        let expected = match (leaves, origin) {
+            (false, _) => Some(reviewed),
+            (true, false) => Some(own),
+            (true, true) => {
+                assert!(said.contains("git remote remove origin"), "{said}");
+                None
+            }
+        };
+        assert_eq!(now, expected, "leaves {leaves}, origin {origin}: {said}");
+    }
     Ok(())
 }

@@ -40,6 +40,7 @@ use co_core::{
     Done,
     Env,
     Hex as _,
+    LOCAL_MAIN,
     ORIGIN_MAIN,
     Refusal,
     Replace,
@@ -50,6 +51,7 @@ use co_core::{
         PROGRAM_REPOSITORY,
         Settings,
         SettingsError,
+        main_ref,
     },
 };
 use co_github::{
@@ -208,8 +210,9 @@ pub enum Only {
 
 impl UpdateArgs {
     /// Starts this command again, with the words it was called with and the company's settings, once it wrote them to
-    /// `missing`, the file the program lacks beside it: they are those of origin's main, as the checkout around the
-    /// program last saw it. Answers only why it did not.
+    /// `missing`, the file the program lacks beside it: they are those of the company's main in the checkout around
+    /// the program: origin's as last fetched, or the checkout's own where that names no repository. Where the two
+    /// disagree on that, it takes neither. Answers only why it did not.
     pub fn restored(missing: PathBuf) -> Refusal {
         let refused = |why: &dyn fmt::Display| {
             let e = SettingsError::Missing(missing.clone());
@@ -218,12 +221,32 @@ impl UpdateArgs {
         let Some(checkout) = missing.parent().and_then(Path::parent) else {
             return refused(&"it has no folder");
         };
-        let show = ["show", &format!("{ORIGIN_MAIN}:{SETTINGS}")];
-        let written = System::default()
-            .run(&Command::git(show, START).cwd(checkout))
-            .and_then(Done::checked);
-        let written = match written {
-            Ok(shown) => missing.replace_with(&shown.stdout),
+        let held = |main: &str| {
+            let show = ["show", &format!("{main}:{SETTINGS}")];
+            System::default()
+                .run(&Command::git(show, START).cwd(checkout))
+                .and_then(Done::checked)
+                .map(|shown| shown.stdout)
+        };
+        let remote = |text: &[u8]| {
+            let read = Settings::read(&missing, &String::from_utf8_lossy(text));
+            read.ok().map(|settings| settings.remote)
+        };
+        let origins = held(ORIGIN_MAIN);
+        let own = held(LOCAL_MAIN).ok();
+        let own = own.filter(|text| remote(text) == Some(false));
+        // An `origin` left over from before and a commit that nobody reviewed look the same here.
+        if own.is_some()
+            && let Ok(text) = &origins
+            && remote(text) != Some(false)
+        {
+            return refused(&format!(
+                "{LOCAL_MAIN} names no repository, and {ORIGIN_MAIN} does. If the company left GitHub, \
+                 run `git remote remove origin`; else take the change out of main"
+            ));
+        }
+        let written = match own.map_or(origins, Ok) {
+            Ok(text) => missing.replace_with(&text),
             Err(e) => return refused(&e),
         };
         if let Err(e) = written {
@@ -657,7 +680,7 @@ impl Update<'_> {
     }
 
     /// What a job that read `path` from `source` would find there now, in the kind of `found`: a file of the checkout's
-    /// `build` as `commit` or origin's main holds it, so a change nobody committed starts nothing, and any other file,
+    /// `build` as `commit` or the company's main holds it, so a change nobody committed starts nothing, and any other file,
     /// such as the acts beside a binary, as it stands. None where git or the disk cannot tell.
     fn now(
         &self,
@@ -679,7 +702,7 @@ impl Update<'_> {
                 .map(Some)
         };
         match source {
-            Source::Main => held(ORIGIN_MAIN, path).map(|text| found.of(text)),
+            Source::Main => held(main_ref(), path).map(|text| found.of(text)),
             Source::Disk if path.starts_with(self.checkout.join(BUILT)) => {
                 held(commit.as_str(), path).map(|text| found.of(text))
             }
@@ -718,7 +741,7 @@ impl Update<'_> {
     }
 
     /// What the main checkout's HEAD builds: the commit it pins or its `build/rust`, with its [`SETTINGS`]; refused on
-    /// another branch, at a commit origin's main does not hold, or with uncommitted changes to either. `git status`
+    /// another branch, at a commit the company's main does not hold, or with uncommitted changes to either. `git status`
     /// takes no optional lock, so a member's git in the main checkout never meets this one's index lock. HEAD is asked
     /// for its commit once, so a pull in between mixes no two commits.
     fn sources(&self) -> Result<Sources, Stop> {
@@ -780,16 +803,17 @@ impl Update<'_> {
                 ),
             ));
         }
-        // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
-        let held = self.holds(ORIGIN_MAIN, commit.as_str()).map_err(|e| {
-            let reason = format!("git cannot tell whether HEAD is in origin/main: {e}");
+        // Merged: beside a remote, what a member committed to main here alone is no reviewed code, nor are its settings.
+        let main = main_ref();
+        let held = self.holds(main, commit.as_str()).map_err(|e| {
+            let reason = format!("git cannot tell whether HEAD is in {main}: {e}");
             Stop::new(Some(&tree), Step::Other, reason)
         })?;
         if held != Holds::Yes {
             return Err(Stop::new(
                 Some(&tree),
                 Step::OffMain,
-                "the main checkout's HEAD is not in origin/main",
+                format!("the main checkout's HEAD is not in {main}"),
             ));
         }
         let page = self.page(&commit)?;
