@@ -1,10 +1,9 @@
-//! How many pull requests of a repository are open: no further one is opened while as many as may be are ready or
-//! finished. Its author reads what each of those needs to come to its merge, and which one takes the change in. Where there
-//! are more, the authors of the youngest hear which other one theirs lies nearest to, and the command that joins them. Each
-//! hears of a request once.
+//! How many pull requests of a repository are open: no further one is opened while as many as may be are ready. Its
+//! author reads what each of those needs to come to its merge, and which one takes the change in. Where there are more, the
+//! authors of the youngest hear which other one theirs lies nearest to, and the command that joins them. Each hears of a
+//! request once.
 
 use std::{
-    cmp::Reverse,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -172,7 +171,7 @@ impl<G: GitHub> OpenPulls<G> {
         {
             return Ok(told.pulls);
         }
-        let pulls = OpenPull::of(&*self.github, repo).inspect_err(|_| {
+        let pulls = self.github.open_pulls(repo).inspect_err(|_| {
             self.moves(repo);
         })?;
         let pulls = Arc::new(pulls);
@@ -330,7 +329,7 @@ struct Look<'l> {
     index: &'l Index,
     roster: &'l Roster,
     board: &'l CallBoard,
-    /// Those that are ready, or finished drafts, and that a member goes on with.
+    /// Those that are ready and that a member goes on with.
     done: Vec<&'l OpenPull>,
     /// How far their checks are, where that is told.
     tested: BTreeMap<PullRequestRef, Tested>,
@@ -345,13 +344,9 @@ impl<'l> Look<'l> {
         (index, roster): (&'l Index, &'l Roster),
         board: &'l CallBoard,
         open: &'l [OpenPull],
-        now: Timestamp,
     ) -> Look<'l> {
         let goes_on = |one: &&OpenPull| roster.goes_on(index.open(), &one.pr).is_some();
-        let done = open
-            .iter()
-            .filter(|one| !one.fork && one.done(now))
-            .filter(goes_on);
+        let done = open.iter().filter(|one| one.takes_place()).filter(goes_on);
         Look {
             index,
             roster,
@@ -656,9 +651,9 @@ impl fmt::Display for Nearest<'_> {
 }
 
 impl<G: GitHub> Crowd<G> {
-    /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready or
-    /// finished: what each of these needs, and which one takes it in. One that says why it stands alone is sent into no
-    /// other. One that is finished and says why it waits is in line for a place from then on.
+    /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready:
+    /// what each of these needs, and which one takes it in. One that says why it stands alone is sent into no other. One that
+    /// is finished and says why it waits is in line for a place from then on.
     fn refusal(
         &self,
         asking: &Asking,
@@ -714,7 +709,7 @@ impl<G: GitHub> Crowd<G> {
         }
         // GitHub is asked for the checks only where the ask is refused: a place that is free needs none.
         let free = self.staff.read(|index, roster| {
-            let look = Look::of((index, roster), &self.board, &open, now);
+            let look = Look::of((index, roster), &self.board, &open);
             self.taken(&look, ask, few.most, now).leave_one(few.most)
         })?;
         let tested = match free {
@@ -724,7 +719,7 @@ impl<G: GitHub> Crowd<G> {
         let lines = own.map(|own| own.lines).or(ask.lines);
         let refused = self.staff.read(|index, roster| {
             let plans = RowPlans { crowd: self, index };
-            let look = Look::of((index, roster), &self.board, &open, now)
+            let look = Look::of((index, roster), &self.board, &open)
                 .with_tested(tested)
                 .with_sizes(&plans, few.most_points);
             let row = match ask.own {
@@ -924,7 +919,7 @@ impl<G: GitHub> Crowd<G> {
         open: &[OpenPull],
         now: Timestamp,
     ) -> BTreeMap<PullRequestRef, Tested> {
-        let done = open.iter().filter(|one| !one.fork && one.done(now));
+        let done = open.iter().filter(|one| one.takes_place());
         let done: Vec<PullRequestRef> = done.map(|one| one.pr.clone()).collect();
         let tested = self.checks.tested(&done, now).inspect_err(|error| {
             tracing::warn!(%error, "crowded: how far the tests are did not read");
@@ -941,8 +936,7 @@ impl<G: GitHub> Crowd<G> {
         };
         let tested = self.tested(&open, now);
         Ok(self.staff.read(|index, roster| {
-            let look =
-                Look::of((index, roster), &self.board, &open, now).with_tested(tested);
+            let look = Look::of((index, roster), &self.board, &open).with_tested(tested);
             look.through(one).map(|through| through.to_string())
         })?)
     }
@@ -1079,7 +1073,7 @@ impl<G: GitHub> Crowd<G> {
                 .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
             let few = Few::of(&rows, repo.as_str());
             tells.extend(self.staff.read(|index, roster| {
-                let look = Look::of((index, roster), &self.board, &open, now);
+                let look = Look::of((index, roster), &self.board, &open);
                 let places = Places {
                     repo: &repo,
                     most: few.most,
@@ -1141,7 +1135,7 @@ impl Look<'_> {
     /// older one theirs goes into. Nothing while none takes another in.
     fn tells(&self, most: usize, told: &CrowdedTold) -> Vec<(PullRequestRef, Tell)> {
         let mut done = self.done.clone();
-        done.sort_by_key(|one| (Reverse(!one.draft), one.opened));
+        done.sort_by_key(|one| one.opened);
         let tell = |(at, one): (usize, &&OpenPull)| {
             let size = self
                 .sizes
@@ -1154,7 +1148,7 @@ impl Look<'_> {
             let (pr, repo, link, all) =
                 (&one.pr, &one.pr.repo, &nearest.into.pr, done.len());
             let text = format!(
-                "**{pr} goes into another request:** {repo} has {all} that are ready or finished, and at most {most} may \
+                "**{pr} goes into another request:** {repo} has {all} that are ready, and at most {most} may \
                  be.\n- **Nearest:** {nearest}.\n- **Join it:** `co pr join {link}`, from the folder of your branch, puts \
                  your commits there, tells its author and closes yours.\n- Does yours merge within minutes, or that one? \
                  Then leave it. This comes once."
@@ -1212,7 +1206,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
                 .retain(|pr| pr.repo != row.repo || open.iter().any(|one| one.pr == *pr));
             // Its author hears of a place, and goes on with other work until then.
             // How far the tests are and how large each is is asked only where somebody is to hear which one to join.
-            let done = open.iter().filter(|one| !one.fork && one.done(now));
+            let done = open.iter().filter(|one| one.takes_place());
             let is_full = done.count() > row.most_ready;
             let tested = match is_full {
                 true => crowd.tested(&open, now),
@@ -1220,8 +1214,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
             };
             let in_line = crowd.line.drafts();
             let heard = crowd.staff.read(|index, roster| {
-                let mut look = Look::of((index, roster), &crowd.board, &open, now)
-                    .with_tested(tested);
+                let mut look =
+                    Look::of((index, roster), &crowd.board, &open).with_tested(tested);
                 if is_full {
                     look = look.with_sizes(&RowPlans { crowd, index }, row.most_points);
                 }
