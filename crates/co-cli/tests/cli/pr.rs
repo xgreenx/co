@@ -2198,11 +2198,14 @@ fn a_draft_that_is_not_built_is_put_in_line() {
         tasks: joining.case.folder.root(),
     };
     stand_in.serve(move |asked: Request<ReadyAsk>| match asked.ask {
-        ReadyAsk::Lint(_) => Answer::of(&Linted {
-            waits: true,
-            unbuilt: true,
-            ..Linted::default()
-        }),
+        ReadyAsk::Lint(ask) => {
+            assert_eq!(ask.repo.as_str(), "acme/r");
+            Answer::of(&Linted {
+                waits: true,
+                unbuilt: true,
+                ..Linted::default()
+            })
+        }
         ReadyAsk::Crowd(ask) => {
             assert!(ask.unbuilt);
             assert_eq!(ask.own.map(|own| own.to_string()), Some(URL.to_owned()));
