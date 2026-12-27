@@ -30,6 +30,17 @@ use tempfile::TempDir;
 
 use crate::ran::short_home;
 
+/// Starts a program in a sandbox that lets `ps` go, which the trial's member needs and no sandbox starts otherwise.
+#[cfg(target_os = "macos")]
+const AROUND: [&str; 3] = [
+    SANDBOX,
+    "-p",
+    r#"(version 1)(allow default)(allow process-exec* (with no-sandbox) (literal "/bin/ps"))"#,
+];
+/// Only macOS has a sandbox.
+#[cfg(not(target_os = "macos"))]
+const AROUND: [&str; 0] = [];
+
 /// A company whose program is tried, and the home of the trial.
 struct Tried {
     company: Renamed,
@@ -80,12 +91,17 @@ impl Tried {
     /// The version that serves, `serving`, tries the company's program by its own trial: what it said, and whether it
     /// passed.
     fn tried_by(&self, serving: &Path) -> (String, bool) {
+        self.tried_under(&[], serving)
+    }
+
+    /// As [`Tried::tried_by`], started by `lead`.
+    fn tried_under(&self, lead: &[&str], serving: &Path) -> (String, bool) {
         self.company
             .serves(serving)
             .expect("the version that serves");
         let tried = self
             .company
-            .tried_by_serving(self.home.path())
+            .tried_by_serving(lead, self.home.path())
             .expect("the trial");
         let said = format!(
             "{}{}",
@@ -168,18 +184,15 @@ fn a_trial_reads_the_records_of_the_version_that_serves() {
     assert!(!tried.folder().exists());
 }
 
-/// macOS starts no sandbox inside another one. The one around lets `ps` go, which the trial's member needs and no sandbox
-/// starts otherwise. Breaks: take the sandbox for there where its program lies; or let a trial pass that left a step out.
+/// macOS starts no sandbox inside another one. Breaks: take the sandbox for there where its program lies; or let a trial pass that left a step out.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_trial_inside_a_sandbox_names_the_step_it_left_out_and_does_not_pass() {
     let tried = Tried::open();
     tried.serves();
 
-    let around = r#"(version 1)(allow default)(allow process-exec* (with no-sandbox) (literal "/bin/ps"))"#;
-
-    let ran = Process::new(SANDBOX)
-        .args(["-p", around])
+    let ran = Process::new(AROUND[0])
+        .args(&AROUND[1..])
         .arg(tried.company.at("bin/co"))
         .args(["update", "try", "co"])
         .current_dir(tried.company.at("bin"))
@@ -335,12 +348,13 @@ fn the_version_that_serves_passes_this_build() {
     );
 }
 
-/// Break: take the exit of the version that serves for a pass.
+/// The program that does wrong is a script. The sandbox of the records' step starts no shell, so on macOS that step is left
+/// out, as inside another sandbox. Break: take the exit of the version that serves for a pass.
 #[test]
 fn the_version_that_serves_fails_a_program_at_the_step_it_does_wrong() {
     let tried = Tried::faulty("verdict", "exit 0");
 
-    let (said, passed) = tried.tried_by(env!("CARGO_BIN_EXE_co").as_ref());
+    let (said, passed) = tried.tried_under(&AROUND, env!("CARGO_BIN_EXE_co").as_ref());
 
     assert!(!passed && said.contains("verdict: "), "{said}");
 }
