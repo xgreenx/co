@@ -124,6 +124,7 @@ impl Window {
             unread: 6,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         }];
     }
 

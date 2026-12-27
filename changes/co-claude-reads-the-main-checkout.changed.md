@@ -1,0 +1,1 @@
+- **`co claude` in a worktree of the company's checkout reads the main checkout's settings,** where it read the worktree's own, maybe older, copy. Like a session that co wakes, it reads no settings, `CLAUDE.md`, skills or agents of its folder; `--settings` or `--setting-sources` of your own choose otherwise.
