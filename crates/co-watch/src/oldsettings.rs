@@ -16,12 +16,12 @@ use co_core::{
 };
 use co_messages::{
     messages::record::Wake,
-    msg::stamps::Stamps,
+    msg::stamps::{
+        PATIENCE,
+        Stamps,
+    },
 };
-use jiff::{
-    SignedDuration,
-    Timestamp,
-};
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -34,8 +34,6 @@ use crate::duty::{
 
 /// How often the stamps are compared.
 const EVERY: Duration = Duration::from_secs(5 * 60);
-/// How long a session has to take new settings over.
-const PATIENCE: SignedDuration = SignedDuration::from_mins(10);
 
 /// The duty over what the members' sessions said.
 pub struct OldSettings(pub Arc<Stamps>);

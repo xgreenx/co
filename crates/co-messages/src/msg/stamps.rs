@@ -3,7 +3,6 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
     path::PathBuf,
     sync::Mutex,
 };
@@ -13,7 +12,14 @@ use co_core::{
     SettingsStamp,
     Whole as _,
 };
-use jiff::Timestamp;
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+
+/// How long a session has to take new settings over, and how often one that has nothing else to ask compares its own with
+/// them.
+pub const PATIENCE: SignedDuration = SignedDuration::from_mins(10);
 
 /// The stamps the members' sessions run with.
 pub struct Stamps {
@@ -47,7 +53,7 @@ impl Stamps {
 
     /// The stamp of the main checkout's settings now; none where the file does not read or holds none.
     pub fn now(&self) -> Option<SettingsStamp> {
-        SettingsStamp::in_text(&fs::read_to_string(&self.file).ok()?)
+        SettingsStamp::in_file(&self.file)
     }
 
     /// The members whose session said another stamp than `now` last, each with when it did.

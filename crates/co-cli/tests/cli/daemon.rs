@@ -165,6 +165,7 @@ use co_messages::{
             FromBrowser,
             PressRoute,
         },
+        stamps::PATIENCE,
     },
     word::{
         FileRoom,
@@ -2033,6 +2034,59 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
     let nothing = Prompt::default().line().unwrap_or_else(|e| panic!("{e}"));
     assert_ne!(wake.out.trim_end(), nothing);
     serving.crash();
+}
+
+/// A session that keeps its settings while the main checkout's change asks the daemon again after ten minutes, though no
+/// message came: else nobody hears that it goes on with older ones. One with the same settings asks nothing.
+/// Breaks: compare no settings; compare them at each call; or ask whatever they are.
+#[test]
+fn a_quiet_session_on_older_settings_asks_again_after_ten_minutes()
+-> Result<(), Box<dyn Error>> {
+    let lab = Lab::installed()?;
+    let file = lab.home.path().join("main/.claude/settings.json");
+    fs::create_dir_all(file.with_file_name(""))?;
+    let has = |words: &str| -> Result<SettingsStamp, Box<dyn Error>> {
+        let text =
+            format!(r#"{{"env": {{"CO_SETTINGS_STAMP": ""}}, "words": "{words}"}}"#);
+        let stamp = SettingsStamp::of(&text);
+        fs::write(&file, stamp.put(&text).ok_or("a place for the stamp")?)?;
+        Ok(stamp)
+    };
+    let own = has("first")?.to_string();
+    let call = || {
+        let tool = r#"{"session_id": "5f1c-a7", "hook_event_name": "PostToolUse", "tool_name": "Bash"}"#;
+        let mut command = lab.co("local_peer", tool, &["hook", "post"]);
+        Ran::of(command.env(SettingsStamp::VARIABLE, &own)).err
+    };
+    let cursor = Home::at(lab.home.path()).cache("co/post").join("5f1c-a7");
+    let compared = || -> Result<String, Box<dyn Error>> {
+        let text = fs::read_to_string(&cursor)?;
+        let (_, rest) = text.split_once(r#""compared":""#).ok_or("a time")?;
+        Ok(rest.split_once('"').ok_or("its end")?.0.to_owned())
+    };
+    let ages = || -> Result<(), Box<dyn Error>> {
+        let at: Timestamp = compared()?.parse()?;
+        let before = (at - PATIENCE).to_string();
+        let text = fs::read_to_string(&cursor)?;
+        Ok(fs::write(&cursor, text.replace(&compared()?, &before))?)
+    };
+
+    let serving = lab.serving_by_home();
+    assert_eq!(call(), "");
+    serving.crash();
+    ages()?;
+    let aged = compared()?;
+    assert_eq!(call(), "", "the settings are the same");
+    assert_ne!(compared()?, aged, "compared anew");
+    has("second")?;
+    assert_eq!(call(), "", "not yet ten minutes");
+    ages()?;
+    let asks = call();
+    assert!(
+        asks.starts_with("co hook post: the daemon did not say what is new: "),
+        "{asks}"
+    );
+    Ok(())
 }
 
 /// Rules and messages added to one tool result stay together within the 10,000 characters Claude Code keeps of one

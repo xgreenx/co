@@ -4,6 +4,8 @@
 use std::{
     ffi::OsStr,
     fmt,
+    fs,
+    path::Path,
     sync::LazyLock,
 };
 
@@ -46,6 +48,11 @@ impl SettingsStamp {
         ENTRY
             .captures(text)
             .map(|entry| SettingsStamp(entry[2].to_owned()))
+    }
+
+    /// The one that stands in the settings `file`; none where that does not read or has no place for one.
+    pub fn in_file(file: &Path) -> Option<SettingsStamp> {
+        SettingsStamp::in_text(&fs::read_to_string(file).ok()?)
     }
 
     /// The one that `env` carries, that of the settings its session runs with.
