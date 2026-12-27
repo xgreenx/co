@@ -49,6 +49,7 @@ use co_core::{
     Build,
     Command as Run,
     CommandRunner as _,
+    Env,
     GitDir,
     Globs,
     ORIGIN_MAIN,
@@ -73,6 +74,7 @@ use crate::{
     Context,
     NO,
     NOT_NOW,
+    cmd::daemon::compiler::Carried,
 };
 
 mod traces;
@@ -398,13 +400,15 @@ impl MakeArgs {
         let held = File::create(&lock).and_then(|file| file.lock().map(|()| file));
         let held = held.map_err(refused(&lock))?;
         let program = env::current_exe().map_err(refused(Path::new("this program")))?;
-        let compiler = Compiler::SERVES;
+        let laid = tempfile::tempdir().map_err(refused(&env::temp_dir()))?;
+        let beside = laid.path().canonicalize().map_err(refused(laid.path()))?;
+        let clippy = Carried::OURS.serves(&Env::current(), &program, &beside)?;
         let build = Compiling {
             clone: Path::new("."),
             folder: &self.folder.canonicalize().map_err(refused(&self.folder))?,
             program: &program,
-            clippy: &compiler.clippy_beside(&program),
-            compiler,
+            clippy: &clippy,
+            compiler: Compiler::SERVES,
             whose: match self.others {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),
@@ -427,7 +431,7 @@ impl MakeArgs {
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;
         fs::write(&self.index, index).map_err(refused(&self.index))?;
-        drop(held);
+        drop((held, laid));
         Ok(ExitCode::SUCCESS)
     }
 }

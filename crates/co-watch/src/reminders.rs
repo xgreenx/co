@@ -77,7 +77,8 @@ impl DueReminders {
 }
 
 impl DueReminders {
-    /// What asks for each of the later looks due by `today`: their writer, or a member of their role once they are gone.
+    /// What asks for each of the later looks due by `today`: their writer, or a member of their role once they are gone; none
+    /// of a writer put to rest.
     fn looks(
         &self,
         reminders: &Reminders,
@@ -91,7 +92,11 @@ impl DueReminders {
             return Ok(Vec::new());
         }
         let roster = self.store.roster()?;
-        let tells = due.into_iter().map(|(Reminder { id, text, .. }, Look { row, by, role })| {
+        // Asked again the day after its rest ends.
+        let due = due
+            .into_iter()
+            .filter(|(_, look)| roster.rest_of(&look.by).is_none());
+        let tells = due.map(|(Reminder { id, text, .. }, Look { row, by, role })| {
             let address = match roster.member(by) {
                 Some(_) => by,
                 None => role,

@@ -203,6 +203,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "gripe slow").may(&[NAMED]),
     typed("developer", "gripes").may(&[NAMED]),
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),
+    typed("manager", "decision none .tasks/$TASK/intake.md:1 --because question").may(&[NAMED]),
     typed("developer", "note moment"),
     typed("developer", "cut").may(&[LOGS, STAMPS]),
     typed("developer", "wait list"),
@@ -236,6 +237,8 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "staff persona dev-7 --body-file -")
         .given("You test first.")
         .may(&[LOGS, STAMPS]),
+    typed("manager", "staff rest dev-7 --because sick").may(&[LOGS, STAMPS]),
+    typed("manager", "staff rest dev-7 --end").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),

@@ -15,6 +15,7 @@ use co_core::{
     CompanySession,
     MANAGER,
     MemberName,
+    PassedOver,
     PullRequestRef,
     Refusal,
     Refuses,
@@ -64,6 +65,8 @@ pub struct Directory {
     pub aliases: IndexMap<String, String>,
     /// The standing members, each with the role it has on the staff.
     pub staff: BTreeMap<String, String>,
+    /// The standing members put to rest, each with its rest in words, as [`Roster::rest_of`] tells of each.
+    pub rests: BTreeMap<String, String>,
     /// The sessions that left the staff, as [`Roster::left`] tells of each.
     pub former: BTreeMap<String, Former>,
     /// What the company calls its roles.
@@ -168,8 +171,22 @@ impl Directory {
             directory
                 .staff
                 .insert(member.session.clone(), member.role.clone());
+            if let Some(rest) = roster.rest_of(&member.name) {
+                directory
+                    .rests
+                    .insert(member.session.clone(), rest.to_string());
+            }
         }
         directory
+    }
+
+    /// The standing `member` passed over for what goes to its role, since it was put to rest; none while it takes work.
+    pub fn resting(&self, member: &str) -> Option<PassedOver> {
+        let rest = self.rests.get(member)?;
+        Some(PassedOver {
+            name: self.names.get(member)?.parse().ok()?,
+            limit: format!("is {rest}"),
+        })
     }
 
     /// The first pull request that `text` links and `member` wrote.

@@ -37,6 +37,7 @@ use co_ledger::{
     Signature,
     decisions::{
         Asker,
+        Because,
         Decision,
         Draft,
         Ends,
@@ -52,6 +53,7 @@ use co_ledger::{
         Recall,
         Said,
         SaidError,
+        Saying,
         Sorting,
         Source,
         SourceError,
@@ -1143,6 +1145,107 @@ fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
         .map_err(|e| e.to_string());
     assert_eq!(again, Err(format!("{} says so already", worked.id)));
     Ok(())
+}
+
+/// A line of the owner's words is undecided until a decision cites it or holds its words, or the manager says why it
+/// holds none. A decision of another task with the same words, said the same day, holds none of its lines. Breaks: count
+/// only the cited lines, and a decision recorded from elsewhere leaves its line undecided; let the words of any task's
+/// decision hold a line; or let a line that a decision cites be called plain.
+#[test]
+fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
+    let mut records = Records::new();
+    let said = |time: &str, words: &str| {
+        format!("- **{OWNER}, 2026-12-18T{time}Z, chat:** \"{words}\"\n")
+    };
+    let intake = [
+        said("10:00", "Open them in place."),
+        said("10:05", "Keep the menu short."),
+        said("10:10", "Can it wait?"),
+        said("10:15", "Build each branch."),
+    ]
+    .concat();
+    records.task("T-0001", "Menu", &[("intake.md", &intake)]);
+    let cited = records.add(
+        row(
+            "2026-12-18T10:00Z",
+            ".tasks/T-0001/intake.md:1",
+            "Pictures open in place",
+            "Open them in place.",
+        )
+        .task("T-0001"),
+    )?;
+    records.add(
+        row(
+            "2026-12-18T10:05Z",
+            "chat:9",
+            "The menu stays short",
+            "Keep the menu short.",
+        )
+        .task("T-0001"),
+    )?;
+    records.task("T-0002", "Branches", &[]);
+    records.add(
+        row(
+            "2026-12-18T10:15Z",
+            "chat:4",
+            "Each branch is built",
+            "Build each branch.",
+        )
+        .task("T-0002"),
+    )?;
+    let by = Signature {
+        by: "local_manager",
+        at: "2026-12-19T00:30:00+00:00".parse()?,
+    };
+    let source = |line: usize| Source::intake("T-0001", line).ok_or("a line from 1");
+    let line = records
+        .ledger()?
+        .plain(source(3)?, "question".parse()?, by)?;
+    records.log.push_str(&format!("{}\n", line.line()?));
+
+    let sayings = Saying::all(&intake);
+    let ledger = records.ledger()?;
+    let undecided: Vec<usize> = ledger
+        .undecided("T-0001", &sayings)
+        .into_iter()
+        .map(|saying| saying.number)
+        .collect();
+    assert_eq!(undecided, [4]);
+
+    let refused = |source: Source, because: Because| {
+        ledger
+            .plain(source, because, by)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    let one = source(1)?;
+    assert_eq!(
+        refused(one.clone(), Because::Question),
+        Err(format!("{one} holds {}", cited.id))
+    );
+    let three = source(3)?;
+    assert_eq!(
+        refused(three.clone(), Because::Question),
+        Err(format!("{three} is question already"))
+    );
+    let unknown: DecisionId = "P-0099".parse()?;
+    assert_eq!(
+        refused(source(4)?, Because::Confirms(unknown)),
+        Err(format!("{unknown} is no decision of the ledger"))
+    );
+    Ok(())
+}
+
+/// `--because` reads as it prints. Break: read `confirms` without its decision.
+#[test]
+fn a_reason_for_no_decision_reads_as_it_prints() {
+    for text in ["question", "confirms P-0007", "rule D-12"] {
+        let because: Because = text.parse().expect("a reason");
+        assert_eq!(because.to_string(), text);
+    }
+    for text in ["", "confirms", "confirms yes", "rule", "asks"] {
+        assert!(text.parse::<Because>().is_err(), "{text:?}");
+    }
 }
 
 /// test_a_row_of_another_version_is_refused

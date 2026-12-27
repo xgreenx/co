@@ -20,7 +20,7 @@ use super::Starting;
 use crate::cmd::daemon::{
     common::Common,
     compiler::{
-        CARRIED,
+        Carried,
         OwnCompiler,
     },
     copies::CopyUse,
@@ -43,7 +43,7 @@ impl Starting<'_> {
             compiler: Arc::new(OwnCompiler {
                 folder: state.join("compiled"),
                 program,
-                clippy: CARRIED,
+                clippy: Carried::OURS,
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),

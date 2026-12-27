@@ -825,6 +825,64 @@ fn a_persona_that_may_not_stand_is_refused() {
     assert_eq!(roster.member("dev-9").expect("on the staff").persona, "");
 }
 
+/// Break: write nothing at the end of a rest, and the member rests for ever; or keep it over the member's next hire.
+#[test]
+fn a_member_rests_from_the_command_until_its_end_or_its_next_hire() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let rest = ["staff", "rest", "dev-9", "--because", "its plan is used up"];
+    let ran = case.co("manager", &rest, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let roster = case.roster();
+    let told = roster.rest_of("dev-9").expect("a rest").to_string();
+    assert!(told.starts_with("at rest since "), "{told}");
+    assert!(told.ends_with(" (its plan is used up)"), "{told}");
+    let ran = case.co("manager", &["staff", "rest", "dev-9", "--end"], "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(case.roster().rest_of("dev-9"), None);
+    case.co("manager", &rest, "");
+    case.hire();
+    assert_eq!(case.roster().rest_of("dev-9"), None);
+}
+
+/// Break: drop one of the checks, and the staff log gets a line.
+#[test]
+fn a_rest_that_may_not_stand_is_refused() {
+    let case = Case::new();
+    case.daemon(None);
+    case.hire();
+    let secret = format!("ghp_{}", "a".repeat(36));
+    for (who, args, why) in [
+        (
+            "developer",
+            ["dev-9", "--because", "a test"].as_slice(),
+            "a member's rest belongs to the manager or the team-lead",
+        ),
+        (
+            "manager",
+            &["dev-8", "--because", "a test"],
+            "no member \"dev-8\" on the staff: `co staff list` names them",
+        ),
+        (
+            "manager",
+            &["dev-9", "--because", " "],
+            "--because: say why the member rests",
+        ),
+        (
+            "manager",
+            &["dev-9", "--because", &secret],
+            "the words hold a credential (ghp_aa…); the staff log is pushed to the tasks branch.",
+        ),
+        ("manager", &["dev-9", "--end"], "dev-9 is not at rest"),
+    ] {
+        let args = [&["staff", "rest"], args].concat();
+        let ran = case.co(who, &args, "");
+        assert_eq!((ran.code, ran.err), (Some(1), format!("co: {why}\n")));
+    }
+    assert_eq!(case.roster().rest_of("dev-9"), None);
+}
+
 /// Break: let every member say it, or write a line that the roster doesn't read.
 #[test]
 fn only_a_manager_says_how_the_builds_go() {

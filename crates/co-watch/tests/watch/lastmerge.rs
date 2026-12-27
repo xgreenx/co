@@ -971,6 +971,36 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
     );
 }
 
+/// Breaks: remind a holder that was put to rest, which wakes it each hour; or wake it as another gets its look.
+#[test]
+fn who_was_put_to_rest_is_not_reminded_of_its_look() {
+    let mut case = Case::merged();
+    case.desk.tasks.clock().set(NOW.parse().unwrap());
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    assert_eq!(case.given().len(), 1);
+    case.desk.rests("dev-2");
+    case.rest(&[]);
+    case.desk.at("2026-12-17T11:05:00Z");
+    assert_eq!(case.told(), []);
+    let hour = "2026-12-17T12:05:00Z".parse().unwrap();
+    let next = case.duty.next("2026-12-17T11:05:00Z".parse().unwrap());
+    assert_eq!(next, Some(hour));
+
+    case.rest(&[("dev-3", "developer")]);
+    case.desk.at("2026-12-17T12:05:00Z");
+    let Passed::Told(ids) = case.desk.duties.turn(&mut case.duty) else {
+        panic!("the turn did not run")
+    };
+    let sent: Vec<_> = ids.iter().map(|id| case.desk.room.logged(*id)).collect();
+    let [left] = sent.as_slice() else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(left.to, ["local_dev-2"]);
+    assert!(left.text.contains("dev-3 has it now"), "{}", left.text);
+    assert_eq!(left.wake, Some(Wake::Ride));
+}
+
 /// Dev-2 lets the look go, and dev-3 takes it before the next pass. Break: leave dev-2's ask open.
 #[test]
 fn a_look_that_changed_hands_between_two_passes_leaves_no_ask_behind() {

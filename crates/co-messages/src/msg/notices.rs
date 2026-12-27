@@ -525,9 +525,17 @@ impl WatcherSends {
             to => (address, to?),
         };
         let set = self.settings.now();
+        // By its name a notice reaches who rests; by a role that rests whole it would reach nobody.
+        let rests = |to: &[String]| {
+            reach.directory.is_role(address)
+                && !to.is_empty()
+                && to
+                    .iter()
+                    .all(|member| reach.directory.resting(member).is_some())
+        };
         let (address, to) = match reach.but_off(to, &set.limits) {
-            Ok(to) => (address, to),
-            Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
+            Ok(to) if !rests(&to) => (address, to),
+            _ => (MANAGER, reach.directory.resolve(MANAGER)?),
         };
         let staged = |mailroom: &Mailroom| {
             let notice = WatcherNotice {

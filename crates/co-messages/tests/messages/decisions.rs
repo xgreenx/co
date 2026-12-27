@@ -143,8 +143,12 @@ impl Company {
 
     /// Records that the owner decided `settles` for whom `reach` says, as `by` wrote it down.
     fn decide_for(&self, settles: &str, reach: Reach, by: Option<&str>) -> Outcome {
-        let store = self.folder.store();
-        let draft = Draft {
+        self.record(self.draft(settles, reach)?, by)
+    }
+
+    /// The owner's decision of `settles` for whom `reach` says.
+    fn draft(&self, settles: &str, reach: Reach) -> Result<Draft, Box<dyn Error>> {
+        Ok(Draft {
             said: "2026-12-17".parse()?,
             words: settles.to_owned(),
             settles: settles.to_owned(),
@@ -155,7 +159,11 @@ impl Company {
             word: None,
             keeps: None,
             wanted: None,
-        };
+        })
+    }
+
+    fn record(&self, draft: Draft, by: Option<&str>) -> Outcome {
+        let store = self.folder.store();
         let approvals = Config::load(&Build::compiled())?.approvals;
         let mut checked = draft.checked(&approvals, store)?;
         if let Some(by) = by {
@@ -455,6 +463,32 @@ fn a_new_decision_comes_as_a_notice_of_the_watcher() -> Outcome {
         unread.map(|sent| sent.id).collect::<Vec<_>>()
     });
     assert_eq!(kept, [told.id]);
+    Ok(())
+}
+
+/// A decision that takes the place of another, for the whole task, reaches the owner of each open row once, and rings
+/// nobody. Breaks: log it with `Wake::Now`; leave out what replaces another.
+#[test]
+fn a_decision_that_replaces_another_rides_to_each_owner_once() -> Outcome {
+    let company = Company::open()?;
+    company.decide("the page is blue", &["A"])?;
+    let daemon = company.daemon()?;
+    assert_eq!(daemon.new_for("developer")?, ["the page is blue"]);
+    let whole = Level::Task {
+        task: company.task.parse()?,
+        rows: Vec::new(),
+    };
+    let draft = Draft {
+        supersedes: Some("P-0001".parse()?),
+        ..company.draft("all is plain now", Reach::of(whole, Ends::Task)?)?
+    };
+    company.record(draft, None)?;
+    for key in ["developer", "architect"] {
+        let told = daemon.told(key)?.ok_or("nothing is told")?;
+        assert_eq!(settled(&told.text), ["all is plain now"]);
+        assert!(!told.prompts(), "{key} is rung");
+        assert_eq!(daemon.new_for(key)?, [""; 0]);
+    }
     Ok(())
 }
 

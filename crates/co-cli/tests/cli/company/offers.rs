@@ -5,7 +5,6 @@ use co_core::{
     LookOpened,
 };
 use co_fixtures::cost::Cost;
-use co_watch::lastmerge::Looks as _;
 
 use super::*;
 
@@ -535,23 +534,26 @@ fn a_free_row_no_member_can_take_is_said_to_the_lead() {
     assert_eq!(offers.next(), [("manager".to_owned(), text)]);
 }
 
-/// Breaks: count a member with a look and no row as free, and between two turns it gets a second look; or offer it a row.
+/// Breaks: count a member with a look and no row as free, and between two turns it gets a second look; or offer it a row. Or count
+/// one that was put to rest as free.
 #[test]
-fn who_has_a_look_is_not_free_between_two_turns() {
+fn who_has_a_look_or_was_put_to_rest_is_not_free_between_two_turns() {
     let case = Case::new();
     case.daemon();
-    for key in ["dev-free", "dev-look"] {
+    for key in ["dev-free", "dev-look", "dev-rest"] {
         case.hire(key, "developer");
     }
+    case.staff(Change::Rest(Rest {
+        at: "2026-12-17T10:30:00+00:00".parse().expect("a moment"),
+        name: "dev-rest".to_owned(),
+        by: "local_manager".to_owned(),
+        why: "little is left of its plan".to_owned(),
+    }));
     let _idle = case.session("dev-look", "idle");
     case.plan(POINTED);
     case.commit_plan();
     let mut offers = case.offers();
-    let at_rest = |offers: &Offers| -> Vec<String> {
-        let members = offers.duty.offers.at_rest().expect("who is at rest");
-        members.into_iter().map(|one| one.name).collect()
-    };
-    assert_eq!(at_rest(&offers), ["dev-free", "dev-look"]);
+    assert_eq!(offers.at_rest(), ["dev-free", "dev-look"]);
 
     let opened = LookOpened {
         row: "A".into(),
@@ -567,7 +569,7 @@ fn who_has_a_look_is_not_free_between_two_turns() {
         let written = case.folder.append(&case.task, &by, body, None);
         written.expect("an event");
     }
-    assert_eq!(at_rest(&offers), ["dev-free"]);
+    assert_eq!(offers.at_rest(), ["dev-free"]);
 
     let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
     case.plan(&format!("{POINTED}{row}\n"));

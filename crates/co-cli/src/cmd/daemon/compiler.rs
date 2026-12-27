@@ -6,6 +6,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    env,
     ffi::OsStr,
     fs::{
         self,
@@ -28,6 +29,7 @@ use std::{
 
 use co_callers::{
     CLIPPY,
+    Compiler,
     Index,
     STOP,
 };
@@ -73,8 +75,9 @@ use crate::{
     cmd::callers::LOCK,
 };
 
-/// The clippy of ours that this program carries, packed by gzip; empty where its build was given none.
-pub const CARRIED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/co-clippy.gz"));
+/// The clippy of ours that a program carries, packed by gzip; empty where its build was given none.
+#[derive(Clone, Copy, Debug)]
+pub struct Carried(pub &'static [u8]);
 /// How long one may take: cargo ends its own steps before.
 const LONGEST: Duration = Duration::from_secs(90 * 60);
 /// A GB, as the settings count it.
@@ -117,7 +120,7 @@ pub struct OwnCompiler {
     /// This program.
     pub program: PathBuf,
     /// The clippy that it carries, packed by gzip; empty where it has none, and then the one beside it serves.
-    pub clippy: &'static [u8],
+    pub clippy: Carried,
     /// Whose queue goes first.
     pub home: Home,
     /// The settings, which say what stays free on the disk.
@@ -126,6 +129,58 @@ pub struct OwnCompiler {
     pub env: Env,
     /// Held while the clippy is laid down: two builds go on at a time.
     pub laying: Mutex<()>,
+}
+
+impl Carried {
+    /// The one of this program.
+    pub const OURS: Carried =
+        Carried(include_bytes!(concat!(env!("OUT_DIR"), "/co-clippy.gz")));
+
+    /// The clippy for a build by `program`: the one that `CO_CLIPPY` names in `env`, else this one, laid in `folder`, else
+    /// the one beside `program`.
+    pub fn serves(
+        self,
+        env: &Env,
+        program: &Path,
+        folder: &Path,
+    ) -> Result<PathBuf, Refusal> {
+        if let Some(named) = env.0.get(OsStr::new(CLIPPY)) {
+            return Ok(named.into());
+        }
+        let laid = self.lay(folder)?;
+        Ok(laid.unwrap_or_else(|| Compiler::SERVES.clippy_beside(program)))
+    }
+
+    /// It in `folder`, where no build may write; none where it is empty. It stays for each later build, and those of other
+    /// versions go. One at a time lays it in the same folder.
+    fn lay(self, folder: &Path) -> Result<Option<PathBuf>, Refusal> {
+        if self.0.is_empty() {
+            return Ok(None);
+        }
+        let named = "co-clippy-";
+        let digest = hex::encode(Sha256::digest(self.0));
+        let laid = folder.join(format!("{named}{digest}"));
+        if laid.exists() {
+            return Ok(Some(laid));
+        }
+        for entry in fs::read_dir(folder).map_err(folder.refused())? {
+            let entry = entry.map_err(folder.refused())?;
+            if entry.file_name().to_string_lossy().starts_with(named) {
+                fs::remove_file(entry.path()).map_err(folder.refused())?;
+            }
+        }
+        // Under another name until it is whole.
+        let half = laid.with_extension("half");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&half)
+            .map_err(half.refused())?;
+        io::copy(&mut GzDecoder::new(self.0), &mut file).map_err(half.refused())?;
+        fs::rename(&half, &laid).map_err(laid.refused())?;
+        Ok(Some(laid))
+    }
 }
 
 impl Compiles for OwnCompiler {
@@ -364,9 +419,10 @@ impl OwnCompiler {
         ]);
         let words = words.chain(is_others.then(|| "--others".to_owned()));
         let mut env = self.env();
-        if let Some(clippy) = self.lay_clippy()? {
-            env.0.entry(CLIPPY.into()).or_insert(clippy.into());
-        }
+        let laying = self.laying.lock().whole();
+        let clippy = self.clippy.serves(&env, &self.program, &self.folder)?;
+        env.0.insert(CLIPPY.into(), clippy.into());
+        drop(laying);
         let command = Command::new(words, LONGEST).cwd(copy).env(env);
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);
@@ -402,40 +458,6 @@ impl OwnCompiler {
         Ok(Ok(index))
     }
 
-    /// The clippy that this program carries, laid beside the folders of the builds, where no build may write; none where it
-    /// carries none. It stays for each later build, and those of other versions go.
-    fn lay_clippy(&self) -> Result<Option<PathBuf>, Refusal> {
-        if self.clippy.is_empty() {
-            return Ok(None);
-        }
-        let folder = &self.folder;
-        let laying = self.laying.lock().whole();
-        let named = "co-clippy-";
-        let digest = hex::encode(Sha256::digest(self.clippy));
-        let laid = folder.join(format!("{named}{digest}"));
-        if laid.exists() {
-            return Ok(Some(laid));
-        }
-        for entry in fs::read_dir(folder).map_err(folder.refused())? {
-            let entry = entry.map_err(folder.refused())?;
-            if entry.file_name().to_string_lossy().starts_with(named) {
-                fs::remove_file(entry.path()).map_err(folder.refused())?;
-            }
-        }
-        // Under another name until it is whole.
-        let half = laid.with_extension("half");
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o755)
-            .open(&half)
-            .map_err(half.refused())?;
-        io::copy(&mut GzDecoder::new(self.clippy), &mut file).map_err(half.refused())?;
-        fs::rename(&half, &laid).map_err(laid.refused())?;
-        drop(laying);
-        Ok(Some(laid))
-    }
-
     /// This program's own with the folder where rustup puts cargo, which launchd leaves out. What the code starts gets one of
     /// the fence's own.
     fn env(&self) -> Env {
@@ -444,9 +466,9 @@ impl OwnCompiler {
         let path = env
             .0
             .get(OsStr::new("PATH"))
-            .map(|path| std::env::split_paths(path).collect::<Vec<_>>())
+            .map(|path| env::split_paths(path).collect::<Vec<_>>())
             .unwrap_or_default();
-        if let Ok(path) = std::env::join_paths(path.into_iter().chain([cargo])) {
+        if let Ok(path) = env::join_paths(path.into_iter().chain([cargo])) {
             env.0.insert("PATH".into(), path);
         }
         env.0
