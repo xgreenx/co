@@ -1674,6 +1674,12 @@ fn a_park_until_a_plans_need_tells_the_asker_why_and_comes_back_with_how_it_stan
             .map(|id| desk.room.logged(id).text)
             .collect()
     };
+    let reached = desk.room.read(|mailroom| mailroom.traffic().reached(LEAD));
+    let told = reached
+        .into_iter()
+        .nth(heard)
+        .expect("the word to the asker");
+    assert!(!desk.room.logged(told).prompts(), "it asks nothing");
     assert_eq!(
         texts(LEAD)[heard],
         format!(
