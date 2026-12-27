@@ -30,6 +30,8 @@ const LONGEST: Duration = Duration::from_secs(10 * 60);
 const NO_PROGRAM: i32 = 127;
 /// The project's own settings, at its top.
 const SETTINGS: &str = "tsconfig.json";
+/// The files that make the scripts below them one project.
+const PROJECT: [&str; 2] = ["package.json", SETTINGS];
 /// Those that the program is given, beside them: paths in settings start at their folder.
 const OURS: &str = "co-callers.tsconfig.json";
 
@@ -82,13 +84,22 @@ impl Alone {
 }
 
 impl TypeScript<'_> {
-    /// Whether `paths`, those of a commit, are a project of scripts. A page or a tool of another project's has scripts too,
-    /// and nothing that says how they belong together.
+    /// Whether `paths`, those of a commit, hold a project of scripts, at the top or in a folder. A page or a tool of another
+    /// project's has scripts too, and nothing that says how they belong together.
     pub(crate) fn is_among(paths: &[String]) -> bool {
-        paths
-            .iter()
-            .any(|path| path == SETTINGS || path == "package.json")
-            && paths.iter().any(|path| is_script(path))
+        let folders = paths.iter().filter_map(|path| {
+            let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+            PROJECT.contains(&name).then_some(folder)
+        });
+        let folders: Vec<&str> = folders.collect();
+        paths.iter().filter(|path| is_script(path)).any(|path| {
+            folders.iter().any(|folder| {
+                folder.is_empty()
+                    || path
+                        .strip_prefix(folder)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        })
     }
 
     /// What the program writes of `files` in the checkout `code`, by the project's settings where `with_own`; none where it
