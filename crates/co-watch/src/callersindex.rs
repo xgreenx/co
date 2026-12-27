@@ -77,6 +77,8 @@ use crate::{
     hook::Kind,
     prs::Hears,
     standings::OpenRequests,
+    state::StateError,
+    turns::Turns,
 };
 
 /// How often the main branch of each repository is looked at, and so the least time between two builds of one.
@@ -160,7 +162,7 @@ pub enum Place {
 pub enum Pace {
     /// Nobody: it goes behind all else on this machine.
     AtLeisure,
-    /// The author of a request.
+    /// The author of a request: behind the build of a main branch too, which the next request may have to wait for.
     Awaited,
 }
 
@@ -399,6 +401,9 @@ pub enum CallersIndexError {
     /// GitHub did not name the main branch or let the commits be fetched.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// The order of the builds was not read or kept.
+    #[error(transparent)]
+    Turns(#[from] StateError),
     /// The projects do not read.
     #[error(transparent)]
     Projects(#[from] ConfigError),
@@ -425,6 +430,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         Ok(self.heard.rung.taken())
     }
 
+    /// The heads of our requests go first, whichever the repository, then the main branches and at last the strangers' heads.
     /// One repository that fails keeps none of the others back.
     fn pass(
         &mut self,
@@ -440,18 +446,33 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
                 Some((repo.clone(), numbers.collect()))
             })
             .collect();
-        // While the requests are not known, neither is what no build needs any more.
-        if let Some(open) = open {
+        // While the requests are not known, neither is what no build needs any more. After a start no repository is.
+        if let Some(open) = open.filter(|open| !open.is_empty()) {
             self.compiler.keep_only(&open);
         }
         let mut kept = self.fetch_beside(now);
         let projects = Projects::of(&self.build)?;
+        let mut turns = Turns::of(&self.state)?;
         for repo in &repos {
-            kept = kept.and(self.keep(repo, &projects, now));
             if projects.of_repo(repo).next().is_some() {
-                kept = kept.and(self.watched(repo).build_heads(now));
+                if !self.mains.contains_key(repo) {
+                    kept = kept.and(self.main_of(repo, now).map(drop));
+                }
+                kept = kept.and(self.watched(repo).forget());
             }
             kept = kept.and(self.watched(repo).trace());
+        }
+        let mut tried = BTreeSet::new();
+        kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
+        let followed: Vec<_> = repos.iter().cloned().collect();
+        if !followed.is_empty() {
+            turns.lines.mains.keep_only(&followed);
+        }
+        turns.lines.mains.join(&followed);
+        for repo in turns.lines.mains.waiting().to_vec() {
+            kept = kept.and(self.keep(&repo, &projects, &mut turns, now));
+            // One that came meanwhile waits for no other main branch.
+            kept = kept.and(self.build_ours((&mut turns, &mut tried), &projects, now));
         }
         kept.and(self.build_stranger_s(&repos, &projects, now))
             .map(|()| Vec::new())
@@ -494,11 +515,85 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(Newest { main, came: now })
     }
 
-    /// Keeps the index of the newest commit of `repo` where it is due, and the traces that waited for it.
+    /// The name of the main branch of `repo`, as GitHub tells it at least every [`NAMED`].
+    fn main_of(
+        &mut self,
+        repo: &Repo,
+        now: Timestamp,
+    ) -> Result<String, CallersIndexError> {
+        let named = self.mains.get(repo);
+        if let Some(main) = named.filter(|main| main.asked + NAMED > now) {
+            return Ok(main.name.clone());
+        }
+        let name = self.github.repo_default_branch(repo)?;
+        let main = Main {
+            name: name.clone(),
+            asked: now,
+        };
+        self.mains.insert(repo.clone(), main);
+        Ok(name)
+    }
+
+    /// Builds the head of each open request of ours that is due and not among `tried`, in the order of `turns`: whoever
+    /// waited longest is next. One that comes while another is built has its turn too.
+    fn build_ours(
+        &self,
+        (turns, tried): (&mut Turns, &mut BTreeSet<(PullRequestRef, Sha)>),
+        projects: &Projects,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
+        let mut kept = Ok(());
+        loop {
+            let repos = self.reviewed.repositories();
+            let mut due = Vec::new();
+            // Before the requests are known, none of them is let go.
+            let mut known = !repos.is_empty();
+            for repo in &repos {
+                known &= self.reviewed.under_review(repo).is_some();
+                if projects.of_repo(repo).next().is_none() {
+                    continue;
+                }
+                match self.watched(repo).due_heads(true, now) {
+                    Ok(heads) => due.extend(heads.into_iter().enumerate()),
+                    Err(error) => {
+                        known = false;
+                        kept = kept.and(Err(error));
+                    }
+                }
+            }
+            // Those that are due together, as all are by a new clippy, come one from each repository in turn.
+            due.sort_by_key(|(nth, _)| *nth);
+            let due: Vec<_> = due.into_iter().map(|(_, one)| one).collect();
+            let waiting: Vec<_> = due.iter().map(|one| one.pr.clone()).collect();
+            if known {
+                turns.lines.requests.keep_only(&waiting);
+            }
+            turns.lines.requests.join(&waiting);
+            let next = turns.lines.requests.waiting().iter().find_map(|pr| {
+                due.iter().find(|one| {
+                    one.pr == *pr
+                        && self.mains.contains_key(&pr.repo)
+                        && !tried.contains(&(pr.clone(), one.head.clone()))
+                })
+            });
+            let Some(next) = next else {
+                return kept.and(turns.save().map_err(CallersIndexError::from));
+            };
+            tried.insert((next.pr.clone(), next.head.clone()));
+            turns.lines.requests.begins(&next.pr);
+            kept = kept.and(turns.save().map_err(CallersIndexError::from));
+            let watched = self.watched(&next.pr.repo);
+            kept = kept.and(watched.build_request(next, now));
+            kept = kept.and(watched.trace());
+        }
+    }
+
+    /// Keeps the index of the newest commit of `repo` where it is due.
     fn keep(
         &mut self,
         repo: &Repo,
         projects: &Projects,
+        turns: &mut Turns,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
         if self.looked.get(repo).is_some_and(|at| *at + EVERY > now) {
@@ -509,19 +604,7 @@ impl<G: GitHub> CallersIndex<G> {
             let main = MainBranch::Unread(NOT_OURS.to_owned());
             return Ok(self.watched(repo).shelf().keep_main(&main)?);
         }
-        let named = self.mains.get(repo);
-        let main = match named.filter(|main| main.asked + NAMED > now) {
-            Some(main) => main.name.clone(),
-            None => {
-                let name = self.github.repo_default_branch(repo)?;
-                let main = Main {
-                    name: name.clone(),
-                    asked: now,
-                };
-                self.mains.insert(repo.clone(), main);
-                name
-            }
-        };
+        let main = self.main_of(repo, now)?;
         let due = self.watched(repo).due(&main, now).inspect_err(|_| {
             // It may have another name by now: the next look asks.
             self.mains.remove(repo);
@@ -537,9 +620,11 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        let at = (Place::Main, Pace::AtLeisure);
+        turns.lines.mains.begins(repo);
+        let saved = turns.save().map_err(CallersIndexError::from);
+        let at = (Place::Main, Pace::Awaited);
         let watched = self.watched(repo);
-        watched.build(at, &watched.shelf(), (&newest, None), now)
+        saved.and(watched.build(at, &watched.shelf(), (&newest, None), now))
     }
 
     /// Ends the build of a stranger's head that goes on, since one of ours is to begin.
@@ -696,22 +781,21 @@ impl<G: GitHub> Watched<'_, G> {
         }
     }
 
-    /// Reads the head of each open request of ours. The author waits for it, so no run of the queue goes first.
-    fn build_heads(&self, now: Timestamp) -> Result<(), CallersIndexError> {
-        let shelf = self.shelf();
+    /// Lets go what is kept of the heads that no open request has any more.
+    fn forget(&self) -> Result<(), CallersIndexError> {
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
         let (ours, strangers): (Vec<_>, Vec<_>) =
             requests.iter().partition(|request| request.ours);
-        shelf.keep_only(
+        self.shelf().keep_only(
             &ours.iter().map(|one| one.head.clone()).collect(),
             &strangers
                 .iter()
                 .map(|one| (one.pr.number, one.head.clone()))
                 .collect(),
         )?;
-        self.build_due(&self.due_heads(true, now)?, now)
+        Ok(())
     }
 
     /// The open requests, `ours` or those of strangers, whose head is to be read. A stranger's draft is none.
@@ -744,25 +828,18 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(due)
     }
 
-    /// Reads the head of each of `due`, and before it the commit of main where its branch began: what the head brings is
-    /// told by the two. Until the main branch has a name none is read.
-    fn build_due(
+    /// Reads the head of `request`, one of ours, and before it the commit of main where its branch began: what the head
+    /// brings is told by the two. The author waits for it, so no run of the queue goes first.
+    fn build_request(
         &self,
-        due: &[UnderReview],
+        request: &UnderReview,
         now: Timestamp,
     ) -> Result<(), CallersIndexError> {
-        if due.is_empty() {
-            return Ok(());
-        }
         let copy = self.duty.mirrors.of(self.repo);
-        let Some(main) = self.fetched(&copy, due)? else {
-            return Ok(());
-        };
-        let mut kept = Ok(());
-        for request in due {
-            kept = kept.and(self.build_head((&copy, &main), request, now));
+        match self.fetched(&copy, slice::from_ref(request))? {
+            Some(main) => self.build_head((&copy, &main), request, now),
+            None => Ok(()),
         }
-        kept
     }
 
     /// The newest commit of the main branch, brought into `copy` with the commits of `due`; none until that has a name.
