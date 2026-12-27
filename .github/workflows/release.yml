@@ -144,6 +144,63 @@ jobs:
           fi
           { echo version=yes; echo build=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
 
+  # The clippy that the program carries. Its packages run their build scripts here, on a machine that builds nothing else:
+  # the build of the program gets the packed file alone, and its SHA-256 by the job's output.
+  clippy:
+    name: The clippy
+    needs: [number, begun]
+    if: ${{ !cancelled() && (needs.number.outputs.version == 'yes' || needs.begun.outputs.run != '') }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs: &clippy-outputs
+      machine: ${{ steps.machine.outputs.came }}
+      clippy: ${{ steps.packed.outputs.sha256 }}
+    env: &clippy-env
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps: &clippy-steps
+      - name: Say that a machine came
+        id: machine
+        run: echo "came=yes" >> "$GITHUB_OUTPUT"
+
+      # Nothing here comes from a cache, which other runs write.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build it
+        # It links the compiler itself, whose parts the toolchain leaves out.
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
+          sh clippy/fetch.sh 1.100.1
+          cd clippy/1.100.1
+          cargo build --release --locked
+          strip -x -o "$RUNNER_TEMP/co-clippy" target/release/co-clippy
+          gzip -9n "$RUNNER_TEMP/co-clippy"
+
+      - name: Hand it on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: co-clippy
+          path: ${{ runner.temp }}/co-clippy.gz
+          if-no-files-found: error
+          retention-days: 1
+          # A second attempt of a run replaces the first one's.
+          overwrite: true
+
+      - name: Name its SHA-256
+        id: packed
+        run: echo "sha256=$(shasum -a 256 "$RUNNER_TEMP/co-clippy.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  clippy-second:
+    name: The clippy, second try
+    needs: [clippy]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.clippy.result) && !needs.clippy.outputs.machine }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    outputs: *clippy-outputs
+    env: *clippy-env
+    steps: *clippy-steps
+
   # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
   # on no output. A version is tried three times, one after the other, the third time on another image; where none had a
   # machine, a person runs the workflow's run again. A state of main is tried a second time, on that other image, unless a
@@ -152,8 +209,8 @@ jobs:
   # beside the tests of its commit, and `publish` waits for both.
   build:
     name: Build
-    needs: [number, begun]
-    if: ${{ !cancelled() && (needs.number.outputs.version == 'yes' || needs.begun.outputs.run != '') }}
+    needs: [number, begun, clippy, clippy-second]
+    if: ${{ !cancelled() && join(needs.*.outputs.clippy, '') != '' && (needs.number.outputs.version == 'yes' || needs.begun.outputs.run != '') }}
     concurrency:
       group: release-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
       cancel-in-progress: false
@@ -167,6 +224,7 @@ jobs:
       VERSION: ${{ needs.number.outputs.version }}
       TAG: ${{ needs.number.outputs.tag }}
       PROGRAM: co-aarch64-apple-darwin
+      CLIPPY_SHA256: ${{ join(needs.*.outputs.clippy, '') }}
       # The oldest macOS it runs on, whatever the image builds it.
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps: &steps
@@ -183,10 +241,22 @@ jobs:
         # rust-toolchain.toml names the version.
         run: rustup toolchain install
 
+      - name: Take the clippy that the program carries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: co-clippy
+          path: ${{ runner.temp }}/clippy
+
+      - name: Compare it with what its job handed on
+        run: echo "$CLIPPY_SHA256  $RUNNER_TEMP/clippy/co-clippy.gz" | shasum -a 256 -c -
+
       - name: Build the program
         run: |
           if [ "$VERSION" = no ]; then export CO_OF_MAIN=1; fi
+          export CO_CLIPPY_PACKED="$RUNNER_TEMP/clippy/co-clippy.gz"
           cargo build --release --locked -p co-cli
+          python3 -I -c 'import sys; clippy, program = (open(path, "rb").read() for path in sys.argv[1:]); sys.exit(clippy not in program)' \
+            "$CO_CLIPPY_PACKED" target/release/co
           mkdir "$RUNNER_TEMP/release"
           cp target/release/co "$RUNNER_TEMP/release/$PROGRAM"
 
@@ -215,6 +285,7 @@ jobs:
         run: |
           release="$RUNNER_TEMP/release"
           cp LICENSE.md "$release"
+          sh clippy/fetch.sh 1.100.1
           python3 -I licences/licences.py aarch64-apple-darwin > "$release/co-licences.txt"
           cd "$release"
           shasum -a 256 "$PROGRAM" > "$PROGRAM.sha256"
@@ -292,7 +363,7 @@ jobs:
 
   build-second:
     name: Build, second try
-    needs: [number, build, again]
+    needs: [number, clippy, clippy-second, build, again]
     if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build.result) && !needs.build.outputs.machine && (needs.number.outputs.version == 'yes' || needs.again.outputs.goes == 'yes') }}
     concurrency:
       group: release-second-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
@@ -305,7 +376,7 @@ jobs:
 
   build-third:
     name: Build, third try
-    needs: [number, build-second]
+    needs: [number, clippy, clippy-second, build-second]
     if: ${{ !cancelled() && needs.number.outputs.version == 'yes' && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-second.result) && !needs.build-second.outputs.machine }}
     runs-on: macos-26
     timeout-minutes: 45

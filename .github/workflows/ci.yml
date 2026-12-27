@@ -59,12 +59,14 @@ jobs:
             os: ubuntu-24.04-arm
             run: |
               cargo "+$NIGHTLY" fmt --all -- --check
-              cargo clippy --locked --all-targets -- -D warnings
+              # By our clippy, which refuses a free function that belongs on a type too.
+              clippy/check.sh 1.100.1 --locked --all-targets
               # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
               rustup target add aarch64-apple-darwin
               CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
-                cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
+                clippy/check.sh 1.100.1 --locked --all-targets --target aarch64-apple-darwin
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
+              sh clippy/fetch.sh 1.100.1
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
               python3 -I changes/changes.py > /dev/null
@@ -179,7 +181,7 @@ jobs:
       - name: Restore our clippy
         # It is built once for each change of it, by main, and a request takes main's.
         id: clippy-cache
-        if: matrix.id == 'tests'
+        if: matrix.id == 'tests' || matrix.id == 'lints'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: clippy/1.100.1/target/release/co-clippy
@@ -187,7 +189,7 @@ jobs:
 
       - name: Build our clippy
         # It links the compiler itself, whose parts the toolchain leaves out.
-        if: matrix.id == 'tests' && steps.clippy-cache.outputs.cache-hit != 'true'
+        if: (matrix.id == 'tests' || matrix.id == 'lints') && steps.clippy-cache.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
           sh clippy/fetch.sh 1.100.1
