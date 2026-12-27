@@ -987,3 +987,23 @@ fn contracts_get_their_libraries_and_solc_reaches_nothing() -> Outcome {
     assert!(text.contains("Shop::pay"), "{text}");
     Ok(())
 }
+
+/// Break: tell what a file of others says as it says it.
+#[test]
+fn what_contracts_of_others_say_is_cut() -> Outcome {
+    let clone = contracts::Clone::new();
+    let pragma = "pragma solidity ^0.8.20;";
+    let long = format!("pragma solidity ^99.0.0\n\u{1b}[2J{};", "x".repeat(500));
+    let settings = ("foundry.toml", "solc = \"0.8.33\"\n", "");
+    let head = clone.commit(&[settings, ("src/Roots.sol", pragma, &long)]);
+    let whose = Whose::Others(Bounds::default());
+    let refused = clone.read_as(whose, &System::default(), &head);
+    let Err(refused) = refused else {
+        return Err("an index".into());
+    };
+    let refused = refused.to_string();
+    assert!(refused.contains("^99.0.0"), "{refused}");
+    assert!(refused.len() < 300, "{refused}");
+    assert!(!refused.contains(['\n', '\u{1b}']), "{refused}");
+    Ok(())
+}

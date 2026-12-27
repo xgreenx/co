@@ -46,7 +46,7 @@ const FETCH: Duration = Duration::from_secs(5 * 60);
 const DEEPEST: usize = 4;
 /// How many are fetched for one commit.
 const MOST: usize = 48;
-/// The most bytes of text that are read at once.
+/// The most bytes of text that are read of one commit.
 const MOST_TEXT: u64 = 64 << 20;
 /// The file that names a repository's submodules.
 const MODULES: &str = ".gitmodules";
@@ -357,6 +357,8 @@ pub(crate) struct Whole<'w> {
     mounts: BTreeMap<String, Mount>,
     /// Why a library is not there, by its folder.
     pub(crate) missing: BTreeMap<String, String>,
+    /// How many bytes of text were read.
+    read: u64,
 }
 
 impl<'w> Whole<'w> {
@@ -369,6 +371,7 @@ impl<'w> Whole<'w> {
             files,
             store,
             missing: BTreeMap::new(),
+            read: 0,
         })
     }
 
@@ -463,7 +466,8 @@ impl<'w> Whole<'w> {
             let stored = self.store.files(&mount.commit);
             let files = if at.is_empty() { self.files } else { &stored };
             let sizes = files.sizes(below.iter().copied())?;
-            if sizes.values().sum::<u64>() > MOST_TEXT {
+            self.read += sizes.values().sum::<u64>();
+            if self.read > MOST_TEXT {
                 return Err(NoPart::InCommit(format!(
                     "the contracts take more than {} MB",
                     MOST_TEXT >> 20

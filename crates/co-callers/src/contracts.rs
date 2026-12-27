@@ -46,6 +46,7 @@ use crate::{
     },
     index::{
         Call,
+        Cut as _,
         How,
         Item,
     },
@@ -111,6 +112,9 @@ pub(crate) enum NoContracts {
     /// A path of the settings leaves the repository.
     #[error("the contracts lead out of their repository, so they are not read")]
     Outside,
+    /// There are more remappings than each import can be compared with.
+    #[error("the contracts have too many remappings")]
+    Remappings,
     /// What the settings name is no version.
     #[error("the contracts' foundry.toml names no version of solc")]
     NoVersion,
@@ -130,13 +134,21 @@ impl Refuses for NoContracts {}
 impl NoContracts {
     /// What it means for the index of a commit; `others` wrote the contracts, whose words are not told.
     fn part(self, others: bool) -> NoPart {
-        let said = self.to_string();
+        let mut said = match &self {
+            NoContracts::Lacking(_) if others => {
+                "the contracts import what is not there".to_owned()
+            }
+            NoContracts::Solc(_) if others => {
+                "solc gave no tree of the contracts".to_owned()
+            }
+            _ => self.to_string(),
+        };
+        if others {
+            said.cut();
+        }
         match self {
             NoContracts::Part(part) => part,
             NoContracts::NotInstalled(_) => NoPart::NotInstalled(said),
-            NoContracts::Solc(SolcError::Refused(_)) if others => {
-                NoPart::InCommit("solc refuses the contracts".to_owned())
-            }
             NoContracts::Solc(SolcError::Run(RunError::Spawn { .. })) => {
                 NoPart::ForNow(said)
             }

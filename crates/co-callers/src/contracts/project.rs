@@ -40,6 +40,11 @@ const BESIDE: [&str; 4] = ["lib", "node_modules", "test", "tests"];
 /// Which paths stand for which others, a line each.
 pub(crate) const REMAPPINGS: &str = "remappings.txt";
 
+/// How many files deep one may import others: each step asks git once more.
+const DEEPEST: usize = 100;
+/// How many remappings a project may have: each import is compared with all.
+const MOST_REMAPPINGS: usize = 1000;
+
 /// What a file imports.
 static IMPORT: LazyLock<Regex> = pattern!(r#"(?m)^\s*import\b[^;"']*["']([^"'\n]+)["']"#);
 /// The versions that a file allows.
@@ -127,9 +132,10 @@ impl Remapped {
 
     /// Takes in `line` unless one says something of the same prefix.
     fn learn(&mut self, line: String) {
-        if line
-            .split_once('=')
-            .is_some_and(|(prefix, _)| !self.knows(prefix))
+        if self.lines.len() < MOST_REMAPPINGS
+            && line
+                .split_once('=')
+                .is_some_and(|(prefix, _)| !self.knows(prefix))
         {
             self.lines.push(line);
         }
@@ -258,6 +264,9 @@ impl Project {
             .collect();
         let mut lines = profile.remappings.unwrap_or_default();
         lines.extend(listed_in(&listed));
+        if lines.len() > MOST_REMAPPINGS {
+            return Err(NoContracts::Remappings);
+        }
         let mut project = Project {
             folder: folder.to_owned(),
             own,
@@ -286,7 +295,15 @@ impl Project {
         let mut open: BTreeSet<String> = self.own.clone();
         let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut absent: Vec<(String, String)> = Vec::new();
-        while !open.is_empty() {
+        for deep in 0.. {
+            if open.is_empty() {
+                break;
+            }
+            if deep > DEEPEST {
+                return Err(NoPart::InCommit(format!(
+                    "the contracts import one another more than {DEEPEST} files deep"
+                )));
+            }
             let named: Vec<String> = open
                 .iter()
                 .map(|path| format!("{}{path}", self.folder))

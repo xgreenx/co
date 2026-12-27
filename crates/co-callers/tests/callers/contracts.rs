@@ -175,7 +175,7 @@ impl Clone {
     }
 
     /// A commit of the project, in which each `old` of a file is `new`.
-    fn commit(&self, other: &[(&str, &str, &str)]) -> Sha {
+    pub(crate) fn commit(&self, other: &[(&str, &str, &str)]) -> Sha {
         self.lay(other, |_| true);
         self.folder
             .path()
@@ -599,6 +599,27 @@ fn where_github_gives_no_answer_now_the_index_waits() {
     clone
         .read_on(&on(gone), &head)
         .expect("an index without it");
+}
+
+/// Break: follow imports without an end, with a git started for each.
+#[test]
+fn a_long_chain_of_imports_is_left() {
+    let clone = Clone::new();
+    let folder = clone.folder.path();
+    for nth in 0..=101 {
+        let text = format!("import \"./{}.sol\";\n", nth + 1);
+        write(folder, &format!("chain/lib/long/{nth}.sol"), &text);
+    }
+    write(
+        folder,
+        "chain/src/Long.sol",
+        "import \"../lib/long/0.sol\";\n",
+    );
+    let refused = clone.read(&clone.commit(&[])).expect_err("no index");
+    assert_eq!(
+        refused.to_string(),
+        "the contracts import one another more than 100 files deep"
+    );
 }
 
 /// Breaks: let one project that does not read take the others along; or take a project among the tests for one.
