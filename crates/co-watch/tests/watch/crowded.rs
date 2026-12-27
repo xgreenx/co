@@ -431,7 +431,7 @@ fn a_further_request_waits_while_as_many_as_may_be_are_done() {
     let first = open(5, "a.rs");
     let refused = |second: OpenPull, text: &str| {
         let crowding = Crowding::new(vec![first.clone(), second]);
-        crowding.judge.refused(None, &["b.rs"], text).is_some()
+        crowding.judge.refused(None, &["c.rs"], text).is_some()
     };
     let second = open(12, "b.rs");
     assert!(refused(second.clone(), ""));
@@ -2636,7 +2636,7 @@ fn the_checks_are_read_only_where_no_place_is_free() {
     ] {
         let crowding = Crowding::new(requests);
         crowding.github.take_calls();
-        let why = crowding.judge.refused(None, &["a.rs"], "");
+        let why = crowding.judge.refused(None, &["c.rs"], "");
         assert_eq!(why.is_some(), refused, "{why:?}");
         let calls = crowding.github.take_calls();
         assert_eq!(calls.contains_key("checks"), refused, "{calls:?}");
