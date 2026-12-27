@@ -48,8 +48,9 @@ pub struct Called {
     pub mark: Mark,
     /// The owner's words of the decision that it is said to confirm, where the members of its task may read them.
     pub beside: Option<String>,
-    /// The session of its task's lead, who confirms it; none where the lead said so, or the task has none.
-    pub lead: Option<String>,
+    /// The sessions of who confirms it: its task's lead, or the other managers where the lead said so or the task has
+    /// none.
+    pub seconds: Vec<String>,
 }
 
 impl fmt::Display for Called {
@@ -63,15 +64,15 @@ impl fmt::Display for Called {
 }
 
 impl Called {
-    /// What the caller tells the task's lead: the owner's words, those of the decision they are said to confirm, and
-    /// the command.
-    pub fn notice(&self) -> Option<Outgoing> {
+    /// What the caller tells each who confirms it: the owner's words, those of the decision they are said to confirm,
+    /// and the command.
+    pub fn notices(&self) -> Vec<Outgoing> {
         let Called {
             source,
             words,
             mark,
             beside,
-            lead,
+            seconds,
         } = self;
         let mut text = format!("{source}, {mark}\n{}", Quoted(words));
         match (beside, &mark.because) {
@@ -87,7 +88,10 @@ impl Called {
             "Confirm it: `co decision confirm {source}`. Where the line decides something, tell {} what.",
             mark.by
         ));
-        lead.as_deref().map(|lead| Outgoing::notice(lead, text))
+        seconds
+            .iter()
+            .map(|second| Outgoing::notice(second, text.clone()))
+            .collect()
     }
 }
 
@@ -129,6 +133,10 @@ impl DecisionNone {
                 because: self.because.clone(),
                 by,
             };
+            let seconds = match office.other_lead(Some(task))? {
+                Some(lead) => vec![lead],
+                None => office.other_managers()?,
+            };
             Ok(Called {
                 source: self.source.clone(),
                 words: saying.words,
@@ -136,7 +144,7 @@ impl DecisionNone {
                     .beside(&mark, task)
                     .map(|decision| decision.words.clone()),
                 mark,
-                lead: office.other_lead(Some(task))?,
+                seconds,
             })
         })
     }

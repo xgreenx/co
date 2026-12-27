@@ -30,7 +30,10 @@ pub use build::{
     Stamped,
     build,
 };
-pub use restart::Restart;
+pub use restart::{
+    Restart,
+    SILENT,
+};
 pub use socket::{
     NoSocket,
     SOCKET_PATH_MAX,
