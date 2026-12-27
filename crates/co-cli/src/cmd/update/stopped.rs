@@ -266,7 +266,6 @@ pub(crate) struct CompanyDaemon {
     pub(crate) tasks: PathBuf,
 }
 
-/// The page's server beside it.
 impl CompanyDaemon {
     /// Its builds of indexes; none where the store or the home is not there, and so no daemon of it.
     pub(crate) fn indexing(&self) -> Option<Builds> {
@@ -281,6 +280,7 @@ impl CompanyDaemon {
     }
 }
 
+/// The page's server beside it.
 impl Page for CompanyDaemon {
     fn serves(&self, commit: &Sha, within: Duration) -> Result<Served, Refusal> {
         let home = StoreKind::Company.home().map_err(NoSocket::NoHome)?;

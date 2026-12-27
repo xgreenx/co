@@ -73,7 +73,6 @@ use super::{
     BUILT,
     CURRENT,
     CompanyDaemon,
-    LONGEST_WAIT,
     SETTINGS,
     Tree,
     Update,
@@ -430,7 +429,7 @@ impl CliCommand for VersionArgs {
                 min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
                     .update(),
                 indexing: tell.indexing(),
-                longest_wait: LONGEST_WAIT,
+                longest_wait: Builds::LONGEST,
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,

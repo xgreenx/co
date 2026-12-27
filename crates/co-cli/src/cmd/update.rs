@@ -166,8 +166,6 @@ const BUILD: Duration = Duration::from_secs(60 * 60);
 const BUILT: &str = "build";
 /// How long each of the new binary's `--help` and its `commands`, and each `launchctl`, may take.
 const START: Duration = Duration::from_secs(30);
-/// How long the daemon's restart waits for the builds of indexes that go on.
-pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
 /// How long the daemon has to answer `update.failed`.
 const ANSWER: Duration = Duration::from_secs(30);
 
@@ -280,7 +278,7 @@ impl CliCommand for UpdateArgs {
             page: &tell,
             min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
             indexing: tell.indexing(),
-            longest_wait: LONGEST_WAIT,
+            longest_wait: Builds::LONGEST,
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,

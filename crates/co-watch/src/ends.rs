@@ -93,6 +93,9 @@ pub struct Halted {
 }
 
 impl Builds {
+    /// The longest that one may take, and so the longest that a restart waits for it.
+    pub const LONGEST: Duration = Duration::from_secs(90 * 60);
+
     /// Those of the daemon that keeps its files in `state`.
     pub fn of(state: &Path) -> Builds {
         Builds {
