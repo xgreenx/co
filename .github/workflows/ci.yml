@@ -64,11 +64,11 @@ jobs:
               # By our clippy, which refuses a free function that belongs on a type too.
               clippy/check.sh 1.100.1 --locked --all-targets
               # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
-              rustup target add aarch64-apple-darwin
+              sh .github/again.sh rustup target add aarch64-apple-darwin
               CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
                 clippy/check.sh 1.100.1 --locked --all-targets --target aarch64-apple-darwin
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
-              sh clippy/fetch.sh 1.100.1
+              sh .github/again.sh sh clippy/fetch.sh 1.100.1
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
               python3 -I changes/changes.py > /dev/null
@@ -120,11 +120,11 @@ jobs:
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
-        run: rustup toolchain install
+        run: sh .github/again.sh rustup toolchain install
 
       - name: Install the nightly that formats
         if: matrix.id == 'lints'
-        run: rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt
+        run: sh .github/again.sh rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt
 
       - name: Install nextest
         if: matrix.nextest
@@ -134,7 +134,7 @@ jobs:
           SHA256: ${{ matrix.sha256 }}
         run: |
           file="$RUNNER_TEMP/nextest.tar.gz"
-          curl -fsSL --retry 3 -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$TARGET.tar.gz"
+          sh .github/again.sh curl -fsSL -o "$file" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$TARGET.tar.gz"
           echo "$SHA256  $file" | shasum -a 256 -c -
           mkdir "$RUNNER_TEMP/bin"
           tar -xzf "$file" -C "$RUNNER_TEMP/bin" cargo-nextest
@@ -193,8 +193,8 @@ jobs:
         # It links the compiler itself, whose parts the toolchain leaves out.
         if: (matrix.id == 'tests' || matrix.id == 'lints') && steps.clippy-cache.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
-          sh clippy/fetch.sh 1.100.1
+          sh .github/again.sh rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
+          sh .github/again.sh sh clippy/fetch.sh 1.100.1
           cd clippy/1.100.1
           cargo build --release --locked
 
