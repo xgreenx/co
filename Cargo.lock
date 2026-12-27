@@ -869,6 +869,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "shlex",
  "signal-hook",
  "tempfile",
