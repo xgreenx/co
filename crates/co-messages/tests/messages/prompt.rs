@@ -35,6 +35,7 @@ use co_core::{
     MemberName,
     Refusal,
     RunRef,
+    SettingsStamp,
     daemon::{
         Caller,
         Handler,
@@ -95,6 +96,7 @@ use co_messages::{
             WAKE_HOLD,
         },
         reads::Reading,
+        stamps::Stamps,
         wait::{
             GRACE,
             Heard,
@@ -348,6 +350,7 @@ fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
         room,
         requests: BTreeSet::new(),
         runs: BTreeSet::new(),
+        settings: None,
     }
 }
 
@@ -358,6 +361,7 @@ struct Desk {
     room: Arc<Room>,
     deliveries: Arc<Deliveries>,
     begun: Arc<Begun>,
+    stamps: Arc<Stamps>,
     ear: Ear,
     decisions: Looks,
 }
@@ -384,6 +388,7 @@ impl Desk {
             room: Arc::new(Room::of(mailroom)),
             deliveries,
             begun: Arc::default(),
+            stamps: Arc::new(Stamps::of(folder.path().join("settings.json"))),
             ear: Ear {
                 held: false,
                 stopped: false,
@@ -431,6 +436,7 @@ impl Desk {
             begun: Arc::clone(&self.begun),
             decisions: Arc::new(self.decisions.clone()),
             starts: Arc::new(Untold),
+            stamps: Arc::clone(&self.stamps),
             clock: Arc::new(StoppedAt(at)),
         }
     }
@@ -1141,6 +1147,7 @@ fn an_ask_naming_a_session_is_refused() {
             room: HookRoom::hook(),
             requests: BTreeSet::new(),
             runs: BTreeSet::new(),
+            settings: None,
         },
         session: "local_7d0c1f9e-5b2a-4c3d-8e4f-000000000000",
     };
@@ -1181,6 +1188,25 @@ fn a_post_carries_each_unread_line_once_at_once() {
         [id(1), id(2)],
         "another session of the member was never shown them"
     );
+}
+
+/// Which settings a session runs with stands in its member's name from its next ask on. Break: leave out what the ask
+/// says of them, and no member is ever seen with older ones.
+#[test]
+fn a_post_tells_which_settings_the_session_runs_with() {
+    let desk = Desk::new(&[]);
+    let [older, newer] = ["older", "newer"].map(SettingsStamp::of);
+    let ask = PostAsk {
+        settings: Some(older.clone()),
+        ..post_ask(CONVERSATION, HookRoom::hook())
+    };
+    desk.posting_ask(As(JOINED), now(), Arc::new(desk.ear), ask);
+    let member: MemberName = member_name("dev-1");
+    assert_eq!(
+        desk.stamps.others(&newer),
+        BTreeMap::from([(member, now())])
+    );
+    assert_eq!(desk.stamps.others(&older), BTreeMap::new());
 }
 
 /// The hook's post is the turn's that took it: the mod's prompt answers nothing for it until DELIVERED passes with it

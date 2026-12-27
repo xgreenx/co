@@ -139,6 +139,7 @@ impl Desk {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         };
         let ask = Ask {
             tasks: Vec::new(),

@@ -142,6 +142,7 @@ pub(crate) fn row(name: &str, role: &str) -> StaffRow {
         unread: 3,
         woke: None,
         limits: vec!["takes no reviews (until T-0008 is done)".into()],
+        older_settings: false,
     }
 }
 
