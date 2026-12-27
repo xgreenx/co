@@ -590,13 +590,15 @@ fn who_was_put_to_rest_gets_neither_a_look_nor_a_row() {
         by: "local_manager".to_owned(),
         why: "little is left of its plan".to_owned(),
     }));
-    let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
-    case.plan(&format!("{POINTED}{row}\n"));
+    case.plan(POINTED);
     case.commit_plan();
     let mut offers = case.offers();
     let free = offers.duty.offers.at_rest().expect("who is at rest");
     let names: Vec<_> = free.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(names, ["dev-free"]);
+    let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
+    case.plan(&format!("{POINTED}{row}\n"));
+    case.commit_plan();
     let offer = case.offer("D", row, &["dev-free"]);
     assert_eq!(offers.next(), [("dev-free".to_owned(), offer)]);
 }

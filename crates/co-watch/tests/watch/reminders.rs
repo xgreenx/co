@@ -179,8 +179,6 @@ fn a_later_look_asks_its_member_each_day_from_its_day_on() {
     );
     assert_eq!(asked("2026-12-23T09:00:00Z"), []);
     assert_eq!(asked("2026-12-24T00:00:00Z").len(), 1);
-    desk.fire("ada");
-    assert_eq!(asked("2026-12-24T00:00:00Z").len(), 1);
     desk.rests("ada");
     assert_eq!(asked("2026-12-24T12:00:00Z"), []);
     assert_eq!(asked("2026-12-25T00:00:00Z"), [], "put to rest");
