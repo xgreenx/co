@@ -203,6 +203,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "gripe slow").may(&[NAMED]),
     typed("developer", "gripes").may(&[NAMED]),
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),
+    typed("manager", "decision none .tasks/$TASK/intake.md:1 --because question").may(&[NAMED]),
     typed("developer", "note moment"),
     typed("developer", "cut").may(&[LOGS, STAMPS]),
     typed("developer", "wait list"),

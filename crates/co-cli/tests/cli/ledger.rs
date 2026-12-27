@@ -38,6 +38,7 @@ use co_cli::cmd::{
             DecisionEnd,
             DecisionFix,
             DecisionList,
+            DecisionNone,
             DecisionShow,
             DecisionSort,
             DecisionWork,
@@ -1195,6 +1196,57 @@ fn only_the_manager_corrects_when_a_decision_was_said() -> Outcome {
         [format!(
             r#"{{"v": 1, "kind": "corrected", "at": "{NOW}", "id": "P-0001", "said": "2026-11-25T09:30Z"}}"#
         )]
+    );
+    Ok(())
+}
+
+/// Only the manager says why a line of the owner's words holds no decision, and only of a line of a task's intake that
+/// quotes him: a line of somebody else, one past the end of the file and a place outside the store are refused, and
+/// none of these writes a row. Breaks: let any member mark a line; or take a line that quotes nobody.
+#[test]
+fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome {
+    let desk = Desk::open();
+    let intake = format!(
+        "- **{OWNER}, 2026-11-26, chat:** \"Can it wait?\"\n- **dev-1, 2026-11-26, chat:** \"It can.\"\n"
+    );
+    fs::write(
+        desk.folder.root().join(&desk.task).join("intake.md"),
+        intake,
+    )?;
+    let line = |line: usize| format!(".tasks/{}/intake.md:{line}", desk.task);
+    let none = |source: &str| -> Result<DecisionNone, Box<dyn Error>> {
+        Ok(DecisionNone {
+            source: source.parse()?,
+            because: "question".parse()?,
+        })
+    };
+    let run = |key: &str, none: DecisionNone| {
+        desk.by(key, |pen| none.run(pen))
+            .map_err(|refusal| refusal.to_string())
+    };
+    assert_eq!(
+        run("developer", none(&line(1))?),
+        Err("the decision ledger belongs to the manager".to_owned())
+    );
+    for source in [line(2), line(3), "chat:1".to_owned()] {
+        assert_eq!(
+            run("manager", none(&source)?),
+            Err(format!(
+                "{source} is no line of a task's intake that quotes {OWNER}"
+            ))
+        );
+    }
+    assert_eq!(desk.log("decisions")?, String::new());
+
+    assert_eq!(
+        run("manager", none(&line(1))?),
+        Ok(format!("{}: question: it holds no decision\n", line(1)))
+    );
+    let log = desk.log("decisions")?;
+    let rows: Vec<&str> = log.lines().collect();
+    assert!(
+        matches!(rows.as_slice(), [row] if row.contains(r#""kind": "plain""#)),
+        "{log}"
     );
     Ok(())
 }
