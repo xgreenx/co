@@ -2870,7 +2870,7 @@ fn a_long_conversation_at_rest_ends_with_its_cache() -> Result<(), Box<dyn Error
     let rule =
         "for = []\nafter = 13\nlatest = 15\n[rest]\nover = 100000\ncached = \"1h\"\n";
     let lab = Lab::installed_with(|build| fs::write(build.join("fresh.toml"), rule))?;
-    let serving = lab.serving_by_home();
+    let serving = lab.serving_build(OWN_BUILD, &lab.home.path().join("main/build"));
     let home = Home::at(lab.home.path());
     lab.staff(Change::Began(Began {
         at: "2026-12-18T09:00:00+00:00".parse()?,
