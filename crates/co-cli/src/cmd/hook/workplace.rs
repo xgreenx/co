@@ -115,8 +115,8 @@ impl Workplace {
             }))
     }
 
-    /// Where `call` works: by the folder it goes to, else by another path it names, else by a repository or a pull
-    /// request it names. A line that starts `ssh` names paths of another machine.
+    /// Where `call` works: by the folder it goes to, else by another path it gives a program, else by a repository or a
+    /// pull request it names. A line that starts `ssh` names paths of another machine.
     pub fn of_call(call: &ToolCall, home: &Home) -> Option<Workplace> {
         let given = &call.tool_input;
         let words: Vec<&str> = given.typed().filter(|word| !word.is_empty()).collect();
@@ -135,10 +135,11 @@ impl Workplace {
             .into_iter()
             .flatten()
             .map(String::as_str);
+        let arguments = given.arguments().filter(|_| !ours.is_empty());
         let by_path = named
             .chain(after(&["cd"]))
             .chain(after(&FOLDERS))
-            .chain(ours.iter().copied())
+            .chain(arguments)
             .find_map(|path| {
                 let path = Self::path(path, home)?;
                 Some(Workplace {

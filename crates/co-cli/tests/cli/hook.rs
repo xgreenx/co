@@ -242,7 +242,7 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
 /// Break: take a message's text for work on the request it names, or a number of any command for a request's.
 #[test]
 fn a_command_names_the_requests_it_works_on() {
-    let cases: [(&str, &[u64]); 9] = [
+    let cases: [(&str, &[u64]); 10] = [
         ("gh pr view 202 -R acme/site", &[202]),
         (
             "co pr diff https://github.com/acme/site/pull/202 --since",
@@ -267,6 +267,10 @@ fn a_command_names_the_requests_it_works_on() {
         ),
         ("sleep 30; tail -5 run.log", &[]),
         ("co msg show 202", &[]),
+        (
+            "~/company/bin/co msg send dev-1 https://github.com/acme/site/pull/202",
+            &[],
+        ),
     ];
     for (command, requests) in cases {
         assert_eq!(

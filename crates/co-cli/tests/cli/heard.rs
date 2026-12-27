@@ -418,7 +418,7 @@ fn checkout(folder: &Path, origin: &str) -> Outcome {
 }
 
 /// The place is the newest call's that shows one, by its path before a repository it names; without one the task's one
-/// repository, then the shell's folder. Break: ask the folder first.
+/// repository, then the shell's folder. Breaks: ask the folder first, or take a program's own path for the place.
 #[test]
 fn a_members_place_is_where_its_last_calls_work() -> Outcome {
     let root = tempfile::tempdir()?;
@@ -470,6 +470,12 @@ fn a_members_place_is_where_its_last_calls_work() -> Outcome {
         )?,
         named
     );
+    for call in [
+        "~/company/bin/co pr diff https://github.com/acme-labs/printer/pull/7",
+        "date; ~/company/bin/co pr diff https://github.com/acme-labs/printer/pull/7 | head -5",
+    ] {
+        assert_eq!(place(&[call], &opened)?, named, "{call}");
+    }
     assert_eq!(
         place(&["date"], &opened)?,
         Some(("acme-labs/engine".to_owned(), By::Task))

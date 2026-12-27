@@ -95,13 +95,27 @@ impl ToolInput {
         self.command.iter().flat_map(|line| ToolInput::split(line))
     }
 
-    /// Those before the first text that the line hands a command with `<<`.
+    /// Bash's command line before the first text that it hands a command with `<<`.
+    fn before_text(&self) -> Option<&str> {
+        self.command.as_deref()?.split("<<").next()
+    }
+
+    /// The words of the command line before the first text that it hands a command with `<<`.
     pub(crate) fn typed(&self) -> impl Iterator<Item = &str> {
-        let typed = self
-            .command
-            .iter()
-            .filter_map(|line| line.split("<<").next());
-        typed.flat_map(ToolInput::split)
+        self.before_text().into_iter().flat_map(ToolInput::split)
+    }
+
+    /// Those of [`ToolInput::typed`] that a command is given: all but the program that starts each one.
+    pub(crate) fn arguments(&self) -> impl Iterator<Item = &str> {
+        let commands = self
+            .before_text()
+            .into_iter()
+            .flat_map(|line| line.split([';', '|', '&', '(', '`', '\n']));
+        commands.flat_map(|command| {
+            ToolInput::split(command)
+                .filter(|word| !word.is_empty())
+                .skip(1)
+        })
     }
 }
 
@@ -148,7 +162,10 @@ impl ToolCall {
     /// heredoc's text.
     pub fn requests(&self) -> BTreeSet<u64> {
         let words: Vec<&str> = self.tool_input.typed().collect();
-        if words.windows(2).any(|two| two == ["co", "msg"]) {
+        if words
+            .windows(2)
+            .any(|two| two[0].rsplit('/').next() == Some("co") && two[1] == "msg")
+        {
             return BTreeSet::new();
         }
         let mut requests: BTreeSet<u64> = words
