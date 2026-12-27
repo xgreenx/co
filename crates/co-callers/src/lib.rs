@@ -60,6 +60,7 @@ pub use compiled::{
 pub use fence::{
     Bounds,
     FenceError,
+    LeftIn,
     STOP,
 };
 pub use fenced::FencedError;

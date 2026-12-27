@@ -459,6 +459,19 @@ fn main() {
     Ok(())
 }
 
+/// Break: leave out the variable that names the oldest macOS to build for: a package that compiles C asks `xcrun` for it then,
+/// which takes tens of seconds in the fence.
+#[test]
+fn a_build_script_is_told_the_oldest_macos_to_build_for() -> Outcome {
+    let build = r#"fn main() {
+    let oldest = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap();
+    assert!(oldest.starts_with(|first: char| first.is_ascii_digit()), "{oldest:?}");
+}
+"#;
+    Project::of(&[("build.rs", build)])?.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
 /// Breaks: hide the libraries of Homebrew, by which a build script finds OpenSSL; or show its settings and data too.
 #[test]
 fn the_libraries_of_homebrew_are_read_and_nothing_else_of_it() -> Outcome {
