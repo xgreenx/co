@@ -135,7 +135,7 @@ impl Case {
     }
 
     /// rustup's toolchains [`STABLE`] and [`FORMAT`], whose cargo writes into the journal, the second with its name as
-    /// `+toolchain` would put it; a rustup that names `stable` for each folder, or the one `--toolchain` names; a forge
+    /// `+toolchain` would put it, and writes the CARGO_HOME it got into `cargo_home`; a rustup that names `stable` for each folder, or the one `--toolchain` names; a forge
     /// that writes into the journal; and the daemon's copies of the three, laid as the daemon lays them.
     fn toolchains(&self) {
         let journal = self.path("journal");
@@ -147,8 +147,9 @@ impl Case {
             fs::create_dir_all(cargo.parent().expect("a folder")).expect("its folder");
             cargo
                 .script(&format!(
-                    "#!/bin/sh\necho \"{says} $*\" >> '{}'\n",
-                    journal.display()
+                    "#!/bin/sh\necho \"{says} $*\" >> '{}'\necho \"$CARGO_HOME\" > '{}'\n",
+                    journal.display(),
+                    self.path("cargo_home").display()
                 ))
                 .expect("a cargo");
         }
@@ -1983,6 +1984,9 @@ fn a_light_command_starts_the_copy_of_the_folder_s_toolchain() {
         "the sessions' CARGO_HOME at {}",
         own.display()
     );
+    let got =
+        fs::read_to_string(case.path("cargo_home")).expect("the CARGO_HOME cargo got");
+    assert_eq!(Path::new(got.trim_end()), own);
 }
 
 /// A stand-in's command that is neither light nor the queue's is refused, as `co cargo` refuses it, and the refusal

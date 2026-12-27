@@ -134,14 +134,19 @@ fn forge_has_a_copy_of_its_own() {
 }
 
 /// The toolchain is the one whose cargo `rustup which` names, once that lies in rustup's toolchains; a path of its own,
-/// as `path =` of `rust-toolchain.toml` names, is refused. Breaks: take a toolchain from outside rustup's folder.
+/// as `path =` of `rust-toolchain.toml` names, is refused; rustup is asked with its downloads off, so a folder's
+/// toolchain file installs nothing. Breaks: take a toolchain from outside rustup's folder, or ask rustup with downloads on.
 #[test]
 fn the_toolchain_is_the_one_rustup_names_in_its_folder() {
     let machine = Machine::new();
     let kept = machine.kept();
     let rustup = machine.home.path().join("rustup");
     let names = |path: &Path| {
-        machine.put(&rustup, &format!("#!/bin/sh\necho '{}'\n", path.display()));
+        let script = format!(
+            "#!/bin/sh\n[ \"$RUSTUP_AUTO_INSTALL\" = 0 ] || exit 1\necho '{}'\n",
+            path.display()
+        );
+        machine.put(&rustup, &script);
         kept.toolchain(&rustup, machine.home.path(), None)
     };
     let named = names(&machine.cargo(NIGHTLY)).expect("a toolchain");
