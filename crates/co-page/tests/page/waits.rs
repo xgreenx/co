@@ -36,6 +36,7 @@ use co_ledger::decisions::{
     Reach,
 };
 use co_messages::{
+    button::Act,
     messages::{
         mailroom::{
             History,
@@ -71,8 +72,12 @@ use co_store::task::Step;
 use jiff::Timestamp;
 
 use crate::{
-    button::Told,
+    button::{
+        HEAD,
+        Told,
+    },
     day::{
+        HIDDEN,
         Page,
         at,
         blocker,
@@ -381,6 +386,30 @@ fn an_item_lists_each_request_it_asks_about_with_its_size() {
     assert_eq!(told(), [(9, None), (10, Some(4)), (11, None)]);
     page.sizes.tells(&link(10), size(5));
     assert_eq!(told(), [(9, None), (10, Some(5)), (11, None)]);
+}
+
+/// The item's words name no request. Break: list what its button is about without asking whether the page may show it.
+#[test]
+fn an_item_lists_no_request_of_its_button_that_the_page_may_not_show() {
+    let page = Page::open();
+    let shown = "https://github.com/acme/shop/pull/9";
+    let approves = |n, pr: &str| Awaited {
+        button: Some(Act::Approve {
+            pr: pr.parse().expect("a pull request"),
+            head: HEAD.parse().expect("a commit"),
+        }),
+        ..item(n, "Approve the shop")
+    };
+    let items = [approves(1, shown), approves(2, HIDDEN)].map(Record::from);
+    let waits = page.waits_with(items.into(), None);
+    let listed = waits.items.iter().map(|item| {
+        let requests = item.requests.iter().map(|one| one.pr.to_string());
+        (item.n, requests.collect::<Vec<_>>())
+    });
+    assert_eq!(
+        listed.collect::<Vec<_>>(),
+        [(1, vec![shown.to_owned()]), (2, Vec::new())]
+    );
 }
 
 /// Breaks: leave out what an answer ends, or what that one kept for the owner; say of every answer that it does.
