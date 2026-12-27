@@ -2358,6 +2358,41 @@ fn a_cleared_session_s_start_is_in_the_staff_log() -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
+/// Break: let the daemon take a rest or its end from a manager alone, and the command of a team lead fails.
+#[test]
+fn a_team_lead_puts_a_member_to_rest_and_calls_it_through_the_daemon()
+-> Result<(), Box<dyn Error>> {
+    let lab = Lab::installed()?;
+    let log = lab.store.root().join("staff").join("events.jsonl");
+    let lead = hired(
+        "2026-12-17T10:33:00+00:00",
+        "local_lead",
+        "lead-1",
+        "team-lead",
+    );
+    fs::write(&log, format!("{}{lead}\n", *STAFF))?;
+    lab.store.git(&["commit", "-q", "-a", "-m", "a lead"]);
+    let serving = lab.serving_by_home();
+    let rest = ["staff", "rest", "dev-1", "--because", "a test"];
+    for args in [&rest[..], &["staff", "rest", "dev-1", "--end"]] {
+        let ran = lab.run_as("local_lead", args);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{args:?}");
+    }
+    let lines = fs::read_to_string(&log)?;
+    let changes = lines.lines().map(serde_json::from_str::<Change>);
+    let changes = changes.collect::<Result<Vec<_>, _>>()?;
+    assert!(
+        matches!(
+            &changes[..],
+            [.., Change::Rest(rest), Change::RestEnd(end)]
+                if rest.name == "dev-1" && end.name == "dev-1"
+        ),
+        "{lines}"
+    );
+    serving.crash();
+    Ok(())
+}
+
 /// `co staff list --json` through a real daemon says when the ringer's last wake of a member ended, by the result the
 /// wake printed.
 /// Break: read another folder than the ringer's wakes print into; dev-2 reads as never woken.
