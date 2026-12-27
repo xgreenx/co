@@ -2199,7 +2199,7 @@ fn the_count_of_the_questions_moves_with_what_they_tell_and_with_nothing_else() 
 }
 
 /// Breaks: let a member's words stand for the owner's; refuse it for an item that is like it; ask twice; ask of a point
-/// that no decision has; or let the lead or the manager answer.
+/// that no decision has; cut words that are too long; or let the lead or the manager answer.
 #[test]
 fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
 -> Result<(), Box<dyn Error>> {
@@ -2210,18 +2210,23 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
         task: Some(task.clone()),
         name: "Menu".to_owned(),
     };
+    let talk = FeatureName {
+        name: "Talk".to_owned(),
+        ..feature.clone()
+    };
+    let long = "Print the menu on paper. ".repeat(20);
     let decision = Decision {
         id: "P-0001".parse()?,
         at: "2026-12-01T10:00:00+00:00".parse()?,
         said: "2026-12-01".parse()?,
-        words: "Print the menu on paper. Talk too.".to_owned(),
+        words: format!("{long}Talk too."),
         settles: "The menu is printed.".to_owned(),
         task: Some(task.to_string()),
         source: "chat:1".parse()?,
         supersedes: None,
         reach: None,
         keeps: None,
-        wanted: Some(Wanted::Features(vec![feature.clone()])),
+        wanted: Some(Wanted::Features(vec![feature.clone(), talk])),
         parts: BTreeMap::from([(feature, "Print the menu on paper".to_owned())]),
         named: Vec::new(),
         word: None,
@@ -2270,11 +2275,16 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
         placed.id,
         "another proposal is another question"
     );
-    let unknown = Change {
+    let unnamed = Change {
         point: point(2),
+        ..change.clone()
+    };
+    assert!(asks(&unnamed).is_err_and(|why| why.contains("co cuts none of them")));
+    let unknown = Change {
+        point: point(3),
         ..change
     };
-    assert!(asks(&unknown).is_err_and(|why| why.contains("has P-0001.2")));
+    assert!(asks(&unknown).is_err_and(|why| why.contains("has P-0001.3")));
 
     for who in [LEAD, MANAGER] {
         assert!(
