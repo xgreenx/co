@@ -167,15 +167,16 @@ impl Compiles for OwnCompiler {
                     fs::remove_dir_all(of_repo).if_there()?;
                     continue;
                 };
-                for folder in Folders::of(&of_repo)? {
+                let stays = |folder: &PathBuf| {
                     let place = folder.file_name().and_then(OsStr::to_str);
-                    let stays = place.is_some_and(|place| {
-                        place == MAIN
-                            || place.parse().is_ok_and(|number| numbers.contains(&number))
-                    });
-                    if !stays {
-                        fs::remove_dir_all(folder).if_there()?;
-                    }
+                    let is_open = |place: &str| {
+                        place.parse().is_ok_and(|number| numbers.contains(&number))
+                    };
+                    place.is_some_and(|place| place == MAIN || is_open(place))
+                };
+                let left = Folders::of(&of_repo)?.into_iter();
+                for folder in left.filter(|folder| !stays(folder)) {
+                    fs::remove_dir_all(folder).if_there()?;
                 }
             }
             Ok(())

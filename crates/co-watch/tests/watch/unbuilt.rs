@@ -1,21 +1,12 @@
 //! What the author of a request hears of a head that does not build.
 
-use std::{
-    collections::BTreeSet,
-    sync::{
-        Arc,
-        Mutex,
-    },
-};
+use std::sync::Arc;
 
 use co_callers::{
     Missing,
     Shelf,
 };
-use co_core::{
-    Repo,
-    Sha,
-};
+use co_core::Sha;
 use co_fixtures::tasks::{
     REPO,
     URL,
@@ -38,21 +29,10 @@ use co_watch::{
 };
 use jiff::Timestamp;
 
-use crate::duties::Desk;
-
-/// The open requests of the repository; none while they are not known.
-#[derive(Default)]
-struct Open(Mutex<Option<Vec<UnderReview>>>);
-
-impl Reviewed for Open {
-    fn repositories(&self) -> BTreeSet<Repo> {
-        [REPO.parse().expect("a repository")].into()
-    }
-
-    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
-        self.0.lock().expect("the requests").clone()
-    }
-}
+use crate::{
+    duties::Desk,
+    lints::Open,
+};
 
 /// The staffed task, whose developer wrote the request, and the duty over its repository.
 struct Case {

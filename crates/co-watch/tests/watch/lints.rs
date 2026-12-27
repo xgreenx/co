@@ -94,7 +94,6 @@ impl Answers for Here {
     }
 }
 
-/// The requests under review; none while they are not known.
 /// Reads the change at once, then runs past its time on the comparison with the repository.
 #[derive(Default)]
 struct SlowOverTree(AtomicBool);
@@ -111,8 +110,9 @@ impl Answers for SlowOverTree {
     }
 }
 
+/// The requests under review in the repository; none while they are not known.
 #[derive(Default)]
-struct Open(Mutex<Option<Vec<UnderReview>>>);
+pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>);
 
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {

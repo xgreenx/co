@@ -95,21 +95,26 @@ impl Duty for Unbuilt {
         let links: BTreeSet<String> =
             open.iter().map(|request| request.pr.to_string()).collect();
         told.0.retain(|link, _| links.contains(link));
-        let mut tells = Vec::new();
+        let mut unbuilt = Vec::new();
         for request in open.iter().filter(|one| one.ours && !one.draft) {
-            let link = request.pr.to_string();
-            if told.0.get(&link) == Some(&request.head) {
-                continue;
+            let is_told = told.0.get(&request.pr.to_string()) == Some(&request.head);
+            if !is_told && let Some(why) = self.fault(request)? {
+                unbuilt.push((request, why));
             }
-            let Some(why) = self.fault(request)? else {
-                continue;
-            };
-            if let Some(author) = self.staff.author(&request.pr)? {
+        }
+        if unbuilt.is_empty() {
+            return Ok(Vec::new());
+        }
+        let authors = self.staff.authors()?;
+        let mut tells = Vec::new();
+        for (request, why) in unbuilt {
+            let link = request.pr.to_string();
+            if let Some(author) = authors.get(&request.pr) {
                 let text = format!(
                     "**{link} does not build**, at {}: the lints of Rust and the call paths wait for a head that does.\n{why}",
                     request.head
                 );
-                tells.push(Tell::ask(author, text, Wake::Now));
+                tells.push(Tell::ask(author.clone(), text, Wake::Now));
             }
             told.0.insert(link, request.head.clone());
         }

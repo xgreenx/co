@@ -244,11 +244,6 @@ impl Shelf {
         self.folder.join(HEADS).join(format!("{commit}{ending}"))
     }
 
-    /// Whether it has no index at all.
-    pub fn is_empty(&self) -> Result<bool, ShelfError> {
-        Ok(self.kept()?.is_empty())
-    }
-
     /// Keeps why the newest commit has no index, until one is kept.
     pub fn keep_missing(&self, missing: &Missing) -> Result<(), ShelfError> {
         self.folder.make_own().map_err(failed(&self.folder))?;

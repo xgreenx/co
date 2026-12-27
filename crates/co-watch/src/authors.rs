@@ -5,18 +5,28 @@ use co_core::{
     Refusal,
 };
 use co_messages::members::KeptStaff;
+use std::collections::BTreeMap;
 
-/// Knows the author of a request.
+/// Knows the authors of requests.
 pub(crate) trait Authors {
-    /// The session of the member who wrote `pr`; none where no open task links it.
-    fn author(&self, pr: &PullRequestRef) -> Result<Option<String>, Refusal>;
+    /// The session of the member who wrote each request that an open task links, read at once.
+    fn authors(&self) -> Result<BTreeMap<PullRequestRef, String>, Refusal>;
 }
 
 impl Authors for KeptStaff {
-    fn author(&self, pr: &PullRequestRef) -> Result<Option<String>, Refusal> {
+    fn authors(&self) -> Result<BTreeMap<PullRequestRef, String>, Refusal> {
         self.read(|index, _| {
-            let task = index.open().find(|task| task.prs.contains_key(pr))?;
-            Some(task.member_id(task.prs.get(pr)?).to_owned())
+            let mut authors = BTreeMap::new();
+            for task in index.open() {
+                for (name, member) in &task.prs {
+                    // The first task that links it names its author.
+                    if let Some(pr) = name.pull_request() {
+                        let author = || task.member_id(member).to_owned();
+                        authors.entry(pr.clone()).or_insert_with(author);
+                    }
+                }
+            }
+            authors
         })
     }
 }

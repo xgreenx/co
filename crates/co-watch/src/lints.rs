@@ -366,22 +366,6 @@ pub struct Lints<G> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LintsTold(pub BTreeMap<String, Sha>);
 
-impl<G: GitHub + Send + Sync + 'static> Lints<G> {
-    /// What the author of `request` hears of its places that the lints refuse; none where no open task links it.
-    fn tell(
-        &self,
-        request: &UnderReview,
-        refused: &str,
-    ) -> Result<Option<Tell>, PassError> {
-        let author = self.staff.author(&request.pr)?;
-        let text = format!(
-            "**{} has places that the lints refuse**, at {}:\n{refused}",
-            request.pr, request.head
-        );
-        Ok(author.map(|author| Tell::ask(author, text, Wake::Now)))
-    }
-}
-
 impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
     const NAME: &'static str = "lints";
     const EVERY: Duration = EVERY;
@@ -425,6 +409,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             due.iter().map(|request| request.pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
         let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
+        let authors = self.staff.authors()?;
         let mut tells = Vec::new();
         for request in due {
             let Some(tips) = tips.get(&request.pr) else {
@@ -441,7 +426,15 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                         continue;
                     }
                     if let Some(refused) = linted.refused(&rules) {
-                        tells.extend(self.tell(&request, &refused)?);
+                        let text = format!(
+                            "**{} has places that the lints refuse**, at {}:\n{refused}",
+                            request.pr, request.head
+                        );
+                        let author = authors.get(&request.pr);
+                        tells
+                            .extend(author.map(|author| {
+                                Tell::ask(author.clone(), text, Wake::Now)
+                            }));
                     }
                     told.0.insert(request.pr.to_string(), request.head);
                 }
