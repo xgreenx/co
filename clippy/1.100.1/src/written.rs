@@ -102,12 +102,14 @@ impl<'tcx> Reading<'tcx> for TyCtxt<'tcx> {
             named: BTreeSet::new(),
             finds: Vec::new(),
             runs: Vec::new(),
+            files: Vec::new(),
         };
         let mut read = BTreeSet::new();
         for module in modules.chain([CRATE_DEF_ID]) {
             let (module, _) = self.hir_get_module(LocalModId::new_unchecked(module));
             let file = map.lookup_source_file(module.spans.inner_span.lo());
             if read.insert(file.start_pos) {
+                written.files.push(file.name.prefer_local_unconditionally().to_string());
                 written.read(&file);
             }
         }
@@ -136,6 +138,8 @@ pub(crate) struct Written<'tcx> {
     pub(crate) finds: Vec<Find>,
     /// The code in pieces.
     pub(crate) runs: Vec<Run>,
+    /// They, by their names.
+    pub(crate) files: Vec<String>,
 }
 
 impl Written<'_> {

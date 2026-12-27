@@ -170,7 +170,16 @@ fn page(file: &str) -> Post {
 
 /// Each name that the change of `old` to `new` in `file` changes, with the ways up from it.
 fn ways(file: &str, old: &str, new: &str) -> Vec<(String, Vec<String>)> {
-    let changed = page(file).changed(&[(old, new)]);
+    ways_with(file, (old, new), &[])
+}
+
+/// The same, where `names` stand in the new text beside those whose lines stay.
+fn ways_with(
+    file: &str,
+    change: (&str, &str),
+    names: &[Name],
+) -> Vec<(String, Vec<String>)> {
+    let changed = page(file).changed_with(&[change], names);
     let told = |one: &co_callers::Changed| {
         (
             one.name.clone(),
@@ -233,7 +242,19 @@ fn what_makes_the_buttons_is_none_itself() {
 #[test]
 fn a_new_function_is_known_and_a_comment_changes_nothing() {
     let with = "const redo = () => fresh()\n\nfunction fresh() {\n  const made = 1\n  return made\n}";
-    let changed = ways("page/card.js", "const redo = () => wide(3)", with);
+    let changed = ways_with(
+        "page/card.js",
+        ("const redo = () => wide(3)", with),
+        &[
+            ("const redo", "page/`card.js`/redo.", Some("const redo")),
+            ("const redo", "page/`card.js`/fresh().", None),
+            (
+                "function fresh()",
+                "page/`card.js`/fresh().",
+                Some("function fresh()"),
+            ),
+        ],
+    );
     let names: Vec<&str> = changed.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["page::card.js::redo", "page::card.js::fresh"]);
     let up =
@@ -270,7 +291,18 @@ fn a_change_at_the_top_of_a_script_is_the_scripts_own() {
     );
 
     let with = "  wide(1)\n  fresh()\n})\n\nfunction fresh() {\n  const made = 1\n  return made\n}";
-    let changed = ways("page/card.js", "  wide(1)\n})", with);
+    let changed = ways_with(
+        "page/card.js",
+        ("  wide(1)\n})", with),
+        &[
+            ("  fresh()", "page/`card.js`/fresh().", None),
+            (
+                "function fresh()",
+                "page/`card.js`/fresh().",
+                Some("function fresh()"),
+            ),
+        ],
+    );
     let fresh = changed
         .iter()
         .find(|(name, _)| name == "page::card.js::fresh");

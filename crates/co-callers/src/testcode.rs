@@ -1,7 +1,7 @@
 //! Which code serves tests alone: files beside the program's own, and what an attribute marks inside one.
 
 use crate::{
-    added::indent,
+    lines::indent,
     texts::Texts,
 };
 use co_core::{
@@ -46,12 +46,6 @@ impl<'t> TestCode<'t> {
             }
         }
         code
-    }
-
-    /// It with the files of `modules` too, which an index knows.
-    pub(crate) fn with(mut self, modules: &BTreeSet<String>) -> TestCode<'t> {
-        self.modules.extend(modules.iter().cloned());
-        self
     }
 
     /// Takes in what the attribute on the line `at` of `file` marks.

@@ -237,24 +237,6 @@ pub struct CallersIndex<G> {
     pub looked: BTreeMap<Repo, Timestamp>,
     /// Since when the build of each waits for the queue.
     pub waits: BTreeMap<Repo, Timestamp>,
-    /// The heads of each that left main before its oldest index: none of so old a commit is made any more.
-    pub without: BTreeMap<Repo, BTreeSet<Untraced>>,
-}
-
-/// A head that has no traces for want of an index, and the branch that it merges into.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Untraced {
-    head: Sha,
-    base: String,
-}
-
-impl Untraced {
-    fn of(request: &UnderReview) -> Untraced {
-        Untraced {
-            head: request.head.clone(),
-            base: request.base.clone(),
-        }
-    }
 }
 
 /// It keeps nothing between passes: what it knows stands beside the indexes. Whatever an older version kept is read.
@@ -337,7 +319,6 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
         if let Some(open) = open {
             self.compiler.keep_only(&open);
         }
-        self.without.retain(|repo, _| repos.contains(repo));
         let mut kept = self.fetch_beside(now);
         let projects = Projects::of(&self.build)?;
         for repo in &repos {
@@ -345,7 +326,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             if projects.of_repo(repo).next().is_some() {
                 kept = kept.and(self.watched(repo).build_heads(now));
             }
-            kept = kept.and(self.trace(repo));
+            kept = kept.and(self.watched(repo).trace());
         }
         kept.map(|()| Vec::new())
     }
@@ -437,14 +418,6 @@ impl<G: GitHub> CallersIndex<G> {
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
         self.watched(repo).build(&newest, now)
-    }
-
-    /// Keeps the traces of each request of `repo` that has none, but for the heads that no index stands before.
-    fn trace(&mut self, repo: &Repo) -> Result<(), CallersIndexError> {
-        let mut without = self.without.remove(repo).unwrap_or_default();
-        let traced = self.watched(repo).trace(&mut without);
-        self.without.insert(repo.clone(), without);
-        traced
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -579,25 +552,17 @@ impl<G: GitHub> Watched<'_, G> {
         Ok(())
     }
 
-    /// Keeps the traces of each request under review at its head, by the nearest index before it. One that gets none keeps
-    /// none of the others back. The heads `without` an index before them are left alone, and those found so join them.
-    fn trace(&self, without: &mut BTreeSet<Untraced>) -> Result<(), CallersIndexError> {
+    /// Keeps the traces of each request under review whose head has an index. One that gets none keeps none of the others
+    /// back.
+    fn trace(&self) -> Result<(), CallersIndexError> {
         let shelf = self.shelf();
         let Some(requests) = self.duty.reviewed.under_review(self.repo) else {
             return Ok(());
         };
-        if shelf.is_empty()? {
-            return Ok(());
-        }
-        let open: BTreeSet<_> = requests.iter().map(Untraced::of).collect();
-        without.retain(|head| open.contains(head));
         let mut due = Vec::new();
         for request in &requests {
-            if without.contains(&Untraced::of(request)) {
-                continue;
-            }
             let traces = TraceShelf::of(&self.duty.state, &request.pr);
-            if !traces.holds(&request.head)? {
+            if !traces.holds(&request.head)? && shelf.holds(&request.head)? {
                 due.push((request, traces));
             }
         }
@@ -605,43 +570,36 @@ impl<G: GitHub> Watched<'_, G> {
             return Ok(());
         }
         let copy = self.duty.mirrors.of(self.repo);
-        let bases = due
-            .iter()
-            .map(|(request, _)| request.base.clone())
-            .collect();
         copy.fetch(
-            &bases,
+            &due.iter()
+                .map(|(request, _)| request.base.clone())
+                .collect(),
             &due.iter().map(|(request, _)| request.pr.number).collect(),
         )?;
         let mut kept = Ok(());
         for (request, traces) in &due {
-            match self.trace_one(&shelf, &copy, request, traces) {
-                Ok(true) => {}
-                Ok(false) => drop(without.insert(Untraced::of(request))),
-                Err(error) => kept = kept.and(Err(error)),
-            }
+            kept = kept.and(self.trace_one(&shelf, &copy, request, traces));
         }
         kept
     }
 
-    /// Keeps the traces of `request`; says whether an index stands before it.
+    /// Keeps the traces of `request`; none where its branch shares no commit with its base.
     fn trace_one(
         &self,
         shelf: &Shelf,
         copy: &Mirror<'_>,
         request: &UnderReview,
         kept: &TraceShelf,
-    ) -> Result<bool, CallersIndexError> {
+    ) -> Result<(), CallersIndexError> {
         let head = request.head.clone();
         let Some(base) = copy.fork(&copy.base(&request.base)?, &head)? else {
-            return Ok(false);
+            return Ok(());
         };
         let clone = copy.git_dir();
         let asked = Asked { clone, base, head };
-        let traces = shelf.traces(&asked, &System::default())?;
-        if let Some(traces) = &traces {
-            kept.keep(traces)?;
+        if let Some(traces) = shelf.traces(&asked, &System::default())? {
+            kept.keep(&traces)?;
         }
-        Ok(traces.is_some())
+        Ok(())
     }
 }

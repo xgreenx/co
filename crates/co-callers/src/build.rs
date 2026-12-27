@@ -4,7 +4,6 @@ use crate::{
     Kind,
     Place,
     Source,
-    added::crate_folder,
     commands::Commands,
     compiled::Compiled,
     doors::{
@@ -210,6 +209,12 @@ impl Index {
             }));
         index.lints = Some(Lints::of(&compiled.facts, &known, &index.items));
         index.outside = Some(compiled.outside.clone());
+        let files = compiled.facts.values().flatten();
+        index.files = Some(
+            files
+                .flat_map(|facts| facts.files.iter().cloned())
+                .collect(),
+        );
         index.gaps.extend(compiled.written.first().map(|name| {
             format!(
                 "The calls of what a build script writes are missing, such as those of `{name}`."
@@ -245,25 +250,10 @@ impl Index {
     ) -> Index {
         let code = Code::of(documents, told_by, texts);
         let items = Items::of(&code).with_entries(rules);
-        let used = items.used_packages();
-        let files = items
-            .numbers()
-            .zip(&items.items)
-            .filter_map(|(number, item)| {
-                let package = items.symbol(number)?.package;
-                used.contains(package)
-                    .then(|| crate_folder(&item.at.file).to_owned())
-            });
-        let used = files.collect();
         Index {
             commit,
-            used,
             items: items.items,
-            traits: rules
-                .traits()
-                .map(|(name, kind)| (name.to_owned(), kind))
-                .collect(),
-            test_modules: code.tests.modules,
+            files: None,
             gaps: Vec::new(),
             outside: None,
             lints: None,

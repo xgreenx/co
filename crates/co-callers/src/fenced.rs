@@ -17,7 +17,10 @@ use co_core::{
     Env,
     RunError,
 };
-use co_sys::PlainFile as _;
+use co_sys::{
+    OpenedFile as _,
+    PlainFile as _,
+};
 use serde::Deserialize;
 use std::{
     collections::{
@@ -356,7 +359,7 @@ impl Left {
             .is_ok_and(|held| held.is_dir())
             .then(|| {
                 let mut files = ["config", "config.toml"].iter();
-                files.find_map(|file| folder.join(file).text())
+                files.find_map(|file| folder.join(file).text_below(at))
             })
             .flatten();
         folder.leave().map_err(io_at(&folder))?;
@@ -419,25 +422,27 @@ impl Variables {
 
 /// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
 pub(crate) trait Written {
-    /// The text of the file; none where it is no plain file of this very path.
-    fn text(&self) -> Option<String>;
-
-    /// The bytes of the same.
-    fn bytes(&self) -> Option<Vec<u8>>;
+    /// The text of the file below `root`, a folder of ours; none where it is no plain file or where a link leads to it.
+    fn text_below(&self, root: &Path) -> Option<String>;
 
     /// Takes it away, whatever it is; a link goes alone.
     fn leave(&self) -> io::Result<()>;
 }
 
 impl Written for Path {
-    fn text(&self) -> Option<String> {
-        String::from_utf8(self.bytes()?).ok()
-    }
-
-    fn bytes(&self) -> Option<Vec<u8>> {
-        let mut bytes = Vec::new();
-        self.open_plain().ok()??.read_to_end(&mut bytes).ok()?;
-        Some(bytes)
+    fn text_below(&self, root: &Path) -> Option<String> {
+        let own = root
+            .canonicalize()
+            .ok()?
+            .join(self.strip_prefix(root).ok()?);
+        let mut file = self.open_plain().ok()??;
+        // A folder on the way may be a link as well.
+        if file.real_path().ok()? != own {
+            return None;
+        }
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
+        Some(text)
     }
 
     fn leave(&self) -> io::Result<()> {

@@ -252,7 +252,6 @@ impl Desk {
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            without: BTreeMap::new(),
         }
     }
 
@@ -302,9 +301,7 @@ impl Desk {
 
     /// The index of `commit` with `items`, as it is written.
     fn index(commit: &Sha, items: &str) -> String {
-        format!(
-            r#"{{"commit":"{commit}","items":[{items}],"traits":[],"used":[],"test_modules":[]}}"#
-        )
+        format!(r#"{{"commit":"{commit}","items":[{items}]}}"#)
     }
 
     /// Keeps all that the duty makes for a request at `head`.
@@ -326,7 +323,7 @@ impl Desk {
 
     fn traces_of(head: &Sha) -> Traces {
         let text = format!(
-            r#"{{"form":1,"head":"{head}","index":"{head}","behind":0,"items":[],"calls":[]}}"#
+            r#"{{"form":1,"head":"{head}","index":"{head}","items":[],"calls":[]}}"#
         );
         Traces::read(text.as_bytes()).expect("traces")
     }
@@ -427,15 +424,15 @@ fn a_newer_commit_is_compiled_within_the_hour_of_a_failed_one() {
     assert!(desk.shelf().holds(&mended).expect("a look"));
 }
 
-/// The branch is a stranger's, so its head has no index of its own. Break: fetch at each pass for a branch that is older
-/// than every index.
+/// Breaks: trace a head by the index of main; or fetch at each pass for one that has no index.
 #[test]
-fn a_branch_older_than_every_index_is_asked_for_once() {
+fn a_head_without_an_index_has_no_traces_and_is_not_fetched() {
     let desk = Desk::new();
-    let (origin, _) = desk.main_of("o/r");
+    let (origin, first) = desk.main_of("o/r");
     desk.project(&["o/r"]);
+    let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
+    desk.shelf().keep(&index).expect("kept");
     let head = Desk::head(&origin, 2);
-    Desk::merged(&origin, 3);
 
     let mut duty = desk.duty(FakeGitHub::new(), &[]);
     duty.reviewed = Arc::new(Open(vec![desk.stranger_s(&head)]));
@@ -536,20 +533,23 @@ fn a_commit_without_a_workspace_is_not_compiled() {
             .expect("a pass")
     };
     fs::remove_file(origin.join("Cargo.lock")).expect("gone");
-    Desk::merged(&origin, 2);
+    let without = Desk::merged(&origin, 2);
     pass(0);
     assert_eq!(
-        desk.shelf().why().expect("a look"),
-        Some(Why::Hindered(
+        desk.missing(),
+        Some(
             "this repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
                 .to_owned()
-        ))
+        )
     );
     desk.compiler.set(|given| given.busy = false);
     fs::remove_file(origin.join("Cargo.toml")).expect("gone");
     Desk::merged(&origin, 3);
     pass(10);
-    assert_eq!(desk.shelf().why().expect("a look"), Some(Why::NoCode));
+    for commit in [&without, &head] {
+        let why = desk.shelf().why(commit).expect("a look");
+        assert_eq!(why, Some(Why::NoCode), "of all its commits");
+    }
     assert_eq!(desk.compiler.asked(), []);
     for file in ["Cargo.toml", "Cargo.lock"] {
         fs::write(origin.join(file), "").expect("written");
@@ -578,9 +578,9 @@ fn the_code_of_a_repository_of_no_project_is_never_compiled() {
     );
 }
 
-/// Breaks: wait for an index of the head itself; or leave the request that waited for the first index to the next pass.
+/// Breaks: trace it by the index of main; or leave it to the pass after that of its build.
 #[test]
-fn a_request_is_traced_by_the_index_of_main() {
+fn a_request_is_traced_by_the_index_of_its_head() {
     let desk = Desk::new();
     let (origin, _) = desk.main_of("o/r");
     desk.project(&["o/r"]);
@@ -596,7 +596,8 @@ fn a_request_is_traced_by_the_index_of_main() {
         .newest()
         .expect("a look")
         .expect("they are kept");
-    assert_eq!((&traces.head, traces.count("size")), (&head, Count::All(1)));
+    assert_eq!((&traces.head, &traces.index), (&head, &head));
+    assert_eq!(traces.count("size"), Count::All(1));
 }
 
 /// The branch leaves main at a commit that has no index. Breaks: build the head in main's folder, or before the commit where

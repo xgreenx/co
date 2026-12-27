@@ -11,7 +11,6 @@
     clippy::unwrap_used
 )]
 
-mod added;
 mod arguments;
 mod build;
 mod cases;
@@ -24,6 +23,7 @@ mod fence;
 mod fenced;
 mod graph;
 mod index;
+mod lines;
 mod lints;
 mod names;
 mod page;

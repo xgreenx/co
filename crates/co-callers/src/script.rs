@@ -1,4 +1,4 @@
-//! JavaScript and TypeScript as text: which lines define a name or bring one in, and where strings and comments stand.
+//! JavaScript and TypeScript as text: which lines bring a name in, and where strings and comments stand.
 
 use co_core::{
     pattern,
@@ -10,10 +10,6 @@ use std::{
     sync::LazyLock,
 };
 
-/// A definition at the top of a file: one further in belongs to the function around it.
-static ITEM: LazyLock<Regex> = pattern!(
-    r"^(?:export )?(?:default )?(?:declare )?(?:(?:async )?function\*? ?|const |let |var |(?:abstract )?(class|interface|type|enum) )([\w$]+)"
-);
 /// What brings names of another file in, or hands them on.
 static IMPORT: LazyLock<Regex> = pattern!(
     r#"(?m)^(?:import\b(?:[^'"();]*?\bfrom)?\s*|export\s*(?:\*|(?:type )?\{[^}]*\})[^'"]*?\bfrom\s*)['"][^'"\n]*['"]|/\*\* @import [^\n]*"#
@@ -26,27 +22,6 @@ pub(crate) fn is_script(file: &str) -> bool {
         ending,
         "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts"
     )
-}
-
-/// The name that `line` defines, and whether that is a type.
-pub(crate) fn defines(line: &str) -> Option<(&str, bool)> {
-    let found = ITEM.captures(line)?;
-    Some((found.get(2)?.as_str(), found.get(1).is_some()))
-}
-
-/// The last of `lines` that belongs to the definition on the line `at`, both from 0: what follows it at the margin, but for
-/// a bracket that closes, begins another.
-pub(crate) fn last(lines: &[&str], at: usize) -> usize {
-    let more = lines.iter().skip(at + 1).take_while(|line| {
-        line.trim().is_empty() || line.starts_with([' ', '\t', '}', ')', ']'])
-    });
-    let blank = more.clone().collect::<Vec<_>>();
-    let blank = blank
-        .iter()
-        .rev()
-        .take_while(|line| line.trim().is_empty())
-        .count();
-    at + more.count() - blank
 }
 
 /// The lines of `text`, from 1, that bring names in: nothing runs there.

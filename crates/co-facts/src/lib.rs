@@ -26,6 +26,8 @@ pub struct Facts {
     pub compiler: String,
     /// The paths, each once: elsewhere stands the number of one.
     pub paths: Vec<String>,
+    /// The files of its code, as the compiler was given them.
+    pub files: Vec<String>,
     /// Its functions, constants, types and traits, by their place.
     pub items: Vec<Item>,
     /// What its files hold and it leaves out: code for another system, for tests, or under a feature that is off.

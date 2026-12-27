@@ -637,56 +637,28 @@ static INDEX: LazyLock<Vec<u8>> = LazyLock::new(|| {
     index.written().expect("an index")
 });
 
-/// What the program's index answers where `old` becomes `new` in `file`.
+/// What the program's index answers where `old` becomes `new` in `file`. The two make the same calls on the same lines, so
+/// that the index of the program is that of the change's head too.
 fn reaches(file: &str, old: &str, new: &str) -> Outcome<Reaches> {
-    since(&[], &[(file, old, new)])
-}
-
-/// A text of a file that another one takes the place of.
-type Edit<'e> = (&'e str, &'e str, &'e str);
-
-/// The same where the base has `others` since the index was made. A file whose text becomes empty goes.
-fn since(others: &[Edit<'_>], own: &[Edit<'_>]) -> Outcome<Reaches> {
+    assert_eq!(old.matches('\n').count(), new.matches('\n').count());
     let clone = tempfile::tempdir()?;
-    let write = |file: &str, text: &str| -> Outcome {
-        let path = clone.path().join(file);
-        fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
-        Ok(fs::write(path, text)?)
-    };
     clone.path().init("main");
     for (file, text) in FILES {
-        write(file, text)?;
+        clone.path().put(file, text)?;
     }
     let base = clone.path().commit_all("the program");
-    let edit = |(file, old, new): Edit<'_>| -> Outcome {
-        let path = clone.path().join(file);
-        let text = fs::read_to_string(&path)?;
-        assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
-        match text.replace(old, new) {
-            text if text.is_empty() => fs::remove_file(path)?,
-            text => fs::write(path, text)?,
-        }
-        Ok(())
-    };
-    let mut commit = base.clone();
-    for other in others {
-        edit(*other)?;
-        commit = clone.path().commit_all("another change");
-    }
-    for edited in own {
-        edit(*edited)?;
-    }
+    let text = fs::read_to_string(clone.path().join(file))?;
+    assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
+    clone.path().put(file, &text.replace(old, new))?;
     let head = clone.path().commit_all("a change");
-    // The commits here have other times than those of the index: it is asked as that of this base.
-    let index = String::from_utf8(INDEX.clone())?;
     let own = Index::read(&INDEX)?.commit().to_string();
-    let index = Index::read(index.replace(&own, &base).as_bytes())?;
+    let index = String::from_utf8(INDEX.clone())?.replace(&own, &head);
     let asked = Asked {
         clone: clone.path(),
-        base: commit.parse()?,
+        base: base.parse()?,
         head: head.parse()?,
     };
-    Ok(index.reaches(&asked, &System::default())?)
+    Ok(Index::read(index.as_bytes())?.reaches(&asked, None, &System::default())?)
 }
 
 /// The ways of the one name that the change changes.
@@ -952,23 +924,6 @@ fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
     Ok(())
 }
 
-/// Break: keep the first line alone at which a function calls another.
-#[test]
-fn a_second_call_stays_where_the_first_goes() -> Outcome {
-    let other = (
-        "shop/src/lib.rs",
-        "    let first = lowest(1);\n    drop(first);\n",
-        "    drop(6);\n",
-    );
-    let found = since(
-        &[other],
-        &[("shop/src/lib.rs", "one.min(130)", "one.min(131)")],
-    )?;
-    assert_eq!(found.callers(), ["twice"]);
-    assert_eq!(found.gaps, Vec::<String>::new());
-    Ok(())
-}
-
 /// Break: say that nobody calls it.
 #[test]
 fn code_for_another_system_is_told_as_not_compiled() -> Outcome {
@@ -1173,25 +1128,23 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
         "pub fn stir() {\n    drop(1);\n}\n",
     )?;
     program.lock()?;
-    let index = program.indexed()?;
-    let after = |base: &str, file: &str, text: &str| -> Outcome<Vec<String>> {
+    let base = program.clone.path().commit_all("the program");
+    let gaps = |file: &str, text: &str| -> Outcome<Vec<String>> {
         let before = fs::read_to_string(program.clone.path().join(file)).ok();
         program.write(file, text)?;
-        let head = program.clone.path().commit_all("a change");
+        let index = program.indexed()?;
         let asked = Asked {
             clone: program.clone.path(),
             base: base.parse()?,
-            head: head.parse()?,
+            head: index.commit().clone(),
         };
-        let gaps = index.reaches(&asked, &System::default())?.gaps;
+        let gaps = index.reaches(&asked, None, &System::default())?.gaps;
         match before {
             Some(text) => program.write(file, &text)?,
             None => fs::remove_file(program.clone.path().join(file))?,
         }
         Ok(gaps)
     };
-    let made = index.commit().to_string();
-    let gaps = |file: &str, text: &str| after(&made, file, text);
     let outside = ["The code of `lend` was not read: it is no member of the workspace."];
     let inner = INNER.replace("self.0 + 20", "self.0 + 21");
     assert_eq!(gaps("lend/src/inner.rs", &inner)?, outside);
@@ -1203,11 +1156,11 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
         )?,
         ["The code of `spoon` was not read: it is no member of the workspace."]
     );
-    let shorter: String = INNER
-        .split_inclusive('\n')
-        .filter(|line| !line.contains("self.0 + 20"))
-        .collect();
-    assert_eq!(gaps("lend/src/inner.rs", &shorter)?, outside);
+    assert_eq!(
+        gaps("lend/spoon/src/lib.rs", "pub fn stir() {}\n")?,
+        ["The code of `spoon` was not read: it is no member of the workspace."],
+        "a line that goes"
+    );
     let comment = format!("{INNER}// A word.\n");
     assert_eq!(gaps("lend/src/inner.rs", &comment)?, Vec::<String>::new());
     assert_eq!(
@@ -1220,19 +1173,26 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     assert_eq!(gaps("shop/src/lib.rs", &shop)?, Vec::<String>::new());
     assert_eq!(
         gaps("shop/src/new.rs", "pub fn new() {}\n")?,
-        Vec::<String>::new()
+        [
+            "The code of `shop/src/new.rs` was not read: it is in no crate that was compiled."
+        ],
+        "no module names it"
     );
-    // Another change added the file since the index was made, and this one changes a line of it.
-    program.write("shop/src/later.rs", "pub fn later() {\n    drop(1);\n}\n")?;
+    // A file that goes is no gap, though nothing of it was read.
+    program.write("lend/src/inner.rs", INNER)?;
+    program.write("shop/src/lib.rs", &format!("{SHOP}\nmod spare;\n"))?;
+    program.write("shop/src/spare.rs", "pub fn spare() {\n    drop(1);\n}\n")?;
     let base = program.clone.path().commit_all("another change");
-    assert_eq!(
-        after(
-            &base,
-            "shop/src/later.rs",
-            "pub fn later() {\n    drop(2);\n}\n"
-        )?,
-        Vec::<String>::new()
-    );
+    program.write("shop/src/lib.rs", SHOP)?;
+    fs::remove_file(program.clone.path().join("shop/src/spare.rs"))?;
+    let index = program.indexed()?;
+    let asked = Asked {
+        clone: program.clone.path(),
+        base: base.parse()?,
+        head: index.commit().clone(),
+    };
+    let gaps = index.reaches(&asked, None, &System::default())?.gaps;
+    assert_eq!(gaps, Vec::<String>::new());
     Ok(())
 }
 
@@ -1257,18 +1217,18 @@ fn each_workspace_of_a_repository_is_read_wherever_it_lies() -> Outcome {
         program.write(&format!("{folder}/src/main.rs"), code)?;
         program.lock_in(folder)?;
     }
-    let index = program.indexed()?;
-    let base = index.commit().clone();
+    let base = program.clone.path().commit_all("the program").parse()?;
     program.write(
         "onchain/tool/src/main.rs",
         "fn main() {\n    turned();\n}\n\nfn turned() {\n    drop(2);\n}\n",
     )?;
+    let index = program.indexed()?;
     let asked = Asked {
         clone: program.clone.path(),
         base,
-        head: program.clone.path().commit_all("a change").parse()?,
+        head: index.commit().clone(),
     };
-    let changed = index.reaches(&asked, &System::default())?.changed;
+    let changed = index.reaches(&asked, None, &System::default())?.changed;
     let ways: Vec<String> = changed
         .iter()
         .flat_map(|one| &one.ways)
@@ -1402,77 +1362,6 @@ fn a_crate_without_its_list_is_built_anew() -> Outcome {
         "{}",
         String::from_utf8_lossy(&again.stderr)
     );
-    Ok(())
-}
-
-/// The change is in one file, the calls are in another, which is no longer as the index knows it.
-const SIP: Edit<'_> = ("lend/src/inner.rs", "self.0 + 20", "self.0 + 21");
-
-/// Who calls, each with the line.
-type Lines = Vec<(String, u32)>;
-
-/// The line at which each caller of the one changed name calls it, and what is missing.
-fn lines(others: &[Edit<'_>]) -> Outcome<(Lines, Vec<String>)> {
-    let reaches = since(others, &[SIP])?;
-    let callers = reaches.changed.iter().flat_map(|one| &one.callers);
-    let callers = callers.map(|caller| (caller.step.name.clone(), caller.step.at.line));
-    Ok((callers.collect(), reaches.gaps))
-}
-
-/// Where `over_lines` calls it when the index is made.
-fn sip_line() -> u32 {
-    let before = SHOP.split("cup.sip()").next().unwrap_or_default();
-    u32::try_from(before.lines().count()).unwrap_or_default()
-}
-
-/// Break: tell what the change itself takes away as missing from the index.
-#[test]
-fn a_file_that_the_change_takes_away_is_no_gap() -> Outcome {
-    let own = [SIP, ("shop/src/lib.rs", SHOP, "")];
-    assert_eq!(since(&[], &own)?.gaps, Vec::<String>::new());
-    let other = ("lend/src/lib.rs", LEND, &*format!("// One.\n{LEND}"));
-    assert_eq!(since(&[other], &own)?.gaps, Vec::<String>::new());
-    Ok(())
-}
-
-/// Break: move a line by the own change alone.
-#[test]
-fn a_line_of_another_file_goes_where_another_change_moved_it() -> Outcome {
-    let more = (
-        "shop/src/lib.rs",
-        "pub const SIZE",
-        "// One.\n// Two.\npub const SIZE",
-    );
-    assert_eq!(
-        lines(&[more])?.0,
-        [("over_lines".to_owned(), sip_line() + 2)]
-    );
-    Ok(())
-}
-
-/// Break: take the line in the place of the old one.
-#[test]
-fn a_call_that_goes_elsewhere_among_new_lines_is_found_there() -> Outcome {
-    let longer = (
-        "shop/src/lib.rs",
-        "    cup.sip() + more\n",
-        "    let more = more;\n    let sipped = cup.sip();\n    sipped + more\n",
-    );
-    assert_eq!(
-        lines(&[longer])?.0,
-        [("over_lines".to_owned(), sip_line() + 1)]
-    );
-    Ok(())
-}
-
-/// Break: name the line that stands there now.
-#[test]
-fn a_call_that_another_change_took_away_is_told_as_gone() -> Outcome {
-    let without = ("shop/src/lib.rs", "cup.sip() + more", "cup.0 + more");
-    let gone = "1 call is gone since the index was made, such as that of `inner::Cup::sip` in `over_lines`.";
-    assert_eq!(lines(&[without])?, (Vec::new(), vec![gone.to_owned()]));
-    let whole = ("shop/src/lib.rs", SHOP, "");
-    assert_eq!(lines(&[whole])?, (Vec::new(), vec![gone.to_owned()]));
     Ok(())
 }
 

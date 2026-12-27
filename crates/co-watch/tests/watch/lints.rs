@@ -214,7 +214,7 @@ impl Case {
             })
             .collect();
         let text = format!(
-            r#"{{"commit":"{commit}","items":[],"traits":[],"used":[],"test_modules":[],
+            r#"{{"commit":"{commit}","items":[],
                 "lints":{{"finds":[{}],"stored":[],"copies":[],"uncalled":[]}}}}"#,
             finds.join(",")
         );

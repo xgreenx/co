@@ -1,6 +1,9 @@
 //! A small program, with the index an indexer would write of it.
 
-use std::path::Path;
+use std::{
+    cell::RefCell,
+    path::Path,
+};
 
 use co_callers::{
     Asked,
@@ -8,6 +11,7 @@ use co_callers::{
     Changed,
     Index,
     Reaches,
+    Traces,
 };
 use co_core::{
     Sha,
@@ -160,7 +164,7 @@ calls = "toml::from_str"
 
 /// What the names on one line mean: a word of the line, the symbol, and the text on which its item begins where it is
 /// defined there.
-pub(crate) type Name = (&'static str, &'static str, Option<&'static str>);
+pub(crate) type Name<'n> = (&'n str, &'n str, Option<&'n str>);
 
 const NAMES: &[Name] = &[
     ("struct Cli", "Cli#", Some("#[derive(Parser)]")),
@@ -310,95 +314,179 @@ const TEST_NAMES: &[Name] = &[
     ("    size();", "size().", None),
 ];
 
-/// A field of a protocol buffer that holds bytes.
-fn field(number: u8, bytes: &[u8]) -> Vec<u8> {
-    let mut field = vec![number << 3 | 2];
-    let mut length = bytes.len();
-    while length > 0x7f {
-        field.push((length & 0x7f) as u8 | 0x80);
-        length >>= 7;
+/// A number as a protocol buffer writes it.
+fn number(mut number: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while number > 0x7f {
+        bytes.push((number & 0x7f) as u8 | 0x80);
+        number >>= 7;
     }
-    field.push(length as u8);
-    field.extend(bytes);
-    field
+    bytes.push(number as u8);
+    bytes
 }
 
-/// The number, from 0, of the line on which `needle` begins in `text`, past the line breaks that `needle` begins with.
-fn line(text: &str, needle: &str) -> u8 {
-    let at = text.find(needle).unwrap_or_else(|| panic!("no {needle:?}"));
-    u8::try_from(text[..at].matches('\n').count()).expect("a small file")
+/// A field of a protocol buffer that holds bytes.
+fn field(of: u8, bytes: &[u8]) -> Vec<u8> {
+    [&[of << 3 | 2], number(bytes.len()).as_slice(), bytes].concat()
+}
+
+/// A field that holds `numbers`.
+fn numbers(of: u8, numbers: &[usize]) -> Vec<u8> {
+    let numbers: Vec<u8> = numbers.iter().flat_map(|one| number(*one)).collect();
+    field(of, &numbers)
+}
+
+/// The number, from 0, of the line that holds the byte `at` of `text`.
+fn line(text: &str, at: usize) -> usize {
+    text[..at].matches('\n').count()
 }
 
 /// The last line of the item that begins on `first`: the next one that closes it at its own indent.
-fn last(text: &str, first: u8) -> u8 {
+fn last(text: &str, first: usize) -> usize {
     let lines: Vec<&str> = text.lines().collect();
-    let first = usize::from(first);
-    let head = lines[first..]
-        .iter()
-        .position(|line| !line.trim_start().starts_with("#["))
-        .expect("an item")
-        + first;
-    let indent = lines[head].len() - lines[head].trim_start().len();
-    let closed = lines[head].ends_with(['}', ';', ',', ')']);
-    let more = lines[head + 1..]
-        .iter()
-        .position(|line| *line == format!("{}}}", " ".repeat(indent)));
-    let last = if closed {
-        head
-    } else {
-        head + 1 + more.expect("a closed item")
-    };
-    u8::try_from(last).expect("a small file")
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut head = first;
+    while lines[head].trim_start().starts_with(['#', '/']) {
+        // An attribute of several lines ends at its own indent too.
+        let own = indent(lines[head]);
+        if lines[head].ends_with('(') {
+            head += 1;
+            while indent(lines[head]) > own {
+                head += 1;
+            }
+        }
+        head += 1;
+    }
+    if lines[head].ends_with(['}', ';', ',', ')']) {
+        return head;
+    }
+    let closing = format!("{}}}", " ".repeat(indent(lines[head])));
+    let more = lines[head + 1..].iter().position(|line| *line == closing);
+    head + 1 + more.expect("a closed item")
 }
 
-fn document(file: &str, text: &str, names: &[Name], columns: bool) -> Vec<u8> {
-    let mut document = field(1, file.as_bytes());
-    for (needle, symbol, item) in names {
-        // A needle of several lines names its first, but for a comment's or an attribute's.
-        let at = line(text, needle);
-        let (package, path) = symbol.split_once(' ').unwrap_or(("post", symbol));
+/// A [`Name`] by its place in a text.
+#[derive(Clone)]
+struct Placed {
+    /// The byte of the line on which it stands.
+    at: usize,
+    symbol: String,
+    item: Option<Begins>,
+}
+
+/// Where an item begins.
+#[derive(Clone, Copy)]
+enum Begins {
+    /// It is the whole file.
+    File,
+    At(usize),
+}
+
+impl Placed {
+    fn of(text: &str, (needle, symbol, item): &Name) -> Placed {
+        let find =
+            |needle: &str| text.find(needle).unwrap_or_else(|| panic!("no {needle:?}"));
+        Placed {
+            at: find(needle),
+            symbol: (*symbol).to_owned(),
+            item: item.map(|item| match item.is_empty() {
+                true => Begins::File,
+                false => Begins::At(find(item)),
+            }),
+        }
+    }
+
+    /// Itself once `new` stands in the place of `old`, which begins at `begin`; none where its line went.
+    fn after(self, begin: usize, old: &str, new: &str) -> Option<Placed> {
+        let moved = |at: usize| {
+            let within = match at.checked_sub(begin) {
+                None => return Some(at),
+                Some(within) if within >= old.len() => {
+                    return Some(at - old.len() + new.len());
+                }
+                Some(within) => within,
+            };
+            let rest = old[within..]
+                .lines()
+                .next()
+                .filter(|rest| !rest.is_empty())?;
+            Some(begin + new.find(rest)?)
+        };
+        Some(Placed {
+            at: moved(self.at)?,
+            item: self.item.map(|item| match item {
+                Begins::File => Begins::File,
+                Begins::At(at) => Begins::At(moved(at).unwrap_or(begin)),
+            }),
+            ..self
+        })
+    }
+
+    /// What an indexer writes of it, with its column where `columns` says so.
+    fn written(&self, text: &str, columns: bool) -> Vec<u8> {
+        let at = line(text, self.at);
+        let (package, path) = self
+            .symbol
+            .split_once(' ')
+            .unwrap_or(("post", &self.symbol));
         let own = path.trim_end_matches(['(', ')', '.', '#', '/']);
         let own = own.rsplit([']', '/', '#', '(']).next().unwrap_or(own);
-        let named = text
-            .lines()
-            .nth(usize::from(at))
-            .and_then(|line| line.rfind(own));
-        let column = u8::try_from(named.filter(|_| columns).unwrap_or_default())
-            .expect("a short line");
-        let mut name = field(1, &[at, column, column + 1]);
+        let named = text.lines().nth(at).and_then(|line| line.rfind(own));
+        let column = named.filter(|_| columns).unwrap_or_default();
+        let mut name = numbers(1, &[at, column, column + 1]);
         name.extend(field(
             2,
             format!("scip cargo {package} 1.0.0 {path}").as_bytes(),
         ));
-        if let Some(item) = item {
-            // An empty one is the whole file.
-            let first = line(text, item);
-            let last = match item.is_empty() {
-                true => u8::try_from(text.lines().count() - 1).expect("a small file"),
-                false => last(text, first.max(at)),
+        if let Some(item) = self.item {
+            let (first, last) = match item {
+                Begins::File => (0, text.lines().count() - 1),
+                Begins::At(item) => {
+                    let first = line(text, item);
+                    (first, last(text, first))
+                }
             };
             name.extend([3 << 3, 1]);
-            name.extend(field(7, &[first, 0, last, 1]));
+            name.extend(numbers(7, &[first, 0, last, 1]));
         }
-        document.extend(field(2, &name));
+        name
     }
-    document
+}
+
+/// What an indexer knows of a file.
+struct Known {
+    file: String,
+    names: Vec<Placed>,
+    /// Whether it tells the column of each name.
+    columns: bool,
+}
+
+impl Known {
+    fn of(file: &str, text: &str, names: &[Name]) -> Known {
+        Known {
+            file: file.to_owned(),
+            names: names.iter().map(|name| Placed::of(text, name)).collect(),
+            columns: true,
+        }
+    }
+
+    fn written(&self, text: &str) -> Vec<u8> {
+        let mut document = field(1, self.file.as_bytes());
+        for name in &self.names {
+            document.extend(field(2, &name.written(text, self.columns)));
+        }
+        document
+    }
 }
 
 /// What an indexer writes of the program.
 pub(crate) fn scip() -> Vec<u8> {
-    scip_with(&[])
-}
-
-/// What it writes where `names` stand in the program too, on lines that `CODE` has.
-pub(crate) fn scip_with(names: &[Name]) -> Vec<u8> {
-    let mut scip = field(1, b"");
-    scip.extend(field(
-        2,
-        &document(LIB, CODE, &[NAMES, names].concat(), true),
-    ));
-    scip.extend(field(2, &document(TESTS, TEST_CODE, TEST_NAMES, true)));
-    scip
+    let of = [
+        Known::of(LIB, CODE, NAMES).written(CODE),
+        Known::of(TESTS, TEST_CODE, TEST_NAMES).written(TEST_CODE),
+    ];
+    let of = of.iter().flat_map(|document| field(2, document));
+    field(1, b"").into_iter().chain(of).collect()
 }
 
 /// The program in a repository, with the index of its first commit.
@@ -406,6 +494,8 @@ pub(crate) struct Post {
     folder: TempDir,
     /// The file that a change of it changes.
     file: &'static str,
+    /// What an indexer knows of the files as they are now.
+    known: RefCell<Vec<Known>>,
     pub(crate) base: Sha,
     pub(crate) index: Index,
 }
@@ -414,12 +504,15 @@ impl Post {
     pub(crate) fn new() -> Post {
         Post::of(
             &[(LIB, CODE), (TESTS, TEST_CODE), ("callers.toml", RULES)],
-            &scip(),
+            vec![
+                Known::of(LIB, CODE, NAMES),
+                Known::of(TESTS, TEST_CODE, TEST_NAMES),
+            ],
         )
     }
 
-    /// Another program, of `files`, of which an indexer wrote `scip`.
-    fn of(files: &[(&str, &str)], scip: &[u8]) -> Post {
+    /// Another program, of `files`, of which an indexer knows `known`. A change of it changes the first of these.
+    fn of(files: &[(&'static str, &str)], known: Vec<Known>) -> Post {
         let folder = tempfile::tempdir().expect("a folder");
         folder.path().init("main");
         for (file, text) in files {
@@ -430,11 +523,15 @@ impl Post {
             .commit_all("the program")
             .parse()
             .expect("a commit");
-        let index = Index::of(folder.path(), base.clone(), scip, &System::default())
+        let known = RefCell::new(known);
+        let index = known
+            .borrow()
+            .index(folder.path(), &base)
             .expect("an index");
         Post {
             folder,
-            file: LIB,
+            file: files[0].0,
+            known,
             base,
             index,
         }
@@ -453,61 +550,51 @@ impl Post {
         names: &[Name],
         test: &str,
     ) -> Post {
-        Post::told(file, code, names, test, true)
+        Post::of(
+            &[(file, code), (TESTS, test)],
+            vec![Known::of(file, code, names), Known::of(TESTS, test, &[])],
+        )
     }
 
     /// The program of the text `code`, of which the index tells the line of each name and no column.
     pub(crate) fn by_lines(code: &str, names: &[Name]) -> Post {
-        Post::told(LIB, code, names, "", false)
-    }
-
-    fn told(
-        file: &'static str,
-        code: &str,
-        names: &[Name],
-        test: &str,
-        columns: bool,
-    ) -> Post {
-        let mut scip = field(1, b"");
-        scip.extend(field(2, &document(file, code, names, columns)));
-        scip.extend(field(2, &document(TESTS, test, &[], columns)));
-        Post {
-            file,
-            ..Post::of(&[(file, code), (TESTS, test)], &scip)
-        }
+        let known = Known {
+            columns: false,
+            ..Known::of(LIB, code, names)
+        };
+        Post::of(&[(LIB, code), (TESTS, "")], vec![known])
     }
 
     /// A page of the `scripts`, each a file with its text and the names in it, beside a browser's test of the text `test`.
     /// A change of it changes the first.
     pub(crate) fn page(scripts: &[(&'static str, &str, &[Name])], test: &str) -> Post {
         const SPEC: &str = "e2e/page.spec.ts";
-        let mut scip = field(1, b"");
-        let mut files = vec![(SPEC, test)];
-        for (file, text, names) in scripts {
-            scip.extend(field(2, &document(file, text, names, true)));
-            files.push((file, text));
-        }
-        scip.extend(field(2, &document(SPEC, test, &[], true)));
-        let page = Post::of(&files, &scip);
-        Post {
-            file: scripts[0].0,
-            ..page
-        }
+        let texts = scripts.iter().map(|(file, text, _)| (*file, *text));
+        let files: Vec<_> = texts.chain([(SPEC, test)]).collect();
+        let known = scripts
+            .iter()
+            .map(|(file, text, names)| Known::of(file, text, names));
+        let known = known.chain([Known::of(SPEC, test, &[])]).collect();
+        Post::of(&files, known)
     }
 
     /// A commit that no longer tells the entry points.
     pub(crate) fn without_rules(&self) -> Sha {
         std::fs::remove_file(self.folder.path().join("callers.toml")).expect("removed");
-        self.folder
-            .path()
-            .commit_all("no rules")
-            .parse()
-            .expect("a commit")
+        self.commit()
     }
 
     /// What the index of `commit` is, if the indexer wrote `scip` of it.
     pub(crate) fn indexed(&self, commit: &Sha, scip: &[u8]) -> Result<Index, BuildError> {
         Index::of(self.folder.path(), commit.clone(), scip, &System::default())
+    }
+
+    /// The index of `commit`, the last one.
+    pub(crate) fn index_now(&self, commit: &Sha) -> Index {
+        self.known
+            .borrow()
+            .index(self.folder.path(), commit)
+            .expect("an index")
     }
 
     /// The change from `base` to `head`.
@@ -527,6 +614,12 @@ impl Post {
     /// Puts `text` into the file `file`, for the next commit.
     pub(crate) fn write(&self, file: &str, text: &str) {
         write(self.folder.path(), file, text);
+    }
+
+    /// The same, where an indexer finds `names`.
+    pub(crate) fn add(&self, file: &str, text: &str, names: &[Name]) {
+        self.write(file, text);
+        self.known.borrow_mut().push(Known::of(file, text, names));
     }
 
     /// A commit of all that was written.
@@ -549,30 +642,79 @@ impl Post {
 
     /// A commit that puts `new` in the place of each `old` in the program.
     pub(crate) fn change(&self, changes: &[(&str, &str)]) -> Sha {
-        let mut text = self.text();
-        for (old, new) in changes {
-            assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
-            text = text.replace(old, new);
-        }
-        write(self.folder.path(), self.file, &text);
-        self.folder
-            .path()
-            .commit_all("a change")
-            .parse()
-            .expect("a commit")
+        self.change_with(changes, &[])
     }
 
+    /// The same, where `names` stand in the new text beside those whose lines stay.
+    pub(crate) fn change_with(&self, changes: &[(&str, &str)], names: &[Name]) -> Sha {
+        let mut text = self.text();
+        let mut all = self.known.borrow_mut();
+        let known = all.iter_mut().find(|known| known.file == self.file);
+        let known = &mut known.expect("an indexer reads it").names;
+        for (old, new) in changes {
+            assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
+            let begin = text.find(old).expect("it stands there");
+            *known = known
+                .iter()
+                .filter_map(|name| name.clone().after(begin, old, new))
+                .collect();
+            text = text.replace(old, new);
+        }
+        known.extend(names.iter().map(|name| Placed::of(&text, name)));
+        drop(all);
+        self.write(self.file, &text);
+        self.commit()
+    }
+
+    /// What the change from `base` to `head`, the last commit, reaches.
     pub(crate) fn reaches(&self, base: &Sha, head: Sha) -> Reaches {
-        let asked = self.asked(base, &head);
-        self.index
-            .reaches(&asked, &System::default())
+        let before = (*base == self.base).then_some(&self.index);
+        self.index_now(&head)
+            .reaches(&self.asked(base, &head), before, &System::default())
+            .expect("git answers")
+    }
+
+    /// Every way to what the change to `head`, the last commit, changes.
+    pub(crate) fn traces(&self, head: &Sha) -> Traces {
+        self.index_now(head)
+            .traces(
+                &self.asked(&self.base, head),
+                Some(&self.index),
+                &System::default(),
+            )
             .expect("git answers")
     }
 
     /// The names that a change of `changes` changes.
     pub(crate) fn changed(&self, changes: &[(&str, &str)]) -> Vec<Changed> {
-        let head = self.change(changes);
+        self.changed_with(changes, &[])
+    }
+
+    /// The same, where `names` stand in the new text beside those whose lines stay.
+    pub(crate) fn changed_with(
+        &self,
+        changes: &[(&str, &str)],
+        names: &[Name],
+    ) -> Vec<Changed> {
+        let head = self.change_with(changes, names);
         self.reaches(&self.base, head).changed
+    }
+}
+
+/// What an indexer knows of a repository.
+trait Indexer {
+    /// The index that comes of it at `commit`, whose files stand in `folder`.
+    fn index(&self, folder: &Path, commit: &Sha) -> Result<Index, BuildError>;
+}
+
+impl Indexer for Vec<Known> {
+    fn index(&self, folder: &Path, commit: &Sha) -> Result<Index, BuildError> {
+        let mut scip = field(1, b"");
+        for known in self {
+            let text = std::fs::read_to_string(folder.join(&known.file)).expect("a file");
+            scip.extend(field(2, &known.written(&text)));
+        }
+        Index::of(folder, commit.clone(), &scip, &System::default())
     }
 }
 

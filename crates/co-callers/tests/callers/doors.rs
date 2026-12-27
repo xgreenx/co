@@ -446,7 +446,14 @@ fn what_a_change_adds_for_a_librarys_trait_is_an_entry_point() {
         let new = format!(
             "    1;\n}}\n\nimpl {of} for Capped {{\n    fn fill() {{\n        4;\n    }}"
         );
-        let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
+        let changed = Post::plain(code, names, "").changed_with(
+            &[("    1;", &new)],
+            &[(
+                "    fn fill()",
+                &format!("impl#[Capped][{}]fill().", of.trim_end_matches("<N>")),
+                Some("    fn fill()"),
+            )],
+        );
         let fill = changed
             .iter()
             .find(|one| one.name.ends_with("fill"))
@@ -468,7 +475,10 @@ fn what_a_change_adds_to_a_library_for_others_is_an_entry_point() {
     let program_names: &[Name] = &[("fn main()", "main().", Some("fn main()"))];
     let added = |code: &str, names: &[Name], new: &str| {
         let new = format!("    1;\n}}\n\n{new} {{\n    2;");
-        let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
+        let changed = Post::plain(code, names, "").changed_with(
+            &[("    1;", &new)],
+            &[("fn sewn()", "sewn().", Some("fn sewn()"))],
+        );
         let sewn = changed
             .iter()
             .find(|one| one.name == "sewn")

@@ -449,7 +449,7 @@ impl Build<'_> {
             .map_or(Path::new(""), |file| file.as_path())
             .with_file_name(format!("{}.{ENDING}", stem.unwrap_or(&name)));
         let facts = file
-            .text()
+            .text_below(self.folder)
             .and_then(|text| Facts::read(text.as_bytes()).ok())
             .filter(|facts| facts.form == FORM);
         let Some(mut facts) = facts else {
@@ -468,6 +468,7 @@ impl Build<'_> {
                 .map(str::to_owned);
             ours.map(|ours| *file = ours).is_some()
         };
+        facts.files.retain_mut(within);
         facts.left_out.retain_mut(|item| within(&mut item.file));
         facts.finds.retain_mut(|find| within(&mut find.file));
         facts.stored.retain_mut(|of| within(&mut of.file));

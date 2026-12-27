@@ -4,14 +4,14 @@
 
 use crate::{
     Kind,
-    added::{
-        indent,
-        is_public,
-    },
     arguments::Arguments,
     build::{
         Items,
         program,
+    },
+    lines::{
+        indent,
+        is_public,
     },
     scip::Occurrence,
     texts::Texts,

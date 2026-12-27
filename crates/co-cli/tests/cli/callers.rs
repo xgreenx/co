@@ -5,6 +5,7 @@ use std::{
     error::Error,
     ffi::OsString,
     fs,
+    num::TryFromIntError,
     path::PathBuf,
     process::Command,
 };
@@ -58,9 +59,6 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 const GAP: &str = "Many calls are missing: the code was read, not compiled.\n";
 /// What an answer says of an index that `co callers keep` kept.
 const OWN: &str = " that a member made by hand";
-/// What it says of a new function that nothing calls.
-const OPEN: &str =
-    "newer than the index, and no call of it was found in the changed files";
 /// The one file of the clone, before its change.
 const CODE: &str = "fn main() {}\n";
 
@@ -93,7 +91,7 @@ impl World {
     /// Keeps the traces of `pr`, between `items` by their `calls`.
     fn keeps(&self, pr: &str, items: &[String], calls: &[String]) -> Outcome {
         let text = format!(
-            r#"{{"form":1,"head":"{0}","index":"{0}","behind":0,"items":[{1}],"calls":[{2}]}}"#,
+            r#"{{"form":1,"head":"{0}","index":"{0}","items":[{1}],"calls":[{2}]}}"#,
             self.base,
             items.join(","),
             calls.join(",")
@@ -128,12 +126,30 @@ impl World {
         Ok(Home::at(self.folder.path()).state_dir(&id))
     }
 
-    /// Keeps an index with `items` of the base, as the daemon does.
-    fn indexed(&self, items: &str) -> Outcome {
-        let index = format!(
-            r#"{{"commit":"{}","items":[{items}],"traits":[],"used":[],"test_modules":[]}}"#,
-            self.base
-        );
+    /// Commits a function `fresh` after the code, and writes what an indexer finds there to `head.scip`.
+    fn freshened(&self) -> Outcome<String> {
+        let clone = self.folder.path().join("station");
+        let text = format!("{CODE}\nfn fresh() {{\n    1;\n}}\n");
+        fs::write(clone.join("src/main.rs"), text)?;
+        // The fields of a protocol buffer that hold bytes.
+        let field = |of: u8, bytes: &[u8]| -> Result<Vec<u8>, TryFromIntError> {
+            Ok([&[of << 3 | 2, u8::try_from(bytes.len())?], bytes].concat())
+        };
+        let name = [
+            field(1, &[2, 3, 8])?,
+            field(2, b"scip cargo station 1.0.0 fresh().")?,
+            vec![3 << 3, 1],
+            field(7, &[2, 0, 4, 1])?,
+        ];
+        let document = [field(1, b"src/main.rs")?, field(2, &name.concat())?].concat();
+        let scip = [field(1, b"")?, field(2, &document)?].concat();
+        fs::write(self.folder.path().join("head.scip"), scip)?;
+        Ok(clone.commit_all("a function"))
+    }
+
+    /// Keeps an index with `items` of `commit`, as the daemon does.
+    fn indexed(&self, commit: &str, items: &str) -> Outcome {
+        let index = format!(r#"{{"commit":"{}","items":[{items}]}}"#, commit);
         Ok(Shelf::of(&self.state()?, &"acme/station".parse()?)
             .keep(&Index::read(index.as_bytes())?)?)
     }
@@ -159,55 +175,57 @@ fn a_repository_without_rust_is_told_so() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder; or promise an index to a branch
-/// that is older than each.
+/// Breaks: answer by the index of the base; or keep an index by hand where another session reads it, or in the daemon's
+/// folder.
 #[test]
-fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
+fn a_change_is_answered_once_its_head_has_an_index() -> Outcome {
     let world = World::new()?;
-    let clone = world.folder.path().join("station");
-    fs::write(
-        clone.join("src/main.rs"),
-        format!("{CODE}\nfn fresh() {{\n    1;\n}}\n"),
-    )?;
-    clone.commit_all("a function");
-
+    let head = world.freshened()?;
+    let short = &head[..7];
+    let none = format!("no call paths at {short}: it is not built");
     let refused = world.co(&["of"])?;
     assert_eq!(refused.code, Some(1), "{refused}");
-    assert!(refused.stderr.contains("no call paths at"), "{refused}");
+    assert!(refused.stderr.contains(&none), "{refused}");
 
     // An indexer that found nothing writes nothing.
     fs::write(world.folder.path().join("empty.scip"), "")?;
     let kept = world.co(&["keep", "../empty.scip", &world.base])?;
     assert_eq!(kept.code, Some(0), "{kept}");
+    let refused = world.co(&["of"])?;
+    assert!(refused.stderr.contains(&none), "{refused}");
 
+    let kept = world.co(&["keep", "../head.scip", &head])?;
+    assert_eq!(kept.code, Some(0), "{kept}");
     assert!(
         !world.state()?.exists(),
         "nothing is written in the daemon's folder"
     );
-
     let answered = world.co(&["of"])?;
-    let short = &world.base[..7];
-    let expected = format!("fresh: {OPEN}.\nBy the index of {short}{OWN}.\n{GAP}");
+    let expected = format!(
+        "No entry point known for 1: fresh.\nBy the index of {short}{OWN}.\n{GAP}"
+    );
     assert_eq!(answered.stdout, expected, "{answered}");
     let named = world.co(&["of", "--names"])?;
-    let expected =
-        format!("fresh, src/main.rs:3\n  {OPEN}\nBy the index of {short}{OWN}.\n{GAP}");
+    let expected = format!(
+        "fresh, src/main.rs:3\n  no caller known\nBy the index of {short}{OWN}.\n{GAP}"
+    );
     assert_eq!(named.stdout, expected, "{named}");
     let other = world.co_as("local_other", &["of"])?;
-    assert!(other.stderr.contains("no call paths at"), "{other}");
+    assert!(other.stderr.contains(&none), "{other}");
 
-    // The daemon's oldest index is of a commit after this one.
-    let index = format!(
-        r#"{{"commit":"{}","items":[],"traits":[],"used":[],"test_modules":[]}}"#,
-        "c".repeat(40)
-    );
+    // The daemon tried to build it.
+    let missing = Missing {
+        commit: Some(head.parse()?),
+        at: Timestamp::UNIX_EPOCH,
+        why: "it does not compile".to_owned(),
+        tried: Some("1".to_owned()),
+        no_code: false,
+    };
     Shelf::of(&world.state()?, &"acme/station".parse()?)
-        .keep(&Index::read(index.as_bytes())?)?;
-    let older = world.co_as("local_other", &["of"])?;
-    assert!(
-        older.stderr.contains("merge the main branch into it"),
-        "{older}"
-    );
+        .keep_unmade(&head.parse()?, &missing)?;
+    let broken = world.co_as("local_other", &["of"])?;
+    let why = format!("no call paths at {short}: it does not compile");
+    assert!(broken.stderr.contains(&why), "{broken}");
     Ok(())
 }
 
@@ -264,7 +282,17 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
         matches!(by_hand, Some(Answer::NoIndex { .. })),
         "{by_hand:?}"
     );
-    world.indexed("")?;
+    world.indexed(&base, "")?;
+    let by_base = follow()?;
+    assert!(
+        matches!(by_base, Some(Answer::NoIndex { .. })),
+        "{by_base:?}"
+    );
+    world.indexed(
+        &head,
+        r#"{"name":"fresh","at":{"file":"src/main.rs","line":3},"first":3,"last":5,"is_type":false,"test":false,
+        "tested":false,"callers":[]}"#,
+    )?;
     let followed = follow()?;
     let Some(Answer::Reaches(reaches)) = followed else {
         return Err(format!("not followed: {followed:?}").into());
@@ -281,22 +309,15 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
 #[test]
 fn every_trace_is_printed_on_its_own_line() -> Outcome {
     let world = World::new()?;
-    let (clone, pr) = (
-        world.folder.path().join("station"),
-        "https://github.com/acme/station/pull/7",
-    );
-    fs::write(
-        clone.join("src/main.rs"),
-        format!("{CODE}\nfn fresh() {{\n    1;\n}}\n"),
-    )?;
-    let head = clone.commit_all("a function");
-    fs::write(world.folder.path().join("empty.scip"), "")?;
-    world.co(&["keep", "../empty.scip", &world.base])?;
-    let short = &world.base[..7];
+    let pr = "https://github.com/acme/station/pull/7";
+    let head = world.freshened()?;
+    world.co(&["keep", "../head.scip", &head])?;
+    let short = &head[..7];
 
     let answered = world.co(&["traces"])?;
-    let expected =
-        format!("fresh, src/main.rs:3: {OPEN}\nBy the index of {short}{OWN}.\n{GAP}");
+    let expected = format!(
+        "fresh, src/main.rs:3: no entry point known\nBy the index of {short}{OWN}.\n{GAP}"
+    );
     assert_eq!(answered.stdout, expected, "{answered}");
     let other = world.co(&["traces", "--name", "other"])?;
     assert!(
@@ -320,7 +341,7 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     let calls: Vec<String> = calls.collect();
     let place = r#""at":{"file":"src/main.rs","line":3},"body":{"start":3,"end":6}"#;
     let text = format!(
-        r#"{{"form":1,"head":"{head}","index":"{head}","behind":0,"items":[{{"name":"fresh",{place},"changed":true}},{},
+        r#"{{"form":1,"head":"{head}","index":"{head}","items":[{{"name":"fresh",{place},"changed":true}},{},
         {{"name":"main",{place},"entry":{{"kind":"command","name":"go","tested":true}}}}],"calls":[{}]}}"#,
         items.join(","),
         calls.join(",")
@@ -427,10 +448,10 @@ fn the_command_for_the_rest_starts_where_this_one_did() -> Outcome {
     let world = World::new()?;
     let clone = world.folder.path().join("station");
     fs::write(clone.join("src/main.rs"), "fn main() {\n    1;\n}\n")?;
-    clone.commit_all("a longer main");
-    let main = r#"{"name":"main","at":{"file":"src/main.rs","line":1},"first":1,"last":1,"is_type":false,"test":false,
+    let head = clone.commit_all("a longer main");
+    let main = r#"{"name":"main","at":{"file":"src/main.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
         "entry":["command","go"],"tested":true,"callers":[]}"#;
-    world.indexed(main)?;
+    world.indexed(&head, main)?;
     let told = world.co(&["traces", "--since", &world.base, "--most", "0"])?;
     let rest = format!(
         "`co callers traces HEAD --since {} --name 'main' --all`",
@@ -520,14 +541,23 @@ fn a_change_is_counted_from_the_main_branch_that_origin_names() -> Outcome {
             &format!("refs/remotes/origin/{named}"),
         ]);
         fs::write(clone.join("src/more.rs"), "fn more() {}\n")?;
-        clone.commit_all("a function");
+        let head = clone.commit_all("a function");
         let told = world.co(&["uses"])?;
         assert!(told.stdout.contains("\"src/more.rs\""), "{branch}: {told}");
-        // Without an index each of these names the commit that it counts from.
-        for asks in ["of", "traces"] {
-            let told = world.co(&[asks])?;
-            let from = format!("no call paths at {}", &world.base[..7]);
-            assert!(told.stderr.contains(&from), "{branch}, {asks}: {told}");
+        let item = |name: &str, file: &str| {
+            format!(
+                r#"{{"name":"{name}","at":{{"file":"src/{file}.rs","line":1}},"first":1,"last":1,"is_type":false,
+                "test":false,"tested":false,"callers":[]}}"#
+            )
+        };
+        world.indexed(
+            &head,
+            &[item("main", "main"), item("more", "more")].join(","),
+        )?;
+        for asks in [&["of", "--names"][..], &["traces"]] {
+            let told = world.co(asks)?.stdout;
+            assert!(told.starts_with("more, src/more.rs:1"), "{branch}: {told}");
+            assert!(!told.contains("main.rs"), "{branch}, {asks:?}: {told}");
         }
     }
     Ok(())

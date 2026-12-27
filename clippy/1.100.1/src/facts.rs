@@ -293,6 +293,7 @@ impl<'tcx> Reads<'tcx> for TyCtxt<'tcx> {
             finds,
             stored: self.stored(),
             runs: written.runs,
+            files: written.files,
             items,
         };
         let path = self.output_filenames(()).with_extension(ENDING);

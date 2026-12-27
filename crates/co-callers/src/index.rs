@@ -29,12 +29,9 @@ pub struct Index {
     pub(crate) commit: Sha,
     /// Each function, constant and type, by its file and line.
     pub(crate) items: Vec<Item>,
-    /// The traits whose types are entry points, with what they are: a change may add one.
-    pub(crate) traits: Vec<(String, Kind)>,
-    /// The folder of each crate that holds a program or that one of the repository uses.
-    pub(crate) used: BTreeSet<String>,
-    /// The files of the modules that are compiled for tests alone, without their ending.
-    pub(crate) test_modules: BTreeSet<String>,
+    /// The files whose code the compiler read; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) files: Option<BTreeSet<String>>,
     /// What is missing from it wherever a change stands, a sentence each.
     #[serde(default)]
     pub(crate) gaps: Vec<String>,
@@ -94,8 +91,6 @@ pub(crate) enum How {
     Named,
     /// By the trait it belongs to, so that another type may be meant.
     Trait,
-    /// By a bare word: one on a new line, which the index has not read, or one that several items bear.
-    Word,
     /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
     Type,
 }
@@ -104,7 +99,7 @@ impl How {
     /// How far the caller stands from the item.
     pub(crate) fn steps(self) -> u32 {
         match self {
-            How::Named | How::Trait | How::Word => 1,
+            How::Named | How::Trait => 1,
             How::Type => 3,
         }
     }
@@ -154,10 +149,8 @@ impl Index {
                 known.cut();
             }
         }
-        self.traits.iter_mut().for_each(|(name, _)| name.cut());
         self.gaps.iter_mut().for_each(Cut::cut);
-        self.used = self.used.into_iter().map(cut).collect();
-        self.test_modules = self.test_modules.into_iter().map(cut).collect();
+        self.files = self.files.map(|files| files.into_iter().map(cut).collect());
         self.outside = self.outside.map(|outside| {
             let outside = outside.into_iter();
             outside

@@ -83,6 +83,8 @@ use uses::{
 
 /// The file in the folder of a build that is held while it goes on.
 pub(crate) const LOCK: &str = "lock";
+/// Why a commit has no index that nobody tried to build.
+const NOT_YET: &str = "it is not built: the head of an open request of ours is, within minutes of its push, a draft's too";
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
 
@@ -300,21 +302,19 @@ impl Here {
         Ok((base, head))
     }
 
-    /// Why nobody can say who calls what changed since `base`: the daemon's reason, where it knows one.
-    fn no_index(&self, base: &Sha, ctx: &Context<'_>) -> Result<Refusal, Refusal> {
+    /// Why nobody can say who calls what changed at `head`: the daemon's reason, where it knows one.
+    fn no_index(&self, head: &Sha, ctx: &Context<'_>) -> Result<Refusal, Refusal> {
         let daemon = Shelf::of(&ctx.company.state_dir()?, &self.repo);
-        let why = match daemon.why()? {
+        let why = match daemon.why(head)? {
             Some(Why::NoCode) => {
                 return Ok(Refusal::new(format!("co callers: {}", Why::NoCode)));
             }
             Some(why) => why.to_string(),
-            None => {
-                "the daemon makes one within minutes of the first open request".to_owned()
-            }
+            None => NOT_YET.to_owned(),
         };
         Ok(Refusal::new(format!(
             "co callers: no call paths at {}: {why}",
-            base.short_sha()
+            head.short_sha()
         )))
     }
 
@@ -355,7 +355,7 @@ impl OfArgs {
             }
             .to_string());
         }
-        Err(here.no_index(&asked.base, ctx)?)
+        Err(here.no_index(&asked.head, ctx)?)
     }
 }
 
@@ -471,7 +471,6 @@ impl fmt::Display for Told<'_> {
         By {
             index: &self.reaches.index,
             source: self.reaches.source,
-            behind: self.reaches.behind,
             gaps: &self.reaches.gaps,
         }
         .fmt(f)
@@ -483,8 +482,6 @@ struct By<'i> {
     /// The commit whose index served.
     index: &'i Sha,
     source: Source,
-    /// How many commits before the change's base it is.
-    behind: u32,
     /// What is missing from it, a sentence each.
     gaps: &'i [String],
 }
@@ -497,17 +494,7 @@ impl fmt::Display for By<'_> {
                 format!("{} that a member made by hand", self.index.short_sha())
             }
         };
-        match self.behind {
-            0 => writeln!(f, "By the index of {index}."),
-            1 => writeln!(
-                f,
-                "By the index of {index}, one commit before its base: a call added since is missing."
-            ),
-            behind => writeln!(
-                f,
-                "By the index of {index}, {behind} commits before its base: calls added since are missing."
-            ),
-        }?;
+        writeln!(f, "By the index of {index}.")?;
         self.gaps.iter().try_for_each(|gap| writeln!(f, "{gap}"))
     }
 }
@@ -566,9 +553,6 @@ impl Told<'_> {
             .filter(|changed| changed.ways.is_empty());
         let (off, unreached): (Vec<&Changed>, Vec<&Changed>) =
             unreached.partition(|changed| changed.off);
-        let (open, unreached): (Vec<&Changed>, Vec<&Changed>) = unreached
-            .into_iter()
-            .partition(|changed| changed.open_end.is_some());
         for (what, changed) in [
             ("No entry point known for", unreached),
             (
@@ -583,9 +567,6 @@ impl Told<'_> {
             if !names.is_empty() {
                 writeln!(f, "{what} {}: {}.", names.len(), names.join(", "))?;
             }
-        }
-        for changed in open {
-            writeln!(f, "{}: {}.", changed.name, NoWay::of(changed))?;
         }
         Ok(())
     }
@@ -621,9 +602,6 @@ impl Told<'_> {
                 f,
                 "  not compiled where the index was made, so its callers are not known"
             );
-        }
-        if changed.ways.is_empty() && changed.open_end.is_some() {
-            return writeln!(f, "  {}", NoWay::of(changed));
         }
         if changed.ways.is_empty() {
             let what = if changed.callers.is_empty() {
@@ -675,38 +653,6 @@ impl Told<'_> {
         match changed.ways.len().saturating_sub(self.most) {
             0 => Ok(()),
             more => writeln!(f, "  and {more} longer ways"),
-        }
-    }
-}
-
-/// Why the changed name `name` has no trace.
-struct NoWay<'c> {
-    name: &'c str,
-    /// The name, itself or one above it, that the index does not hold and that nothing was found to call.
-    open_end: Option<&'c str>,
-}
-
-impl<'c> NoWay<'c> {
-    fn of(changed: &'c Changed) -> NoWay<'c> {
-        NoWay {
-            name: &changed.name,
-            open_end: changed.open_end.as_deref(),
-        }
-    }
-}
-
-impl fmt::Display for NoWay<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.open_end {
-            None => f.write_str("no entry point known"),
-            Some(name) if name == self.name => f.write_str(
-                "newer than the index, and no call of it was found in the changed files",
-            ),
-            Some(name) => write!(
-                f,
-                "no entry point known, since `{name}` above it is newer than the index and no call of that was found in \
-                 the changed files"
-            ),
         }
     }
 }

@@ -55,7 +55,6 @@ impl Starting<'_> {
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
-            without: BTreeMap::new(),
         })
     }
 }

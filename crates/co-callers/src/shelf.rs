@@ -67,8 +67,7 @@ use std::{
 const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 /// How many bytes they may take together; the newest stays whatever it takes.
 const MOST: u64 = 256 * 1024 * 1024;
-/// How many commits before a change's base an index may be. Later lines are told by git, but calls that were added
-/// since are missing.
+/// How many commits before a change's base the index may be that its lints are compared with.
 const BEHIND: &str = "--max-count=4000";
 /// How long git may take to list them.
 const GIT: Duration = Duration::from_secs(10);
@@ -78,9 +77,6 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The file that says why no newer index is there.
 const MISSING: &str = "missing.json";
-/// Why a branch is not followed that left main before the oldest index: none of so old a commit is made any more.
-const OLDER: &str =
-    "the branch left the main one before the oldest index; merge the main branch into it";
 /// Why the lints of Rust compare a head with nothing.
 const NO_BASE: &str = "no commit before the branch has an index to compare it with";
 /// The folder where a program before this one kept an index of each branch.
@@ -107,7 +103,7 @@ pub struct Missing {
     pub no_code: bool,
 }
 
-/// Why a commit is followed by no index.
+/// Why a commit has no index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
     /// The repository holds no code that an index is made of: nobody has to do anything.
@@ -264,13 +260,14 @@ impl Shelf {
         self.folder.join(MISSING).read_missing()
     }
 
-    /// Why a commit is followed by none of these indexes: it is older than each, or the reason that there is none. None
-    /// where nobody tried yet.
-    pub fn why(&self) -> Result<Option<Why>, ShelfError> {
-        if !self.is_empty()? {
-            return Ok(Some(Why::Hindered(OLDER.to_owned())));
-        }
-        Ok(self.missing()?.map(|missing| match missing.no_code {
+    /// Why `commit` has no index: the reason of its own build, or that of the whole repository. None where nobody tried yet.
+    pub fn why(&self, commit: &Sha) -> Result<Option<Why>, ShelfError> {
+        let of_all = |missing: &Missing| missing.commit.is_none() || missing.no_code;
+        let missing = match self.unmade(commit)? {
+            None => self.missing()?.filter(of_all),
+            own => own,
+        };
+        Ok(missing.map(|missing| match missing.no_code {
             true => Why::NoCode,
             false => Why::Hindered(missing.why),
         }))
@@ -306,17 +303,20 @@ impl Shelf {
         Ok(())
     }
 
-    /// What `asked` reaches, by the index of its head, else of its base or of the nearest commit before that has one.
+    /// What `asked` reaches, by the index of its head.
     pub fn reaches(
         &self,
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Answer, ShelfError> {
-        Ok(match self.nearest(asked, runner)? {
-            Some(index) => Answer::Reaches(index.reaches(asked, runner)?),
+        let before = self.read(&asked.base)?;
+        Ok(match self.read(&asked.head)? {
+            Some(index) => {
+                Answer::Reaches(index.reaches(asked, before.as_ref(), runner)?)
+            }
             None => Answer::NoIndex {
-                base: asked.base.clone(),
-                why: self.why()?,
+                head: asked.head.clone(),
+                why: self.why(&asked.head)?,
             },
         })
     }
@@ -327,8 +327,11 @@ impl Shelf {
         asked: &Asked<'_>,
         runner: &dyn CommandRunner,
     ) -> Result<Option<Traces>, ShelfError> {
-        let index = self.nearest(asked, runner)?;
-        Ok(index.map(|index| index.traces(asked, runner)).transpose()?)
+        let Some(index) = self.read(&asked.head)? else {
+            return Ok(None);
+        };
+        let before = self.read(&asked.base)?;
+        Ok(Some(index.traces(asked, before.as_ref(), runner)?))
     }
 
     /// What the change of `asked` to the files `touched` brings by the lints of Rust.
@@ -357,19 +360,6 @@ impl Shelf {
             Some(finds)
         });
         Ok(finds.map_or_else(|| Brought::Never(NO_BASE.to_owned()), Brought::Finds))
-    }
-
-    fn nearest(
-        &self,
-        asked: &Asked<'_>,
-        runner: &dyn CommandRunner,
-    ) -> Result<Option<Index>, ShelfError> {
-        for commit in [&asked.head, &asked.base] {
-            if let Some(index) = self.read(commit)? {
-                return Ok(Some(index));
-            }
-        }
-        self.before(asked, runner)
     }
 
     /// The index of the nearest commit before the base that has one.

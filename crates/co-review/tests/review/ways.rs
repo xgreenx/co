@@ -165,7 +165,6 @@ pub(crate) fn index(ways: Vec<Way>) -> Index {
         index: commit_id(HEAD),
         source: Source::Run,
         gaps: Vec::new(),
-        behind: 0,
         changed: vec![Changed {
             name: "net::go".to_owned(),
             new: false,
@@ -175,7 +174,6 @@ pub(crate) fn index(ways: Vec<Way>) -> Index {
             callers: Vec::new(),
             above: ways.len(),
             ways,
-            open_end: None,
         }],
     }))
 }
@@ -275,15 +273,15 @@ fn an_answered_way_stays_answered_while_the_code_on_it_moves() -> Outcome {
 #[test]
 fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
     let case = Case::of_ways()?;
-    let base = commit_id(LATER);
+    let head = commit_id(LATER);
     let none = |why: Option<Why>| {
         Index(Answer::NoIndex {
-            base: base.clone(),
+            head: head.clone(),
             why,
         })
     };
     let said = case.follow(&none(None), None)?;
-    assert!(said.contains(&format!("no index at {base} yet")), "{said}");
+    assert!(said.contains(&format!("no index at {head} yet")), "{said}");
     let said = case.follow(&none(Some(Why::NoCode)), None)?;
     assert!(
         !said.contains("index") && !said.contains("call paths"),
@@ -400,13 +398,11 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
         callers: Vec::new(),
         above: ways.len(),
         ways: ways.to_vec(),
-        open_end: None,
     });
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
         source: Source::Run,
         gaps: Vec::new(),
-        behind: 0,
         changed: changed.collect(),
     }))
 }
