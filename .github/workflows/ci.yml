@@ -59,6 +59,8 @@ jobs:
             os: ubuntu-24.04-arm
             run: |
               cargo "+$NIGHTLY" fmt --all -- --check
+              # The clippy is a workspace of its own.
+              (cd clippy/1.100.1 && cargo "+$NIGHTLY" fmt -- --check)
               # By our clippy, which refuses a free function that belongs on a type too.
               clippy/check.sh 1.100.1 --locked --all-targets
               # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
