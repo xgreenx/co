@@ -191,6 +191,11 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
     let confirmed = |by: &str| {
         format!(r#"{{"v":1,"kind":"confirmed","id":"P-0001","by":"{by}","at":"{AT}"}}"#)
     };
+    let agreed = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"agreed","source":".tasks/T-0001/intake.md:1","by":"{by}","at":"{AT}"}}"#
+        )
+    };
     let corrected = format!(
         r#"{{"v":1,"kind":"corrected","id":"P-0001","at":"{AT}","said":"2026-12-17T10:00Z"}}"#
     );
@@ -213,6 +218,8 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         ("developer", "decisions", confirmed("manager"), false),
         ("developer", "decisions", confirmed("developer"), false),
         ("team-lead", "decisions", confirmed("team-lead"), true),
+        ("developer", "decisions", agreed("developer"), false),
+        ("team-lead", "decisions", agreed("team-lead"), true),
         ("team-lead", "decisions", corrected.clone(), false),
         ("manager", "decisions", corrected, true),
         ("developer", "staff", hired.clone(), false),

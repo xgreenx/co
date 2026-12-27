@@ -71,6 +71,7 @@ use co_messages::{
     envelope::{
         InboxAsk,
         InboxRoute,
+        Outgoing,
         Received,
     },
     messages::room::Room,
@@ -303,6 +304,16 @@ impl Command for LedgerArgs {
                 }
                 Ok(printed)
             };
+        // Sends each notice, none from a copy of the store, and says how each went.
+        let told = |notices: Vec<Outgoing>| -> String {
+            let notices = notices.iter().filter(|_| company.copy_folder().is_none());
+            notices
+                .map(|notice| match company.deliver(notice) {
+                    Ok(sent) => format!("told: {sent}\n"),
+                    Err(error) => format!("not told: {}: {error}\n", notice.address),
+                })
+                .collect()
+        };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
                 let recorded =
@@ -315,16 +326,7 @@ impl Command for LedgerArgs {
                     };
                 let mut printed = recorded.to_string();
                 printed.push_str(&built(recorded.planned.as_ref())?);
-                let notices = match company.copy_folder() {
-                    Some(_) => Vec::new(),
-                    None => recorded.notices(),
-                };
-                for notice in notices {
-                    printed.push_str(&match company.deliver(&notice) {
-                        Ok(sent) => format!("told: {sent}\n"),
-                        Err(error) => format!("not told: {}: {error}\n", notice.address),
-                    });
-                }
+                printed.push_str(&told(recorded.notices()));
                 printed
             }
             LedgerArgs::Decision(DecisionCommand::Work(work)) => {
@@ -334,7 +336,10 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::Confirm(confirm)) => {
                 confirm.run(&writes()?)?
             }
-            LedgerArgs::Decision(DecisionCommand::None(none)) => none.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::None(none)) => {
+                let called = none.run(&writes()?)?;
+                format!("{called}{}", told(called.notice().into_iter().collect()))
+            }
             LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
             LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,

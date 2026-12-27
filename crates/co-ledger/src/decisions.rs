@@ -40,6 +40,7 @@ pub use page::{
 pub use plain::{
     Because,
     BecauseError,
+    Mark,
 };
 pub use point::{
     Part,
@@ -312,8 +313,10 @@ pub struct Ledger {
     /// Each decision that asks for nothing to be built and waits for a second person to confirm it: who said so, none
     /// where a line written before the recorder was kept says so.
     nothing: BTreeMap<DecisionId, Option<String>>,
-    /// The lines of the owner's words that hold no decision, each with why; the last word on a line counts.
-    plain: BTreeMap<Source, Because>,
+    /// The lines of the owner's words that somebody said hold no decision; the last word on a line counts.
+    plain: BTreeMap<Source, Mark>,
+    /// Those of `plain` that a second person confirmed.
+    agreed: BTreeSet<Source>,
 }
 
 /// A line of the decisions log.
@@ -369,6 +372,8 @@ enum Row {
         by: String,
         at: At,
     },
+    /// That the line `source` of the owner's words holds no decision, confirmed by a second person.
+    Agreed { source: Source, by: String, at: At },
     /// Decision `id` over, because its event happened or it fell away.
     Ended {
         id: DecisionId,
@@ -500,7 +505,8 @@ impl FromStr for Ledger {
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
         let mut told: BTreeMap<DecisionId, Told> = BTreeMap::new();
         let mut nothing: BTreeMap<DecisionId, Option<String>> = BTreeMap::new();
-        let mut plain: BTreeMap<Source, Because> = BTreeMap::new();
+        let mut plain: BTreeMap<Source, Mark> = BTreeMap::new();
+        let mut agreed: BTreeSet<Source> = BTreeSet::new();
         let mut lines = 0;
         for Line { row, .. } in Line::rows(log)? {
             lines += 1;
@@ -560,9 +566,16 @@ impl FromStr for Ledger {
                     nothing.remove(&id);
                 }
                 Row::Plain {
-                    source, because, ..
+                    source,
+                    because,
+                    by,
+                    ..
                 } => {
-                    plain.insert(source, because);
+                    agreed.remove(&source);
+                    plain.insert(source, Mark { because, by });
+                }
+                Row::Agreed { source, .. } => {
+                    agreed.insert(source);
                 }
                 Row::Ended { id, why, .. } => {
                     ended.insert(id, why);
@@ -606,6 +619,7 @@ impl FromStr for Ledger {
             lines,
             nothing,
             plain,
+            agreed,
         })
     }
 }
@@ -880,14 +894,14 @@ impl Ledger {
         })
     }
 
-    /// The lines of `sayings`, the owner's words in the intake of `task`, that hold no decision and that nobody said why:
-    /// no decision cites the line or has its words there, and no line of the log calls it plain.
+    /// The lines of `sayings`, the owner's words in the intake of `task`, that hold no decision and that two people did
+    /// not call plain: no decision cites the line or has its words there, and a mark waits for its second person.
     pub fn undecided<'s>(&self, task: &str, sayings: &'s [Saying]) -> Vec<&'s Saying> {
         let every = self.every();
         let held: BTreeSet<&Source> = every
             .values()
             .map(|d| &d.source)
-            .chain(self.plain.keys())
+            .chain(&self.agreed)
             .collect();
         let worded: BTreeSet<usize> = every
             .values()
@@ -913,10 +927,12 @@ impl Ledger {
         because: Because,
         signature: Signature<'_>,
     ) -> Result<Line, Refusal> {
-        if let Some(decision) = self.every().values().find(|d| d.source == source) {
-            return Err(Refusal::new(format!("{source} holds {}", decision.id)));
-        }
-        if self.plain.get(&source) == Some(&because) {
+        self.uncited(&source)?;
+        if self
+            .plain
+            .get(&source)
+            .is_some_and(|mark| mark.because == because)
+        {
             return Err(Refusal::new(format!("{source} is {because} already")));
         }
         if let Because::Confirms(id) = &because {
@@ -927,6 +943,64 @@ impl Ledger {
             row: Row::Plain {
                 source,
                 because,
+                by: signature.by.to_owned(),
+                at: signature.at,
+            },
+        })
+    }
+
+    /// The word that the line `source` holds no decision, while it waits for a second person to confirm it.
+    pub fn mark(&self, source: &Source) -> Option<&Mark> {
+        self.plain
+            .get(source)
+            .filter(|_| !self.agreed.contains(source))
+    }
+
+    /// The decision that `mark`, on a line of `task`, says the line confirms, for the members of `task` to read beside
+    /// it; none where it names none, or one that holds for another task alone, whose members may be the only ones to
+    /// read it.
+    pub fn beside(&self, mark: &Mark, task: &str) -> Option<&Decision> {
+        let Because::Confirms(id) = mark.because else {
+            return None;
+        };
+        self.recorded(id)
+            .filter(|decision| decision.reaches_only().is_none_or(|only| only == task))
+    }
+
+    /// The word that the line `source` holds no decision. Refused where a decision cites the line, or where no word on
+    /// it waits for a second person.
+    pub fn waiting(&self, source: &Source) -> Result<&Mark, Refusal> {
+        self.uncited(source)?;
+        self.mark(source).ok_or_else(|| {
+            Refusal::new(format!(
+                "{source} waits for no confirmation: nobody said that it holds no decision, or somebody confirmed it \
+                 already"
+            ))
+        })
+    }
+
+    /// Refused where a decision cites the line `source`.
+    fn uncited(&self, source: &Source) -> Result<(), Refusal> {
+        match self.every().values().find(|d| d.source == *source) {
+            Some(decision) => {
+                Err(Refusal::new(format!("{source} holds {}", decision.id)))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// The line that confirms, signed `signature`, that the line `source` of the owner's words holds no decision.
+    /// Refused as [`Ledger::waiting`] is.
+    pub fn agree(
+        &self,
+        source: &Source,
+        signature: Signature<'_>,
+    ) -> Result<Line, Refusal> {
+        self.waiting(source)?;
+        Ok(Line {
+            v: Version,
+            row: Row::Agreed {
+                source: source.clone(),
                 by: signature.by.to_owned(),
                 at: signature.at,
             },
