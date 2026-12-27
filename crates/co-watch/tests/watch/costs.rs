@@ -128,6 +128,7 @@ use co_watch::{
     },
     event::GitHubEvent,
     gripes::TopGripes,
+    headchecks::HeadChecks,
     hook::Kind,
     lastmerge::{
         LastMerge,
@@ -568,6 +569,7 @@ impl Company {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         }])
     }
 
@@ -670,6 +672,10 @@ impl Company {
             staff,
             store: Arc::clone(self.desk.store.reading()),
             sends: self.desk.duties.sends.clone(),
+            checks: Arc::new(HeadChecks::of(
+                Arc::clone(&self.github),
+                Arc::clone(&self.desk.room),
+            )),
             carry: self.desk.carry(&self.github),
             github: Arc::clone(&self.github),
             settings: configured(config, StaffLimits::default()),

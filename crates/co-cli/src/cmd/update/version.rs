@@ -149,11 +149,12 @@ pub struct VersionArgs {
     #[arg(long, value_name = "WHY")]
     pub seen: Option<String>,
     /// With `next`: what you did about what stopped it, a note on what a company has to do, a trial that failed or a way
-    /// back. It is kept, and `next` goes on past it.
+    /// back. It is kept, and `next` goes on past it: in the daemon where that brings the versions, unless `--row`
+    /// is given.
     #[arg(long, value_name = "WHAT", conflicts_with = "seen")]
     pub done: Option<String>,
     /// With `next`: try the version again that a failed trial or a way back left, once what stopped it is mended elsewhere.
-    /// `--done` beside it answers a note of that version.
+    /// `--done` beside it answers a note of that version. It goes on where `--done` does.
     #[arg(long, conflicts_with = "seen")]
     pub again: bool,
     /// With `next`, as the daemon calls it: an open request is left to the daemon, which merges it, and how far this call

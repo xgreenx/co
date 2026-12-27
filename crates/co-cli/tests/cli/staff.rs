@@ -239,6 +239,7 @@ impl Hall {
             feature: Some(Touches(Vec::new())),
             features: None,
             split_file: None,
+            asked: Vec::new(),
         }
     }
 

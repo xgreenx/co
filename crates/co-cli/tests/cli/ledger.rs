@@ -38,6 +38,7 @@ use co_cli::cmd::{
             DecisionEnd,
             DecisionFix,
             DecisionList,
+            DecisionNone,
             DecisionShow,
             DecisionSort,
             DecisionWork,
@@ -63,6 +64,7 @@ use co_cli::cmd::{
     },
 };
 use co_core::{
+    Assigned,
     At,
     Blocker,
     Body,
@@ -528,6 +530,7 @@ fn decision(words: &str) -> DecisionAdd {
         feature: Some(Touches(Vec::new())),
         features: None,
         split_file: None,
+        asked: Vec::new(),
     }
 }
 
@@ -790,12 +793,18 @@ fn a_decision_on_a_feature_no_row_builds_says_so() -> Outcome {
         feature: Some(format!("{}/Files", desk.task).parse()?),
         features: None,
         split_file: None,
+        asked: Vec::new(),
     };
     let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
     let line = line.replace(&id.to_string(), &built.decision.id.to_string());
+    let id = built.decision.id;
     assert_eq!(
         worked.to_string(),
-        format!("{}: recorded\n{line}", built.decision.id)
+        format!(
+            "{id}: recorded\n{id}.2 {}/Files: no words of the owner named\nNo point takes up these words of {OWNER}: give \
+             each to a feature with --asked, or to a feature of its own.\n> Talk about the pictures\n{line}",
+            desk.task
+        )
     );
     Ok(())
 }
@@ -820,6 +829,7 @@ fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
             feature: None,
             features: desk.asks_for(task, row)?.features,
             split_file: None,
+            asked: Vec::new(),
         };
         Ok(desk.by(key, |pen| work.run(pen, || MAIN.parse())))
     };
@@ -863,7 +873,8 @@ fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell nobody of a decision that asks for nothing to be built, or tell the lead of one with no task.
+/// Breaks: tell nobody of a decision that asks for nothing to be built, ring the lead for it, or tell the lead of one with
+/// no task.
 #[test]
 fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     let desk = Desk::open();
@@ -874,6 +885,12 @@ fn a_decision_that_asks_for_nothing_goes_to_its_tasks_lead() -> Outcome {
     };
     let recorded = desk.recorded("manager", none)?;
     assert_eq!(recorded.lead.as_deref(), Some("local_team-lead"));
+    let told = recorded.notices();
+    let told: Vec<_> = told
+        .iter()
+        .map(|told| (told.address.as_str(), told.kind))
+        .collect();
+    assert_eq!(told, [("local_team-lead", Kind::Notice)], "it rings nobody");
     let wider = desk.recorded("manager", decision("Be briefer"))?;
     assert_eq!(wider.lead, None);
     let some = desk.recorded("manager", desk.touching("Talk")?)?;
@@ -921,6 +938,7 @@ fn nothing_to_build_waits_for_a_second_person() -> Outcome {
         feature: Some(feature.parse().expect("features")),
         features: None,
         split_file: None,
+        asked: Vec::new(),
     };
     desk.by("team-lead", |pen| work("none").run(pen, || MAIN.parse()))?;
     let own = confirm("team-lead", later)
@@ -1187,6 +1205,57 @@ fn only_the_manager_corrects_when_a_decision_was_said() -> Outcome {
         [format!(
             r#"{{"v": 1, "kind": "corrected", "at": "{NOW}", "id": "P-0001", "said": "2026-11-25T09:30Z"}}"#
         )]
+    );
+    Ok(())
+}
+
+/// Only the manager says why a line of the owner's words holds no decision, and only of a line of a task's intake that
+/// quotes him: a line of somebody else, one past the end of the file and a place outside the store are refused, and
+/// none of these writes a row. Breaks: let any member mark a line; or take a line that quotes nobody.
+#[test]
+fn only_the_manager_says_why_a_line_of_the_owner_holds_no_decision() -> Outcome {
+    let desk = Desk::open();
+    let intake = format!(
+        "- **{OWNER}, 2026-11-26, chat:** \"Can it wait?\"\n- **dev-1, 2026-11-26, chat:** \"It can.\"\n"
+    );
+    fs::write(
+        desk.folder.root().join(&desk.task).join("intake.md"),
+        intake,
+    )?;
+    let line = |line: usize| format!(".tasks/{}/intake.md:{line}", desk.task);
+    let none = |source: &str| -> Result<DecisionNone, Box<dyn Error>> {
+        Ok(DecisionNone {
+            source: source.parse()?,
+            because: "question".parse()?,
+        })
+    };
+    let run = |key: &str, none: DecisionNone| {
+        desk.by(key, |pen| none.run(pen))
+            .map_err(|refusal| refusal.to_string())
+    };
+    assert_eq!(
+        run("developer", none(&line(1))?),
+        Err("the decision ledger belongs to the manager".to_owned())
+    );
+    for source in [line(2), line(3), "chat:1".to_owned()] {
+        assert_eq!(
+            run("manager", none(&source)?),
+            Err(format!(
+                "{source} is no line of a task's intake that quotes {OWNER}"
+            ))
+        );
+    }
+    assert_eq!(desk.log("decisions")?, String::new());
+
+    assert_eq!(
+        run("manager", none(&line(1))?),
+        Ok(format!("{}: question: it holds no decision\n", line(1)))
+    );
+    let log = desk.log("decisions")?;
+    let rows: Vec<&str> = log.lines().collect();
+    assert!(
+        matches!(rows.as_slice(), [row] if row.contains(r#""kind": "plain""#)),
+        "{log}"
     );
     Ok(())
 }
@@ -2400,41 +2469,86 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
     Ok(())
 }
 
-/// A decision that replaces another wakes the owners of the open rows the old one held for, whomever the new one is
-/// for; one that replaces none wakes nobody. Break: wake the owners of the new one's rows, and who still works by the
-/// old rule sleeps on.
+/// A decision that replaces another tells the owners of the open rows the old one held for that it is over, where the new
+/// one holds for no row of theirs; the others read the new one among their new decisions. It rings nobody. Breaks: tell
+/// every owner under the old one, and who the new one holds for hears it twice; tell none, and who still works by the old
+/// rule never hears; send it as a prompt; look at the old one's task alone, and who the new one holds for by another task
+/// hears that it holds for others; tell the manager who records it.
 #[test]
-fn a_replacing_decision_wakes_the_owners_of_the_rows_under_the_old_one() -> Outcome {
+fn a_replacing_decision_tells_whom_it_no_longer_holds_for_and_rings_nobody() -> Outcome {
     let desk = Desk::open();
-    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), ROWS)?;
+    let manager = session("local_manager");
+    let on = |role: &str| Assigned {
+        role: role.to_owned(),
+        member: format!("local_{role}"),
+        name: format!("dry-{role}"),
+        repo: None,
+        reviews: String::new(),
+    };
+    desk.folder
+        .append(&desk.task, &manager, on("manager").into(), None)?;
+    let rows = format!("{ROWS}| **D.** the key | dry-manager | acme/widgets | open |\n");
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), rows)?;
+    let garden = desk.folder.create("The garden", &manager).id;
+    let repos = ReposAdded {
+        repos: vec!["acme/garden".to_owned()],
+    };
+    for body in [on("developer").into(), repos.into()] {
+        desk.folder.append(&garden, &manager, body, None)?;
+    }
+    fs::write(desk.folder.root().join(&garden).join("plan.md"), ROWS)?;
+    let its_repo = || reach("acme/garden", None, "replaced");
+    let company = || reach("company", None, "replaced");
+    let task = |rows| reach(&desk.task, Some(rows), "task");
+    let other = || reach("acme/other", None, "replaced");
     let cases = [
+        (task("A"), company(), vec![]),
+        (task("A"), task("all"), vec![]),
+        (task("A"), task("A"), vec![]),
+        (task("A"), task("B"), vec!["local_developer"]),
+        (task("all"), task("A"), vec!["local_architect"]),
         (
-            reach(&desk.task, Some("A"), "rows"),
-            vec!["local_developer"],
-        ),
-        (
-            reach(&desk.task, Some("all"), "task"),
+            task("all"),
+            other(),
             vec!["local_architect", "local_developer"],
         ),
-        (reach("company", None, "replaced"), Vec::new()),
+        (task("A"), reach(&garden, Some("A"), "task"), vec![]),
+        (
+            task("A"),
+            reach(&garden, Some("B"), "task"),
+            vec!["local_developer"],
+        ),
+        (task("all"), its_repo(), vec!["local_architect"]),
+        (company(), task("A"), vec![]),
     ];
-    for (held, owners) in cases {
+    for (before, now, released) in cases {
         let old = desk.recorded(
             "manager",
             DecisionAdd {
-                reach: held,
+                reach: before,
                 ..decision("w")
             },
         )?;
-        assert_eq!(old.woken, [""; 0]);
+        assert_eq!(old.notices(), []);
+        let old = old.decision.id;
         let add = DecisionAdd {
-            reach: reach("company", None, "replaced"),
-            replaces: Some(old.decision.id.to_string().parse()?),
+            reach: now,
+            replaces: Some(old.to_string().parse()?),
             ..decision("w")
         };
-        let mut woken = desk.recorded("manager", add)?.woken;
-        woken.sort();
-        assert_eq!(woken, owners);
+        let new = desk.recorded("manager", add)?;
+        let mut told = new.notices();
+        told.sort_by(|a, b| a.address.cmp(&b.address));
+        let whom: Vec<&str> = told.iter().map(|told| told.address.as_str()).collect();
+        assert_eq!(whom, released, "{old}");
+        for told in &told {
+            assert_eq!(told.kind, Kind::Notice);
+            assert!(
+                told.text.starts_with(&format!("{old} held")),
+                "{}",
+                told.text
+            );
+        }
     }
     let unknown = DecisionAdd {
         reach: reach(&desk.task, Some("Z"), "rows"),
@@ -2628,5 +2742,59 @@ fn a_decision_shows_whole() -> Outcome {
     };
     desk.add("manager", replacing)?;
     assert!(show()?.ends_with("It is over: replaced by P-0002.\n"));
+    Ok(())
+}
+
+/// A decision's points hold the part of the owner's line that each answers, and what no point takes up of that line is
+/// printed, in `add` and in `work`. Breaks: look for the words in the decision's own words alone; or print nothing of
+/// the line's other sentences.
+#[test]
+fn a_decision_s_points_hold_the_owners_words_and_tell_what_none_takes_up() -> Outcome {
+    let desk = Desk::open();
+    let line = format!(
+        "- **{}, 2026-11-26, chat:** \"Pictures open in place. Talk stays short.\"\n",
+        &*OWNER
+    );
+    let own = desk.folder.root().join(&desk.task);
+    fs::write(own.join("intake.md"), line)?;
+    let added = DecisionAdd {
+        source: Some(format!(".tasks/{}/intake.md:1", desk.task).parse()?),
+        asked: vec!["Files=Pictures open  in place".parse()?],
+        ..desk.touching("Files")?
+    };
+    let added = DecisionAdd {
+        words: Some("Pictures open in place.".into()),
+        ..added
+    };
+    let recorded = desk.recorded("manager", added)?;
+    let id = recorded.decision.id;
+    let task = &desk.task;
+    let printed = recorded.to_string();
+    let untaken = format!(
+        "No point takes up these words of {}: give each to a feature with --asked, or to a feature of its own.\n> Talk stays short.\n",
+        &*OWNER
+    );
+    assert!(
+        printed.contains(&format!(
+            "Point {id}.1 {task}/Files: \"Pictures open in place\"\n"
+        )),
+        "{printed}"
+    );
+    assert!(printed.contains(&untaken), "{printed}");
+
+    let work = DecisionWork {
+        id,
+        feature: Some(format!("{task}/Files, {task}/Talk").parse()?),
+        features: None,
+        split_file: None,
+        asked: vec!["Talk=Talk stays short.".parse()?],
+    };
+    let worked = desk.by("manager", |pen| work.run(pen, || MAIN.parse()))?;
+    assert_eq!(
+        worked.to_string(),
+        format!(
+            "{id}: recorded\n{id}.1 {task}/Files: \"Pictures open in place\"\n{id}.2 {task}/Talk: \"Talk stays short.\"\n`{task}/Files`: no row builds it. `co decision work {id} --features <file>` gives it one.\n"
+        )
+    );
     Ok(())
 }

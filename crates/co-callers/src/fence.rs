@@ -84,11 +84,13 @@ const SYSTEM: [&str; 9] = [
     "/Library/Apple",
     "/Library/Developer",
 ];
-/// What else is read of the system: which compiler is chosen, the certificates it trusts, and the libraries that Homebrew
-/// installs, by which build scripts look for one such as OpenSSL. None of its programs starts.
-const CHOSEN: [&str; 5] = [
+/// What else is read of the system: which compiler is chosen and that its licence is accepted, without which Apple's `make`
+/// does not start; the certificates it trusts; and the libraries that Homebrew installs, by which build scripts look for one
+/// such as OpenSSL. None of its programs starts.
+const CHOSEN: [&str; 6] = [
     "/private/var/select",
     "/private/var/db/xcode_select_link",
+    "/Library/Preferences/com.apple.dt.Xcode.plist",
     "/private/etc/ssl",
     "/opt/homebrew/Cellar",
     "/opt/homebrew/opt",

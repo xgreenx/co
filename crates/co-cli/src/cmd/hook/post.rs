@@ -2,7 +2,8 @@
 //! messages that this conversation holds no delivery of beside the prompt that starts a turn, or to the tool result the
 //! working session reads next, so a message reaches a busy session with no wake of its own. A call that finds the
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
-//! nothing, unless that ask left a delivery on its way.
+//! nothing, unless that ask left a delivery on its way. Every ten minutes such a call compares its session's settings
+//! with the main checkout's too, and asks where they differ.
 
 use std::{
     fs,
@@ -29,6 +30,7 @@ use co_core::{
     Refusal,
     Refuses,
     Replace as _,
+    SettingsStamp,
     ToolUseId,
     daemon::{
         Unanswered,
@@ -41,12 +43,16 @@ use co_messages::{
         PostRoute,
         Posted,
     },
-    msg::shown::Shown,
+    msg::{
+        shown::Shown,
+        stamps::PATIENCE,
+    },
 };
 use co_sys::{
     OwnFolder as _,
     PlainFile as _,
 };
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -70,6 +76,7 @@ use crate::{
                 Showable,
             },
             refused::Gained,
+            settings::SETTINGS,
         },
         msg::Desk,
     },
@@ -261,13 +268,19 @@ impl FromStr for Conversation {
     }
 }
 
-/// How the daemon's message log and the decisions log stood at a conversation's last ask: a call that finds both so
-/// asks nothing.
+/// How the daemon's message log and the decisions log stood at a conversation's last ask, and which settings its session
+/// ran with: a call that finds all three so asks nothing, but where the main checkout has other settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Cursor {
     messages: Stand,
     /// None while there was no decision.
     decisions: Option<Stand>,
+    /// The stamp of the settings its session ran with; none where they had none.
+    #[serde(default)]
+    settings: Option<SettingsStamp>,
+    /// When its session last asked, or found the main checkout's settings to be its own.
+    #[serde(default)]
+    compared: Option<Timestamp>,
 }
 
 /// How a log stood.
@@ -310,14 +323,16 @@ impl Stand {
 }
 
 impl Cursor {
-    /// The logs `posted` names, as far as the daemon read them for its answer.
-    fn read(posted: &Posted) -> io::Result<Cursor> {
+    /// The logs `posted` names, as far as the daemon read them for its answer to `asked` at `now`.
+    fn read(posted: &Posted, asked: &PostAsk, now: Timestamp) -> io::Result<Cursor> {
         let decisions = posted.decisions.as_ref();
         Ok(Cursor {
             messages: Stand::read(&posted.log, posted.end)?,
             decisions: decisions
                 .map(|log| Stand::read(&log.file, log.end))
                 .transpose()?,
+            settings: asked.settings.clone(),
+            compared: Some(now),
         })
     }
 
@@ -329,14 +344,31 @@ impl Cursor {
         serde_json::from_slice(&text).ok()
     }
 
-    /// Whether both logs stand as they stood.
-    fn holds(&self) -> bool {
-        self.messages.holds() && self.decisions.as_ref().is_none_or(Stand::holds)
+    /// Whether both logs stand as they stood, and the session runs with the settings of its last ask.
+    fn holds(&self, asked: &PostAsk) -> bool {
+        self.settings == asked.settings
+            && self.messages.holds()
+            && self.decisions.as_ref().is_none_or(Stand::holds)
     }
 
-    /// Saves the cursor at `path`.
-    fn save(&self, path: &Path) -> io::Result<()> {
-        Kept(path).replace(&serde_json::to_vec(self).map_err(io::Error::other)?)
+    /// Whether the settings have to be compared again at `now`.
+    fn is_due(&self, now: Timestamp) -> bool {
+        self.compared
+            .is_none_or(|compared| now.duration_since(compared) >= PATIENCE)
+    }
+
+    /// Saves the cursor at `path`, or says why not.
+    fn save(&self, path: &Path) {
+        let text = serde_json::to_vec(self).map_err(io::Error::other);
+        if let Err(error) = text.and_then(|text| Kept(path).replace(&text)) {
+            Cursor::unsaved(path, &error);
+        }
+    }
+
+    /// Says that no cursor stands at `path`: the next call asks again.
+    fn unsaved(path: &Path, error: &io::Error) {
+        let path = path.display();
+        writeln!(io::stderr(), "co hook post: the cursor {path}: {error}").ok();
     }
 }
 
@@ -494,6 +526,7 @@ impl PostHook {
                     room,
                     requests,
                     runs: call.as_ref().map(ToolCall::started).unwrap_or_default(),
+                    settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 match self.post(ctx, &conversation, &home, &asked) {
                     Ok(shown) => {
@@ -537,9 +570,11 @@ impl PostHook {
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them, and so does one that started a workflow's run. The cursor saves the
-    /// lengths of both logs the daemon read for its answer, so a line appended since moves a log past it and the next
-    /// call asks again; so it does while the answer says to, which saves no cursor.
+    /// since it begins the member's asks about them, and so does one that started a workflow's run, or whose session took
+    /// other settings over. One whose session kept its settings while the main checkout's changed asks every ten minutes,
+    /// so that the daemon hears it goes on with older ones. The cursor saves the lengths of both logs the daemon read for
+    /// its answer, so a line appended since moves a log past it and the next call asks again; so it does while the answer
+    /// says to, which saves no cursor.
     fn post(
         &self,
         ctx: &Context<'_>,
@@ -548,26 +583,31 @@ impl PostHook {
         asked: &PostAsk,
     ) -> Result<Shown, Skipped> {
         let saved = home.cache(CURSORS).join(&conversation.0);
-        if asked.requests.is_empty()
-            && asked.runs.is_empty()
-            && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds())
-        {
-            return Ok(Shown::default());
+        let now = ctx.company.now();
+        let quiet = asked.requests.is_empty() && asked.runs.is_empty();
+        let cursor = quiet.then(|| Cursor::saved(&saved)).flatten();
+        if let Some(cursor) = cursor.filter(|cursor| cursor.holds(asked)) {
+            if !cursor.is_due(now) {
+                return Ok(Shown::default());
+            }
+            let main = ctx.company.main_checkout().ok();
+            let stamp =
+                main.and_then(|main| SettingsStamp::in_file(&main.join(SETTINGS)));
+            if stamp.is_none() || stamp == asked.settings {
+                let compared = Some(now);
+                Cursor { compared, ..cursor }.save(&saved);
+                return Ok(Shown::default());
+            }
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         let posted =
             ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
-        if !posted.pending
-            && let Err(error) =
-                Cursor::read(&posted).and_then(|cursor| cursor.save(&saved))
-        {
-            writeln!(
-                io::stderr(),
-                "co hook post: the cursor {}: {error}",
-                saved.display()
-            )
-            .ok();
+        if !posted.pending {
+            match Cursor::read(&posted, asked, now) {
+                Ok(cursor) => cursor.save(&saved),
+                Err(error) => Cursor::unsaved(&saved, &error),
+            }
         }
         Ok(posted.shown)
     }

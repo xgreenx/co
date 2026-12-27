@@ -284,6 +284,7 @@ impl Staffed<'_> {
                     .limits
                     .over(&row.name, Work::Message(&ask.text))
                     .is_none()
+                && self.directory.resting(&row.session).is_none()
         };
         self.rows
             .iter()

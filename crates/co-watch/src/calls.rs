@@ -7,6 +7,7 @@
 //! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
 
 mod board;
+mod lonely;
 
 use std::{
     collections::{
@@ -20,6 +21,7 @@ use std::{
         Hasher as _,
     },
     io,
+    iter,
     slice,
     sync::Arc,
     time::Duration,
@@ -92,6 +94,8 @@ use serde::{
     Serialize,
 };
 
+use lonely::Lonely;
+
 pub use board::{
     CallBoard,
     CallNews,
@@ -119,6 +123,7 @@ use crate::{
         STORE_REST,
         Tell,
     },
+    headchecks::HeadChecks,
     recalls::{
         Push,
         Pushes,
@@ -170,6 +175,8 @@ pub struct Calls<G, A> {
     pub sends: WatcherSends,
     /// GitHub, which tells each request's newest commit and its files.
     pub github: Arc<G>,
+    /// How the checks of a request stand.
+    pub checks: Arc<HeadChecks<G>>,
     /// Which earlier verdicts count at a head, kept by the events that come.
     pub carry: Arc<KeptCarry>,
     /// Which reviews a request needs.
@@ -284,7 +291,7 @@ pub struct CallsTold(BTreeMap<String, Vec<Call>>);
 
 /// A call that is out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Call {
+pub(crate) struct Call {
     /// The positions that fill the seat.
     group: Group,
     /// Who reads: a member's session, or the manager's role; none while the seat is open to its role.
@@ -313,6 +320,17 @@ struct Call {
     /// Who had the seat and let the time pass without a verdict.
     #[serde(default)]
     late: BTreeSet<String>,
+    /// How it stands open at the newest commit; none while somebody has it.
+    #[serde(default)]
+    lonely: Option<Lonely>,
+}
+
+impl Call {
+    /// What each ask says that is out for it.
+    fn asks(&self) -> impl Iterator<Item = &String> {
+        let told = self.lonely.as_ref().and_then(|lonely| lonely.told.as_ref());
+        iter::once(&self.text).chain(told)
+    }
 }
 
 /// A seat that no verdict fills at the newest commit.
@@ -439,7 +457,7 @@ impl Open {
 }
 
 /// A request to call for, with the members it may fall to.
-struct Round<'a> {
+pub(crate) struct Round<'a> {
     open: &'a Open,
     sha: &'a Sha,
     /// Whether it is a design that is a draft still.
@@ -516,35 +534,14 @@ impl Words {
             open,
             sha,
             draft,
-            ours,
             members,
             sides,
             brief,
             ..
         } = round;
-        let Open {
-            pr,
-            task,
-            title,
-            author,
-            outside,
-            mends,
-            ..
-        } = open;
+        let Open { pr, task, .. } = open;
         let positions = Turn::positions(slice::from_ref(&vacant.group));
-        let whose = match outside {
-            // The program names itself where it links a request of its own, and a stranger may have the same name.
-            Some(login) if !ours => {
-                format!("{login}'s, from outside the company")
-            }
-            _ => format!("{}'s", members.directory.label(author)),
-        };
-        let mut whose = format!("It is {whose}, for {task}, \"{title}\".");
-        if let Some(merged) = mends {
-            whose += &format!(
-                " It mends {merged}: ask for changes where it does more than that."
-            );
-        }
+        let whose = round.whose();
         let sha = sha.short_sha();
         let minutes = READ.as_secs() / 60;
         let next = format!(
@@ -653,6 +650,33 @@ impl Round<'_> {
     fn off(&self, session: &str) -> bool {
         self.state(session) == Some(Presence::Off)
     }
+
+    /// Whose request it is, for which task, and what it mends.
+    fn whose(&self) -> String {
+        let Open {
+            task,
+            title,
+            author,
+            outside,
+            mends,
+            ..
+        } = self.open;
+        let whose = match outside {
+            // The program names itself where it links a request of its own, and a stranger may have the same name.
+            Some(login) if !self.ours => {
+                format!("{login}'s, from outside the company")
+            }
+            _ => format!("{}'s", self.members.directory.label(author)),
+        };
+        let mut whose = format!("It is {whose}, for {task}, \"{title}\".");
+        if let Some(merged) = mends {
+            whose += &format!(
+                " It mends {merged}: ask for changes where it does more than that."
+            );
+        }
+        whose
+    }
+
     /// The sessions that can fill `vacant`, whether they are free or not: an ask any of them holds is its call.
     fn readers(&self, vacant: &Vacant) -> BTreeSet<String> {
         let sitters = self.members.roster.members().iter().filter(|member| {
@@ -1136,6 +1160,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             rode: BTreeSet::new(),
             asked: None,
             late: BTreeSet::new(),
+            lonely: None,
         };
         if let Some(reading) =
             reading.filter(|reading| self.reads_on(reading, given.as_ref(), now))
@@ -1160,6 +1185,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             }
         } else {
             late.extend(had);
+            let lonely = last.and_then(|last| last.lonely.as_ref());
+            call.lonely = Some(Lonely::at(lonely, round.sha, now));
             if let Some(open) = last.filter(|last| last.to.is_none() && !last.nobody) {
                 call.at = open.at;
                 let (heard, asked) = self.board.heard(pr, group);
@@ -1313,6 +1340,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             rode: BTreeSet::new(),
             asked: None,
             late: BTreeSet::new(),
+            lonely: None,
         })
     }
 
@@ -1384,6 +1412,24 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         let mut rows = None;
         let (mut calls, mut shown, mut tells) =
             (BTreeMap::new(), BTreeMap::new(), Vec::new());
+        // A stop of the work sends no call and takes none back: its end lets them go.
+        let stopped = |one: &Open| {
+            stop.as_ref().is_some_and(|hold| {
+                hold.stops_reviews(&one.task, &one.rows, one.outside.is_some())
+            })
+        };
+        let due = open.iter().filter(|one| {
+            let (live, calls) = (
+                self.looked.live.get(&one.pr),
+                told.0.get(&one.pr.to_string()),
+            );
+            live.zip(calls).is_some_and(|(live, calls)| {
+                calls.iter().any(|call| call.asks_lead(&live.sha, now))
+            }) && !stopped(one)
+        });
+        let due: Vec<PullRequestRef> = due.map(|one| one.pr.clone()).collect();
+        // GitHub may take its time, and every take waits for the turn.
+        let checked = self.checked(&due, now);
         // No seat is taken between the look at the asks and what the board shows.
         let board = self.board.clone();
         let turn = board.turn();
@@ -1392,12 +1438,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         for one in &open {
             let url = one.pr.to_string();
             let before = told.0.get(&url).cloned().unwrap_or_default();
-            // A stop of the work sends no call and takes none back: its end lets them go.
-            let stopped = stop.as_ref().is_some_and(|hold| {
-                hold.stops_reviews(&one.task, &one.rows, one.outside.is_some())
-            });
+            let stopped = stopped(one);
             if stopped || unknown.contains(&url) {
-                stand.extend(before.iter().map(|call| call.text.clone()));
+                stand.extend(before.iter().flat_map(Call::asks).cloned());
                 if let Some(mut followed) = self.board.seats(&one.pr) {
                     stand.extend(followed.seats.iter().map(|seat| seat.text.clone()));
                     if stopped {
@@ -1456,11 +1499,17 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 let busy: BTreeSet<String> =
                     out.iter().filter_map(|call| call.to.clone()).collect();
                 let seated = self.seat(&round, seat, (last, &busy), now);
-                stand.insert(seated.call.text.clone());
                 out.push(seated.call);
                 seen.push(seated.shows);
                 tells.extend(seated.tells);
             }
+            if let ([call], [seat]) = (out.as_mut_slice(), seen.as_slice())
+                && changes.is_empty()
+                && !draft
+            {
+                tells.extend(self.lonely(&round, call, (seat, &checked), now));
+            }
+            stand.extend(out.iter().flat_map(Call::asks).cloned());
             shown.insert(
                 one.pr.clone(),
                 Followed {
@@ -1473,7 +1522,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         }
         // A seat taken since the last pass stands on the board alone.
         let mut asks = self.board.asks();
-        asks.extend(told.0.values().flatten().map(|call| call.text.clone()));
+        asks.extend(told.0.values().flatten().flat_map(Call::asks).cloned());
         for text in asks.difference(&stand).filter(|text| !text.is_empty()) {
             self.sends.take_back(text)?;
         }

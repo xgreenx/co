@@ -9,6 +9,7 @@ use std::{
     fmt,
     fs,
     io::Write,
+    ops::Not,
     path::{
         Path,
         PathBuf,
@@ -69,6 +70,8 @@ use crate::{
 const KNOWN: &str = "known.json";
 /// How far the daemon's last call came, in the same folder.
 pub(crate) const LAST_CALL: &str = "next.json";
+/// What the daemon's last call said, in the same folder.
+const LOG: &str = "next.log";
 /// What a call of the daemon writes that finds another one under way, in the same folder.
 const KNOCK: &str = "knock";
 /// The history of co's repository, in the same folder.
@@ -93,6 +96,17 @@ struct Left {
     why: String,
     /// What was done about it; until then nothing newer comes.
     done: Option<String>,
+    /// Whether it is tried anew, until that trial ends: the call that tries it may be a later one than the call that
+    /// says so.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    again: bool,
+}
+
+impl Left {
+    /// Whether nobody said yet how the way goes on past it.
+    fn waits(&self) -> bool {
+        self.done.is_none() && !self.again
+    }
 }
 
 /// A note on what a company has to do.
@@ -171,7 +185,21 @@ impl Way<'_> {
             out.print(format_args!("nothing newer than {named} is out\n"))?;
             return Ok(End::Newest);
         };
+        if self.leaves_to_daemon(args).at(Stage::Checks)? {
+            out.print(format_args!(
+                "the answer is kept, and the daemon goes on with `co version {}`: {} says how far it came\n",
+                next.version,
+                Way::log(&self.update.builds).display()
+            ))?;
+            return Ok(End::Answered);
+        }
         let went = self.to(To::Version(next.version), stands, args, out);
+        let tried = went
+            .as_ref()
+            .map_or_else(|halt| halt.stage == Some(Stage::Trial), |_| true);
+        if tried && known.tried() {
+            self.keep_known(&known)?;
+        }
         went.map_err(|halt| match halt.stage {
             Some(Stage::Trial) => {
                 known.leave(&next.commit.rev, halt.why.to_string());
@@ -188,6 +216,13 @@ impl Way<'_> {
             }
             _ => halt,
         })
+    }
+
+    /// Whether the daemon goes on after the answer that `args` give: a trial starts sandboxes, which the session of who
+    /// answers may not. A call with a row of its own opens the request itself, for that row.
+    fn leaves_to_daemon(&self, args: &VersionArgs) -> Result<bool, Refusal> {
+        let answers = args.done.is_some() || args.again;
+        Ok(answers && args.row.is_none() && self.by_daemon()?)
     }
 
     fn to(
@@ -246,6 +281,11 @@ impl Way<'_> {
         Proofs::folder_in(builds).join(LAST_CALL)
     }
 
+    /// Where the daemon writes what its last call says, in the update's folder `builds`.
+    pub(crate) fn log(builds: &Path) -> PathBuf {
+        Proofs::folder_in(builds).join(LOG)
+    }
+
     /// What is begun and not over: a way back; the version that main names while it has not passed its look, for the
     /// request after it merges no sooner; an open request.
     fn under_way(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
@@ -276,7 +316,7 @@ impl Way<'_> {
         }
         let mut known = self.known()?;
         self.leaves(stands, &mut known)?;
-        let answered = known.left.values().all(|left| left.done.is_some());
+        let answered = !known.left.values().any(Left::waits);
         Ok(answered.then_some(to))
     }
 
@@ -409,10 +449,7 @@ impl Way<'_> {
         known: &mut Known,
         answer: &mut Answer<'_>,
     ) -> Result<(), Refusal> {
-        let open = known
-            .left
-            .iter_mut()
-            .filter(|(_, left)| left.done.is_none());
+        let open = known.left.iter_mut().filter(|(_, left)| left.waits());
         let open: Vec<_> = open.collect();
         if open.is_empty() {
             return Ok(());
@@ -430,13 +467,17 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
-    /// Forgets that a version was left which waits for an answer, so it is tried again. Refused where none does.
+    /// Has each version that was left without an answer tried again. Refused where there is none.
     fn tries_again(&self, known: &mut Known) -> Result<(), Refusal> {
-        let before = known.left.len();
-        known.left.retain(|_, left| left.done.is_some());
-        if known.left.len() == before {
+        let mut open = known
+            .left
+            .values_mut()
+            .filter(|left| left.done.is_none())
+            .peekable();
+        if open.peek().is_none() {
             return Err(Refusal::new("nothing waits for --again"));
         }
+        open.for_each(|left| left.again = true);
         self.keep_known(known)
     }
 
@@ -511,7 +552,11 @@ impl Way<'_> {
             .github
             .merged(&named.repo, &tip, Some(&named.rev));
         for landed in merged.map_err(Refusal::of)? {
-            if known.left.contains_key(&landed.commit) {
+            if known
+                .left
+                .get(&landed.commit)
+                .is_some_and(|left| !left.again)
+            {
                 return Ok(None);
             }
             let Some(version) = tags.version(&landed.commit) else {
@@ -534,6 +579,7 @@ impl Way<'_> {
                 rev: landed.commit.clone(),
             };
             if let Some(why) = self.closed(&commit, &version)? {
+                known.tried();
                 known.leave(&landed.commit, why);
                 self.keep_known(known)?;
                 return Err(Refusal::new(format!(
@@ -643,8 +689,19 @@ const WAITS: &str = "nothing newer comes before `co version next --done \"<what 
 impl Known {
     /// Leaves `version` for `why`, unless it was left before.
     fn leave(&mut self, version: &Sha, why: String) {
-        let left = Left { why, done: None };
+        let left = Left {
+            why,
+            done: None,
+            again: false,
+        };
         self.left.entry(version.clone()).or_insert(left);
+    }
+
+    /// Forgets what was to be tried anew, once a trial ended; whether there was any.
+    fn tried(&mut self) -> bool {
+        let before = self.left.len();
+        self.left.retain(|_, left| !left.again);
+        self.left.len() < before
     }
 }
 
