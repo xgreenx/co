@@ -18,6 +18,7 @@ use crate::{
 };
 use co_core::{
     Command,
+    CommandRunner as _,
     IfThere as _,
     RunError,
 };
