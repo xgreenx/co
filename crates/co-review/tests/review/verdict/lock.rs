@@ -132,60 +132,61 @@ impl Carries for Watched<'_> {
     }
 }
 
-/// The GitHub reads the carry took under the store lock for `key`'s `decision` at `sha`, after the peer's `earlier`
-/// verdict. PR 9 is at [`HEAD`] on the base tip [`TIP`], with [`OLD`] one of its commits. Every parents read fails, so
+/// The GitHub reads the carry took under the store lock for `key`'s `decision` at `sha`, after the peer gave
+/// this verdict before. PR 9 is at [`HEAD`] on the base tip [`TIP`], with [`OLD`] one of its commits. Every parents read fails, so
 /// no answer is kept on disk, and the write waits longer than `FRESH` for the lock.
-fn read_under_lock(
-    earlier: Verdict,
-    key: &str,
-    decision: Decision,
-    sha: &str,
-) -> Outcome<usize> {
-    let mut bench = Bench::shipped()?;
-    bench
-        .github
-        .prs
-        .get_mut(URL)
-        .ok_or("PR 9 on GitHub")?
-        .base_sha = Some(commit_id(TIP));
-    bench.github.older.insert(URL.into(), vec![commit_id(OLD)]);
-    bench.github.parents_fail = true;
-    bench.github.compare_any = Some(Compare {
-        files: Vec::new(),
-        merge_base: String::new(),
-    });
-    bench
-        .folder
-        .append(&bench.task, &member("peer"), earlier.into(), None)?;
-    let store = bench.folder.store();
-    let carry = Carry::new(
-        &bench.github,
-        Known::new(bench.folder.suite().root().join("known")),
-        Box::new(move || {
-            if store.is_written() {
-                FRESH * 2
-            } else {
-                Duration::ZERO
-            }
-        }),
-    );
-    let under_lock = Cell::new(0);
-    let watched = Watched {
-        carry,
-        github: &bench.github,
-        store,
-        under_lock: &under_lock,
-    };
-    let live = bench.live(&commit_id(sha));
-    bench.carried(key, Box::new(watched)).verdict(&Judgment {
-        decision: Some(decision),
-        sha: Some(&commit_id(sha)),
-        note: "read",
-        live: live.as_ref(),
-        ..bench.ask()
-    })?;
-    assert!(bench.github.reads() > 0, "the verdict read GitHub's carry");
-    Ok(under_lock.get())
+trait Carried {
+    fn read_under_lock(self, key: &str, decision: Decision, sha: &str) -> Outcome<usize>;
+}
+
+impl Carried for Verdict {
+    fn read_under_lock(self, key: &str, decision: Decision, sha: &str) -> Outcome<usize> {
+        let mut bench = Bench::shipped()?;
+        bench
+            .github
+            .prs
+            .get_mut(URL)
+            .ok_or("PR 9 on GitHub")?
+            .base_sha = Some(commit_id(TIP));
+        bench.github.older.insert(URL.into(), vec![commit_id(OLD)]);
+        bench.github.parents_fail = true;
+        bench.github.compare_any = Some(Compare {
+            files: Vec::new(),
+            merge_base: String::new(),
+        });
+        bench
+            .folder
+            .append(&bench.task, &member("peer"), self.into(), None)?;
+        let store = bench.folder.store();
+        let carry = Carry::new(
+            &bench.github,
+            Known::new(bench.folder.suite().root().join("known")),
+            Box::new(move || {
+                if store.is_written() {
+                    FRESH * 2
+                } else {
+                    Duration::ZERO
+                }
+            }),
+        );
+        let under_lock = Cell::new(0);
+        let watched = Watched {
+            carry,
+            github: &bench.github,
+            store,
+            under_lock: &under_lock,
+        };
+        let live = bench.live(&commit_id(sha));
+        bench.carried(key, Box::new(watched)).verdict(&Judgment {
+            decision: Some(decision),
+            sha: Some(&commit_id(sha)),
+            note: "read",
+            live: live.as_ref(),
+            ..bench.ask()
+        })?;
+        assert!(bench.github.reads() > 0, "the verdict read GitHub's carry");
+        Ok(under_lock.get())
+    }
 }
 
 /// The developer's approve at the live head moves the thread's head to it: the heads carried there, and whether the
@@ -200,7 +201,7 @@ fn a_verdict_at_the_live_head_reads_github_before_the_store_lock_and_none_under_
         ..verdict_of("developer", Decision::Approve)
     };
     assert_eq!(
-        read_under_lock(earlier, "developer", Decision::Approve, HEAD)?,
+        earlier.read_under_lock("developer", Decision::Approve, HEAD)?,
         0
     );
     Ok(())
@@ -216,7 +217,7 @@ fn a_verdict_leaving_the_head_where_it_was_reads_its_turn_before_the_store_lock(
         ..verdict_of("developer", Decision::Approve)
     };
     assert_eq!(
-        read_under_lock(earlier, "developer", Decision::Changes, OLD)?,
+        earlier.read_under_lock("developer", Decision::Changes, OLD)?,
         0
     );
     Ok(())

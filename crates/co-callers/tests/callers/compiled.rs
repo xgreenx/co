@@ -982,6 +982,43 @@ fn what_stands_in_a_test_is_no_code_that_serves() -> Outcome {
     Ok(())
 }
 
+/// Breaks: pass a commit in which the lint finds a place, name no line of it, or refuse one for the finds of another lint.
+#[test]
+fn a_commit_is_refused_for_what_a_lint_finds_in_it() -> Outcome {
+    let manifest =
+        "[package]\nname = \"scale\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
+    let code = "struct Cup;\nfn fill(_cup: &Cup) {}\nfn main() {\n    fill(&Cup);\n}\n";
+    let program = Program::of(&[("Cargo.toml", manifest), ("src/main.rs", code)])?;
+    let commit = program.clone.path().commit_all("the program");
+    let refuse = |lint: &str, github: Option<&str>| -> Outcome<(bool, String)> {
+        let mut refuse = Command::new(env!("CARGO_BIN_EXE_co-callers"));
+        refuse
+            .arg("refuse")
+            .arg(program.kept.path())
+            .args([commit.as_str(), lint])
+            .current_dir(program.clone.path())
+            .env_remove("GITHUB_ACTIONS")
+            .env("CO_CLIPPY", &*crate::CLIPPY);
+        refuse.envs(github.map(|is| ("GITHUB_ACTIONS", is)));
+        let done = refuse.output()?;
+        Ok((done.status.success(), String::from_utf8(done.stdout)?))
+    };
+    let (passes, told) = refuse("free-function", None)?;
+    assert!(!passes, "{told}");
+    assert!(
+        told.starts_with("src/main.rs:2: fn fill belongs on Cup"),
+        "{told}"
+    );
+    let (passes, told) = refuse("free-function", Some("true"))?;
+    assert!(!passes, "{told}");
+    assert!(
+        told.starts_with("::error file=src/main.rs,line=2::fn fill"),
+        "{told}"
+    );
+    assert_eq!(refuse("nested-deep", None)?, (true, String::new()));
+    Ok(())
+}
+
 /// The system, as a program whose code is another one starts its builds.
 struct Another;
 

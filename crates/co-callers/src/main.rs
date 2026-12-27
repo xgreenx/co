@@ -50,8 +50,9 @@ fn main() -> ExitCode {
         {
             Whose::Others(Bounds::default()).write_compiled(folder, commit, index)
         }
+        [word, folder, commit, lint] if word == "refuse" => refuse(folder, commit, lint),
         _ => Err(Refusal::new(
-            "co-callers <scip> <commit> <index>, or co-callers compile [--fenced|--others] <folder> <commit> <index>",
+            "co-callers <scip> <commit> <index>, co-callers compile [--fenced|--others] <folder> <commit> <index>, or co-callers refuse <folder> <commit> <lint>",
         )),
     };
     match made {
@@ -83,6 +84,30 @@ trait WritesCompiled {
         commit: &str,
         index: &str,
     ) -> Result<(), Refusal>;
+
+    /// The index of `commit`, compiled in `folder`.
+    fn compiled(self, folder: &str, commit: &str) -> Result<Index, Refusal>;
+}
+
+/// Names each place that the lint `name` finds in `commit`, compiled in `folder`, in a job of GitHub as an error at its
+/// line; refused where there is one.
+fn refuse(folder: &str, commit: &str, name: &str) -> Result<(), Refusal> {
+    let index = Whose::Ours.compiled(folder, commit)?;
+    let found = index.found_by(name);
+    for find in &found {
+        let (file, line, says) = (&find.file, find.line, &find.says);
+        let told = match env::var_os("GITHUB_ACTIONS") {
+            Some(_) => writeln!(io::stdout(), "::error file={file},line={line}::{says}"),
+            None => writeln!(io::stdout(), "{file}:{line}: {says}"),
+        };
+        told.map_err(|error| Refusal::new(format!("standard output: {error}")))?;
+    }
+    match found.len() {
+        0 => Ok(()),
+        places => Err(Refusal::new(format!(
+            "{name} refuses {places} of its places"
+        ))),
+    }
 }
 
 impl WritesCompiled for Whose {
@@ -92,6 +117,10 @@ impl WritesCompiled for Whose {
         commit: &str,
         index: &str,
     ) -> Result<(), Refusal> {
+        self.compiled(folder, commit)?.write_to(index)
+    }
+
+    fn compiled(self, folder: &str, commit: &str) -> Result<Index, Refusal> {
         let refused = |error| Refusal::new(format!("{folder}: {error}"));
         fs::create_dir_all(folder).map_err(refused)?;
         let commit: Sha = commit
@@ -108,8 +137,7 @@ impl WritesCompiled for Whose {
             whose: self,
         };
         let runner = System::default();
-        let compiled = build.run(&commit, &runner)?;
-        Index::of_compiled(build.clone, commit, &compiled, &runner)?.write_to(index)
+        Ok(build.index(&commit, &runner)?)
     }
 }
 

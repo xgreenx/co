@@ -56,6 +56,15 @@ pub(crate) struct Lints {
 }
 
 impl Index {
+    /// The places that the lint `name` finds in the commit, in the order of their files.
+    pub fn found_by(&self, name: &str) -> Vec<&Find> {
+        let lints = self.lints.iter();
+        lints
+            .flat_map(|lints| &lints.finds)
+            .filter(|find| find.lint == name)
+            .collect()
+    }
+
     /// What a change to the files `touched` brings, by the lints, where `before` is the index without it; none where one of
     /// the two was not made by our clippy. What loses its last caller may stand in a file that the change leaves alone.
     pub fn brings(&self, before: &Index, touched: &BTreeSet<&str>) -> Option<Vec<Find>> {

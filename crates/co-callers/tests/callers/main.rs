@@ -632,9 +632,11 @@ fn a_shelf_keeps_what_is_needed_and_the_last_days_within_its_room() {
         (newer, 3 * hour),
         (newest, hour),
     ] {
-        if commit == large {
-            // With it all take more than they may, and so with each that is older.
-            file(commit).set_len(300 * 1024 * 1024).expect("grown");
+        // Together they take more than all may, and so with each that is older; one of the two is needed.
+        for (one, megabytes) in [(base, 200), (large, 100)] {
+            if commit == one {
+                file(commit).set_len(megabytes << 20).expect("grown");
+            }
         }
         file(commit)
             .set_modified(SystemTime::now() - age)
