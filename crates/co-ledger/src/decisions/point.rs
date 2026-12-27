@@ -38,6 +38,10 @@ pub struct Point<'d> {
     pub feature: &'d FeatureName,
     /// The part of the owner's words it answers, as he said them; none where whoever named it gave none.
     pub words: Option<&'d str>,
+    /// All the owner's words of its decision.
+    pub whole: &'d str,
+    /// How many features its decision asks for.
+    pub among: usize,
 }
 
 impl fmt::Display for Point<'_> {
