@@ -648,6 +648,11 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
         ("manager", unassigned.to_owned(), true),
         ("developer", taken("developer", "developer"), true),
         ("developer", taken("manager", "developer"), false),
+        (
+            "developer",
+            taken("developer", "developer") + r#","word":"W-0009""#,
+            false,
+        ),
         ("developer", taken("developer", "aud-9"), false),
         ("aud-9", taken("security-auditor", "aud-9"), true),
         ("developer", step("execution", "auto: linked"), true),

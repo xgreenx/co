@@ -197,6 +197,8 @@ impl Hands {
             // nothing.
             Body::MergesWithoutOwner(set) if set.word.is_some() => Hands::Daemon,
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
+            // So is the word that puts a member on a row.
+            Body::Taken(taken) if taken.word.is_some() => Hands::Daemon,
             // The daemon alone reads what a change holds.
             Body::PrTagged(tagged) if !tagged.holds.is_empty() => Hands::Daemon,
             // Written anew with another role, or with none, it takes the named one off without a word.
