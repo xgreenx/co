@@ -182,7 +182,8 @@ fn the_application_in_slack_reaches_its_own_folder_the_clones_and_the_door() -> 
 
     // The accounts' names are open. Closed are a service that says more of them, the settings of other programs, and a
     // process outside.
-    assert!(home.does("/usr/bin/id", &["-un"])?);
+    let own = String::from_utf8(Command::new("/usr/bin/id").arg("-un").output()?.stdout)?;
+    assert!(home.does("/usr/bin/id", &["-u", own.trim()])?, "{own}");
     assert!(!home.does(
         "/usr/bin/dscl",
         &[".", "-read", "/Groups/wheel", "PrimaryGroupID"]
