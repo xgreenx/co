@@ -4,9 +4,18 @@ use std::fs;
 
 use co_core::{
     PointAnswer,
+    RowsDesigned,
     TakeSaid,
 };
-use co_review::wanted::Wanted;
+use co_fixtures::tasks::{
+    URL,
+    commit_id,
+    pull,
+};
+use co_review::{
+    before_code::RowPoints,
+    wanted::Wanted,
+};
 use co_store::{
     Waits,
     raised::{
@@ -22,10 +31,14 @@ use crate::{
     fixture::{
         LATER,
         Outcome,
+        Refused as _,
         question,
         unanswered,
     },
 };
+
+/// A request of no row.
+const OTHER: &str = "https://github.com/acme/app/pull/77";
 
 /// The question to whoever takes a row, beside the one to its author.
 const ASKED: &str = r#"
@@ -44,14 +57,20 @@ impl Case {
     /// them too, and `Alone` that names no feature.
     fn of_free_rows() -> Outcome<Case> {
         let case = Case::of_points()?;
-        case.set("questions.toml", ASKED)?;
-        case.desk.hire("dev-a", "developer", "claude")?;
+        case.frees_rows()?;
+        Ok(case)
+    }
+
+    /// Has the plan hold the rows of [`Case::of_free_rows`] alone, and the take ask.
+    fn frees_rows(&self) -> Outcome {
+        self.set("questions.toml", ASKED)?;
+        self.desk.hire("dev-a", "developer", "claude")?;
         let plan = "| task | owner | files | feature | points | state |\n|---|---|---|---|---|---|\n\
                     | Oven: it bakes [no build] | free (developer) | a.rs | Marks | 3 | open |\n\
                     | Later: it shows later [no build] | dry-peer | b.rs | Marks | 3 | open |\n\
                     | Alone: it stands alone [no build] | free (developer) | c.rs | | 3 | open |\n";
-        fs::write(case.desk.path("plan.md"), plan)?;
-        Ok(case)
+        fs::write(self.desk.path("plan.md"), plan)?;
+        Ok(())
     }
 
     /// Takes `row` with `points`: why it is refused, or nothing.
@@ -265,5 +284,66 @@ fn an_answer_is_about_a_point_of_the_row_and_leaves_it_to_one_that_builds_it() -
         assert!(why.contains(says), "{why}");
     }
     assert!(case.kept("Oven")?.is_empty());
+    Ok(())
+}
+
+/// Breaks: let a draft leave out a point; or refuse one that answers each, in a list or not.
+#[test]
+fn a_draft_of_a_design_answers_each_point_of_its_row() -> Outcome {
+    let case = Case::of_points()?;
+    let store = case.desk.store();
+    let points = RowPoints::of_design(store.as_ref(), &pull(URL))?;
+    let told = points.to_string();
+    let task = &case.desk.task;
+    assert!(
+        told.contains(&format!("\n- P-0001.1 {task}/Marks: \"Show the marks\"")),
+        "{told}"
+    );
+    let first = "One table.\n- `P-0001.1=changed: a count; why: a list is long`";
+    let why = points.answered_in(first).refused();
+    assert!(why.contains("- P-0002.1 "), "{why}");
+    assert!(!why.contains("- P-0001.1 "), "{why}");
+    points.answered_in(&format!("{first}\nP-0002.1=as asked"))?;
+    let none = RowPoints::of_design(store.as_ref(), &pull(OTHER))?;
+    none.answered_in("One table.")?;
+    assert_eq!(none.to_string(), "");
+    Ok(())
+}
+
+/// Breaks: ask whoever takes a part of a design about a point that the design answered; or show the answer without the
+/// owner's own words, or that of another row.
+#[test]
+fn a_part_of_a_design_is_not_asked_again_and_shows_what_the_owner_said() -> Outcome {
+    let case = Case::of_points()?;
+    case.answers_as_designed()?;
+    case.frees_rows()?;
+    assert!(case.takes("Oven", &[])?.contains("- P-0001.1 "));
+    let split = RowsDesigned {
+        rows: vec!["Oven".to_owned()],
+        of: "Stream".to_owned(),
+        url: pull(URL),
+        commit: commit_id("aa"),
+    };
+    case.desk.write_as("local_developer", split)?;
+    assert_eq!(case.takes("Oven", &[])?, "");
+
+    let agreed = |row: &str| -> Outcome<Vec<String>> {
+        let task = case.desk.store().load(&case.desk.task)?;
+        let said = case.desk.co("dev-a").agreed(&task, row)?;
+        Ok(said.iter().map(ToString::to_string).collect())
+    };
+    let changed = "P-0001.1, changed: a count; why: a list is long. ";
+    assert_eq!(
+        agreed("Oven")?,
+        [
+            format!("{changed}Q-0101 asks the owner"),
+            "P-0002.1, as asked".to_owned(),
+        ]
+    );
+    let words = Answer::Words("Yes, with the sum".to_owned());
+    case.stands(Stands::Ended(LATER.parse()?), Some(words))?;
+    let owner = "The owner answered Q-0101: \"Yes, with the sum\"";
+    assert_eq!(agreed("Oven")?[0], format!("{changed}{owner}"));
+    assert!(agreed("Later")?.is_empty());
     Ok(())
 }

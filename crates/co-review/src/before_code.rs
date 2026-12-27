@@ -2,7 +2,10 @@
 //! asked. The answer stands in the task's log under the row, and the newest one holds.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     slice,
 };
@@ -14,7 +17,9 @@ use co_core::{
     PointAnswer,
     PointAnswered,
     PointId,
+    PullRequestRef,
     Refusal,
+    RowsDesigned,
     TaskId,
 };
 use co_ledger::decisions::{
@@ -32,6 +37,7 @@ use co_store::{
     Row,
     raised::Answer,
     stamp::UtcDay as _,
+    store::ReadStore,
     task::{
         Task,
         Tasks as _,
@@ -48,12 +54,88 @@ use crate::{
     sets::Questions,
 };
 
+/// How a draft of a design answers the points of the owner.
+const DRAFT_SAYS: &str = "It answers each on a line of its own, which does not count towards its length: `P-0001.1=as asked`, \
+                          `P-0001.1=changed: <what>; why: <why>`, or `P-0001.1=in <row>: <why>` where another row builds it.";
+
 /// The question to whoever takes a row, and the points it may be about.
 pub(crate) struct BeforeCode {
     /// The question.
     text: String,
     /// The points that the open rows of the task name.
-    points: Vec<AskedOf>,
+    points: RowPoints,
+    /// The points that the merged design of a row answered, by the row's id: nobody is asked twice.
+    designed: BTreeMap<String, BTreeSet<PointId>>,
+}
+
+/// The points of the owner that rows of a task build. It shows as what whoever drafts their design reads; as nothing where
+/// there are none.
+#[derive(Default)]
+pub struct RowPoints(Vec<AskedOf>);
+
+impl RowPoints {
+    /// Those that `rows` of `plan`, the plan of the task `own`, name.
+    pub(crate) fn of(
+        store: &ReadStore,
+        own: &str,
+        plan: &Plan,
+        rows: &[String],
+    ) -> Result<RowPoints, CompanyError> {
+        let features = plan.features_of(own, rows);
+        if features.is_empty() {
+            return Ok(RowPoints::default());
+        }
+        let ledger = Ledger::of(store)?;
+        let moment = Moment::at(store, store.now().utc_day());
+        let points = ledger.points_for(&features, &moment);
+        Ok(RowPoints(points.into_iter().map(AskedOf::from).collect()))
+    }
+
+    /// Those that the design in `pr` is about.
+    pub fn of_design(
+        store: &ReadStore,
+        pr: &PullRequestRef,
+    ) -> Result<RowPoints, CompanyError> {
+        let mut all = RowPoints::default();
+        for task in store.tasks()?.tasks.iter() {
+            let rows = task.rows_of(pr);
+            if !rows.is_empty() {
+                let plan = store.plan(&task.id)?;
+                all.0.extend(RowPoints::of(store, &task.id, &plan, rows)?.0);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Refused, with those that are open, unless a line of `draft` answers each.
+    pub fn answered_in(&self, draft: &str) -> Result<(), Refusal> {
+        let answered: BTreeSet<PointId> = draft
+            .lines()
+            .filter_map(AnsweredPoint::of_line)
+            .map(|said| said.point)
+            .collect();
+        let open = self.0.iter().filter(|one| !answered.contains(&one.id));
+        let open: String = open.map(|one| format!("\n- {}", one.said)).collect();
+        match open.is_empty() {
+            true => Ok(()),
+            false => Err(Refusal::new(format!(
+                "the draft does not say how it builds each point of the owner. {DRAFT_SAYS}{open}"
+            ))),
+        }
+    }
+}
+
+impl fmt::Display for RowPoints {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return Ok(());
+        }
+        write!(f, "**What he asked for, point by point.** {DRAFT_SAYS}")?;
+        for point in &self.0 {
+            write!(f, "\n- {}", point.said)?;
+        }
+        Ok(())
+    }
 }
 
 /// A point of the owner that a feature names.
@@ -129,11 +211,11 @@ impl OpenPoint {
 }
 
 impl Company<'_> {
-    /// What a take of rows of `plan`, the plan of the task `own`, asks before their code; none where the settings ask
+    /// What a take of rows of `plan`, the plan of `task`, asks before their code; none where the settings ask
     /// nothing or no open row names a point.
     pub(crate) fn before_code(
         &self,
-        own: &str,
+        task: &Task,
         plan: &Plan,
     ) -> Result<Option<BeforeCode>, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
@@ -142,18 +224,21 @@ impl Company<'_> {
         };
         let rows = plan.open_rows();
         let rows: Vec<String> = rows.iter().map(|row| row.id().to_owned()).collect();
-        let features = plan.features_of(own, &rows);
-        if features.is_empty() {
+        let points = RowPoints::of(self.store.as_ref(), &task.id, plan, &rows)?;
+        if points.0.is_empty() {
             return Ok(None);
         }
-        let store = self.store;
-        let ledger = Ledger::of(store)?;
-        let moment = Moment::at(store, store.now().utc_day());
-        let points = ledger.points_for(&features, &moment);
-        let points: Vec<AskedOf> = points.into_iter().map(AskedOf::from).collect();
-        Ok((!points.is_empty()).then(|| BeforeCode {
+        let mut designed = BTreeMap::new();
+        for row in rows {
+            if let Some(design) = task.designed.get(&row) {
+                let said = self.points_designed(&task.id, design)?;
+                designed.insert(row, said.into_keys().collect());
+            }
+        }
+        Ok(Some(BeforeCode {
             text: text.to_owned(),
             points,
+            designed,
         }))
     }
 }
@@ -174,8 +259,10 @@ impl BeforeCode {
         };
         for row in rows {
             let before = task.points.get(row.id());
+            let designed = self.designed.get(row.id());
             for point in self
                 .points
+                .0
                 .iter()
                 .filter(|point| point.built_by(row, &task.id))
             {
@@ -205,7 +292,8 @@ impl BeforeCode {
                                 .and_then(|said| said.asked),
                         });
                     }
-                    None if before.is_some_and(|said| said.contains_key(&point.id)) => {}
+                    None if before.is_some_and(|said| said.contains_key(&point.id))
+                        || designed.is_some_and(|said| said.contains(&point.id)) => {}
                     None => taken.open.push(OpenPoint {
                         row: row.id().to_owned(),
                         id: point.id,
@@ -233,6 +321,35 @@ impl AskedOf {
         row.features
             .iter()
             .any(|feature| feature.qualified(own) == self.feature)
+    }
+}
+
+/// What stands for a point of the owner before its code: the answer, and his own words where he was asked.
+pub struct Agreed {
+    /// The answer.
+    pub said: PointAnswered,
+    /// What he answered to its question; none where he was not asked or has not answered.
+    words: Option<String>,
+}
+
+impl Agreed {
+    /// `said`, about which nobody asked the owner.
+    fn unasked(said: PointAnswered) -> Agreed {
+        Agreed { said, words: None }
+    }
+}
+
+impl fmt::Display for Agreed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let AnsweredPoint { point, answer } = &self.said.answered;
+        write!(f, "{point}, {answer}")?;
+        match (&self.said.asked, &self.words) {
+            (Some(asked), Some(words)) => {
+                write!(f, ". The owner answered {asked}: \"{words}\"")
+            }
+            (Some(asked), None) => write!(f, ". {asked} asks the owner"),
+            (None, _) => Ok(()),
+        }
     }
 }
 
@@ -266,6 +383,41 @@ impl fmt::Display for PointsPut {
 }
 
 impl Company<'_> {
+    /// What the author of `design` answered to each point of the owner, in the task `task_id`.
+    fn points_designed(
+        &self,
+        task_id: &str,
+        design: &RowsDesigned,
+    ) -> Result<BTreeMap<PointId, PointAnswered>, CompanyError> {
+        self.points_said(task_id, &design.url, &design.of)
+    }
+
+    /// What stands for each point of the owner that `row` of `task` builds: the row's own answer, else that of the design
+    /// it came from.
+    pub fn agreed(&self, task: &Task, row: &str) -> Result<Vec<Agreed>, CompanyError> {
+        let mut said = BTreeMap::new();
+        if let Some(design) = task.designed.get(row) {
+            let store: &ReadStore = self.store.as_ref();
+            let plan = store.plan(&task.id)?;
+            let builds = RowPoints::of(store, &task.id, &plan, &[row.to_owned()])?;
+            said = self.points_designed(&task.id, design)?;
+            said.retain(|point, _| builds.0.iter().any(|one| one.id == *point));
+        }
+        said.extend(task.points.get(row).cloned().unwrap_or_default());
+        if said.values().all(|one| one.asked.is_none()) {
+            return Ok(said.into_values().map(Agreed::unasked).collect());
+        }
+        let id: Result<TaskId, _> = task.id.parse();
+        let id = id.map_err(|_| Refusal::new(format!("{} is no task", task.id)))?;
+        let told = self.questions.of(slice::from_ref(&id))?;
+        let agreed = said.into_values().map(|said| {
+            let answer = said.asked.as_ref().and_then(|asked| told.answer(asked));
+            let words = answer.and_then(Answer::words).map(str::to_owned);
+            Agreed { said, words }
+        });
+        Ok(agreed.collect())
+    }
+
     /// Keeps the answers `given` for the row of `task` that `words` name, which this member has, in place of those that
     /// stand. Refused where one is about a point that the row does not build, or leaves it to a row that does not.
     pub fn answer_points(
@@ -297,7 +449,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let taken = match self.before_code(task.as_str(), &plan)? {
+            let taken = match self.before_code(&known, &plan)? {
                 Some(asked) => asked.of_take(&known, &plan, [row].into_iter(), given)?,
                 None => PointsTaken::unasked(given)?,
             };

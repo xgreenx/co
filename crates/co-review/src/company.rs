@@ -1107,7 +1107,7 @@ impl Company<'_> {
         let before_code = match board {
             Some(_) => {
                 let plan = write.plan(task_id.as_str())?;
-                self.before_code(task_id.as_str(), &plan)?
+                self.before_code(&write.load(task_id.as_str())?, &plan)?
             }
             None => None,
         };

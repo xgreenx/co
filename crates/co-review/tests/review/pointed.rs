@@ -153,6 +153,20 @@ impl Case {
         Ok(case)
     }
 
+    /// The author of PR 9 builds P-0001.1 as a count, which the owner is asked about, and P-0002.1 as asked.
+    pub(crate) fn answers_as_designed(&self) -> Outcome {
+        let changed = Entry {
+            changed: Some(Changed {
+                proposed: "a count",
+                why: "a list is long",
+            }),
+            ..FIRST
+        };
+        let [_, second] = AS_ASKED;
+        self.link("developer", Some(&[changed, second]))?;
+        Ok(())
+    }
+
     /// Why the request stays a draft; empty where nothing keeps it.
     fn held_back(&self) -> Outcome<String> {
         let pr = self.github.prs.get(URL).ok_or("the request")?;

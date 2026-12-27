@@ -4,7 +4,10 @@
 //! architect where the lead wrote a row of the change or builds it.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
 };
 
@@ -14,6 +17,7 @@ use co_core::{
     Elsewhere,
     Group,
     PointAnswer,
+    PointAnswered,
     PointId,
     PointIdError,
     PullRequestRef,
@@ -38,6 +42,7 @@ use serde::{
 };
 
 use super::{
+    AnswerLog,
     AskedLine,
     AskedPlace,
     AskedPoint,
@@ -95,6 +100,16 @@ impl fmt::Display for OwnerPoint {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// What the author of `pr`, a request for `row` of the task `task_id`, answered last to each point of the owner.
+    pub(crate) fn points_said(
+        &self,
+        task_id: &str,
+        pr: &PullRequestRef,
+        row: &str,
+    ) -> Result<BTreeMap<PointId, PointAnswered>, CompanyError> {
+        Ok(AnswerLog::of(self.store.as_ref(), task_id, pr)?.points_said(row))
+    }
+
     /// The points of the owner that the rows of `pr` build, each with `question`: every feature that a decision which
     /// holds asks for and a row of `pr` names, by the decision's number and then the point's.
     pub(crate) fn points_of(
