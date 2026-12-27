@@ -529,10 +529,8 @@ impl OwnCompiler {
         let command = Command::new(words, LONGEST).cwd(copy).env(env);
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);
-        for line in said
-            .lines()
-            .filter(|line| line.contains(" INFO co_callers"))
-        {
+        let is_step = |line: &&str| line.contains(" INFO co_callers");
+        for line in said.lines().filter(is_step) {
             tracing::info!(copy = %copy.display(), %commit, line, "a step of an index");
         }
         if done.code == Some(NO.into()) {
@@ -545,13 +543,17 @@ impl OwnCompiler {
         }
         if !done.succeeded() {
             // Its log may stand before what it says at its end.
-            let last = said.lines().rfind(|line| !line.trim().is_empty());
-            let why = last.unwrap_or("the build ended without a word");
+            let mut lines = said.lines().filter(|line| !is_step(line));
+            let last = lines.rfind(|line| !line.trim().is_empty());
+            let why = match done.signal {
+                Some(signal) => format!("signal {signal} ended the build"),
+                None => last.unwrap_or("the build ended without a word").to_owned(),
+            };
             if is_others {
                 // Another try may end this program the same way.
-                return Ok(Err(Unmade::ByCommit(why.to_owned())));
+                return Ok(Err(Unmade::ByCommit(why)));
             }
-            return Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(why)));
+            return Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(&why)));
         }
         let index = Index::read(&fs::read(&file).map_err(failed)?)
             .map_err(|error| Refusal::new(format!("{}: {error}", file.display())))?;

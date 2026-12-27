@@ -429,7 +429,8 @@ fn a_stop_at_the_end_of_the_first_build_stops_the_head_s() -> Outcome {
     Ok(())
 }
 
-/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network.
+/// Breaks: try a stranger's code again that ended this program, or never one that lacked the network; take a line of its
+/// log for the reason; or hide the signal that ended it.
 #[test]
 fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
     let world = tempfile::tempdir()?;
@@ -456,6 +457,16 @@ fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {
         made(broke, Place::Request(7))?,
         Unmade::ForNow(said("it broke"))
     );
+    let step =
+        "echo '2026-12-27T22:01:13Z  INFO co_callers::fence: a fenced step ended' >&2";
+    for (end, why) in [
+        ("kill -9 $$", "signal 9 ended the build"),
+        ("exit 1", "the build ended without a word"),
+        ("echo it broke >&2; exit 1", "it broke"),
+    ] {
+        let made = made(&format!("{step}; {end}"), Place::Main)?;
+        assert_eq!(made, Unmade::ForNow(said(why)));
+    }
     Ok(())
 }
 
