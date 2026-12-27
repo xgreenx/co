@@ -157,7 +157,22 @@ impl Sends<'_> {
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.
             let unbuilt = both.spawn(|| job.unbuilt(&what.clone, runner));
+            let left_out =
+                both.spawn(|| job.left_out(&what.command, &what.clone, runner));
             let code = machine.run(&job, files, waits, log)?;
+            if let Ok(Ok(tests)) = left_out.join()
+                && !tests.is_empty()
+            {
+                let tests: Vec<String> = tests.into_iter().collect();
+                let told = writeln!(
+                    log,
+                    "away: tests for macOS alone, which this run left out: {}; `--mac macos` runs them",
+                    tests.join(", ")
+                );
+                if let Err(error) = told {
+                    tracing::warn!(%error, "co run: a line of the log is not written");
+                }
+            }
             let told = match unbuilt.join() {
                 Ok(Ok(files)) if files.is_empty() => return Ok(code),
                 Ok(Ok(files)) => {

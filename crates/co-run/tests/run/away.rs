@@ -775,7 +775,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
 /// Breaks: leave out the names a run picks tests by, or those in a module for macOS as a whole; count a function that is no
 /// test, a test of another program, or a part of
 /// a name where a whole one stands; keep a test or a check of such a file here; miss it among the files left unbuilt; or
-/// count what `cfg!` alone tells apart.
+/// count what `cfg!` alone tells apart. Keep a run whose name picks a test of every system too; let one go for a test that
+/// macOS alone runs, or for another name's sake; or count a test's name without its module.
 #[test]
 fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
@@ -820,6 +821,43 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         &["cargo", "test", "--workspace", "lid"],
         &["cargo", "test", "--test", "power", "lid"],
         &["cargo", "test", "--test", "power", "a_lid"],
+    ] {
+        bench.stays("picks tests for macOS", &bench.run(command)?)?;
+    }
+    bench.commit(&[
+        ("tests/launch/rest.rs", "#[test]\nfn a_place_starts() {}\n"),
+        ("tests/main/rest.rs", "#[test]\nfn adds() {}\n"),
+        (
+            "tests/power.rs",
+            &format!(
+                "#[test]\nfn a_lid_opens() {{}}\n\n{MAC}#[test]\nfn a_lid_closes() {{}}\n\n{MAC}#[test]\nfn it_restarts() {{}}\n"
+            ),
+        ),
+    ])?;
+    let left_out = |command: &[&str]| -> Outcome<Vec<String>> {
+        let what = bench.run(command)?;
+        let job = bench.job(&what)?;
+        let left = job.left_out(&what.command, &bench.clone, &System::default())?;
+        Ok(left.into_iter().collect())
+    };
+    assert_eq!(left_out(&["cargo", "test", "rest"])?, ["it_restarts"]);
+    let closes = ["a_lid_closes"];
+    assert_eq!(
+        left_out(&["cargo", "test", "--test", "power", "lid"])?,
+        closes
+    );
+    assert_eq!(
+        left_out(&["cargo", "test", "--test", "power", "lid", "a_lid_opens"])?,
+        closes
+    );
+    assert_eq!(
+        left_out(&["cargo", "test", "--test", "power", "opens"])?,
+        [""; 0]
+    );
+    for command in [
+        &["cargo", "test", "--test", "power", "lid_closes"][..],
+        &["cargo", "test", "--test", "power", "opens", "closes"],
+        &["cargo", "test", "--workspace", "launch"],
     ] {
         bench.stays("picks tests for macOS", &bench.run(command)?)?;
     }
@@ -1275,8 +1313,51 @@ fn a_commit_that_names_other_packages_than_main_stays() -> Outcome {
     bench.stays("other packages or submodules", &bench.run(&TEST)?)?;
     bench.push("main")?;
     bench.job(&bench.run(&TEST)?)?;
-    let pinned = bench.edited("web/pnpm-lock.yaml", "new\n")?;
-    bench.stays("other packages or submodules", &bench.of(pinned)?)?;
+    bench.commit(&[("web/pnpm-lock.yaml", "new\n")])?;
+    bench.push("topic")?;
+    let browsers = bench.run(&["npx", "playwright", "test"])?;
+    bench.stays("other packages or submodules", &browsers)?;
+    bench.job(&bench.run(&TEST)?)?;
+    Ok(())
+}
+
+/// Breaks: take a package of the repository's own for one from outside; compare the files as they stand; or read one
+/// `Cargo.lock` alone.
+#[test]
+fn a_run_stays_that_needs_a_package_which_main_lacks() -> Outcome {
+    let lock = |packages: &[(&str, &str)]| -> String {
+        let outside = packages.iter().map(|(name, version)| {
+            format!(
+                "[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry\"\n\n"
+            )
+        });
+        format!("version = 4\n\n{}", outside.collect::<String>())
+    };
+    let bench = Bench::open()?;
+    bench.commit(&[
+        (
+            "Cargo.lock",
+            &lock(&[("sha2", "0.10.9"), ("toml", "0.9.8")]),
+        ),
+        ("lints/Cargo.lock", &lock(&[("regex", "1.12.2")])),
+    ])?;
+    bench.push("main")?;
+    let own = "[[package]]\nname = \"acme\"\nversion = \"0.2.0\"\n";
+    let known = lock(&[("regex", "1.12.2"), ("sha2", "0.10.9")]) + own;
+    bench.commit(&[("Cargo.lock", &known)])?;
+    bench.job(&bench.run(&TEST)?)?;
+    for (file, name, version) in [
+        ("Cargo.lock", "serde", "1.0.228"),
+        ("Cargo.lock", "sha2", "0.11.0"),
+        ("lints/Cargo.lock", "syn", "2.0.111"),
+    ] {
+        bench.commit(&[
+            ("Cargo.lock", &known),
+            ("lints/Cargo.lock", &lock(&[])),
+            (file, &lock(&[(name, version)])),
+        ])?;
+        bench.stays(&format!("it needs {name} {version}"), &bench.run(&TEST)?)?;
+    }
     Ok(())
 }
 
