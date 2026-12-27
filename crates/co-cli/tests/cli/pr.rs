@@ -920,7 +920,7 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         is_bot: false,
     };
     let early = read(stranger);
-    assert!(early.contains("the head waits for its build"), "{early}");
+    assert!(early.contains("once nothing of ours waits"), "{early}");
     let id = StoreId::of(case.folder.root()).expect("the store");
     let state = Home::at(case.home.path()).state_dir(&id);
     let shelf = Shelf::of(&state, &pull(NEW).repo);

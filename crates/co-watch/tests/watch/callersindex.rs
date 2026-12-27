@@ -898,6 +898,60 @@ fn a_head_of_ours_stops_the_build_of_a_stranger_s() {
     assert!(strangers.holds(&open[0].head).expect("a look"));
 }
 
+/// Breaks: build the commit of main that a stranger's head is compared with as other people's code, or leave it out; or keep
+/// what it gives for that request alone.
+#[test]
+fn the_base_of_a_stranger_s_head_is_built_as_main_s() {
+    let mut yard = Yard::new();
+    // Main went on since the branch began, and nobody read the commit where it did.
+    let base = Desk::merged(&yard.origin, 3);
+    let theirs = yard.request(2, 2);
+    let newest = Desk::merged(&yard.origin, 4);
+    let index = Index::read(Desk::index(&newest, "").as_bytes()).expect("an index");
+    let shelf = yard.desk.shelf();
+    shelf.keep(&index, None).expect("kept");
+    yard.pass(0, slice::from_ref(&theirs));
+    yard.settle();
+    let places = yard.desk.compiler.0.lock().expect("it").places.clone();
+    let places: Vec<_> = places.iter().map(|(place, _)| *place).collect();
+    assert_eq!(places, [Place::StrangersBase(2), Place::Stranger(2)]);
+    assert!(shelf.holds(&base).expect("a look"));
+}
+
+/// Break: build a stranger's head again in each pass, since the commit of main that it is compared with does not compile.
+#[test]
+fn a_stranger_s_head_is_built_once_though_its_base_fails() {
+    let mut yard = Yard::new();
+    let base = Desk::merged(&yard.origin, 3);
+    let open = [yard.request(2, 2)];
+    let newest = Desk::merged(&yard.origin, 4);
+    let index = Index::read(Desk::index(&newest, "").as_bytes()).expect("an index");
+    yard.desk.shelf().keep(&index, None).expect("kept");
+    yard.desk.compiler.set(|given| {
+        given.refuses = Some("it does not compile".to_owned());
+        given.refused = Some(base);
+    });
+    let both = [Place::StrangersBase(2), Place::Stranger(2)];
+    assert_eq!(yard.pass(0, &open), both);
+    yard.settle();
+    assert_eq!(yard.pass(1, &open), []);
+}
+
+/// Break: try a stranger's request first in each pass whose commits do not come.
+#[test]
+fn a_stranger_s_request_that_does_not_come_keeps_no_other_back() {
+    let mut yard = Yard::new();
+    let gone = UnderReview {
+        base: "gone".to_owned(),
+        ..yard.request(2, 2)
+    };
+    let open = [gone, yard.request(3, 3)];
+    yard.duty.reviewed = Arc::new(Open(open.to_vec()));
+    let told = yard.duty.pass(&mut KeepsNothing, Desk::at(0));
+    assert!(told.is_err(), "it does not come");
+    assert_eq!(yard.pass(1, &open), [Place::Stranger(3)]);
+}
+
 /// Breaks: build a stranger's head beside the runs of the queue; never while some go on; try one again whose code failed; or
 /// never one that lacked the network.
 #[test]

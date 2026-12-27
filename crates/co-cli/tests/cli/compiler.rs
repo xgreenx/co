@@ -209,6 +209,60 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
     Ok(())
 }
 
+/// Breaks: read the commit of main that a stranger's head is compared with as other people's, whose names are cut; read their
+/// head as ours; or build that commit in main's folder.
+#[test]
+fn what_a_stranger_s_head_is_compared_with_is_read_as_ours() -> Outcome {
+    let world = tempfile::tempdir()?;
+    // In the place of the program that compiles: it tells the folder and what is asked of it beside the commit.
+    let program = world.path().join("co");
+    fs::write(&program, "#!/bin/sh\necho $(basename \"$3\") $6\nexit 3\n")?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &[])?
+    };
+    let commit = "a".repeat(40).parse()?;
+    for (place, asked) in [
+        (Place::Main, "main"),
+        (Place::StrangersBase(8), "8"),
+        (Place::Stranger(8), "8 --others"),
+    ] {
+        let at = (place, Pace::AtLeisure);
+        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        assert_eq!(
+            made.expect_err("no commit"),
+            Unmade::ByCommit(asked.to_owned())
+        );
+    }
+    Ok(())
+}
+
+/// Break: forget a stop that comes as the build of the commit of main ends, with which the head's build begins beside ours.
+#[test]
+fn a_stop_at_the_end_of_the_first_build_stops_the_head_s() -> Outcome {
+    let world = tempfile::tempdir()?;
+    // In the place of the program that compiles: it is told to stop once it has the index.
+    let program = world.path().join("co");
+    let script = "#!/bin/sh\nprintf '{\"commit\":\"%s\",\"items\":[]}' \"$4\" > \"$5\"\n[ -n \"$6\" ] || touch \"$3.stop\"\n";
+    fs::write(&program, script)?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &[])?
+    };
+    let made = |place, digit: &str| -> Result<Option<Unmade>, Box<dyn Error>> {
+        let commit = digit.repeat(40).parse()?;
+        let at = (place, Pace::AtLeisure);
+        let repo = "acme/station".parse()?;
+        Ok(compiler.index(&repo, at, world.path(), &commit).err())
+    };
+    assert_eq!(made(Place::StrangersBase(8), "a")?, None);
+    assert_eq!(made(Place::Stranger(8), "b")?, Some(Unmade::Stopped));
+    assert_eq!(made(Place::Stranger(8), "b")?, None);
+    Ok(())
+}
+
 /// Breaks: try a stranger's code again that ended this program, or never one that lacked the network.
 #[test]
 fn a_stranger_s_build_is_tried_again_for_the_network_alone() -> Outcome {

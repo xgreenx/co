@@ -157,9 +157,9 @@ impl Compiles for OwnCompiler {
         let main = of_repo.join(MAIN);
         let folder = match place {
             Place::Main => main.clone(),
-            Place::Request(number) | Place::Stranger(number) => {
-                of_repo.join(number.to_string())
-            }
+            Place::Request(number)
+            | Place::Stranger(number)
+            | Place::StrangersBase(number) => of_repo.join(number.to_string()),
         };
         let starts = match pace {
             Pace::AtLeisure => BEHIND,
@@ -170,12 +170,16 @@ impl Compiles for OwnCompiler {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
             }
         };
-        if matches!(place, Place::Stranger(_)) {
-            let strangers = StrangerFolder(&folder);
+        if matches!(place, Place::Stranger(_) | Place::StrangersBase(_)) {
+            let is_others = matches!(place, Place::Stranger(_));
+            let strangers = StrangerFolder {
+                folder: &folder,
+                head_follows: !is_others,
+            };
             return strangers.build(commit, || {
                 self.has_room()?;
                 self.begin(&folder, &main)?;
-                self.make((&folder, starts), copy, (commit, true))
+                self.make((&folder, starts), copy, (commit, is_others))
             });
         }
         // What the last build left may be what the disk lacks for this one.
@@ -204,7 +208,11 @@ impl Compiles for OwnCompiler {
 }
 
 /// The folder of the builds of a stranger's request. What is known of it stands beside it, where no build may write.
-struct StrangerFolder<'f>(&'f Path);
+struct StrangerFolder<'f> {
+    folder: &'f Path,
+    /// Whether the build of the head follows this one, so that a stop which comes at the end of this one is for that.
+    head_follows: bool,
+}
 
 impl StrangerFolder<'_> {
     /// The file that names the commit whose build was stopped there.
@@ -218,15 +226,15 @@ impl StrangerFolder<'_> {
         build: impl FnOnce() -> Result<Result<Index, Unmade>, Refusal>,
     ) -> Result<Index, Unmade> {
         let for_now =
-            |error: io::Error| Unmade::ForNow(self.0.refused()(error).to_string());
+            |error: io::Error| Unmade::ForNow(self.folder.refused()(error).to_string());
         let (stop, stopped) = (
-            self.0.with_extension(STOP),
-            self.0.with_extension(StrangerFolder::STOPPED),
+            self.folder.with_extension(STOP),
+            self.folder.with_extension(StrangerFolder::STOPPED),
         );
         if !stop.exists() {
             let last = fs::read_to_string(&stopped).if_there().map_err(for_now)?;
             if last.is_none_or(|last| last != commit.as_str()) {
-                self.0
+                self.folder
                     .vacate()
                     .map_err(|error| Unmade::ForNow(error.to_string()))?;
             }
@@ -243,22 +251,22 @@ impl StrangerFolder<'_> {
         Err(Unmade::Stopped)
     }
 
-    /// Removes it, with what is known of it.
+    /// Removes it, with what is known of it but a stop for the head that follows.
     fn leave(&self) {
-        let gone = self.0.vacate().map_err(|error| error.to_string());
-        let known = [STOP, StrangerFolder::STOPPED].map(|ending| {
-            let file = self.0.with_extension(ending);
-            fs::remove_file(&file)
-                .if_there()
-                .map_err(|error| error.to_string())
-        });
-        for error in known
+        let gone = self.folder.vacate().map_err(|error| error.to_string());
+        let stop = (!self.head_follows).then_some(STOP);
+        let known = stop
             .into_iter()
-            .map(|one| one.map(drop))
-            .chain([gone.map(drop)])
-        {
+            .chain([StrangerFolder::STOPPED])
+            .map(|ending| {
+                let file = self.folder.with_extension(ending);
+                fs::remove_file(&file)
+                    .if_there()
+                    .map_err(|error| error.to_string())
+            });
+        for error in known.map(|one| one.map(drop)).chain([gone.map(drop)]) {
             if let Err(error) = error {
-                let folder = self.0.display();
+                let folder = self.folder.display();
                 tracing::warn!(%folder, %error, "what the build of a stranger's head left stays until the next one");
             }
         }

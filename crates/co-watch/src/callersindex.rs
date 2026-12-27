@@ -151,6 +151,8 @@ pub enum Place {
     /// The same of a stranger's request, made anew for each commit: one alone that was stopped goes on there. Nothing that its
     /// code says is told in its words.
     Stranger(u64),
+    /// The same folder, for the commit of the main branch that the stranger's head is compared with: it is read as our own.
+    StrangersBase(u64),
 }
 
 /// Who waits for a build.
@@ -311,8 +313,8 @@ impl StrangerBuild {
     /// Builds both in the request's own folder, since one of ours may need main's. That the commit it is compared with gives
     /// none is not kept, so that a request of ours tries it.
     fn run(self, now: Timestamp) -> Result<Ended, CallersIndexError> {
-        let at = (Place::Stranger(self.number), Pace::AtLeisure);
         if let Some(base) = self.base.as_ref().filter(|_| self.with_base) {
+            let at = (Place::StrangersBase(self.number), Pace::AtLeisure);
             match self.builder.index(at, base) {
                 Ok(index) => self.bases.keep(&index, None)?,
                 Err(Unmade::Stopped) => return Ok(Ended::Stopped),
@@ -320,6 +322,7 @@ impl StrangerBuild {
             }
         }
         let shelf = self.bases.stranger_s(self.number);
+        let at = (Place::Stranger(self.number), Pace::AtLeisure);
         let made = self.builder.index(at, &self.head);
         Built { shelf: &shelf, now }.keep(made, (&self.head, self.base.as_ref()))
     }
@@ -589,7 +592,11 @@ impl<G: GitHub> CallersIndex<G> {
             return Ok(());
         }
         self.stranger_waits = None;
-        let Some(build) = self.watched(&next.pr.repo).stranger_s(&next, now)? else {
+        let build = self.watched(&next.pr.repo).stranger_s(&next, now);
+        // One whose commits do not come had its turn too.
+        let Some(build) =
+            build.inspect_err(|_| self.last_stranger = Some(next.pr.clone()))?
+        else {
             return Ok(());
         };
         let named = thread::Builder::new().name("co stranger's build".to_owned());
