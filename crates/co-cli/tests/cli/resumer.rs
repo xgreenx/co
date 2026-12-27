@@ -2,6 +2,7 @@
 //! script on its `PATH`, its answers read as co-watch's ring port types them.
 
 use std::{
+    error::Error,
     ffi::OsString,
     fs,
     io,
@@ -24,6 +25,7 @@ use co_fixtures::{
     Suite,
     staff::hired,
     store::GitStore,
+    tasks::TaskFolder,
 };
 use co_session::session::SessionId;
 use co_staff::{
@@ -89,6 +91,7 @@ impl Fake {
             folder: dir.root().join("wakes"),
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
+            settings: None,
             servers: WakeServers::default(),
             env: vec![(OsString::from("PATH"), OsString::from(path))],
             deadline: WAKE_DEADLINE,
@@ -255,4 +258,37 @@ fn a_wakes_context_is_its_last_calls() {
     fake.launch(|_| Ok(())).expect("the wake ran");
     assert_eq!(fake.waker().context(&peer()), Some(3210));
     assert_eq!(Fake::claude("exit 0").waker().context(&peer()), None);
+}
+
+/// Break: take the window every session starts with, and a role with a size of its own is told of as too large.
+#[test]
+fn a_member_s_conversation_is_compacted_at_its_role_s_size() -> Result<(), Box<dyn Error>>
+{
+    let mut fake = Fake::claude("exit 0");
+    assert_eq!(fake.waker().compacted_at(&peer()), Some(400_000));
+    let build = fake.dir.root().join("build");
+    fs::create_dir(&build)?;
+    let roles = |own: &str| {
+        format!(
+            "[common]\ncompact_at = 400000\n[role.manager]\n[role.developer]\n{own}\n"
+        )
+    };
+    fs::write(build.join("roles.toml"), roles("compact_at = 500000"))?;
+    fake.resume.build = Build::at(&build);
+    assert_eq!(fake.waker().compacted_at(&peer()), Some(500_000));
+    Ok(())
+}
+
+/// Break: ask the staff alone, and a manager whom only an open task names is told of as too large.
+#[test]
+fn a_manager_whom_only_a_task_names_is_compacted_at_the_manager_s_size()
+-> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    folder.staffed();
+    let store = folder.store();
+    assert!(store.roster()?.by_session("local_manager").is_none());
+    let fake = Fake::claude("exit 0");
+    let waker = Resumer::new(fake.resume, Arc::clone(store.reading()));
+    assert_eq!(waker.compacted_at(&"local_manager".parse()?), Some(600_000));
+    Ok(())
 }

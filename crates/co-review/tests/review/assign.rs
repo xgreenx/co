@@ -252,7 +252,13 @@ fn a_paused_task_takes_a_reviewer_alone_while_a_pull_request_is_open() -> Outcom
     );
 
     let (url, state) = (pull(URL), PrState::Merged);
-    desk.write_as("developer", PrSettled { url, state })?;
+    desk.write_as(
+        "developer",
+        PrSettled {
+            url: url.into(),
+            state,
+        },
+    )?;
     let refused = assign(ARCHITECT, "local_late", "late-x").refused();
     assert!(refused.contains("W-0001"), "{refused}");
     Ok(())

@@ -7,6 +7,8 @@ use serde::{
     Serialize,
 };
 
+use thiserror::Error;
+
 use crate::role::{
     BadRoleName,
     RoleNames,
@@ -15,7 +17,46 @@ use crate::role::{
 /// `roles.toml` as written.
 #[derive(Deserialize)]
 struct RolesFile {
+    #[serde(default)]
+    common: Common,
     role: BTreeMap<String, RolePrompt>,
+}
+
+/// `[common]`, what holds for every role.
+#[derive(Default, Deserialize)]
+struct Common {
+    compact_at: Option<u64>,
+}
+
+/// Why `roles.toml` is refused as a whole.
+#[derive(Debug, Error)]
+pub(crate) enum BadRoles {
+    /// What a role is called.
+    #[error(transparent)]
+    Name(#[from] BadRoleName),
+    /// A size that Claude Code does not take.
+    #[error(
+        "`compact_at` of `[common]` is {0}: Claude Code takes {least} tokens or more",
+        least = Compaction::LEAST
+    )]
+    Small(u64),
+    /// A role's own number, with none for the others.
+    #[error(
+        "`compact_at` of role {0} needs one in `[common]`, which every session starts with"
+    )]
+    Alone(String),
+    /// A role's own number under that of the others.
+    #[error(
+        "`compact_at` of role {role} is {own}, under the {common} of `[common]`: a role's own can only be higher"
+    )]
+    Under {
+        /// The role.
+        role: String,
+        /// Its number.
+        own: u64,
+        /// That of `[common]`.
+        common: u64,
+    },
 }
 
 /// `roles.toml`'s role prompts, by role, and what the company calls each role.
@@ -24,17 +65,39 @@ struct RolesFile {
 pub(crate) struct Roles {
     pub(crate) role: BTreeMap<String, RolePrompt>,
     pub(crate) names: RoleNames,
+    /// The context in tokens at which a session compacts itself; none leaves it to Claude Code.
+    pub(crate) compact_at: Option<u64>,
 }
 
 impl TryFrom<RolesFile> for Roles {
-    type Error = BadRoleName;
+    type Error = BadRoles;
 
-    fn try_from(RolesFile { role }: RolesFile) -> Result<Roles, BadRoleName> {
+    fn try_from(RolesFile { common, role }: RolesFile) -> Result<Roles, BadRoles> {
+        if let Some(small) = common.compact_at.filter(|&at| at < Compaction::LEAST) {
+            return Err(BadRoles::Small(small));
+        }
+        for (key, prompt) in &role {
+            match (prompt.compact_at, common.compact_at) {
+                (Some(_), None) => return Err(BadRoles::Alone(key.clone())),
+                (Some(own), Some(common)) if own < common => {
+                    return Err(BadRoles::Under {
+                        role: key.clone(),
+                        own,
+                        common,
+                    });
+                }
+                _ => {}
+            }
+        }
         let called = role
             .iter()
             .map(|(key, prompt)| (key.clone(), prompt.called.clone()));
         let names = RoleNames::of(called.collect())?;
-        Ok(Roles { role, names })
+        Ok(Roles {
+            role,
+            names,
+            compact_at: common.compact_at,
+        })
     }
 }
 
@@ -48,6 +111,8 @@ pub(crate) struct RolePrompt {
     pub(crate) brief: Option<String>,
     #[serde(default)]
     pub(crate) every: Option<String>,
+    /// The context at which its members' conversations are compacted, where that is not the one of `[common]`.
+    pub(crate) compact_at: Option<u64>,
     #[serde(flatten)]
     pub(crate) settings: RoleSettings,
 }
@@ -56,6 +121,33 @@ impl RolePrompt {
     /// Whether it is a company brief, not the owner's card.
     pub(crate) fn briefed(&self) -> bool {
         self.brief.as_deref().is_some_and(|brief| !brief.is_empty())
+    }
+}
+
+/// When Claude Code compacts the conversations of a role, in tokens of context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Compaction {
+    /// The window every session starts with, whatever its role.
+    pub window: u64,
+    /// The size a conversation of the role is compacted at.
+    pub at: u64,
+}
+
+impl Compaction {
+    /// The variable that gives a session its window. It goes before each settings file's.
+    pub const VARIABLE: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+    /// The smallest window that Claude Code takes from it.
+    pub const LEAST: u64 = 100_000;
+
+    /// Whether a conversation of `tokens` is compacted soon: nine tenths of its size are full.
+    pub fn is_near(&self, tokens: u64) -> bool {
+        tokens >= self.at / 10 * 9
+    }
+
+    /// Whether a compaction that Claude Code begins at `tokens` waits: only for a role with a size above the window. One
+    /// that begins under half the window comes from a model with a smaller context, which would overflow.
+    pub fn waits(&self, tokens: u64) -> bool {
+        self.at > self.window && (self.window / 2..self.at).contains(&tokens)
     }
 }
 

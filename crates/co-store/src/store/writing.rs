@@ -289,7 +289,7 @@ impl Store {
         }
     }
 
-    /// This store, its writes handed over by `way`, and applied here where nobody takes them there.
+    /// This store, its writes handed over by `way`: none is applied here.
     pub fn handing(self, way: impl Way + 'static) -> Store {
         Store {
             way: Some(Box::new(way)),
@@ -342,12 +342,10 @@ impl Store {
         &self,
         mut decide: impl FnMut(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        if let Some(way) = &self.way
-            && let Some(decided) = self.hand_over(&**way, &mut decide)?
-        {
-            return Ok(decided);
+        match &self.way {
+            Some(way) => self.hand_over(&**way, &mut decide),
+            None => self.write_here(decide),
         }
-        self.write_here(decide)
     }
 
     /// [`Store::write`] by this program itself, whoever else takes writes.

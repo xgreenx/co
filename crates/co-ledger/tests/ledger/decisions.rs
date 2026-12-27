@@ -37,6 +37,7 @@ use co_ledger::{
     Signature,
     decisions::{
         Asker,
+        Because,
         Decision,
         Draft,
         Ends,
@@ -46,10 +47,12 @@ use co_ledger::{
         Level,
         Moment,
         Over,
+        Part,
         Reach,
         Recall,
         Said,
         SaidError,
+        Saying,
         Sorting,
         Source,
         SourceError,
@@ -295,13 +298,36 @@ impl Records {
         Ok(decision)
     }
 
+    /// The points of decision `id`, as they print.
+    fn points(&self, id: DecisionId) -> Result<Vec<String>, Box<dyn Error>> {
+        let ledger = self.ledger()?;
+        let decision = ledger.recorded(id).ok_or("no such decision")?;
+        Ok(decision.points().iter().map(ToString::to_string).collect())
+    }
+
     /// The line by the lead that says what decision `id` asks to be built, appended to the log.
     fn want(&mut self, id: DecisionId, wanted: Wanted) -> Outcome {
+        self.answer(id, wanted, &[], "")
+    }
+
+    /// The line by the lead that says what decision `id` asks to be built, with the parts `given` of the owner's
+    /// words `said` that its features answer, appended to the log.
+    fn answer(
+        &mut self,
+        id: DecisionId,
+        wanted: Wanted,
+        given: &[&str],
+        said: &str,
+    ) -> Outcome {
         let by = Signature {
             by: "local_lead",
             at: "2026-12-19T00:30:00+00:00".parse()?,
         };
-        let line = self.ledger()?.want(id, wanted, by)?;
+        let given = given
+            .iter()
+            .map(|part| part.parse())
+            .collect::<Result<Vec<Part>, _>>()?;
+        let (_, line) = self.ledger()?.want(id, (wanted, &given), said, by)?;
         self.log.push_str(&format!("{}\n", line.line()?));
         Ok(())
     }
@@ -1120,6 +1146,107 @@ fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
     Ok(())
 }
 
+/// A line of the owner's words is undecided until a decision cites it or holds its words, or the manager says why it
+/// holds none. A decision of another task with the same words, said the same day, holds none of its lines. Breaks: count
+/// only the cited lines, and a decision recorded from elsewhere leaves its line undecided; let the words of any task's
+/// decision hold a line; or let a line that a decision cites be called plain.
+#[test]
+fn a_line_of_the_owner_no_decision_holds_is_undecided() -> Outcome {
+    let mut records = Records::new();
+    let said = |time: &str, words: &str| {
+        format!("- **{OWNER}, 2026-12-18T{time}Z, chat:** \"{words}\"\n")
+    };
+    let intake = [
+        said("10:00", "Open them in place."),
+        said("10:05", "Keep the menu short."),
+        said("10:10", "Can it wait?"),
+        said("10:15", "Build each branch."),
+    ]
+    .concat();
+    records.task("T-0001", "Menu", &[("intake.md", &intake)]);
+    let cited = records.add(
+        row(
+            "2026-12-18T10:00Z",
+            ".tasks/T-0001/intake.md:1",
+            "Pictures open in place",
+            "Open them in place.",
+        )
+        .task("T-0001"),
+    )?;
+    records.add(
+        row(
+            "2026-12-18T10:05Z",
+            "chat:9",
+            "The menu stays short",
+            "Keep the menu short.",
+        )
+        .task("T-0001"),
+    )?;
+    records.task("T-0002", "Branches", &[]);
+    records.add(
+        row(
+            "2026-12-18T10:15Z",
+            "chat:4",
+            "Each branch is built",
+            "Build each branch.",
+        )
+        .task("T-0002"),
+    )?;
+    let by = Signature {
+        by: "local_manager",
+        at: "2026-12-19T00:30:00+00:00".parse()?,
+    };
+    let source = |line: usize| Source::intake("T-0001", line).ok_or("a line from 1");
+    let line = records
+        .ledger()?
+        .plain(source(3)?, "question".parse()?, by)?;
+    records.log.push_str(&format!("{}\n", line.line()?));
+
+    let sayings = Saying::all(&intake);
+    let ledger = records.ledger()?;
+    let undecided: Vec<usize> = ledger
+        .undecided("T-0001", &sayings)
+        .into_iter()
+        .map(|saying| saying.number)
+        .collect();
+    assert_eq!(undecided, [4]);
+
+    let refused = |source: Source, because: Because| {
+        ledger
+            .plain(source, because, by)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    let one = source(1)?;
+    assert_eq!(
+        refused(one.clone(), Because::Question),
+        Err(format!("{one} holds {}", cited.id))
+    );
+    let three = source(3)?;
+    assert_eq!(
+        refused(three.clone(), Because::Question),
+        Err(format!("{three} is question already"))
+    );
+    let unknown: DecisionId = "P-0099".parse()?;
+    assert_eq!(
+        refused(source(4)?, Because::Confirms(unknown)),
+        Err(format!("{unknown} is no decision of the ledger"))
+    );
+    Ok(())
+}
+
+/// `--because` reads as it prints. Break: read `confirms` without its decision.
+#[test]
+fn a_reason_for_no_decision_reads_as_it_prints() {
+    for text in ["question", "confirms P-0007", "rule D-12"] {
+        let because: Because = text.parse().expect("a reason");
+        assert_eq!(because.to_string(), text);
+    }
+    for text in ["", "confirms", "confirms yes", "rule", "asks"] {
+        assert!(text.parse::<Because>().is_err(), "{text:?}");
+    }
+}
+
 /// test_a_row_of_another_version_is_refused
 #[test]
 fn a_row_of_another_version_is_refused() {
@@ -1217,6 +1344,8 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
         source: ".tasks/t-0014/intake.md:1".parse()?,
         supersedes: None,
         reach: None,
+        parts: BTreeMap::new(),
+        named: Vec::new(),
         word: None,
         by: None,
         asked: None,
@@ -2043,5 +2172,235 @@ fn each_said_form_writes_back_as_read() -> Outcome {
     ] {
         assert!(said.parse::<Said>().is_err(), "{said}");
     }
+    Ok(())
+}
+
+/// The features of `names`, each of task T-0001.
+fn features(names: &[&str]) -> Wanted {
+    let named = names
+        .iter()
+        .map(|name| format!("T-0001/{name}").as_str().into());
+    Wanted::Features(named.collect())
+}
+
+/// A point keeps its number while the features are written again, and a feature named anew gets the next one. Breaks:
+/// number the features by their place in the newest list; or number one that comes back anew.
+#[test]
+fn a_point_keeps_its_number_when_the_features_are_written_again() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let mut first = row("2026-12-17", "chat:1", "Talk and files", "Say it once.");
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    assert_eq!(
+        records.points(id)?,
+        [
+            format!("{id}.1 T-0001/Talk: no words of the owner named"),
+            format!("{id}.2 T-0001/Files: no words of the owner named"),
+        ]
+    );
+
+    records.want(id, features(&["Files", "Pages"]))?;
+    let numbers = |records: &Records| -> Result<Vec<String>, Box<dyn Error>> {
+        let ledger = records.ledger()?;
+        let decision = ledger.recorded(id).ok_or("no such decision")?;
+        Ok(decision
+            .points()
+            .iter()
+            .map(|point| point.id.to_string())
+            .collect())
+    };
+    assert_eq!(numbers(&records)?, [format!("{id}.2"), format!("{id}.3")]);
+    records.want(id, features(&["Pages", "Talk"]))?;
+    assert_eq!(numbers(&records)?, [format!("{id}.1"), format!("{id}.3")]);
+    Ok(())
+}
+
+/// A point holds the part of the owner's line that it answers, as he wrote it, though the member's blanks differ, and
+/// that part may stand beyond the words the decision quotes. A part that names no feature of the decision, or words the
+/// line does not hold, is refused; a number or a link ends no sentence. Breaks: keep the words as the member typed them;
+/// let a part's pieces stand where his words have no blank between them; end a sentence at each `.`; or let a part name
+/// any feature.
+#[test]
+fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast.  Then keep it\n small! And tell me in 0.5 s at https://acme.io/a.b today";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", "Make it fast.");
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Make it fast.", "T-0001/Files=keep it small"],
+        said,
+    )?;
+    assert_eq!(
+        records.points(id)?,
+        [
+            format!("{id}.1 T-0001/Talk: \"Make it fast.\""),
+            format!("{id}.2 T-0001/Files: \"keep it\n small\""),
+        ]
+    );
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(
+        ledger.untaken(decision, said),
+        ["And tell me in 0.5 s at https://acme.io/a.b today"]
+    );
+
+    let refused = |records: &mut Records, part: &str| {
+        records
+            .answer(id, features(&["Talk", "Files"]), &[part], said)
+            .map_err(|e| e.to_string())
+    };
+    assert_eq!(
+        refused(&mut records, "Pages=tell me"),
+        Err("`Pages` is no one feature that it asks for: name it as its features are named, `T-…/Pages`".to_owned())
+    );
+    assert_eq!(
+        refused(&mut records, "Files=sm all"),
+        Err("\"sm all\" for `Files` is not in the owner's words: copy them as he said them".to_owned())
+    );
+    assert_eq!(
+        refused(&mut records, "Talk=make it slow"),
+        Err(
+            "\"make it slow\" for `Talk` is not in the owner's words: copy them as he said them"
+                .to_owned()
+        )
+    );
+    assert_eq!(
+        refused(&mut records, "Talk=Make it fast."),
+        Err(format!("{id} says so already"))
+    );
+    Ok(())
+}
+
+/// Two decisions from one line of the owner take up its sentences together, and one that comes to ask for nothing gives
+/// its words back. Breaks: count the decision's own points alone; or the words kept for a decision that asks for
+/// nothing.
+#[test]
+fn the_points_of_two_decisions_from_one_line_take_it_up_together() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast. Keep it small.";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", "Make it fast.");
+    first.wanted = Some(features(&["Talk"]));
+    let fast = records.add(first)?.id;
+    let mut second = row("2026-12-17", "chat:1", "Files are small", "Keep it small.");
+    second.wanted = Some(features(&["Files"]));
+    let small = records.add(second)?.id;
+    records.answer(fast, features(&["Talk"]), &["Talk=Make it fast."], said)?;
+
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(small).ok_or("no such decision")?;
+    assert_eq!(ledger.untaken(decision, said), ["Keep it small."]);
+    records.answer(small, features(&["Files"]), &["Files=Keep it small"], said)?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(small).ok_or("no such decision")?;
+    assert!(ledger.untaken(decision, said).is_empty());
+
+    records.want(fast, Wanted::Nothing)?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(small).ok_or("no such decision")?;
+    assert_eq!(ledger.untaken(decision, said), ["Make it fast."]);
+    Ok(())
+}
+
+/// A row that names its features alone reads as before, and one with the words they answer gives them. Breaks: require
+/// the words in each row.
+#[test]
+fn a_row_with_or_without_the_owners_words_of_its_features_reads() -> Outcome {
+    let added = r#"{"v": 1, "kind": "added", "id": "P-0001", "at": "2026-12-17T10:00:00+00:00", "said": "2026-12-17", "words": "Make it fast.", "settles": "Talk is fast", "source": "chat:1", "wanted": {"features": ["T-0001/Talk"]}}"#;
+    let ledger: Ledger = added.parse()?;
+    let id: DecisionId = "P-0001".parse()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(decision.points()[0].words, None);
+
+    let worded = r#"{"v": 1, "kind": "wanted", "id": "P-0001", "wanted": {"features": ["T-0001/Talk"]}, "parts": {"T-0001/Talk": "Make it fast."}, "by": "ada", "at": "2026-12-17T12:00:00+00:00"}"#;
+    let ledger: Ledger = format!("{added}\n{worded}").parse()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(decision.points()[0].words, Some("Make it fast."));
+    Ok(())
+}
+
+/// The words of a feature that the decision no longer asks for are taken up by no point. Break: count the words kept for
+/// every feature it ever named.
+#[test]
+fn a_dropped_feature_gives_its_words_back() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast. Build each branch.";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", "Make it fast.");
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Make it fast.", "Files=Build each branch."],
+        said,
+    )?;
+    records.answer(id, features(&["Talk"]), &[], said)?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(decision.points().len(), 1);
+    assert_eq!(ledger.untaken(decision, said), ["Build each branch."]);
+    Ok(())
+}
+
+/// A few words of a long sentence leave the rest of it to be told, and the few words between two parts are not. Breaks:
+/// count a sentence taken up whole by any word of it; or tell each word a part leaves.
+#[test]
+fn a_few_words_do_not_take_up_a_long_sentence() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Store the index for each repo, use it as a base for a branch and apply only the diff";
+    let mut first = row("2026-12-17", "chat:1", "An index is stored", said);
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Store the index", "Files=apply only the diff"],
+        said,
+    )?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(
+        ledger.untaken(decision, said),
+        ["for each repo, use it as a base for a branch and"]
+    );
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Store the index for each repo, use it as a base for a branch"],
+        said,
+    )?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert!(ledger.untaken(decision, said).is_empty());
+    Ok(())
+}
+
+/// A short demand before the first part of a sentence or after its last is told, and one word there is not. Break: hold
+/// those pieces to as many words as one between two parts.
+#[test]
+fn a_short_demand_at_the_edge_of_a_sentence_is_told() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast and log nothing. Please keep it small";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", said);
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Make it fast", "Files=keep it small"],
+        said,
+    )?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(ledger.untaken(decision, said), ["and log nothing."]);
     Ok(())
 }

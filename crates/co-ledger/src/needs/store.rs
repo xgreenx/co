@@ -211,7 +211,7 @@ impl Approved {
     pub fn listed(tasks: &[&Task], roster: &Roster) -> Vec<Approved> {
         let mut listed = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
-            for pr in task.prs.keys() {
+            for pr in task.linked_prs() {
                 let mut carry = NoCarry;
                 let mut turns = task.turns(&mut carry);
                 let Ok(turn) = turns.turn(pr);

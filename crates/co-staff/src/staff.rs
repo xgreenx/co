@@ -15,11 +15,15 @@ use co_core::{
     Wakes,
     daemon::Serves,
 };
-use co_messages::messages::room::Room;
+use co_messages::{
+    messages::room::Room,
+    msg::stamps::Stamps,
+};
 use co_store::{
     roster::{
         CLAUDE,
         Member,
+        Rest,
         RosterError,
     },
     settings::Settings,
@@ -58,6 +62,8 @@ pub struct Standings {
     pub launchers: Launchers,
     /// What the members never take.
     pub settings: Settings,
+    /// Which settings their sessions run with.
+    pub stamps: Arc<Stamps>,
 }
 
 impl Standings {
@@ -74,6 +80,8 @@ impl Standings {
                 .collect()
         });
         let limits = &self.settings.now().limits;
+        let now = self.stamps.now();
+        let older = now.map(|now| self.stamps.others(&now)).unwrap_or_default();
         let staff = members
             .into_iter()
             .zip(unread)
@@ -97,7 +105,12 @@ impl Standings {
                     since,
                     unread: if off { 0 } else { unread },
                     woke: woke.map(|at| at.to_string()),
-                    limits: limits.of(&member.name).map(Limit::to_string).collect(),
+                    limits: limits
+                        .of(&member.name)
+                        .map(Limit::to_string)
+                        .chain(roster.rest_of(&member.name).map(Rest::to_string))
+                        .collect(),
+                    older_settings: older.keys().any(|name| name.as_str() == member.name),
                 }
             })
             .collect();

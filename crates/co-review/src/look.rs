@@ -129,7 +129,7 @@ impl Company<'_> {
         pr: &PullRequestRef,
     ) -> Result<bool, CompanyError> {
         let task = self.store.load(task_id.as_str())?;
-        Ok(task.prs.contains_key(pr) || task.joined().any(|joined| joined == pr))
+        Ok(task.prs.contains_key(pr) || task.joined_prs().any(|joined| joined == pr))
     }
 
     /// Records `words` as how to see one of the rows of `pr` live: the one `named`, or its only one. Whoever builds the row
@@ -161,7 +161,7 @@ impl Company<'_> {
         }
         self.open_row(task_id, &row)?;
         let look = PrLook {
-            url: pr.clone(),
+            url: pr.clone().into(),
             row,
             how: how.0.clone(),
             shows: shows.0.clone(),

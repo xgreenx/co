@@ -168,6 +168,7 @@ use co_watch::{
         Reads,
         Unbuilt,
         Unconfirmed,
+        Undecided,
         Unknown,
         Unread,
         Unsaid,
@@ -559,6 +560,20 @@ fn every() -> Next {
             settles: "Be brief".to_owned(),
             by: Some("lead-1".to_owned()),
         }],
+        undecided: vec![
+            Undecided {
+                task: "T-0071".to_owned(),
+                source: ".tasks/T-0071/intake.md:4".to_owned(),
+                words: "Can the menu wait?".to_owned(),
+            },
+            Undecided {
+                task: "T-0071".to_owned(),
+                source: ".tasks/T-0071/intake.md:9".to_owned(),
+                words: "The menu opens at once, the pictures load after it, and nobody waits for the list of files before \
+                        the first page shows"
+                    .to_owned(),
+            },
+        ],
         unread: vec![
             Unread {
                 task: "T-0071".to_owned(),
@@ -607,8 +622,9 @@ fn an_old_queue_tells_its_age() {
     assert_eq!(json, r#"{"lines":[],"unread":[],"behind":{"minutes":7}}"#);
 }
 
-/// Each move prints on one line, its PR once before its reasons. Break: print the reasons as the wire holds them, and
-/// the PR's link stands before each.
+/// Each move prints on one line, its PR once before its reasons, and the owner's undecided lines come last, cut, with
+/// their commands once. Breaks: print the reasons as the wire holds them, and the PR's link stands before each; or print
+/// an undecided line whole, with its commands.
 #[test]
 fn the_report_prints_a_line_each() {
     assert_eq!(
@@ -629,7 +645,12 @@ fn the_report_prints_a_line_each() {
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
-         taken: dev-9 M-0009, M-0011; dev-4 M-0010\n"
+         taken: dev-9 M-0009, M-0011; dev-4 M-0010\n\
+         undecided: T-0071: .tasks/T-0071/intake.md:4: \"Can the menu wait?\"\n\
+         undecided: T-0071: .tasks/T-0071/intake.md:9: \"The menu opens at once, the pictures load after it, and \
+         nobody waits for the list of files before…\"\n\
+         undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, confirms \
+         P-… or rule <where>>\n"
     );
     assert_eq!(
         Next::default().to_string(),
@@ -672,6 +693,7 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         unbuilt: Vec::new(),
         unsaid: Vec::new(),
         unconfirmed: Vec::new(),
+        undecided: Vec::new(),
         red: Vec::new(),
         unread: Vec::new(),
         taken: Vec::new(),
@@ -796,6 +818,44 @@ fn the_lead_sees_what_nobody_builds_and_what_nobody_said() {
     assert_eq!(lead.unconfirmed, [unconfirmed]);
     assert_eq!((other.unbuilt, other.unsaid), (Vec::new(), Vec::new()));
     assert_eq!(other.unconfirmed, []);
+}
+
+/// The manager sees each of the owner's lines in the intake that no decision holds. Breaks: show them to the lead, or
+/// leave out a line because a decision of another task cites the same line number.
+#[test]
+fn the_manager_sees_the_owners_lines_no_decision_holds() {
+    let desk = Desk::open();
+    let own = desk.folder.root().join(&desk.task);
+    let intake = format!(
+        "- **{OWNER}, 2026-12-17T10:00Z, chat:** \"Open them.\"\n- **{OWNER}, 2026-12-17T10:05Z, chat:** \"Build \
+         each branch.\"\n"
+    );
+    std::fs::write(own.join("intake.md"), intake).expect("the intake");
+    let decision = |id: &str, task: &str, words: &str| {
+        format!(
+            "{{\"v\":1,\"kind\":\"added\",\"id\":\"{id}\",\"at\":\"{AT}\",\"said\":\"2026-12-17T10:00Z\",\
+             \"words\":\"{words}\",\"settles\":\"Pictures open\",\"task\":\"{task}\",\
+             \"source\":\".tasks/{task}/intake.md:1\",\"supersedes\":\"\"}}\n"
+        )
+    };
+    let log = desk.folder.root().join("decisions");
+    std::fs::create_dir_all(&log).expect("the ledger's folder");
+    let lines = decision("P-0001", &desk.task, "Open them.")
+        + &decision("P-0002", "T-0999", "Other words.");
+    std::fs::write(log.join("events.jsonl"), lines).expect("the ledger");
+
+    let manager = desk.next("manager", None, &mut NoCarry).expect("the moves");
+    let lead = desk
+        .next("team-lead", None, &mut NoCarry)
+        .expect("the moves");
+
+    let undecided = Undecided {
+        task: desk.task.clone(),
+        source: format!(".tasks/{}/intake.md:2", desk.task),
+        words: "Build each branch.".to_owned(),
+    };
+    assert_eq!(manager.undecided, [undecided]);
+    assert_eq!(lead.undecided, []);
 }
 
 /// CI red at the head of a move's PR shows; passed at the head, and a red of jobs GitHub never started for the
@@ -1345,7 +1405,7 @@ fn a_merged_pr_drops() {
         .expect("the moves");
     assert_eq!(next.moves, []);
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     desk.write("developer", settled);
@@ -2044,7 +2104,8 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
 
 /// The requests under review are told once a look has read them, a draft's left out, and whether the company opened each.
 /// The heads of the linked ones are told with a draft's.
-/// Breaks: leave the draft out of the linked heads; tell none before the first look as if no request were open; or take a stranger's for ours.
+/// Breaks: leave the draft out of the linked heads; tell none before the first look as if no request were open; take a stranger's for ours;
+/// leave out one from a fork; or take one from there for ours, since we opened it.
 #[test]
 fn the_requests_under_review_are_not_known_before_the_first_look() {
     let desk = Desk::open();
@@ -2080,8 +2141,13 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         head: ready.head.clone(),
         base: ready.base.clone(),
         ours: true,
+        draft: false,
     };
-    assert_eq!(look(draft), Some(Vec::new()));
+    let begun = UnderReview {
+        draft: true,
+        ..open.clone()
+    };
+    assert_eq!(look(draft), Some(vec![begun]));
     assert_eq!(
         standings.told().linked_heads(),
         BTreeMap::from([(pull(URL), ready.head.clone())])
@@ -2091,13 +2157,19 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
     standings.hear(&event(Kind::PullRequest));
     let stranger = Ci {
         opener: "stranger".into(),
+        ..ready.clone()
+    };
+    let forked = Ci {
+        cross: true,
         ..ready
     };
     let theirs = UnderReview {
         ours: false,
         ..open
     };
-    assert_eq!(look(stranger), Some(vec![theirs]));
+    assert_eq!(look(stranger), Some(vec![theirs.clone()]));
+    standings.hear(&event(Kind::PullRequest));
+    assert_eq!(look(forked), Some(vec![theirs]));
 }
 
 /// The merge table and the list of a request's files read GitHub once between them, also after a push the reviews are not
@@ -2468,7 +2540,7 @@ fn developer_next_reads_no_plan_and_carries_the_hold() {
     desk.write(
         "manager",
         PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         },
     );

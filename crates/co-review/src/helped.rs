@@ -86,7 +86,7 @@ impl Company<'_> {
                 return Err(Refusal::new(why).into());
             }
             let helped = PrHelped {
-                url: pr.clone(),
+                url: pr.clone().into(),
                 name: name.clone(),
                 what: what.clone(),
                 minutes: *minutes,
@@ -127,7 +127,9 @@ impl HelpDays {
         let mut days = BTreeMap::<_, HelpDay>::new();
         let day = |at: At| Timestamp::from(at).utc_day();
         for task in tasks {
-            let told = task.helps.iter().map(|help| (&help.body.url, help.at));
+            let told = task.helps.iter();
+            let told =
+                told.filter_map(|help| Some((help.body.url.pull_request()?, help.at)));
             let helped = told.chain(Joined::from_others(task, tasks));
             for (pr, at) in helped.filter(|(_, at)| *at >= since) {
                 days.entry(day(at)).or_default().requests.insert(pr.clone());

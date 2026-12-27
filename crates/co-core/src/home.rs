@@ -94,6 +94,11 @@ impl Home {
         self.0.join(".claude").join("projects")
     }
 
+    /// Where Claude Code keeps what the hooks of each conversation leave for its commands, in a folder per conversation.
+    pub fn claude_session_env(&self) -> PathBuf {
+        self.0.join(".claude").join("session-env")
+    }
+
     /// The skills every Claude session of the account can load, one folder each.
     pub fn claude_skills(&self) -> PathBuf {
         self.0.join(".claude").join("skills")

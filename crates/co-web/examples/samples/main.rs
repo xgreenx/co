@@ -333,6 +333,7 @@ impl Present {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         })
     }
 }
@@ -678,7 +679,7 @@ impl Company {
         approved: bool,
     ) -> Outcome {
         let link = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;

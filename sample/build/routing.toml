@@ -10,6 +10,9 @@ allowance = 5
 # named_rows_free = "2030-01-01T09:00:00+00:00"
 # From when `co` calls the reviewers of a linked pull request. Without the line its author asks them.
 # reviewers_called = "2030-01-01T09:00:00+00:00"
+# How many members hear of an open review or a free row at a time; the next ones hear where nobody took it within three
+# minutes. Without the line it is one.
+calls_at_once = 1
 
 [[triage.question]]
 key = "unknown"

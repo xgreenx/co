@@ -191,7 +191,10 @@ impl Command for VerdictArgs {
     fn about(&self) -> Option<About> {
         match &self.subject {
             Subject::PullRequest(pr) => Some(About::requests([pr])),
-            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
+            Subject::Change(_)
+            | Subject::Release(_)
+            | Subject::Push(_)
+            | Subject::Route => None,
         }
     }
 
@@ -441,7 +444,15 @@ impl VerdictArgs {
         let linted = place.lint_rules().and_then(|rules| match rules.ask() {
             true => {
                 let repo = pr.repo.clone();
-                place.linted_at(&LintAsk { repo, base, head }).map(Some)
+                let pr = Some(pr.clone());
+                place
+                    .linted_at(&LintAsk {
+                        repo,
+                        base,
+                        head,
+                        pr,
+                    })
+                    .map(Some)
             }
             false => Ok(None),
         });
@@ -507,7 +518,10 @@ impl VerdictArgs {
         let text = self.body_file.as_ref().map(BodyFile::read).transpose()?;
         let pr = match &self.subject {
             Subject::PullRequest(pr) => Some(pr),
-            Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
+            Subject::Change(_)
+            | Subject::Release(_)
+            | Subject::Push(_)
+            | Subject::Route => None,
         };
         let bare = self.decision.is_none() && typed.is_none() && text.is_none();
         if let Some(pr) = pr

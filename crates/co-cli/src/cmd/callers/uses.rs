@@ -13,6 +13,7 @@ use co_callers::{
     Beside,
     FileNames,
     Found,
+    Shelf,
     Uses,
 };
 use co_core::{
@@ -86,9 +87,11 @@ impl Neighbours {
         })
     }
 
-    /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`.
+    /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`;
+    /// `shelf` holds the indexes.
     pub(crate) fn uses(
         &self,
+        shelf: &Shelf,
         clone: &Path,
         (base, head): (&Sha, &Sha),
         past: &Globs,
@@ -100,7 +103,7 @@ impl Neighbours {
             beside: &self.kept,
             past,
         };
-        Ok(uses.found(&System::default())?)
+        Ok(shelf.uses(&uses, &System::default())?)
     }
 }
 
@@ -111,25 +114,48 @@ impl UsesArgs {
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours =
             Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
+        let shelf = Shelf::of(&ctx.company.state_dir()?, &here.repo);
         let Found {
             mut used,
             too_many,
             read,
+            not_known,
+            unseen,
             unread,
-        } = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
+        } = neighbours.uses(
+            &shelf,
+            &here.clone,
+            (&base, &head),
+            &past.unwrap_or_default(),
+        )?;
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
         let mut text = String::new();
-        match read.is_empty() {
-            true => text.push_str(
+        match &not_known {
+            _ if read.is_empty() && !unseen.is_empty() => {}
+            _ if read.is_empty() => text.push_str(
                 "Read: nothing, since the change touches no Rust code but tests.\n",
             ),
-            false => {
+            Some(why) => {
+                let _ = writeln!(
+                    text,
+                    "Not read: {}, the Rust code that the change touches: {why}.",
+                    FileNames(&read)
+                );
+            }
+            None => {
                 let _ = writeln!(
                     text,
                     "Read: the names in {}, the Rust code that the change touches, tests aside.",
                     FileNames(&read)
                 );
             }
+        }
+        if !unseen.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not read: {}. No crate that was compiled holds them, so co can't tell what uses their names.",
+                FileNames(&unseen)
+            );
         }
         if !unread.is_empty() {
             let _ = writeln!(
@@ -143,7 +169,11 @@ impl UsesArgs {
                 text,
                 "Not looked for: {names} of the change, which are too many."
             );
-        } else if used.is_empty() && !read.is_empty() {
+        } else if used.is_empty()
+            && !read.is_empty()
+            && not_known.is_none()
+            && unseen.is_empty()
+        {
             text.push_str(
                 "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",
             );

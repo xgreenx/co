@@ -34,6 +34,7 @@ use co_messages::{
 use co_review::{
     company::Took,
     decided::WholeTask,
+    design::Behind,
     free::FreeRoute,
     wanted::Wanted,
 };
@@ -181,6 +182,15 @@ impl Command for TakeArgs {
                 task: id.clone(),
                 row: row.id().to_owned(),
             };
+            if let Some(design) = task.designed.get(&row.row) {
+                let task = id.as_str();
+                let behind = Behind { task, design };
+                out.print(format_args!(
+                    "{row} is a part of the design of {}: {behind}, merged in {}. Read it first; where the code proves it \
+                     wrong, say so in your request.\n",
+                    design.of, design.url
+                ))?;
+            }
             match co.steps_of(&row) {
                 Ok(steps) if steps.all() == 0 => out.print(format_args!(
                     "{row} has no steps yet. Write how it is built: `co plan steps {row} --body-file -`, a line \

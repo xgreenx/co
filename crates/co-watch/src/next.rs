@@ -12,9 +12,11 @@ use std::{
 };
 
 use co_core::{
+    Beginning as _,
     DecisionId,
     MANAGER,
     Minute,
+    OneLine as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -31,6 +33,8 @@ use co_github::{
 use co_ledger::decisions::{
     KeptLedger,
     Ledger,
+    Saying,
+    Source,
 };
 use co_messages::{
     answer::{
@@ -324,6 +328,35 @@ impl fmt::Display for Unsaid {
     }
 }
 
+/// A line of the owner's words in a task's intake that no decision holds, and of which nobody said why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undecided {
+    /// The task whose intake holds it.
+    pub task: String,
+    /// The line, as a decision cites it.
+    pub source: String,
+    /// The owner's words on it.
+    pub words: String,
+}
+
+/// How many characters of the owner's words an undecided line shows: the line in the intake holds the rest.
+const UNDECIDED_SHOWN: usize = 100;
+
+impl fmt::Display for Undecided {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Undecided {
+            task,
+            source,
+            words,
+        } = self;
+        write!(
+            f,
+            "{task}: {source}: \"{}\"",
+            words.first_words(UNDECIDED_SHOWN)
+        )
+    }
+}
+
 /// A decision that asks for nothing to be built, waiting for the member to confirm it as the second person.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unconfirmed {
@@ -396,6 +429,9 @@ pub struct Next {
     /// Those it confirms as the second person: as the lead what a manager said, as a manager what the lead said.
     #[serde(default)]
     pub unconfirmed: Vec<Unconfirmed>,
+    /// The owner's lines in the intake of the tasks it manages that no decision holds.
+    #[serde(default)]
+    pub undecided: Vec<Undecided>,
     /// Who has a message of its own and says no more to it, of the last while.
     #[serde(default)]
     pub taken: Vec<TakenBy>,
@@ -515,7 +551,7 @@ impl Reads<'_> {
     ) -> Vec<Conflicting> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
-            .unsettled()
+            .unsettled_prs()
             .filter_map(|pr| {
                 Some((
                     pr,
@@ -551,6 +587,25 @@ impl Reads<'_> {
                 settles: decision.settles.clone(),
             })
             .collect()
+    }
+
+    /// The owner's lines in the intake of `task` that no decision holds and of which nobody said why; none where the
+    /// decisions did not read.
+    fn undecided(&self, task: &Task) -> Result<Vec<Undecided>, NextError> {
+        let Some(ledger) = self.ledger else {
+            return Ok(Vec::new());
+        };
+        let sayings = Saying::all(&self.store.text(&task.id, TaskFile::Intake)?);
+        let undecided = ledger.undecided(&task.id, &sayings).into_iter();
+        Ok(undecided
+            .filter_map(|saying| {
+                Some(Undecided {
+                    task: task.id.clone(),
+                    source: Source::intake(&task.id, saying.number)?.to_string(),
+                    words: saying.words.one_line(),
+                })
+            })
+            .collect())
     }
 
     /// The decisions of `task` that ask for nothing to be built and wait for `member`, named `name`, to confirm them:
@@ -673,12 +728,15 @@ impl Next {
             next.unconfirmed
                 .extend(reads.unconfirmed(task, member, name, lead));
             let managed = task.managed_by(member);
+            if managed {
+                next.undecided.extend(reads.undecided(task)?);
+            }
             next.held.extend(
                 merging
                     .held
                     .iter()
                     .filter(|(pr, _)| {
-                        managed || task.developer(pr, staffing.gone) == Some(member)
+                        managed || task.developer(*pr, staffing.gone) == Some(member)
                     })
                     .filter(|(pr, _)| task.prs.contains_key(*pr))
                     .flat_map(|(_, holds)| holds)
@@ -754,7 +812,8 @@ impl fmt::Display for Next {
         let none = none
             && self.unbuilt.is_empty()
             && self.unsaid.is_empty()
-            && self.unconfirmed.is_empty();
+            && self.unconfirmed.is_empty()
+            && self.undecided.is_empty();
         let none = none
             && self.questions.is_empty()
             && self.conflicts.is_empty()
@@ -823,6 +882,17 @@ impl fmt::Display for Next {
         }
         if !self.taken.is_empty() {
             writeln!(f, "taken: {}", ByMember(&self.taken))?;
+        }
+        // Last, for a long list must not push the rest out of sight.
+        for undecided in &self.undecided {
+            writeln!(f, "undecided: {undecided}")?;
+        }
+        if !self.undecided.is_empty() {
+            writeln!(
+                f,
+                "undecided, each: co decision add … --source <line>, or co decision none <line> --because <question, \
+                 confirms P-… or rule <where>>"
+            )?;
         }
         Ok(())
     }
@@ -907,7 +977,7 @@ impl Merging {
         for task in tasks.iter().map(|task| &**task).filter(|task| task.open()) {
             let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for pr in task.unsettled() {
+            for pr in task.unsettled_prs() {
                 if !managed && task.developer(pr, gone) != Some(member) {
                     continue;
                 }
@@ -963,8 +1033,7 @@ impl Merging {
 
     /// The PRs of `task` at their merge turn GitHub did not tell all of.
     fn unread(&self, task: &Task) -> Vec<Unread> {
-        task.prs
-            .keys()
+        task.linked_prs()
             .filter_map(|pr| Some((pr, self.untold.get(pr)?)))
             .map(|(pr, unknown)| Unread {
                 task: task.id.clone(),

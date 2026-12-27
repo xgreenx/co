@@ -7,12 +7,14 @@ use co_core::{
     Assigned,
     PrLinked,
     PrRow,
+    RowsDesigned,
     Sha,
     Verdict,
 };
 use co_fixtures::tasks::{
     HEAD,
     URL,
+    commit_id,
     pull,
 };
 use co_review::{
@@ -21,6 +23,7 @@ use co_review::{
         NoCallers,
     },
     outside::ChangedFile,
+    scope::HeadFiles,
     sets::Questions,
 };
 
@@ -119,7 +122,7 @@ impl Case {
     fn of_rows(&mut self, prs: &[(&str, Option<&str>)]) -> Outcome {
         for &(url, row) in prs {
             let linked = PrLinked {
-                url: pull(url),
+                url: pull(url).into(),
                 author: String::new(),
             };
             if url != URL {
@@ -128,7 +131,7 @@ impl Case {
             }
             if let Some(row) = row {
                 let of = PrRow {
-                    url: pull(url),
+                    url: pull(url).into(),
                     row: row.to_owned(),
                     beside: Vec::new(),
                 };
@@ -199,7 +202,7 @@ fn a_first_look_without_a_store_asks_what_the_first_review_is_asked() -> Outcome
         text: &change,
     };
 
-    let first = questions.first_look(&"developer".into(), &[file]);
+    let first = questions.first_look(&"developer".into(), &[file], &HeadFiles::new());
 
     assert_eq!(names(&first), ["caller", "same", "shape", "claim"]);
     assert!(asked.contains(&first), "{asked}\n---\n{first}");
@@ -500,6 +503,33 @@ fn a_question_for_each_review_waits_for_a_change_that_it_fits() -> Outcome {
         case.names("peer", URL)?,
         ["caller", "same", "shape", "claim"]
     );
+    Ok(())
+}
+
+/// Breaks: ask it of a change to a row that nobody designed, or of the design itself; or leave out where the design is.
+#[test]
+fn a_question_on_the_design_is_asked_of_the_rows_that_came_from_one() -> Outcome {
+    let mut case = Case::picks()?;
+    let sql = "scopes = [\"sql\"]";
+    let each = "scopes = [\"designed\"]\neach_review = true";
+    case.set("questions.toml", &PICKS.replace(sql, each))?;
+    case.of_rows(&[(URL, Some("Oven"))])?;
+    let design = "https://github.com/acme/designs/pull/7";
+    let came = |row: &str| RowsDesigned {
+        rows: vec![row.to_owned()],
+        of: "Kitchen".to_owned(),
+        url: pull(design),
+        commit: commit_id("dd"),
+    };
+    let desk = &case.desk;
+    desk.write_to(&desk.task, "manager", came("Door"))?;
+    assert!(!case.names("peer", URL)?.contains(&"plan".to_owned()));
+    desk.write_to(&desk.task, "manager", came("Oven"))?;
+    let said = case.said("second", URL)?;
+    assert_eq!(names(&said)[0], "plan");
+    let file = format!("designs/{}-Kitchen/design.md", desk.task);
+    let link = format!("acme/designs/blob/{}/{file}", commit_id("dd"));
+    assert!(said.contains(&link), "{said}");
     Ok(())
 }
 

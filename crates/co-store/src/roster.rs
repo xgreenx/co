@@ -59,6 +59,7 @@ mod callers;
 mod directory;
 mod hire;
 mod proof;
+mod rest;
 mod seating;
 mod session;
 mod stop;
@@ -71,6 +72,10 @@ pub use directory::{
 };
 pub use hire::Hire;
 pub use proof::Proof;
+pub use rest::{
+    Rest,
+    RestEnd,
+};
 pub use seating::{
     Seating,
     Sitter,
@@ -171,6 +176,11 @@ pub enum Change {
     Agreed(Agreed),
     /// A member's session runs another conversation since.
     Began(Began),
+    /// A lead or the manager put a member to rest. An older co passes it over and goes on offering it work.
+    Rest(Rest),
+    /// The rest of a member ended.
+    #[serde(rename = "rest-end")]
+    RestEnd(RestEnd),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
@@ -491,6 +501,8 @@ pub struct Roster {
     harnesses: BTreeMap<String, String>,
     /// The sessions fired, or replaced by the hire of another under their name, that hold no other place on the staff.
     pub fired: BTreeSet<String>,
+    /// The members put to rest, by name.
+    rests: BTreeMap<String, Rest>,
     /// The hold that stands, as the owner said it last.
     pub hold: Option<Hold>,
     /// The newest holds that no lift has ended.
@@ -571,6 +583,7 @@ impl Roster {
                 harness,
             } => {
                 self.fired.remove(&session);
+                self.rests.remove(&name);
                 self.names.insert(session.clone(), name.clone());
                 self.harnesses.insert(name.clone(), harness.clone());
                 let member = Member {
@@ -595,6 +608,7 @@ impl Roster {
                 }
             }
             Change::Fired { name, .. } => {
+                self.rests.remove(&name);
                 if let Some(at) = self.members.iter().position(|m| m.name == name) {
                     let gone = self.members.remove(at);
                     self.leaves(gone.session);
@@ -638,6 +652,12 @@ impl Roster {
                 }
             }
             Change::Quiet(quieted) => self.quiet.push(quieted),
+            Change::Rest(rest) => {
+                self.rests.insert(rest.name.clone(), rest);
+            }
+            Change::RestEnd(end) => {
+                self.rests.remove(&end.name);
+            }
             Change::Agreed(agreed) => {
                 let round = (agreed.research.clone(), agreed.round);
                 self.agreed.insert(round, agreed);
@@ -725,12 +745,13 @@ impl Roster {
     }
 
     /// The standing members as review seats fall to them, in the order hired, `limits` keeping each from the seats it
-    /// never takes.
+    /// never takes; none of a member put to rest.
     pub fn seating(&self, limits: &StaffLimits) -> Seating {
         Seating {
             sitters: self
                 .members
                 .iter()
+                .filter(|member| self.rest_of(&member.name).is_none())
                 .map(|member| Sitter {
                     session: member.session.clone(),
                     name: member.name.clone(),

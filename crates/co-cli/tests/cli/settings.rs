@@ -59,6 +59,8 @@ use co_core::{
     Refusal,
     Sha,
     company::{
+        APP_LOGIN,
+        BOT_LOGIN,
         PROGRAM_REPOSITORY,
         Settings,
     },
@@ -71,7 +73,10 @@ use co_core::{
 };
 use co_fixtures::{
     Program as _,
-    github::Repo,
+    github::{
+        self,
+        Repo,
+    },
     staff::hired,
     store::{
         GitStore,
@@ -544,6 +549,107 @@ fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
         fault.contains("prints it: SessionStart for startup: "),
         "{fault}"
     );
+    Ok(())
+}
+
+/// Break: ask for the window alone, and the size of a role holds for nobody.
+#[test]
+fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook() -> Outcome
+{
+    let checkout = Checkout::open()?;
+    let (roles, settings) = (
+        checkout.0.path().join("build/roles.toml"),
+        checkout.0.path().join(".claude/settings.json"),
+    );
+    let named = fs::read_to_string(&roles)?
+        .replacen("[common]\n", "[common]\ncompact_at = 400000\n", 1)
+        .replacen(
+            "[role.manager]\n",
+            "[role.manager]\ncompact_at = 600000\n",
+            1,
+        );
+    fs::write(&roles, named)?;
+    let faults = checkout.faults()?.join("\n");
+    for told in [
+        "`env` lacks `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = \"400000\"",
+        "prints it: PreCompact for auto: ",
+    ] {
+        assert!(faults.contains(told), "{told}: {faults}");
+    }
+    let text = fs::read_to_string(&settings)?
+        .replacen(
+            "{",
+            r#"{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"},"#,
+            1,
+        )
+        .replacen(
+            r#""Stop": ["#,
+            r#""PreCompact": [{"matcher": "auto", "hooks": [{"type": "command", "timeout": 10,
+                "command": "\"$HOME/your-company/bin/co\" hook compact || true"}]}], "Stop": ["#,
+            1,
+        );
+    fs::write(&settings, text)?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert!(
+        said.contains("compacted at 400000 tokens, those of role manager at 600000"),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// A session says by the stamp which settings it runs with, so a change of the file without a new stamp is refused. Breaks:
+/// sum the stamp too, and none ever fits; or write the file anew and lose how it is laid out.
+#[test]
+fn the_settings_hold_the_stamp_that_fits_them() -> Outcome {
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join(".claude/settings.json");
+    let stamp = |checkout: &Checkout| -> Result<Output, Box<dyn Error>> {
+        Ok(
+            Command::new(Installed::with(&settings("office"))?.program()?)
+                .args(["settings", "stamp"])
+                .current_dir(checkout.0.path())
+                .env("HOME", checkout.1.path())
+                .output()?,
+        )
+    };
+    let bare = fs::read_to_string(&file)?;
+    assert!(
+        checkout
+            .said()?
+            .contains("`env` has no `CO_SETTINGS_STAMP`")
+    );
+    let none = stamp(&checkout)?;
+    let said = String::from_utf8(none.stderr)?;
+    assert!(
+        said.contains("no place for the stamp"),
+        "{}: {said}",
+        none.status
+    );
+
+    let placed = bare.replacen('{', r#"{"env": {"CO_SETTINGS_STAMP": ""},"#, 1);
+    fs::write(&file, &placed)?;
+    let [fault] = checkout
+        .faults()?
+        .try_into()
+        .map_err(|all| format!("{all:?}"))?;
+    assert!(
+        fault.contains("`co settings stamp`, run in this checkout, writes it"),
+        "{fault}"
+    );
+    let printed = String::from_utf8(stamp(&checkout)?.stdout)?;
+    let stamped = fs::read_to_string(&file)?;
+    let entry = format!(r#""CO_SETTINGS_STAMP": "{}""#, printed.trim());
+    assert_eq!(
+        stamped,
+        placed.replacen(r#""CO_SETTINGS_STAMP": """#, &entry, 1)
+    );
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    stamp(&checkout)?;
+    assert_eq!(fs::read_to_string(&file)?, stamped);
+
+    fs::write(&file, stamped.replacen('{', "{ ", 1))?;
+    assert_eq!(checkout.faults()?.len(), 1);
     Ok(())
 }
 
@@ -1346,6 +1452,39 @@ fn the_app_s_settings_beside_the_program_name_an_app() -> Outcome {
 
     assert!(git_settings()?);
     Ok(())
+}
+
+/// A company without GitHub's App, launchd jobs or a board leaves their tables out. Break: make any of the three a table
+/// that every file holds, and the program refuses to start.
+#[test]
+fn settings_without_the_app_launchd_or_the_board_serve_a_company() -> Outcome {
+    let mut short = settings("office");
+    for table in [
+        "[app]\nlogin = \"lin-app\"\nsince = 2026-01-01T00:00:00Z\n\n",
+        "[launchd]\nprefix = \"org.lin\"\n\n",
+        "[board]\naccounts = [\"lin\"]\nfixtures = []\n\n",
+    ] {
+        assert!(short.contains(table), "the settings hold {table}");
+        short = short.replace(table, "");
+    }
+
+    let ran = Installed::with(&short)?.hooks()?;
+
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let out = String::from_utf8(ran.stdout)?;
+    assert!(out.contains("$HOME/office/bin/co"), "{out}");
+    Ok(())
+}
+
+/// The tests' App is the sample's. Break: rename the App of the sample's settings alone.
+#[test]
+fn the_tests_app_is_the_one_the_sample_names() {
+    assert_eq!(APP_LOGIN.get(), Some(github::APP_LOGIN));
+    assert_eq!(BOT_LOGIN.get(), Some(github::BOT_LOGIN));
 }
 
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a

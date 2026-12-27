@@ -4668,6 +4668,18 @@ impl Versions {
         self.called("next", None, Some(done))
     }
 
+    /// 0.5.0 comes out, with a note on what the company has to do.
+    fn asks(&mut self) {
+        let program = self.checkout._folder.path().join("program");
+        fs::write(
+            program.join("changes").join("a-key.do.md"),
+            "- **Name a key** in `x.toml`.\n",
+        )
+        .expect("a note");
+        self.commits[1] = program.commit_all("a release");
+        program.run(&["tag", "0.5.0"]);
+    }
+
     /// Whether `head` may merge by itself.
     fn merges(&self, head: &str) -> Result<(), Refusal> {
         let (github, env) = self.world();
@@ -5193,6 +5205,41 @@ fn next_tries_a_version_again_that_the_company_went_back_from() {
     }
 }
 
+/// The daemon's call finds the way back anew. Breaks: forget with the answer that the version was left; keep `--again`
+/// past the trial that it asks for.
+#[test]
+fn the_daemon_tries_a_version_again_that_the_company_went_back_from() {
+    let mut versions = Versions::open(BY_DAEMON);
+    versions.approved = true;
+    for to in ["0.3.0", "0.3.0", "back", "back"] {
+        versions.go(to).expect("a step");
+    }
+    let again = |versions: &mut Versions| {
+        versions.by_itself = false;
+        versions.again = true;
+        versions.go("next").expect("an answer");
+        assert_eq!(versions.told(), Some(End::Answered));
+        versions.by_itself = true;
+        versions.again = false;
+        versions.end()
+    };
+    versions.faulty = true;
+    let before = versions.tried.lock().whole().len();
+    let failed = again(&mut versions);
+    let waits = versions.end();
+    assert_eq!(versions.tried.lock().whole().len(), before + 1);
+    versions.faulty = false;
+    let opened = again(&mut versions);
+
+    for stopped in [failed, waits] {
+        assert!(
+            matches!(&stopped, End::Stopped(why) if why.contains("a take is not refused")),
+            "{stopped:?}"
+        );
+    }
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
 /// The way back from a version that laid another text undoes that text too, and says so: the check before a merge lets a
 /// text pass by that word alone. Break: name none.
 #[test]
@@ -5298,12 +5345,13 @@ fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
 /// with that request before an answer; let it merge as it was tried; open a second one.
 #[test]
 fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
-    let versions = Versions::watched(
+    let mut versions = Versions::watched(
         "2s",
         "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
     );
     versions.go("0.3.0").expect_err("a new fault");
-    let head = || versions.origin.run(&["rev-parse", "co-0.4.0"]);
+    let origin = versions.origin.clone();
+    let head = || origin.run(&["rev-parse", "co-0.4.0"]);
     let before = head();
 
     versions.go("back").expect("a request");
@@ -5319,7 +5367,9 @@ fn a_way_back_has_the_open_request_of_the_next_version_wait_for_an_answer() {
         early,
         format!("{before} was tried over another version than main names now")
     );
-    let anew = versions.done("0.4.0 mends it").expect("a trial");
+    versions.done("0.4.0 mends it").expect("an answer");
+    versions.by_itself = true;
+    let anew = versions.go("next").expect("a trial");
     assert!(anew.contains("it is tried anew"), "{anew}");
     assert!(
         matches!(versions.told(), Some(End::Opened(opened))
@@ -5539,19 +5589,66 @@ fn next_waits_until_the_company_did_what_a_note_says() {
     assert!(live.contains("live: "), "{live}");
 }
 
+/// The session of who answers may start no sandbox. Breaks: try the version in the call that answers; tell the daemon
+/// nothing; lose the answer.
+#[test]
+fn the_daemon_goes_on_after_an_answer() {
+    let mut versions = Versions::open(BY_DAEMON);
+    versions.asks();
+    let tried = |versions: &Versions| versions.tried.lock().whole().len();
+
+    let noted = versions.done("named it").expect("an answer");
+    assert_eq!(
+        (versions.told(), tried(&versions)),
+        (Some(End::Answered), 0)
+    );
+    versions.by_itself = true;
+    versions.faulty = true;
+    let failed = versions.end();
+    versions.by_itself = false;
+    versions.faulty = false;
+    versions.again = true;
+    let again = versions.go("next").expect("an answer");
+    assert_eq!(
+        (versions.told(), tried(&versions)),
+        (Some(End::Answered), 1)
+    );
+    versions.by_itself = true;
+    versions.again = false;
+    let opened = versions.end();
+
+    for said in [noted, again] {
+        assert!(
+            said.contains("the daemon goes on with `co version 0.5.0`")
+                && said.contains("co-update/versions/next.log"),
+            "{said}"
+        );
+    }
+    assert!(matches!(&failed, End::Stopped(_)), "{failed:?}");
+    assert!(matches!(&opened, End::Opened(_)), "{opened:?}");
+}
+
+/// The daemon's request is for the row of the settings. Break: leave a call with a row of its own to the daemon.
+#[test]
+fn an_answer_with_a_row_opens_the_request_itself() {
+    let mut versions = Versions::open(BY_DAEMON);
+    versions.asks();
+    versions.row = Some("T-0001/Menu".parse().expect("a row"));
+    let opened = versions.done("named it").expect("a request");
+
+    assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
+    assert!(opened.contains("T-0001/Menu"), "{opened}");
+    assert_eq!(versions.tried.lock().whole().len(), 1);
+    assert_eq!(versions.requests.lock().whole().len(), 1);
+    assert_eq!(versions.told(), None);
+}
+
 /// A version that came by its number has notes that nobody answered. Break: name `--done` alone, which passes the version
 /// over.
 #[test]
 fn a_note_of_a_version_tried_again_is_answered_beside_again() {
     let mut versions = Versions::open("");
-    let program = versions.checkout._folder.path().join("program");
-    fs::write(
-        program.join("changes").join("a-key.do.md"),
-        "- **Name a key** in `x.toml`.\n",
-    )
-    .expect("a note");
-    versions.commits[1] = program.commit_all("a release");
-    program.run(&["tag", "0.5.0"]);
+    versions.asks();
     versions.approved = true;
     for to in ["0.5.0", "0.5.0", "back", "back"] {
         versions.go(to).expect("a step");

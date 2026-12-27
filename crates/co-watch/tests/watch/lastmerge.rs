@@ -26,8 +26,10 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     Refusal,
     Routing,
+    ScopePlaces,
     SeenOnce,
     TakeSaid,
     Taken,
@@ -64,7 +66,11 @@ use co_messages::{
 };
 use co_store::{
     order::Subtask,
-    roster::Member,
+    roster::{
+        Change,
+        Except,
+        Member,
+    },
     steps::{
         StepRow,
         StepText,
@@ -321,7 +327,7 @@ impl Case {
     fn links_row(&self, url: &str, row: &str) {
         self.log(linked(url));
         self.log(PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         });
@@ -329,7 +335,7 @@ impl Case {
 
     fn settles(&self, url: &str, state: PrState) {
         self.log(PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         });
     }
@@ -515,10 +521,114 @@ fn the_last_merge_of_a_row_opens_its_look_once() {
         "nobody is at rest, and its builder hears nothing"
     );
     let look = case.task().open_look("Menu").cloned().expect("a look");
-    assert_eq!(look.requests, BTreeSet::from([pull(URL), pull(OTHER)]));
+    assert_eq!(
+        look.requests,
+        BTreeSet::from([pull(URL).into(), pull(OTHER).into()])
+    );
     let events = case.task().events.len();
     case.told();
     assert_eq!(case.task().events.len(), events);
+}
+
+/// Makes the request at `url` a design of its row.
+fn designs(url: &str) -> PrTagged {
+    PrTagged {
+        url: pull(url).into(),
+        importance: "design:architect".to_owned(),
+        groups: vec![vec!["architect".to_owned()]],
+        holds: ScopePlaces::default(),
+    }
+}
+
+/// Breaks: tell of a design that is not merged; tell again at each pass; keep the ask once the row is over; or open a look
+/// at a row for the merge of its design.
+#[test]
+fn a_merged_design_is_told_to_the_team_lead_once_until_its_row_ends() {
+    let row = |state: &str| format!("| Menu: the page | free (developer) | | {state} |");
+    let mut case = Case::new();
+    case.plan(&row("open"));
+    case.links(URL);
+    case.log(designs(URL));
+    assert_eq!(case.told(), []);
+    case.settles(URL, PrState::Merged);
+    let told = case.told();
+    let [(to, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert_eq!(Some(to.as_str()), case.task().lead(&BTreeSet::new()));
+    let command = format!("bin/co plan split {TASK}/Menu");
+    assert!(text.contains(&command) && text.contains(URL), "{text}");
+    assert_eq!(case.told(), []);
+    assert!(!case.looked());
+    let open = |case: &Case| {
+        let reads = |mailroom: &Mailroom| mailroom.inbox(to).queue().count();
+        case.desk.room.read(reads)
+    };
+    assert_eq!(open(&case), 1);
+    case.plan(&row("dropped"));
+    assert_eq!(case.told(), []);
+    assert_eq!(open(&case), 0);
+}
+
+/// Breaks: tell of a design whose row the owner's stop holds while others go on; or never, once he lifts it.
+#[test]
+fn a_design_of_a_held_row_is_told_once_the_stop_ends() {
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    case.links(URL);
+    case.log(designs(URL));
+    let held = Change::Held {
+        at: AT.parse().unwrap(),
+        entry: "stop".to_owned(),
+        words: "stop".to_owned(),
+        except: Except::from([format!("{TASK}/Door")]),
+    };
+    case.desk.roster(held, "held");
+    case.settles(URL, PrState::Merged);
+    assert_eq!(case.told(), []);
+    let lifted = Change::Lifted {
+        at: AT.parse().unwrap(),
+        entry: "lift".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    };
+    case.desk.roster(lifted, "lifted");
+    assert_eq!(case.told().len(), 1);
+}
+
+/// Break: name the design whose link is the last one.
+#[test]
+fn of_two_merged_designs_the_lead_hears_the_later_one() {
+    let earlier_link = pr!(3);
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    for url in [URL, earlier_link] {
+        case.links(url);
+        case.log(designs(url));
+        case.settles(url, PrState::Merged);
+    }
+    let told = case.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert!(text.contains(earlier_link), "{text}");
+}
+
+/// Break: name the design that ended last, merged or not.
+#[test]
+fn a_closed_design_is_not_told_for_the_merged_one() {
+    let mut case = Case::new();
+    case.plan("| Menu: the page | free (developer) | | open |");
+    for (url, state) in [(URL, PrState::Merged), (OTHER, PrState::Closed)] {
+        case.links(url);
+        case.log(designs(url));
+        case.settles(url, state);
+    }
+    let told = case.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one ask: {told:?}")
+    };
+    assert!(text.contains(URL) && !text.contains(OTHER), "{text}");
 }
 
 /// The daemon was down at the merge. Break: open looks only for merges that the duty saw come.
@@ -637,7 +747,7 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
         comes: "the printer".to_owned(),
     });
     for at in ["2026-12-17T10:20:00Z", "2026-12-18T10:05:00Z"] {
@@ -803,7 +913,7 @@ fn each_member_at_rest_gets_one_look_the_oldest_first() {
         clock.set(format!("2026-12-17T10:0{minute}:00Z").parse().unwrap());
         case.log(LookOpened {
             row: row.to_owned(),
-            requests: BTreeSet::from([pull(url)]),
+            requests: BTreeSet::from([pull(url).into()]),
         });
     }
     case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
@@ -859,6 +969,36 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
         (open(&case, "local_dev-2"), open(&case, "local_dev-3")),
         (0, 1)
     );
+}
+
+/// Breaks: remind a holder that was put to rest, which wakes it each hour; or wake it as another gets its look.
+#[test]
+fn who_was_put_to_rest_is_not_reminded_of_its_look() {
+    let mut case = Case::merged();
+    case.desk.tasks.clock().set(NOW.parse().unwrap());
+    case.rest(&[("dev-2", "developer")]);
+    case.told();
+    assert_eq!(case.given().len(), 1);
+    case.desk.rests("dev-2");
+    case.rest(&[]);
+    case.desk.at("2026-12-17T11:05:00Z");
+    assert_eq!(case.told(), []);
+    let hour = "2026-12-17T12:05:00Z".parse().unwrap();
+    let next = case.duty.next("2026-12-17T11:05:00Z".parse().unwrap());
+    assert_eq!(next, Some(hour));
+
+    case.rest(&[("dev-3", "developer")]);
+    case.desk.at("2026-12-17T12:05:00Z");
+    let Passed::Told(ids) = case.desk.duties.turn(&mut case.duty) else {
+        panic!("the turn did not run")
+    };
+    let sent: Vec<_> = ids.iter().map(|id| case.desk.room.logged(*id)).collect();
+    let [left] = sent.as_slice() else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(left.to, ["local_dev-2"]);
+    assert!(left.text.contains("dev-3 has it now"), "{}", left.text);
+    assert_eq!(left.wake, Some(Wake::Ride));
 }
 
 /// Dev-2 lets the look go, and dev-3 takes it before the next pass. Break: leave dev-2's ask open.
@@ -929,7 +1069,7 @@ fn the_rows_of_one_builder_are_one_question() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
         comes: "the printer".to_owned(),
     });
     case.desk.at("2026-12-17T10:07:00Z");
@@ -982,7 +1122,7 @@ fn whoever_has_a_look_hears_how_to_see_it_in_the_builders_words() {
     let mut case = Case::merged();
     case.steps(&["Write the page", "live: the page is seen"], 1);
     case.log(PrLook {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "Menu".to_owned(),
         how: "open /menu".to_owned(),
         shows: "both dishes".to_owned(),
@@ -1003,7 +1143,7 @@ fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
     let mut case = Case::merged();
     case.log(LookOpened {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
     });
     let open = |case: &Case| {
         let plan = case.desk.store.plan(TASK).unwrap();
@@ -1033,7 +1173,7 @@ fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
         if looked {
             case.log(LookOpened {
                 row: "Menu".to_owned(),
-                requests: BTreeSet::from([pull(URL)]),
+                requests: BTreeSet::from([pull(URL).into()]),
             });
         }
         let word = (PEER.to_owned(), "row Menu done.".to_owned());

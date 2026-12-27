@@ -1,6 +1,7 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     collections::BTreeSet,
     fs::{
@@ -25,6 +26,12 @@ use std::{
 };
 
 use clap::Parser;
+use co_callers::{
+    Index,
+    NoIndex,
+    Shelf,
+    Why,
+};
 use co_cli::cmd::company::MergeArgs;
 use co_command::ghapp::handed::{
     Handed,
@@ -35,15 +42,17 @@ use co_core::{
     Assigned,
     Body,
     Build,
+    ChangeName,
     Created,
+    Home,
     PrLinked,
     PrRow,
     PrSettled,
     PrState,
-    company::APP_LOGIN,
     daemon::{
         Request,
         Route as _,
+        StoreId,
     },
 };
 use co_fixtures::{
@@ -173,7 +182,7 @@ struct Viewed<'a> {
 }
 
 /// A PR's author in it.
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 pub(crate) struct Author<'a> {
     pub(crate) login: &'a str,
     /// Whether it is an app.
@@ -338,7 +347,7 @@ impl Case {
     /// `url` linked to the staffed task by its author.
     fn linked(&self, url: &str) {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.folder
@@ -350,7 +359,7 @@ impl Case {
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
     fn gh(&self, head: &str, base: &str) {
         let author = Author {
-            login: &APP_LOGIN,
+            login: APP_LOGIN,
             is_bot: false,
         };
         self.gh_by(head, base, &author);
@@ -552,16 +561,16 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let case = Case::new();
     let peer = session("local_peer");
     let row = PrRow {
-        url: pull(FIRST),
+        url: pull(FIRST).into(),
         row: "Lights".to_owned(),
         beside: Vec::new(),
     };
     let settled = PrSettled {
-        url: pull(FIRST),
+        url: pull(FIRST).into(),
         state: PrState::Merged,
     };
     let link = PrLinked {
-        url: pull(FIRST),
+        url: pull(FIRST).into(),
         author: String::new(),
     };
     for body in [Body::from(link), row.into(), settled.into()] {
@@ -887,8 +896,8 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
-/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the lint finds, or the
-/// App's has it.
+/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the build of its head finds,
+/// or the App's has it; or leave out that the build is still to come, or why there is none.
 #[test]
 fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
     let case = Case::new();
@@ -906,14 +915,42 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
         ran.out
     };
-    let found = "- a.rs:2: fn next belongs on Row";
-    let outside = read(Author {
+    let stranger = Author {
         login: "stranger",
         is_bot: false,
-    });
+    };
+    let early = read(stranger);
+    assert!(early.contains("once nothing of ours waits"), "{early}");
+    let id = StoreId::of(case.folder.root()).expect("the store");
+    let state = Home::at(case.home.path()).state_dir(&id);
+    let shelf = Shelf::of(&state, &pull(NEW).repo);
+    let why = Why::Hindered("error: the code does not compile here".to_owned());
+    let commit = head.parse().expect("a commit");
+    shelf
+        .keep_none(&commit, None, NoIndex::Never(why))
+        .expect("kept");
+    let unbuilt = read(stranger);
+    let why = "to post with your review:\n- the lints of Rust did not look: error: the code does not compile here";
+    assert!(unbuilt.contains(why), "{unbuilt}");
+    for (commit, finds) in [
+        (&base, ""),
+        (
+            &head,
+            r#"{"file":"a.rs","line":2,"lint":"free-function","key":"next","says":"fn next belongs on Row"}"#,
+        ),
+    ] {
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],
+                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        shelf.keep(&index, None).expect("kept");
+    }
+    let outside = read(stranger);
+    let found = "- a.rs:2: fn next belongs on Row";
     assert!(outside.contains(found), "{outside}");
     let ours = read(Author {
-        login: &APP_LOGIN,
+        login: APP_LOGIN,
         is_bot: true,
     });
     assert!(ours.contains("+fn next(row: &Row) {}"), "{ours}");
@@ -1517,7 +1554,7 @@ impl Joining {
             base_ref_name: "main",
             base_ref_oid: &head,
             author: Author {
-                login: &APP_LOGIN,
+                login: APP_LOGIN,
                 is_bot: true,
             },
             changed_files: 1,
@@ -1563,11 +1600,11 @@ impl Joining {
     fn links_for_a_row(&self, url: &str) {
         let (lead, task) = (session("local_team-lead"), &self.case.task);
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         let row = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: "Bread".to_owned(),
             beside: Vec::new(),
         };
@@ -1582,7 +1619,7 @@ impl Joining {
     /// The request [`URL`] is for the row `Butter`.
     fn theirs_goes_on(&self) {
         let theirs = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: "Butter".to_owned(),
             beside: Vec::new(),
         };
@@ -1810,7 +1847,7 @@ fn a_row_of_another_task_keeps_the_request_it_went_into() {
 
         let store = case.folder.store();
         let row_s = store.load(&other).expect("the row's task");
-        let into = pull(URL);
+        let into: ChangeName = pull(URL).into();
         assert_eq!(row_s.prs_of("Crumb"), slice::from_ref(&into));
         assert!(row_s.prs.is_empty(), "the request stays with its own task");
         assert_eq!(row_s.merged(&into), !open);
@@ -1857,7 +1894,7 @@ fn a_change_for_no_row_joins_nothing_while_work_is_held() {
         let task = &joining.case.task;
         if own {
             let linked = PrLinked {
-                url: pull(NEW),
+                url: pull(NEW).into(),
                 author: String::new(),
             };
             joining
@@ -2141,7 +2178,8 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; refuse for a file that alone does not read; or refuse where the daemon has
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way; hold one whose build failed for a cause
+/// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2165,7 +2203,19 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                     says: "fn next belongs on Row".to_owned(),
                 },
             }],
+            waits: false,
+            unbuilt: false,
             unread: Vec::new(),
+        },
+        Linted {
+            waits: true,
+            unbuilt: true,
+            ..Linted::default()
+        },
+        Linted {
+            waits: true,
+            unread: vec!["the disk is full".to_owned()],
+            ..Linted::default()
         },
         Linted {
             unread: vec!["a/c.rs does not read".to_owned()],
@@ -2193,9 +2243,16 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        !said.contains("stays a draft") && said.contains("no App token"),
+        said.contains("stays a draft: the lints of Rust have not looked"),
         "{said}"
     );
+    for passes in ["a build that failed for now", "a file that does not read"] {
+        let said = ready();
+        assert!(
+            !said.contains("stays a draft") && said.contains("no App token"),
+            "{passes}: {said}"
+        );
+    }
     let said = ready();
     assert!(
         said.contains("did not look at it") && said.contains("no App token"),

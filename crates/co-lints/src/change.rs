@@ -1,18 +1,14 @@
-//! The free functions that a change adds, told by its own two sides: a repository needs no list for it.
+//! What a change says by its own two sides: a repository needs no list for it.
 
 use std::collections::BTreeSet;
 
 use crate::{
     apart::Sides,
     find::{
-        Find,
         Found,
         LintName,
         Linted,
     },
-    free::Free,
-    lints::FREE_FUNCTION,
-    standing::MEND,
 };
 
 /// A file that a change touches, as it was before and is after.
@@ -29,9 +25,7 @@ pub struct Edited<'c> {
 /// What a change adds.
 #[derive(Debug, Default)]
 pub struct Added {
-    /// The free functions that belong on a type and stood nowhere in the changed files before, each with its file.
-    pub new: Vec<(String, Free)>,
-    /// The files that do not read as Rust after the change, each with why; nothing is said of their functions.
+    /// The files that do not read after the change, each with why; nothing is said of them.
     pub unread: Vec<(String, String)>,
     /// What the lints that read one file at a time find.
     pub found: Vec<Found>,
@@ -40,82 +34,44 @@ pub struct Added {
 }
 
 impl Added {
-    /// What a change adds by the `files` it touches, each with its path; without its sides where it ended who read it. A
-    /// function that stood in the same file by its name, or in any of them by its name and its type, is not new: it was
-    /// edited or moved.
-    pub(crate) fn by<'p>(files: impl Iterator<Item = (&'p str, Option<Sides>)>) -> Added {
-        let mut added = Added::default();
-        let mut stood = Vec::new();
-        let mut new = Vec::new();
+    /// What the `lints` said of the `files` that a change touches, each with its path; without its sides where it ended who
+    /// read it.
+    pub(crate) fn by<'p>(
+        lints: BTreeSet<LintName>,
+        files: impl Iterator<Item = (&'p str, Option<Sides>)>,
+    ) -> Added {
+        let mut added = Added {
+            read: lints,
+            ..Added::default()
+        };
         for (path, sides) in files {
-            let Some(Sides {
-                before,
-                after,
-                found,
-                unread,
-            }) = sides
-            else {
-                let why = "it nests too deep or takes too long".to_owned();
-                added.unread.push((path.to_owned(), why));
-                continue;
+            let unread = match sides {
+                Some(Sides { found, unread }) => {
+                    added.found.extend(found);
+                    unread
+                }
+                None => Some("it nests too deep or takes too long".to_owned()),
             };
-            added.found.extend(found);
-            // A text that does not read says so once.
-            if let Some(why) = unread.filter(|_| after.is_ok()) {
-                added.unread.push((path.to_owned(), why));
-            }
-            // What a file held that did not read is not known, so nothing in it is called new.
-            let Some(before) = before else { continue };
-            let mut before: Vec<Option<Free>> = before.into_iter().map(Some).collect();
-            match after {
-                Ok(after) => new.extend(after.into_iter().filter_map(|free| {
-                    let same = |one: &&mut Option<Free>| {
-                        one.as_ref().is_some_and(|one| one.name == free.name)
-                    };
-                    match before.iter_mut().find(same) {
-                        Some(one) => {
-                            *one = None;
-                            None
-                        }
-                        None => Some((path.to_owned(), free)),
-                    }
-                })),
-                Err(why) => added.unread.push((path.to_owned(), why)),
-            }
-            stood.extend(before.into_iter().flatten());
-        }
-        for (path, free) in new {
-            let moved = stood
-                .iter()
-                .position(|one| one.name == free.name && one.on == free.on);
-            match moved {
-                Some(at) => drop(stood.swap_remove(at)),
-                None => added.new.push((path, free)),
-            }
+            added
+                .unread
+                .extend(unread.map(|why| (path.to_owned(), why)));
         }
         added
     }
 
-    /// What the lints say of the change, the free functions it adds first.
+    /// What the lints say of the change.
     pub fn linted(self) -> Linted {
-        let free = self.new.into_iter().map(|(file, free)| Found {
-            lint: LintName::fixed(FREE_FUNCTION),
-            file,
-            find: Find {
-                line: free.line,
-                key: format!("fn {}", free.name),
-                says: format!("{free}: {MEND}"),
-            },
-        });
         let unread = self.unread.into_iter();
         Linted {
             read: self.read,
-            finds: free.chain(self.found).collect(),
+            finds: self.found,
             unread: unread
                 .map(|(path, why)| {
                     format!("{path} does not read, so a lint says nothing of it: {why}")
                 })
                 .collect(),
+            waits: false,
+            unbuilt: false,
         }
     }
 }

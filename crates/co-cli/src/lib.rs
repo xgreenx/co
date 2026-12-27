@@ -237,6 +237,9 @@ use std::{
 /// failed, and 2 that the call was wrong.
 pub const NO: u8 = 3;
 
+/// The exit code of a command that something kept from its answer which passes, as `sysexits.h` numbers it.
+pub const NOT_NOW: u8 = 75;
+
 /// The variable naming a plain folder of tasks to run against, for tests and dry runs.
 const CO_STORE: &str = "CO_STORE";
 /// The name it had before, refused where `CO_STORE` is unset.
@@ -323,7 +326,10 @@ impl Clock for Shared {
     }
 }
 
-pub use gate::Checked;
+pub use gate::{
+    Checked,
+    Lands,
+};
 
 /// What refuses a caller's forward step.
 struct Held {
@@ -633,6 +639,7 @@ impl Cli {
                         | RunCommand::Again(_)
                         | RunCommand::Stop(_)
                 )
+                | Area::Callers(CallersArgs::Make(_))
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Research(ResearchCommand::Run { .. })
@@ -711,7 +718,9 @@ pub enum Area {
     /// command's own code otherwise. `bin/shims/timeout` hands its arguments over.
     Timeout(TimeoutArgs),
     /// Starts Claude Code with the arguments given, signed in as every claude that co starts, by `[claude]` in
-    /// `company.toml`.
+    /// `company.toml`. In the company's checkout or a worktree of it, it reads the user's settings and the main checkout's,
+    /// as a member that co wakes does: not the folder's own settings, `CLAUDE.md`, skills and agents. Give `--settings` or
+    /// `--setting-sources` to choose others.
     Claude(ClaudeArgs),
     /// `hook`: Claude Code's hooks into co.
     #[command(flatten)]

@@ -96,6 +96,7 @@ impl Fake {
             folder: dir.path().join("wakes"),
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
+            settings: None,
             servers: WakeServers::of(&Build::compiled()).expect("wake.toml reads"),
             env,
             deadline: WAKE_DEADLINE,
@@ -256,6 +257,8 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
         "m",
         "--output-format",
         "json",
+        "--setting-sources",
+        "user",
     ]
     .map(String::from)
     .into();
@@ -275,7 +278,7 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
     env.sort();
     let path = format!("PATH={}:/usr/bin:/bin", fake.path("bin").display());
     let mut expected = vec![
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000".to_owned(),
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000".to_owned(),
         "CLAUDE_CODE_HOST_SESSION_ID=local_peer".to_owned(),
         "CO_WATCHER_WAKE=1".to_owned(),
         "HOME=/Users/someone".to_owned(),
@@ -294,6 +297,32 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
         0,
         "a wake's output is its own account's alone"
     );
+}
+
+/// A wake reads the user's settings and the file it is given, none of the folder it starts in, and none starts while
+/// that file is gone. Break: name no sources, or only for the staff's members, and the folder's own file holds too; or
+/// start without the file, and the session runs without its hooks.
+#[test]
+fn a_wake_is_given_its_settings_file_and_none_starts_without_it() {
+    for member in ["local_peer", "local_no_staff"] {
+        let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+        let file = fake.path("settings.json");
+        fake.resume.settings = Some(file.clone());
+        let gone = WakeError::Failed(format!(
+            "the settings file {} is not there",
+            file.display()
+        ));
+        assert_eq!(fake.wake(member), (Err(gone), vec![]), "{member}");
+        assert_eq!(fake.argvs(), Vec::<Vec<String>>::new(), "{member}");
+
+        fs::write(&file, "{}").expect("a settings file");
+        let (answer, _) = fake.wake(member);
+        assert_eq!(answer, Ok(Some("c-next".to_owned())), "{member}");
+        let file = file.to_str().expect("a plain path");
+        let given = ["--setting-sources", "user", "--settings", file];
+        let argvs = fake.argvs();
+        assert!(argvs[0].windows(4).any(|flags| flags == given), "{argvs:?}");
+    }
 }
 
 #[test]
@@ -523,11 +552,13 @@ fn a_wakes_last_call_context_counts_its_last_iteration_alone() {
 }
 
 #[test]
-fn a_session_the_staff_does_not_hold_wakes_without_flags() {
+fn a_session_the_staff_does_not_hold_wakes_with_no_flag_but_its_settings() {
     let fake = Fake::claude(&recording("{}"));
     fake.wake("local_other").0.expect("a wake");
     let argv = &fake.argvs()[0];
-    assert_eq!(argv[7..], ["--thinking-display", "summarized", PROMPT]);
+    let settings = ["--setting-sources", "user"];
+    assert_eq!(argv[7..9], settings);
+    assert_eq!(argv[9..], ["--thinking-display", "summarized", PROMPT]);
 }
 
 #[test]

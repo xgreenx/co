@@ -1,6 +1,7 @@
 //! Runs that `co` itself sends to another machine: each is a real process of the queue, whose call is a script.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::Read as _,
     time::{
@@ -20,6 +21,7 @@ use co_run::{
     Branches,
     End,
     GRACE,
+    Host,
     Lane,
     Lanes,
     Out,
@@ -36,9 +38,11 @@ use super::{
     THERE,
     away::{
         Bench,
+        EVERY,
         Outcome,
         TEST,
         sandboxes,
+        shared,
     },
 };
 
@@ -404,6 +408,49 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
     Ok(())
 }
 
+/// The other machine is silent throughout. Breaks: ask it for the run; leave the branch at the end.
+#[test]
+fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
+    let (queue, bench) = (Queue::new(), shared()?);
+    let what = What {
+        github: Some(Host::Linux),
+        ..bench.run(&EVERY)?
+    };
+    let id = queue.sent_by(&bench, what, "exit 255")?;
+    let ended = queue.ended(id);
+    let said = queue.output(id);
+    assert_eq!(ended, State::Ended(End::Passed), "{said}");
+    assert!(
+        said.contains("refs/heads/linux/run-") && said.contains(" runs every test"),
+        "{said}"
+    );
+    assert_eq!(bench.branches()?, "refs/heads/main");
+    Ok(())
+}
+
+/// Breaks: end the run there; send it to this machine; or ask GitHub again.
+#[test]
+fn a_whole_run_that_github_does_not_take_goes_to_the_other_machine() -> Outcome {
+    let (queue, bench) = (Queue::new(), shared()?);
+    let what = What {
+        github: Some(Host::Linux),
+        tree: Some(bench.edited("kept.txt", "not pushed yet\n")?),
+        ..bench.run(&EVERY)?
+    };
+    let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, what, &call)?;
+    let ended = queue.ended(id);
+    let said = queue.output(id);
+    assert_eq!(ended, State::Ended(End::Passed), "{said}");
+    assert!(
+        said.contains(
+            "away: at the other machine, since GitHub does not show these files"
+        ) && said.contains("3 tests ran, on Linux"),
+        "{said}"
+    );
+    Ok(())
+}
+
 /// Breaks: hear no signal, and the branch of a run that somebody took out stays; or clear the branch of one that goes on.
 #[test]
 fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
@@ -427,24 +474,31 @@ fn whoever_takes_a_run_out_takes_its_branch_away() -> Outcome {
     Ok(())
 }
 
-/// Breaks: delete a branch that is named otherwise; keep each whose file stands.
+/// Breaks: delete a branch that is named otherwise; keep each whose file stands; or look for those of one kind of machine
+/// alone.
 #[test]
 fn the_branch_of_a_run_that_is_over_goes_and_every_other_stays() -> Outcome {
-    let (queue, bench) = (Queue::new(), sandboxes()?);
-    let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
-    queue.ended(id);
-    let commit = bench.head()?;
-    // Its process died, so its file stands yet.
-    queue.runs.hears_of(&commit, id)?;
-    let own = format!("macos/run-{}", &commit.as_str()[..12]);
-    for branch in [own.as_str(), "macos/run-mine", "macos/door"] {
-        bench.push(branch)?;
+    for (bench, system) in [(sandboxes()?, "macos"), (shared()?, "linux")] {
+        let queue = Queue::new();
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
+        queue.ended(id);
+        let commit = bench.head()?;
+        // Its process died, so its file stands yet.
+        queue.runs.hears_of(&commit, id)?;
+        let own = format!("{system}/run-{}", &commit.as_str()[..12]);
+        let [mine, door] = ["run-mine", "door"].map(|name| format!("{system}/{name}"));
+        for branch in [&own, &mine, &door] {
+            bench.push(branch)?;
+        }
+        bench.clears(&queue)?;
+        let left = ["main", &door, &mine].map(|name| format!("refs/heads/{name}"));
+        let left: BTreeSet<_> = left.into_iter().collect();
+        let stands = bench.branches()?;
+        assert_eq!(
+            stands.lines().map(str::to_owned).collect::<BTreeSet<_>>(),
+            left
+        );
     }
-    bench.clears(&queue)?;
-    assert_eq!(
-        bench.branches()?,
-        "refs/heads/macos/door\nrefs/heads/macos/run-mine\nrefs/heads/main"
-    );
     Ok(())
 }
 

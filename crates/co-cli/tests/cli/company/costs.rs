@@ -159,7 +159,7 @@ impl Firm {
                 said: TakeSaid::default(),
             };
             let row = PrRow {
-                url: pull(&url),
+                url: pull(&url).into(),
                 row: "Menu".to_owned(),
                 beside: Vec::new(),
             };
@@ -174,6 +174,10 @@ impl Firm {
                     .expect("an event");
             }
         }
+        // The owner's line in the intake of `$TASK` that `decision none` says holds no decision.
+        let intake = format!("- **{}, 2026-12-18, chat:** \"Can it wait?\"\n", &*OWNER);
+        fs::write(case.folder.root().join("T-0002").join("intake.md"), intake)
+            .expect("an intake");
         let programs = TempDir::new().expect("a folder");
         fs::write(programs.path().join(REVIEW), FINDS_NOTHING).expect("a review");
         let [base, head] = Firm::commits(&programs.path().join(CLONE));

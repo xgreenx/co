@@ -11,7 +11,10 @@ use std::{
         Mutex,
         RwLock,
     },
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -40,6 +43,9 @@ use crate::github::{
 
 /// How long a fetch may take: whoever compares in that repository waits for it.
 const FETCH: Duration = Duration::from_secs(60);
+
+/// How long a repository whose fetch ran out of time is asked of GitHub alone: each fetch would wait as long again.
+const LATE_REST: Duration = Duration::from_secs(60 * 60);
 
 /// How many answers of each kind are kept: a few pairs for each open request there is.
 const KEPT: NonZeroUsize = NonZeroUsize::new(2048).expect("not zero");
@@ -111,6 +117,10 @@ pub struct Copies {
     mirrors: Mirrors,
     /// One for each repository: a fetch may make its copy anew, so it waits for whoever reads it.
     turns: Mutex<HashMap<Repo, Arc<RwLock<()>>>>,
+    /// How long a fetch may take.
+    fetch: Duration,
+    /// When a fetch of each repository last ran out of its time.
+    late: Mutex<HashMap<Repo, Instant>>,
     /// Each compare with its lines.
     compares: Mutex<Compares>,
     /// Each without them.
@@ -131,6 +141,8 @@ impl Copies {
         Copies {
             mirrors,
             turns: Mutex::default(),
+            fetch: FETCH,
+            late: Mutex::default(),
             compares: Mutex::new(Compares::of(KEPT, KEPT_PATCHES)),
             lists: Kept::new(),
             holds: Kept::new(),
@@ -147,6 +159,12 @@ impl Copies {
             compares: Mutex::new(Compares::of(KEPT, patches)),
             ..self
         }
+    }
+
+    /// The same, whose fetches may take `fetch`.
+    #[cfg(feature = "test-helpers")]
+    pub fn fetching_within(self, fetch: Duration) -> Copies {
+        Copies { fetch, ..self }
     }
 
     /// The compare of the base and the head of `pair` in `repo`.
@@ -200,7 +218,7 @@ impl Copies {
         tell: impl Fn(&Mirror<'_>) -> Result<Option<T>>,
     ) -> Result<T> {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
-        let copy = self.mirrors.of(repo).within(FETCH);
+        let copy = self.mirrors.of(repo).within(self.fetch);
         let reading = turn.read().whole();
         let held = tell(&copy)?;
         drop(reading);
@@ -212,7 +230,7 @@ impl Copies {
         let brought = match tell(&copy)? {
             Some(told) => Some(told),
             None => {
-                copy.hold(of)?;
+                self.fetch_of(repo, &copy, of)?;
                 tell(&copy)?
             }
         };
@@ -224,6 +242,28 @@ impl Copies {
                 answer: "it lacks one after a fetch of each".to_owned(),
             }
         })
+    }
+}
+
+impl Copies {
+    /// Fetches `of` into `copy`, the copy of `repo`; refused without a fetch for an hour after one that ran out of time.
+    fn fetch_of(&self, repo: &Repo, copy: &Mirror<'_>, of: &[&Sha]) -> Result<()> {
+        let since = self.late.enter().get(repo).copied();
+        if let Some(left) = since.and_then(|since| LATE_REST.checked_sub(since.elapsed()))
+        {
+            return Err(GitHubError::Resting {
+                repo: repo.clone(),
+                left,
+            });
+        }
+        let fetched = copy.hold(of);
+        match &fetched {
+            Err(why) if why.late() => {
+                self.late.enter().insert(repo.clone(), Instant::now())
+            }
+            _ => self.late.enter().remove(repo),
+        };
+        fetched
     }
 }
 

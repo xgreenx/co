@@ -31,13 +31,17 @@ use co_messages::{
 };
 
 use super::Handlers;
-use crate::cmd::daemon::{
-    Daemon,
-    common::Common,
+use crate::cmd::{
+    daemon::{
+        Daemon,
+        common::Common,
+    },
+    env_file::StartLines,
+    shims::Checkout,
 };
 
 impl Common<'_> {
-    /// The handlers of a session's wait, its prompts, the stops that hold and the ringer.
+    /// The handlers of a session's wait, its start, its prompts, the stops that hold and the ringer.
     pub fn prompts(&self) -> Handlers {
         let Daemon { store, .. } = self.daemon;
         let identify = &self.identify;
@@ -63,6 +67,7 @@ impl Common<'_> {
             begun: self.begun.clone(),
             decisions: decisions.clone(),
             starts: self.runs.clone(),
+            stamps: Arc::clone(&self.daemon.stamps),
             clock: self.clock.clone(),
         };
         let standing = Standing {
@@ -82,8 +87,13 @@ impl Common<'_> {
             staff: self.staff.clone(),
             clock: self.clock.clone(),
         };
+        let lines = StartLines {
+            home: self.daemon.home.clone(),
+            checkout: Checkout(self.daemon.main.clone()),
+        };
         vec![
             Arc::new(ringing),
+            Arc::new(lines),
             Arc::new(Served::<WaitRoute, _>::of(wait, identify.clone())),
             Arc::new(Served::<PromptRoute, _>::of(
                 prompting.clone(),

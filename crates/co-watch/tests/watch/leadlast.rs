@@ -1,6 +1,7 @@
 //! The requests that lack their lead's verdict alone: who is asked, when, once for each turn, and what takes the ask
 //! back.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     sync::Arc,
     time::Duration,
@@ -20,7 +21,6 @@ use co_core::{
     Tags,
     Trigger,
     Verdict,
-    company::APP_LOGIN,
 };
 use co_fixtures::{
     github::{
@@ -253,7 +253,7 @@ fn at(sha: &str, state: PrState) -> FakeGitHub {
         state,
         draft: true,
         fork: false,
-        author: Login::from(&*APP_LOGIN),
+        author: Login::from(APP_LOGIN),
         member: false,
         base: "main".into(),
         deleted_base: None,
@@ -302,7 +302,7 @@ fn a_request_that_lacks_another_verdict_too_asks_nobody() {
 #[test]
 fn an_ask_is_taken_back_once_the_request_waits_for_somebody_else() {
     let settled = |state| PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state,
     };
     let passes: [&dyn Fn(&Asks); 4] = [

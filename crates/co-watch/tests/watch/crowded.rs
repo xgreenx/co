@@ -1051,6 +1051,7 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
         public: false,
         part: None,
         in_turn: None,
+        github: None,
     };
     let add = |crowding: &Crowding, commit: &str, at: &str| {
         let at = format!("2026-12-17T{at}:00+00:00").parse().expect("a time");
@@ -1194,7 +1195,7 @@ fn no_change_is_sent_into_a_large_request() {
     let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
     let is_for = |n: u64, row: &str| {
         let row = PrRow {
-            url: open(n, "").pr,
+            url: open(n, "").pr.into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };
@@ -1567,7 +1568,7 @@ fn two_drafts_whose_rows_have_an_order_stay_apart() {
     let drafts = [draft(20, "c.rs"), draft(21, "d.rs")];
     for (one, row) in drafts.iter().zip(["Oven", "Door"]) {
         let joined = PrJoined {
-            url: one.pr.clone(),
+            url: one.pr.clone().into(),
             rows: vec![row.to_owned()],
         };
         let tasks = &crowding.desk.tasks;

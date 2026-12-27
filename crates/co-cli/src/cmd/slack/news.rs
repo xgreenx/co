@@ -45,11 +45,11 @@ impl Happened {
                     }
                 }
                 Body::PrLinked(linked) => TaskNewsKind::RequestOpened {
-                    request: linked.url.clone(),
+                    request: linked.url.pull_request()?.clone(),
                 },
                 Body::PrSettled(settled) if settled.state == PrState::Merged => {
                     TaskNewsKind::RequestMerged {
-                        request: settled.url.clone(),
+                        request: settled.url.pull_request()?.clone(),
                     }
                 }
                 _ => return None,

@@ -19,7 +19,9 @@ use std::{
 use co_core::{
     At,
     Body,
+    ChangeName,
     Event,
+    NamesChange,
     PrState,
     PullRequestRef,
     checked_text,
@@ -121,12 +123,12 @@ impl Sight {
     fn seen_as<'t>(self, task: &'t Task, row: &str) -> Vec<Sighted<'t>> {
         match self {
             Sight::Request => {
-                let stands = |pr: &&PullRequestRef| {
+                let stands = |pr: &&ChangeName| {
                     let settled = task.settled.get(*pr);
                     settled.is_none_or(|settled| settled.body.state != PrState::Closed)
                 };
                 let links = task.prs_of(row).iter().filter(stands);
-                let mark = |pr: &'t PullRequestRef| {
+                let mark = |pr: &'t ChangeName| {
                     let mark = match task.prs.get(pr) {
                         Some(author) => Mark {
                             at: task.linked_at(pr)?,
@@ -143,8 +145,8 @@ impl Sight {
                 links.filter_map(mark).collect()
             }
             Sight::Merged => {
-                let merges = task.prs_of(row).iter().filter(|pr| task.merged(pr));
-                let mark = |pr: &'t PullRequestRef| {
+                let merges = task.prs_of(row).iter().filter(|pr| task.merged(*pr));
+                let mark = |pr: &'t ChangeName| {
                     let settled = task.settled.get(pr)?;
                     let mark = Mark {
                         at: settled.at,
@@ -192,7 +194,7 @@ impl Sight {
 /// One time that `co` saw a row's request, its merge or the row's live end.
 struct Sighted<'t> {
     /// The request.
-    pr: Option<&'t PullRequestRef>,
+    pr: Option<&'t ChangeName>,
     /// Who did it, and when.
     mark: Mark,
     /// When the request merged or closed.
@@ -731,10 +733,10 @@ impl Steps {
                 .iter()
                 .filter_map(|at| self.list[*at].text.request())
                 .collect();
-            let (of_named, others): (Vec<_>, Vec<_>) = sight
-                .seen(names)
-                .into_iter()
-                .partition(|seen| seen.pr.is_some_and(|pr| named.contains(pr)));
+            let (of_named, others): (Vec<_>, Vec<_>) =
+                sight.seen(names).into_iter().partition(|seen| {
+                    seen.pr.is_some_and(|pr| named.iter().any(|one| one.is(pr)))
+                });
             let (earlier, mut others): (Vec<_>, Vec<_>) =
                 others.into_iter().partition(|seen| self.begun_after(seen));
             others.reverse();
@@ -744,7 +746,7 @@ impl Steps {
                 let seen = match step.text.request() {
                     Some(pr) => of_named
                         .iter()
-                        .find(|seen| seen.pr == Some(&pr))
+                        .find(|seen| seen.pr.is_some_and(|seen| pr.is(seen)))
                         .map(|seen| &seen.mark)
                         .cloned(),
                     None if step.mark.is_some() => {

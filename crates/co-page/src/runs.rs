@@ -240,6 +240,10 @@ pub trait RunQueue: Send + Sync {
         from: u64,
         asked: &dyn Fn(u64) -> bool,
     ) -> Result<Vec<(Entry, State)>, Refusal>;
+
+    /// The number of its oldest run that is open or was added at `since` or later, by what it knows without reading the
+    /// others.
+    fn begins(&self, since: At) -> Result<u64, Refusal>;
 }
 
 impl RunQueue for Runs {
@@ -253,6 +257,10 @@ impl RunQueue for Runs {
             .into_iter()
             .map(|Seen { entry, state, .. }| (entry, state))
             .collect())
+    }
+
+    fn begins(&self, since: At) -> Result<u64, Refusal> {
+        Runs::begins(self, since).map_err(Refusal::of)
     }
 }
 
@@ -284,8 +292,9 @@ pub struct RecentRuns {
 /// The runs that ended.
 #[derive(Default)]
 struct Over {
-    /// The number below which every run has ended.
-    from: u64,
+    /// The number from which the queue is read: each run before it has ended and is known; none before the first ask,
+    /// which begins where [`RunQueue::begins`] says.
+    from: Option<u64>,
     /// The number of each other one.
     ids: BTreeSet<u64>,
     /// Those that an answer may still tell of.
@@ -318,7 +327,11 @@ impl RecentRuns {
         since: At,
     ) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
         let mut over = self.over.lock().whole();
-        let seen = queue.runs(over.from, &|id| !over.ids.contains(&id))?;
+        let start = match over.from {
+            Some(from) => from,
+            None => queue.begins(since)?,
+        };
+        let seen = queue.runs(start, &|id| !over.ids.contains(&id))?;
         let next = seen.iter().map(|(entry, _)| entry.id + 1).max();
         let mut open = Vec::new();
         for (entry, state) in seen {
@@ -332,8 +345,8 @@ impl RecentRuns {
             }
         }
         let first = open.iter().map(|(entry, _)| entry.id).min();
-        let from = first.unwrap_or(over.from.max(next.unwrap_or(0)));
-        over.from = from;
+        let from = first.unwrap_or(start.max(next.unwrap_or(0)));
+        over.from = Some(from);
         over.ids = over.ids.split_off(&from);
         over.recent.retain(|_, (_, end)| end.at >= since);
         // A long run may end after many that were asked for later.
@@ -382,7 +395,7 @@ impl Serves for RecentRuns {
             let settled = index.tasks().flat_map(|task| &task.settled);
             let settled: HashSet<PullRequestRef> = settled
                 .filter(|(_, settled)| settled.body.state != PrState::Open)
-                .map(|(pr, _)| pr.clone())
+                .filter_map(|(name, _)| name.pull_request().cloned())
                 .collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
             let titles: BTreeMap<String, String> = titled
@@ -392,7 +405,10 @@ impl Serves for RecentRuns {
             let closed = index.tasks().filter(|task| !task.open());
             let mut links: HashMap<PullRequestRef, Linked> = HashMap::new();
             for task in index.open().chain(closed) {
-                for (pr, by) in task.prs.iter().filter(|(pr, _)| known.contains(pr)) {
+                let shown = task.prs.iter();
+                let shown =
+                    shown.filter_map(|(name, by)| Some((name.pull_request()?, by)));
+                for (pr, by) in shown.filter(|(pr, _)| known.contains(pr)) {
                     links.entry(pr.clone()).or_insert_with(|| Linked {
                         task: task.id.clone(),
                         title: task.title.clone(),

@@ -153,6 +153,15 @@ pub trait Holdings {
         task: &Task,
         projects: &Projects,
     ) -> Result<WholeTask, CompanyError>;
+
+    /// What holds for `rows` of `task` and for the whole of it, a line each, and the command that prints them with what
+    /// holds more widely.
+    fn decided_for(
+        &self,
+        task: &Task,
+        rows: &[RowName],
+        projects: &Projects,
+    ) -> Result<String, CompanyError>;
 }
 
 impl Holdings for ReadStore {
@@ -184,6 +193,30 @@ impl Holdings for ReadStore {
         Ok(WholeTask::of(
             task,
             &ledger.holding(task, projects, &moment),
+        ))
+    }
+
+    fn decided_for(
+        &self,
+        task: &Task,
+        rows: &[RowName],
+        projects: &Projects,
+    ) -> Result<String, CompanyError> {
+        let ledger = Ledger::of(self)?;
+        let moment = Moment::at(self, self.now().utc_day())
+            .knowing([(task.id.clone(), task.open())]);
+        let holding = ledger.holding(task, projects, &moment);
+        let lines = holding
+            .for_rows(rows)
+            .map(|held| format!("- {}: {}\n", held.decision.id, held.decision.settles));
+        let lines: String = lines.collect();
+        Ok(format!(
+            "**What {OWNER} decided for it** (`co decision list {}` prints these and the wider ones):\n{}",
+            task.id,
+            match lines.is_empty() {
+                true => "- nothing for it alone\n".to_owned(),
+                false => lines,
+            }
         ))
     }
 }

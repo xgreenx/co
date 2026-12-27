@@ -180,7 +180,7 @@ impl Board {
     /// [`URL`]'s task records it as merged, which GitHub still calls open.
     fn records_the_merge(&self) {
         let merged = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         };
         let settled =

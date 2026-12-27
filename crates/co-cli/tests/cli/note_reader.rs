@@ -278,6 +278,8 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             reach: None,
             keeps: None,
             wanted: None,
+            parts: Default::default(),
+            named: Vec::new(),
             word: None,
             by: None,
             asked: None,

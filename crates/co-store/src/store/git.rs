@@ -1,4 +1,4 @@
-//! git as the store runs it: the repository's own settings, hooks and attributes decide nothing, and a path is a path.
+//! git as the store runs it, by the switches of [`Command::STEADY`].
 
 use std::{
     fs::File,
@@ -18,34 +18,6 @@ use co_core::{
 
 /// How long a git of the store may run.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(60);
-
-/// What every git of the store runs with.
-const SETTINGS: [&str; 18] = [
-    // The repository's own settings by which git takes a changed file for an unchanged one.
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "core.trustctime=true",
-    "-c",
-    "core.checkStat=default",
-    // What is committed is the file's own bytes, whatever attributes or line ends are set: the empty tree has none.
-    "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-    "-c",
-    "core.attributesFile=/dev/null",
-    "-c",
-    "core.autocrlf=false",
-    // The clone's hooks would edit a write after its check, or wait for the lock it holds.
-    "-c",
-    "core.hooksPath=/dev/null",
-    // A signature asks a person for their key, and the write would hold the store until they answer.
-    "-c",
-    "commit.gpgsign=false",
-    // A path is that path, not a pattern.
-    "--literal-pathspecs",
-    // Upkeep is the publisher's: one that git starts by itself runs on in the background with the store lock.
-    "-c",
-    "maintenance.auto=false",
-];
 
 /// git as the store runs it in one folder.
 pub(crate) struct Git<'a> {
@@ -128,7 +100,12 @@ impl<'a> Git<'a> {
             "-C".to_owned(),
             self.cwd.display().to_string(),
         ];
-        argv.extend(SETTINGS.iter().chain(args).map(|arg| (*arg).to_owned()));
+        argv.extend(
+            Command::STEADY
+                .iter()
+                .chain(args)
+                .map(|arg| (*arg).to_owned()),
+        );
         let command = match paths {
             Some(paths) => {
                 argv.extend([

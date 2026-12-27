@@ -137,14 +137,14 @@ impl Desk {
     fn settled(&self, url: &str, state: PrState) {
         let (linked, author) = (pull(url), String::new());
         let link = PrLinked {
-            url: linked,
+            url: linked.into(),
             author,
         };
         self.tasks
             .append(TASK, &session(DEVELOPER), link.into(), None)
             .unwrap();
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         };
         self.tasks
@@ -766,6 +766,42 @@ fn a_row_that_somebody_gave_up_reaches_the_lead_with_the_reason() {
     desk.after(&["| Mark | dry-developer | | dropped |", other]);
     let text = "T-0001 row `Mark` was given up by dry-developer: no use";
     assert_eq!(desk.heard(), [told(LEAD, text)]);
+}
+
+/// Breaks: tell the lead of the split row alone; or leave out which rows came in its place.
+#[test]
+fn a_row_that_waits_for_a_split_row_of_another_task_reaches_its_lead() {
+    let desk = Desk::waits(&["| Last | dry-peer | T-0002 Menu | waiting |"]);
+    let other = desk.tasks.create("Another", &session(MANAGER)).id;
+    let plan = |state: &str| {
+        let text = format!(
+            "| task | owner | after | state |\n|---|---|---|---|\n| Menu | free (developer) | | {state} |\n"
+        );
+        fs::write(desk.store.root().join(&other).join("plan.md"), text).unwrap();
+    };
+    plan("open");
+    assert_eq!(desk.heard(), []);
+    let split = "its design made it these rows: List, Page";
+    let ended = Finished {
+        row: "Menu".to_owned(),
+        results: Vec::new(),
+        dropped: Some(split.to_owned()),
+        seen: None,
+        parts: Vec::new(),
+        met: Vec::new(),
+    };
+    desk.tasks
+        .append(&other, &session(MANAGER), ended.into(), None)
+        .unwrap();
+    plan("dropped");
+    let heard = desk.heard();
+    let text = format!(
+        "T-0001: `T-0002 Menu` was given up ({split}), and `Last` waits for it still"
+    );
+    let named = heard
+        .iter()
+        .filter(|(to, _, said)| to == LEAD && said.starts_with(&text));
+    assert_eq!(named.count(), 1, "{heard:?}");
 }
 
 /// Break: let a row left open in a closed task count as one that may still end, and its followers wait for good unheard.

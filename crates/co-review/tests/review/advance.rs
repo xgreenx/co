@@ -10,6 +10,7 @@ use std::{
 use co_core::{
     Assigned,
     Blocker,
+    ChangeName,
     Decision,
     Learned,
     LearnedOwed,
@@ -98,7 +99,7 @@ impl Desk {
     /// `url` linked to `task_id` by the developer, and the steps that link decides.
     fn link(&self, task_id: &str, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.write_to(task_id, "developer", linked)?;
@@ -154,7 +155,7 @@ fn a_linked_note_names_every_pr_the_task_links() -> Outcome {
     let desk = Desk::open()?;
     let task_id = desk.fresh(&[])?;
     let first = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     desk.write_to(&task_id, "developer", first)?;
@@ -262,7 +263,9 @@ fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() ->
     let settled: Vec<(PullRequestRef, PrState)> = task
         .settled
         .iter()
-        .map(|(url, settled)| (url.clone(), settled.body.state))
+        .filter_map(|(name, settled)| {
+            Some((name.pull_request()?.clone(), settled.body.state))
+        })
         .collect();
     assert_eq!(
         settled,
@@ -327,7 +330,7 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
 fn a_task_stays_open_until_the_request_its_row_joined_merged_too() -> Outcome {
     let desk = Desk::open()?;
     let joined = PrJoined {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         rows: vec!["A".to_owned()],
     };
     desk.write_as("developer", joined)?;
@@ -570,10 +573,10 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
     let task = desk
         .co("manager")
         .advance(&desk.task, &states(&[(URL, PrState::Merged)]))?;
-    let settled: Vec<&PullRequestRef> = task.settled.keys().collect();
+    let settled: Vec<&ChangeName> = task.settled.keys().collect();
     assert_eq!(
         (task.step(), task.standing, settled),
-        (Step::Execution, true, vec![&pull(URL)])
+        (Step::Execution, true, vec![&pull(URL).into()])
     );
     assert!(desk.file("status.md").contains("- **Standing**: yes"));
     let closed = desk.co("manager").step(
@@ -591,8 +594,10 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
 fn a_settled_pr_open_again_counts_again() -> Outcome {
     let desk = Desk::open()?;
     desk.link(&desk.task, OTHER)?;
-    for (state, settled) in [(PrState::Closed, vec![pull(URL)]), (PrState::Open, vec![])]
-    {
+    for (state, settled) in [
+        (PrState::Closed, vec![pull(URL).into()]),
+        (PrState::Open, vec![]),
+    ] {
         let task = desk
             .co("manager")
             .advance(&desk.task, &states(&[(URL, state), (OTHER, PrState::Open)]))?;

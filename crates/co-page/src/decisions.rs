@@ -278,6 +278,9 @@ impl Reader {
             by: _,
             said: _,
             reach: _,
+            // The page shows no point.
+            parts: _,
+            named: _,
         } = decision;
         let level = match reach.map(Reach::level) {
             Some(Level::Task { task, rows }) => iter::once(task.to_string())

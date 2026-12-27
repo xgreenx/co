@@ -106,7 +106,7 @@ impl Case {
 
     fn is_for(&self, url: &str, row: &str) -> Outcome {
         let row = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };
@@ -337,7 +337,7 @@ fn the_other_side_is_its_merge_or_its_row_once_its_request_closed() -> Outcome {
         )]
     );
     let closed = PrSettled {
-        url: pull(OTHER),
+        url: pull(OTHER).into(),
         state: PrState::Closed,
     };
     case.desk.write_as("co-watch", Body::from(closed))?;

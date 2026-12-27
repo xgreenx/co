@@ -33,6 +33,7 @@ pub use away::{
     Branches,
     GITHUB,
     Goes,
+    Host,
     Hosted,
     JOB,
     Job,
@@ -46,6 +47,7 @@ pub use away::{
     Sends,
     Stays,
     Tests,
+    Whole,
 };
 pub use builds::PastBuilds;
 pub use cache::{

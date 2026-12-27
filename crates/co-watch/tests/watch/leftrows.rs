@@ -16,7 +16,10 @@ use co_fixtures::tasks::{
 };
 use co_messages::members::KeptStaff;
 use co_store::{
-    roster::Change,
+    roster::{
+        Change,
+        Rest,
+    },
     task::Step,
 };
 use co_watch::{
@@ -74,6 +77,17 @@ impl Desk {
             name: name.to_owned(),
         };
         self.roster(fired, "staff fire");
+    }
+
+    /// The member `name` put to rest.
+    pub(crate) fn rests(&self, name: &str) {
+        let rest = Change::Rest(Rest {
+            at: EVE.parse::<Timestamp>().unwrap().into(),
+            name: name.to_owned(),
+            by: MANAGER.to_owned(),
+            why: "little is left of its plan".to_owned(),
+        });
+        self.roster(rest, "staff rest");
     }
 
     pub(crate) fn plan(&self, lines: &[Line]) {

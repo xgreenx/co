@@ -1,5 +1,9 @@
 //! A merge and an approval, each started once by its doer and then read from GitHub.
 
+use co_fixtures::github::{
+    APP_LOGIN,
+    BOT_LOGIN,
+};
 use std::{
     fs::{
         self,
@@ -27,11 +31,7 @@ use co_core::{
     Doer,
     Repo,
     Sha,
-    company::{
-        APP_LOGIN,
-        BOT_LOGIN,
-        OWNER_LOGIN,
-    },
+    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     Program,
@@ -324,7 +324,7 @@ fn squash_text(body: &str) -> Answer {
 fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
     let app = format!(
         "Signed-off-by: {name} <7+{name}@users.noreply.github.com>",
-        name = &*BOT_LOGIN
+        name = BOT_LOGIN
     );
     let person = "Signed-off-by: Ann <ann@example.com>";
     let merges = |how: MergeMethod, login: &str, kind: &str, body: Option<&str>| {
@@ -361,14 +361,14 @@ fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
         (&format!("Why.\n\n{app}"), None),
         (&format!("* one\n\n{app}\n\n* two\n\n{person}"), None),
     ] {
-        let sent = merges(MergeMethod::Squash, &BOT_LOGIN, "Bot", Some(written));
+        let sent = merges(MergeMethod::Squash, BOT_LOGIN, "Bot", Some(written));
         assert_eq!(sent, body("squash", signed), "{written:?}");
     }
     let own_words = [
         (MergeMethod::Squash, "ann", "User", "squash"),
         (MergeMethod::Squash, "helper[bot]", "Bot", "squash"),
-        (MergeMethod::Rebase, &*BOT_LOGIN, "Bot", "rebase"),
-        (MergeMethod::Merge, &*BOT_LOGIN, "Bot", "merge"),
+        (MergeMethod::Rebase, BOT_LOGIN, "Bot", "rebase"),
+        (MergeMethod::Merge, BOT_LOGIN, "Bot", "merge"),
     ];
     for (how, login, kind, name) in own_words {
         assert_eq!(merges(how, login, kind, None), body(name, None), "{login}");
@@ -380,7 +380,7 @@ fn a_squash_of_a_request_that_the_app_opened_is_signed_off_by_it() {
 fn a_squash_whose_text_cant_be_read_isnt_sent() {
     let failed = Answer::failed("gh: Bad gateway (HTTP 502)");
     let script =
-        ScriptedGh::new(&[open(), passed(), opened(&BOT_LOGIN, "Bot"), failed, open()]);
+        ScriptedGh::new(&[open(), passed(), opened(BOT_LOGIN, "Bot"), failed, open()]);
     let company = Company::new(script.gh());
     let seen = company
         .doers()
@@ -452,7 +452,7 @@ fn the_app_approves_on_its_own_sign_in() {
     let company = Company::new(Gh::new(gh));
     let (doers, app) = (company.doers(), doer("app"));
     let before = doers.before(&approve(), &app, false).expect("it can start");
-    assert_eq!(before.by.as_deref(), Some(&*APP_LOGIN));
+    assert_eq!(before.by.as_deref(), Some(APP_LOGIN));
     let seen = doers.start(&approve(), &app, &before);
     assert!(
         matches!(seen, Seen::Unknown { until: Some(_), .. }),

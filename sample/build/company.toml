@@ -17,10 +17,12 @@ login = "your-login"
 # The address your commits carry in the clones of `public`: GitHub's `<id>+<login>@users.noreply.github.com`.
 email = "your-login@users.noreply.github.com"
 
-# The members' own GitHub App. Without one, any name stands here.
-[app]
-login = "no-app"
-since = 2026-01-01T00:00:00Z
+# The members' own GitHub App, where they post as one: `login` is its name, and from `since` on an unsigned note of your
+# login is yours, not a member's. Without an App the table is left out: no comment is an App's, and every unsigned note
+# of your login is yours.
+# [app]
+# login = "your-company-agent"
+# since = 2026-01-01T00:00:00Z
 
 # Under your home folder: where this repository stands, and where the members' clones go.
 [folders]
@@ -32,6 +34,7 @@ program = "claude"
 # A proxy's variables, and no others, for each claude that signs in as you. A `~/` at a value's start is your home.
 # env = { HTTPS_PROXY = "http://127.0.0.1:8080", NODE_EXTRA_CA_CERTS = "~/.proxy/ca.pem" }
 
+# The names of the launchd jobs; left out, they begin with `co`.
 [launchd]
 prefix = "co.your-company"
 

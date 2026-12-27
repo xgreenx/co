@@ -220,6 +220,8 @@ pub enum Standing {
     Behind(Vec<(u64, Lane)>),
     /// It goes next, at this place of its lane.
     First(usize),
+    /// It goes at once and takes no place.
+    Aside,
 }
 
 impl Standing {
@@ -231,12 +233,15 @@ impl Standing {
         places: NonZeroUsize,
         unread: Vec<(u64, Lane)>,
     ) -> Standing {
+        if !mine.what.takes_place_there() {
+            return Standing::Aside;
+        }
         let there = others
             .iter()
             .filter(|seen| seen.alive)
             .map(|seen| &seen.entry);
         let there =
-            there.filter(|entry| entry.what.lane == Lane::Away && entry.shut.is_none());
+            there.filter(|entry| entry.what.takes_place_there() && entry.shut.is_none());
         let (going, mut waiting): (Vec<_>, Vec<_>) =
             there.partition(|entry| entry.started.is_some());
         waiting.push(mine);
@@ -742,6 +747,16 @@ impl Runs {
     /// The runs that wait or go on, among some that are over: all that the order of the next ones hangs on.
     pub fn unsettled(&self) -> Result<Vec<Seen>, RunsError> {
         self.only(self.settled(), |_| true)
+    }
+
+    /// The number of the oldest run that waits, goes on, or was added at `since` or later: each run before it is over, and
+    /// was added before `since`. It reads the files of those added since alone.
+    pub fn begins(&self, since: At) -> Result<u64, RunsError> {
+        let settled = self.settled();
+        let added = self.newest()?.take_while(|entry| entry.added >= since);
+        Ok(added
+            .last()
+            .map_or(settled, |oldest| oldest.id.min(settled)))
     }
 
     /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with

@@ -8,11 +8,14 @@ use clap::{
     Subcommand,
 };
 use co_core::{
+    PullRequestRef,
     Refusal,
     TaskId,
 };
+use co_github::GitHub;
 use co_review::{
     company::Company,
+    design::rows::Designed,
     plan::Planned,
     plan_row::RowWrite,
     split::SplitAnswer,
@@ -23,14 +26,20 @@ use co_review::{
 };
 use co_store::{
     NewCell,
+    Points,
+    Row,
     order::Subtask,
     steps::{
         GivenSteps,
         Steps,
     },
+    task::Task,
 };
 
-use crate::cmd::msg::BodyFile;
+use crate::cmd::{
+    company::design::DesignArgs,
+    msg::BodyFile,
+};
 
 /// What `co plan` writes beside a whole file.
 #[derive(Debug, Subcommand)]
@@ -40,6 +49,59 @@ pub enum PlanPart {
     Row(PlanRowArgs),
     /// the steps in which a row is built, printed, written or marked done (its owner, the task's manager or team lead)
     Steps(PlanStepsArgs),
+    /// the rows of a row's merged design, from the `rows.md` beside it, into the plan: they take the row's place, and what
+    /// waited for it waits for them; the checks of the whole file hold (its manager or team lead)
+    Split(PlanSplitArgs),
+}
+
+/// `co plan split <task>/<row>`.
+#[derive(Debug, Args)]
+pub struct PlanSplitArgs {
+    /// the row that was designed, such as T-0001/Menu
+    pub row: Subtask,
+    /// a later merged request of the task that changed the `rows.md` of the same design: its new rows alone are written
+    #[arg(long, value_name = "link")]
+    pub request: Option<PullRequestRef>,
+}
+
+/// What became of a row whose design was split into rows.
+struct SplitTold<'a> {
+    of: &'a Subtask,
+    designed: &'a Designed,
+}
+
+impl fmt::Display for SplitTold<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Designed { rows, waiting, .. } = self.designed;
+        writeln!(f, "{} is now: {}", self.of, rows.join(", "))?;
+        if !waiting.is_empty() {
+            writeln!(
+                f,
+                "These rows of other plans wait for it still, and the lead of each hears so, with the new rows:"
+            )?;
+        }
+        waiting
+            .iter()
+            .try_for_each(|(task, row)| writeln!(f, "- {task}/{}", row.id()))
+    }
+}
+
+impl PlanSplitArgs {
+    /// Writes the rows through `co`, read at `github`: what was written, and what to say of it.
+    pub fn write(
+        self,
+        co: &mut Company<'_>,
+        github: &impl GitHub,
+    ) -> Result<(TaskId, Planned, String), Refusal> {
+        let design = co.merged_design(github, &self.row, self.request.as_ref())?;
+        let designed = co.takes_design(&self.row, &design)?;
+        let told = SplitTold {
+            of: &self.row,
+            designed: &designed,
+        }
+        .to_string();
+        Ok((self.row.task, designed.planned, told))
+    }
 }
 
 /// `co plan steps <task>/<row>`.
@@ -152,12 +214,65 @@ pub struct PlanRowArgs {
     /// where the row is new or split anew: why no other split delivers sooner in solid quality, as `co plan` takes it
     #[arg(long, value_name = "path")]
     pub split_file: Option<BodyFile>,
+    /// where the row has 13 points or more: a role that writes its design beside an architect and a developer, once for
+    /// each; `architect` alone where nobody else does. The design is opened in the same call, as `co pr design` does it
+    #[arg(long, value_name = "role")]
+    pub role: Vec<String>,
     /// of a new row, the steps in which it is built, as `co plan steps` takes them
     #[arg(long, value_name = "path", requires = "below")]
     pub steps_file: Option<BodyFile>,
 }
 
 impl PlanRowArgs {
+    /// Whether it gives the row so many points that it is designed first.
+    fn is_designed_first(&self) -> bool {
+        let points = self
+            .cells
+            .iter()
+            .filter(|cell| cell.heading.eq_ignore_ascii_case("points"));
+        points
+            .filter_map(|cell| cell.text.parse::<Points>().ok())
+            .any(|points| points >= Points::DESIGNED)
+    }
+
+    /// The design to open once `co` wrote the row, where it stood as `held` before; none for a row that needs none, as one
+    /// that somebody took or that has a design. Refused where the row needs one and nobody says who writes it, and for roles
+    /// that can open none.
+    pub(crate) fn design(
+        &self,
+        co: &Company<'_>,
+        designs_first: bool,
+        task: &Task,
+        held: Option<&Row>,
+    ) -> Result<Option<DesignArgs>, Refusal> {
+        let merged = task.merged_design(&self.row.row);
+        if self.role.is_empty() {
+            let is_built = held.is_some_and(|row| row.taker().is_some());
+            let has_design = merged.or_else(|| task.open_design(&self.row.row)).is_some();
+            if !designs_first || is_built || has_design || !self.is_designed_first() {
+                return Ok(None);
+            }
+            return Err(Refusal::new(format!(
+                "a row of {} points or more is designed and split before anybody builds it: name who writes the design of {} \
+                 beside an architect and a developer, `--role security-auditor`, once for each, or `--role architect` where \
+                 nobody else does",
+                Points::DESIGNED,
+                self.row
+            )));
+        }
+        if let Some(merged) = merged {
+            return Err(Refusal::new(format!(
+                "{} has its design: {merged}, which is merged: leave `--role` out",
+                self.row
+            )));
+        }
+        co.designers(&self.row, &self.role)?;
+        Ok(Some(DesignArgs {
+            row: self.row.clone(),
+            role: self.role.clone(),
+        }))
+    }
+
     /// Writes the row through `co`: its task, and what was written.
     pub fn write(self, co: &mut Company<'_>) -> Result<(TaskId, Planned), Refusal> {
         let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;

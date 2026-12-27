@@ -17,7 +17,6 @@ use co_core::{
     Paused,
     PrLinked,
     PrRow,
-    PrSettled,
     PrState,
     RowMoved,
 };
@@ -76,7 +75,7 @@ fn looking() -> Outcome<Desk> {
     ])?;
     let opened = LookOpened {
         row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21))]),
+        requests: BTreeSet::from([pull(pr!(21)).into()]),
     };
     desk.write_as("dev-two", opened)?;
     desk.co("dev-row").take_look(desk.id(), "A")?;
@@ -167,6 +166,22 @@ fn a_member_that_takes_none_of_many_free_rows_goes_on_once() -> Outcome {
     Ok(())
 }
 
+/// Break: name the free row to who was put to rest.
+#[test]
+fn who_was_put_to_rest_is_named_no_piece() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("A", "free (developer)", "any", "open")])?;
+    let now = desk.store().now();
+    let rest =
+        Roster::of(desk.store())?.put_to_rest("dev-row", "local_lead", "a test", now)?;
+    desk.staff(rest)?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    let called = Roster::of(desk.store())?.call("dev-row", "local_lead", now)?;
+    desk.staff(called)?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
+    Ok(())
+}
+
 /// Breaks: end the turn though the piece was taken up, or name a row whose pull request is open.
 #[test]
 fn a_piece_taken_up_makes_place_for_the_next_one() -> Outcome {
@@ -251,11 +266,11 @@ fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
     Ok(())
 }
 
-/// Breaks: put what is on its way to dev-row before the rest, and two turns that end at once go for one row; or leave out
-/// what somebody else heard of, and dev-two rests beside a free row.
+/// Breaks: name what is on its way to dev-row, and two turns that end at once go for one row; or leave it out for good, and
+/// dev-two rests beside a free row.
 #[test]
-fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
-    let desk = desk()?;
+fn a_row_that_somebody_else_hears_of_is_named_once_their_time_is_over() -> Outcome {
+    let mut desk = desk()?.later();
     desk.plan(&[
         ("F", "free (developer)", "any", "open"),
         ("G", "free (developer)", "any", "open"),
@@ -273,14 +288,14 @@ fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
     second
         .on_the_way
         .add(piece.given(member), desk.store().now());
-    let hears = || -> Outcome<Option<String>> {
+    let hears = |desk: &Desk| -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-two", Ended, &second)?;
         Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     };
-    assert_eq!(
-        [hears()?.as_deref(), hears()?.as_deref()],
-        [Some("G"), Some("F")]
-    );
+    assert_eq!(hears(&desk)?.as_deref(), Some("G"));
+    assert_eq!(hears(&desk)?, None, "dev-row has time to take F");
+    desk.go_to(desk.store().now() + SignedDuration::from_mins(4));
+    assert_eq!(hears(&desk)?.as_deref(), Some("F"));
     Ok(())
 }
 
@@ -547,11 +562,23 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
     let (url, author) = (pull(FIRST), String::new());
-    desk.write_as("dev-row", PrLinked { url, author })?;
+    desk.write_as(
+        "dev-row",
+        PrLinked {
+            url: url.into(),
+            author,
+        },
+    )?;
     let (url, row, beside) = (pull(FIRST), "A".to_owned(), Vec::new());
-    desk.write_as("dev-row", PrRow { url, row, beside })?;
-    let (url, state) = (pull(FIRST), PrState::Merged);
-    desk.write_as("manager", PrSettled { url, state })?;
+    desk.write_as(
+        "dev-row",
+        PrRow {
+            url: url.into(),
+            row,
+            beside,
+        },
+    )?;
+    desk.reported(FIRST, PrState::Merged)?;
     assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
@@ -575,7 +602,7 @@ fn a_repair_by_another_member_holds_no_owner_at_the_merged_row() -> Outcome {
             desk.write_as(
                 who,
                 PrLinked {
-                    url: pull(url),
+                    url: pull(url).into(),
                     author,
                 },
             )?;
@@ -584,13 +611,12 @@ fn a_repair_by_another_member_holds_no_owner_at_the_merged_row() -> Outcome {
         desk.write_as(
             "dev-row",
             PrRow {
-                url: pull(FIRST),
+                url: pull(FIRST).into(),
                 row,
                 beside,
             },
         )?;
-        let (url, state) = (pull(FIRST), PrState::Merged);
-        desk.write_as("manager", PrSettled { url, state })?;
+        desk.reported(FIRST, PrState::Merged)?;
         let mended = desk.co(by).mended(desk.id(), &pull(FIRST))?;
         desk.co(by).mends(desk.id(), &pull(REPAIR), &mended)?;
 
