@@ -134,6 +134,7 @@ pub use event::{
     PieceNamed,
     Pinned,
     PlanSplit,
+    PointAnswered,
     PrHeld,
     PrHelped,
     PrJoined,
@@ -212,9 +213,12 @@ pub use lenient::{
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use point::{
+    AnsweredPoint,
+    AnsweredPointError,
     Elsewhere,
     Instead,
     PointAnswer,
+    PointAnswerError,
     PointId,
     PointIdError,
 };

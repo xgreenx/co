@@ -357,6 +357,14 @@ impl Desk {
         Desk::over(tasks, alerts)
     }
 
+    /// Another desk over the same store, as a daemon that starts anew: it has read nothing yet.
+    pub(crate) fn anew(self) -> Desk {
+        let now = self.now.now();
+        let desk = Desk::over(self.tasks, ALERTS);
+        desk.now.set(now);
+        desk
+    }
+
     /// The same over the store in `tasks`.
     fn over(tasks: TaskFolder, alerts: &str) -> Desk {
         let store = Arc::new(Store::folder(tasks.root().to_owned()));

@@ -77,7 +77,7 @@ pub struct QuestionSets {
     /// What an author is asked about each point of the owner that a row of the change builds, which one reviewer judges;
     /// none for nothing.
     #[serde(default)]
-    points: Option<BondsAsked>,
+    points: Option<PointsAsked>,
     /// What is told of the names that the change takes away or alters and that are used outside the code; none for nothing.
     #[serde(default)]
     uses: Option<UsesTold>,
@@ -96,12 +96,23 @@ pub(crate) struct WaysAsked {
     pub(crate) question: SetQuestion,
 }
 
-/// One question put once for each of a kind of place: the other side of a bond, or a point of the owner.
+/// One question put once for each other side of a bond.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BondsAsked {
     /// The question, put once for each of them.
     question: SetQuestion,
+}
+
+/// What is asked about each point of the owner.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointsAsked {
+    /// The question to the author of the change that builds it.
+    question: SetQuestion,
+    /// The question to whoever takes the row that builds it, before its code; none asks nothing there.
+    #[serde(default)]
+    before: Option<String>,
 }
 
 /// What is told of the names of a change that are used outside the code.
@@ -388,6 +399,11 @@ impl Questions {
     /// What is asked about each point of the owner that the change builds.
     pub(crate) fn owner_points(&self) -> Option<&SetQuestion> {
         Some(&self.sets.as_ref()?.points.as_ref()?.question)
+    }
+
+    /// What whoever takes a row is asked about each point of the owner that it builds.
+    pub(crate) fn before_code(&self) -> Option<&str> {
+        self.sets.as_ref()?.points.as_ref()?.before.as_deref()
     }
 
     /// What is told of the names of a change that are used outside the code.

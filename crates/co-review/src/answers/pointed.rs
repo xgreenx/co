@@ -25,6 +25,7 @@ use co_core::{
 use co_ledger::decisions::{
     Ledger,
     Moment,
+    Point,
 };
 use co_store::{
     Plan,
@@ -73,6 +74,25 @@ pub struct OwnerPoint {
     /// decision asks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     all: Option<usize>,
+}
+
+impl From<Point<'_>> for OwnerPoint {
+    fn from(point: Point<'_>) -> OwnerPoint {
+        OwnerPoint {
+            known: AskedLine {
+                id: CallId {
+                    file: point.id.to_string(),
+                    text: point.feature.to_string(),
+                    nth: 1,
+                },
+                of: CallKind::fixed("point"),
+                line: 0,
+                says: None,
+            },
+            said: point.words.unwrap_or(point.whole).to_owned(),
+            all: point.words.is_none().then_some(point.among),
+        }
+    }
 }
 
 impl OwnerPoint {
@@ -138,20 +158,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .into_iter()
             .map(|point| AskedPoint {
                 set: SetName::points(),
-                place: AskedPlace::Point(OwnerPoint {
-                    known: AskedLine {
-                        id: CallId {
-                            file: point.id.to_string(),
-                            text: point.feature.to_string(),
-                            nth: 1,
-                        },
-                        of: CallKind::fixed("point"),
-                        line: 0,
-                        says: None,
-                    },
-                    said: point.words.unwrap_or(point.whole).to_owned(),
-                    all: point.words.is_none().then_some(point.among),
-                }),
+                place: AskedPlace::Point(point.into()),
                 questions: vec![question.clone()],
             });
         Ok(points.collect())
@@ -215,21 +222,7 @@ impl OwnerPoint {
         let PointAnswer::In(Elsewhere { row, .. }) = answer else {
             return Ok(());
         };
-        let open = plan.open_rows();
-        let Some(open) = open.iter().find(|one| one.id() == row.as_str()) else {
-            return Err(format!("{row} is no open row of {task_id}"));
-        };
-        let feature = self.feature();
-        match open
-            .features
-            .iter()
-            .any(|named| named.qualified(task_id) == feature)
-        {
-            true => Ok(()),
-            false => Err(format!(
-                "{row} does not name {feature}: a point is left to a row that builds its feature"
-            )),
-        }
+        plan.left_to(task_id, row, self.feature())
     }
 }
 

@@ -35,6 +35,7 @@ use crate::{
     steps::Mark,
 };
 use co_core::{
+    AnsweredPoint,
     At,
     Blocker,
     Body,
@@ -51,6 +52,8 @@ use co_core::{
     NamesChange,
     NoteId,
     Orbit,
+    PointAnswer,
+    PointId,
     PrHelped,
     PrLook,
     PrSettled,
@@ -423,6 +426,8 @@ pub struct Task {
     pub row_looks: BTreeMap<String, RowLook>,
     /// What an agent answered about the design of plan rows, the oldest first.
     pub shapes: Vec<ShapeTold>,
+    /// What each row answered last to each point of the owner, by the row's id.
+    pub points: BTreeMap<String, BTreeMap<PointId, PointAnswer>>,
     /// What the builder of a plan row said is still to come there after its merges, by row id.
     pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
@@ -930,6 +935,11 @@ impl Task {
             }
             Body::ShapeAsked(asked) => self.shape_asked(asked, event.at),
             Body::ShapeSettled(settled) => self.shape_settled(settled),
+            Body::PointAnswered(said) => {
+                let row = self.points.entry(said.row.clone()).or_default();
+                let AnsweredPoint { point, answer } = said.answered.clone();
+                row.insert(point, answer);
+            }
             Body::Chatted(chatted) => self.chatted = Some((**chatted).clone()),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => {

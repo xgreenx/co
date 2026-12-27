@@ -2,6 +2,7 @@
 
 use std::{
     fmt,
+    num::ParseIntError,
     str::FromStr,
 };
 
@@ -9,17 +10,31 @@ use serde::{
     Deserialize,
     Serialize,
 };
+
 use thiserror::Error;
 
 use crate::{
     refusal::Refuses,
-    row_id::DecisionId,
+    row_id::{
+        DecisionId,
+        RowIdError,
+    },
 };
+
+/// How the answer that a point is built as asked reads.
+const AS_ASKED: &str = "as asked";
+/// How the answer that a point was changed begins.
+const CHANGED: &str = "changed: ";
+/// What stands between what is built instead and why.
+const WHY: &str = "; why: ";
+/// How the answer that another row builds a point begins.
+const IN: &str = "in ";
 
 /// A point of a decision, `P-0001.2`: its decision and its number there, from 1.
 #[derive(
     Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
+#[serde(try_from = "String", into = "String")]
 pub struct PointId {
     /// The decision.
     pub decision: DecisionId,
@@ -30,26 +45,6 @@ pub struct PointId {
 impl fmt::Display for PointId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.decision, self.number)
-    }
-}
-
-/// A text that is no point's id.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("`{0}` is no point: write its decision and its number there, such as `P-0001.2`")]
-pub struct PointIdError(String);
-
-impl Refuses for PointIdError {}
-
-impl FromStr for PointId {
-    type Err = PointIdError;
-
-    fn from_str(text: &str) -> Result<PointId, PointIdError> {
-        let refused = || PointIdError(text.to_owned());
-        let (decision, number) = text.split_once('.').ok_or_else(refused)?;
-        Ok(PointId {
-            decision: decision.parse().map_err(|_| refused())?,
-            number: number.parse().map_err(|_| refused())?,
-        })
     }
 }
 
@@ -105,11 +100,140 @@ impl PointAnswer {
 impl fmt::Display for PointAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PointAnswer::Asked => f.write_str("as asked"),
+            PointAnswer::Asked => f.write_str(AS_ASKED),
             PointAnswer::Changed(Instead { proposed, why }) => {
-                write!(f, "changed: {proposed}; why: {why}")
+                write!(f, "{CHANGED}{proposed}{WHY}{why}")
             }
-            PointAnswer::In(Elsewhere { row, why }) => write!(f, "in {row}: {why}"),
+            PointAnswer::In(Elsewhere { row, why }) => write!(f, "{IN}{row}: {why}"),
         }
+    }
+}
+
+/// A text that is no point's id.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum PointIdError {
+    /// It has no number, or none from 1.
+    #[error("`{0}` is no point: write its decision and its number from 1, `P-0001.2`")]
+    Number(String),
+    /// Its decision is none.
+    #[error(transparent)]
+    Decision(#[from] RowIdError),
+    /// Its number is none.
+    #[error("a point's number is none: {0}")]
+    Digits(#[from] ParseIntError),
+}
+
+impl Refuses for PointIdError {}
+
+impl FromStr for PointId {
+    type Err = PointIdError;
+
+    fn from_str(text: &str) -> Result<PointId, PointIdError> {
+        let wrong = || PointIdError::Number(text.to_owned());
+        let (decision, number) = text.split_once('.').ok_or_else(wrong)?;
+        let point = PointId {
+            decision: decision.parse()?,
+            number: number.parse()?,
+        };
+        match point.number > 0 && point.to_string() == text {
+            true => Ok(point),
+            false => Err(wrong()),
+        }
+    }
+}
+
+impl TryFrom<String> for PointId {
+    type Error = PointIdError;
+
+    fn try_from(text: String) -> Result<PointId, PointIdError> {
+        text.parse()
+    }
+}
+
+impl From<PointId> for String {
+    fn from(id: PointId) -> String {
+        id.to_string()
+    }
+}
+
+/// A text that is none of the three answers.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error(
+    "\"{0}\" answers no point: write `{AS_ASKED}`, `{CHANGED}<what is built instead>{WHY}<why>` or `{IN}<row>: <why>`"
+)]
+pub struct PointAnswerError(String);
+
+/// As [`PointAnswer`] writes itself.
+impl FromStr for PointAnswer {
+    type Err = PointAnswerError;
+
+    fn from_str(text: &str) -> Result<PointAnswer, PointAnswerError> {
+        let text = text.trim();
+        let changed = || {
+            let (proposed, why) = text.strip_prefix(CHANGED)?.split_once(WHY)?;
+            Some(PointAnswer::Changed(Instead {
+                proposed: proposed.trim().to_owned(),
+                why: why.trim().to_owned(),
+            }))
+        };
+        let left = || {
+            let (row, why) = text.strip_prefix(IN)?.split_once(':')?;
+            Some(PointAnswer::In(Elsewhere {
+                row: row.trim().to_owned(),
+                why: why.trim().to_owned(),
+            }))
+        };
+        let answer = match text {
+            AS_ASKED => Some(PointAnswer::Asked),
+            _ => changed().or_else(left),
+        };
+        answer
+            .and_then(|answer| answer.said().ok())
+            .ok_or_else(|| PointAnswerError(text.to_owned()))
+    }
+}
+
+/// A point and its answer, as a command takes it: `P-0001.2=as asked`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnsweredPoint {
+    /// The point.
+    pub point: PointId,
+    /// The answer.
+    pub answer: PointAnswer,
+}
+
+/// A text that is no point with its answer.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum AnsweredPointError {
+    /// It has no `=`.
+    #[error(
+        "`{0}` answers no point: write `<point>=<answer>`, such as `P-0001.2={AS_ASKED}`"
+    )]
+    Bare(String),
+    /// Its point is none.
+    #[error(transparent)]
+    Point(#[from] PointIdError),
+    /// Its answer is none.
+    #[error(transparent)]
+    Answer(#[from] PointAnswerError),
+}
+
+impl fmt::Display for AnsweredPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}={}", self.point, self.answer)
+    }
+}
+
+impl FromStr for AnsweredPoint {
+    type Err = AnsweredPointError;
+
+    fn from_str(text: &str) -> Result<AnsweredPoint, AnsweredPointError> {
+        let (point, answer) = text
+            .split_once('=')
+            .ok_or_else(|| AnsweredPointError::Bare(text.to_owned()))?;
+        Ok(AnsweredPoint {
+            point: point.trim().parse()?,
+            answer: answer.parse()?,
+        })
     }
 }
