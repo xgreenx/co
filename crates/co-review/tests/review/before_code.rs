@@ -74,6 +74,11 @@ impl Case {
 
     /// Takes `row` with `points`: why it is refused, or nothing.
     fn takes(&self, row: &str, points: &[&str]) -> Outcome<String> {
+        self.takes_as("dev-a", row, points)
+    }
+
+    /// The same by the member `who`.
+    fn takes_as(&self, who: &str, row: &str, points: &[&str]) -> Outcome<String> {
         let wanted = Wanted {
             rows: vec![row.to_owned()],
             said: TakeSaid {
@@ -85,7 +90,7 @@ impl Case {
                 .map(|point| point.parse())
                 .collect::<Result<_, _>>()?,
         };
-        let took = self.desk.co("dev-a").take(self.desk.id(), wanted);
+        let took = self.desk.co(who).take(self.desk.id(), wanted);
         Ok(took.err().map(|why| why.to_string()).unwrap_or_default())
     }
 
@@ -134,15 +139,21 @@ impl Case {
     }
 }
 
-/// Breaks: ask the owner about a point built as asked, or twice about one, answered or not; keep no number, and the row goes on; let the
-/// row rest once he answered; or let another row rest with it.
+/// Breaks: let the row go on before he is asked; ask the owner about a point built as asked, or twice about one, answered or not;
+/// keep no number, and the row goes on; let the row rest once he answered; or let another row rest with it.
 #[test]
 fn a_changed_point_is_put_to_the_owner_and_its_row_alone_rests_until_he_answers()
 -> Outcome {
     let case = Case::of_free_rows()?;
     let changed = "P-0001.1=changed: a count; why: a list is long";
     assert_eq!(case.takes("Oven", &[changed, "P-0002.1=as asked"])?, "");
-    assert_eq!(case.rests("Oven")?, None);
+    let held = case
+        .rests("Oven")?
+        .ok_or("nobody asked him, and it goes on")?;
+    assert!(
+        held.starts_with("is held until the owner is asked about P-0001.1"),
+        "{held}"
+    );
     let told = case.put("Oven")?;
     assert_eq!(
         told,
@@ -174,9 +185,9 @@ fn a_changed_point_is_put_to_the_owner_and_its_row_alone_rests_until_he_answers(
     Ok(())
 }
 
-/// Breaks: keep the first answer; ask again about the same proposal; keep the old question for a new one, or leave it on
-/// the owner's list without a word; not ask again
-/// where the question was taken back; or let somebody else answer for the row.
+/// Breaks: keep the first answer; ask again about the same proposal, its reason said anew or not; keep the old question for a
+/// new one, or leave it on the owner's list without a word; not ask again where the question was taken back, or let the row
+/// go on then; or let somebody else answer for the row.
 #[test]
 fn whoever_has_the_row_answers_a_point_anew_while_it_is_in_work() -> Outcome {
     let case = Case::of_free_rows()?;
@@ -195,8 +206,17 @@ fn whoever_has_the_row_answers_a_point_anew_while_it_is_in_work() -> Outcome {
     assert!(case.put("Oven")?.starts_with("Q-0101 "));
     assert_eq!(answer("dev-a", changed)?, "");
     assert_eq!(case.put("Oven")?, "", "the same proposal");
+    let reason = "P-0001.1=changed: a count; why: a list is too long for a phone";
+    assert_eq!(answer("dev-a", reason)?, "");
+    assert_eq!(
+        case.put("Oven")?,
+        "",
+        "the same proposal for another reason"
+    );
     let ended = Stands::Ended(LATER.parse()?);
     case.stands(ended, Some(Answer::TakenBack))?;
+    let held = case.rests("Oven")?.ok_or("his question is taken back")?;
+    assert!(held.contains("is asked about P-0001.1"), "{held}");
     assert!(case.put("Oven")?.starts_with("Q-0102 "));
     let other = "P-0001.1=changed: a sum; why: a count says too little";
     let anew = |text: &str| -> Outcome<Vec<String>> {
@@ -272,6 +292,71 @@ fn the_answers_of_a_take_stand_under_its_row() -> Outcome {
         .and_then(|said| said.values().next());
     let first = first.map(|said| &said.answered.answer);
     assert!(matches!(first, Some(PointAnswer::Changed(_))));
+    Ok(())
+}
+
+/// Breaks: write the take of a row whose change no question can put to the owner: a proposal too long for one, or his words.
+#[test]
+fn a_change_that_no_question_can_put_to_the_owner_gives_no_row() -> Outcome {
+    let long = "a count ".repeat(50);
+    let changed = format!("P-0001.1=changed: {long}; why: a list is long");
+    let case = Case::of_free_rows()?;
+    let why = case.takes("Oven", &[&changed, "P-0002.1=as asked"])?;
+    assert!(why.contains("say it shorter"), "{why}");
+    assert!(case.kept("Oven")?.is_empty());
+
+    let ledger = case.desk.store().root().join("decisions/events.jsonl");
+    let said = fs::read_to_string(&ledger)?;
+    let many = said.replace("Show the marks. Talk too.", &"Show the marks. ".repeat(50));
+    assert_ne!(many, said);
+    fs::write(&ledger, many)?;
+    let changed = "P-0002.1=changed: a count; why: a list is long";
+    let why = case.takes("Oven", &["P-0001.1=as asked", changed])?;
+    assert!(
+        why.contains("P-0002.1 are too long for one question"),
+        "{why}"
+    );
+    assert!(case.kept("Oven")?.is_empty());
+    let plan = case.desk.file("plan.md");
+    assert!(
+        plan.contains("| Oven: it bakes [no build] | free (developer) |"),
+        "{plan}"
+    );
+    Ok(())
+}
+
+/// Breaks: let two rows leave a point to each other; or see that only where the second names the first at once.
+#[test]
+fn no_rows_leave_a_point_to_each_other() -> Outcome {
+    let case = Case::of_free_rows()?;
+    let plan = case.desk.file("plan.md");
+    let between = "| Between: it shows between [no build] | free (developer) | d.rs | Marks | 3 | open |\n";
+    let plan = plan.replace("dry-peer", "free (developer)") + between;
+    fs::write(case.desk.path("plan.md"), plan)?;
+    for who in ["dev-b", "dev-c"] {
+        case.desk.hire(who, "developer", "claude")?;
+    }
+    let to = |row: &str| format!("P-0001.1=in {row}: it is there");
+    let built = "P-0002.1=as asked";
+    assert_eq!(case.takes("Oven", &[&to("Between"), built])?, "");
+    let back = case.takes_as("dev-b", "Between", &[&to("Oven"), built])?;
+    assert!(
+        back.contains("P-0001.1 is left to Between by Oven"),
+        "{back}"
+    );
+    assert_eq!(
+        case.takes_as("dev-b", "Between", &[&to("Later"), built])?,
+        ""
+    );
+    let round = case.takes_as("dev-c", "Later", &[&to("Oven"), built])?;
+    assert!(
+        round.contains("P-0001.1 is left to Later by Between"),
+        "{round}"
+    );
+    assert_eq!(
+        case.takes_as("dev-c", "Later", &["P-0001.1=as asked", built])?,
+        ""
+    );
     Ok(())
 }
 

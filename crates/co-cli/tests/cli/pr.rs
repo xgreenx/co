@@ -98,12 +98,14 @@ use co_messages::{
         Outgoing,
         SendRoute,
         SentTo,
+        StandsRoute,
     },
     messages::record::MergeLine,
     question::{
         self,
         ChangeRoute,
         Placed,
+        RaisedRoute,
     },
     queue::{
         Item,
@@ -123,6 +125,7 @@ use co_review::{
 };
 use co_store::{
     log::LogRow as _,
+    raised::TaskQuestions,
     roster::{
         Change,
         FOLDER,
@@ -273,6 +276,12 @@ impl Case {
                     members: Vec::new(),
                     item: Some(1),
                 });
+            }
+            if asked.route == StandsRoute::NAME {
+                return Answer::of(&None::<String>);
+            }
+            if asked.route == RaisedRoute::NAME {
+                return Answer::of(&TaskQuestions::default());
             }
             if asked.route == TokenRoute::NAME && hands.load(Ordering::Relaxed) {
                 return Answer::of(&Handed::Token(Secret("a-token".to_owned())));
@@ -530,11 +539,9 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     );
 }
 
-/// Breaks: record a changed point without asking the owner; tell its lead nothing, or without the question's number; or
-/// tell the author that answered it.
-#[test]
-fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<dyn Error>>
-{
+/// A company whose program asks about the points of the owner, before the code and in a request, with its folder: the row
+/// `Lock`, whose owner cell is `owner`, builds P-0001.1, "One key opens all".
+fn of_a_point(owner: &str) -> Result<(Case, TempDir), Box<dyn Error>> {
     let mut case = Case::new();
     let company = TempDir::new()?;
     let copied = Command::new("cp")
@@ -545,7 +552,7 @@ fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<
         ])
         .status()?;
     assert!(copied.success());
-    let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points.question]\n\
+    let questions = "author = \"Answer.\"\nasked_at_once = { small = 3, large = 5, lines = 100 }\n[points]\nbefore = \"As he asked?\"\n[points.question]\n\
                      name = \"as-asked\"\ntext = \"As the owner asked?\"\ncard = \"cards/developer.md:4\"\n";
     fs::write(company.path().join("build/questions.toml"), questions)?;
     fs::create_dir(company.path().join("bin"))?;
@@ -556,7 +563,8 @@ fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<
     company.path().commit_paths(&["build"], "settings");
     case.program = program;
     let plan = "| task | owner | feature | state |\n|---|---|---|---|\n\
-                | Lock: one key | dry-developer | Keys | open |\n";
+                | Lock: one key | dry-developer | Keys | open |\n"
+        .replace("dry-developer", owner);
     fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)?;
     let keys = FeatureName {
         task: Some(case.task.parse()?),
@@ -586,6 +594,15 @@ fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<
         decisions.join("events.jsonl"),
         decision.log_line().line()? + "\n",
     )?;
+    Ok((case, company))
+}
+
+/// Breaks: record a changed point without asking the owner; tell its lead nothing, or without the question's number; or
+/// tell the author that answered it.
+#[test]
+fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<dyn Error>>
+{
+    let (case, company) = of_a_point("dry-developer")?;
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     let author = Author {
@@ -636,6 +653,86 @@ fn a_changed_point_is_put_to_the_owner_and_told_to_the_lead() -> Result<(), Box<
             .iter()
             .any(|text| text.contains(told))
     );
+    Ok(())
+}
+
+/// Breaks: leave out the question that a take, or a later answer of the row, puts to the owner.
+#[test]
+fn a_take_and_a_later_answer_put_a_changed_point_to_the_owner()
+-> Result<(), Box<dyn Error>> {
+    let (case, _company) = of_a_point("free (developer)")?;
+    let hired = Change::Hired {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        session: "local_developer".to_owned(),
+        name: "dry-developer".to_owned(),
+        role: "developer".to_owned(),
+        harness: "claude".to_owned(),
+    };
+    let hired = hired.line()?;
+    case.folder.store().log(FOLDER, "staff", |_| {
+        Ok::<_, StoreError>(vec![hired.clone()])
+    })?;
+    let folder = TempDir::new()?;
+    let put = || -> Vec<String> {
+        let put = case.put.lock().expect("the changes");
+        put.iter().map(|change| change.proposed.clone()).collect()
+    };
+    let two = "P-0001.1=changed: Two keys; why: one door is old";
+    let took = case.co(
+        "developer",
+        &["take", &case.task, "Lock", "--point", two],
+        folder.path(),
+    );
+    assert_eq!(took.code, Some(0), "{}{}", took.out, took.err);
+    assert_eq!(put(), ["Two keys"]);
+    let rests = "Row Lock rests until he answers";
+    assert!(took.out.contains(rests), "{}", took.out);
+
+    let three = "P-0001.1=changed: Three keys; why: two doors are old";
+    let anew = case.co(
+        "developer",
+        &["point", &case.task, "Lock", three],
+        folder.path(),
+    );
+    assert_eq!(anew.code, Some(0), "{}{}", anew.out, anew.err);
+    assert_eq!(put(), ["Two keys", "Three keys"]);
+    assert!(anew.out.contains(rests), "{}", anew.out);
+    Ok(())
+}
+
+/// Break: hand in a draft that says nothing of a point.
+#[test]
+fn a_draft_that_leaves_out_a_point_of_the_owner_is_not_handed_in()
+-> Result<(), Box<dyn Error>> {
+    let (case, company) = of_a_point("dry-developer")?;
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    let author = Author {
+        login: "lin",
+        is_bot: false,
+    };
+    case.gh_by(&head, &"b".repeat(40), &author);
+    let linked = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW, "--row", "Lock"],
+        &checkout.path(),
+    );
+    assert_eq!(linked.code, Some(0), "{}{}", linked.out, linked.err);
+    let draft = company.path().join("draft.md");
+    fs::write(&draft, "One lock with one key.\n")?;
+    let draft = draft.display().to_string();
+    let handed = case.co(
+        "developer",
+        &["propose", NEW, "--body-file", &draft],
+        &checkout.path(),
+    );
+    assert_ne!(handed.code, Some(0), "{}", handed.out);
+    assert!(
+        handed.err.contains("does not say how it builds each point"),
+        "{}",
+        handed.err
+    );
+    assert!(handed.err.contains("One key opens all"), "{}", handed.err);
     Ok(())
 }
 

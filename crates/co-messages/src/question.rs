@@ -9,6 +9,7 @@ use std::{
 use co_core::{
     At,
     DecisionId,
+    Instead,
     MemberName,
     PointId,
     PullRequestRef,
@@ -211,6 +212,24 @@ pub struct Change {
     pub why: String,
     /// The request that builds it; none before any code.
     pub request: Option<PullRequestRef>,
+}
+
+impl Change {
+    /// The one by which `row` of `task` would build `instead` of the owner's words on `point`, before any code.
+    pub fn before_code(
+        task: &str,
+        row: &str,
+        point: PointId,
+        instead: &Instead,
+    ) -> Result<Change, AboutError> {
+        Ok(Change {
+            about: format!("{task}/{row}").parse()?,
+            point,
+            proposed: instead.proposed.clone(),
+            why: instead.why.clone(),
+            request: None,
+        })
+    }
 }
 
 /// Where a question is now.
