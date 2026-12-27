@@ -67,7 +67,7 @@ pub trait Present: Send + Sync {
 
 /// Which members have a row to work on.
 pub trait HaveRows: Send + Sync {
-    /// The sessions of those with a row of their own that they can work on now.
+    /// The sessions of those with a row of their own that they can work on now, or an open pull request.
     fn with_rows(&self) -> Result<BTreeSet<String>, Refusal>;
 }
 
@@ -213,8 +213,8 @@ impl HoldNotices {
         Ok(told)
     }
 
-    /// Of `members`, those with work to go on with, a row or an ask that they owe an answer to, and the others. Where the
-    /// rows do not read, each may have work.
+    /// Of `members`, those with work to go on with, a row, a request or an ask that they owe an answer to, and the others.
+    /// Where the rows do not read, each may have work.
     fn at_work(&self, members: Vec<String>) -> (Vec<String>, Vec<String>) {
         let mut busy = match self.rows.with_rows() {
             Ok(busy) => busy,
