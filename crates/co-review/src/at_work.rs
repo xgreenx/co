@@ -54,7 +54,7 @@ pub(crate) struct Known {
 
 /// Why a member is free: its open pieces, each with what it waits for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AtRest(pub(crate) Vec<(String, &'static str)>);
+pub struct AtRest(pub(crate) Vec<(String, String)>);
 
 impl fmt::Display for AtRest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -129,7 +129,7 @@ impl InWork {
         (!hands.is_empty()).then(|| {
             Refusal::new(format!(
                 "you have {} in work, and a piece goes to whoever has nothing to write: go on with that first. What waits \
-                 for a review, a check, a merge or a version does not count. Where another member's request merged with \
+                 for another piece, a review, a check, a merge or a version does not count. Where another member's request merged with \
                  the work of one: `co pr join <its link> --row <row>`. Where a fault of yours is live, it goes first: \
                  add --mend \"<what broke>\".",
                 Hands(hands)

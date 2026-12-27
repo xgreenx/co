@@ -297,9 +297,8 @@ impl Hands {
         match (folder, kind) {
             ("gripes", "ended") => Hands::Manager,
             ("notes" | "gripes" | "reminders", _) | ("staff", "began") => Hands::Any,
-            ("staff", "held" | "lifted") | ("decisions", "wanted" | "confirmed") => {
-                Hands::Leads
-            }
+            ("staff", "held" | "lifted" | "rest" | "rest-end")
+            | ("decisions", "wanted" | "confirmed") => Hands::Leads,
             // Any other line of a decision holds the owner's words.
             ("staff" | "order" | "decisions", _) => Hands::Manager,
             _ => Hands::Daemon,

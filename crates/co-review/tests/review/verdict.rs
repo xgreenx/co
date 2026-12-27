@@ -34,6 +34,7 @@ use co_core::{
     Joined,
     MANAGER,
     PrLinked,
+    PrRow,
     PrState,
     PullRequestRef,
     Scope,
@@ -1272,6 +1273,27 @@ fn a_name_hired_again_self_reviews_the_pr_its_predecessor_linked() -> Outcome {
     let task = bench.load()?;
     assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
     assert!(task.self_reviewed(&pull(URL)));
+    Ok(())
+}
+
+/// The rows of a predecessor's request stay its rows, in their order, once its heir reviews it. Break: link it without
+/// naming them again.
+#[test]
+fn a_name_hired_again_keeps_the_rows_of_its_predecessor_s_pr() -> Outcome {
+    let bench = Bench::replaced(&["developer"], "developer")?;
+    let named = PrRow {
+        url: pull(URL).into(),
+        row: "Lock".to_owned(),
+        beside: vec!["Fence".to_owned()],
+    };
+    bench
+        .folder
+        .append(&bench.task, &member("developer"), named.into(), None)?;
+    assert_eq!(bench.load()?.rows_of(&pull(URL)), ["Fence", "Lock"]);
+    bench.verdict("new", bench.approve())?;
+    let task = bench.load()?;
+    assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
+    assert_eq!(task.rows_of(&pull(URL)), ["Fence", "Lock"]);
     Ok(())
 }
 

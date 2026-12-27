@@ -347,7 +347,7 @@ fn a_write_that_nobody_takes_changes_nothing() -> Outcome {
 
 /// Breaks: take a path with a line end, which begins a command of its own in git's stream; one that climbs out, or is
 /// hidden; one in capitals, which some disks find as another; a file that co makes from others; an older part of a log;
-/// a log's text put whole; a text for a task without its log; or half a line.
+/// a file among a task's threads that is no Markdown; a log's text put whole; a text for a task without its log; or half a line.
 #[test]
 fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
     let folder = TaskFolder::open();
@@ -370,6 +370,8 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         payload(r#"["T-0001/events-0001.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/events-9999.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/answers.jsonl","{}\n"]"#, "", ""),
+        payload(r#"["T-0001/threads/ada-app-1.txt","x\n"]"#, "", ""),
+        payload(r#"["T-0001/threads/ada-app-1","x\n"]"#, "", ""),
         payload(r#"["messages/0001.jsonl","{}\n"]"#, "", ""),
         payload(r#"["T-0001/intake.md","mine"]"#, "", ""),
         payload(r#"["gripes/events.jsonl","{}"]"#, "", ""),
@@ -390,8 +392,13 @@ fn a_payload_changes_no_file_that_a_command_does_not_write() -> Outcome {
         matches!(taken, Err(Wrong::Shape(NotOurs::Path(_)))),
         "{taken:?}"
     );
-    let good = payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\"");
-    assert_eq!(applier.take(&good, |_| Ok::<_, Wrong>(()))?, Hand::Kept);
+    let good = [
+        payload(r#"["T-0001/threads/ada-app-1.md","x\n"]"#, "", "\"said\""),
+        payload(r#"["gripes/events.jsonl","{}\n"]"#, "", "\"said\""),
+    ];
+    for handed in good {
+        assert_eq!(applier.take(&handed, |_| Ok::<_, Wrong>(()))?, Hand::Kept);
+    }
     Ok(())
 }
 
