@@ -185,11 +185,13 @@ impl Moves {
 }
 
 impl Company<'_> {
-    /// The sessions of those of `roster` with a row of their own that they can work on now.
+    /// The sessions of those of `roster` with a row of their own that they can work on now, or an open pull request.
     pub fn with_rows(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
         let board = self.board(roster)?;
         let members = roster.members().iter();
-        let busy = members.filter(|member| !board.to_start(member).is_empty());
+        let busy = members.filter(|member| {
+            board.has_request(member) || !board.to_start(member).is_empty()
+        });
         Ok(busy.map(|member| member.session.clone()).collect())
     }
 

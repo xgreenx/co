@@ -130,9 +130,9 @@ fn a_row_its_member_took_stands_still_until_a_request_a_wait_or_a_run_moves_it()
     Ok(())
 }
 
-/// Breaks: count a member whose only row has an open request, or one without a row.
+/// Breaks: leave out a member whose only row has an open request, or count one without a row.
 #[test]
-fn a_member_has_a_row_to_work_on_until_its_request_is_open() -> Outcome {
+fn a_member_with_an_open_request_has_work_as_one_with_a_row_to_write() -> Outcome {
     let desk = Desk::open()?;
     for key in ["dev-row", "dev-two", "dev-three"] {
         desk.hire(key, "developer", "claude")?;
@@ -153,7 +153,12 @@ fn a_member_has_a_row_to_work_on_until_its_request_is_open() -> Outcome {
     desk.linked_to(&desk.task, pr!(21))?;
     let begun = co.open_row(&task, "A")?;
     co.row_of(&task, &pull(pr!(21)), Some(begun))?;
-    assert_eq!(with_rows()?, ["local_dev-two"]);
+    assert_eq!(
+        desk.standing("dev-row", &BTreeSet::new())?.len(),
+        0,
+        "its request is open"
+    );
+    assert_eq!(with_rows()?, ["local_dev-row", "local_dev-two"]);
     Ok(())
 }
 
