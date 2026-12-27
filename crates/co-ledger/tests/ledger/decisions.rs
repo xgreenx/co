@@ -2382,3 +2382,25 @@ fn a_few_words_do_not_take_up_a_long_sentence() -> Outcome {
     assert!(ledger.untaken(decision, said).is_empty());
     Ok(())
 }
+
+/// A short demand before the first part of a sentence or after its last is told, and one word there is not. Break: hold
+/// those pieces to as many words as one between two parts.
+#[test]
+fn a_short_demand_at_the_edge_of_a_sentence_is_told() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0001", "Talk", &[]);
+    let said = "Make it fast and log nothing. Please keep it small";
+    let mut first = row("2026-12-17", "chat:1", "Talk is fast", said);
+    first.wanted = Some(features(&["Talk", "Files"]));
+    let id = records.add(first)?.id;
+    records.answer(
+        id,
+        features(&["Talk", "Files"]),
+        &["Talk=Make it fast", "Files=keep it small"],
+        said,
+    )?;
+    let ledger = records.ledger()?;
+    let decision = ledger.recorded(id).ok_or("no such decision")?;
+    assert_eq!(ledger.untaken(decision, said), ["and log nothing."]);
+    Ok(())
+}

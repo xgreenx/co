@@ -144,11 +144,15 @@ fn found(words: &str, part: &str) -> Option<Range<usize>> {
     })
 }
 
-/// How many words a piece of a sentence that a part leaves holds at least to be told: fewer are what joins two parts.
+/// How many words a piece of a sentence between two parts holds at least to be told: fewer are what joins them.
 const FEW: usize = 4;
 
+/// How many words a piece of a sentence before its first part or after its last holds at least to be told: one is a word
+/// such as "please".
+const EDGE: usize = 2;
+
 /// What of `words` none of `parts` takes up, trimmed: each sentence that no part touches, and of one that a part touches
-/// each piece the parts leave of [`FEW`] words or more. A sentence ends at `.`, `!` or `?` before a blank, or at a line's
+/// each piece the parts leave of [`EDGE`] words or more, or [`FEW`] between two parts. A sentence ends at `.`, `!` or `?` before a blank, or at a line's
 /// end. A piece of no letter or digit is left out.
 pub(crate) fn untaken<'w, 'p>(
     words: &'w str,
@@ -165,26 +169,30 @@ pub(crate) fn untaken<'w, 'p>(
             .iter()
             .filter(|part| part.start < sentence.end && sentence.start < part.end)
             .collect();
+        // Each piece the parts leave, with how many words it needs to be told.
         let mut from = sentence.start;
         let mut left = Vec::new();
-        for part in &touching {
-            left.push(from..part.start.max(from));
+        for (at, part) in touching.iter().enumerate() {
+            let few = match at {
+                0 => EDGE,
+                _ => FEW,
+            };
+            left.push((from..part.start.max(from), few));
             from = from.max(part.end);
         }
-        left.push(from..sentence.end.max(from));
         let few = match touching.is_empty() {
             true => 1,
-            false => FEW,
+            false => EDGE,
         };
-        let told = left
-            .into_iter()
-            .map(|piece| {
-                words[piece].trim_matches(|letter: char| {
-                    letter.is_whitespace() || ",;:-".contains(letter)
-                })
-            })
-            .filter(|piece| piece.chars().any(char::is_alphanumeric))
-            .filter(|piece| piece.split_whitespace().count() >= few);
+        left.push((from..sentence.end.max(from), few));
+        let told = left.into_iter().filter_map(|(piece, few)| {
+            let piece = words[piece].trim_matches(|letter: char| {
+                letter.is_whitespace() || ",;:-".contains(letter)
+            });
+            let told = piece.chars().any(char::is_alphanumeric)
+                && piece.split_whitespace().count() >= few;
+            told.then_some(piece)
+        });
         pieces.extend(told);
     }
     pieces
