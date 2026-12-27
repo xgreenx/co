@@ -273,6 +273,7 @@ impl Start {
 /// path single-quoted for the shell; the next start of the session leaves the file as it is.
 /// Break: write the path unquoted; the shell splits it at the space.
 /// Break: append a line the file holds; the second start repeats it.
+/// Break: export without the `case`; sourcing the file twice puts bin/shims on PATH twice.
 #[test]
 fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<dyn Error>>
 {
@@ -294,16 +295,26 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
     let quoted = shims.display().to_string().replace('\'', "'\\''");
     assert_eq!(
         fs::read_to_string(&start.file)?,
-        format!("export EARLIER=1\nexport PATH='{quoted}':\"$PATH\"\n")
+        format!(
+            "export EARLIER=1\ncase \":$PATH:\" in :'{quoted}':*) ;; *) export PATH='{quoted}':\"$PATH\" ;; esac\n"
+        )
     );
-    let path = Command::new("sh")
-        .arg("-c")
-        .arg(". \"$1\" && printf %s \"$PATH\"")
-        .arg("sh")
-        .arg(&start.file)
-        .output()?;
-    let path = String::from_utf8(path.stdout)?;
-    assert!(path.starts_with(&format!("{}:", shims.display())), "{path}");
+    for shell in ["sh", "zsh"] {
+        let path = Command::new(shell)
+            .arg("-c")
+            .arg(". \"$1\" && . \"$1\" && printf %s \"$PATH\"")
+            .arg(shell)
+            .arg(&start.file)
+            .output()?;
+        let path = String::from_utf8(path.stdout)?;
+        assert!(path.starts_with(&format!("{}:", shims.display())), "{shell}: {path}");
+        let shims = shims.display().to_string();
+        assert_eq!(
+            path.split(':').filter(|folder| *folder == shims).count(),
+            1,
+            "{shell}: {path}"
+        );
+    }
     Ok(())
 }
 
@@ -329,9 +340,9 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     assert_eq!(
         fs::read_to_string(&start.file)?,
         format!(
-            "export PATH='{}':'{}':\"$PATH\"\n",
-            quoted(&shims),
-            quoted(&builds)
+            "case \":$PATH:\" in :'{shims}':'{builds}':*) ;; *) export PATH='{shims}':'{builds}':\"$PATH\" ;; esac\n",
+            shims = quoted(&shims),
+            builds = quoted(&builds)
         )
     );
     Ok(())

@@ -212,21 +212,26 @@ impl Checkout {
     }
 
     /// The line that puts this checkout's `bin/shims`, and its `bin/builds` where it has one, first on PATH, each
-    /// single-quoted for the shell.
+    /// single-quoted for the shell. Claude Code sources it before each Bash command, and again from each later start's
+    /// file, so it leaves a PATH that already begins with them as it is.
     pub fn export(&self) -> Vec<u8> {
         let builds = Some(self.builds()).filter(|builds| builds.is_dir());
-        let mut line = b"export PATH=".to_vec();
+        let mut first = Vec::new();
         for folder in iter::once(self.shims()).chain(builds) {
-            line.push(b'\'');
+            first.push(b'\'');
             for &byte in folder.as_os_str().as_bytes() {
                 match byte {
-                    b'\'' => line.extend_from_slice(b"'\\''"),
-                    byte => line.push(byte),
+                    b'\'' => first.extend_from_slice(b"'\\''"),
+                    byte => first.push(byte),
                 }
             }
-            line.extend_from_slice(b"':");
+            first.extend_from_slice(b"':");
         }
-        line.extend_from_slice(b"\"$PATH\"\n");
+        let mut line = b"case \":$PATH:\" in :".to_vec();
+        line.extend_from_slice(&first);
+        line.extend_from_slice(b"*) ;; *) export PATH=");
+        line.extend_from_slice(&first);
+        line.extend_from_slice(b"\"$PATH\" ;; esac\n");
         line
     }
 }
