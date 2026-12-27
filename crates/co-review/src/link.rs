@@ -391,7 +391,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(now)
         };
         let named = PrRow {
-            url: pr.clone(),
+            url: pr.clone().into(),
             row: row.clone(),
             beside: beside.to_vec(),
         };
