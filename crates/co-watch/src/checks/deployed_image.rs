@@ -48,7 +48,7 @@ const MINUTE: &str = "%Y-%m-%d %H:%MZ";
 static PRIVATE: LazyLock<Regex> = pattern!(r"\w+://\S+|\b\d{12}\b");
 
 /// The deployment, where its image comes from, and how long each step may take.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeployedImage {
     /// What it is called in the message.
@@ -60,7 +60,7 @@ pub struct DeployedImage {
 }
 
 /// The deployment whose pods run the image.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Pods {
     /// The context of `kubectl`.
@@ -70,7 +70,7 @@ struct Pods {
 }
 
 /// The registry at AWS that holds the images, each tagged with the commit it was built of.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Ecr {
     repository: String,
@@ -80,7 +80,7 @@ struct Ecr {
 }
 
 /// How the image is built.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Build {
     repo: Repo,
@@ -93,7 +93,7 @@ struct Build {
 }
 
 /// How long each step may take.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Within {
     /// From one pull request that moves the base to the next.
@@ -109,7 +109,14 @@ struct Within {
 #[serde(try_from = "String")]
 struct Printed {
     program: String,
+    /// Made of `program` alone.
     version: Regex,
+}
+
+impl PartialEq for Printed {
+    fn eq(&self, other: &Printed) -> bool {
+        self.program == other.program
+    }
 }
 
 impl TryFrom<String> for Printed {

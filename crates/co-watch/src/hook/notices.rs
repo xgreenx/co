@@ -81,13 +81,14 @@ use crate::{
     },
     mergelooks::HearsComplete,
     prs::Hears,
-    watched::LiveRows,
+    watched::WatchedRows,
 };
 use co_core::{
     At,
     Build,
     Clock,
     Home,
+    Live,
     PrState,
     PullRequestRef,
     Refusal,
@@ -235,7 +236,7 @@ pub struct Unlinked {
     /// The issues somebody is to be told of.
     pub reports: Option<Reports>,
     /// The main branches whose checks are watched.
-    pub mains: LiveRows,
+    pub mains: Live<WatchedRows>,
 }
 
 impl Notices {

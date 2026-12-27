@@ -138,7 +138,6 @@ use co_core::{
     Refusal,
     ReleaseRef,
     Repo,
-    SET_FILES,
     Sha,
     ShortSha as _,
     StaffLimits,
@@ -207,12 +206,9 @@ use co_store::{
     origin::NAMED,
     store::Store,
 };
-use co_watch::{
-    train::{
-        End,
-        LastCall,
-    },
-    watched::WatchedRows,
+use co_watch::train::{
+    End,
+    LastCall,
 };
 use co_web::Served;
 use jiff::{
@@ -2403,14 +2399,14 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
         .map(|setting| format!("build/{}", setting.file()))
         .collect();
     let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
-    read.push("build/limits.toml");
+    read.extend(["build/expected.toml", "build/limits.toml"]);
     for job in EVERY_JOB {
         checkout.reading(job, &[]);
     }
     checkout.reading(Job::Daemon, &read);
     checkout.reading(Job::Page, &["build/questions.toml"]);
     checkout.started(EVERY_JOB);
-    for file in &files {
+    for file in read.iter().filter(|file| **file != "build/limits.toml") {
         fs::write(checkout.root.join(file), "new").expect("a setting");
     }
     checkout.root.commit_paths(&["build"], "new");
@@ -2871,6 +2867,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "buttons.toml",
             "consents.toml",
             "disk.toml",
+            "fresh.toml",
             "harness.toml",
             "lanes.toml",
             "lints.toml",
@@ -2888,22 +2885,10 @@ fn only_the_files_the_services_read_once_restart_them() {
             "slack.toml",
             "tests.toml",
             "times.toml",
-            "triggers.toml"
+            "triggers.toml",
+            "wake.toml"
         ]
     );
-}
-
-/// The daemon takes a new `roles.toml` with the others, yet a change of it starts the daemon anew. Break: name a file
-/// `AsItRuns` that it does not take, and its change counts only from the next start, though the update calls it taken.
-#[test]
-fn the_files_the_daemon_takes_as_it_runs_are_those_of_its_set_but_the_roles() {
-    let taken = Setting::ALL
-        .into_iter()
-        .filter(|setting| setting.when_read() == Read::AsItRuns)
-        .map(Setting::file);
-    let set = SET_FILES.into_iter().chain([WatchedRows::FILE]);
-    let set = set.filter(|file| *file != Setting::Roles.file());
-    assert_eq!(taken.collect::<Vec<_>>(), set.collect::<Vec<_>>());
 }
 
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the

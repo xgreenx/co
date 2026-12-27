@@ -23,6 +23,7 @@ use co_core::{
     Conclusion,
     ConfigError,
     Deployed,
+    Live,
     MemberName,
     Refusal,
     Repo,
@@ -150,7 +151,7 @@ impl DeployRow {
 /// What tells the duty of a run between its looks: GitHub's event of one or of a job of one that goes on, and a member's
 /// command that started one.
 pub struct RunNews {
-    workflows: BTreeMap<Repo, BTreeSet<String>>,
+    rows: Live<Vec<DeployRow>>,
     underway: Arc<Underway>,
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
     bell: Bell,
@@ -166,18 +167,11 @@ pub struct Heard {
 impl RunNews {
     /// What hears of the runs of the workflows `rows` name and of the jobs of those `underway`, and what the duty
     /// takes from it.
-    pub fn of(rows: &[DeployRow], underway: Arc<Underway>) -> (RunNews, Heard) {
+    pub fn of(rows: Live<Vec<DeployRow>>, underway: Arc<Underway>) -> (RunNews, Heard) {
         let started = Arc::new(Mutex::default());
         let (bell, rung) = Bell::hung();
-        let mut workflows: BTreeMap<Repo, BTreeSet<String>> = BTreeMap::new();
-        for row in rows {
-            workflows
-                .entry(row.repo.clone())
-                .or_default()
-                .insert(row.workflow.clone());
-        }
         let news = RunNews {
-            workflows,
+            rows,
             underway,
             started: Arc::clone(&started),
             bell,
@@ -191,9 +185,10 @@ impl Hears for RunNews {
     fn hear(&self, event: &GitHubEvent) {
         let ours = match event.kind {
             // One that does not name its workflow may be of ours.
-            Kind::WorkflowRun => self.workflows.get(&event.repo).is_some_and(|ours| {
+            Kind::WorkflowRun => self.rows.now().iter().any(|row| {
                 let named = event.workflow.as_ref();
-                named.is_none_or(|workflow| ours.contains(workflow))
+                row.repo == event.repo
+                    && named.is_none_or(|workflow| row.workflow == *workflow)
             }),
             // Each job is a check run of its run's commit.
             Kind::CheckRun => event
@@ -210,9 +205,10 @@ impl Hears for RunNews {
 
 impl Starts for RunNews {
     fn started(&self, member: &MemberName, runs: &BTreeSet<RunRef>) {
+        let rows = self.rows.now();
         let ours: Vec<&RunRef> = runs
             .iter()
-            .filter(|run| self.workflows.contains_key(&run.repo))
+            .filter(|run| rows.iter().any(|row| row.repo == run.repo))
             .collect();
         if ours.is_empty() {
             return;

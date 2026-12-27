@@ -17,7 +17,6 @@ use co_messages::{
         run_order::RunOrders,
     },
 };
-use co_watch::deploys::DeployRow;
 
 use super::Handlers;
 use crate::cmd::{
@@ -71,7 +70,7 @@ impl Common<'_> {
             &folder,
         );
         let acts = Acts::installed(&daemon.build).map_err(|error| error.to_string())?;
-        let deploys = DeployRow::all(&daemon.build).map_err(|error| error.to_string())?;
+        let deploys = daemon.parts.deploys.clone();
         let watched = daemon.parts.watched.clone();
         Ok(RunOrders {
             sending: self.sending(),
@@ -79,10 +78,12 @@ impl Common<'_> {
             github: Arc::clone(&self.github),
             acting: Arc::new(doers.map_err(|error| error.to_string())?),
             acts: Arc::new(acts),
-            deploys: deploys
-                .into_iter()
-                .map(|row| (row.repo, row.workflow))
-                .collect(),
+            deploys: Arc::new(move || {
+                let rows = deploys.now();
+                rows.iter()
+                    .map(|row| (row.repo.clone(), row.workflow.clone()))
+                    .collect()
+            }),
             stops: Arc::new(move || watched.now().stops.clone()),
             again: AskAgain::default(),
             copies: daemon.mirrors(CopyUse::Runs),

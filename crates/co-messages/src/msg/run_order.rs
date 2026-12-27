@@ -75,8 +75,8 @@ pub struct RunOrders {
     pub acting: Arc<dyn Acting + Send + Sync>,
     /// Who does each act.
     pub acts: Arc<Acts>,
-    /// The workflows that deploy, by repository and file name, whose runs no order touches.
-    pub deploys: BTreeSet<(Repo, String)>,
+    /// The workflows that deploy, by repository and file name, whose runs no order touches, as the company names them now.
+    pub deploys: Arc<dyn Fn() -> BTreeSet<(Repo, String)> + Send + Sync>,
     /// The workflows, by repository and file name, whose runs a stop ends, as the company names them now.
     pub stops: Arc<dyn Fn() -> BTreeSet<(Repo, String)> + Send + Sync>,
     /// How GitHub is asked again for an end it doesn't show yet.
@@ -146,7 +146,7 @@ impl RunOrders {
     /// workflow that `[[stops]]` doesn't name, or a start again of one whose inputs GitHub doesn't tell again.
     fn refuses(&self, run: &RunRef, now: &ActionsRun, does: OnRun) -> Option<String> {
         let file = now.workflow();
-        let deploys = self.deploys.contains(&(run.repo.clone(), file.to_owned()));
+        let deploys = (self.deploys)().contains(&(run.repo.clone(), file.to_owned()));
         if !now.head_repo.eq_ignore_ascii_case(&run.repo.to_string()) {
             Some(format!(
                 "{run} runs code of {}, another repository",

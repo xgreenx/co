@@ -8,6 +8,7 @@ use std::{
     env,
     fs,
     io,
+    iter,
     path::PathBuf,
     process,
     slice,
@@ -33,6 +34,7 @@ use co_core::{
     Command,
     CommandRunner,
     Done,
+    Live,
     RunError,
     StaffLimits,
     company::{
@@ -108,10 +110,7 @@ use co_watch::{
         RunsTold,
     },
     tried::Tried,
-    watched::{
-        LiveRows,
-        WatchedRows,
-    },
+    watched::WatchedRows,
 };
 use jiff::{
     SignedDuration,
@@ -937,6 +936,71 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     running.stop();
 }
 
+/// A duty that says the setting it was made of at each pass, where a file or its pace alone brings another.
+struct Set {
+    to: u8,
+    file: PathBuf,
+    passes: Sender<u8>,
+}
+
+impl Duty for Set {
+    const NAME: &'static str = "set";
+    const EVERY: Duration = Heard::EVERY;
+    type Told = ();
+    type Error = mpsc::SendError<u8>;
+
+    fn follows(&self) -> Vec<PathBuf> {
+        vec![self.file.clone()]
+    }
+
+    fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        self.passes.send(self.to)?;
+        Ok(Vec::new())
+    }
+}
+
+/// Breaks: keep the duty of the start; start none for a setting that names nothing yet; let it go on once the setting is
+/// gone; or follow no file of the one that is made anew.
+#[test]
+fn a_duty_is_made_anew_when_its_setting_changes() {
+    let desk = Desk::new();
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("followed");
+    fs::write(&file, "").unwrap();
+    let (passes, passed) = mpsc::channel();
+    let setting = Live::from(None);
+    let mut running = Running::default();
+    let of = file.clone();
+    running
+        .start_live(&desk.duties, &setting, move |to: &Option<u8>| {
+            Some(Set {
+                to: (*to)?,
+                file: of.clone(),
+                passes: passes.clone(),
+            })
+        })
+        .unwrap();
+
+    for to in [1, 2] {
+        assert!(setting.take(Some(to)));
+        assert_eq!(passed.recv_timeout(BOUND), Ok(to));
+    }
+    assert!(!setting.take(Some(2)), "the same");
+    fs::write(&file, "more").unwrap();
+    assert_eq!(passed.recv_timeout(BOUND), Ok(2), "the file changed");
+
+    // The third one's first pass shows that the thread took the change to none before it.
+    assert!(setting.take(None));
+    fs::write(&file, "again").unwrap();
+    assert!(setting.take(Some(3)));
+    let next: Vec<u8> = iter::repeat_with(|| passed.recv_timeout(BOUND))
+        .map(|pass| pass.expect("a pass"))
+        .take_while(|to| *to != 3)
+        .collect();
+    assert!(next.iter().all(|to| *to == 2), "{next:?}");
+    running.stop();
+}
+
 /// [`Heard`], which rests after each pass.
 struct Rests(Heard);
 
@@ -1181,7 +1245,7 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
     actions.live(27, "failure", "live.yml", false);
     actions.live(28, "failure", "live.yml", true);
     let mut runs = Runs::new(
-        LiveRows::from(WatchedRows {
+        Live::from(WatchedRows {
             runs: vec![row(REPO, &["live.yml"], "schedule", "team-lead")],
             ..WatchedRows::default()
         }),

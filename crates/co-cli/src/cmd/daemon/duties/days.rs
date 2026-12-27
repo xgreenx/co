@@ -18,7 +18,7 @@ use crate::cmd::daemon::{
 };
 
 impl Starting<'_> {
-    /// Starts [`ReadDays`], where the settings name a model.
+    /// Starts [`ReadDays`], for the model that the settings name.
     pub(crate) fn days(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
@@ -26,29 +26,28 @@ impl Starting<'_> {
             staff,
             ..
         } = self.common;
-        if let Some((model, day)) = daemon.parts.days.clone() {
-            let days = ReadDays {
-                staff: StoreStaffed::of(
-                    &daemon.home,
-                    Arc::clone(staff),
-                    Arc::clone(daemon.store.reading()),
-                ),
-                store: Arc::clone(daemon.store.reading()),
-                room: Arc::clone(room),
-                build: daemon.build.clone(),
-                home: daemon.home.clone(),
+        let (home, staff) = (daemon.home.clone(), Arc::clone(staff));
+        let store = Arc::clone(daemon.store.reading());
+        let (room, build) = (Arc::clone(room), daemon.build.clone());
+        let settings = daemon.settings.clone();
+        self.start_live(&daemon.parts.days, move |days| {
+            let (model, day) = days.clone()?;
+            Some(ReadDays {
+                staff: StoreStaffed::of(&home, Arc::clone(&staff), Arc::clone(&store)),
+                store: Arc::clone(&store),
+                room: Arc::clone(&room),
+                build: build.clone(),
+                home: home.clone(),
                 model,
                 day,
                 reader: DayReader {
                     runner: Arc::new(System::default()),
-                    program: daemon.home.claude(),
+                    program: home.claude(),
                     env: Env::current(),
                     folder: PathBuf::from("/"),
-                    settings: daemon.settings.clone(),
+                    settings: settings.clone(),
                 },
-            };
-            self.start(days)?;
-        }
-        Ok(())
+            })
+        })
     }
 }
