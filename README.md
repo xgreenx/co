@@ -357,6 +357,7 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
 - **JavaScript and TypeScript** get the traces too, alone or beside the Rust, where a `package.json` or a `tsconfig.json` stands at the project's top. The daemon's machine needs Node and `npm install --global --ignore-scripts @sourcegraph/scip-typescript@0.6.2`, both on the daemon's `PATH`, and the project's packages nowhere.
+- **Solidity** gets the traces too, for each `foundry.toml` outside folders of libraries and tests. The daemon's machine needs the version of solc that the project names, installed by forge, such as with `forge build` in any project of that version. Submodules are fetched from public repositories on GitHub; what npm or a build script brings is named as missing, and the contracts that do without it are read.
 - **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.
 
 ## Test

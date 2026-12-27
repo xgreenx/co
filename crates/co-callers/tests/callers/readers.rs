@@ -166,7 +166,7 @@ impl Station {
             compiler: Compiler::SERVES,
             whose: Whose::Ours,
         };
-        Readers::of(build).index(commit, machine)
+        Readers::of(build, self.kept.path()).index(commit, machine)
     }
 
     fn written(&self, machine: &Machine) -> Outcome<String> {

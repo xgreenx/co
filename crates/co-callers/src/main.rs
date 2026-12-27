@@ -15,6 +15,7 @@ use co_callers::{
     Whose,
 };
 use co_core::{
+    Home,
     Refusal,
     Sha,
     System,
@@ -108,7 +109,8 @@ impl WritesCompiled for Whose {
             compiler,
             whose: self,
         };
-        Readers::of(build)
+        let home = Home::of_env().map_err(refused)?;
+        Readers::of(build, home.path())
             .index(&commit, &System::default())?
             .write_to(index)
     }

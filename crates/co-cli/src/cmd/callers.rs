@@ -53,6 +53,7 @@ use co_core::{
     Env,
     GitDir,
     Globs,
+    Home,
     ORIGIN_MAIN,
     PullRequestRef,
     Refusal,
@@ -416,7 +417,9 @@ impl MakeArgs {
                 false => Whose::Fenced(Bounds::default()),
             },
         };
-        let index = match Readers::of(build).index(&self.commit, &System::default()) {
+        let home = Home::of_user().map_err(refused(Path::new("the home folder")))?;
+        let readers = Readers::of(build, home.path());
+        let index = match readers.index(&self.commit, &System::default()) {
             Ok(index) => index,
             Err(why @ NoPart::ForNow(_)) => return Err(why.into()),
             Err(why) => {

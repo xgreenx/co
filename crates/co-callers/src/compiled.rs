@@ -156,11 +156,11 @@ impl CompileError {
 }
 
 /// The way to other machines.
-struct Network;
+pub(crate) struct Network;
 
 impl Network {
     /// Whether this machine reaches the registry of crates by itself.
-    fn is_there(runner: &dyn CommandRunner) -> bool {
+    pub(crate) fn is_there(runner: &dyn CommandRunner) -> bool {
         let words = [
             "curl",
             "--silent",
@@ -326,7 +326,7 @@ pub enum Whose {
 
 impl Whose {
     /// The bounds of its fence; none where it needs none.
-    fn bounds(self) -> Option<Bounds> {
+    pub(crate) fn bounds(self) -> Option<Bounds> {
         match self {
             Whose::Ours => None,
             Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),

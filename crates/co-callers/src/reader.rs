@@ -7,6 +7,7 @@ use crate::{
     Files,
     Index,
     Why,
+    contracts::Contracts,
     typescript::TypeScript,
     workspaces::{
         NoWorkspace,
@@ -89,16 +90,27 @@ impl Reader for Build<'_> {
 pub struct Readers<'r> {
     rust: Build<'r>,
     scripts: TypeScript<'r>,
+    contracts: Contracts<'r>,
 }
 
 impl<'r> Readers<'r> {
-    /// All there are, by the clone, the folder and the bounds of `rust`, which reads Rust.
-    pub fn of(rust: Build<'r>) -> Readers<'r> {
+    /// All there are, by the clone, the folder and the bounds of `rust`, which reads Rust. Below the folder `home` stand the
+    /// compilers of contracts.
+    pub fn of(rust: Build<'r>, home: &'r Path) -> Readers<'r> {
         let scripts = TypeScript {
             folder: rust.folder,
             whose: rust.whose,
         };
-        Readers { rust, scripts }
+        let contracts = Contracts {
+            folder: rust.folder,
+            whose: rust.whose,
+            home,
+        };
+        Readers {
+            rust,
+            scripts,
+            contracts,
+        }
     }
 
     /// Why no reader finds anything to read at `commit` of the repository at `clone`; none where one does. Where git gives no
@@ -114,7 +126,7 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths().ok()?;
-        if TypeScript::is_among(&paths) {
+        if TypeScript::is_among(&paths) || Contracts::is_among(&paths) {
             return None;
         }
         match Workspaces::among(&paths) {
@@ -140,9 +152,10 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths()?;
-        let each: [(&str, &dyn Reader); 2] = [
+        let each: [(&str, &dyn Reader); 3] = [
             ("Rust", &self.rust),
             ("JavaScript and TypeScript", &self.scripts),
+            ("Solidity", &self.contracts),
         ];
         let mut whole: Option<Index> = None;
         let mut missing = Vec::new();

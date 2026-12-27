@@ -18,6 +18,7 @@ mod change;
 mod checkout;
 mod commands;
 mod compiled;
+mod contracts;
 mod doors;
 mod facts;
 mod fence;
