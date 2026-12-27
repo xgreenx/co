@@ -4,8 +4,10 @@
 //! architect where the lead wrote a row of the change or builds it.
 
 use std::{
+    cell::OnceCell,
     collections::BTreeSet,
     fmt,
+    sync::Arc,
 };
 
 use co_core::{
@@ -15,6 +17,7 @@ use co_core::{
     Group,
     PointAnswer,
     PullRequestRef,
+    Refusal,
     TEAM_LEAD,
 };
 use co_ledger::decisions::{
@@ -22,6 +25,7 @@ use co_ledger::decisions::{
     Moment,
 };
 use co_store::{
+    Plan,
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
@@ -38,6 +42,8 @@ use super::{
     AskedLine,
     AskedPlace,
     AskedPoint,
+    Given,
+    GivenGrounds,
     SetName,
 };
 use crate::{
@@ -143,35 +149,77 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(points.collect())
     }
 
-    /// Refused unless `answer` fits `point` for a request of the task `task_id`: where it leaves the point to another row,
-    /// that row is open in that task and names the point's feature.
-    pub(crate) fn answers_point(
+    /// What `grounds` say of the owner's point at `place`, which `given` names in a request of the task of `plan`; none
+    /// where `place` is no point.
+    pub(crate) fn point_of(
         &self,
-        task_id: &str,
-        point: &OwnerPoint,
+        plan: &TaskPlan<'_>,
+        place: Option<&AskedPlace>,
+        given: &Given,
+        grounds: &GivenGrounds,
+    ) -> Result<Option<PointAnswer>, CompanyError> {
+        let Some(AskedPlace::Point(point)) = place else {
+            return Ok(None);
+        };
+        let refused = |why: &str| Refusal::new(format!("{given}: {why}"));
+        let answer = grounds
+            .point()
+            .ok_or_else(|| refused("a point is answered with shown, changed or in"))?;
+        let read = match plan.read.get() {
+            Some(read) => read,
+            None => {
+                let read = self.store.as_ref().plan(plan.task_id)?;
+                plan.read.get_or_init(|| read)
+            }
+        };
+        point
+            .answered(&answer, plan.task_id, read)
+            .map_err(|why| refused(&why))?;
+        Ok(Some(answer))
+    }
+}
+
+/// The plan of a task, read once for all the answers of one call.
+pub(crate) struct TaskPlan<'t> {
+    task_id: &'t str,
+    read: OnceCell<Arc<Plan>>,
+}
+
+impl<'t> TaskPlan<'t> {
+    /// That of the task `task_id`, not read yet.
+    pub(crate) fn of(task_id: &'t str) -> TaskPlan<'t> {
+        TaskPlan {
+            task_id,
+            read: OnceCell::new(),
+        }
+    }
+}
+
+impl OwnerPoint {
+    /// Refused unless `answer` fits it in `plan`, the plan of the task `task_id`: where it leaves the point to another row,
+    /// that row is open there and names the point's feature.
+    fn answered(
+        &self,
         answer: &PointAnswer,
+        task_id: &str,
+        plan: &Plan,
     ) -> Result<(), String> {
         let PointAnswer::In(Elsewhere { row, .. }) = answer else {
             return Ok(());
         };
-        let plan = self
-            .store
-            .as_ref()
-            .plan(task_id)
-            .map_err(|error| error.to_string())?;
         let open = plan.open_rows();
         let Some(open) = open.iter().find(|one| one.id() == row.as_str()) else {
             return Err(format!("{row} is no open row of {task_id}"));
         };
+        let feature = self.feature();
         match open
             .features
             .iter()
-            .any(|feature| feature.qualified(task_id) == point.feature())
+            .any(|named| named.qualified(task_id) == feature)
         {
             true => Ok(()),
             false => Err(format!(
-                "{row} does not name {}: a point is left to a row that builds its feature",
-                point.feature()
+                "{row} does not name {feature}: a point is left to a row that builds its feature"
             )),
         }
     }
