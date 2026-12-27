@@ -687,7 +687,7 @@ fn a_long_conversation_at_rest_ends_once_its_cache_does() -> Outcome {
     );
     desk.co("dev-row").take(desk.id(), "A")?;
     assert_eq!(due("dev-row", cold)?, None, "it writes row A");
-    desk.begins("dev-row", "c-2", CLEARED, false)?;
+    desk.begins("dev-row", "c-2", CLEARED, true)?;
     assert_eq!(due("dev-row", cold)?, None, "it took A before this one");
     Ok(())
 }
