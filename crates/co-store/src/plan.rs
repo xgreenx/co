@@ -691,6 +691,17 @@ impl Plan {
         self.rows.get_or_init(|| self.build())
     }
 
+    /// The features that the rows named `rows` of the task `own` name, each with its task: `T-0001/Talk`.
+    pub fn features_of(&self, own: &str, rows: &[String]) -> BTreeSet<String> {
+        let named = self
+            .every()
+            .iter()
+            .filter(|row| rows.iter().any(|one| one == row.id()));
+        named
+            .flat_map(|row| row.features.iter().map(|feature| feature.qualified(own)))
+            .collect()
+    }
+
     fn build(&self) -> Vec<Row> {
         let mut found = Vec::new();
         for table in self

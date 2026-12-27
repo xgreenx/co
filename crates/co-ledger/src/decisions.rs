@@ -45,7 +45,6 @@ pub use point::{
     Part,
     PartError,
     Point,
-    PointId,
 };
 pub use reach::{
     Ends,
@@ -103,6 +102,7 @@ use co_core::{
     ClosedTasks,
     DecisionId,
     OneLine as _,
+    PointId,
     Refusal,
     Refuses,
     TaskId,
