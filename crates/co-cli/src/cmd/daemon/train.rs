@@ -54,15 +54,12 @@ use crate::cmd::update::{
         LOCKED,
         PIN,
     },
-    proofs::Proofs,
     version::{
         Trials,
         Way,
     },
 };
 
-/// What the last call said, in the folder of the trials.
-const LOG: &str = "next.log";
 /// The branch that each request goes into.
 const MAIN: &str = "main";
 
@@ -190,7 +187,7 @@ impl Daemon {
             github,
             sends,
             main: self.main.clone(),
-            log: Proofs::folder_in(&builds).join(LOG),
+            log: Way::log(&builds),
             follow: Arc::clone(&common.main),
             company: REPOSITORY.parse()?,
             merges: common.merges.clone(),

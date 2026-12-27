@@ -1,9 +1,16 @@
 use std::{
     collections::BTreeMap,
-    sync::Arc,
+    env,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
-use co_core::Refusal;
+use co_core::{
+    Env,
+    Refusal,
+};
 use co_watch::callersindex::{
     CallersIndex,
     Reviewed,
@@ -12,6 +19,10 @@ use co_watch::callersindex::{
 use super::Starting;
 use crate::cmd::daemon::{
     common::Common,
+    compiler::{
+        Carried,
+        OwnCompiler,
+    },
     copies::CopyUse,
 };
 
@@ -24,9 +35,21 @@ impl Starting<'_> {
             indexes_heard,
             ..
         } = self.common;
+        let program = env::current_exe()
+            .map_err(|error| Refusal::new(format!("this program: {error}")))?;
+        let state = daemon.home.state_dir(&daemon.id);
         self.start(CallersIndex {
             github: daemon.github(),
-            state: daemon.home.state_dir(&daemon.id),
+            compiler: Arc::new(OwnCompiler {
+                folder: state.join("compiled"),
+                program,
+                clippy: Carried::OURS,
+                home: daemon.home.clone(),
+                build: daemon.build.clone(),
+                env: Env::current(),
+                laying: Mutex::default(),
+            }),
+            state,
             mirrors: daemon.mirrors(CopyUse::Callers),
             beside: daemon.mirrors(CopyUse::Names),
             newest: BTreeMap::new(),
@@ -34,8 +57,11 @@ impl Starting<'_> {
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             heard: indexes_heard.clone(),
             mains: BTreeMap::new(),
-            looked: None,
-            without: None,
+            looked: BTreeMap::new(),
+            waits: BTreeMap::new(),
+            stranger_waits: None,
+            building: None,
+            last_stranger: None,
         })
     }
 }

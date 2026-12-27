@@ -360,10 +360,9 @@ fn an_open_ask_shows_who_waits_for_whom() {
     assert_eq!(Desk::ids(&moves), [parked]);
 }
 
-/// Who holds the messages of an answer hears of the old asks by their number alone. Breaks: leave them out of the first
-/// answer too; or count one that is parked.
+/// Break: tell an ask from before the gate, or a parked one, as one that waits.
 #[test]
-fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
+fn each_open_ask_says_how_it_stands() {
     let desk = Desk::open();
     let old = desk.send(MINUTE * 9, "an old lamp", |_| ());
     let parked = desk.send(MINUTE * 8, "a lamp for later", |_| ());
@@ -383,47 +382,35 @@ fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
         ]
     });
     let new = desk.send(MINUTE, "a new lamp", |_| ());
-    let stands = |moves: &Moves| {
-        moves
-            .asks
-            .iter()
-            .map(|ask| (ask.id, ask.state))
-            .collect::<Vec<_>>()
-    };
 
-    let whole = desk.moves();
+    let stands: Vec<_> = desk
+        .moves()
+        .asks
+        .iter()
+        .map(|ask| (ask.id, ask.state))
+        .collect();
     assert_eq!(
-        stands(&whole),
+        stands,
         [
             (old, Waits::Old),
             (parked, Waits::Parked),
             (new, Waits::Waiting)
         ]
     );
-    assert_eq!(whole.older, None);
-
-    let next = desk.ask(Start::After(parked)).expect("an answer");
-    assert_eq!(
-        stands(&next),
-        [(parked, Waits::Parked), (new, Waits::Waiting)]
-    );
-    assert_eq!((next.older, Desk::ids(&next)), (Some(1), vec![new]));
 }
 
-/// Break: list the asks for a caller of the messages alone, or count the old ones.
+/// Break: list the asks for a caller of the messages alone.
 #[test]
 fn who_asks_for_the_messages_alone_gets_no_ask() {
     let desk = Desk::open();
     let first = desk.send(MINUTE * 2, "the lamp", |_| ());
     let second = desk.send(MINUTE, "another lamp", |_| ());
 
-    let since = desk.ask(Start::MessagesSince(ago(MINUTE * 5)));
-    let after = desk.ask(Start::MessagesAfter(first));
-    for (moves, ids) in [(since, vec![first, second]), (after, vec![second])] {
-        let moves = moves.expect("an answer");
-        assert_eq!(Desk::ids(&moves), ids);
-        assert_eq!((moves.asks, moves.older), (vec![], None));
-    }
+    let moves = desk
+        .ask(Start::MessagesSince(ago(MINUTE * 5)))
+        .expect("an answer");
+    assert_eq!(Desk::ids(&moves), [first, second]);
+    assert_eq!(moves.asks, []);
     assert_eq!(desk.moves().asks.len(), 2);
 }
 
@@ -599,9 +586,9 @@ fn a_recipient_named_for_a_hidden_task_hides_the_message() {
     assert_eq!(Desk::ids(&desk.moves()), [ask, after]);
 }
 
-/// Break: cut an answer without saying so, or begin the next with the message it ends with.
+/// Break: cut an answer without saying so.
 #[test]
-fn a_long_window_comes_in_parts() {
+fn an_answer_says_that_it_leaves_messages_out() {
     let desk = Desk::open();
     let first = desk.send(TrafficRoute::WINDOW + MINUTE, "too old", |sent| {
         sent.offer = true
@@ -627,11 +614,4 @@ fn a_long_window_comes_in_parts() {
 
     let moves = desk.moves();
     assert!(moves.more && moves.messages.len() == TrafficRoute::MOST);
-    let last = moves.messages.last().expect("a message").id;
-
-    let rest = desk.ask(Start::After(last)).expect("an answer");
-    assert_eq!(Desk::ids(&rest), [last.next()]);
-    assert!(!rest.more);
-    let whole = desk.ask(Start::After(first)).expect("an answer");
-    assert_eq!(whole.messages[0].id, moves.messages[0].id);
 }

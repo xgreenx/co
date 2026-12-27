@@ -1,6 +1,7 @@
 //! `co memory propose`: a member's note is kept once each line it names stands where the member says, and comes back
 //! with every line that does not.
 
+use co_fixtures::github::BOT_LOGIN;
 use std::{
     collections::BTreeSet,
     error::Error,
@@ -40,7 +41,6 @@ use co_core::{
     Config,
     Refusal,
     RoleNames,
-    company::BOT_LOGIN,
     daemon::{
         Daemon,
         Unanswered,
@@ -223,6 +223,8 @@ impl Member {
                 reach: None,
                 keeps: None,
                 wanted: None,
+                parts: Default::default(),
+                named: Vec::new(),
                 word: None,
                 by: None,
                 asked: None,
@@ -488,7 +490,7 @@ fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
     assert_eq!(answer(&sent(link, by("bo", false, true))?), KEPT);
     let ours = sent("https://github.com/acme/site/pull/7", by("bo", false, true))?;
     assert_eq!(answer(&ours), KEPT);
-    assert_eq!(answer(&sent(link, by(&BOT_LOGIN, true, false))?), KEPT);
+    assert_eq!(answer(&sent(link, by(BOT_LOGIN, true, false))?), KEPT);
     let silent = Member::new()?
         .propose(&quoted(link), true)
         .expect_err("no such pull request");

@@ -208,6 +208,11 @@ impl Row {
         Row::id_of(self.label.split_whitespace().next().unwrap_or("—"))
     }
 
+    /// Whether it is so large that it is designed and split before anybody builds it: one that somebody took is built.
+    pub fn is_designed_first(&self) -> bool {
+        self.points >= Some(Points::DESIGNED) && self.taker().is_none()
+    }
+
     /// Whether it changes a program, by the first of the marks `[build]` and `[no build]` in its label: a later one is a word
     /// of its text. None for a row that bears neither.
     pub fn builds(&self) -> Option<bool> {
@@ -568,6 +573,12 @@ impl TableLine<'_> {
             })
             .map(|(heading, cell)| (heading.clone(), cell.clone()))
             .collect()
+    }
+
+    /// Its cells, each behind the heading of its column.
+    pub fn cells(&self) -> impl Iterator<Item = (&str, &str)> {
+        let headings = self.table.header.iter().map(String::as_str);
+        headings.zip(self.cells.iter().map(String::as_str))
     }
 
     /// The heading its table stands under, as written; empty above the first.

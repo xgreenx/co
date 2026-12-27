@@ -47,13 +47,13 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
     let of = |url: &str, rows: &[&str]| {
         let (row, beside) = rows.split_last().expect("a row");
         PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: (*row).to_owned(),
             beside: beside.iter().map(|row| (*row).to_owned()).collect(),
         }
     };
     let ends = |url: &str, state| PrSettled {
-        url: pull(url),
+        url: pull(url).into(),
         state,
     };
     for url in [JOINED, MERGED] {
@@ -91,7 +91,7 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
         desk.write_as("developer", of(LINKED, rows))?;
     }
     let left = PrRowLeft {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "D".to_owned(),
     };
     desk.write_as("developer", left)?;

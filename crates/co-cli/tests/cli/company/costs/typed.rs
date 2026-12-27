@@ -133,6 +133,7 @@ const BUILDS: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreT
 const FAILED: &str = r#"{"session_id":"claude-developer","hook_event_name":"PostToolUseFailure","tool_name":"Bash","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"command":"ls"},"error":"Exit code 1\nno"}"#;
 const START: &str = r#"{"session_id":"claude-developer","hook_event_name":"SessionStart","source":"startup"}"#;
 const STOP: &str = r#"{"session_id":"claude-developer","hook_event_name":"Stop","stop_hook_active":false,"transcript_path":"$TRANSCRIPT"}"#;
+const COMPACT: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreCompact","trigger":"auto","transcript_path":"$TRANSCRIPT"}"#;
 
 /// What git gives its hook before a push of a new branch.
 const PUSHED: &str = "refs/heads/the-page $HEAD refs/heads/the-page 0000000000000000000000000000000000000000\n";
@@ -150,6 +151,7 @@ pub(super) const TYPED: &[Typed] = &[
         0,
         "git brings the pinned texts, and lists them",
     )]),
+    typed("developer", "hook compact").given(COMPACT),
     typed("developer", "hook settings"),
     typed("developer", "hook clones"),
     typed("developer", "msg read M-0001"),
@@ -201,6 +203,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "gripe slow").may(&[NAMED]),
     typed("developer", "gripes").may(&[NAMED]),
     typed("manager", "gripes end --no 'it is quick' G-0001").may(&[NAMED]),
+    typed("manager", "decision none .tasks/$TASK/intake.md:1 --because question").may(&[NAMED]),
     typed("developer", "note moment"),
     typed("developer", "cut").may(&[LOGS, STAMPS]),
     typed("developer", "wait list"),
@@ -231,6 +234,11 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("manager", "staff hire --name dev-7 local_dev-7 developer").may(&[LOGS, STAMPS]),
+    typed("manager", "staff persona dev-7 --body-file -")
+        .given("You test first.")
+        .may(&[LOGS, STAMPS]),
+    typed("manager", "staff rest dev-7 --because sick").may(&[LOGS, STAMPS]),
+    typed("manager", "staff rest dev-7 --end").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
@@ -329,6 +337,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "pr take", &["calls.take"]),
     asks(
         "developer",
+        "pr propose $PR --none busy",
+        &["designs.hand-in"],
+    ),
+    asks(
+        "developer",
         "self-merge try $PR",
         &["self_merge.look", "self_merge.standing"],
     ),
@@ -361,11 +374,12 @@ pub(super) const ASKS: &[Asks] = &[
 /// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
-/// others of `self-merge` refuse a copy of the store, `pr design` pushes a branch to GitHub, and `run add` starts a run that
-/// outlives it. `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own.
+/// others of `self-merge` refuse a copy of the store, `plan split` asks GitHub for a merge, `pr design` pushes a branch
+/// there, and `run add` starts a run that outlives it. `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
+    "callers make",
     "callers of",
     "callers traces",
     "cargo",
@@ -404,6 +418,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "page door",
     "page live",
     "page secret",
+    "plan split",
     "playwright",
     "pr design",
     "pr join",
@@ -450,6 +465,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "step",
     "task copy",
     "task new",
+    "task repository",
     "timeout",
     "update duties",
     "update fetch",

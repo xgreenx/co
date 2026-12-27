@@ -1,4 +1,4 @@
-//! Members join the staff and leave it: each hire and fire checked against the roster as it stands.
+//! Members join the staff, get another persona and leave it: each change checked against the roster as it stands.
 
 use co_core::{
     At,
@@ -12,6 +12,7 @@ use jiff::Timestamp;
 use super::{
     CLAUDE,
     Change,
+    Member,
     Roster,
     Session,
 };
@@ -90,14 +91,32 @@ impl Roster {
 
     /// The line at `now` by which the member `name` leaves the staff; refused when it is not on it.
     pub fn fire(&self, name: &str, now: Timestamp) -> Result<Change, Refusal> {
-        if self.member(name).is_none() {
-            return Err(Refusal::new(format!(
-                "no member {name:?} on the staff: `co staff list` names them"
-            )));
-        }
+        let member = self.on_staff(name)?;
         Ok(Change::Fired {
             at: At::exact(now),
-            name: name.to_owned(),
+            name: member.name.clone(),
         })
+    }
+
+    /// The member `name`; refused when it is not on the staff.
+    pub fn on_staff(&self, name: &str) -> Result<&Member, Refusal> {
+        self.member(name).ok_or_else(|| {
+            Refusal::new(format!(
+                "no member {name:?} on the staff: `co staff list` names them"
+            ))
+        })
+    }
+}
+
+impl Member {
+    /// The line at `now` by which a manager gives it the persona `text`.
+    pub fn revised(&self, text: &str, now: Timestamp) -> Change {
+        Change::Persona {
+            at: At::exact(now),
+            name: self.name.clone(),
+            by: MANAGER.to_owned(),
+            reason: "revised".to_owned(),
+            text: text.to_owned(),
+        }
     }
 }

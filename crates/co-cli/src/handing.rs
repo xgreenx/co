@@ -25,20 +25,17 @@ const APPLIED: Duration = Duration::from_secs(60);
 pub(crate) struct ToDaemon(pub(crate) Socket);
 
 impl Way for ToDaemon {
-    /// None where no daemon runs, where the one that does takes no writes or is of another build, and where it can't name
-    /// this process a member: the command then writes by itself, under the same lock.
-    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError> {
+    /// Waits for a daemon that starts anew. One that stays away or is of another build takes nothing.
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError> {
         match ask::<WriteRoute>(&self.0, handed, APPLIED) {
-            Ok(Applied::Took(hand)) => Ok(Some(hand)),
+            Ok(Applied::Took(hand)) => Ok(hand),
             Ok(Applied::Refused(why)) => Err(StoreError::NotTaken(why)),
-            Ok(Applied::Nobody(why)) => {
-                tracing::debug!(why, "co: the write goes by itself");
-                Ok(None)
-            }
             // The server refuses before a handler sees the ask, so nothing is written.
             Err(
-                Unanswered::NotRunning | Unanswered::Deadline(_) | Unanswered::Refused(_),
-            ) => Ok(None),
+                error @ (Unanswered::NotRunning
+                | Unanswered::Deadline(_)
+                | Unanswered::Refused(_)),
+            ) => Err(StoreError::NotTaken(error.to_string())),
             Err(
                 error @ (Unanswered::Lost | Unanswered::Late(_) | Unanswered::Garbled(_)),
             ) => Err(StoreError::Unheard(error.to_string())),

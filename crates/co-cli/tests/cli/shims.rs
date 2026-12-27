@@ -3,8 +3,17 @@
 //! `co shims`, the SessionStart line that puts a checkout's bin/shims first on PATH.
 
 use co_cli::cmd::{
-    env_file::EnvFile,
-    shims::OPENS,
+    env_file::{
+        EnvFile,
+        NoLine,
+        StartAsk,
+        StartLine,
+        StartLines,
+    },
+    shims::{
+        Checkout,
+        OPENS,
+    },
 };
 use co_command::{
     git::GitSettings,
@@ -27,6 +36,7 @@ use co_core::{
     daemon::{
         Request,
         Route as _,
+        Serves as _,
     },
 };
 use co_fixtures::{
@@ -49,6 +59,7 @@ use std::{
         BufReader,
         Write,
     },
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
@@ -181,16 +192,15 @@ impl Copied {
         Ok(())
     }
 
-    /// `co shims` from the copy, with `env_file` set as Claude Code sets it, or none, in a session given co's git
-    /// settings.
-    fn shims(&self, env_file: Option<&Path>) -> Result<Output, Box<dyn Error>> {
-        self.shims_with(env_file, GitSettings::SESSION.env())
+    /// `co shims` from the copy at `start`, or outside a session's start, in a session given co's git settings.
+    fn shims(&self, start: Option<&Start>) -> Result<Output, Box<dyn Error>> {
+        self.shims_with(start, GitSettings::SESSION.env())
     }
 
     /// `co shims` from the copy, in a session given `git` and no other git variable.
     fn shims_with(
         &self,
-        env_file: Option<&Path>,
+        start: Option<&Start>,
         git: BTreeMap<String, String>,
     ) -> Result<Output, Box<dyn Error>> {
         let mut command = Command::new(self.checkout.join("bin/co-test"));
@@ -201,26 +211,77 @@ impl Copied {
             command.env_remove(name);
         }
         command.envs(git);
-        if let Some(env_file) = env_file {
-            command.env(ENV_FILE, env_file);
+        if let Some(start) = start {
+            command
+                .env(ENV_FILE, &start.file)
+                .env("HOME", start.home.path())
+                .env("CO_STORE", &start.store);
         }
         Ok(command.output()?)
     }
 }
 
-/// Python's `shims` in bin/co: a SessionStart appends the line that puts the checkout's bin/shims first on PATH, its
+/// A session's start under a home of its own: the file Claude Code names to a hook, and the store whose daemon it asks.
+struct Start {
+    home: tempfile::TempDir,
+    store: PathBuf,
+    file: PathBuf,
+}
+
+impl Start {
+    fn new() -> Result<Start, Box<dyn Error>> {
+        let home = short_home();
+        let folder = Home::at(home.path()).claude_session_env().join("c-1");
+        fs::create_dir_all(&folder)?;
+        let store = home.path().join("tasks");
+        fs::create_dir(&store)?;
+        Ok(Start {
+            file: folder.join("sessionstart-hook-1.sh"),
+            store,
+            home,
+        })
+    }
+
+    /// What the daemon of `checkout` answers a start's asks with.
+    fn lines(&self, checkout: &Path) -> StartLines {
+        StartLines {
+            home: Home::at(self.home.path()),
+            checkout: Checkout(checkout.to_owned()),
+        }
+    }
+
+    /// Listens as the store's daemon, and answers each ask with what `reply` says.
+    fn served(&self, mut reply: impl FnMut(StartAsk) -> Answer + Send + 'static) {
+        StandIn {
+            home: self.home.path(),
+            tasks: &self.store,
+        }
+        .serve(move |asked: Request<StartAsk>| reply(asked.ask));
+    }
+
+    /// The same with the daemon's own answers, for `checkout`.
+    fn served_for(&self, checkout: &Path) {
+        let lines = self.lines(checkout);
+        self.served(move |ask| match lines.serve(ask) {
+            Ok(()) => Answer::of(&()),
+            Err(why) => Answer::refused(&why.to_string()),
+        });
+    }
+}
+
+/// A SessionStart has the daemon append the line that puts the checkout's bin/shims first on PATH, its
 /// path single-quoted for the shell; the next start of the session leaves the file as it is.
 /// Break: write the path unquoted; the shell splits it at the space.
 /// Break: append a line the file holds; the second start repeats it.
 #[test]
 fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<dyn Error>>
 {
-    let sourced = tempfile::tempdir()?;
-    let env_file = sourced.path().join("env.sh");
-    fs::write(&env_file, "export EARLIER=1\n")?;
     let copied = Copied::new()?;
+    let start = Start::new()?;
+    start.served_for(&copied.checkout);
+    fs::write(&start.file, "export EARLIER=1\n")?;
     for _ in 0..2 {
-        let out = copied.shims(Some(&env_file))?;
+        let out = copied.shims(Some(&start))?;
         assert_eq!(
             out.status.code(),
             Some(0),
@@ -232,14 +293,14 @@ fn a_session_start_puts_the_checkout_s_shims_first_on_path() -> Result<(), Box<d
     let shims = copied.checkout.join("bin/shims");
     let quoted = shims.display().to_string().replace('\'', "'\\''");
     assert_eq!(
-        fs::read_to_string(&env_file)?,
+        fs::read_to_string(&start.file)?,
         format!("export EARLIER=1\nexport PATH='{quoted}':\"$PATH\"\n")
     );
     let path = Command::new("sh")
         .arg("-c")
         .arg(". \"$1\" && printf %s \"$PATH\"")
         .arg("sh")
-        .arg(&env_file)
+        .arg(&start.file)
         .output()?;
     let path = String::from_utf8(path.stdout)?;
     assert!(path.starts_with(&format!("{}:", shims.display())), "{path}");
@@ -254,8 +315,9 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     let copied = Copied::new()?;
     let builds = copied.checkout.join("bin/builds");
     fs::create_dir(&builds)?;
-    let env_file = copied.checkout.join("env");
-    let out = copied.shims(Some(&env_file))?;
+    let start = Start::new()?;
+    start.served_for(&copied.checkout);
+    let out = copied.shims(Some(&start))?;
     assert_eq!(
         out.status.code(),
         Some(0),
@@ -265,13 +327,104 @@ fn a_session_start_puts_the_stand_ins_of_the_builds_on_path() -> Result<(), Box<
     let quoted = |folder: &Path| folder.display().to_string().replace('\'', "'\\''");
     let shims = copied.checkout.join("bin/shims");
     assert_eq!(
-        fs::read_to_string(&env_file)?,
+        fs::read_to_string(&start.file)?,
         format!(
             "export PATH='{}':'{}':\"$PATH\"\n",
             quoted(&shims),
             quoted(&builds)
         )
     );
+    Ok(())
+}
+
+/// The hook writes nothing itself, whatever its daemon does, and says when PATH stays as it is and why.
+/// Break: append the line in the hook; the file is made.
+/// Break: drop the daemon's error; the session hears nothing.
+#[test]
+fn a_session_start_leaves_its_file_to_the_daemon() -> Result<(), Box<dyn Error>> {
+    let copied = Copied::new()?;
+    let unwritten = |start: &Start| -> Result<String, Box<dyn Error>> {
+        let out = copied.shims(Some(start))?;
+        assert_eq!(out.status.code(), Some(0));
+        assert!(!start.file.exists());
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    let stays = |why: &str| {
+        format!(
+            "co shims: PATH stays as it is, so git and gh are not the company's in this session: {why}\n"
+        )
+    };
+    let idle = Start::new()?;
+    idle.served(|_| Answer::of(&()));
+    assert_eq!(unwritten(&idle)?, "");
+    assert_eq!(unwritten(&Start::new()?)?, stays("co daemon not answering"));
+    let refusing = Start::new()?;
+    refusing.served(|_| Answer::refused("no room"));
+    assert_eq!(unwritten(&refusing)?, stays("no room"));
+    Ok(())
+}
+
+/// The daemon writes only into a file that Claude Code names to a hook, and through no link.
+/// Break: take any path below the sessions' folder, or any at all; follow a link.
+#[test]
+fn the_daemon_writes_a_start_s_line_into_no_other_file() -> Result<(), Box<dyn Error>> {
+    let start = Start::new()?;
+    let checkout = Copied::new()?.checkout;
+    let lines = start.lines(&checkout);
+    let asks = |file: &Path| {
+        lines.serve(StartAsk {
+            file: file.to_owned(),
+            line: StartLine::Nonomatch,
+        })
+    };
+    let session = start.file.parent().ok_or("a folder")?.to_owned();
+    let sessions = session.parent().ok_or("a folder")?.to_owned();
+    fs::create_dir(session.join("deeper"))?;
+    for other in [
+        start.home.path().join(".zshrc"),
+        sessions.join("sessionstart-hook-1.sh"),
+        session.join("deeper/sessionstart-hook-1.sh"),
+        session.join("../../sessionstart-hook-1.sh"),
+        session.join("starter.sh"),
+        session.join("sessionstart-hook-1.sh.bak"),
+        session.join("sessionstart-hook-01.sh"),
+        session.join("sessionstart-hook-+1.sh"),
+        session.join("sessionstart-hook-256.sh"),
+        PathBuf::from("sessionstart-hook-1.sh"),
+    ] {
+        let said = asks(&other);
+        assert!(
+            matches!(&said, Err(NoLine::NoStart { file, .. }) if *file == other),
+            "{}: {said:?}",
+            other.display()
+        );
+        assert!(!other.exists(), "{}", other.display());
+    }
+
+    let outside = start.home.path().join("outside");
+    fs::create_dir(&outside)?;
+    let led = outside.join("sessionstart-hook-1.sh");
+    fs::write(&led, "")?;
+    symlink(&led, &start.file)?;
+    symlink(&outside, sessions.join("c-2"))?;
+    for link in [
+        start.file,
+        sessions.join("c-2/sessionstart-hook-1.sh"),
+        sessions.join("c-none/sessionstart-hook-1.sh"),
+    ] {
+        let said = asks(&link);
+        assert!(
+            matches!(said, Err(NoLine::Unwritten { .. })),
+            "{}: {said:?}",
+            link.display()
+        );
+    }
+    assert_eq!(fs::read_to_string(&led)?, "");
+    assert!(!sessions.join("c-none").exists());
+
+    let plain = session.join("sessionstart-hook-2.sh");
+    asks(&plain)?;
+    assert_eq!(fs::read_to_string(&plain)?, "setopt nonomatch\n");
     Ok(())
 }
 
@@ -668,8 +821,9 @@ fn a_checkout_without_shims_leaves_path_and_says_what_belongs_there()
     let copied = Copied::new()?;
     let shims = copied.checkout.join("bin/shims");
     fs::remove_dir(&shims)?;
-    let env_file = copied.checkout.join("env");
-    let out = copied.shims(Some(&env_file))?;
+    let start = Start::new()?;
+    start.served_for(&copied.checkout);
+    let out = copied.shims(Some(&start))?;
     assert_eq!(out.status.code(), Some(0));
     let said = String::from_utf8(out.stdout)?;
     assert!(
@@ -679,7 +833,7 @@ fn a_checkout_without_shims_leaves_path_and_says_what_belongs_there()
         )) && said.contains("co gh-app gh"),
         "{said}"
     );
-    assert!(!env_file.exists());
+    assert!(!start.file.exists());
     Ok(())
 }
 

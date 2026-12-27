@@ -59,6 +59,8 @@ use co_core::{
     Refusal,
     Sha,
     company::{
+        APP_LOGIN,
+        BOT_LOGIN,
         PROGRAM_REPOSITORY,
         Settings,
     },
@@ -71,7 +73,10 @@ use co_core::{
 };
 use co_fixtures::{
     Program as _,
-    github::Repo,
+    github::{
+        self,
+        Repo,
+    },
     staff::hired,
     store::{
         GitStore,
@@ -543,6 +548,52 @@ fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
     assert!(
         fault.contains("prints it: SessionStart for startup: "),
         "{fault}"
+    );
+    Ok(())
+}
+
+/// Break: ask for the window alone, and the size of a role holds for nobody.
+#[test]
+fn the_sizes_at_which_conversations_are_compacted_need_their_variable_and_hook() -> Outcome
+{
+    let checkout = Checkout::open()?;
+    let (roles, settings) = (
+        checkout.0.path().join("build/roles.toml"),
+        checkout.0.path().join(".claude/settings.json"),
+    );
+    let named = fs::read_to_string(&roles)?
+        .replacen("[common]\n", "[common]\ncompact_at = 400000\n", 1)
+        .replacen(
+            "[role.manager]\n",
+            "[role.manager]\ncompact_at = 600000\n",
+            1,
+        );
+    fs::write(&roles, named)?;
+    let faults = checkout.faults()?.join("\n");
+    for told in [
+        "`env` lacks `CLAUDE_CODE_AUTO_COMPACT_WINDOW` = \"400000\"",
+        "prints it: PreCompact for auto: ",
+    ] {
+        assert!(faults.contains(told), "{told}: {faults}");
+    }
+    let text = fs::read_to_string(&settings)?
+        .replacen(
+            "{",
+            r#"{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"},"#,
+            1,
+        )
+        .replacen(
+            r#""Stop": ["#,
+            r#""PreCompact": [{"matcher": "auto", "hooks": [{"type": "command", "timeout": 10,
+                "command": "\"$HOME/your-company/bin/co\" hook compact || true"}]}], "Stop": ["#,
+            1,
+        );
+    fs::write(&settings, text)?;
+    assert_eq!(checkout.faults()?, Vec::<String>::new());
+    let said = checkout.said()?;
+    assert!(
+        said.contains("compacted at 400000 tokens, those of role manager at 600000"),
+        "{said}"
     );
     Ok(())
 }
@@ -1348,6 +1399,39 @@ fn the_app_s_settings_beside_the_program_name_an_app() -> Outcome {
     Ok(())
 }
 
+/// A company without GitHub's App, launchd jobs or a board leaves their tables out. Break: make any of the three a table
+/// that every file holds, and the program refuses to start.
+#[test]
+fn settings_without_the_app_launchd_or_the_board_serve_a_company() -> Outcome {
+    let mut short = settings("office");
+    for table in [
+        "[app]\nlogin = \"lin-app\"\nsince = 2026-01-01T00:00:00Z\n\n",
+        "[launchd]\nprefix = \"org.lin\"\n\n",
+        "[board]\naccounts = [\"lin\"]\nfixtures = []\n\n",
+    ] {
+        assert!(short.contains(table), "the settings hold {table}");
+        short = short.replace(table, "");
+    }
+
+    let ran = Installed::with(&short)?.hooks()?;
+
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let out = String::from_utf8(ran.stdout)?;
+    assert!(out.contains("$HOME/office/bin/co"), "{out}");
+    Ok(())
+}
+
+/// The tests' App is the sample's. Break: rename the App of the sample's settings alone.
+#[test]
+fn the_tests_app_is_the_one_the_sample_names() {
+    assert_eq!(APP_LOGIN.get(), Some(github::APP_LOGIN));
+    assert_eq!(BOT_LOGIN.get(), Some(github::BOT_LOGIN));
+}
+
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a
 /// program `co update` named alone, and one called `co` serves it.
 #[test]
@@ -1767,21 +1851,25 @@ fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() 
     let co = |act: &str| -> Result<(Option<i32>, String), Box<dyn Error>> {
         let ran = installed
             .typed()?
-            .args(["lock", act])
+            .arg("lock")
+            .args(act.split(' '))
             .env("HOME", home.path())
             .output()?;
         let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
         Ok((ran.status.code(), said))
     };
-    let none = "nothing in the closed places reads under the lock\n".to_owned();
-    assert_eq!(co("check")?, (Some(0), none));
+    let (code, said) = co("check")?;
+    let none = "nothing in the closed places reads under the lock\n";
+    assert!(said.starts_with(none), "{said}");
+    // The jobs of the Mac that the tests run on are counted too.
+    assert!(cfg!(target_os = "macos") || code == Some(0), "{said}");
 
     fs::hard_link(shut.join("word"), home.path().join("copy"))?;
     symlink("/", shut.join("out"))?;
     let found = |said: &str| {
         said.contains("word has a second name") && said.contains("out leads out of it")
     };
-    let (code, said) = co("check")?;
+    let (code, said) = co("check --paths")?;
     assert!(code == Some(3) && found(&said), "{code:?}: {said}");
     co("off")?;
     let (code, said) = co("on")?;
@@ -1821,7 +1909,7 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
     };
     let check = || -> Result<(Option<i32>, String), Box<dyn Error>> {
         let mut co = installed.typed()?;
-        co.args(["lock", "check"])
+        co.args(["lock", "check", "--paths"])
             .env("HOME", &folder)
             .env("CO_STORE", &tasks);
         let ran = co.output()?;
@@ -1836,10 +1924,12 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
              reads there; the daemon walks each hour\n"
         )
     };
-    assert_eq!(check()?, (Some(3), unsought(2)));
+    let (code, said) = check()?;
+    assert!(code == Some(3) && said.starts_with(&unsought(2)), "{said}");
     let now = Timestamp::now();
     walk(now - SignedDuration::from_hours(3))?;
-    assert_eq!(check()?, (Some(3), unsought(2)));
+    let (code, said) = check()?;
+    assert!(code == Some(3) && said.starts_with(&unsought(2)), "{said}");
     let narrow = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
     fs::write(main.join(".claude/settings.json"), narrow)?;
     walk(now)?;
@@ -1852,21 +1942,23 @@ fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
         "3 closed at any depth, by the walk at {}; 2 of them in members' work folders\n",
         now.strftime("%H:%M UTC")
     );
+    let (_, said) = check()?;
     let none = format!("{count}nothing in the closed places reads under the lock\n");
-    assert_eq!(check()?, (Some(0), none));
+    assert!(said.starts_with(&none), "{said}");
 
     fs::hard_link(folder.join("all/a/b/secret"), folder.join("copy"))?;
     let (code, said) = check()?;
     assert!(
         code == Some(3)
             && said.contains("secret has a second name")
-            && said.ends_with(&count),
+            && said.contains(&count),
         "{code:?}: {said}"
     );
     Ok(())
 }
 
-/// Breaks, each in turn: let every member look; let none; or name a place to a member as the lock is laid or switched on.
+/// Breaks, each in turn: let every member look; let none; name a place to a member as the lock is laid or switched on, or to
+/// a lead who did not ask for the paths.
 #[test]
 fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
     let home = tempfile::tempdir()?;
@@ -1876,8 +1968,11 @@ fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
     let installed = Installed::with(&settings("office"))?;
     let build = installed.0.path().join("build");
     fs::create_dir(&build)?;
-    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\n";
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/shut\"]\nkept = [\"~/kept\"]\n";
     fs::write(build.join("shell.toml"), table)?;
+    fs::create_dir(home.path().join("kept"))?;
+    fs::write(home.path().join("kept/word"), "made up")?;
+    fs::hard_link(home.path().join("kept/word"), home.path().join("copy"))?;
     Origin::git(installed.0.path(), &["init", "--quiet"])?;
     let tasks = tempfile::tempdir()?;
     let staff = tasks.path().join(FOLDER);
@@ -1907,8 +2002,20 @@ fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
     let lay = ["settings", "lay", "--lock"];
 
     for lead in ["team-lead", "manager"] {
+        let (code, said) = co(lead, &["lock", "check", "--paths"])?;
+        assert!(
+            code == Some(3) && named(&said) && said.contains("kept/word: has a name"),
+            "{lead}, {code:?}: {said}"
+        );
         let (code, said) = co(lead, &["lock", "check"])?;
-        assert!(code == Some(3) && named(&said), "{lead}, {code:?}: {said}");
+        assert!(
+            code == Some(3)
+                && said.contains("1 way into closed places")
+                && said.contains("have a name outside those places: 1\n")
+                && !said.contains(&*home.path().to_string_lossy()),
+            "{lead}, {code:?}: {said}"
+        );
+        assert_eq!(co(lead, &["lock", "off", "--paths"])?.0, Some(1), "{lead}");
         assert!(
             named(&co(lead, &["lock", "on"])?.1) && named(&co(lead, &lay)?.1),
             "{lead}"

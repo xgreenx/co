@@ -121,13 +121,13 @@ impl Clone {
         };
         folder.append(task, &session("local_manager"), second.into(), None)?;
         let row = PrRow {
-            url: pr(),
+            url: pr().into(),
             row: "Lock".to_owned(),
             beside: Vec::new(),
         };
         folder.append(task, &session("local_developer"), row.into(), None)?;
         let look = PrLook {
-            url: pr(),
+            url: pr().into(),
             row: "Lock".to_owned(),
             how: "shop lock --show".to_owned(),
             shows: "one key".to_owned(),

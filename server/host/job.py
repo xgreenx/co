@@ -4,6 +4,9 @@ The files are the commit's tar. An order with `"send": "diff"` first hears `base
 made from, or `base none`; then a line `diff` or `tar` comes, and the files of that kind: `git diff --binary --full-index`
 of that commit against the job's, or the tar.
 
+A public project without a recipe has an image for each set of packages that its files name, so its files come first. Each
+of its jobs says to stranger.py which one it needs; where that is not there yet, the job is refused.
+
 `started <number> <word>`, the log, then `ended <word> <exit code> <seconds>`. No first line: nothing ran. No last line with
 the first line's word: the result is unknown, whatever the log says of itself; the machine never sees the word. systemd starts this as a user made for this one connection and removes its files afterwards.
 """
@@ -12,13 +15,20 @@ import os
 import re
 import secrets
 import select
+import socket
 import sys
+import tarfile
 import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from machine import BROKE, JOB, Machine, folder, used
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "guest"))
+import locks  # noqa: E402
+from machine import BROKE, JOB, Machine, folder, used  # noqa: E402
+from stranger import Asked  # noqa: E402
 
 IMAGES = Path("/var/lib/build-server/images")
+ASKS = "/run/build-stranger.sock"
 LINE_LIMIT = 32_768
 FILES_LIMIT = 200_000_000
 
@@ -27,14 +37,24 @@ class Refused(Exception):
     pass
 
 
-def order(line: bytes) -> tuple[Path, list[str], bool]:
-    """The image, the command, and whether the caller asks for the image's base before it sends the files."""
+@dataclass(frozen=True)
+class Order:
+    repository: str
+    commit: str
+    command: list[str]
+    # Whether the caller asks for the image's base before it sends the files.
+    asks: bool
+    # The repository's own image; none where it has no recipe.
+    image: Path | None
+
+
+def order(line: bytes) -> Order:
     try:
         said = json.loads(line)
         repository, commit, command = said["repository"], said["commit"], said["command"]
     except (ValueError, KeyError, TypeError) as error:
         raise Refused("the first line is no order") from error
-    if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_-]+", repository):
+    if not isinstance(repository, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}", repository):
         raise Refused("no such repository")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise Refused("no commit")
@@ -43,13 +63,39 @@ def order(line: bytes) -> tuple[Path, list[str], bool]:
     sends = said.get("send", "tar")
     if sends not in ("tar", "diff"):
         raise Refused("no such way of sending")
-    # GitHub reads a repository's name in any case, and so does the queue.
-    named = {str(image.relative_to(IMAGES)).lower(): image for image in IMAGES.glob("*/*.qcow2")}
+    # GitHub reads a repository's name in any case, and so does the queue. A link names the image that stands.
+    named = {str(image.relative_to(IMAGES)).lower(): image for image in IMAGES.glob("*/*.qcow2") if image.is_symlink()}
     image = named.get(f"{repository}.qcow2".lower())
-    if not image:
-        raise Refused("this repository has no image here")
     # The image that a new one may replace meanwhile: the base told is the one the machine starts from.
-    return image.resolve(strict=True), command, sends == "diff"
+    return Order(repository, commit, command, sends == "diff", image and image.resolve(strict=True))
+
+
+def stranger(asked: Order, files: Path) -> Path:
+    """The image for the packages that `files`, a tar, names. stranger.py hears of each job: it marks the image as used, or
+    makes it."""
+    try:
+        with files.open("rb") as tar:
+            wanted = Asked(asked.repository, asked.commit, locks.of_tar(tar))
+    except (tarfile.TarError, ValueError) as error:
+        raise Refused("the files are no whole tar") from error
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as asks:
+        asks.setblocking(False)
+        heard = True
+        try:
+            asks.sendto(json.dumps(asdict(wanted)).encode(), ASKS)
+        except BlockingIOError:
+            # Many are asked for already: a later job asks again.
+            pass
+        except OSError as error:
+            heard = False
+            print(f"no image can be asked for: {type(error).__name__}: {error}", file=sys.stderr)
+    if wanted.image.exists():
+        return wanted.image
+    if wanted.failed.exists():
+        raise Refused("no image could be made for this project's packages, and none is tried again within a day")
+    if not heard:
+        raise Refused("this project has no image here, and none can be asked for")
+    raise Refused("this project has no image here yet: one is asked for, and a later run finds it once it is made")
 
 
 def base(image: Path) -> str:
@@ -79,6 +125,14 @@ def files(source):
         raise Refused("no files came")
 
 
+def again(came: Path):
+    """The files that lie in `came`, which goes once they are read."""
+    with came.open("rb") as tar:
+        came.unlink()
+        while piece := tar.read(1 << 20):
+            yield piece
+
+
 def main() -> int:
     source, out = sys.stdin.buffer, sys.stdout.fileno()
     hangup = select.poll()
@@ -90,16 +144,25 @@ def main() -> int:
 
     began, word = time.monotonic(), secrets.token_hex(16)
     try:
-        image, command, asks = order(source.readline(LINE_LIMIT))
-        sent = "tar"
-        if asks:
-            write(f"base {base(image)}\n".encode())
+        asked = order(source.readline(LINE_LIMIT))
+        image, command, sent = asked.image, asked.command, "tar"
+        if asked.asks:
+            write(f"base {base(image) if image else 'none'}\n".encode())
             sent = kind(source.readline(LINE_LIMIT))
         with folder() as place:
+            pieces = files(source)
+            if not image:
+                if sent != "tar":
+                    raise Refused("a difference needs an image")
+                came = Path(place) / "files"
+                with came.open("wb") as tar:
+                    tar.writelines(pieces)
+                image = stranger(asked, came)
+                pieces = again(came)
             write(f"started {os.getpid()} {word}\n".encode())
             try:
                 code = Machine(Path(place), JOB, ["-nic", "none"]).run(
-                    image, command, files(source), write, lambda: bool(hangup.poll(0)), kind=sent,
+                    image, command, pieces, write, lambda: bool(hangup.poll(0)), kind=sent,
                 )
             finally:
                 print(f"{used()}, {image.stem}, {json.dumps(command[0][:20])}", file=sys.stderr)

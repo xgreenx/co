@@ -3,6 +3,7 @@
 //! their own, beside this folder: they take its lock without waiting, and a child another test starts holds a copy of
 //! that lock's file until it execs.
 
+mod alone;
 mod back;
 mod beside;
 mod board;
@@ -30,6 +31,7 @@ mod query;
 mod queue;
 mod recalls;
 mod renamed;
+mod repository;
 mod roster;
 mod settings;
 mod shares;

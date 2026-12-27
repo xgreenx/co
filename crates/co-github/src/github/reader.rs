@@ -10,6 +10,12 @@ use crate::github::{
 pub trait ReadTokens: Send + Sync {
     /// A token that reads the repositories of `account`; none where the App reads none of them.
     fn token(&self, account: &str) -> Option<String>;
+
+    /// Whether the repositories of `account` may be copied whole: those that the App reads, and in a company without an App
+    /// each that is asked for.
+    fn copies(&self, account: &str) -> bool {
+        self.token(account).is_some()
+    }
 }
 
 /// Who may read a query's whole answer.

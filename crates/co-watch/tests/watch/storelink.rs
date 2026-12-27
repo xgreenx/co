@@ -117,6 +117,34 @@ fn a_lost_link_is_told_once_and_the_next_loss_again() {
     }
 }
 
+/// A store that had a repository of its own lost with it what nobody published, so the way to mend a link is no help.
+/// Break: say of it what is said of a lost link.
+#[test]
+fn a_lost_repository_is_told_with_the_way_back_of_its_own() {
+    let linked = Linked::open();
+    linked.store.own_repository().expect("the move");
+    let (mut duty, mut kept) = (linked.duty(), StoreLinkTold::default());
+    let mut pass = || duty.pass(&mut kept, Timestamp::UNIX_EPOCH).expect("a pass");
+    assert_eq!(pass(), []);
+    let own = linked.main.join(".tasks/.git");
+    fs::rename(&own, linked.aside()).expect("the repository goes");
+
+    let tells = pass();
+
+    assert_eq!(tells.len(), 2);
+    for tell in tells {
+        assert!(tell.text.contains("never delete it"), "{}", tell.text);
+        assert!(tell.text.contains("refs/co/tasks-moved"), "{}", tell.text);
+        assert!(
+            !tell.text.contains("Nothing committed is lost"),
+            "{}",
+            tell.text
+        );
+    }
+    fs::rename(linked.aside(), &own).expect("the repository is back");
+    assert_eq!(pass(), []);
+}
+
 /// The duty, with each of its passes said on a channel.
 struct Said {
     duty: StoreLink,

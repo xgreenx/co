@@ -647,6 +647,28 @@ fn a_push_from_the_company_s_checkout_goes_to_its_repository_alone() -> Outcome 
     Ok(())
 }
 
+/// A task store with a repository of its own, in the checkout's `.tasks`, is held as the checkout is; a repository beside
+/// it is not. Break: compare with the checkout's git folder alone.
+#[test]
+fn a_store_with_its_own_repository_is_held_as_the_checkout() -> Outcome {
+    let office = Office::open()?;
+    let elsewhere = office.path("elsewhere.git").display().to_string();
+    for folder in ["main/.tasks", "main/other"] {
+        let made = office
+            .command("git", ".", &["clone", "-q", "clone", folder])
+            .output()?;
+        assert!(made.status.success(), "{folder}");
+    }
+    let push = ["push", "-q", &elsewhere, "HEAD:refs/heads/new"];
+    let set = ["config", "user.name", "Al"];
+    assert!(office.refused("main/.tasks", &push)?.is_some());
+    assert!(office.refused("main/.tasks", &set)?.is_some());
+    assert_eq!(office.arrived()?, "");
+    assert_eq!(office.refused("main/other", &set)?, None);
+    assert_eq!(office.refused("main/other", &push)?, None);
+    Ok(())
+}
+
 /// The hook lets a push go to the company's repository, as GitHub's address may be written, and to no other. Break:
 /// compare the beginning alone.
 #[test]

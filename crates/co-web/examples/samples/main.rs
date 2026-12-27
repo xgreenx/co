@@ -126,7 +126,6 @@ use co_page::{
     deploys::DeploysRoute,
     disk::DiskRoute,
     follow::FollowRoute,
-    gripes::GripesRoute,
     history::HistoryRoute,
     look::LookRoute,
     members::{
@@ -138,9 +137,7 @@ use co_page::{
     notes::{
         Learned,
         LiveNotes,
-        NotesRoute,
     },
-    roles::RolesRoute,
     rows::{
         Rows,
         RowsRoute,
@@ -151,14 +148,12 @@ use co_page::{
     switches::{
         Switched,
         Switches,
-        SwitchesRoute,
     },
     talk::TalkRoute,
     tasks::{
         OpenTasks,
         Standing,
     },
-    wishes::WishesRoute,
 };
 use co_shown::{
     PageList,
@@ -214,32 +209,24 @@ fn main() -> Outcome<ExitCode> {
     let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
     let (disk, waits) = (disk::sample()?, waits::sample()?);
-    // Each reading of the notes writes their showings, so they are read once.
-    let learned = company.learned()?;
     let changes = stream::sample(stream::Sampled {
         crew: company.crew(&room)?,
         open: company.standing(&room)?,
         waits,
         disk: disk.clone(),
-        learned: learned.clone(),
+        learned: company.learned()?,
         switches: empty.switches()?,
     })?;
     let mut stale = false;
     let answers = [
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
-        (GripesRoute::NAME, json(&gripes::sample()?)?),
-        (NotesRoute::NAME, json(&learned)?),
         (DayRoute::NAME, json(&day::sample()?)?),
         (HistoryRoute::NAME, json(&history::sample()?)?),
         (TalkRoute::NAME, json(&talk::sample()?)?),
-        (WishesRoute::NAME, json(&wishes::sample()?)?),
-        (TrafficRoute::NAME, json(&traffic::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
         (DiskRoute::NAME, json(&disk)?),
-        (RolesRoute::NAME, json(&roles::sample()?)?),
         (VersionsRoute::NAME, json(&versions::sample()?)?),
-        (SwitchesRoute::NAME, json(&empty.switches()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
@@ -691,7 +678,7 @@ impl Company {
         approved: bool,
     ) -> Outcome {
         let link = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;

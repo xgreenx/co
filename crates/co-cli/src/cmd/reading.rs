@@ -64,4 +64,8 @@ impl ReadTokens for AppReads {
                 None
             })
     }
+
+    fn copies(&self, account: &str) -> bool {
+        !AppConfig::named(&self.build) || self.token(account).is_some()
+    }
 }

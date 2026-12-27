@@ -583,7 +583,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let part = pr!(10);
     let another = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: pull(part),
+        url: pull(part).into(),
         author: String::new(),
     };
     desk.write_to(&another, "manager", linked)?;

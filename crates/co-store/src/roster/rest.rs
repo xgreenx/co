@@ -1,0 +1,90 @@
+//! Members put to rest: `co` offers them no work until somebody calls them by name.
+
+use std::fmt;
+
+use co_core::{
+    At,
+    Refusal,
+};
+use jiff::Timestamp;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use super::{
+    Change,
+    Roster,
+};
+
+/// A member put to rest: it gets no look, no free row, no call for a review and no reminder of a later look. A message
+/// to it by name still reaches it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rest {
+    /// Since when.
+    pub at: At,
+    /// The member's name.
+    pub name: String,
+    /// The session of the lead or manager who said so.
+    pub by: String,
+    /// Why.
+    pub why: String,
+}
+
+/// The end of a member's rest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestEnd {
+    /// When.
+    pub at: At,
+    /// The member's name.
+    pub name: String,
+    /// The session of the lead or manager who called it.
+    pub by: String,
+}
+
+impl fmt::Display for Rest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "at rest since {} ({})", self.at, self.why)
+    }
+}
+
+impl Roster {
+    /// The rest that the member `name` was put to; none while it takes work.
+    pub fn rest_of(&self, name: &str) -> Option<&Rest> {
+        self.rests.get(name)
+    }
+
+    /// The line at `now` by which `by` puts the member `name` to rest.
+    pub fn put_to_rest(
+        &self,
+        name: &str,
+        by: &str,
+        why: &str,
+        now: Timestamp,
+    ) -> Result<Change, Refusal> {
+        let member = self.on_staff(name)?;
+        let why = why.trim();
+        if why.is_empty() {
+            return Err(Refusal::new("--because: say why the member rests"));
+        }
+        Ok(Change::Rest(Rest {
+            at: At::exact(now),
+            name: member.name.clone(),
+            by: by.to_owned(),
+            why: why.to_owned(),
+        }))
+    }
+
+    /// The line at `now` by which `by` ends the rest of the member `name`.
+    pub fn call(&self, name: &str, by: &str, now: Timestamp) -> Result<Change, Refusal> {
+        let member = self.on_staff(name)?;
+        if self.rest_of(name).is_none() {
+            return Err(Refusal::new(format!("{name} is not at rest")));
+        }
+        Ok(Change::RestEnd(RestEnd {
+            at: At::exact(now),
+            name: member.name.clone(),
+            by: by.to_owned(),
+        }))
+    }
+}

@@ -2,7 +2,7 @@
 files='[{"filename":"trial.md","status":"added","additions":1,"deletions":0,"changes":1,"patch":"@@ -0,0 +1 @@\n+trial"}]'
 case "$*" in
 "pr view "*)
-  printf '{"author":{"is_bot":false,"login":"trial-b"},"baseRefName":"main","baseRefOid":"%s","changedFiles":1,' "$base"
+  printf '{"author":{"is_bot":true,"login":"app/trial"},"baseRefName":"main","baseRefOid":"%s","changedFiles":1,' "$base"
   printf '"headRefName":"trial","headRefOid":"%s","state":"OPEN","url":"%s"}\n' "$head" "$link"
   ;;
 "api repos/trial/trial/compare/"*)

@@ -174,7 +174,7 @@ impl Links for Task {
                 && self.prs.contains_key(&settled.body.url)
         });
         merged
-            .map(|settled| (settled.body.url.clone(), settled.at))
+            .filter_map(|end| Some((end.body.url.pull_request()?.clone(), end.at)))
             .collect()
     }
 }

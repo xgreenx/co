@@ -19,9 +19,11 @@ use co_github::{
 };
 use co_run::{
     Ci,
+    Host,
     Hosted,
     HostedEnd,
     NamedTests,
+    Whole,
 };
 
 use crate::{
@@ -127,29 +129,37 @@ impl fmt::Display for Ended<'_> {
 }
 
 impl Said {
-    /// What the log of the job `tests` of `run` says of those that `named` picks.
+    /// What the logs of the jobs `tests` of `run`, which share its tests, say of those that `named` picks.
     fn listed(
         run: RunRef,
-        tests: &JobAttempt,
+        tests: &[&JobAttempt],
         named: &NamedTests,
         github: &dyn GitHub,
     ) -> Result<Said, GitHubError> {
-        let failed = match tests.conclusion {
-            None => return Ok(Said::Going(run)),
-            Some(Conclusion::Success) => false,
-            Some(Conclusion::Failure) => true,
-            Some(_) => return Ok(Said::Silent(run)),
-        };
-        let log = github.job_log(&run.repo, tests.id)?;
-        let Some(results) = JobLog(&log).results(named) else {
+        if tests.iter().any(|job| job.conclusion.is_none()) {
+            return Ok(Said::Going(run));
+        }
+        let failed: Vec<String> = tests
+            .iter()
+            .filter(|job| job.conclusion == Some(Conclusion::Failure))
+            .map(|job| job.name.clone())
+            .collect();
+        let passed = |job: &&&JobAttempt| job.conclusion == Some(Conclusion::Success);
+        if failed.len() + tests.iter().filter(passed).count() < tests.len() {
+            return Ok(Said::Silent(run));
+        }
+        // A test that `named` picks may stand in the log of any of them.
+        let mut logs = String::new();
+        for job in tests {
+            logs.push_str(&github.job_log(&run.repo, job.id)?);
+            logs.push('\n');
+        }
+        let Some(results) = JobLog(&logs).results(named) else {
             return Ok(Said::Silent(run));
         };
         // What failed may be a part of the crates that the log does not list, such as the tests in their texts.
-        if failed && results.failed.is_empty() && named.whole_crates() {
-            return Ok(Said::Red {
-                run,
-                jobs: vec![tests.name.clone()],
-            });
+        if !failed.is_empty() && results.failed.is_empty() && named.whole_crates() {
+            return Ok(Said::Red { run, jobs: failed });
         }
         Ok(Said::Answered(Answer {
             run,
@@ -180,7 +190,7 @@ impl Said {
             };
             let listing: Vec<_> = listing.collect();
             if let Some(tests) = listing.iter().rfind(|job| job.machine) {
-                return Said::listed(run, tests, &named, github);
+                return Said::listed(run, &[tests], &named, github);
             }
             if listing.iter().any(|job| job.conclusion.is_none()) {
                 return Ok(Said::Going(run));
@@ -192,11 +202,34 @@ impl Said {
         Ok(Said::Unseen)
     }
 
-    /// How a run on GitHub's Mac ended by it; none while more is to come.
-    pub fn ends(&self) -> Option<HostedEnd> {
+    /// What the jobs of `whole` say of every test, whose `commit` a branch of its own holds in `repo`.
+    pub fn of_whole(
+        whole: &Whole,
+        (repo, commit): (&Repo, &Sha),
+        command: &[String],
+        github: &dyn GitHub,
+    ) -> Result<Said, GitHubError> {
+        let Some(every) = NamedTests::every(command) else {
+            return Ok(Said::Unseen);
+        };
+        for run in github.head_runs(repo, commit)? {
+            let jobs = Jobs::of(github.job_attempts(repo, run.id)?);
+            if let Some(tests) = jobs.sharing(&whole.tests) {
+                let run = RunRef {
+                    repo: repo.clone(),
+                    id: run.id,
+                };
+                return Said::listed(run, &tests, &every, github);
+            }
+        }
+        Ok(Said::Unseen)
+    }
+
+    /// How a run on `host` ended by it; none while more is to come.
+    pub fn ends(&self, host: Host) -> Option<HostedEnd> {
         match self {
             Said::Answered(answer) => {
-                let mut says = format!("on GitHub's Mac, {}", answer.ended());
+                let mut says = format!("on {host}, {}", answer.ended());
                 if let Some(tests) = &answer.tests {
                     says.push_str(&format!("\n{tests}"));
                 }
@@ -205,12 +238,52 @@ impl Said {
                     says,
                 })
             }
-            Said::Red { run, .. } | Said::Silent(run) => Some(HostedEnd {
+            Said::Red { run, jobs } => Some(HostedEnd {
                 passed: false,
-                says: format!("on GitHub's Mac the tests gave no result: {run}"),
+                says: format!(
+                    "on {host} no test failed by its name, but {}: {run}",
+                    jobs.join(", ")
+                ),
+            }),
+            Said::Silent(run) => Some(HostedEnd {
+                passed: false,
+                says: format!("on {host} the tests gave no result: {run}"),
             }),
             Said::Going(_) | Said::Unseen => None,
         }
+    }
+}
+
+/// The newest try of each job of a workflow run, by its name.
+struct Jobs(BTreeMap<String, JobAttempt>);
+
+impl Jobs {
+    fn of(attempts: impl IntoIterator<Item = JobAttempt>) -> Jobs {
+        let mut jobs = BTreeMap::<String, JobAttempt>::new();
+        for job in attempts {
+            if jobs
+                .get(&job.name)
+                .is_none_or(|known| known.attempt < job.attempt)
+            {
+                jobs.insert(job.name.clone(), job);
+            }
+        }
+        Jobs(jobs)
+    }
+
+    /// The jobs that list the tests of `name`: the one of that name, or all of `<name>, 1 of 3` and so on. None where one
+    /// of them is not there.
+    fn sharing(&self, name: &str) -> Option<Vec<&JobAttempt>> {
+        if let Some(job) = self.0.get(name) {
+            return Some(vec![job]);
+        }
+        let of = self.0.keys().find_map(|job| {
+            let part = job.strip_prefix(name)?.strip_prefix(", 1 of ")?;
+            part.parse::<usize>().ok()
+        })?;
+        (1..=of)
+            .map(|part| self.0.get(&format!("{name}, {part} of {of}")))
+            .collect()
     }
 }
 
@@ -225,17 +298,9 @@ impl Asked<'_> {
             .collect();
         runs.sort_unstable_by(|a, b| b.cmp(a));
         for id in runs {
-            let mut jobs = BTreeMap::<String, JobAttempt>::new();
-            for job in github.job_attempts(self.repo, id)? {
-                if jobs
-                    .get(&job.name)
-                    .is_none_or(|known| known.attempt < job.attempt)
-                {
-                    jobs.insert(job.name.clone(), job);
-                }
-            }
+            let jobs = Jobs::of(github.job_attempts(self.repo, id)?);
             // A repository has other workflows, whose runs say nothing of its tests.
-            if jobs.contains_key(&self.ci.check) || self.tests(&jobs).is_some() {
+            if jobs.0.contains_key(&self.ci.check) || self.tests(&jobs).is_some() {
                 let run = RunRef {
                     repo: self.repo.clone(),
                     id,
@@ -246,21 +311,19 @@ impl Asked<'_> {
         Ok(Said::Unseen)
     }
 
-    /// The job that lists each test.
-    fn tests<'j>(
-        &self,
-        jobs: &'j BTreeMap<String, JobAttempt>,
-    ) -> Option<&'j JobAttempt> {
-        jobs.get(self.ci.tests.as_ref()?)
+    /// The jobs that list each test.
+    fn tests<'j>(&self, jobs: &'j Jobs) -> Option<Vec<&'j JobAttempt>> {
+        jobs.sharing(self.ci.tests.as_ref()?)
     }
 
     fn of(
         &self,
         run: RunRef,
-        jobs: &BTreeMap<String, JobAttempt>,
+        jobs: &Jobs,
         github: &dyn GitHub,
     ) -> Result<Said, GitHubError> {
         let check = jobs
+            .0
             .get(&self.ci.check)
             .and_then(|job| job.conclusion.as_ref());
         // The log alone tells a test that passed from one that no job ran. Where no job lists the tests, a command for
@@ -271,7 +334,7 @@ impl Asked<'_> {
             let Some(tests) = self.tests(jobs) else {
                 return Ok(Said::Silent(run));
             };
-            return Said::listed(run, tests, &named, github);
+            return Said::listed(run, &tests, &named, github);
         }
         if check == Some(&Conclusion::Success) {
             return Ok(Said::Answered(Answer { run, tests: None }));
@@ -280,6 +343,7 @@ impl Asked<'_> {
             return Ok(Said::Going(run));
         }
         let red = jobs
+            .0
             .values()
             .filter(|job| {
                 job.name != self.ci.check && job.conclusion == Some(Conclusion::Failure)

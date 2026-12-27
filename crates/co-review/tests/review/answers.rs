@@ -1130,7 +1130,7 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     let id = case.desk.id();
     let of_rows = |row: &str, beside: &[&str]| {
         let named = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: row.to_owned(),
             beside: beside.iter().map(|&row| row.to_owned()).collect(),
         };
@@ -1194,7 +1194,7 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
     assert_eq!(how("Door")?.as_deref(), Some("the door"));
 
     let closed = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Closed,
     };
     case.desk.write_as("local_developer", closed)?;
@@ -1213,7 +1213,7 @@ fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
     )?;
     case.link("developer", Some(&ANSWERS))?;
     let of_row = PrRow {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "Lock".to_owned(),
         beside: Vec::new(),
     };
@@ -1226,7 +1226,7 @@ fn nobody_is_asked_how_a_design_is_seen_live() -> Outcome {
     };
     assert!(stays()?.is_some(), "its work is there");
     let seat = PrTagged {
-        url: pull(URL),
+        url: pull(URL).into(),
         importance: "design:architect".to_owned(),
         groups: vec![vec!["architect".to_owned()]],
         holds: ScopePlaces::default(),
@@ -1823,7 +1823,7 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     case.link("developer", None)?;
     let is_for = |url: &str, row: &str, beside: &[&str]| -> Outcome {
         let named = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: beside.iter().map(|&row| row.to_owned()).collect(),
         };
@@ -1839,7 +1839,7 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let answers = |row: &str, pr: Option<&str>, object: &str| -> Outcome {
         let asked = ShapeAsked {
             row: row.to_owned(),
-            pr: pr.map(pull),
+            pr: pr.map(|pr| pull(pr).into()),
             answer: Some(format!("Another main object: {object}")),
             seconds: 90,
         };
@@ -2117,7 +2117,19 @@ fn the_changed_files_are_read_in_one_call() -> Outcome {
         .iter()
         .filter(|one| matches!(one, Asked::FileTexts(..)))
         .collect();
-    let paths = files.map(str::to_owned).to_vec();
+    // The manifests and libraries above them, which tell the sample's scope of libraries, come in the same call.
+    let telling = [
+        "Cargo.toml",
+        "src/Cargo.toml",
+        "src/lib.rs",
+        "src/src/lib.rs",
+    ];
+    let mut paths: Vec<String> = files
+        .iter()
+        .chain(&telling)
+        .map(|path| (*path).to_owned())
+        .collect();
+    paths.sort();
     assert_eq!(
         texts,
         [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]

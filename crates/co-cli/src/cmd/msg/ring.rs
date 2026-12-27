@@ -4,7 +4,10 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeSet,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
     fmt::Display,
     fs::{
         self,
@@ -80,6 +83,7 @@ use co_session::{
     conversation::Reads,
     cuts,
     session::SessionId,
+    transcript::Transcript,
 };
 use co_staff::{
     doorbell::Doorbell,
@@ -107,6 +111,7 @@ use co_store::{
 };
 use co_sys::FileLock;
 use co_watch::{
+    calls::KnowsSizes,
     ring::{
         Cuts,
         Ports,
@@ -128,6 +133,7 @@ use serde::Deserialize;
 use crate::{
     cmd::{
         counted::Counted,
+        hook::closed::SETTINGS,
         msg::ANSWER,
         update::Job,
     },
@@ -154,7 +160,9 @@ impl Ring {
             Job::Ring.begin(build);
         }
         let home = Home::of_env().map_err(|e| refused(&e))?;
-        let store = Arc::new(self.store(build)?);
+        let main = crate::Company::main_checkout_of(build);
+        let settings = main.as_ref().ok().map(|main| main.join(SETTINGS));
+        let store = Arc::new(self.store(build, main)?);
         let id = StoreId::of(store.root()).map_err(|e| refused(&e))?;
         let kind = match self.tasks {
             Some(_) => StoreKind::Copy(&home),
@@ -171,10 +179,13 @@ impl Ring {
             folder: Wakes::of(&home).0,
             home: home.clone(),
             build: build.clone(),
+            settings,
             servers,
             env: std::env::vars_os().collect(),
             deadline: WAKE_DEADLINE,
         };
+        let given = resume.settings.as_ref();
+        let given = given.map(|settings| settings.display().to_string());
         // One kept read of the store's tasks and roster serves the staff's questions and the cuts', each pass
         // reading again only the logs that changed.
         let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
@@ -207,6 +218,7 @@ impl Ring {
             .map_err(|e| refused(&e))?;
         tracing::info!(
             store = %store.root().display(),
+            settings = given,
             "co msg ring: ringing for the store's daemon"
         );
         // The ringing turns until the process ends, so the lock is never let go: it ends with the process.
@@ -214,16 +226,19 @@ impl Ring {
         ringing.run()
     }
 
-    /// The store in `--tasks`, else the company's, from the main checkout `build` lies in.
-    fn store(&self, build: &Build) -> Result<Store, Refusal> {
+    /// The store in `--tasks`, else the company's, from `main`, the main checkout `build` lies in.
+    fn store(
+        &self,
+        build: &Build,
+        main: Result<PathBuf, Refusal>,
+    ) -> Result<Store, Refusal> {
         if let Some(tasks) = &self.tasks {
             return Ok(Store::folder(tasks.clone()));
         }
         crate::Company::serves_one()?;
         let config =
             Config::load(build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
-        let main = crate::Company::main_checkout_of(build)?;
-        Ok(Store::company(&main, &config.approvals, System::default()))
+        Ok(Store::company(&main?, &config.approvals, System::default()))
     }
 
     /// `home`'s ring lock, held until the returned lock goes.
@@ -498,6 +513,27 @@ impl Machine {
         paths
     }
 
+    /// The tokens that the longest live conversation of `member` holds by `sessions`; none where none is known.
+    fn size(&self, member: &str, sessions: &Sessions) -> Option<u64> {
+        let conversations = sessions.conversations(member);
+        let ids = conversations.filter_map(|one| one.parse::<SessionId>().ok());
+        let sizes = ids.map(|conversation| {
+            let files = self.transcripts(&conversation).into_iter();
+            let read = files.filter_map(|path| {
+                Transcript::at(path.clone())
+                    .context()
+                    .inspect_err(|error| {
+                        tracing::warn!(path = %path.display(), %error, "co_cli::cmd::msg::ring: how long a conversation is was not read");
+                    })
+                    .ok()
+                    .flatten()
+            });
+            // One in which the model was not called yet is empty.
+            read.max().unwrap_or_default()
+        });
+        sizes.max()
+    }
+
     /// The first `cwd` the transcript at `path` records.
     fn first_cwd(path: &Path) -> io::Result<Option<String>> {
         for line in BufReader::new(File::open(path)?).lines() {
@@ -563,6 +599,21 @@ struct Unjudged;
 impl Cuts for Unjudged {
     fn cut(&self, _: &CompanySession) -> bool {
         true
+    }
+}
+
+impl KnowsSizes for Machine {
+    fn sizes(&self, members: &BTreeSet<&str>) -> HashMap<String, u64> {
+        let sessions = self
+            .records()
+            .inspect_err(|error| {
+                tracing::warn!(%error, "co_cli::cmd::msg::ring: no conversation's length is known");
+            })
+            .unwrap_or_default();
+        let sizes = members.iter().filter_map(|member| {
+            Some(((*member).to_owned(), self.size(member, &sessions)?))
+        });
+        sizes.collect()
     }
 }
 

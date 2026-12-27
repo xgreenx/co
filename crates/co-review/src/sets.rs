@@ -3,7 +3,10 @@
 //! reviewer about the whole by its role. Both are asked about what the change reaches: the author about ways without a
 //! test, a reviewer about traces.
 
-use std::collections::HashSet;
+use std::collections::{
+    BTreeSet,
+    HashSet,
+};
 
 use co_core::{
     Build,
@@ -31,6 +34,7 @@ use crate::{
         SetName,
         TouchedLine,
     },
+    design::DESIGNED,
     outside::{
         ChangedFile,
         Mode,
@@ -39,6 +43,7 @@ use crate::{
         QuestionName,
     },
     scope::{
+        HeadFiles,
         Scopes,
         Touched,
     },
@@ -491,11 +496,26 @@ impl Questions {
         })
     }
 
-    /// The lines that put the change of `files` in a scope.
-    pub(crate) fn touched(&self, files: &[ChangedFile<'_>]) -> Vec<Touched> {
+    /// The lines that put the change of `files` in a scope; `beside` holds the texts that [`Questions::telling`] names.
+    pub(crate) fn touched(
+        &self,
+        files: &[ChangedFile<'_>],
+        beside: &HeadFiles,
+    ) -> Vec<Touched> {
         self.scopes
             .as_ref()
-            .map(|scopes| scopes.scopes(files))
+            .map(|scopes| scopes.scopes(files, beside))
+            .unwrap_or_default()
+    }
+
+    /// The files beside a change of `paths` that tell whether one is the source of a library.
+    pub(crate) fn telling<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p str>,
+    ) -> BTreeSet<String> {
+        self.scopes
+            .as_ref()
+            .map(|scopes| scopes.telling(paths))
             .unwrap_or_default()
     }
 
@@ -598,8 +618,10 @@ impl QuestionSets {
             if set.any != set.scopes.is_empty() {
                 return Err(QuestionsError::When(set.name.clone()));
             }
-            let held =
-                |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
+            let held = |scope: &&ScopeName| {
+                scope.to_string() == DESIGNED
+                    || scopes.is_some_and(|scopes| scopes.holds(scope))
+            };
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
                 return Err(QuestionsError::NoScope {
                     set: set.name.clone(),

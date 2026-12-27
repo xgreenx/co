@@ -37,8 +37,10 @@ use co_core::{
     System,
     company::{
         BOT_LOGIN,
+        CHECKOUT,
         OWNER,
         REPOSITORY,
+        remote,
     },
 };
 use thiserror::Error;
@@ -64,6 +66,14 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// What the App's login ends with, which a name set by hand may lack.
 const BOT: &str = "[bot]";
 
+/// Where a clone of the company's repository comes from.
+fn ours() -> String {
+    match remote() {
+        true => format!("https://github.com/{REPOSITORY}"),
+        false => format!("~/{CHECKOUT}"),
+    }
+}
+
 /// Why a git call does not run.
 #[derive(Debug, Error)]
 pub enum GitShimError {
@@ -76,7 +86,8 @@ pub enum GitShimError {
     /// It would change what the checkout, its worktrees and the task store share.
     #[error(
         "`git {command}` would change the settings that the main checkout, each worktree and the task store share. Run \
-         it in a clone of your own, `git clone https://github.com/{REPOSITORY}` in your work folder. Nothing was changed."
+         it in a clone of your own, `git clone {}` in your work folder. Nothing was changed.",
+        ours()
     )]
     Settings {
         /// The command.
@@ -134,8 +145,11 @@ impl GitShim<'_> {
         if call.kind() != Some(Kind::Commit) {
             return Ok(None);
         }
+        let Some(bot) = BOT_LOGIN.get() else {
+            return Ok(None);
+        };
         let author = self.ask(call, &["var", "GIT_AUTHOR_IDENT"])?;
-        let app = BOT_LOGIN.trim_end_matches(BOT);
+        let app = bot.trim_end_matches(BOT);
         Ok(author.stdout.starts_with(app.as_bytes()).then(|| {
             format!(
                 "this commit's author is the App, and commits are {OWNER}'s. Drop the name and email you set (`-c \
@@ -258,9 +272,13 @@ impl GitShim<'_> {
                 .ok()
                 .map(|folder| (folder.dev(), folder.ino()))
         };
-        Ok(there
-            .and_then(file)
-            .is_some_and(|there| file(&here) == Some(there)))
+        // A store with a repository of its own has the checkout's address all the same.
+        let store = self.checkout.join(".tasks/.git");
+        Ok(there.and_then(file).is_some_and(|there| {
+            [&here, &store]
+                .map(|ours| file(ours))
+                .contains(&Some(there))
+        }))
     }
 
     /// The environment git runs with.

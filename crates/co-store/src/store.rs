@@ -1,6 +1,6 @@
 //! The task store: task folders and logs under one root. The company's store is git-backed: `.tasks/` in the main
-//! checkout is a work tree of the `tasks` branch, and each write is one commit there, with no network; `co publish`
-//! publishes the commits.
+//! checkout holds the `tasks` branch, as a work tree of the checkout's repository or with one of its own, and each write
+//! is one commit there, with no network; `co publish` publishes the commits.
 
 mod commit;
 mod copy;
@@ -15,6 +15,7 @@ mod logs;
 mod mark;
 mod plans;
 mod query;
+mod repository;
 mod settle;
 mod snapshot;
 mod tasks;
@@ -69,6 +70,7 @@ use co_core::{
     System,
     SystemClock,
     Whole as _,
+    company::remote,
 };
 use co_sys::Used;
 use jiff::Timestamp;
@@ -81,6 +83,7 @@ use crate::{
     task::Task,
 };
 
+pub use guard::REPAIR;
 pub use handed::{
     Hand,
     Handed,
@@ -93,6 +96,7 @@ pub use journal::{
 };
 pub use live::LiveStore;
 pub use mark::MARK;
+pub use repository::Moved;
 pub use snapshot::Snapshot;
 pub use tasks::Writer;
 pub use write::Write;
@@ -222,6 +226,61 @@ pub enum StoreError {
     Gone {
         /// The store.
         root: PathBuf,
+    },
+    /// The store is gone with the repository that lay in it.
+    #[error(
+        "the repository of the task store {root} is gone. Look for it first: it may only have been moved. Else put what is left of \
+         that folder aside, never delete it: `git clone --branch {branch} <the company's repository> {root}` in the main checkout \
+         brings back what was published, and `{note}` there holds all up to the move",
+        branch = BRANCH,
+        note = repository::MOVED,
+        root = root.display()
+    )]
+    GoneWhole {
+        /// The store.
+        root: PathBuf,
+    },
+    /// The store's folder holds a repository that the checkout has no note of, so nothing says which record is the store's.
+    #[error(
+        "the task store {} has a repository of its own, and the checkout no note of it, `{note}`: nothing is read from either. A \
+         team lead or the manager looks who took the note out; `co task repository own` lays it again, once no branch \
+         `{branch}` stands in the checkout beside it",
+        root.display(),
+        branch = BRANCH
+    )]
+    Unnoted {
+        /// The store.
+        root: PathBuf,
+        /// The ref that is missing.
+        note: &'static str,
+    },
+    /// Commits that the last pushes did not bring to origin would lie in the store's folder alone.
+    #[error(
+        "{0}: the last pushes failed, so the task store stays where it is. `co publish` pushes, its log says why one fails; then \
+         run this again"
+    )]
+    Late(Unpublished),
+    /// A fetch between the checkout's repository and the store's own left a ref behind.
+    #[error("{} did not get {name} at {commit}: the task store stays where it was", to.display())]
+    NotBrought {
+        /// The ref.
+        name: String,
+        /// Its commit in the other repository.
+        commit: String,
+        /// The repository that lacks it.
+        to: PathBuf,
+    },
+    /// The folder around the store holds no repository that the store was a branch of.
+    #[error(
+        "{} is no checkout whose repository held the task store {}: there is nowhere to take it",
+        checkout.display(),
+        root.display()
+    )]
+    NeverShared {
+        /// The store.
+        root: PathBuf,
+        /// The folder around it.
+        checkout: PathBuf,
     },
     /// A log's files were renamed or rewritten at each read of them.
     #[error("{}: its log files change faster than they can be read", log.display())]
@@ -374,6 +433,16 @@ pub enum StoreError {
 }
 
 impl Refuses for StoreError {}
+
+impl StoreError {
+    /// The file or folder at `path` could not be read or written.
+    fn io_at(path: &Path, source: io::Error) -> StoreError {
+        StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
 
 /// Which checkout may write a store, if any: two clones that both wrote a git-backed one would give out the same ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -682,9 +751,10 @@ impl ReadStore {
         Ok(bytes)
     }
 
-    /// What origin's branch, as this clone last saw it, does not have yet; none when it has everything.
+    /// What origin's branch, as this clone last saw it, does not have yet; none when it has everything, and in a company
+    /// without a remote.
     pub fn unpublished(&self) -> Result<Option<Unpublished>, StoreError> {
-        if !self.git || !self.present()? {
+        if !remote() || !self.git || !self.present()? {
             return Ok(None);
         }
         let mut args = vec!["log", "--format=%cI"];
@@ -738,9 +808,14 @@ impl ReadStore {
         if self.present()? {
             return Ok(true);
         }
+        if self.moved()? {
+            return Err(StoreError::GoneWhole {
+                root: self.root.clone(),
+            });
+        }
         let main = self.checkout();
         let local = self.has(HEADS)?;
-        if !local && !self.has(SEEN)? {
+        if !local && !self.seen()? {
             return Ok(false);
         }
         let trees = self.trees()?;
@@ -774,16 +849,24 @@ impl ReadStore {
         Ok(done.succeeded())
     }
 
+    /// Whether the checkout has origin's branch of the store; it counts for nothing in a company without a remote.
+    fn seen(&self) -> Result<bool, StoreError> {
+        Ok(remote() && self.has(SEEN)?)
+    }
+
     /// Whether there is a store whose work tree is absent: its branch, here or as origin's was last seen, outlives the
     /// entry git keeps of the work tree.
     fn stood(&self) -> Result<bool, StoreError> {
-        Ok(self.has(HEADS)? || self.has(SEEN)? || self.trees()?.own)
+        Ok(self.has(HEADS)? || self.seen()? || self.moved()? || self.trees()?.own)
     }
 
     /// The error of a read once this store's work tree is gone.
     fn gone(&self) -> StoreError {
-        StoreError::Gone {
-            root: self.root.clone(),
+        let root = self.root.clone();
+        match self.moved() {
+            Ok(true) => StoreError::GoneWhole { root },
+            Ok(false) => StoreError::Gone { root },
+            Err(error) => error,
         }
     }
 
@@ -819,6 +902,9 @@ impl ReadStore {
     pub fn linked(&self) -> Result<(), StoreError> {
         if !self.git {
             return Ok(());
+        }
+        if !self.present()? && self.moved()? {
+            return Err(self.gone());
         }
         let head = self.git_folder()?.join("HEAD");
         fs::metadata(&head)

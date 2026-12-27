@@ -39,6 +39,7 @@ use co_run::{
     Files,
     Goes,
     Heard,
+    Host,
     InTurn,
     Job,
     Lane,
@@ -269,6 +270,7 @@ impl Bench {
             public: false,
             part: None,
             in_turn: None,
+            github: None,
         })
     }
 
@@ -302,7 +304,7 @@ impl Bench {
         })
     }
 
-    fn job(&self, what: &What) -> Outcome<Job> {
+    pub(crate) fn job(&self, what: &What) -> Outcome<Job> {
         Ok(self.since(what, LATER)??)
     }
 
@@ -361,8 +363,13 @@ impl Tests for Github {
             job.commit.as_str(),
         ];
         let holds = Bench::git_in(&self.shown, &holds).map_err(odd)?;
-        let list = format!("{}:macos-tests.txt", job.commit);
-        let list = Bench::git_in(&self.shown, &["show", &list]).map_err(odd)?;
+        let list = match job.hosted {
+            Some(Host::Mac) => {
+                let list = format!("{}:macos-tests.txt", job.commit);
+                Bench::git_in(&self.shown, &["show", &list]).map_err(odd)?
+            }
+            _ => "every test".to_owned(),
+        };
         writeln!(log, "{holds} runs {}", list.replace('\n', ", "))
             .map_err(|error| odd(error.into()))?;
         if let Some(line) = &self.line {
@@ -598,6 +605,22 @@ fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
     let lost =
         said("fatal: unable to access 'https://github.com/': Could not resolve host")?;
     assert!(matches!(lost, Err(Stays::Shut(why)) if why.contains("does not answer")));
+    Ok(())
+}
+
+/// Break: take a project without a `main` for none, though its default branch has another name.
+#[test]
+fn a_project_whose_default_branch_has_another_name_goes() -> Outcome {
+    let bench = Bench::open()?;
+    let github = bench.shown();
+    Bench::git_in(&github, &["branch", "-m", "main", "trunk"])?;
+    let what = bench.run(&TEST)?;
+    let job = bench.job(&what)?;
+    assert_eq!(Some(&job.commit), what.commit.as_ref());
+    assert_eq!(job.shown, what.commit);
+
+    Bench::git_in(&github, &["symbolic-ref", "HEAD", "refs/heads/none"])?;
+    bench.stays("no main or default branch", &what)?;
     Ok(())
 }
 
@@ -1359,8 +1382,9 @@ pub(crate) fn sandboxes() -> Outcome<Bench> {
 #[test]
 fn a_test_that_starts_a_sandbox_goes_to_github_s_mac() -> Outcome {
     let bench = sandboxes()?;
-    let hosted =
-        |words: &[&str]| -> Outcome<bool> { Ok(bench.job(&bench.run(words)?)?.hosted) };
+    let hosted = |words: &[&str]| -> Outcome<bool> {
+        Ok(bench.job(&bench.run(words)?)?.hosted == Some(Host::Mac))
+    };
     for words in [
         &["cargo", "test", "--test", "command", "sandbox"][..],
         &["cargo", "test", "--test", "command", "a_door_stays_shut"],
@@ -1457,5 +1481,106 @@ fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome
         matches!(&older, Goes::Not(why) if why.contains("is not that of main")),
         "{older:?}"
     );
+    Ok(())
+}
+
+/// The settings by which the runs of the repository leave this machine; they go below `[leaves]`.
+const LISTED: &str = "repositories = [\"acme/tool\"]\n";
+/// The settings by which GitHub's Linux machines run every test.
+const SHARED: &str = r#"
+[leaves.whole."acme/tool"]
+branch = "linux/"
+tests = "Tests"
+"#;
+
+/// The words of a run of every test.
+pub(crate) const EVERY: [&str; 4] = ["cargo", "test", "--workspace", "--no-fail-fast"];
+
+/// A bench whose whole runs GitHub's Linux machines share.
+pub(crate) fn shared() -> Outcome<Bench> {
+    Bench::with(&format!("{SETTINGS}{LISTED}{SHARED}"))
+}
+
+/// Breaks: share out tests that somebody named, a run with options of its own, or one that is bound to a machine of ours; or share
+/// out those of a repository without the settings.
+#[test]
+fn only_a_run_of_every_test_is_shared_out() -> Outcome {
+    let bench = shared()?;
+    let whole = bench.run(&EVERY)?;
+    assert!(bench.lanes.shares_out(&whole));
+    for words in [
+        &["cargo", "test", "--workspace", "--locked"][..],
+        &["cargo", "nextest", "run", "--workspace"],
+    ] {
+        assert!(bench.lanes.shares_out(&bench.run(words)?), "{words:?}");
+    }
+    for words in [
+        &["cargo", "test"][..],
+        &["cargo", "test", "--workspace", "a_name"],
+        &["cargo", "test", "--workspace", "--test", "cli"],
+        &["cargo", "test", "--workspace", "--release"],
+        &["cargo", "test", "-p", "tool"],
+        &["cargo", "nextest", "list", "--workspace"],
+        &["cargo", "clippy", "--workspace"],
+    ] {
+        assert!(!bench.lanes.shares_out(&bench.run(words)?), "{words:?}");
+    }
+    let bound = [
+        What {
+            server: Some("a stranger's code".to_owned()),
+            ..whole.clone()
+        },
+        What {
+            mac: Some("its own files".to_owned()),
+            ..whole.clone()
+        },
+        What {
+            alone: true,
+            ..whole
+        },
+    ];
+    for what in bound {
+        assert!(!bench.lanes.shares_out(&what), "{what:?}");
+    }
+    let unset = Bench::with(&format!("{SETTINGS}{LISTED}"))?;
+    assert!(!unset.lanes.shares_out(&unset.run(&EVERY)?));
+    Ok(())
+}
+
+/// What is pushed holds the run's files as they are, in a commit that no request has. Breaks: push the commit that GitHub
+/// shows, and the run's jobs stand among a request's checks; push files that nobody released; or have GitHub act on a
+/// workflow that is not that of main.
+#[test]
+fn a_whole_run_is_pushed_in_a_commit_of_its_own_and_only_where_it_may_be_public()
+-> Outcome {
+    let bench = shared()?;
+    let whole = |what| What {
+        github: Some(Host::Linux),
+        ..what
+    };
+    let known = whole(bench.run(&EVERY)?);
+    let job = bench.job(&known)?;
+    assert_eq!(job.hosted, Some(Host::Linux));
+    assert_ne!(Some(&job.commit), known.commit.as_ref());
+    let tree = bench.git(&["rev-parse", &format!("{}^{{tree}}", job.commit)])?;
+    assert_eq!(Some(tree.parse()?), known.tree);
+
+    let edited = whole(What {
+        tree: Some(bench.edited("src/lib.rs", "fn new() {}\n")?),
+        ..bench.run(&EVERY)?
+    });
+    bench.stays("`--public` lets everybody read them", &edited)?;
+    let released = What {
+        public: true,
+        ..edited
+    };
+    assert_eq!(bench.job(&released)?.hosted, Some(Host::Linux));
+
+    bench.commit(&[(".github/workflows/ci.yml", "on: push\n")])?;
+    bench.push("known")?;
+    bench.stays(
+        "its .github/workflows/ci.yml is not that of main",
+        &whole(bench.run(&EVERY)?),
+    )?;
     Ok(())
 }

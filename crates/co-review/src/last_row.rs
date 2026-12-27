@@ -13,9 +13,9 @@ use std::{
 
 use co_core::{
     Body,
+    ChangeName,
     Event,
     LastRows,
-    PullRequestRef,
     StaffLimits,
     TaskId,
 };
@@ -177,7 +177,7 @@ impl OpenTask<'_> {
             .task
             .unsettled_links()
             .filter(|(_, by)| *by == member.session);
-        let linked: Vec<&PullRequestRef> = linked.map(|(pr, _)| pr).collect();
+        let linked: Vec<&ChangeName> = linked.map(|(pr, _)| pr).collect();
         let states: Vec<RowState<'_>> = rows
             .iter()
             .map(|row| board.waits.state(&self.task.id, row))
@@ -217,7 +217,7 @@ impl OpenTask<'_> {
             prs: linked.len(),
             rowless: linked
                 .iter()
-                .filter(|pr| self.task.rows_of(pr).is_empty())
+                .filter(|pr| self.task.rows_of(**pr).is_empty())
                 .count(),
             waiting,
         }
@@ -486,6 +486,7 @@ impl<'r> Board<'r> {
         InWork {
             rows: going.flat_map(of).collect(),
             allowance: self.allowance,
+            look: self.looks(member),
         }
     }
 

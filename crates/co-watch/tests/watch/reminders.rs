@@ -137,7 +137,7 @@ fn the_next_pass_is_as_the_next_day_starts() {
 }
 
 /// Breaks: tell the manager of a member's later look; tell it before its day; tell it once and not each day until it ends;
-/// tell it again as the daemon starts again; or keep asking a member who is gone.
+/// tell it again as the daemon starts again; or keep asking a member who is gone or was put to rest.
 #[test]
 fn a_later_look_asks_its_member_each_day_from_its_day_on() {
     let desk = desk();
@@ -179,6 +179,9 @@ fn a_later_look_asks_its_member_each_day_from_its_day_on() {
     );
     assert_eq!(asked("2026-12-23T09:00:00Z"), []);
     assert_eq!(asked("2026-12-24T00:00:00Z").len(), 1);
+    desk.rests("ada");
+    assert_eq!(asked("2026-12-24T12:00:00Z"), []);
+    assert_eq!(asked("2026-12-25T00:00:00Z"), [], "put to rest");
     desk.fire("ada");
-    assert_eq!(asked("2026-12-25T00:00:00Z")[0].0, "local_bob");
+    assert_eq!(asked("2026-12-26T00:00:00Z")[0].0, "local_bob");
 }

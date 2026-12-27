@@ -28,7 +28,6 @@ use super::{
     Moment,
     RowName,
     Work,
-    asker::Nearness,
 };
 
 /// The open plan rows a member owns, by their task.
@@ -95,7 +94,7 @@ impl OwnRows {
     }
 
     /// Whether what holds for `level` holds for one of them by its task or its name.
-    fn under(&self, level: &Level) -> bool {
+    pub fn under(&self, level: &Level) -> bool {
         match level {
             Level::Task { task, rows } => self.0.get(task).is_some_and(|own| {
                 rows.is_empty() || rows.iter().any(|row| own.contains(row))
@@ -169,12 +168,8 @@ impl Ledger {
             .filter(|decision| new(decision))
             .filter_map(|decision| {
                 let reach = decision.reach.as_ref()?;
-                let near = work.near(reach.level());
-                let wide = matches!(
-                    near,
-                    Nearness::Repository | Nearness::Project | Nearness::Company
-                );
-                wide.then_some(Held { decision, reach })
+                work.within(reach.level())
+                    .then_some(Held { decision, reach })
             })
             .filter(|held| self.hold(held.decision, moment) == Hold::Holds)
             .collect()

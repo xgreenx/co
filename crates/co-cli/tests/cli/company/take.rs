@@ -1,5 +1,6 @@
 //! `co take`: what it gives, prints and tells.
 
+use co_core::RowsDesigned;
 use co_watch::alsochanged::Changing;
 
 use super::*;
@@ -27,6 +28,34 @@ fn a_take_prints_the_steps_of_its_row() {
     let told = format!(
         "\n{}/A: 0 of 2 steps done\n1. open: draft\n2. open: merged: it\n",
         case.task
+    );
+    assert!(ran.out.contains(&told), "{}", ran.out);
+}
+
+/// Break: hand over a part of a design without the design.
+#[test]
+fn a_take_shows_the_design_that_its_row_came_from() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let commit = "d".repeat(40);
+    let design = "https://github.com/acme/designs/pull/7";
+    let came = RowsDesigned {
+        rows: vec!["A".to_owned()],
+        of: "Guide".to_owned(),
+        url: design.parse().expect("a request"),
+        commit: commit.parse().expect("a commit"),
+    };
+    case.folder
+        .append(&case.task, &session("local_team-lead"), came.into(), None)
+        .expect("a design");
+    let ran = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let task = &case.task;
+    let told = format!(
+        "\n{task}/A is a part of the design of Guide: \
+         https://github.com/acme/designs/blob/{commit}/designs/{task}-Guide/design.md, merged in {design}. Read it first;"
     );
     assert!(ran.out.contains(&told), "{}", ran.out);
 }

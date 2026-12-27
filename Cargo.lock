@@ -436,23 +436,25 @@ name = "co-callers"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-facts",
  "co-fixtures",
  "co-sys",
  "flate2",
  "heck",
- "proc-macro2",
- "quote",
+ "jiff 0.2.46",
+ "rustix",
  "serde",
  "serde_json",
- "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
 name = "co-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -483,6 +485,7 @@ dependencies = [
  "co-usage",
  "co-watch",
  "co-web",
+ "flate2",
  "hex",
  "jiff 0.2.46",
  "nix",
@@ -586,6 +589,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-facts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "co-fixtures"
 version = "0.1.0"
 dependencies = [
@@ -668,12 +679,10 @@ dependencies = [
  "co-core",
  "cpd-core",
  "hex",
- "proc-macro2",
  "serde",
  "serde_json",
  "sha2",
  "similar",
- "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -967,6 +976,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",

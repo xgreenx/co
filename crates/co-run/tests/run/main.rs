@@ -8,6 +8,7 @@ mod cache;
 mod door;
 mod lanes;
 mod machine;
+mod nextest;
 mod there;
 
 use std::{
@@ -67,6 +68,7 @@ use co_run::{
     Files,
     Follow,
     GRACE,
+    Host,
     Lane,
     Lanes,
     Out,
@@ -328,6 +330,7 @@ impl Machine {
             public: false,
             part: None,
             in_turn: None,
+            github: None,
         }
     }
 
@@ -652,6 +655,7 @@ fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
                 .expect("a look")
             {
                 Standing::First(_) => assert!(at < PLACES, "{at}"),
+                Standing::Aside => panic!("it needs a place"),
                 Standing::Behind(ahead) => {
                     assert!(at >= PLACES, "{at}");
                     woken += usize::from(ahead.iter().any(|(id, _)| *id == gone));
@@ -1044,6 +1048,33 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
 }
 
+/// Breaks, for each kind of GitHub's machines: count a run that they have among those that take a place there; or have it wait for one.
+#[test]
+fn a_run_that_github_has_takes_no_place_on_another_machine() {
+    let machine = Machine::new();
+    let add = |github| {
+        let what = What {
+            lane: Lane::Away,
+            github,
+            ..machine.what(&["true"])
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let standing = |place: &Place| {
+        let looks = &mut Over::default();
+        let standing = machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, looks);
+        standing.expect("a look")
+    };
+    let [first, other, second] =
+        [add(Some(Host::Linux)), add(None), add(Some(Host::Mac))];
+    assert_eq!(standing(&other), Standing::First(1));
+    assert_eq!(standing(&first), Standing::Aside);
+    assert_eq!(standing(&second), Standing::Aside);
+}
+
 /// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.
 #[test]
 fn a_run_that_another_machine_does_not_take_waits_for_its_turn_here() {
@@ -1151,6 +1182,27 @@ fn the_runs_since_a_moment_are_read_from_the_newest_back() {
     };
     assert_eq!(since(3), [ids[2]]);
     assert_eq!(since(2), [ids[2], ids[1]]);
+}
+
+/// Break: begin at the first run the folder has; or begin past a run that waits, or past one added since the moment.
+#[test]
+fn the_runs_begin_at_the_oldest_that_is_open_or_added_since() {
+    let machine = Machine::new();
+    let moment =
+        |hours| At::from(Timestamp::UNIX_EPOCH + SignedDuration::from_hours(hours));
+    let add = |hours| machine.runs.add(machine.what(&["true"]), moment(hours));
+    let ids = [1, 2, 3].map(|hours| {
+        let place = add(hours).expect("a place");
+        let id = place.id();
+        machine.leaves(place);
+        id
+    });
+    let open = add(4).expect("a place");
+    let begins = |hours| machine.runs.begins(moment(hours)).expect("a number");
+    assert_eq!(begins(5), open.id(), "the one that waits");
+    assert_eq!(begins(2), ids[1]);
+    assert_eq!(begins(0), ids[0]);
+    machine.leaves(open);
 }
 
 /// Break: hear of runs that are added alone.

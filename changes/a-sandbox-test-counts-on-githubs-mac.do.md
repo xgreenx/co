@@ -1,2 +1,0 @@
-- **A run on GitHub's macOS machines says how many tests ran and which failed,** as any other run does.
-- **`starts` of `[leaves.hosted."<owner>/<repository>"]` in `lanes.toml` is required, and `files` is refused.** Take `files` out before the update, and name in `starts` a word that each of those files holds.

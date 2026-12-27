@@ -17,6 +17,9 @@ use co_command::{
     },
 };
 use co_core::{
+    Build,
+    Compaction,
+    ConfigError,
     Refusal,
     company::CHECKOUT,
 };
@@ -35,7 +38,7 @@ use crate::{
     },
 };
 
-/// Each hook of a session, the one place that names its event.
+/// Each hook of a session but [`COMPACT`], the one place that names its event.
 const LINES: [Line; 9] = [
     Line::on(Event::SessionStart, "shims", 30),
     Line::on(Event::SessionStart, "staff card --hook", 60),
@@ -50,6 +53,9 @@ const LINES: [Line; 9] = [
     Line::on(Event::Stop, "hook stop", 30),
 ];
 
+/// The hook of a company with a role whose conversations are compacted later than the others'.
+const COMPACT: Line = Line::on(Event::PreCompact, "hook compact", 10).only("auto");
+
 /// One hook: what it runs for, and co's arguments.
 struct Line {
     event: Event,
@@ -61,6 +67,12 @@ struct Line {
 }
 
 impl Line {
+    /// Each hook of the company whose settings `build` holds.
+    fn all(build: &Build) -> Result<impl Iterator<Item = &'static Line>, ConfigError> {
+        let compact = (!build.own_compactions()?.is_empty()).then_some(&COMPACT);
+        Ok(LINES.iter().chain(compact))
+    }
+
     const fn on(event: Event, args: &'static str, seconds: u64) -> Line {
         Line {
             event,
@@ -135,9 +147,9 @@ pub(crate) struct Printed {
 }
 
 impl Printed {
-    /// Each hook for the company whose main checkout is `checkout`.
-    pub(crate) fn of(checkout: &str) -> Vec<Printed> {
-        let printed = LINES.iter().map(|line| {
+    /// Each hook for the company whose main checkout is `checkout` and whose settings `build` holds.
+    pub(crate) fn of(build: &Build, checkout: &str) -> Result<Vec<Printed>, ConfigError> {
+        let printed = Line::all(build)?.map(|line| {
             let hook = Standing {
                 event: format!("{:?}", line.event),
                 matcher: line.matcher.map(str::to_owned),
@@ -151,7 +163,7 @@ impl Printed {
             };
             Printed { hook, direct }
         });
-        printed.collect()
+        Ok(printed.collect())
     }
 
     /// Whether `hook` is this one.
@@ -185,6 +197,17 @@ pub(crate) struct Standings {
     /// Claude Code runs none of them.
     #[serde(default, rename = "disableAllHooks")]
     pub(crate) off: bool,
+    /// The variables it gives a session.
+    #[serde(default)]
+    pub(crate) env: Variables,
+}
+
+/// The variables of a `.claude/settings.json` that co compares.
+#[derive(Default, Deserialize)]
+pub(crate) struct Variables {
+    /// [`Compaction::VARIABLE`].
+    #[serde(default, rename = "CLAUDE_CODE_AUTO_COMPACT_WINDOW")]
+    pub(crate) window: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -233,9 +256,10 @@ impl Standings {
 #[derive(Serialize)]
 struct Settings {
     hooks: BTreeMap<Event, Vec<Group>>,
-    /// Git's settings, which take the App's tokens: none in a company without an App.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    env: Option<BTreeMap<String, String>>,
+    /// Git's settings, which take the App's tokens, in a company with an App, and the window a session compacts itself in
+    /// where `roles.toml` names one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    env: BTreeMap<String, String>,
 }
 
 /// The hooks of one event that share a matcher.
@@ -264,7 +288,8 @@ impl SettingsHook {
     /// Prints the settings.
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let mut hooks: BTreeMap<Event, Vec<Group>> = BTreeMap::new();
-        for line in &LINES {
+        let build = ctx.company.build();
+        for line in Line::all(build)? {
             hooks.entry(line.event).or_default().push(Group {
                 matcher: line.matcher,
                 hooks: [Hook {
@@ -274,11 +299,14 @@ impl SettingsHook {
                 }],
             });
         }
-        let settings = Settings {
-            hooks,
-            env: AppConfig::named(ctx.company.build())
-                .then(|| GitSettings::SESSION.env()),
+        let mut env = match AppConfig::named(build) {
+            true => GitSettings::SESSION.env(),
+            false => BTreeMap::new(),
         };
+        if let Some(Compaction { window, .. }) = build.compaction(None)? {
+            env.insert(Compaction::VARIABLE.to_owned(), window.to_string());
+        }
+        let settings = Settings { hooks, env };
         let text = serde_json::to_string_pretty(&settings)
             .map_err(|e| Refusal::new(format!("the settings: {e}")))?;
         ctx.out.print(text + "\n")?;

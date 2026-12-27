@@ -333,6 +333,17 @@ fn a_first_read_nobody_began_moves_to_a_free_member_of_the_role() {
     );
 }
 
+/// Break: count who was put to rest among the free, and the ask wakes it.
+#[test]
+fn an_ask_nobody_began_passes_over_who_was_put_to_rest() {
+    let mut asks = Asks::new();
+    asks.desk.rests(&name(SECOND));
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+}
+
 /// Break: let a moved ask move again, and it goes back to the first member.
 #[test]
 fn what_moved_once_stays_and_is_told_once() {
@@ -519,7 +530,7 @@ fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
     for state in [PrState::Merged, PrState::Closed] {
         let mut asks = Asks::new();
         let settled = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state,
         };
         asks.desk

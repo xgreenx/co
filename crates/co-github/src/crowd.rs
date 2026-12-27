@@ -193,6 +193,8 @@ pub struct Few {
     pub base: String,
     /// How many of them are ready or finished drafts at most.
     pub most: usize,
+    /// How many points the rows of one of them have together at most, where several changes go into it.
+    pub most_points: u32,
 }
 
 impl Few {
@@ -204,6 +206,7 @@ impl Few {
         Few {
             base: row.map_or_else(|| "main".to_owned(), |row| row.branch.clone()),
             most: row.map_or(MainRow::most_ready(), |row| row.most_ready),
+            most_points: row.map_or(MainRow::most_points(), |row| row.most_points),
         }
     }
 }

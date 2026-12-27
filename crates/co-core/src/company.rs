@@ -34,6 +34,10 @@ use toml::{
 pub use self::session::NoVariable;
 use crate::{
     IfThere as _,
+    sha::{
+        LOCAL_MAIN,
+        ORIGIN_MAIN,
+    },
     text::Hex as _,
 };
 
@@ -54,7 +58,8 @@ pub(crate) fn running() -> io::Result<PathBuf> {
     env::current_exe().and_then(fs::canonicalize)
 }
 
-/// The company's own repository, as `owner/name`.
+/// The company's own repository, as `owner/name`: on GitHub where the settings name one there ([`remote`]), else
+/// `this.computer/` and the name of the main checkout's folder, which nobody can hold there.
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
@@ -70,12 +75,12 @@ pub static OWNER_NAME_WORD: Setting = Setting(|settings| &settings.owner_name_wo
 pub static PANEL: Setting = Setting(|settings| &settings.panel);
 /// The owner's GitHub login.
 pub static OWNER_LOGIN: Setting = Setting(|settings| &settings.owner_login);
-/// The App's login as `gh pr view` gives it.
-pub static APP_LOGIN: Setting = Setting(|settings| &settings.app_login);
-/// The App's login as the REST API gives it.
-pub static BOT_LOGIN: Setting = Setting(|settings| &settings.bot_login);
-/// Since when agents post as the App and not under the owner's login.
-pub static APP_SINCE: Setting = Setting(|settings| &settings.app_since);
+/// The App's login as `gh pr view` gives it; none without an App.
+pub static APP_LOGIN: Part = Part(|settings| settings.app_login.as_deref());
+/// The App's login as the REST API gives it; none without an App.
+pub static BOT_LOGIN: Part = Part(|settings| settings.bot_login.as_deref());
+/// Since when agents post as the App and not under the owner's login; none without an App.
+pub static APP_SINCE: Part = Part(|settings| settings.app_since.as_deref());
 /// The company's main checkout, under the home folder.
 pub static CHECKOUT: Setting = Setting(|settings| &settings.checkout);
 /// The members' work folders, under the home folder.
@@ -208,6 +213,20 @@ impl Here {
     }
 }
 
+/// Whether the settings name the company's repository on GitHub. Without one its main branch and its task store stand in the
+/// main checkout alone, and nothing is fetched or pushed, whatever remotes git knows there.
+pub fn remote() -> bool {
+    Here::get().settings.remote
+}
+
+/// The company's main branch in the main checkout, by its full name: origin's as last fetched, else the checkout's own.
+pub fn main_ref() -> &'static str {
+    match remote() {
+        true => ORIGIN_MAIN,
+        false => LOCAL_MAIN,
+    }
+}
+
 /// The folder of the company's tables.
 pub(crate) fn tables() -> &'static Path {
     &Here::get().tables
@@ -227,7 +246,10 @@ pub fn claude_env() -> &'static BTreeMap<String, String> {
 #[derive(Debug)]
 pub struct Settings {
     sample: bool,
-    repository: String,
+    /// Whether `repository` is one on GitHub.
+    pub remote: bool,
+    /// The company's own repository, as `owner/name`.
+    pub repository: String,
     program_repository: String,
     /// The repositories that strangers read.
     pub public_repositories: Vec<&'static str>,
@@ -235,9 +257,9 @@ pub struct Settings {
     owner_name_word: String,
     panel: String,
     owner_login: String,
-    app_login: String,
-    bot_login: String,
-    app_since: String,
+    app_login: Option<String>,
+    bot_login: Option<String>,
+    app_since: Option<String>,
     /// The main checkout, below the home.
     pub checkout: String,
     /// The folder of the members' clones, below the home.
@@ -311,11 +333,12 @@ impl Settings {
 impl From<Document> for Settings {
     fn from(file: Document) -> Settings {
         let word = file.owner.name.0.to_lowercase();
-        let app = file.app.login.0;
+        let app = file.app.as_ref().map(|app| app.login.0.clone());
         let program = file.company.program;
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
-        if !known(&file.company.repository) && !public.iter().any(known) {
+        let own = file.company.repository;
+        if !own.as_ref().is_some_and(known) && !public.iter().any(known) {
             public.push(Text(program.0.clone()));
         }
         // Read once, these texts live as long as the program.
@@ -323,16 +346,17 @@ impl From<Document> for Settings {
             |list: Vec<Text>| list.into_iter().map(|text| &*text.0.leak()).collect();
         Settings {
             sample: file.sample,
-            repository: file.company.repository.0,
+            remote: own.is_some(),
+            repository: own.map_or_else(|| file.folders.local(), |own| own.0),
             program_repository: program.0,
             public_repositories: texts(public),
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),
             owner_name_word: word,
             owner_login: file.owner.login.0,
-            app_login: format!("app/{app}"),
-            bot_login: format!("{app}[bot]"),
-            app_since: file.app.since.0,
+            app_login: app.as_ref().map(|app| format!("app/{app}")),
+            bot_login: app.as_ref().map(|app| format!("{app}[bot]")),
+            app_since: file.app.map(|app| app.since.0),
             checkout: file.folders.checkout.0,
             work: file.folders.work.0,
             email: file.owner.email.map(|email| email.0),
@@ -390,6 +414,35 @@ impl PartialEq<Setting> for &str {
 impl PartialEq<Setting> for String {
     fn eq(&self, setting: &Setting) -> bool {
         **self == **setting
+    }
+}
+
+/// One text of the settings that belongs to a part of the company: none where the settings leave its table out, and the
+/// part is not there.
+pub struct Part(fn(&Settings) -> Option<&str>);
+
+impl Part {
+    /// Its text; none where the part is not there.
+    pub fn get(&self) -> Option<&'static str> {
+        (self.0)(&Here::get().settings)
+    }
+}
+
+impl PartialEq<Part> for str {
+    fn eq(&self, part: &Part) -> bool {
+        part.get() == Some(self)
+    }
+}
+
+impl PartialEq<Part> for &str {
+    fn eq(&self, part: &Part) -> bool {
+        part.get() == Some(*self)
+    }
+}
+
+impl PartialEq<Part> for String {
+    fn eq(&self, part: &Part) -> bool {
+        part.get() == Some(self.as_str())
     }
 }
 
@@ -458,10 +511,15 @@ struct Document {
     sample: bool,
     company: Company,
     owner: Owner,
-    app: App,
+    /// The GitHub App that agents post as; none where they post under the owner's login.
+    app: Option<App>,
     folders: Folders,
     claude: Claude,
+    /// The names of the launchd jobs that keep co's programs running; a name of its own where it is left out.
+    #[serde(default)]
     launchd: Launchd,
+    /// The board of the owner's repositories; an empty one where it is left out.
+    #[serde(default)]
     board: Board,
     alerts: Alerts,
     usage: Usage,
@@ -470,7 +528,9 @@ struct Document {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Company {
-    repository: Text,
+    /// None in a company without a repository on GitHub.
+    #[serde(default)]
+    repository: Option<Text>,
     program: Text,
     #[serde(default)]
     public: Vec<Text>,
@@ -497,6 +557,21 @@ struct App {
 struct Folders {
     checkout: Text,
     work: Text,
+}
+
+impl Folders {
+    /// The name of a company's repository that stands on no server: `this.computer/company` for the checkout
+    /// `work/company`. No login at GitHub holds a dot, so no request, event or merge there is ever this repository's. It
+    /// comes from the settings alone, so that a folder moved on the disk renames nothing.
+    fn local(&self) -> String {
+        let last = self.checkout.0.rsplit('/').find(|part| !part.is_empty());
+        let name = last.unwrap_or_default().chars();
+        let name = name.map(|c| match c {
+            c if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
+            _ => '-',
+        });
+        format!("this.computer/{}", name.collect::<String>())
+    }
 }
 
 #[derive(Deserialize)]
@@ -541,13 +616,34 @@ struct Launchd {
     prefix: Text,
 }
 
+impl Default for Launchd {
+    /// The jobs' names where the settings give none: no job runs under them until one is installed.
+    fn default() -> Launchd {
+        Launchd {
+            prefix: Text("co".to_owned()),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Board {
+    #[serde(default)]
     accounts: Vec<Text>,
+    #[serde(default)]
     fixtures: Vec<Text>,
     #[serde(default = "Board::blocking")]
     blocking: Text,
+}
+
+impl Default for Board {
+    fn default() -> Board {
+        Board {
+            accounts: Vec::new(),
+            fixtures: Vec::new(),
+            blocking: Board::blocking(),
+        }
+    }
 }
 
 impl Board {

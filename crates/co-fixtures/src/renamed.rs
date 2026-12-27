@@ -86,6 +86,18 @@ impl Renamed {
         Ok(company)
     }
 
+    /// The company without a repository on GitHub: its settings name none.
+    pub fn alone() -> io::Result<Renamed> {
+        let company = Renamed::open()?;
+        let file = company.at("bin/co.toml");
+        let settings = fs::read_to_string(&file)?;
+        let left = |line: &&str| !line.starts_with("repository = ");
+        let alone: Vec<&str> = settings.lines().filter(left).collect();
+        assert_eq!(alone.len() + 1, settings.lines().count(), "{settings}");
+        fs::write(&file, alone.join("\n"))?;
+        Ok(company)
+    }
+
     /// `name` in the company's folder.
     pub fn at(&self, name: &str) -> PathBuf {
         self.0.path().join(name)

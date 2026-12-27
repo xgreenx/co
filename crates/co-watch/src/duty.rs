@@ -280,6 +280,9 @@ pub enum PassError {
     /// The messages did not read.
     #[error(transparent)]
     Messages(#[from] MailroomError),
+    /// What the daemon keeps did not read or save.
+    #[error(transparent)]
+    State(#[from] StateError),
     /// The queue of runs did not read.
     #[error(transparent)]
     Runs(#[from] RunsError),

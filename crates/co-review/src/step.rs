@@ -8,8 +8,10 @@ use std::collections::{
 
 use co_core::{
     Body,
+    ChangeName,
     LearnedOwed,
     MANAGER,
+    NamesChange,
     PrSettled,
     PrState,
     PullRequestRef,
@@ -53,7 +55,7 @@ pub const STOPPED: &str = "stopped:";
 /// The state of each of a task's linked PRs on GitHub. A PR without one settles nothing and holds its task's
 /// merge step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen(HashMap<PullRequestRef, PrState>);
+pub struct Seen(HashMap<ChangeName, PrState>);
 
 impl Seen {
     /// GitHub's word on some of `task`'s linked PRs, over the settles the task
@@ -66,17 +68,17 @@ impl Seen {
             .settled
             .iter()
             .map(|(pr, settled)| (pr.clone(), settled.body.state));
-        let read = states.into_iter().map(|(pr, state)| (pr.clone(), state));
+        let read = states.into_iter().map(|(pr, state)| (pr.name(), state));
         Seen(recorded.chain(read).collect())
     }
 
     /// The PR's state, when GitHub gave one.
-    fn state(&self, pr: &PullRequestRef) -> Option<PrState> {
+    fn state(&self, pr: &ChangeName) -> Option<PrState> {
         self.0.get(pr).copied()
     }
 
     /// Whether the PR is merged or closed on GitHub.
-    fn settles(&self, pr: &PullRequestRef) -> bool {
+    fn settles(&self, pr: &ChangeName) -> bool {
         matches!(self.state(pr), Some(PrState::Merged | PrState::Closed))
     }
 }
@@ -280,12 +282,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: &Task,
         seen: &Seen,
     ) -> Result<Option<Body>, CompanyError> {
-        let prs: Vec<&PullRequestRef> = task.prs.keys().collect();
-        let named = |prs: &[&PullRequestRef]| {
+        let prs: Vec<&ChangeName> = task.prs.keys().collect();
+        let named = |prs: &[&ChangeName]| {
             let links: Vec<String> = prs.iter().map(ToString::to_string).collect();
             links.join(", ")
         };
-        let carrying: Vec<&PullRequestRef> =
+        let carrying: Vec<&ChangeName> =
             prs.iter().copied().chain(task.joined()).collect();
         for &url in &carrying {
             let held = task.settled.contains_key(url);
@@ -307,7 +309,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Some(Body::from(step))
         };
         let linked = format!("{} linked", named(&prs));
-        let merged: Vec<&PullRequestRef> = carrying
+        let merged: Vec<&ChangeName> = carrying
             .iter()
             .copied()
             .filter(|url| seen.state(url) == Some(PrState::Merged))

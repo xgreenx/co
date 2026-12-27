@@ -102,7 +102,7 @@ impl Orphan {
         let gone = roster.gone(limits);
         let mut orphans = Vec::new();
         for task in index.open() {
-            for (pr, author) in task.unsettled_links() {
+            for (pr, author) in task.unsettled_pr_links() {
                 let author = task.member_id(author);
                 // A person outside the company wrote it, and its member only follows it.
                 if !gone.contains(author) || task.outside.contains_key(pr) {

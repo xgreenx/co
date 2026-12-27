@@ -1,0 +1,25 @@
+{
+  "total_count": 2,
+  "jobs": [
+    {
+      "id": 160825337843,
+      "name": "Find what to join",
+      "status": "completed",
+      "conclusion": "success",
+      "run_attempt": 1,
+      "runner_id": 1000033910,
+      "started_at": "2026-12-26T21:59:43Z",
+      "completed_at": "2026-12-26T21:59:50Z"
+    },
+    {
+      "id": 160825402463,
+      "name": "Joined",
+      "status": "completed",
+      "conclusion": "skipped",
+      "run_attempt": 1,
+      "runner_id": null,
+      "started_at": "2026-12-26T21:59:51Z",
+      "completed_at": "2026-12-26T21:59:50Z"
+    }
+  ]
+}

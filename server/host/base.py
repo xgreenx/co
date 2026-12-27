@@ -15,13 +15,14 @@ import tarfile
 import time
 from pathlib import Path
 
-from machine import BASE, JOB, Machine, folder, used
+from machine import BASE, JOB, Machine, Size, folder, used
 
 HERE = Path(__file__).resolve().parent
 STORE = Path("/var/lib/build-server")
 UBUNTU = "https://cloud-images.ubuntu.com/noble/current/"
 IMAGE = "noble-server-cloudimg-amd64.img"
 KEYS = "/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg"
+NETWORK = ["-netdev", "user,id=net,ipv6=off", "-device", "virtio-net-pci,netdev=net"]
 
 # cloud-init runs this as root: it unpacks the order's files and runs its command.
 FIRST_START = """
@@ -85,6 +86,36 @@ def state(repository: str) -> str:
     return f"{main} {files.hexdigest()} {time.strftime('%F', time.gmtime())}"
 
 
+class Unmade(Exception):
+    """Why there is no new image."""
+
+
+def prepared(command: list[str], made: Path, size: Size, hear, tries: list[str], says: bytes) -> re.Match:
+    """Makes the image `made` from Ubuntu's by `command`, with a network. Then starts a job's machine from it, without one:
+    `tries` has to print a line that begins as the pattern `says`, which is given back."""
+    with folder() as place:
+        place = Path(place)
+        first = ["-drive", f"file={seed(place)},if=virtio,format=raw,readonly=on"]
+        code = Machine(place, size, NETWORK + first).run(ubuntu(place), command, guest_files(), hear, shut_down=True)
+        print(used())
+        if code != 0:
+            raise Unmade(f"the preparation ended with {code}")
+        subprocess.run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2", str(place / "disk.qcow2"), str(made)], check=True)
+    made.chmod(0o444)
+    with folder() as place:
+        told = []
+
+        def heard(piece: bytes):
+            told.append(piece)
+            hear(piece)
+
+        code = Machine(Path(place), JOB, ["-nic", "none"]).run(made, tries, [], heard)
+    line = re.search(rb"^" + says, b"".join(told), re.M)
+    if code != 0 or not line:
+        raise Unmade(f"no job starts from the new image ({code})")
+    return line
+
+
 def main(repository: str):
     link = STORE / "images" / f"{repository}.qcow2"
     link.parent.mkdir(exist_ok=True)
@@ -95,33 +126,16 @@ def main(repository: str):
     if link.exists() and known.exists() and known.read_text() == now:
         return
     made = link.with_name(f"{link.stem}.{int(time.time())}.qcow2")
-    with folder() as place:
-        place = Path(place)
-        network = ["-netdev", "user,id=net,ipv6=off", "-device", "virtio-net-pci,netdev=net"]
-        first = ["-drive", f"file={seed(place)},if=virtio,format=raw,readonly=on"]
-        code = Machine(place, BASE, network + first).run(
-            ubuntu(place), ["bash", "/root/build/prepare.sh", repository], guest_files(), say, shut_down=True,
-        )
-        print(used())
-        if code != 0:
-            known.write_text(now)
-            sys.exit(f"{repository}: the preparation ended with {code}; the image before it stays")
-        subprocess.run(["qemu-img", "convert", "-O", "qcow2", str(place / "disk.qcow2"), str(made)], check=True)
-    made.chmod(0o444)
-    with folder() as place:
+    try:
         # The commit of main that lies in it.
-        told = []
-
-        def heard(piece: bytes):
-            told.append(piece)
-            say(piece)
-
-        code = Machine(Path(place), JOB, ["-nic", "none"]).run(made, ["git", "log", "-1", "--format=%H %cI"], [], heard)
-    commit = re.search(rb"^([0-9a-f]{40}) ", b"".join(told), re.M)
-    if code != 0 or not commit:
-        made.unlink()
+        commit = prepared(
+            ["bash", "/root/build/prepare.sh", repository], made, BASE, say, ["git", "log", "-1", "--format=%H %cI"],
+            rb"([0-9a-f]{40}) ",
+        )
+    except Unmade as why:
+        made.unlink(missing_ok=True)
         known.write_text(now)
-        sys.exit(f"{repository}: no job starts from the new image ({code}); the one before it stays")
+        sys.exit(f"{repository}: {why}; the image before it stays")
     # job.py tells it to a caller that sends a difference against it.
     made.with_suffix(".commit").write_text(commit[1].decode() + "\n")
     new = link.with_suffix(".new")

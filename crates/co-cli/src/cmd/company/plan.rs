@@ -22,7 +22,10 @@ use co_review::{
     },
     split::SplitAnswer,
 };
-use co_store::steps::RowLists;
+use co_store::{
+    steps::RowLists,
+    task::Tasks as _,
+};
 
 use crate::{
     Checked,
@@ -37,6 +40,7 @@ use crate::{
         plan_row::{
             PlanPart,
             PlanRowArgs,
+            PlanSplitArgs,
             PlanStepsArgs,
         },
     },
@@ -89,7 +93,8 @@ impl Command for PlanArgs {
         match &self.part {
             Some(
                 PlanPart::Row(PlanRowArgs { row, .. })
-                | PlanPart::Steps(PlanStepsArgs { row, .. }),
+                | PlanPart::Steps(PlanStepsArgs { row, .. })
+                | PlanPart::Split(PlanSplitArgs { row, .. }),
             ) => Some(About::default().rows([&row.row]).within(&row.task)),
             None => None,
         }
@@ -117,12 +122,38 @@ impl Command for PlanArgs {
         let out = &mut *ctx.out;
         match part {
             Some(PlanPart::Row(row)) => {
+                let designs_first =
+                    place.build().limits().map_err(Refusal::of)?.designs_first;
+                let held = store
+                    .plan(row.row.task.as_str())?
+                    .one_row(&row.row.row)
+                    .ok();
+                let task = store.load(row.row.task.as_str())?;
+                let design = row.design(&co, designs_first, &task, held.as_ref())?;
                 let (id, planned) = row.write(&mut co)?;
                 place.tell_planned(out, store, &id, &[planned])?;
+                if let Some(design) = design {
+                    let row = design.row.clone();
+                    let opened = design.opens(place, &mut place.judging(store)?, out);
+                    // The row is written, and nobody takes it before its design.
+                    opened.map_err(|why| {
+                        Refusal::new(format!(
+                            "{row} is written and its design is not open: {}. `co pr design {row} --role <role>` opens it",
+                            why.reason()
+                        ))
+                    })?;
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             Some(PlanPart::Steps(steps)) => {
                 out.print(steps.told(&mut co)?)?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Some(PlanPart::Split(split)) => {
+                let github = place.github()?;
+                let (id, planned, told) = split.write(&mut co, &github)?;
+                place.tell_planned(out, store, &id, &[planned])?;
+                out.print(told)?;
                 return Ok(ExitCode::SUCCESS);
             }
             None => {}

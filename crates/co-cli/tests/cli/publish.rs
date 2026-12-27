@@ -19,6 +19,7 @@ use co_core::{
     Build,
     Env,
     SystemClock,
+    company::remote,
     daemon::{
         Request,
         Route as _,
@@ -26,6 +27,7 @@ use co_core::{
 };
 use co_fixtures::{
     github::Repo,
+    renamed::Renamed,
     tasks::TaskFolder,
 };
 use co_messages::envelope::{
@@ -125,4 +127,21 @@ fn a_publish_refused_before_its_run_asks_the_daemon_to_tell_the_managers() {
         }
     );
     assert!(asks.try_recv().is_err(), "one ask");
+}
+
+/// The suite runs this again as a program of a company without a repository on GitHub. Break: refuse there for want of an
+/// App, or tell the managers of a push that nobody owes.
+#[test]
+fn a_company_without_a_remote_has_nothing_to_publish() {
+    if remote() {
+        let alone = Renamed::alone().expect("the company");
+        let test = "publish::a_company_without_a_remote_has_nothing_to_publish";
+        return alone.passes(&[test]).expect("it runs");
+    }
+    let case = Case::open();
+    let asks = case.daemon();
+
+    assert_eq!(case.publish(), Ok(()));
+
+    assert!(asks.try_recv().is_err(), "nobody is told");
 }

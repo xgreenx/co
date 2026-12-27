@@ -79,7 +79,7 @@ pub struct Lanes {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Mac {
-    /// The reasons; any text where there are none.
+    /// The reasons; any text where there are none, and for a repository that the settings name nowhere.
     reasons: Vec<String>,
 }
 
@@ -468,6 +468,22 @@ impl NamedTests {
         (!named.packages.is_empty() || !named.whole_crates()).then_some(named)
     }
 
+    /// Every test, where `command` runs those of the whole workspace and asks for nothing else.
+    pub fn every(command: &[String]) -> Option<NamedTests> {
+        let cargo = Cargo::of(command)?;
+        let picks = match cargo.verb {
+            "test" => !cargo.names.is_empty(),
+            "nextest" => cargo.names != ["run"],
+            _ => true,
+        };
+        let plain = cargo.options.iter().all(|(name, _)| QUIET.contains(name));
+        (cargo.whole && !picks && cargo.crates.is_empty() && plain).then(|| NamedTests {
+            packages: Vec::new(),
+            suites: Vec::new(),
+            names: Vec::new(),
+        })
+    }
+
     /// Whether it picks every test of its crates.
     pub fn whole_crates(&self) -> bool {
         self.suites.is_empty() && self.names.is_empty()
@@ -518,13 +534,21 @@ impl Lanes {
     }
 
     /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
-    /// script sends them, or nothing does.
+    /// script sends them, or nothing does. A repository that the settings name nowhere goes to the machine too, where
+    /// there is one.
     pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
-        let leaves = self
-            .leaves
-            .as_ref()
-            .filter(|leaves| leaves.repositories.contains(repo))?;
-        Some((leaves, leaves.machine.as_deref()))
+        let leaves = self.leaves.as_ref()?;
+        let machine = leaves.machine.as_deref();
+        let goes =
+            leaves.repositories.contains(repo) || machine.is_some() && !self.names(repo);
+        goes.then_some((leaves, machine))
+    }
+
+    /// Whether the settings say anything of `repo`.
+    fn names(&self, repo: &Repo) -> bool {
+        let leaves = self.leaves.as_ref();
+        self.repo.contains_key(repo)
+            || leaves.is_some_and(|leaves| leaves.repositories.contains(repo))
     }
 
     /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A
@@ -537,6 +561,17 @@ impl Lanes {
             && !what.alone
             && what.mac.is_none()
             && (what.server.is_some() || !what.builds())
+    }
+
+    /// Whether GitHub's Linux machines may run `what`: every test of a repository whose settings say so, and nothing binds
+    /// the run to a machine of ours.
+    pub fn shares_out(&self, what: &What) -> bool {
+        let whole = |repo| self.sends(repo).and_then(|(leaves, _)| leaves.whole(repo));
+        what.repo.as_ref().and_then(whole).is_some()
+            && what.server.is_none()
+            && what.in_turn.is_none()
+            && self.leaves(what)
+            && NamedTests::every(&what.command).is_some()
     }
 
     /// Refuses a command the settings do not list, by its program and first word.
@@ -605,10 +640,14 @@ impl Lanes {
         })
     }
 
-    /// Refuses a reason to run here that the settings do not list.
-    pub fn stays(&self, reason: &str) -> Result<(), Refusal> {
+    /// Refuses a reason to run `repo` here that the settings do not list. They list those of the repositories they name:
+    /// for another, any text is one.
+    pub fn stays(&self, reason: &str, repo: Option<&Repo>) -> Result<(), Refusal> {
         let reasons = &self.mac.reasons;
-        if reasons.is_empty() || reasons.iter().any(|listed| listed == reason) {
+        if reasons.is_empty()
+            || repo.is_some_and(|repo| !self.names(repo))
+            || reasons.iter().any(|listed| listed == reason)
+        {
             return Ok(());
         }
         Err(Refusal::new(format!(

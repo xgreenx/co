@@ -48,13 +48,16 @@ use crate::github::{
 };
 
 /// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
-/// that login is the owner's own.
+/// that login is the owner's own. None without an App: every such note is the owner's.
 #[expect(
     clippy::expect_used,
     reason = "the build refuses settings with a time in another form"
 )]
-pub static APP_SINCE: LazyLock<At> =
-    LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
+pub static APP_SINCE: LazyLock<Option<At>> = LazyLock::new(|| {
+    company::APP_SINCE
+        .get()
+        .map(|since| since.parse().expect("co's form of a time"))
+});
 /// An author's tie to the repository.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -523,7 +526,7 @@ impl Note {
     pub fn ours(&self) -> bool {
         self.author.is_app()
             || self.agent
-            || (self.author.is_owner() && self.at < *APP_SINCE)
+            || (self.author.is_owner() && APP_SINCE.is_some_and(|since| self.at < since))
     }
 
     /// A person of the repo, the owner included, said something the company is to answer.

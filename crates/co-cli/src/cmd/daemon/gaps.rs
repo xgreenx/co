@@ -85,7 +85,7 @@ impl Duty for LockGaps {
         let unread = |error: io::Error| {
             let why = error.kind();
             Refusal::new(format!(
-                "a closed place did not read, `co lock check` says which: {why}"
+                "a closed place did not read, `co lock check --paths` says which: {why}"
             ))
         };
         let folder = LockFolder::of(&self.home).map_err(unread)?;
@@ -117,7 +117,7 @@ impl Duty for LockGaps {
         if ways.count == 0 {
             return Ok(Vec::new());
         }
-        let text = format!("{ways}: `co lock check` prints them");
+        let text = format!("{ways}: `co lock check --paths` names them");
         Ok(Tell::leads(&text).into())
     }
 }

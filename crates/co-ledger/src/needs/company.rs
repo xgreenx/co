@@ -82,7 +82,7 @@ impl<'t> Company<'t> {
         ours.extend(found.filter(|(pr, _)| !Company::fixture(pr)));
         let links: Vec<(&PullRequestRef, &Task)> = every
             .iter()
-            .flat_map(|task| task.prs.keys().map(move |pr| (pr, task)))
+            .flat_map(|task| task.linked_prs().map(move |pr| (pr, task)))
             .collect();
         // A done task still names the PRs it reviewed while they stay open; an open task linking the same PR wins.
         let mut by_open: Vec<&(&PullRequestRef, &Task)> = links.iter().collect();

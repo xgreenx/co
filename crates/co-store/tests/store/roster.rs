@@ -80,7 +80,9 @@ const PAUSES: [&str; 2] = [
 ];
 
 /// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
-const WRITTEN: [&str; 11] = [
+const WRITTEN: [&str; 13] = [
+    r#"{"v": 1, "kind": "rest", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "local_m", "why": "a pause"}"#,
+    r#"{"v": 1, "kind": "rest-end", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "local_m"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "zo\u00eb-9", "role": "developer", "harness": "codex"}"#,
     r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,
@@ -1396,7 +1398,7 @@ fn a_request_merges_through_a_hold_only_for_excepted_rows() {
 fn a_request_of_two_tasks_waits_for_a_held_row_of_either() {
     let mine = |id: &str, row: &str| {
         let named = PrRow {
-            url: pull(URL),
+            url: pull(URL).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };

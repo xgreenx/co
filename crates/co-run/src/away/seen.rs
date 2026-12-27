@@ -43,7 +43,7 @@ pub(crate) struct GitHub<'a> {
 
 /// What it shows of a repository now.
 pub(crate) struct Shown {
-    /// The head of `main`, which the clone holds then.
+    /// The head of `main`, or of the default branch where there is no `main`. The clone holds it then.
     pub(crate) main: Sha,
     /// The heads of all branches and pull requests.
     pub(crate) heads: BTreeSet<Sha>,
@@ -125,8 +125,9 @@ impl GitHub<'_> {
             .filter_map(|line| line.split_once('\t'))
             .filter_map(|(commit, name)| Some((name, commit.parse().ok()?)))
             .collect();
-        let Some(main) = heads.get("refs/heads/main").cloned() else {
-            return Err(Stays::here("its repository has no main"));
+        let main = heads.get("refs/heads/main").or_else(|| heads.get("HEAD"));
+        let Some(main) = main.cloned() else {
+            return Err(Stays::here("its repository has no main or default branch"));
         };
         if !git.holds(&main)? {
             // It writes no ref and no FETCH_HEAD, so the member's clone looks as before.

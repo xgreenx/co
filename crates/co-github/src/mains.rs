@@ -38,6 +38,9 @@ pub struct MainRow {
     /// How many of its pull requests are ready or finished drafts at most, before no further one is opened.
     #[serde(default = "MainRow::most_ready")]
     pub most_ready: usize,
+    /// How many points the rows of one request have together at most, where several finished changes go into it.
+    #[serde(default = "MainRow::most_points")]
+    pub most_points: u32,
 }
 
 /// The file's `[[main]]` rows; its others are the run watch's.
@@ -86,6 +89,11 @@ impl MainRow {
     /// Where a row names no number, and for a repository without a row.
     pub const fn most_ready() -> usize {
         5
+    }
+
+    /// Where a row names no number of points, and for a repository without a row.
+    pub const fn most_points() -> u32 {
+        8
     }
 
     /// The rows of `runs.toml` in `build`; none where there is no such file.

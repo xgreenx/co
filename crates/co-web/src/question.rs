@@ -16,10 +16,7 @@ use co_core::daemon::{
     Route,
     Unanswered,
 };
-use co_messages::{
-    envelope::Seq,
-    traffic::TrafficRoute,
-};
+use co_messages::envelope::Seq;
 use co_page::{
     day::DayRoute,
     decisions::DecisionsRoute,
@@ -29,12 +26,9 @@ use co_page::{
         FollowRoute,
         Marks,
     },
-    gripes::GripesRoute,
     history::HistoryRoute,
     look::LookRoute,
     merges::MergeTitlesRoute,
-    notes::NotesRoute,
-    roles::RolesRoute,
     rows::RowsRoute,
     stream::{
         Held,
@@ -42,9 +36,7 @@ use co_page::{
         StreamRoute,
         Topic,
     },
-    switches::SwitchesRoute,
     talk::TalkRoute,
-    wishes::WishesRoute,
 };
 use co_watch::versions::VersionsRoute;
 use percent_encoding::percent_decode_str;
@@ -135,22 +127,13 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 18] = [
+pub(crate) const QUESTIONS: [Question; 12] = [
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
     Question::whole::<MergeTitlesRoute>(
         Holds::Nothing,
         include_str!("../answers/page.merge_titles.json"),
     ),
     Question::of::<DayRoute>(Holds::Nothing, include_str!("../answers/page.day.json")),
-    // Ids, names, kinds and moments: a field with a mark, a pass or a message's words would make this `Holds::Secret`.
-    Question::of::<TrafficRoute>(
-        Holds::Nothing,
-        include_str!("../answers/msg.traffic.json"),
-    ),
-    Question::whole::<SwitchesRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.switches.json"),
-    ),
     Question::whole::<DiskRoute>(
         Holds::Secret,
         include_str!("../answers/disk.look.json"),
@@ -160,21 +143,9 @@ pub(crate) const QUESTIONS: [Question; 18] = [
         Holds::Nothing,
         include_str!("../answers/page.history.json"),
     ),
-    Question::whole::<GripesRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.gripes.json"),
-    ),
-    Question::whole::<NotesRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.notes.json"),
-    ),
     Question::of::<DecisionsRoute>(
         Holds::Nothing,
         include_str!("../answers/page.decisions.json"),
-    ),
-    Question::whole::<RolesRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.roles.json"),
     ),
     Question::of::<DeploysRoute>(
         Holds::Nothing,
@@ -187,10 +158,6 @@ pub(crate) const QUESTIONS: [Question; 18] = [
     Question::whole::<LookRoute>(
         Holds::Nothing,
         include_str!("../answers/page.look.json"),
-    ),
-    Question::whole::<WishesRoute>(
-        Holds::Nothing,
-        include_str!("../answers/page.wishes.json"),
     ),
     Question {
         name: FollowRoute::NAME,

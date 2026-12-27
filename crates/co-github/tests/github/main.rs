@@ -21,6 +21,7 @@ mod queries;
 mod reader;
 mod runs;
 mod touched;
+mod without_app;
 
 use co_core::{
     Repo,

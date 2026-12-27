@@ -10,6 +10,7 @@ use std::{
         BTreeSet,
     },
     fmt,
+    mem,
     ops::Not,
     str::FromStr,
     sync::Arc,
@@ -43,6 +44,7 @@ use crate::{
     pr_state::PrState,
     role::RoleKey,
     row_id::{
+        ChangeId,
         DecisionId,
         NoteId,
         RowId,
@@ -51,9 +53,11 @@ use crate::{
     scope::ScopePlaces,
     sha::Sha,
     subject::{
+        ChangeName,
         PullRequestRef,
         PushRef,
         ReleaseRef,
+        Repo,
         RunRef,
         Subject,
     },
@@ -305,7 +309,7 @@ pub struct LookOpened {
     /// The row's id.
     pub row: String,
     /// Its merged requests. The same ones open no second look.
-    pub requests: BTreeSet<PullRequestRef>,
+    pub requests: BTreeSet<ChangeName>,
 }
 
 /// The builder of a plan row says that more is to come there, so nobody looks at what is merged yet.
@@ -314,7 +318,7 @@ pub struct LookLater {
     /// The row's id.
     pub row: String,
     /// Its merged requests then.
-    pub requests: BTreeSet<PullRequestRef>,
+    pub requests: BTreeSet<ChangeName>,
     /// What comes.
     pub comes: String,
 }
@@ -386,7 +390,7 @@ pub struct ShapeAsked {
     pub row: String,
     /// The request whose code it read; none where it read a shape in words, before the code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pr: Option<PullRequestRef>,
+    pub pr: Option<ChangeName>,
     /// Its answer; none where none came in time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<String>,
@@ -416,7 +420,7 @@ pub struct ShapeSettled {
     pub row: String,
     /// The request whose code was read; none for the shape in words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pr: Option<PullRequestRef>,
+    pub pr: Option<ChangeName>,
     /// Why it is not taken; none where it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
@@ -508,7 +512,7 @@ pub struct Left {
     /// That member's open requests for the row, each with the name of the member asked first to go on with it; they go
     /// with the row to whoever takes it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub handed_on: BTreeMap<PullRequestRef, String>,
+    pub handed_on: BTreeMap<ChangeName, String>,
 }
 
 /// The task's leads heard that a member has no row to start after these.
@@ -541,6 +545,19 @@ pub struct PlanSplit {
     /// What the planner answered; none where a decision of the owner's opened them, whose planner still owes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<SplitWhy>,
+}
+
+/// Rows that came into the plan from the merged design of a larger one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowsDesigned {
+    /// The rows' ids.
+    pub rows: Vec<String>,
+    /// The id of the row that was designed.
+    pub of: String,
+    /// The request of the design.
+    pub url: PullRequestRef,
+    /// The commit that its merge made.
+    pub commit: Sha,
 }
 
 /// Why no other split of a plan delivers sooner in solid quality.
@@ -821,10 +838,34 @@ impl fmt::Display for Learned {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrLinked {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// Its GitHub login when someone outside the company opened it, else empty.
     #[serde(default)]
     pub author: String,
+}
+
+/// A change that a member opened in the task store: a branch of a repository, from a base to a head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeOpened {
+    /// Its number.
+    pub change: ChangeId,
+    /// Its repository.
+    pub repo: Repo,
+    /// Its branch.
+    pub branch: String,
+    /// The commit that it goes from.
+    pub base: Sha,
+    /// Its newest commit.
+    pub head: Sha,
+}
+
+/// A numbered change has a pull request, whose link is its second name from now on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeShown {
+    /// Its number.
+    pub change: ChangeId,
+    /// The PR's link.
+    pub url: PullRequestRef,
 }
 
 /// A reviewed push that nothing stopped any more, written ahead of it: the change that its reviews let go.
@@ -855,7 +896,7 @@ pub struct PushCounts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The row's id.
     pub row: String,
     /// The ids of its other rows.
@@ -867,7 +908,7 @@ pub struct PrRow {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRowLeft {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The row's id.
     pub row: String,
 }
@@ -876,7 +917,7 @@ pub struct PrRowLeft {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrJoined {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The ids of the rows, in place of those named before.
     pub rows: Vec<String>,
 }
@@ -885,9 +926,9 @@ pub struct PrJoined {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrMends {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The link of the merged one.
-    pub mends: PullRequestRef,
+    pub mends: ChangeName,
 }
 
 /// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
@@ -895,7 +936,7 @@ pub struct PrMends {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrLook {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The row's id.
     pub row: String,
     /// The command to run, or where to look.
@@ -908,7 +949,7 @@ pub struct PrLook {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHelped {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The helper's name.
     pub name: String,
     /// What they did, in one line.
@@ -939,7 +980,7 @@ pub struct PrOutside {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSettled {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// Merged or closed, or open again.
     pub state: PrState,
 }
@@ -972,7 +1013,7 @@ pub struct PrHeld {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrTagged {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The importance.
     pub importance: String,
     /// The importance's review groups when it was tagged.
@@ -987,7 +1028,7 @@ pub struct PrTagged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrUntagged {
     /// The PR's link.
-    pub url: PullRequestRef,
+    pub url: ChangeName,
     /// The importance.
     pub importance: String,
     /// Why, in the words of whoever took it back. With it, no later push brings the tag again for the places it was there
@@ -1372,6 +1413,7 @@ struct Head {
 /// What a line is on and the commits it names, as their texts.
 #[derive(Deserialize)]
 struct Named {
+    change: Option<String>,
     url: Option<String>,
     until: Option<String>,
     mends: Option<String>,
@@ -1384,6 +1426,11 @@ struct Named {
     commit: Option<String>,
     head: Option<String>,
     release: Option<String>,
+    pr: Option<String>,
+    #[serde(default)]
+    requests: Vec<String>,
+    #[serde(default)]
+    handed_on: BTreeMap<String, String>,
 }
 
 impl Named {
@@ -1393,19 +1440,35 @@ impl Named {
         fn names_no<T: FromStr>(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| text.parse::<T>().is_err())
         }
+        fn is_no_change(text: &str) -> bool {
+            text.parse::<ChangeName>().is_err()
+        }
         fn names_no_commit(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "pr-row-left" | "pr-look" | "pr-helped" | "outside"
-            | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "pr-joined" | "pr-look" | "pr-helped"
+            | "settled" | "tagged" | "untagged" => names_no::<ChangeName>(&named.url),
+            "shape-asked" | "shape-settled" => names_no::<ChangeName>(&named.pr),
+            "look-opened" | "look-later" => {
+                named.requests.iter().any(|name| is_no_change(name))
+            }
+            "left" => named.handed_on.keys().any(|name| is_no_change(name)),
+            "outside" => names_no::<PullRequestRef>(&named.url),
+            "change-opened" => {
+                names_no::<ChangeId>(&named.change)
+                    || [&named.base, &named.head].into_iter().any(names_no::<Sha>)
+            }
+            "change-shown" => {
+                names_no::<ChangeId>(&named.change)
+                    || names_no::<PullRequestRef>(&named.url)
+            }
             "held" => {
                 names_no::<PullRequestRef>(&named.url)
                     || names_no::<PullRequestRef>(&named.until)
             }
             "pr-mends" => {
-                names_no::<PullRequestRef>(&named.url)
-                    || names_no::<PullRequestRef>(&named.mends)
+                names_no::<ChangeName>(&named.url) || names_no::<ChangeName>(&named.mends)
             }
             "push-let-go" | "push-counts" => {
                 names_no::<PullRequestRef>(&named.url)
@@ -1496,6 +1559,8 @@ bodies! {
     StepTaken => "step",
     LearnedOwed => "learned-owed",
     Learned => "learned",
+    ChangeOpened => "change-opened",
+    ChangeShown => "change-shown",
     PrLinked => "pr",
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
@@ -1535,6 +1600,7 @@ bodies! {
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    RowsDesigned => "designed",
     PlanSplit => "plan-split",
     NewsNamed => "news-named",
     FeatureSaid => "feature-said",
@@ -1570,6 +1636,64 @@ pub struct Event {
     pub session: String,
     /// What it records.
     pub body: Body,
+}
+
+impl Body {
+    /// It, with each change named by its first name: a link that `number_of` gives a number becomes that number.
+    #[must_use]
+    pub fn by_first_name(
+        mut self,
+        number_of: impl Fn(&PullRequestRef) -> Option<ChangeId>,
+    ) -> Body {
+        let first = |name: &mut ChangeName| {
+            if let Some(number) = name.pull_request().and_then(&number_of) {
+                *name = number.into();
+            }
+        };
+        let judged = |subject: &mut Subject| {
+            if let Some(number) = subject.pull_request().and_then(&number_of) {
+                *subject = Subject::Change(number);
+            }
+        };
+        let all = |names: &mut BTreeSet<ChangeName>| {
+            let named = mem::take(names).into_iter().map(|mut name| {
+                first(&mut name);
+                name
+            });
+            *names = named.collect();
+        };
+        match &mut self {
+            Body::PrLinked(body) => first(&mut body.url),
+            Body::PrRow(body) => first(&mut body.url),
+            Body::PrRowLeft(body) => first(&mut body.url),
+            Body::PrJoined(body) => first(&mut body.url),
+            Body::PrMends(body) => {
+                first(&mut body.url);
+                first(&mut body.mends);
+            }
+            Body::PrLook(body) => first(&mut body.url),
+            Body::PrHelped(body) => first(&mut body.url),
+            Body::PrSettled(body) => first(&mut body.url),
+            Body::PrTagged(body) => first(&mut body.url),
+            Body::PrUntagged(body) => first(&mut body.url),
+            Body::Message(body) => judged(&mut body.subject),
+            Body::Verdict(body) => judged(&mut body.subject),
+            Body::ShapeAsked(body) => body.pr.iter_mut().for_each(first),
+            Body::ShapeSettled(body) => body.pr.iter_mut().for_each(first),
+            Body::LookOpened(body) => all(&mut body.requests),
+            Body::LookLater(body) => all(&mut body.requests),
+            Body::Left(body) => {
+                let handed_on = mem::take(&mut body.handed_on).into_iter();
+                let handed_on = handed_on.map(|(mut name, to)| {
+                    first(&mut name);
+                    (name, to)
+                });
+                body.handed_on = handed_on.collect();
+            }
+            _ => {}
+        }
+        self
+    }
 }
 
 impl Event {

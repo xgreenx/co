@@ -23,7 +23,7 @@ use co_core::{
     Way,
     daemon::Route as _,
 };
-use co_page::gripes::GripesRoute;
+use co_page::merges::MergeTitlesRoute;
 use co_shown::{
     ProxyHeaders,
     Site,
@@ -66,7 +66,7 @@ impl Entry {
 
     /// Where some of the owner's data lies.
     fn data_path() -> String {
-        format!("{ANSWERS}{}", GripesRoute::NAME)
+        format!("{ANSWERS}{}", MergeTitlesRoute::NAME)
     }
 
     /// Itself with what it got.

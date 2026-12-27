@@ -63,6 +63,7 @@ use co_run::{
     GITHUB,
     GRACE,
     Goes,
+    Host,
     Job,
     Lane,
     Lanes,
@@ -136,6 +137,8 @@ const SANDBOXED: &str =
     "a test of it starts a sandbox, which macOS refuses inside a member's";
 /// How long GitHub's machines have for a run. Three jobs wait 15 minutes each for a machine.
 const HOSTED: SignedDuration = SignedDuration::from_mins(75);
+/// How long its Linux machines have for a whole run, before the other machine takes it.
+const SHARED: SignedDuration = SignedDuration::from_mins(40);
 
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
@@ -147,8 +150,8 @@ pub enum RunCommand {
     /// script gives it the files as they are now; any other run starts in the folder, and only while no file there has
     /// changed. The folder stays until the run ends.
     ///
-    /// Everybody who may list the queue reads the command's words, so put no secret in them, and run no outsider's
-    /// code here.
+    /// Everybody who may list the queue reads the command's words, so put no secret in them. Run no change here that
+    /// an outsider asks of a repository of yours; a public project of other people may run.
     Add(AddArgs),
     /// Start a script that `by_hand` of lanes.toml names, here and now, with the real cargo and forge on PATH: it writes
     /// what it builds into the clone. Any other is refused.
@@ -186,7 +189,8 @@ pub struct AddArgs {
     /// Go ahead of the runs that wait, for one of the reasons `lanes.toml` lists.
     #[arg(long)]
     front: Option<String>,
-    /// Why only this machine can answer it: one of the reasons `lanes.toml` lists.
+    /// Why only this machine can answer it: one of the reasons `lanes.toml` lists, or any words for a repository that it
+    /// names nowhere, whose runs go to the other machine else.
     #[arg(long)]
     mac: Option<String>,
     /// Why it may never run on this machine, in one line: with the other machine silent it waits until that one answers.
@@ -252,13 +256,9 @@ struct Caller {
 impl Caller {
     fn of(company: &Company<'_>) -> Result<Caller, Refusal> {
         let store = company.reader()?;
-        let manages = Directory::managed_by(store, company.session()?)?;
-        let leads = company
-            .staff_member(store)
-            .is_some_and(|member| member.role == TEAM_LEAD);
         Ok(Caller {
             name: company.caller(store)?,
-            leads: manages || leads,
+            leads: Directory::leads(store, company.session()?)?,
         })
     }
 }
@@ -433,7 +433,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.
     fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
-        if what.mac.is_some() {
+        if what.mac.is_some() || what.github == Some(Host::Linux) {
             return Ok(false);
         }
         match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
@@ -659,14 +659,18 @@ impl Pushed<'_> {
             Unheard::Late(_) => Stays::Here(why.to_string()),
         };
         let awaited = Awaited::of(self.news).map_err(stays)?;
-        let until: Timestamp = SystemClock.now() + HOSTED;
+        let (host, within) = match self.job.hosted {
+            Some(Host::Linux) => (Host::Linux, SHARED),
+            _ => (Host::Mac, HOSTED),
+        };
+        let until: Timestamp = SystemClock.now() + within;
         push()?;
         let mut says = |line: fmt::Arguments<'_>| {
             writeln!(log, "{line}")
                 .map_err(|error| Stays::Shut(format!("the run's log: {error}")))
         };
-        says(format_args!("on GitHub's Mac, commit {}", self.job.commit))?;
-        let end = awaited.end(until, HOSTED).map_err(stays)?;
+        says(format_args!("on {host}, commit {}", self.job.commit))?;
+        let end = awaited.end(until, within).map_err(stays)?;
         says(format_args!("{}", end.says))?;
         Ok(i32::from(!end.passed))
     }
@@ -758,10 +762,6 @@ impl AddArgs {
             .as_deref()
             .map(|reason| lanes.front(reason))
             .transpose()?;
-        self.mac
-            .as_deref()
-            .map(|reason| lanes.stays(reason))
-            .transpose()?;
         let folder = std::env::current_dir()
             .map_err(|error| Refusal::new(format!("no folder: {error}")))?;
         let look = match self.mac {
@@ -769,6 +769,10 @@ impl AddArgs {
             Some(_) => None,
         };
         let files = Files::of(&folder)?;
+        self.mac
+            .as_deref()
+            .map(|reason| lanes.stays(reason, files.repo.as_ref()))
+            .transpose()?;
         // One sent back by the other machine runs in the main lane.
         let back = queue.starts(files.repo.as_ref(), Lane::Main, lanes)?;
         if matches!(back, Starts::Copy(_)) {
@@ -798,13 +802,15 @@ impl AddArgs {
             mac: self.mac,
             server,
             public: self.public,
+            github: None,
             part: front
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
             in_turn: None,
         };
-        if what.server.is_none() && queue.hosted(&what, lanes)? {
-            what.server = Some(SANDBOXED.to_owned());
+        if queue.hosted(&what, lanes)? {
+            what.github = Some(Host::Mac);
+            what.server.get_or_insert_with(|| SANDBOXED.to_owned());
         }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
@@ -838,6 +844,10 @@ impl AddArgs {
                 return Ok((what.repo, Added::Answered(answer)))
             }
             said => {
+                // A request's own check gives the answer soon.
+                if lanes.shares_out(&what) && !matches!(said, Ok(Some(Said::Going(_)))) {
+                    what.github = Some(Host::Linux);
+                }
                 let wait = match &said {
                     Ok(Some(Said::Unseen)) => {
                         Some("has not seen these files: commit them, push a draft pull request and go on".to_owned())
@@ -865,9 +875,23 @@ impl AddArgs {
                 new.join(", ")
             ),
         };
-        let goes = match &first {
-            Starts::There(sends) => sends.goes(&what, SystemClock.now().into(), look),
-            _ => queue.goes(&what, lanes),
+        let mut look = look;
+        let mut goes = |what: &What| match &first {
+            Starts::There(sends) => {
+                sends.goes(what, SystemClock.now().into(), look.take())
+            }
+            _ => queue.goes(what, lanes),
+        };
+        let mut shared = String::new();
+        if what.github == Some(Host::Linux)
+            && let Goes::Here(why) | Goes::Not(why) = goes(&what)
+        {
+            what.github = None;
+            shared = format!("GitHub's Linux machines do not take it: {why}\n");
+        }
+        let goes = match what.github {
+            Some(Host::Linux) => Goes::There,
+            _ => goes(&what),
         };
         let here = match goes {
             Goes::There => String::new(),
@@ -893,7 +917,7 @@ impl AddArgs {
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
         let said = format!(
-            "{github}{untold}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
+            "{github}{untold}{shared}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
         );
@@ -914,7 +938,7 @@ impl ListArgs {
             .iter()
             .filter(|seen| seen.state.open())
             .map(|seen| &seen.entry);
-        let away = away.filter(|entry| entry.what.lane == Lane::Away);
+        let away = away.filter(|entry| entry.what.takes_place_there());
         let (going, waiting): (Vec<_>, Vec<_>) =
             away.partition(|entry| entry.started.is_some());
         let turns = parts.fair(going, waiting).into_iter().map(|entry| entry.id);
@@ -1095,6 +1119,7 @@ impl HoldArgs {
             server: None,
             public: false,
             part: self.span.or(longest),
+            github: None,
             in_turn: None,
         })?;
         Ok(format!(

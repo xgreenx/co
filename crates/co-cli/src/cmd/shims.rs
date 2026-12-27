@@ -83,7 +83,10 @@ use crate::{
     Command,
     Company,
     Context,
-    cmd::env_file::EnvFile,
+    cmd::env_file::{
+        EnvFile,
+        StartLine,
+    },
 };
 
 mod git;
@@ -94,8 +97,8 @@ use git::GitArgs;
 /// `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 #[derive(Debug, Subcommand)]
 pub enum ShimsArgs {
-    /// SessionStart: puts the checkout's bin/shims, and bin/builds where it has one, first on PATH for every Bash
-    /// command of the session, or says what belongs there when it is missing, and says which git variable the session
+    /// SessionStart: has the daemon put the checkout's bin/shims, and bin/builds where it has one, first on PATH for
+    /// every Bash command of the session, or says why PATH stays as it is, and says which git variable the session
     /// was given otherwise than co's git settings, and when the file they include for the clones of public repositories
     /// is not the one co prints. Without `app.toml` the company has no App, and neither is said.
     Shims,
@@ -162,10 +165,14 @@ impl Command for ShimsArgs {
                         checkout.shims().display()
                     )
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
-                } else if let Some(env_file) = EnvFile::of(env) {
-                    env_file.append(&checkout.export()).map_err(|e| {
-                        Refusal::new(format!("shims: {}: {e}", env_file.0.display()))
-                    })?;
+                } else if let Some(env_file) = EnvFile::of(env)
+                    && let Err(why) = ctx.company.starts(env_file, StartLine::Path)
+                {
+                    writeln!(
+                        ctx.out,
+                        "co shims: PATH stays as it is, so git and gh are not the company's in this session: {why}"
+                    )
+                    .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 }
                 Ok(ExitCode::SUCCESS)
             }
@@ -175,11 +182,11 @@ impl Command for ShimsArgs {
     }
 }
 
-/// The checkout this binary lives in, as `bin/co` finds its own: the folder above its `bin`, its links resolved.
-pub struct Checkout(PathBuf);
+/// A checkout with a `bin` of the company's programs.
+pub struct Checkout(pub PathBuf);
 
 impl Checkout {
-    /// The checkout of the running binary.
+    /// The checkout this binary lives in, as `bin/co` finds its own: the folder above its `bin`, its links resolved.
     pub fn of_binary() -> io::Result<Checkout> {
         let binary = env::current_exe()?.canonicalize()?;
         binary
@@ -195,7 +202,7 @@ impl Checkout {
     }
 
     /// The folder of the programs that stand before the real ones on PATH.
-    fn shims(&self) -> PathBuf {
+    pub fn shims(&self) -> PathBuf {
         self.0.join("bin").join("shims")
     }
 
@@ -549,11 +556,18 @@ impl RealGh<'_> {
                     &cwd,
                 )?;
                 let rules = self.company.lint_rules()?;
-                if let Some(refused) =
-                    self.linted(&own).and_then(|linted| linted.refused(&rules))
-                {
+                let linted = self.linted(&own);
+                if let Some(refused) = linted.and_then(|linted| linted.refused(&rules)) {
                     return Ok(Some(format!(
                         "{} stays a draft until each of these is mended:\n{refused}",
+                        own.reference
+                    )));
+                }
+                if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
+                    return Ok(Some(format!(
+                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
+                         its way. Send the command again in a minute or two; it goes through once they have looked, or \
+                         once the build gives them nothing to look at",
                         own.reference
                     )));
                 }
@@ -567,14 +581,15 @@ impl RealGh<'_> {
                 (None, self.tip(&cwd)?)
             }
         };
-        let files = match own {
-            Some(_) => Vec::new(),
+        let (files, lines) = match own {
+            Some(_) => (Vec::new(), None),
             None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
         };
         let change = CrowdAsk {
             repo: repo.parse()?,
             own,
             files,
+            lines,
             text: text.to_owned(),
             tip,
             draft: opening.kind == OpeningKind::Drafted,
@@ -604,10 +619,26 @@ impl RealGh<'_> {
         Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
-    /// The paths that the commits of the folder `cwd` change since they left origin's `base`.
-    fn changed(&self, cwd: &Path, base: &str) -> Result<Vec<String>, Refusal> {
+    /// The paths that the commits of the folder `cwd` change since they left origin's `base`, and how many lines.
+    fn changed(
+        &self,
+        cwd: &Path,
+        base: &str,
+    ) -> Result<(Vec<String>, Option<u64>), Refusal> {
         let since = format!("origin/{base}...HEAD");
-        self.git_lines(cwd, &["diff", "--name-only", "--no-ext-diff", &since])
+        let args = ["diff", "--raw", "--shortstat", "--no-ext-diff", &since];
+        let told = self.git_lines(cwd, &args)?;
+        // `:100644 100644 1f2e3d4 5c6b7a8 M<tab>src/a.rs`, a renamed one with its new path last.
+        let files = told.iter().filter(|line| line.starts_with(':'));
+        let files = files.filter_map(|line| Some(line.rsplit_once('\t')?.1.to_owned()));
+        // ` 2 files changed, 10 insertions(+), 3 deletions(-)` stands below them.
+        let sum = told.last().filter(|line| line.starts_with(' '));
+        let lines = sum.map(|sum| {
+            let parts = sum.split(',').skip(1);
+            let counts = parts.filter_map(|part| part.split_whitespace().next());
+            counts.filter_map(|count| count.parse::<u64>().ok()).sum()
+        });
+        Ok((files.collect(), lines))
     }
 
     /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.

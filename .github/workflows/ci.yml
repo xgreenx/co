@@ -5,8 +5,9 @@ on:
   # A draft is not tested; it is once it is made ready.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # `co run add` pushes a whole run of the tests to a branch `linux/run-<commit>` of its own.
   push:
-    branches: [main]
+    branches: [main, 'linux/run-*']
   # `release.yml` publishes nothing before this passed.
   workflow_call:
     inputs:
@@ -43,16 +44,14 @@ env:
   NIGHTLY: nightly-2026-08-10
 
 jobs:
-  check:
+  lints:
     name: ${{ matrix.name }}
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && !startsWith(github.ref, 'refs/heads/linux/') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
       lints: ${{ steps.passed.outputs.lints }}
-      tests: ${{ steps.passed.outputs.tests }}
     strategy:
-      fail-fast: false
       matrix:
         include:
           - name: Lints on Linux
@@ -60,34 +59,22 @@ jobs:
             os: ubuntu-24.04-arm
             run: |
               cargo "+$NIGHTLY" fmt --all -- --check
-              cargo clippy --locked --all-targets -- -D warnings
+              # The clippy is a workspace of its own.
+              (cd clippy/1.100.1 && cargo "+$NIGHTLY" fmt -- --check)
+              # By our clippy, which refuses a free function that belongs on a type too.
+              clippy/check.sh 1.100.1 --locked --all-targets
               # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
               rustup target add aarch64-apple-darwin
               CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
-                cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
+                clippy/check.sh 1.100.1 --locked --all-targets --target aarch64-apple-darwin
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
+              sh clippy/fetch.sh 1.100.1
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
               python3 -I changes/changes.py > /dev/null
               # What gives `co` its next number, with a stand-in for GitHub.
               python3 -I changes/number_test.py
-          - name: Tests on Linux
-            id: tests
-            os: ubuntu-24.04-arm
-            nextest: aarch64-unknown-linux-gnu
-            sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
-            run: |
-              cargo nextest run --locked --no-fail-fast -E "$TESTS"
-              cargo test --locked --doc
-              # Built with the tests. Fails where a sample is not what its route answers.
-              target/debug/examples/samples --check
-              # Fails for a new free function that takes an object first.
-              target/debug/co-lints
-              # What a job of the build server makes of its own end, with a stand-in for qemu.
-              python3 -I server/end_test.py
-              # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
-              python3 -I trial/trial_test.py
-    steps:
+    steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -126,7 +113,7 @@ jobs:
       - name: Fetch what the versions that may serve try a change by
         # `trial.toml` says how. The token stands in this step alone. The script is the request's own, as this file is, and
         # the token reads contents alone.
-        if: matrix.id == 'tests'
+        if: env.TRIAL == 'true'
         uses: ./trial
         with:
           do: versions
@@ -160,10 +147,12 @@ jobs:
         # line, a name with its version among them, may change every crate.
         if: matrix.nextest
         run: |
-          tests='all()'
+          tests='all()' server=yes
+          [[ $GITHUB_REF != refs/heads/linux/* ]] || server=no
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
             lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
+            grep -qE '^(server/|\.github/workflows/ci\.yml$)' <<< "$files" || server=no
             aside='README\.md|CHANGELOG\.md|changes/.*'
             if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| "[^" ]+",))?$' <<< "$lock"; then
               aside+='|Cargo\.lock'
@@ -177,10 +166,11 @@ jobs:
             fi
           fi
           echo "$tests"
-          echo "TESTS=$tests" >> "$GITHUB_ENV"
+          printf '%s\n' "TESTS=$tests" "SERVER=$server" >> "$GITHUB_ENV"
 
       - name: Restore the dependencies' build
-        # Main alone saves it, without the workspace's own output: each run builds the workspace from its own files.
+        # Main alone saves it, once for the jobs of one name, without the workspace's own output: each run builds the
+        # workspace from its own files.
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -190,7 +180,34 @@ jobs:
             target
           key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
 
+      - name: Restore our clippy
+        # It is built once for each change of it, by main, and a request takes main's.
+        id: clippy-cache
+        if: matrix.id == 'tests' || matrix.id == 'lints'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: co-clippy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('clippy/**', 'crates/co-facts/**') }}
+
+      - name: Build our clippy
+        # It links the compiler itself, whose parts the toolchain leaves out.
+        if: (matrix.id == 'tests' || matrix.id == 'lints') && steps.clippy-cache.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustc-dev,llvm-tools
+          sh clippy/fetch.sh 1.100.1
+          cd clippy/1.100.1
+          cargo build --release --locked
+
+      - name: Save our clippy
+        if: matrix.id == 'tests' && github.ref == 'refs/heads/main' && steps.clippy-cache.outputs.cache-hit != 'true' && matrix.part == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: clippy/1.100.1/target/release/co-clippy
+          key: ${{ steps.clippy-cache.outputs.cache-primary-key }}
+
       - name: ${{ matrix.name }}
+        env:
+          PART: ${{ matrix.part }}
         run: |
           # The tests commit, and a runner has no git identity.
           git config --global user.name CI
@@ -198,14 +215,14 @@ jobs:
           ${{ matrix.run }}
 
       - name: Try the program as the versions that may serve will
-        if: matrix.id == 'tests'
+        if: env.TRIAL == 'true'
         uses: ./trial
         with:
           do: try
 
       - name: Name the version that serves
         id: serving
-        if: matrix.id == 'tests'
+        if: env.TRIAL == 'true'
         env:
           LIVE: ${{ runner.temp }}/versions.live
         run: |
@@ -227,7 +244,7 @@ jobs:
       - name: Restore the program of the version that serves
         # Built once for each version, with its settings: main saves it, and a request takes main's.
         id: serving-cache
-        if: matrix.id == 'tests'
+        if: env.TRIAL == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/co-serving
@@ -235,7 +252,7 @@ jobs:
 
       - name: Build the program of the version that serves
         # From its tag, into the shared `target`, where the last build's `co` stands: this build's is kept aside meanwhile.
-        if: matrix.id == 'tests' && steps.serving-cache.outputs.cache-hit != 'true'
+        if: env.TRIAL == 'true' && steps.serving-cache.outputs.cache-hit != 'true'
         env:
           COMMIT: ${{ steps.serving.outputs.commit }}
           SERVING: ${{ runner.temp }}/serving
@@ -251,7 +268,7 @@ jobs:
           mv "$RUNNER_TEMP/co-built" target/debug/co
 
       - name: Save the program of the version that serves
-        if: github.ref == 'refs/heads/main' && matrix.id == 'tests' && steps.serving-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && env.TRIAL == 'true' && steps.serving-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/co-serving
@@ -260,7 +277,7 @@ jobs:
       - name: Have the version that serves try the program by its own trial
         # The program that serves tries the next version before it installs it, by its own steps and answers; this
         # change's trial may ask other things.
-        if: matrix.id == 'tests'
+        if: env.TRIAL == 'true'
         env:
           TAG: ${{ steps.serving.outputs.tag }}
         run: |
@@ -270,7 +287,7 @@ jobs:
           fi
 
       - name: Leave the workspace's own output out of the cache
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && (matrix.part || 1) == 1
         env:
           SERVING: ${{ runner.temp }}/serving
         run: |
@@ -280,7 +297,7 @@ jobs:
           fi
 
       - name: Save the dependencies' build
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && (matrix.part || 1) == 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -292,22 +309,60 @@ jobs:
       - name: Say that every step passed
         id: passed
         env:
-          JOB: ${{ matrix.id }}
+          JOB: ${{ matrix.id }}${{ matrix.part }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
+  # Each builds the tests by itself and runs a third of them: a third takes as long as the build.
+  tests:
+    name: ${{ matrix.name }}, ${{ matrix.part }} of 3
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # The versions that may serve try a request and main, no whole run of its own branch.
+      TRIAL: ${{ matrix.part == 1 && !startsWith(github.ref, 'refs/heads/linux/') }}
+    outputs:
+      tests1: ${{ steps.passed.outputs.tests1 }}
+      tests2: ${{ steps.passed.outputs.tests2 }}
+      tests3: ${{ steps.passed.outputs.tests3 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first also runs what is no such test, and saves the build for all three.
+        part: [1, 2, 3]
+        include:
+          - name: Tests on Linux
+            id: tests
+            os: ubuntu-24.04-arm
+            nextest: aarch64-unknown-linux-gnu
+            sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
+            run: |
+              cargo nextest run --locked --no-fail-fast --no-tests=pass --partition "slice:$PART/3" -E "$TESTS"
+              [ "$PART" = 1 ] || exit 0
+              cargo test --locked --doc
+              # Built with the tests. Fails where a sample is not what its route answers.
+              target/debug/examples/samples --check
+              # What a job of the build server makes of its own end, with a stand-in for qemu: a minute of waits.
+              [ "$SERVER" = no ] || python3 -I server/end_test.py
+              # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
+              python3 -I trial/trial_test.py
+    steps: *steps
+
   # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed. So
-  # on a draft it runs too, under another name, and `ci` is missing there until the draft is ready and tested.
+  # on a draft it runs too, under another name, and `ci` is missing there until the draft is ready and tested. So it does on
+  # the branch of a whole run, which could hold the commit of a request.
   ci:
-    name: ${{ github.event.pull_request.draft && 'a draft is not tested' || 'ci' }}
+    name: ${{ github.event.pull_request.draft && 'a draft is not tested' || startsWith(github.ref, 'refs/heads/linux/') && 'a whole run is no check' || 'ci' }}
     if: always()
-    needs: check
+    needs: [lints, tests]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Lints and tests passed every step
-        if: ${{ always() && !github.event.pull_request.draft }}
+        if: ${{ always() && !github.event.pull_request.draft && !startsWith(github.ref, 'refs/heads/linux/') }}
         env:
-          LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
+          LINTS: ${{ needs.lints.result }} ${{ needs.lints.outputs.lints }}
+          TESTS: ${{ needs.tests.result }} ${{ needs.tests.outputs.tests1 }} ${{ needs.tests.outputs.tests2 }} ${{ needs.tests.outputs.tests3 }}
         run: |
-          echo "Linux: $LINUX"
-          [ "$LINUX" = "success yes yes" ]
+          echo "Lints: $LINTS; tests: $TESTS"
+          [ "$LINTS; $TESTS" = "success yes; success yes yes yes" ]

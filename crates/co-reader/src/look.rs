@@ -25,6 +25,7 @@ use co_core::{
     company::{
         OWNER,
         REPOSITORY,
+        main_ref,
     },
 };
 use co_github::{
@@ -298,6 +299,16 @@ struct Place<'p> {
     clone: &'p PathBuf,
 }
 
+impl Place<'_> {
+    /// Its main branch, by its full name: origin's, but for a company without a remote.
+    fn main(&self) -> &'static str {
+        match self.name == REPOSITORY {
+            true => main_ref(),
+            false => ORIGIN_MAIN,
+        }
+    }
+}
+
 /// The lines of an answer, cut where it is full.
 pub(crate) struct Lines<I>(pub(crate) I);
 
@@ -445,12 +456,12 @@ impl World<'_> {
             if search.any_case {
                 args.push("-i");
             }
-            args.extend(["-e", &search.text, ORIGIN_MAIN, "--"]);
+            args.extend(["-e", &search.text, place.main(), "--"]);
             args.extend(path.as_deref());
             let hits = self.git(&place, &args, &[0, 1])?;
             found.extend(hits.lines().map(|line| {
                 let line = line
-                    .strip_prefix(ORIGIN_MAIN)
+                    .strip_prefix(place.main())
                     .map_or(line, |rest| rest.trim_start_matches(':'));
                 format!("{}:{}", place.name, search.around(line))
             }));
@@ -461,7 +472,7 @@ impl World<'_> {
     fn read(&self, read: &Read) -> Result<String, LookError> {
         let place = self.place(&read.repository)?;
         let path = Self::inside(Some(&read.path))?.unwrap_or_default();
-        let object = format!("{ORIGIN_MAIN}:{path}");
+        let object = format!("{}:{path}", place.main());
         let known = self.git(&place, &["cat-file", "-t", &object], &[0, 128])?;
         match known.trim() {
             "tree" => {
@@ -507,7 +518,7 @@ impl World<'_> {
         ];
         args.extend(changed.as_deref());
         args.extend(message.as_deref());
-        args.extend([ORIGIN_MAIN, "--"]);
+        args.extend([place.main(), "--"]);
         args.extend(path.as_deref());
         Ok(Lines(self.git(&place, &args, &[0])?.lines()).cut("commits", ANSWER))
     }

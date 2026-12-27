@@ -1,7 +1,13 @@
 //! GitHub's batched and listed answers, read through a `gh` that prints recorded answers: a PR GitHub cannot resolve
 //! drops alone, a fork's branch heads no stack, and names and texts keep every character.
 
-use co_fixtures::tasks::commit_id;
+use co_fixtures::{
+    github::{
+        APP_LOGIN,
+        BOT_LOGIN,
+    },
+    tasks::commit_id,
+};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -15,11 +21,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     SystemClock,
-    company::{
-        APP_LOGIN,
-        BOT_LOGIN,
-        OWNER_LOGIN,
-    },
+    company::OWNER_LOGIN,
 };
 use co_fixtures::{
     Program as _,
@@ -635,7 +637,7 @@ fn a_pr_reads_its_state_and_its_head_branch() {
 fn a_prs_texts_stand_apart_by_who_wrote_them() {
     let namesake = BOT_LOGIN.trim_end_matches("[bot]");
     let comments = [
-        comment(&BOT_LOGIN, "Bot", "NONE", "from the app"),
+        comment(BOT_LOGIN, "Bot", "NONE", "from the app"),
         comment("bo", "User", "MEMBER", "from a member"),
         comment("eve", "User", "NONE", "from outside"),
         comment(namesake, "User", "NONE", "from a namesake"),

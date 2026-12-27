@@ -71,6 +71,7 @@ use co_core::{
     Blocker,
     Body,
     Build,
+    Designs,
     Env,
     Home,
     Pid,
@@ -79,9 +80,11 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    PrTagged,
     PullRequestRef,
     Refusal,
     ReposAdded,
+    ScopePlaces,
     SessionRecord,
     SystemClock,
     TaskId,
@@ -209,6 +212,7 @@ use co_store::{
     roster::{
         Change,
         FOLDER,
+        Rest,
     },
     store::{
         Store,
@@ -235,6 +239,7 @@ use co_watch::{
         Tell,
     },
     event::ApprovedRoute,
+    lastmerge::Looks as _,
     resolved::{
         Resolved as OpenRows,
         ResolvedTold,
@@ -440,6 +445,12 @@ impl Offers {
             .pass(&mut self.told, Timestamp::now())
             .expect("a pass");
         Offers::by_key(tells)
+    }
+
+    /// The names of the members at rest, whom a look may go to.
+    fn at_rest(&self) -> Vec<String> {
+        let members = self.duty.offers.at_rest().expect("who is at rest");
+        members.into_iter().map(|one| one.name).collect()
     }
 
     /// What the rows that nobody took tell at `now`, each with its member's key or its address.
@@ -700,6 +711,7 @@ impl Case {
         let pid = i32::try_from(child.id()).expect("a pid");
         let record = SessionRecord {
             pid: Some(pid),
+            session_id: Some(Case::conversation(child.id())),
             proc_start: Some(Pid(pid).read().expect("its process").start().started),
             host_session_id: Some(format!("local_{key}")),
             status: Some(status.to_owned()),
@@ -710,6 +722,22 @@ impl Case {
         fs::create_dir_all(&sessions).expect("the records' folder");
         fs::write(sessions.join(format!("{pid}.json")), record).expect("a record");
         Session(child)
+    }
+
+    /// The conversation of the session whose process is `pid`.
+    fn conversation(pid: u32) -> String {
+        format!("7d0c1f9e-5b2a-4c3d-8e4f-{pid:0>12}")
+    }
+
+    /// The conversation of `session` holds `tokens`, by its transcript's last call.
+    fn spent(&self, session: &Session, tokens: u64) {
+        let projects = self.home.path().join(".claude/projects/-dev");
+        fs::create_dir_all(&projects).expect("the transcripts' folder");
+        let call = format!(
+            r#"{{"type":"assistant","message":{{"usage":{{"input_tokens":{tokens}}}}}}}"#
+        );
+        let file = format!("{}.jsonl", Case::conversation(session.0.id()));
+        fs::write(projects.join(file), call + "\n").expect("a transcript");
     }
 
     /// `text` written as the task's plan by `key`, built from the plan it holds: what `co plan` printed.
@@ -1105,15 +1133,42 @@ impl Desk {
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
     pub(crate) fn merged(&self, url: &str, row: &str) {
         let of = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };
-        let settled = PrSettled {
-            url: pull(url),
+        self.records([linked(url), of.into()]);
+        self.settled(url);
+    }
+
+    /// Records the open request `url` as the design of `row`, at that clock.
+    pub(crate) fn designed(&self, url: &str, row: &str) {
+        let of = PrRow {
+            url: pull(url).into(),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        let seat = PrTagged {
+            url: pull(url).into(),
+            importance: Designs::seat("architect"),
+            groups: vec![vec!["architect".to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        self.records([linked(url), of.into(), seat.into()]);
+    }
+
+    /// Records that the linked request `url` merged, at that clock.
+    pub(crate) fn settled(&self, url: &str) {
+        let merged = PrSettled {
+            url: pull(url).into(),
             state: PrState::Merged,
         };
-        for body in [linked(url), of.into(), settled.into()] {
+        self.records([merged.into()]);
+    }
+
+    /// Records `events` by the developer.
+    fn records<const N: usize>(&self, events: [Body; N]) {
+        for body in events {
             let written = self.case.folder.append(
                 &self.case.task,
                 &session("local_developer"),
@@ -1317,11 +1372,11 @@ fn a_misspelt_task_or_link_is_no_command() {
                 "http://github.com/o/r/pull/9",
                 "approve",
             ],
-            "not a PR link, a release",
+            "not a change, a release",
         ),
         (
             &["verdict", "T-0001", "release:one", "approve"],
-            "not a PR link, a release",
+            "not a change, a release",
         ),
         (&["take", "T-0001/..", "Core"], "not a task id"),
         (&["pr", "link", "T-1", URL], "not a task id"),

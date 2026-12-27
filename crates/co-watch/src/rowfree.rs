@@ -280,7 +280,7 @@ impl<'l> Taken<'l> {
         } = self;
         let request = task.open_requests_of(row.id()).next().is_some()
             || task
-                .unsettled_links()
+                .unsettled_pr_links()
                 .any(|(pr, by)| task.rows_of(pr).is_empty() && Some(by) == *session);
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
         look.hold

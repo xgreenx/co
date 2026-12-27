@@ -446,7 +446,14 @@ fn what_a_change_adds_for_a_librarys_trait_is_an_entry_point() {
         let new = format!(
             "    1;\n}}\n\nimpl {of} for Capped {{\n    fn fill() {{\n        4;\n    }}"
         );
-        let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
+        let changed = Post::plain(code, names, "").changed_with(
+            &[("    1;", &new)],
+            &[(
+                "    fn fill()",
+                &format!("impl#[Capped][{}]fill().", of.trim_end_matches("<N>")),
+                Some("    fn fill()"),
+            )],
+        );
         let fill = changed
             .iter()
             .find(|one| one.name.ends_with("fill"))
@@ -468,7 +475,10 @@ fn what_a_change_adds_to_a_library_for_others_is_an_entry_point() {
     let program_names: &[Name] = &[("fn main()", "main().", Some("fn main()"))];
     let added = |code: &str, names: &[Name], new: &str| {
         let new = format!("    1;\n}}\n\n{new} {{\n    2;");
-        let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
+        let changed = Post::plain(code, names, "").changed_with(
+            &[("    1;", &new)],
+            &[("fn sewn()", "sewn().", Some("fn sewn()"))],
+        );
         let sewn = changed
             .iter()
             .find(|one| one.name == "sewn")
@@ -483,4 +493,108 @@ fn what_a_change_adds_to_a_library_for_others_is_an_entry_point() {
     assert_eq!(added(library, library_names, "pub(crate) fn sewn()"), none);
     assert_eq!(added(library, library_names, "fn sewn()"), none);
     assert_eq!(added(program, program_names, "pub fn sewn()"), none);
+}
+
+/// cargo names the package of both files alike, so an indexer gives both `main`s one name. Breaks: take the build script's
+/// for the program's, and the program has no entry point and each public function of it one; or tell what the build
+/// script calls as if the program did.
+#[test]
+fn a_program_with_a_build_script_starts_at_its_own_main() {
+    let script = "fn main() {\n    paint();\n}\n\nfn paint() {\n    1;\n}\n";
+    let script_names: &[Name] = &[
+        ("fn main()", "main().", Some("fn main()")),
+        ("    paint();", "build_script/paint().", None),
+        ("fn paint()", "build_script/paint().", Some("fn paint()")),
+    ];
+    let program = "fn main() {\n    sort();\n}\n\npub fn sort() {\n    2;\n}\n";
+    let names: &[Name] = &[
+        ("fn main()", "main().", Some("fn main()")),
+        ("    sort();", "sort().", None),
+        ("pub fn sort()", "sort().", Some("pub fn sort()")),
+    ];
+    let files = [
+        ("build.rs", script, script_names),
+        ("src/main.rs", program, names),
+    ];
+    for (file, text, old, told) in [
+        (
+            "src/main.rs",
+            program,
+            "    2;",
+            &["Command post: main"][..],
+        ),
+        ("build.rs", script, "    1;", &[]),
+    ] {
+        let post = Post::page(&files, "");
+        post.write(file, &text.replace(old, "    3;"));
+        let head = post.commit();
+        let changed = post.reaches(&post.base, head).changed;
+        let ways = changed.iter().flat_map(|one| &one.ways);
+        assert_eq!(
+            ways.map(|way| way.told()).collect::<Vec<_>>(),
+            told,
+            "{file}"
+        );
+    }
+}
+
+/// Breaks: tell no option that the code builds; name one of a function's options alone; name an option
+/// that a constant names by nothing; or take the program's own `Arg` for clap's.
+#[test]
+fn what_builds_an_option_is_an_entry_point() {
+    const NEW: &str = "clap_builder builder/arg/impl#[Arg]new().";
+    let code = r#"fn main() {
+    cli();
+    own();
+    named();
+}
+
+fn cli() {
+    Command::new("post")
+        .arg(Arg::new("speed").long("speed"))
+        .arg(Arg::new("route"))
+        .arg(Arg::new("colour"))
+        .arg(Arg::new("weight"));
+}
+
+fn own() {
+    Arg::new("mine");
+}
+
+fn named() {
+    Arg::new(NAME);
+}
+"#;
+    let names: &[Name] = &[
+        ("fn main()", "main().", Some("fn main()")),
+        ("    cli();", "cli().", None),
+        ("    own();", "own().", None),
+        ("fn cli()", "cli().", Some("fn cli()")),
+        ("new(\"speed\")", NEW, None),
+        ("new(\"route\")", NEW, None),
+        ("new(\"colour\")", NEW, None),
+        ("new(\"weight\")", NEW, None),
+        ("fn own()", "own().", Some("fn own()")),
+        ("new(\"mine\")", "impl#[Arg]new().", None),
+        ("    named();", "named().", None),
+        ("fn named()", "named().", Some("fn named()")),
+        ("new(NAME)", NEW, None),
+    ];
+    let option = "        .arg(Arg::new(\"route\"))";
+    let main = || "Command post: main".to_owned();
+    let told = "Command post with speed, route, colour and 1 more";
+    assert_eq!(
+        ways(code, names, "", option),
+        [format!("{told}, untested: "), main()]
+    );
+    let test = "fn runs() {\n    post([\"--weight\"]);\n}\n";
+    assert_eq!(
+        ways(code, names, test, option),
+        [format!("{told}: "), main()]
+    );
+    assert_eq!(ways(code, names, "", "    Arg::new(\"mine\");"), [main()]);
+    assert_eq!(
+        ways(code, names, "", "    Arg::new(NAME);"),
+        ["Command post with options, untested: ".to_owned(), main()]
+    );
 }

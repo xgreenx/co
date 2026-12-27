@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use co_core::{
     Body,
     MANAGER,
+    NamesChange,
     PullRequestRef,
     Refusal,
     RoleKey,
@@ -114,7 +115,7 @@ impl<'a> Lifter<'a> {
         } = *self;
         let linked = task.self_reviewer(pr).is_some()
             && task.events.iter().any(|event| {
-                matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr)
+                matches!(&event.body, Body::PrLinked(linked) if pr.is(&linked.url))
                     && task.member_id(&event.session) == member
             });
         let its = task.rows_of(pr);

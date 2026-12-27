@@ -35,6 +35,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 pub mod rules;
+pub mod writing;
 
 /// `[lock]` of `shell.toml`: what the lock closes, and what starts without it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -60,8 +61,8 @@ pub struct Lock {
     /// The applications, by their bundle identifiers, that a locked command may steer with Apple Events; no other.
     #[serde(default)]
     pub steered: Vec<Bundle>,
-    /// What somebody looked at and found to open nothing of a place, though it has a second name or leads out: the
-    /// laying says nothing of it, nor of what lies below it.
+    /// What somebody looked at and found to open nothing of a place, though it has a second name or leads out, or
+    /// what a locked command may write: the laying and the check say nothing of it, nor of what lies below it.
     #[serde(default)]
     pub harmless: Vec<OnePath>,
     /// The variables that a locked command starts with, each a path: a program then reads the file made for it in place of
@@ -518,6 +519,33 @@ pub enum Gap {
     },
 }
 
+/// Hands `each` everything at or below the real paths `roots` but the folders, links as links.
+fn each_below(
+    roots: &[PathBuf],
+    mut each: impl FnMut(PathBuf, fs::Metadata) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut left = roots.to_vec();
+    while let Some(path) = left.pop() {
+        // A program at work may take a file away between the listing and the look at it.
+        let Some(meta) = fs::symlink_metadata(&path).if_there().of(&path)? else {
+            continue;
+        };
+        if !meta.is_dir() {
+            each(path, meta)?;
+            continue;
+        }
+        for entry in fs::read_dir(&path)
+            .if_there()
+            .of(&path)?
+            .into_iter()
+            .flatten()
+        {
+            left.push(entry.of(&path)?.path());
+        }
+    }
+    Ok(())
+}
+
 /// What a look through a place found.
 #[derive(Default)]
 struct Looked {
@@ -531,22 +559,8 @@ impl Looked {
     /// A look at everything at or below the real paths `roots`; a link to something in `held` does not lead out.
     fn through(roots: &[PathBuf], held: &[&Path]) -> io::Result<Looked> {
         let mut looked = Looked::default();
-        let mut left = roots.to_vec();
-        while let Some(path) = left.pop() {
-            // A program at work may take a file away between the listing and the look at it.
-            let Some(meta) = fs::symlink_metadata(&path).if_there().of(&path)? else {
-                continue;
-            };
-            if meta.is_dir() {
-                for entry in fs::read_dir(&path)
-                    .if_there()
-                    .of(&path)?
-                    .into_iter()
-                    .flatten()
-                {
-                    left.push(entry.of(&path)?.path());
-                }
-            } else if meta.is_symlink() {
+        each_below(roots, |path, meta| {
+            if meta.is_symlink() {
                 // One that leads nowhere reads nothing.
                 let leads = path.canonicalize().if_there().of(&path)?;
                 if leads.is_some_and(|to| !held.iter().any(|root| to.starts_with(root))) {
@@ -555,7 +569,8 @@ impl Looked {
             } else if meta.nlink() > 1 {
                 looked.second.push(path);
             }
-        }
+            Ok(())
+        })?;
         looked.second.sort();
         looked.out.sort();
         Ok(looked)
@@ -563,6 +578,11 @@ impl Looked {
 }
 
 impl Lock {
+    /// Whether no locked command writes to `path`, in `home`, or below it.
+    pub fn keeps(&self, path: &Path, home: &Path) -> bool {
+        self.kept.iter().any(|kept| kept.holds(path, home))
+    }
+
     /// Its closed and kept paths that name one thing each. Behind a `*` things come and go.
     fn fixed(&self) -> impl Iterator<Item = &LockedPath> {
         let paths = self.places.iter().chain(&self.kept);

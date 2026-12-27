@@ -16,8 +16,12 @@ apt-get upgrade -yq
 
 id job > /dev/null 2>&1 || useradd --system --create-home --home-dir /var/empty/job --shell /bin/sh job
 id base > /dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin base
+# Whoever makes the images of other people's projects can write none of ours. `asks`: who may ask for one.
+id stranger > /dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin stranger
+getent group asks > /dev/null || groupadd --system asks
 install -d -m 0755 /var/lib/build-server
 install -d -m 0755 -o base -g base /var/lib/build-server/images
+install -d -m 0755 -o stranger -g stranger /var/lib/build-server/strangers
 
 rm -rf /usr/local/lib/build-server
 install -d -m 0755 /usr/local/lib/build-server
@@ -50,6 +54,8 @@ install -m 0644 units/* /etc/systemd/system/
 systemctl daemon-reload
 # A new server takes no job before `systemctl enable --now build-job.socket`.
 systemctl try-restart build-job.socket
+systemctl enable -q --now build-stranger.socket
+systemctl try-restart build-stranger.service
 (cd guest/repositories && printf '%s\n' */*.env) | while read -r file; do
   unit=build-base@$(systemd-escape "${file%.env}")
   systemctl enable -q --now "$unit.timer"

@@ -1,6 +1,7 @@
 //! `co pr design`: the draft request in which a row is designed before anybody writes its code.
 
 use std::{
+    io::Write,
     path::Path,
     process::ExitCode,
 };
@@ -14,12 +15,16 @@ use co_core::{
 };
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
-use co_review::design::Design;
+use co_review::{
+    company::Company as Desk,
+    design::Design,
+};
 use co_store::order::Subtask;
 
 use crate::{
     Checked,
     Command,
+    Company,
     Context,
     about::About,
     cmd::{
@@ -42,10 +47,10 @@ const BASE: &str = "refs/remotes/origin/main";
 #[derive(Debug, Args)]
 pub struct DesignArgs {
     /// The row, such as T-0001/Menu.
-    row: Subtask,
+    pub(crate) row: Subtask,
     /// A role that writes one too, beside the architect and the developer; once for each.
     #[arg(long, value_name = "role")]
-    role: Vec<String>,
+    pub(crate) role: Vec<String>,
 }
 
 impl Command for DesignArgs {
@@ -66,10 +71,23 @@ impl Command for DesignArgs {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let DesignArgs { row, role } = self;
         let place = &ctx.company;
-        let github = place.github()?.with_reserve();
         let mut co = place.judging(place.store(&checked)?)?;
+        self.opens(place, &mut co, &mut *ctx.out)?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl DesignArgs {
+    /// Opens the design through `co`, and prints whom it calls.
+    pub(crate) fn opens(
+        self,
+        place: &Company<'_>,
+        co: &mut Desk<'_>,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
+        let DesignArgs { row, role } = self;
+        let github = place.github()?.with_reserve();
         let design = co.design(&row, &role)?;
         let folder = tempfile::tempdir()
             .map_err(|e| Refusal::new(format!("a folder for the design: {e}")))?;
@@ -88,11 +106,10 @@ impl Command for DesignArgs {
         };
         let pr = opener.opened()?;
         co.opens_design(&design, &pr)?;
-        ctx.out.print(format_args!(
+        out.print(format_args!(
             "{pr} is the design of {row}; `co` calls for it: {}\n`co pr state {pr}` shows who has which.\n",
             design.roles.join(", ")
-        ))?;
-        Ok(ExitCode::SUCCESS)
+        ))
     }
 }
 

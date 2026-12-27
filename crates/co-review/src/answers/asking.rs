@@ -15,6 +15,7 @@ use std::{
 use co_callers::{
     Answer,
     Reaches,
+    Why,
 };
 use co_core::{
     At,
@@ -151,6 +152,26 @@ struct Changed<'f> {
     unread: Vec<String>,
 }
 
+/// A commit whose code has no index of who calls whom.
+struct Unindexed {
+    head: Sha,
+    /// Why, where the daemon knows it.
+    why: Option<Why>,
+}
+
+impl fmt::Display for Unindexed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.why {
+            Some(why) => write!(f, "no call paths: {why}"),
+            None => write!(
+                f,
+                "who calls what you changed is not asked: the code has no index at {} yet. Run this again later.",
+                self.head
+            ),
+        }
+    }
+}
+
 /// The files of a pull request at its head, their list and the text of each read from GitHub once.
 pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
@@ -158,8 +179,8 @@ pub(crate) struct HeadTexts<'a, G> {
     /// What the change does to each file, once it is read; none inside where GitHub cuts the list.
     files: Option<Option<Rc<[FileDiff]>>>,
     read: HashMap<String, Option<String>>,
-    /// The base that has no index, where the change can't be followed for want of one.
-    unindexed: Option<Sha>,
+    /// What has no index, where the change can't be followed for want of one.
+    unindexed: Option<Unindexed>,
     /// What the change reaches, once it is followed.
     followed: Option<Option<Reaches>>,
 }
@@ -295,8 +316,12 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         if self.followed.is_none() {
             let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
                 Some(Answer::Reaches(reaches)) => Some(reaches),
-                Some(Answer::NoIndex { base }) => {
-                    self.unindexed = Some(base);
+                Some(Answer::NoIndex {
+                    why: Some(Why::NoCode),
+                    ..
+                }) => None,
+                Some(Answer::NoIndex { head, why }) => {
+                    self.unindexed = Some(Unindexed { head, why });
                     None
                 }
                 None => None,
@@ -341,11 +366,13 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             Grounds::Shown { at, .. } => Some(at.file.as_str()),
             Grounds::Cannot(_) => None,
         });
-        let changed = self.changed(&files, |path| questions.reads(path), shown)?;
+        let telling = questions.telling(files.iter().map(|file| file.filename.as_str()));
+        let beside = shown.chain(telling.iter().map(String::as_str));
+        let changed = self.changed(&files, |path| questions.reads(path), beside)?;
         asked.unread.extend(changed.unread);
         let read: Vec<ChangedFile<'_>> =
             changed.read.iter().map(ReadFile::as_changed).collect();
-        let touched = questions.touched(&read);
+        let touched = questions.touched(&read, &self.read);
         asked.points = questions.points(&read, &touched);
         if let Some(reaches) = reaches {
             let (points, followed) = Followed::of(reaches, questions.ways());
@@ -1183,8 +1210,8 @@ struct AskedOfAuthor<'h> {
     head: &'h AskedHead,
     /// Whether the questions past the limit are printed too.
     all: bool,
-    /// The base without an index, for want of which the change is not followed.
-    unindexed: Option<&'h Sha>,
+    /// What has no index, for want of which the change is not followed.
+    unindexed: Option<&'h Unindexed>,
     /// Who uses its names; none beside answers, whose author was told.
     uses: Option<ToldUses>,
 }
@@ -1192,11 +1219,8 @@ struct AskedOfAuthor<'h> {
 impl fmt::Display for AskedOfAuthor<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.head.unread().fmt(f)?;
-        if let Some(base) = self.unindexed {
-            writeln!(
-                f,
-                "who calls what you changed is not asked: the code has no index at {base} yet. Run this again later."
-            )?;
+        if let Some(unindexed) = self.unindexed {
+            writeln!(f, "{unindexed}")?;
         }
         if let Some(followed) = &self.head.followed {
             followed.fmt(f)?;

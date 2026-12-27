@@ -174,7 +174,7 @@ impl Company<'_> {
                 write,
                 task_id,
                 PrLinked {
-                    url: pr.clone(),
+                    url: pr.clone().into(),
                     author,
                 }
                 .into(),
@@ -231,7 +231,7 @@ impl Company<'_> {
                     write,
                     id,
                     PrLinked {
-                        url: pr.clone(),
+                        url: pr.clone().into(),
                         author,
                     }
                     .into(),
@@ -248,7 +248,7 @@ impl Company<'_> {
         }
         if !task.rows_of(pr).contains(&row.row) {
             let named = PrRow {
-                url: pr.clone(),
+                url: pr.clone().into(),
                 row: row.row.clone(),
                 beside: Vec::new(),
             };
@@ -382,7 +382,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(task);
         }
         let linked = PrLinked {
-            url: pr.clone(),
+            url: pr.clone().into(),
             author: String::new(),
         };
         let now = self.append(write, &task.id, linked.into(), None)?;
@@ -477,7 +477,7 @@ impl Company<'_> {
                 self.only_reviewer(write, pr, groups, author)?;
             }
             let tagged = PrTagged {
-                url: pr.clone(),
+                url: pr.clone().into(),
                 importance: importance.to_owned(),
                 groups: groups.clone(),
                 holds: ScopePlaces::default(),
@@ -537,7 +537,7 @@ impl Company<'_> {
                 .into());
             }
             let untagged = PrUntagged {
-                url: pr.clone(),
+                url: pr.clone().into(),
                 importance: importance.to_owned(),
                 reason,
             };

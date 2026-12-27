@@ -27,6 +27,7 @@ use crate::{
     company::{
         self,
         OWNER_WORD,
+        main_ref,
     },
     git_dir::GitDir,
     heard::{
@@ -51,7 +52,6 @@ use crate::{
         MANAGER,
         RoleNames,
     },
-    sha::ORIGIN_MAIN,
     subject::Repo,
 };
 
@@ -111,6 +111,7 @@ pub use newer::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 pub use roles::{
+    Compaction,
     Effort,
     RoleSettings,
 };
@@ -469,7 +470,7 @@ impl Build {
         name: &str,
         runner: &dyn CommandRunner,
     ) -> Result<T, Refusal> {
-        let argv = ["show", &format!("{ORIGIN_MAIN}:./{name}")];
+        let argv = ["show", &format!("{}:./{name}", main_ref())];
         let command = Command::git(argv, GIT_DEADLINE)
             .cwd(&self.root)
             .env(Env::current().real().for_repo());
@@ -477,15 +478,25 @@ impl Build {
             .run(&command)
             .and_then(Done::checked)
             .map_err(|error| {
-                Refusal::new(format!("{name} on origin's main is not read: {error}"))
+                Refusal::new(format!("{name} on main is not read: {error}"))
             })?;
         heard(&self.root.join(name), Seen::Main(&shown.stdout));
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
-    /// What the members never take, as `limits.toml` lists it.
+    /// What the members never take, as `limits.toml` lists it, and whether a large row waits for its design.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
-        self.read(LIMITS)
+        Ok(StaffLimits {
+            designs_first: Routing::load(self)?.designs().is_some(),
+            ..self.read(LIMITS)?
+        })
+    }
+
+    /// The limit that keeps the member `name` from every review seat, by `limits.toml` alone; none where it reviews.
+    pub fn seatless(&self, name: &str) -> Result<Option<Limit>, ConfigError> {
+        let limits: StaffLimits = self.read(LIMITS)?;
+        let mut own = limits.of(name);
+        Ok(own.find(|limit| limit.never == Never::Reviews).cloned())
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
@@ -531,6 +542,34 @@ impl Build {
         Ok(roles
             .into_iter()
             .map(|(role, prompt)| (role, prompt.settings))
+            .collect())
+    }
+
+    /// When the conversations of `role` are compacted, or those of a session without one; none where `roles.toml` leaves
+    /// it to Claude Code, or is not there yet.
+    pub fn compaction(
+        &self,
+        role: Option<&str>,
+    ) -> Result<Option<Compaction>, ConfigError> {
+        let Some(roles) = self.read_if_there::<Roles>(Build::ROLES)? else {
+            return Ok(None);
+        };
+        let own = role
+            .and_then(|role| roles.role.get(role))
+            .and_then(|prompt| prompt.compact_at);
+        Ok(roles.compact_at.map(|window| Compaction {
+            window,
+            at: own.unwrap_or(window),
+        }))
+    }
+
+    /// The size at which the conversations of each role with one of its own are compacted, by role.
+    pub fn own_compactions(&self) -> Result<BTreeMap<String, u64>, ConfigError> {
+        let roles = self.read_if_there::<Roles>(Build::ROLES)?;
+        Ok(roles
+            .into_iter()
+            .flat_map(|roles| roles.role)
+            .filter_map(|(role, prompt)| Some((role, prompt.compact_at?)))
             .collect())
     }
 

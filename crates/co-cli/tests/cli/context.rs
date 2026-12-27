@@ -38,8 +38,10 @@ use co_cli::{
         shims::ShimsArgs,
         task::{
             NewArgs,
+            RepositoryArgs,
             TaskArgs,
             TaskCommand,
+            Whose,
         },
     },
 };
@@ -61,7 +63,10 @@ use co_fixtures::{
     Program,
     Suite,
     github::Repo as _,
-    store::git,
+    store::{
+        Clones,
+        git,
+    },
     tasks::{
         AT,
         REPO,
@@ -80,6 +85,7 @@ use co_store::{
         Store,
         StoreError,
         Writer,
+        Writers,
     },
     task::{
         NoCarry,
@@ -654,4 +660,58 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
         refused.to_string().starts_with("cannot read your queue: "),
         "{refused}"
     );
+}
+
+/// The store gets a repository of its own only where no locked command writes to it: decisions read their record there.
+/// Breaks: move whatever the table says; ask for one of the two places alone; or refuse a company without a lock.
+#[test]
+fn the_stores_own_repository_is_refused_where_a_lock_leaves_it_open() {
+    let lock = |kept: &str| {
+        format!(
+            "[lock]\non = true\nwho = {{ only = [\"one\"] }}\nplaces = []\nkept = [{kept}]\n"
+        )
+    };
+    let path = std::env::var_os("PATH").expect("a PATH");
+    for (table, refused) in [
+        (lock(""), true),
+        (lock("\"~/main/.tasks/other\""), true),
+        (lock("\"~/main/.tasks/.git\""), true),
+        (lock("\"~/main/.git/co-tasks\""), true),
+        (
+            lock("\"~/main/.tasks/.git\", \"~/main/.git/co-tasks\""),
+            false,
+        ),
+        (lock("\"~/main/.tasks\", \"~/main/.git\""), false),
+        (String::new(), false),
+    ] {
+        let clones = Clones::open();
+        let main = clones.clone("main");
+        let store = clones.store(&main, Writers::Any);
+        store
+            .log("reminders", "reminder", |_| {
+                Ok::<_, StoreError>(vec!["1".to_owned()])
+            })
+            .expect("a write");
+        copy(Build::compiled().path(), &main.join("build"));
+        fs::write(main.join("build/shell.toml"), &table).expect("the table");
+        let vars = Env(BTreeMap::from([
+            (OsString::from("HOME"), clones.dir().into()),
+            (OsString::from("PATH"), path.clone()),
+        ]));
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&vars, Build::at(main.join("build")), SystemClock),
+            out: &mut out,
+        };
+
+        let ran = ctx.run(TaskArgs::Task(TaskCommand::Repository(RepositoryArgs {
+            whose: Whose::Own,
+        })));
+
+        let said = ran.err().map(|why| why.to_string()).unwrap_or_default();
+        assert_eq!(said.contains("to `kept` first"), refused, "{table}: {said}");
+        if refused {
+            assert!(main.join(".tasks/.git").is_file(), "{table}");
+        }
+    }
 }

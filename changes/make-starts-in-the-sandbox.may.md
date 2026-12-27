@@ -1,0 +1,1 @@
+- **A project that builds a library in C with `make`** gets its lints and call paths on a Mac with Xcode.

@@ -152,6 +152,20 @@ impl Case {
         (company, case)
     }
 
+    /// A company with a folder for another machine, which is not there, and a clone of a project that its settings name
+    /// nowhere.
+    fn strange() -> (Renamed, Case) {
+        let (company, case) = Case::scripted("");
+        case.settings(
+            &company,
+            "[leaves]\nmachine = \"work/other\"\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n",
+        );
+        let loom = "https://github.com/grace/loom.git";
+        case.path("clone")
+            .run(&["remote", "set-url", "origin", loom]);
+        (company, case)
+    }
+
     /// A company whose runs of the clone's repository go over a copy. Its main lane has two places, and `cargo` is a
     /// shell with `script`.
     fn copied(script: &str) -> (Renamed, Case) {
@@ -630,6 +644,30 @@ fn a_test_that_starts_a_sandbox_is_for_another_machine_alone() {
     );
 }
 
+/// Break: queue a run of every test as before, though the settings share it out, or say nothing where GitHub does not take it.
+#[test]
+fn a_whole_run_that_github_does_not_take_says_why() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let of = "[repo.\"ada/engine\"]";
+    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+                  [leaves.whole.\"ada/engine\"]\nbranch = \"linux/\"\ntests = \"Tests\"\n";
+    fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
+        .expect("the settings");
+    let why = "GitHub's Linux machines do not take it: a run in front for its pin needs this machine\n";
+    for (words, told) in [
+        ("cargo test --workspace", true),
+        ("cargo test a_name", false),
+    ] {
+        let mut add = vec!["add", "--front", "pin", "--"];
+        add.extend(words.split(' '));
+        let said = case.passes("ada", &add);
+        assert_eq!(said.contains(why), told, "{words}: {said}");
+    }
+    case.ended(2);
+}
+
 /// Break: say nothing of a machine that is not there, and its adder waits for one.
 #[test]
 fn a_run_without_another_machine_says_that_it_runs_here() {
@@ -652,6 +690,38 @@ fn a_run_without_another_machine_says_that_it_runs_here() {
         );
     }
     case.ended(2);
+}
+
+/// Breaks: ask a line of settings for a project of other people; refuse its run for the other machine alone; or run that
+/// one here.
+#[test]
+fn a_project_that_no_settings_name_asks_the_other_machine_and_then_runs_here() {
+    let (_company, case) = Case::strange();
+    let test = ["--", "cargo", "test", "a_name"];
+
+    let said = case.passes("ada", &[&["add"], &test[..]].concat());
+    assert!(
+        said.contains("it runs on this machine: there is no other machine\nrun 1 waits in the away lane"),
+        "{said}"
+    );
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test a_name\n");
+
+    let here = ["add", "--mac", "its tests ask this screen"];
+    let said = case.passes("ada", &[&here, &test[..]].concat());
+    assert!(!said.contains("away lane"), "{said}");
+    case.ended(2);
+    assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
+
+    let there = ["add", "--server", "a stranger's code"];
+    let said = case.passes("ada", &[&there, &test[..]].concat());
+    assert!(
+        said.contains("it waits for the other machine: there is no other machine"),
+        "{said}"
+    );
+    case.passes("ada", &["out", "3", "--because", "seen"]);
+    case.ended(3);
+    assert_eq!(case.journal(), "cargo test a_name\n".repeat(2));
 }
 
 /// Break: say that the run waits before the line on GitHub, and who reads the last line alone takes it for refused.
@@ -1048,11 +1118,12 @@ fn a_program_that_a_command_named_in_its_copy_s_git_starts_in_no_later_run() {
     }
 }
 
+/// One that the other machine gave back stays under it too.
 /// Break: start a run from a process that whoever adds one did not start.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
-    let case = Case::new();
+    let (_company, case) = Case::strange();
     let (closed, seen) = (case.path("closed"), case.path("seen"));
     fs::write(&closed, "a made-up word\n").expect("a file");
     let script = format!(

@@ -30,3 +30,13 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"push-counts","session":"local_s","url":"https://github.com/o/r","push":{"repo":"o/r","branch":"fix"},"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"push-counts","session":"local_s","url":"https://github.com/o/r/pull/2","push":{"repo":"o/r","branch":"fix"},"sha":"head","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"push-counts","session":"local_s","url":"https://github.com/o/r/pull/2","push":{"repo":"o/r","branch":"fix"},"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"main"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"change-opened","session":"local_s","change":"C-1","repo":"acme/site","branch":"brakes","base":"cccccccccccccccccccccccccccccccccccccccc","head":"dddddddddddddddddddddddddddddddddddddddd"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"change-opened","session":"local_s","change":"C-0001","repo":"acme/site","branch":"brakes","base":"cccccccccccccccccccccccccccccccccccccccc","head":"main"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"change-shown","session":"local_s","change":"C-0001","url":"https://github.com/acme/site"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"settled","session":"local_s","url":"C-1","state":"merged"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pr-joined","session":"local_s","url":"https://github.com/acme/site","rows":["A1","A2"]}
+{"v":1,"at":"2026-12-26T17:00:00+00:00","kind":"shape-asked","session":"local_s","row":"A","pr":"https://github.com/acme/site","seconds":240}
+{"v":1,"at":"2026-12-26T17:00:00+00:00","kind":"shape-settled","session":"local_s","row":"A","pr":"https://github.com/acme/site","refused":"it needs a second store"}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-opened","session":"local_s","row":"A","requests":["https://github.com/acme/site"]}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-later","session":"local_s","row":"A","requests":["https://github.com/acme/site"],"comes":"the page"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"left","session":"local_s","name":"dev-1","row":"A","waits":["Q-0012"],"branch":{"repo":"o/r","branch":"reader"},"done":"the reader, on branch reader","left":"the writer","tried":"one file a day","known":"the store locks","changes":"yes: one file; no: a file a task","handed_on":{"https://github.com/acme/site":"dev-2"}}

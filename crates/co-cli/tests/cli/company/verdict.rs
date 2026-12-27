@@ -110,7 +110,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
     let desk = Desk::new();
     desk.approve(&["developer", "team-lead"]);
     let settled = Body::from(PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     });
     desk.case

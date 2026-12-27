@@ -435,7 +435,7 @@ impl fmt::Display for Asks {
             f,
             "Is this the split that delivers {task} soonest in solid quality? New or split anew: {}.\n{needs}{}{near}Answer in a file, \
              which `co plan {task} {}` takes with `--split-file <file>`:\nfirst = \"which shared part comes first\"\nbeside = \
-             \"what then runs side by side\"\ntests = \"who tests while others write\"",
+             \"what then runs side by side; do these share a type, a stored form or a file?\"\ntests = \"who tests while others write\"",
             rows.join(", "),
             counts.as_deref().unwrap_or(UNREAD),
             HandFile::Plan,

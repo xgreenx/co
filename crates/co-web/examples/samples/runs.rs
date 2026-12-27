@@ -102,6 +102,19 @@ impl RunQueue for Queue {
         let named = |run: &&(Entry, State)| run.0.id >= from && asked(run.0.id);
         Ok(self.0.iter().filter(named).cloned().collect())
     }
+
+    fn begins(&self, since: At) -> Result<u64, Refusal> {
+        let wanted =
+            |(entry, state): &&(Entry, State)| state.open() || entry.added >= since;
+        let next = self.0.iter().map(|(entry, _)| entry.id + 1).max();
+        let begins = self
+            .0
+            .iter()
+            .filter(wanted)
+            .map(|(entry, _)| entry.id)
+            .min();
+        Ok(begins.or(next).unwrap_or_default())
+    }
 }
 
 impl Queue {
@@ -141,6 +154,7 @@ impl Queue {
                 public: false,
                 part: None,
                 in_turn: None,
+                github: None,
             },
             added: at(added)?,
             process: None,

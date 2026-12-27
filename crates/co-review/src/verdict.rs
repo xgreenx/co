@@ -13,6 +13,7 @@ use std::{
 
 use co_core::{
     At,
+    ChangeName,
     CompanyRoles,
     CompanySession,
     DEVELOPER,
@@ -464,7 +465,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Task, CompanyError> {
         let task_id = asked.task_id;
         let Writer { task, role, name } = match subject {
-            Subject::PullRequest(_) | Subject::Push(_) => {
+            Subject::Change(_) | Subject::PullRequest(_) | Subject::Push(_) => {
                 self.pr_writer(&*write, task_id, asked.on_behalf, asked.name)?
             }
             Subject::Release(_) | Subject::Route => {
@@ -481,9 +482,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         self.clean(asked.note)?;
         if let Some(text) = asked.text {
-            if !matches!(subject, Subject::PullRequest(_)) {
+            if !matches!(subject, Subject::Change(_) | Subject::PullRequest(_)) {
                 return Err(Refusal::new(
-                    "a thread message goes with a PR verdict; a route, release or push verdict has no thread.",
+                    "a thread message goes with a verdict on a change; a route, release or push verdict has no thread.",
                 )
                 .into());
             }
@@ -499,6 +500,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                          link {task_id} {subject}"
                 ))
                 .into());
+            }
+            Subject::Change(number)
+                if !task.prs.contains_key(&ChangeName::from(*number)) =>
+            {
+                return Err(
+                    Refusal::new(format!("{task_id} has no change {number}.")).into()
+                );
             }
             Subject::Release(_) | Subject::Push(_)
                 if subject.repo().is_some_and(|repo| {

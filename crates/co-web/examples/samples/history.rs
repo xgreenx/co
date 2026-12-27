@@ -40,7 +40,7 @@ pub(crate) fn sample() -> Outcome<PartOf<Done>> {
     company.decide("2026-05-04", "Seeds are sold by weight.")?;
     let url = "https://github.com/acme/site/pull/12";
     let link = PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     };
     company.log(
@@ -50,7 +50,7 @@ pub(crate) fn sample() -> Outcome<PartOf<Done>> {
         link.into(),
     )?;
     let merged = PrSettled {
-        url: pull(url),
+        url: pull(url).into(),
         state: PrState::Merged,
     };
     company.log(

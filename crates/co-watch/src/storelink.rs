@@ -1,5 +1,5 @@
-//! The store link duty: tells the manager and a team lead when git no longer holds the task store's work tree, once
-//! per loss. Every write fails from then on, so the members hear it from the daemon and not from their own refusals.
+//! The store link duty: tells the manager and a team lead when git no longer holds the task store's work tree, or the
+//! store's own repository is gone, once per loss. Every write fails from then on, so the members hear it from the daemon and not from their own refusals.
 
 use std::{
     path::PathBuf,
@@ -66,10 +66,15 @@ impl Duty for StoreLink {
             return Ok(Vec::new());
         }
         told.gone = true;
-        let text = format!(
-            "**The task store's link to git is gone, so no write lands: {error}.** Nothing committed is lost. Bring it \
-             back by build/task-folder.md, \"A lost link\", and find what removed it."
-        );
+        let text = match &error {
+            StoreError::GoneWhole { .. } => {
+                format!("**No write of a task lands: {error}.** Find what removed it.")
+            }
+            _ => format!(
+                "**The task store's link to git is gone, so no write lands: {error}.** Nothing committed is lost. Bring it \
+                 back by build/task-folder.md, \"A lost link\", and find what removed it."
+            ),
+        };
         Ok(Tell::leads(&text).into())
     }
 }

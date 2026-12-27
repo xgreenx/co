@@ -52,7 +52,7 @@ fn overlooked() -> Outcome<Desk> {
     desk.write_as(
         "dev-row",
         PrLinked {
-            url,
+            url: url.into(),
             author: String::new(),
         },
     )?;

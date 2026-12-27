@@ -24,7 +24,6 @@ use co_core::{
 use super::{
     By,
     Here,
-    NoWay,
 };
 use crate::Context;
 
@@ -86,7 +85,7 @@ impl TracesArgs {
                 return Ok(traces);
             }
         }
-        Err(Here::no_index(&asked.base))
+        Err(here.no_index(&asked.head, ctx)?)
     }
 
     fn write(&self, traces: &Traces, out: &mut dyn Write) -> io::Result<()> {
@@ -99,7 +98,6 @@ impl TracesArgs {
                 traces.head.short_sha()
             )?;
         }
-        let open_ends = traces.open_ends();
         let (mut told, mut left, mut bytes) = (false, ALL, BYTES);
         for (changed, at) in traces.changed() {
             if !(self.name.is_empty() || self.name.iter().any(|name| name == changed)) {
@@ -110,11 +108,7 @@ impl TracesArgs {
             let few = matches!(count, Count::All(count) if count <= self.most);
             match count {
                 Count::All(0) => {
-                    let why = NoWay {
-                        name: changed,
-                        open_end: open_ends.get(at).copied(),
-                    };
-                    writeln!(out, "{changed}, {at}: {why}")?;
+                    writeln!(out, "{changed}, {at}: no entry point known")?;
                 }
                 Count::All(1) => writeln!(out, "{changed}, {at}: 1 trace")?,
                 count => writeln!(out, "{changed}, {at}: {count} traces")?,
@@ -186,7 +180,6 @@ impl TracesArgs {
         let by = By {
             index: &traces.index,
             source: traces.source,
-            behind: traces.behind,
             gaps: &traces.gaps,
         };
         write!(out, "{by}")

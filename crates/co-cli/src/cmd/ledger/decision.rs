@@ -6,6 +6,7 @@ mod asked;
 mod confirm;
 mod flags;
 mod listed;
+mod none;
 mod show;
 mod sort;
 
@@ -43,10 +44,13 @@ use co_ledger::{
         Draft,
         Ledger,
         Level,
+        OwnRows,
+        Part,
         Said,
         Settles as _,
         Spoken,
         Wanted,
+        Work,
     },
     notes::{
         self,
@@ -58,7 +62,7 @@ use co_ledger::{
     },
 };
 use co_messages::{
-    envelope::Kind,
+    envelope::Outgoing,
     word::ShowRoute,
 };
 use co_review::{
@@ -95,6 +99,7 @@ pub use flags::{
     Whom,
 };
 pub use listed::DecisionList;
+pub use none::DecisionNone;
 pub use show::DecisionShow;
 pub use sort::DecisionSort;
 
@@ -123,6 +128,9 @@ pub enum DecisionCommand {
     /// The second person, the task's lead for a manager's word or a manager for the lead's: confirm that a decision
     /// asks for nothing to be built.
     Confirm(DecisionConfirm),
+    /// Manager: say why a line of the owner's words in a task's intake holds no decision: `question`, `confirms P-…` or
+    /// `rule <where>`. `co next` lists every other line that no decision holds.
+    None(DecisionNone),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
     Sort(DecisionSort),
     /// Manager: end a decision whose event happened, or that fell away.
@@ -168,6 +176,10 @@ pub struct DecisionAdd {
     /// --feature the command prints what the file holds.
     #[arg(long)]
     pub features: Option<PathBuf>,
+    /// The part of the owner's words that a feature answers, `Talk=say it once`, as he said them on the line --source
+    /// cites; once for each feature.
+    #[arg(long, value_name = "FEATURE=WORDS")]
+    pub asked: Vec<Part>,
     /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
     /// the next write of that plan owes the answer.
     #[arg(long, requires = "features")]
@@ -216,6 +228,10 @@ pub struct DecisionWork {
     /// `co decision add` prints it.
     #[arg(long)]
     pub features: Option<PathBuf>,
+    /// The part of the owner's words that a feature answers, `Talk=say it once`, as he said them on the line its
+    /// source cites; once for each feature.
+    #[arg(long, value_name = "FEATURE=WORDS")]
+    pub asked: Vec<Part>,
     /// With --features: why no other split of the plan their rows go to delivers sooner in solid quality. Without it
     /// the next write of that plan owes the answer.
     #[arg(long, requires = "features")]
@@ -244,18 +260,63 @@ pub enum Added {
 /// What `co decision work` wrote.
 #[derive(Debug)]
 pub struct Worked {
-    /// The decision.
-    pub id: DecisionId,
+    /// The decision, as it reads now.
+    pub decision: Decision,
     /// The task its new features went to, with the files written there.
     pub planned: Option<(TaskId, Vec<Planned>)>,
     /// The features it names that stand and that no open row builds.
     pub idle: Vec<Idle>,
+    /// The owner's sentences on its line that no point takes up.
+    pub untaken: Untaken,
 }
 
 impl fmt::Display for Worked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "{}: recorded", self.id)?;
-        Unbuilt(self.id, &self.idle).fmt(f)
+        let id = self.decision.id;
+        writeln!(f, "{id}: recorded")?;
+        for point in self.decision.points() {
+            writeln!(f, "{point}")?;
+        }
+        self.untaken.fmt(f)?;
+        Unbuilt(id, &self.idle).fmt(f)
+    }
+}
+
+/// The owner's sentences on a decision's line that no point takes up, where it asks for features; none where it asks
+/// for nothing.
+#[derive(Debug, Default)]
+pub struct Untaken(Vec<String>);
+
+impl Untaken {
+    /// Those of `said`, the whole line `decision` cites, beside the points of the other decisions of `ledger` from it.
+    fn of(ledger: &Ledger, decision: &Decision, said: &str) -> Untaken {
+        match &decision.wanted {
+            Some(Wanted::Features(_)) => Untaken(
+                ledger
+                    .untaken(decision, said)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            ),
+            Some(Wanted::Nothing | Wanted::Unsaid) | None => Untaken::default(),
+        }
+    }
+}
+
+impl fmt::Display for Untaken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Untaken(sentences) = self;
+        if sentences.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "No point takes up these words of {OWNER}: give each to a feature with --asked, or to a feature of its own."
+        )?;
+        for sentence in sentences {
+            writeln!(f, "> {sentence}")?;
+        }
+        Ok(())
     }
 }
 
@@ -292,8 +353,9 @@ impl fmt::Display for Unbuilt<'_> {
 pub struct Recorded {
     /// The decision.
     pub decision: Decision,
-    /// The members with an open row under the decision it replaces, by session, who are woken.
-    pub woken: Vec<String>,
+    /// The members, by session, with an open row under the decision it replaces and none that it holds for itself: no
+    /// list of new decisions tells them.
+    pub released: Vec<String>,
     /// The shown notes that rest on the decision it replaces, which went back to their reader.
     pub rechecked: Vec<NoteId>,
     /// The other shown notes nearest to it by their words, best first, each with its text on one line.
@@ -305,6 +367,8 @@ pub struct Recorded {
     /// The session of its task's lead, who hears that it asks for nothing to be built; none where it asks for some, or
     /// the lead recorded it.
     pub lead: Option<String>,
+    /// The owner's sentences on its line that no point takes up.
+    pub untaken: Untaken,
 }
 
 impl fmt::Display for Recorded {
@@ -334,6 +398,7 @@ impl fmt::Display for Recorded {
         for (id, text) in &self.near {
             writeln!(f, "{id} {text}")?;
         }
+        self.untaken.fmt(f)?;
         Unbuilt(decision.id, &self.idle).fmt(f)
     }
 }
@@ -433,9 +498,12 @@ impl DecisionAdd {
                 wanted: Some(features.into()),
                 word: given.word.clone(),
             };
+            let said = given.source.said(&*write, &given.words)?;
             let checked = draft.checked(&office.config.approvals, &*write)?.by(office.caller()?);
+            let checked = checked.answering(&said, &self.asked)?;
             let ledger = Ledger::of(write)?;
             let (decision, line) = ledger.add(checked, office.now)?;
+            let untaken = Untaken::of(&ledger, &decision, &said);
             write.add_rows(&[line], "decision")?;
             let (notes, unread) = Notes::readable(&notes::Line::log_text(write)?);
             for error in unread {
@@ -483,19 +551,22 @@ impl DecisionAdd {
             if let Some(reach) = &decision.reach {
                 reach.check(&*write, &projects)?;
             }
-            let woken = replaced.map(|old| office.owners_under(old)).transpose()?;
+            let released = replaced
+                .map(|old| office.released(old, &decision, &projects))
+                .transpose()?;
             let lead = match &decision.wanted {
                 Some(Wanted::Nothing) => office.other_lead(decision.task.as_deref())?,
                 _ => None,
             };
             Ok(Added::Recorded(Box::new(Recorded {
-                woken: woken.unwrap_or_default(),
+                released: released.unwrap_or_default(),
                 decision,
                 rechecked,
                 near,
                 planned,
                 idle,
                 lead,
+                untaken,
             })))
         })
     }
@@ -565,7 +636,13 @@ impl DecisionWork {
                 by: &by,
                 at: office.now,
             };
-            let line = ledger.want(self.id, features.into(), signature)?;
+            let recorded = ledger.recorded(self.id).ok_or_else(|| {
+                Refusal::new(format!("{} is no decision of the ledger", self.id))
+            })?;
+            let said = recorded.source.said(&*write, &recorded.words)?;
+            let wanted = (features.into(), self.asked.as_slice());
+            let (decision, line) = ledger.want(self.id, wanted, &said, signature)?;
+            let untaken = Untaken::of(&ledger, &decision, &said);
             write.add_rows(&[line], "what a decision asks to be built")?;
             let planned = match (task, &new) {
                 (Some(task), Some(new)) => {
@@ -580,9 +657,10 @@ impl DecisionWork {
                 _ => None,
             };
             Ok(Worked {
-                id: self.id,
+                decision,
                 planned,
                 idle,
+                untaken,
             })
         })
     }
@@ -680,64 +758,82 @@ impl Office<'_> {
         Ok(lead.map(str::to_owned))
     }
 
-    /// The members with an open row under `decision`, but the caller. A decision wider than a task has none.
-    fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, Refusal> {
-        let Some(Level::Task { task, rows }) =
-            decision.reach.as_ref().map(|reach| reach.level())
-        else {
+    /// The members with an open row under `old` for whom `new` does not hold, by all their open tasks, but the caller.
+    /// An `old` wider than a task has none.
+    fn released(
+        &self,
+        old: &Decision,
+        new: &Decision,
+        projects: &Projects,
+    ) -> Result<Vec<String>, Refusal> {
+        let level = |decision: &Decision| {
+            decision.reach.as_ref().map(|reach| reach.level().clone())
+        };
+        let Some(before @ Level::Task { task: id, .. }) = &level(old) else {
             return Ok(Vec::new());
         };
-        let plan = self.store.plan(task.as_str())?;
-        let its: Vec<_> = plan
-            .rows()
-            .into_iter()
-            .filter(|row| {
-                row.open() && (rows.is_empty() || rows.iter().any(|name| name.names(row)))
-            })
-            .collect();
-        let task = self.store.load(task.as_str())?;
+        let plan = self.store.plan(id.as_str())?;
+        let task = self.store.load(id.as_str())?;
         let writer = task.member_of(self.session);
-        let owners = task.names.iter().filter(|(member, name)| {
-            Some(member.as_str()) != writer && its.iter().any(|row| row.owned_by(name))
+        let under = task.names.iter().filter(|(member, name)| {
+            let mut own = OwnRows::default();
+            own.add(id, plan.every(), name);
+            Some(member.as_str()) != writer && own.under(before)
         });
-        Ok(owners.map(|(member, _)| member.clone()).collect())
+        let mut under: Vec<String> = under.map(|(member, _)| member.clone()).collect();
+        let Some(now) = level(new).filter(|_| !under.is_empty()) else {
+            return Ok(under);
+        };
+        let listing = self.store.tasks()?;
+        let mut open = Vec::new();
+        for task in listing.iter().filter(|task| task.open()) {
+            if under.iter().any(|member| task.names.contains_key(member)) {
+                let id: TaskId = task.id.parse().map_err(Refusal::of)?;
+                open.push((id, task, self.store.plan(&task.id)?));
+            }
+        }
+        under.retain(|member| {
+            let on = || {
+                open.iter().filter_map(|(id, task, plan)| {
+                    Some((id, *task, plan, task.names.get(member)?))
+                })
+            };
+            let mut own = OwnRows::default();
+            on().for_each(|(id, _, plan, name)| own.add(id, plan.every(), name));
+            let work = Work::of(on().map(|(_, task, ..)| task), projects);
+            !own.under(&now) && !work.within(&now)
+        });
+        Ok(under)
     }
 }
 
 impl Recorded {
-    /// Sends `member`, a session, that a decision its row stood under is replaced, in the caller's name: it wakes the
-    /// member, whose next turn shows the new decision where that is for its rows. Answers the message and who got it.
-    pub fn wake(
-        &self,
-        member: &str,
-        company: &crate::Company<'_>,
-    ) -> Result<String, Refusal> {
+    /// What the caller tells beside the next message of each: the released members that the decision their row stood
+    /// under is over, and the lead that this one asks for nothing to be built, with the commands that confirm it and
+    /// that say otherwise.
+    pub fn notices(&self) -> Vec<Outgoing> {
         let Decision {
-            id: new,
+            id,
+            settles,
             supersedes,
             ..
         } = &self.decision;
-        let old =
-            supersedes.map_or_else(|| "a decision".to_owned(), |old| old.to_string());
-        let text = format!(
-            "{OWNER} replaced {old}, which holds for your open row, by {new}: `co decision show {new}`."
-        );
-        company.tell(member, text, Kind::Prompt)
-    }
-
-    /// Tells `lead`, a session, that the decision asks for nothing to be built, with the commands that confirm it and
-    /// that say otherwise.
-    /// Answers who got it.
-    pub fn tell_lead(
-        &self,
-        lead: &str,
-        company: &crate::Company<'_>,
-    ) -> Result<String, Refusal> {
-        let Decision { id, settles, .. } = &self.decision;
-        let text = format!(
-            "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
+        let released = supersedes.iter().flat_map(|old| {
+            self.released.iter().map(move |member| {
+                let text = format!(
+                    "{old} held for your open row and is over: {OWNER} replaced it by {id}, which holds for others: \
+                     `co decision show {id}`."
+                );
+                Outgoing::notice(member, text)
+            })
+        });
+        let lead = self.lead.iter().map(|lead| {
+            let text = format!(
+                "{id} is recorded as asking for nothing to be built: {settles}. Confirm it: `co decision confirm {id}`. \
                  Where it asks for something: `co decision work {id} --features <file>`"
-        );
-        company.tell(lead, text, Kind::Notice)
+            );
+            Outgoing::notice(lead, text)
+        });
+        released.chain(lead).collect()
     }
 }

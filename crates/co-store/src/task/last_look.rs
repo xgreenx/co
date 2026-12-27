@@ -10,11 +10,12 @@ use co_core::{
     At,
     Beginning,
     Body,
+    ChangeName,
     Event,
     Found,
     LookOpened,
+    NamesChange,
     OneLine as _,
-    PullRequestRef,
     SeenOnce,
 };
 use jiff::{
@@ -34,7 +35,7 @@ const UNTOLD: SignedDuration = SignedDuration::from_hours(24);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastLook {
     /// The merged requests it is about.
-    pub requests: BTreeSet<PullRequestRef>,
+    pub requests: BTreeSet<ChangeName>,
     /// Since when it is open.
     pub opened: At,
     /// Who has it; none while it is free.
@@ -79,7 +80,7 @@ impl fmt::Display for LookWait {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Later {
     /// The requests that were merged then: another merge ends the word.
-    pub requests: BTreeSet<PullRequestRef>,
+    pub requests: BTreeSet<ChangeName>,
     /// What comes.
     pub comes: String,
     /// When it was said.
@@ -103,7 +104,7 @@ pub struct Looker {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndedLook {
     /// The merged requests it was about.
-    pub requests: BTreeSet<PullRequestRef>,
+    pub requests: BTreeSet<ChangeName>,
     /// The session name of who looked; none for one that nobody took.
     pub by: Option<String>,
     /// When it said so.
@@ -139,12 +140,12 @@ pub enum RowLook {
     /// It ended with what it showed: the row works, or somebody took it since to mend it.
     Over(EndedLook),
     /// It ended without a word, as somebody took the row or it was given up; it was about these merged requests.
-    Dropped(BTreeSet<PullRequestRef>),
+    Dropped(BTreeSet<ChangeName>),
 }
 
 impl RowLook {
     /// The merged requests it is about.
-    fn requests(&self) -> &BTreeSet<PullRequestRef> {
+    fn requests(&self) -> &BTreeSet<ChangeName> {
         match self {
             RowLook::Open(look) => &look.requests,
             RowLook::Failed(look) | RowLook::Over(look) => &look.requests,
@@ -185,14 +186,15 @@ impl Task {
     }
 
     /// Whether a look saw that `row` does not work with `requests`, those it has now: nothing that mends it is there yet.
-    pub fn is_unmended<'r>(
+    pub fn is_unmended<'r, N: NamesChange + 'r>(
         &self,
         row: &str,
-        requests: impl IntoIterator<Item = &'r PullRequestRef>,
+        requests: impl IntoIterator<Item = &'r N>,
     ) -> bool {
         match self.row_looks.get(row) {
             Some(RowLook::Failed(look) | RowLook::Over(look)) if look.found.fails() => {
-                requests.into_iter().all(|pr| look.requests.contains(pr))
+                let mut requests = requests.into_iter();
+                requests.all(|pr| look.requests.iter().any(|one| pr.is(one)))
             }
             _ => false,
         }
@@ -244,7 +246,7 @@ impl Task {
     pub fn opens_look(
         &self,
         row: &str,
-        requests: BTreeSet<PullRequestRef>,
+        requests: BTreeSet<ChangeName>,
     ) -> Option<LookOpened> {
         let last = self.row_looks.get(row).map(RowLook::requests);
         (last != Some(&requests)).then(|| LookOpened {

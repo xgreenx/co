@@ -13,12 +13,12 @@ use std::{
 
 use co_core::{
     At,
+    ChangeName,
     Command,
     CommandRunner,
     Env,
     Left,
     PrRowLeft,
-    PullRequestRef,
     PushRef,
     QuestionId,
     Refusal,
@@ -300,7 +300,7 @@ impl Company<'_> {
             let shared = shared.filter(|(_, rows)| {
                 rows.len() > 1 && rows.iter().any(|one| one == going.id())
             });
-            let shared: Vec<&PullRequestRef> = shared.map(|(pr, _)| pr).collect();
+            let shared: Vec<&ChangeName> = shared.map(|(pr, _)| pr).collect();
             let id = going.id().to_owned();
             for pr in &shared {
                 roster.keeps_rows(&task, pr, iter::once(&id))?;
@@ -325,12 +325,12 @@ impl Company<'_> {
         roster: &Roster,
         row: &str,
         goes_on: Option<String>,
-    ) -> Result<BTreeMap<PullRequestRef, String>, Refusal> {
+    ) -> Result<BTreeMap<ChangeName, String>, Refusal> {
         let me = task.member_of(&self.session).unwrap_or(&self.session.id);
         let mine = task.unsettled_links().filter(|(pr, by)| {
-            *by == me && matches!(task.rows_of(pr), [only] if only == row)
+            *by == me && matches!(task.rows_of(*pr), [only] if only == row)
         });
-        let mine: Vec<&PullRequestRef> = mine.map(|(pr, _)| pr).collect();
+        let mine: Vec<&ChangeName> = mine.map(|(pr, _)| pr).collect();
         match (mine.first(), goes_on) {
             (None, None) => Ok(BTreeMap::new()),
             (None, Some(name)) => Err(Refusal::new(format!(
@@ -356,7 +356,7 @@ impl Company<'_> {
                 }
                 Some(member)
                     if mine.iter().any(|pr| {
-                        task.is_reviewer(pr, task.member_id(&member.session))
+                        task.is_reviewer(*pr, task.member_id(&member.session))
                     }) =>
                 {
                     Err(Refusal::new(format!(
