@@ -954,8 +954,8 @@ fn a_line_said_to_hold_no_decision_waits_for_the_lead() {
 }
 
 /// A line that the manager of a task without a team lead said to hold no decision waits for each other manager, off
-/// the task too, who sees none of its lines that nobody spoke of. Breaks: show it to the task's own managers alone; or show a manager off the
-/// task every line that no decision holds.
+/// the task too, who sees none of its lines that nobody spoke of. Breaks: show it to the task's own managers alone;
+/// or show a manager off the task every line that no decision holds.
 #[test]
 fn a_line_marked_in_a_task_without_a_lead_waits_for_a_manager_off_it() {
     let desk = Desk::open();
