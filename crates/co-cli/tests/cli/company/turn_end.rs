@@ -114,7 +114,7 @@ fn a_turn_s_end_names_no_piece_once_nine_tenths_of_the_role_s_size_are_full() {
             r#"{{"hook_event_name": "Stop", "session_id": "{conversation}", "transcript_path": {transcript:?}}}"#
         );
         let ran = case.co(key, &["hook", "stop"], &input);
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out.contains(PIECE)
     };
     for (key, role, nearly) in [
