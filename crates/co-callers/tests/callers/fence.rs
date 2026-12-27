@@ -246,8 +246,8 @@ pub fn {long}() -> u8 {{
     Ok(())
 }
 
-/// Breaks: take `.cargo` away with the variables that it sets; let the outer file win; or read a path from elsewhere than
-/// the folder that holds `.cargo`.
+/// Breaks: take `.cargo` away with the variables that it sets; leave it there with its wrapper; let the outer file win;
+/// or read a path from elsewhere than the folder that holds `.cargo`.
 #[test]
 fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
     let project = Project::of(&[
@@ -256,6 +256,11 @@ fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
             "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
         ),
         ("in/Cargo.lock", INNER),
+        (
+            "in/build.rs",
+            "fn main() {\n    assert_eq!(std::env::var(\"SIZE\").unwrap(), \"a\\\"b\");\n    assert_eq!(std::env::var(\"FORCED\").unwrap(), \"y\");\n    assert!(std::env::var_os(\"RUSTC_WRAPPER\").is_none());\n}\n",
+        ),
+        ("in/wrapper", LEAVES),
         ("in/named.txt", "its \"own\" text"),
         (
             "in/src/lib.rs",
@@ -263,13 +268,15 @@ fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
         ),
         (
             "in/.cargo/config.toml",
-            "[env]\nTOLD = { value = \"named.txt\", relative = true }\nSIZE = 'a\"b'\n",
+            "[env]\nTOLD = { value = \"named.txt\", relative = true }\nSIZE = 'a\"b'\nFORCED = { value = \"y\", force = true }\n[build]\nrustc-wrapper = \"in/wrapper\"\n",
         ),
         (
             ".cargo/config.toml",
             "[env]\nSIZE = \"longer\"\nOUTER = { value = \"x\" }\n",
         ),
     ])?;
+    let wrapper = project.clone.path().join("in/wrapper");
+    fs::set_permissions(wrapper, fs::Permissions::from_mode(0o755))?;
     let commit = project.clone.path().commit_all("the project");
     for whose in [Whose::Fenced, Whose::Others] {
         let compiled = project.build_at(&commit, whose(Bounds::default()))??;
@@ -278,6 +285,7 @@ fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
         let index = Index::of_compiled(clone, commit.parse()?, &compiled, &runner)?;
         let index = String::from_utf8(index.written()?)?;
         assert!(!index.contains("was not read"), "{index}");
+        assert_eq!(project.word("started")?, None);
     }
     Ok(())
 }
