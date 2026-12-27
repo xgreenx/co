@@ -8,6 +8,7 @@ use std::{
 use co_core::{
     PlanSplit,
     PointAnswered,
+    PrLinked,
     PrRow,
     PrTagged,
     QuestionId,
@@ -318,6 +319,39 @@ fn the_lead_judges_the_points_or_an_architect_where_the_lead_wrote_the_row() -> 
         "{lead}"
     );
     assert_eq!(case.approve("architect", &HELD)?, "");
+    Ok(())
+}
+
+/// Breaks: let the author judge the points of its own request where it holds the role that judges them.
+#[test]
+fn the_author_never_judges_the_points_of_its_own_request() -> Outcome {
+    let case = Case::of_points()?;
+    case.seats()?;
+    let split = PlanSplit {
+        rows: vec!["Stream".to_owned()],
+        answer: None,
+    };
+    case.desk.write_as("team-lead", split)?;
+    let linked = PrLinked {
+        url: pull(URL).into(),
+        author: String::new(),
+    };
+    case.desk.write_as("architect", linked)?;
+    let row = PrRow {
+        url: pull(URL).into(),
+        row: "Stream".to_owned(),
+        beside: Vec::new(),
+    };
+    case.desk.write_as("architect", row)?;
+    case.link("architect", Some(&AS_ASKED))?;
+    let own = case
+        .approve("architect", &HELD)
+        .expect_err("the architect wrote the request");
+    assert!(
+        own.to_string()
+            .contains("is yours, and its author judges none of its answers"),
+        "{own}"
+    );
     Ok(())
 }
 
