@@ -22,6 +22,7 @@ use std::{
     },
     process::Command,
     slice,
+    sync::Mutex,
     time::{
         Duration,
         Instant,
@@ -36,7 +37,13 @@ use co_callers::{
     Index,
     Whose,
 };
-use co_core::System;
+use co_core::{
+    Command as Told,
+    CommandRunner,
+    Done,
+    RunError,
+    System,
+};
 use co_fixtures::github::Repo as _;
 use co_sys::{
     Bytes,
@@ -100,13 +107,23 @@ impl Project {
         commit: &str,
         whose: Whose,
     ) -> Outcome<Result<Compiled, CompileError>> {
+        self.build_by(commit, whose, &System::default())
+    }
+
+    /// Its build, each command of which `runner` starts.
+    fn build_by(
+        &self,
+        commit: &str,
+        whose: Whose,
+        runner: &dyn CommandRunner,
+    ) -> Outcome<Result<Compiled, CompileError>> {
         let build = Build {
             clone: self.clone.path(),
             folder: &self.kept()?,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             whose,
         };
-        Ok(build.run(&commit.parse()?, &System::default()))
+        Ok(build.run(&commit.parse()?, runner))
     }
 }
 
@@ -307,6 +324,113 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
     );
     Ok(())
 }
+
+/// Runs what the system runs, and keeps the words of each command.
+#[derive(Default)]
+struct Noted(Mutex<Vec<Vec<String>>>);
+
+impl CommandRunner for Noted {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        let mut noted = self.0.lock().expect("no test panics with it");
+        noted.push(command.argv().to_vec());
+        drop(noted);
+        System::default().run(command)
+    }
+}
+
+impl Noted {
+    /// Whether cargo got a setting beside its command `name`, for each time that it ran.
+    fn configured(&self, name: &str) -> Vec<bool> {
+        let noted = self.0.lock().expect("no test panics with it");
+        let has = |words: &[String], word: &str| words.iter().any(|one| one == word);
+        noted
+            .iter()
+            .filter(|words| has(words, name))
+            .map(|words| has(words, "--config"))
+            .collect()
+    }
+}
+
+/// Breaks: hand the variables to the fetch, which has a network; take `.cargo` away with the variables that it sets; leave
+/// it there with its wrapper; let the outer file win; or read a path from elsewhere than the folder that holds `.cargo`.
+#[test]
+fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
+    let project = Project::of(&[
+        (
+            "in/Cargo.toml",
+            "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
+        ),
+        ("in/Cargo.lock", INNER),
+        (
+            "in/build.rs",
+            "fn main() {\n    assert_eq!(std::env::var(\"SIZE\").unwrap(), \"a\\\"b\");\n    assert_eq!(std::env::var(\"FORCED\").unwrap(), \"y\");\n    assert!(std::env::var_os(\"RUSTC_WRAPPER\").is_none());\n}\n",
+        ),
+        ("in/wrapper", LEAVES),
+        ("in/named.txt", "its \"own\" text"),
+        (
+            "in/src/lib.rs",
+            "pub const TOLD: &str = include_str!(env!(\"TOLD\"));\nconst _: () = assert!(env!(\"SIZE\").len() == 3);\npub const OUTER: &str = env!(\"OUTER\");\n",
+        ),
+        (
+            "in/.cargo/config.toml",
+            "[env]\nTOLD = { value = \"named.txt\", relative = true }\nSIZE = 'a\"b'\nFORCED = { value = \"y\", force = true }\n[build]\nrustc-wrapper = \"in/wrapper\"\n",
+        ),
+        (
+            ".cargo/config.toml",
+            "[env]\nSIZE = \"longer\"\nOUTER = { value = \"x\" }\n",
+        ),
+    ])?;
+    let wrapper = project.clone.path().join("in/wrapper");
+    fs::set_permissions(wrapper, fs::Permissions::from_mode(0o755))?;
+    let commit = project.clone.path().commit_all("the project");
+    for whose in [Whose::Fenced, Whose::Others] {
+        let runner = Noted::default();
+        let compiled = project.build_by(&commit, whose(Bounds::default()), &runner)??;
+        assert_eq!(runner.configured("fetch"), [false, false]);
+        assert_eq!(runner.configured("check"), [true, true]);
+        let clone = project.clone.path();
+        let index = Index::of_compiled(clone, commit.parse()?, &compiled, &runner)?;
+        let index = String::from_utf8(index.written()?)?;
+        assert!(!index.contains("was not read"), "{index}");
+        assert_eq!(project.word("started")?, None);
+    }
+    Ok(())
+}
+
+/// Break: hand every name to cargo. A dot or an equals sign in one makes another setting of it.
+#[test]
+fn a_variable_of_another_name_than_a_plain_one_stays_out() -> Outcome {
+    let project = Project::of(&[
+        (
+            "src/lib.rs",
+            "const _: () = assert!(option_env!(\"A.B\").is_none() && option_env!(\"A=B\").is_none());\npub const KEPT: &str = env!(\"KEPT\");\n",
+        ),
+        (
+            ".cargo/config.toml",
+            "[env]\n\"A.B\" = \"x\"\n\"A=B\" = \"x\"\nKEPT = \"x\"\n",
+        ),
+    ])?;
+    project.compiled(Bounds::default())??;
+    Ok(())
+}
+
+/// Break: read the settings behind a link.
+#[test]
+fn the_variables_of_this_users_settings_stay_away() -> Outcome {
+    let project = Project::of(&[(
+        "src/lib.rs",
+        "const _: () = assert!(option_env!(\"LENT\").is_none());\n",
+    )])?;
+    let own = tempfile::tempdir()?;
+    fs::write(own.path().join("config.toml"), "[env]\nLENT = \"secret\"\n")?;
+    symlink(own.path(), project.clone.path().join(".cargo"))?;
+    project.compiled(Bounds::default())??;
+    assert!(own.path().join("config.toml").exists());
+    Ok(())
+}
+
+/// The lock file of a package without a dependency.
+const INNER: &str = "version = 4\n\n[[package]]\nname = \"inner\"\nversion = \"0.1.0\"\n";
 
 /// A program that leaves a word where it starts.
 const LEAVES: &str = "#!/bin/sh\necho started >> \"$TMPDIR/started\"\nexit 1\n";

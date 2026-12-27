@@ -17,6 +17,8 @@ mod cli;
 mod closed;
 mod command;
 mod company;
+#[cfg(target_os = "macos")]
+mod compiler;
 mod contentseats;
 mod context;
 mod costs;

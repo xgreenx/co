@@ -1,5 +1,5 @@
 //! Makes an index of who calls whom on this machine: by this program itself, started as a child of the lowest priority
-//! that has cargo compile the code.
+//! that has cargo compile the code in a sandbox.
 
 use std::{
     ffi::OsStr,
@@ -56,15 +56,6 @@ const BEHIND: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &["nice", "-n", "19"]
 };
-/// The variables that a build gets. The code it compiles starts programs of its own, which would read a token here.
-const KEPT: [&str; 6] = [
-    "PATH",
-    "HOME",
-    "TMPDIR",
-    "CARGO_HOME",
-    "RUSTUP_HOME",
-    "RUSTUP_TOOLCHAIN",
-];
 
 /// Compiles in a folder for each repository, which holds the build for its next commit.
 #[derive(Debug)]
@@ -79,8 +70,6 @@ pub struct OwnCompiler {
     pub build: Build,
     /// The environment of this program.
     pub env: Env,
-    /// Whether the code compiles in a sandbox, which macOS alone has.
-    pub fenced: bool,
 }
 
 impl Compiles for OwnCompiler {
@@ -139,7 +128,6 @@ impl OwnCompiler {
             commit.to_string(),
             file.display().to_string(),
         ]);
-        let words = words.chain(self.fenced.then(|| "--fenced".to_owned()));
         let command = Command::new(words, LONGEST).cwd(copy).env(self.env());
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);
@@ -163,10 +151,10 @@ impl OwnCompiler {
         Ok(index)
     }
 
-    /// What of this program's own a build needs, with the folder where rustup puts cargo: launchd starts it without.
+    /// This program's own with the folder where rustup puts cargo, which launchd leaves out. What the code starts gets one of
+    /// the fence's own.
     fn env(&self) -> Env {
         let mut env = self.env.clone().without_builds();
-        env.0.retain(|name, _| KEPT.iter().any(|kept| name == kept));
         let cargo = self.home.path().join(".cargo/bin");
         let path = env
             .0
