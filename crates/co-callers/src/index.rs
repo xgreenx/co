@@ -4,8 +4,14 @@ use crate::{
     Kind,
     Place,
     Source,
+    lints::Lints,
 };
 use co_core::Sha;
+use co_facts::{
+    Given,
+    Shape,
+    ShapeField,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -15,11 +21,12 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    mem,
     ops::Not,
 };
 
-/// The number of the form below, raised with each change of a field: a file of another form is passed over.
-pub(crate) const FORM: u32 = 2;
+/// What makes an index: this crate, the form of the facts and the clippies, by a digest of their code.
+pub(crate) const MAKER: &str = env!("CO_CALLERS_CODE");
 
 /// Who calls whom at one commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,19 +35,25 @@ pub struct Index {
     pub(crate) commit: Sha,
     /// Each function, constant and type, by its file and line.
     pub(crate) items: Vec<Item>,
-    /// The traits whose types are entry points, with what they are: a change may add one.
-    pub(crate) traits: Vec<(String, Kind)>,
-    /// The folder of each crate that holds a program or that one of the repository uses.
-    pub(crate) used: BTreeSet<String>,
-    /// The files of the modules that are compiled for tests alone, without their ending.
-    pub(crate) test_modules: BTreeSet<String>,
+    /// The files whose code the compiler read; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) files: Option<BTreeSet<String>>,
     /// What is missing from it wherever a change stands, a sentence each.
     #[serde(default)]
     pub(crate) gaps: Vec<String>,
+    /// What the commit itself keeps the compiler from reading, a clause each, with why.
+    #[serde(default)]
+    pub(crate) unread: BTreeMap<String, String>,
     /// The packages in the repository that are no members of its workspace, by their folders: none of their code was read.
     /// None where nothing was compiled.
     #[serde(default)]
     pub(crate) outside: Option<BTreeMap<String, String>>,
+    /// What the lints find in its Rust code; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) lints: Option<Lints>,
+    /// The types whose names clap or serde reads; none where nothing was compiled.
+    #[serde(default)]
+    pub(crate) shapes: Option<Vec<Shape>>,
     /// Who made it, by the place where it was kept.
     #[serde(skip)]
     pub(crate) source: Source,
@@ -90,8 +103,6 @@ pub(crate) enum How {
     Named,
     /// By the trait it belongs to, so that another type may be meant.
     Trait,
-    /// By a bare word: one on a new line, which the index has not read, or one that several items bear.
-    Word,
     /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
     Type,
 }
@@ -100,7 +111,7 @@ impl How {
     /// How far the caller stands from the item.
     pub(crate) fn steps(self) -> u32 {
         match self {
-            How::Named | How::Trait | How::Word => 1,
+            How::Named | How::Trait => 1,
             How::Type => 3,
         }
     }
@@ -119,24 +130,77 @@ impl How {
 /// The most letters of a name that others wrote.
 const LONGEST: usize = 240;
 
-/// A name that others wrote.
-trait Cut {
+/// A text that others wrote.
+pub(crate) trait Cut {
     /// Its letters and the signs that stand in a name, a type, a route or a path, as many as a name may have.
-    fn cut(&mut self);
+    fn cut(&mut self) {
+        self.cut_to(LONGEST);
+    }
+
+    /// The same of a text that may have `most` of them.
+    fn cut_to(&mut self, most: usize);
 }
 
 impl Cut for String {
-    fn cut(&mut self) {
+    fn cut_to(&mut self, most: usize) {
         let stays = |letter: &char| {
             letter.is_alphanumeric() || (' '..='~').contains(letter) && *letter != '\\'
         };
-        if self.chars().count() > LONGEST || !self.chars().all(|letter| stays(&letter)) {
-            *self = self.chars().filter(stays).take(LONGEST).collect();
+        if self.chars().count() > most || !self.chars().all(|letter| stays(&letter)) {
+            *self = self.chars().filter(stays).take(most).collect();
+        }
+    }
+}
+
+/// What holds texts that others wrote.
+pub(crate) trait EachText {
+    /// Gives each of them to `mend`.
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String));
+}
+
+impl EachText for Shape {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        [&mut self.file, &mut self.name, &mut self.path]
+            .into_iter()
+            .chain(&mut self.derives)
+            .for_each(&mut *mend);
+        self.given.each_text(mend);
+        self.fields.iter_mut().for_each(|one| one.each_text(mend));
+        for variant in &mut self.variants {
+            mend(&mut variant.name);
+            variant.given.each_text(mend);
+            let fields = variant.fields.iter_mut();
+            fields.for_each(|one| one.each_text(mend));
+        }
+    }
+}
+
+impl EachText for ShapeField {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        self.name.iter_mut().for_each(&mut *mend);
+        mend(&mut self.of);
+        self.holds.iter_mut().for_each(&mut *mend);
+        self.given.each_text(mend);
+    }
+}
+
+impl EachText for Vec<Given> {
+    fn each_text(&mut self, mend: &mut impl FnMut(&mut String)) {
+        for given in self {
+            mend(&mut given.word);
+            mend(&mut given.text);
+            given.texts.iter_mut().for_each(&mut *mend);
+            given.within.each_text(mend);
         }
     }
 }
 
 impl Index {
+    /// Whether the compiler did not read `file`; not where the index does not tell.
+    pub(crate) fn lacks(&self, file: &str) -> bool {
+        self.files.as_ref().is_some_and(|read| !read.contains(file))
+    }
+
     /// The index with each name cut: other people wrote them, and members read them in a question.
     pub(crate) fn cut(mut self) -> Index {
         let cut = |mut name: String| {
@@ -150,10 +214,12 @@ impl Index {
                 known.cut();
             }
         }
-        self.traits.iter_mut().for_each(|(name, _)| name.cut());
         self.gaps.iter_mut().for_each(Cut::cut);
-        self.used = self.used.into_iter().map(cut).collect();
-        self.test_modules = self.test_modules.into_iter().map(cut).collect();
+        self.unread = mem::take(&mut self.unread)
+            .into_iter()
+            .map(|(part, why)| (cut(part), cut(why)))
+            .collect();
+        self.files = self.files.map(|files| files.into_iter().map(cut).collect());
         self.outside = self.outside.map(|outside| {
             let outside = outside.into_iter();
             outside

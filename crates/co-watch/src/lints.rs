@@ -4,7 +4,10 @@
 mod contracts;
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     iter,
     path::{
         Path,
@@ -16,10 +19,9 @@ use std::{
 
 use co_callers::{
     Asked,
+    Brought,
     Files,
     Shelf,
-    Uncalled,
-    Why,
 };
 use co_core::{
     Build,
@@ -45,7 +47,6 @@ use co_lints::{
     Edited,
     Find,
     Lint,
-    LintMode,
     LintRules,
     Linted,
     LintsError,
@@ -65,6 +66,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    authors::Authors as _,
     callersindex::{
         Reviewed,
         UnderReview,
@@ -85,8 +87,34 @@ pub use self::contracts::{
 
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.
 const EVERY: Duration = Duration::from_secs(60);
+/// What is said of the lints of Rust while a head waits for its build.
+const NOT_YET: &str = "the lints of Rust have not looked yet: the head waits for its build, which takes a minute or two";
+/// What is said of them while the head of a stranger's request waits for its build.
+const LAST: &str = "the lints of Rust have not looked yet: a head from outside is built once nothing of ours waits, and a draft's once it is ready";
+/// What is said of them where a head waits for a build that no pass makes.
+const NOBODY: &str = "no open task links the request, or it is a stranger's, so its head has no build that they wait for";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
+
+/// How many files are named that the compiler did not read.
+const NAMED: usize = 5;
+
+/// That the compiler did not read `files`, before the change or after it.
+fn not_read(files: &[String]) -> String {
+    let named: Vec<String> = files
+        .iter()
+        .take(NAMED)
+        .map(|file| format!("`{file}`"))
+        .collect();
+    let more = match files.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        "the lints of Rust say nothing of {}{more}: the compiler does not read it before the change or after it",
+        named.join(", ")
+    )
+}
 
 /// Reads what a request adds.
 #[derive(Clone)]
@@ -119,12 +147,12 @@ pub enum LintError {
 }
 
 impl Linter {
-    /// What the lints say of the change of `repo` from where `head` left `base`.
+    /// What the lints say of the change of `repo` from where `head` left `base`, which has its build by `built`.
     pub fn linted(
         &self,
         repo: &Repo,
-        base: &Sha,
-        head: &Sha,
+        (base, head): (&Sha, &Sha),
+        built: HeadBuild,
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         self.copies
@@ -139,51 +167,94 @@ impl Linter {
                     (start, head),
                     sides,
                 )?;
-                let mut files = compare.files.iter();
-                let runs = rules.mode(Lint::NO_CALLER.name) != LintMode::Off;
-                if runs && files.any(|file| Lint::NO_CALLER.reads(&file.filename)) {
-                    let asked = Asked {
-                        clone,
-                        base: start.clone(),
-                        head: head.clone(),
-                    };
-                    self.uncalled(repo, &asked, &mut linted);
-                }
+                let touched: BTreeSet<&str> = compare
+                    .files
+                    .iter()
+                    .map(|file| file.filename.as_str())
+                    .collect();
+                let asked = Asked {
+                    clone,
+                    base: start.clone(),
+                    head: head.clone(),
+                };
+                let shelf = Shelf::of(&self.state, repo);
+                Linter::in_rust((&shelf, &rules, built), &asked, &touched, &mut linted);
                 Ok(linted)
             })?
     }
 
-    /// Adds to `linted` what `asked`, a change of `repo`, adds or leaves behind without a caller. Without an answer of the
-    /// index the other lints' words stand.
-    fn uncalled(&self, repo: &Repo, asked: &Asked<'_>, linted: &mut Linted) {
-        let name = Lint::NO_CALLER.name;
-        let shelf = Shelf::of(&self.state, repo);
-        match shelf.uncalled(asked, &System::default()) {
-            Ok(Some(uncalled)) => {
-                let finds = uncalled.into_iter().map(|Uncalled { name, at, left }| {
-                    let says = match left {
-                        true => {
-                            format!("the change takes the last caller of `{name}` outside tests")
-                        }
-                        false => format!("nothing outside tests calls the new `{name}`"),
-                    };
-                    let line = at.line as usize;
-                    (at.file, Find { line, key: name, says })
-                });
-                linted.over_change(&Lint::NO_CALLER, finds);
+    /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of Rust that run by `rules`: the
+    /// indexes on `shelf` tell. While its head waits for its build they have not looked; one that will never have an index, or
+    /// has none and is not built, holds nothing up. A change without Rust brings nothing.
+    pub fn in_rust(
+        (shelf, rules, built): (&Shelf, &LintRules, HeadBuild),
+        asked: &Asked<'_>,
+        touched: &BTreeSet<&str>,
+        linted: &mut Linted,
+    ) {
+        if !touched.iter().any(|path| Lint::is_rust(path))
+            || rules.in_rust().next().is_none()
+        {
+            return;
+        }
+        let brought = match shelf.brings(asked, touched, &System::default()) {
+            Ok(Brought::NotYet(None)) if built == HeadBuild::Never => {
+                Ok(Brought::Never(NOBODY.to_owned()))
             }
-            Ok(None) => linted.unread.push(match shelf.why() {
-                // Of code in no language that it knows, it has nothing to find.
-                Ok(Some(Why::NoCode)) => {
-                    return linted.over_change(&Lint::NO_CALLER, iter::empty());
+            brought => brought,
+        };
+        let finds = match brought {
+            Ok(Brought::Looked { finds, unread }) => {
+                if !unread.is_empty() {
+                    linted.unread.push(not_read(&unread));
                 }
-                Ok(Some(why)) => format!("{name}: no call paths: {why}"),
-                Ok(None) => {
-                    format!("{name}: no index of who calls whom in {repo} is kept")
+                finds
+            }
+            Ok(Brought::NotYet(why)) => {
+                // One of them may have looked at the files of another language.
+                for lint in rules.in_rust() {
+                    linted.read.remove(lint.name);
                 }
-                Err(error) => format!("{name}: {error}"),
-            }),
-            Err(error) => linted.unread.push(format!("{name}: {error}")),
+                linted.waits = true;
+                linted.unbuilt = why.is_none();
+                linted.unread.push(why.map_or_else(
+                    || {
+                        (if built == HeadBuild::Last {
+                            LAST
+                        } else {
+                            NOT_YET
+                        })
+                        .to_owned()
+                    },
+                    |why| format!("the lints of Rust have not looked yet: {why}"),
+                ));
+                return;
+            }
+            Ok(Brought::Never(why)) => {
+                for lint in rules.in_rust() {
+                    linted.over_change(lint, iter::empty());
+                }
+                linted
+                    .unread
+                    .push(format!("the lints of Rust did not look: {why}"));
+                return;
+            }
+            Err(error) => {
+                linted.unread.push(format!("the lints of Rust: {error}"));
+                return;
+            }
+        };
+        for lint in rules.in_rust() {
+            let own = finds.iter().filter(|find| find.lint == lint.name);
+            let own = own.map(|one| {
+                let find = Find {
+                    line: one.line as usize,
+                    key: one.key.clone(),
+                    says: one.says.clone(),
+                };
+                (one.file.clone(), find)
+            });
+            linted.over_change(lint, own);
         }
     }
 
@@ -289,6 +360,9 @@ pub struct LintAsk {
     pub base: Sha,
     /// The request's head.
     pub head: Sha,
+    /// The request; none from a version that did not name it.
+    #[serde(default)]
+    pub pr: Option<PullRequestRef>,
 }
 
 impl LintAsk {
@@ -299,6 +373,7 @@ impl LintAsk {
             repo: pr.reference.repo.clone(),
             base,
             head: pr.head_sha.clone(),
+            pr: Some(pr.reference.clone()),
         })
     }
 }
@@ -313,12 +388,46 @@ impl Route for LintRoute {
     const WRITES: bool = false;
 }
 
-impl Serves for Linter {
+/// When a head without an index is built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadBuild {
+    /// Within minutes: it is one of ours.
+    Soon,
+    /// Once nothing of ours waits: a stranger wrote it.
+    Last,
+    /// Never, as far as whoever asks waits for it.
+    Never,
+}
+
+/// Answers [`LintRoute`].
+pub struct LintsServed {
+    /// Reads the change.
+    pub linter: Linter,
+    /// Tells the requests under review, whose heads are built.
+    pub reviewed: Arc<dyn Reviewed>,
+}
+
+impl LintsServed {
+    /// When the head of `pr` is built: soon where it is under review and no stranger's. While that is not known it may be.
+    fn builds(&self, pr: &PullRequestRef) -> HeadBuild {
+        let open = self.reviewed.under_review(&pr.repo);
+        match open.is_none_or(|open| open.iter().any(|one| one.pr == *pr && one.ours)) {
+            true => HeadBuild::Soon,
+            false => HeadBuild::Never,
+        }
+    }
+}
+
+impl Serves for LintsServed {
     type Route = LintRoute;
     type Error = LintError;
 
     fn serve(&self, ask: LintAsk) -> Result<Linted, LintError> {
-        self.linted(&ask.repo, &ask.base, &ask.head)
+        let built = ask
+            .pr
+            .as_ref()
+            .map_or(HeadBuild::Soon, |pr| self.builds(pr));
+        self.linter.linted(&ask.repo, (&ask.base, &ask.head), built)
     }
 }
 
@@ -339,27 +448,6 @@ pub struct Lints<G> {
 /// The head at which each open request was read last, by its link.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LintsTold(pub BTreeMap<String, Sha>);
-
-impl<G: GitHub + Send + Sync + 'static> Lints<G> {
-    /// What the author of `request` hears of its places that the lints refuse; none where no open task links it.
-    fn tell(
-        &self,
-        request: &UnderReview,
-        refused: &str,
-    ) -> Result<Option<Tell>, PassError> {
-        let author = self.staff.read(|index, _| {
-            let task = index
-                .open()
-                .find(|task| task.prs.contains_key(&request.pr))?;
-            Some(task.member_id(task.prs.get(&request.pr)?).to_owned())
-        })?;
-        let text = format!(
-            "**{} has places that the lints refuse**, at {}:\n{refused}",
-            request.pr, request.head
-        );
-        Ok(author.map(|author| Tell::ask(author, text, Wake::Now)))
-    }
-}
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
     const NAME: &'static str = "lints";
@@ -391,7 +479,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         let mut due: Vec<UnderReview> = open
             .into_iter()
             .flatten()
-            .filter(|request| request.ours)
+            .filter(|request| request.ours && !request.draft)
             .collect();
         let links: Vec<String> =
             due.iter().map(|request| request.pr.to_string()).collect();
@@ -404,27 +492,41 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
             due.iter().map(|request| request.pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
         let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
+        let authors = self.staff.authors()?;
         let mut tells = Vec::new();
         for request in due {
             let Some(tips) = tips.get(&request.pr) else {
                 self.unread = true;
                 continue;
             };
-            match self
-                .linter
-                .linted(&request.pr.repo, &tips.base.tip, &request.head)
-            {
-                Ok(linted) => {
-                    if let Some(refused) = linted.refused(&rules) {
-                        tells.extend(self.tell(&request, &refused)?);
-                    }
-                    told.0.insert(request.pr.to_string(), request.head);
+            let linted = self.linter.linted(
+                &request.pr.repo,
+                (&tips.base.tip, &request.head),
+                HeadBuild::Soon,
+            );
+            let linted = match linted {
+                Ok(linted) if !linted.waits => linted,
+                Ok(_) => {
+                    self.unread = true;
+                    continue;
                 }
                 Err(error) => {
                     tracing::warn!(pr = %request.pr, %error, "lints: the head was not read");
                     self.unread = true;
+                    continue;
                 }
+            };
+            if let Some(refused) = linted.refused(&rules) {
+                let text = format!(
+                    "**{} has places that the lints refuse**, at {}:\n{refused}",
+                    request.pr, request.head
+                );
+                let author = authors.get(&request.pr);
+                tells.extend(
+                    author.map(|author| Tell::ask(author.clone(), text, Wake::Now)),
+                );
             }
+            told.0.insert(request.pr.to_string(), request.head);
         }
         Ok(tells)
     }

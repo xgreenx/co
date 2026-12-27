@@ -2,6 +2,7 @@
 //! outside the company, and the process in which either reads the files.
 
 use std::{
+    collections::BTreeSet,
     env,
     io,
     path::Path,
@@ -11,6 +12,10 @@ use std::{
 };
 
 use clap::Args;
+use co_callers::{
+    Asked,
+    Shelf,
+};
 use co_core::{
     Refusal,
     Repo,
@@ -23,6 +28,7 @@ use co_github::{
     github::pull_request::PullRequest,
 };
 use co_lints::{
+    Lint,
     LintRules,
     Linted,
     Program,
@@ -34,6 +40,7 @@ use co_review::diff::Whole;
 use co_watch::lints::{
     Contracts,
     Given,
+    HeadBuild,
     LintAsk,
     LintRoute,
     Linter,
@@ -120,14 +127,24 @@ impl Company<'_> {
 /// reads it from the reviewer's clone.
 pub(crate) trait LintsHere {
     /// The lines for the end of `co pr diff`: each place that a lint which asks or refuses by `rules` finds, and
-    /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a time limit, so a text that ends it
-    /// stops nothing; nothing of the change is built or run.
-    fn linted_here(&self, of: (&Repo, &Path), rules: &LintRules) -> String;
+    /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a
+    /// time limit, so a text that ends it stops nothing. What is found in Rust tells the build of the head, on `shelf`.
+    fn linted_here(&self, of: (&Repo, &Path), shelf: &Shelf, rules: &LintRules)
+    -> String;
 }
 
 impl LintsHere for Whole {
-    fn linted_here(&self, of: (&Repo, &Path), rules: &LintRules) -> String {
-        if !self.paths().any(|path| rules.read(path)) {
+    fn linted_here(
+        &self,
+        of: (&Repo, &Path),
+        shelf: &Shelf,
+        rules: &LintRules,
+    ) -> String {
+        let touched: BTreeSet<&str> = self.paths().collect();
+        if !touched
+            .iter()
+            .any(|path| rules.read(path) || Lint::is_rust(path))
+        {
             return String::new();
         }
         let read = (|| {
@@ -137,8 +154,20 @@ impl LintsHere for Whole {
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            Linter::read((rules, &reader), of, (&start, &head), sides)
-                .map_err(|e| e.to_string())
+            let mut linted = Linter::read((rules, &reader), of, (&start, &head), sides)
+                .map_err(|e| e.to_string())?;
+            let asked = Asked {
+                clone: of.1,
+                base: start,
+                head,
+            };
+            Linter::in_rust(
+                (shelf, rules, HeadBuild::Last),
+                &asked,
+                &touched,
+                &mut linted,
+            );
+            Ok::<Linted, String>(linted)
         })();
         match read.map(|linted| linted.held(rules).to_string()) {
             Ok(says) if says.is_empty() => {

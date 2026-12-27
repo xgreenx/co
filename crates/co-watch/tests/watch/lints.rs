@@ -18,8 +18,10 @@ use std::{
 
 use co_callers::{
     Index,
-    Missing,
+    MainBranch,
+    NoIndex,
     Shelf,
+    Why,
 };
 use co_core::{
     Build,
@@ -70,6 +72,7 @@ use co_watch::{
         LintAsk,
         Linter,
         Lints,
+        LintsServed,
         LintsTold,
     },
 };
@@ -94,7 +97,6 @@ impl Answers for Here {
     }
 }
 
-/// The requests under review; none while they are not known.
 /// Reads the change at once, then runs past its time on the comparison with the repository.
 #[derive(Default)]
 struct SlowOverTree(AtomicBool);
@@ -111,8 +113,9 @@ impl Answers for SlowOverTree {
     }
 }
 
+/// The requests under review in the repository; none while they are not known.
 #[derive(Default)]
-struct Open(Mutex<Option<Vec<UnderReview>>>);
+pub(crate) struct Open(pub(crate) Mutex<Option<Vec<UnderReview>>>);
 
 impl Reviewed for Open {
     fn repositories(&self) -> BTreeSet<Repo> {
@@ -133,14 +136,21 @@ struct Case {
     build: Build,
 }
 
-/// A function in an index.
-struct Indexed {
-    name: &'static str,
-    first: u32,
-    last: u32,
-    /// The line on which the first function of the index calls it.
-    called_on: Option<u32>,
+/// What a lint finds in an index.
+struct Found {
+    lint: &'static str,
+    file: &'static str,
+    line: u32,
+    says: &'static str,
 }
+
+/// A new function that belongs on a type.
+const NEXT: Found = Found {
+    lint: "free-function",
+    file: "onchain/program/src/next.rs",
+    line: 1,
+    says: "fn next belongs on Row",
+};
 
 impl Case {
     fn new() -> Case {
@@ -157,7 +167,8 @@ impl Case {
         case.write("onchain/program/src/lib.rs", "pub fn old(row: &Row) {}\n");
         case.write("README.md", "one\n");
         case.base = commit_id(&case.origin().commit_all("start"));
-        case.indexed(&[]);
+        let base = Case::index(&case.base, &[]);
+        case.shelf().keep(&base, None).expect("kept");
         case
     }
 
@@ -184,6 +195,7 @@ impl Case {
             head: head.clone(),
             base: TRUNK.to_owned(),
             ours: true,
+            draft: false,
         }]);
         head
     }
@@ -192,28 +204,45 @@ impl Case {
         self.root().join("state")
     }
 
-    /// Keeps an index of the base that holds `items` of `src/main.rs` alone.
-    fn indexed(&self, items: &[Indexed]) {
-        let items: Vec<String> = items
+    fn shelf(&self) -> Shelf {
+        Shelf::of(&self.state(), &REPO.parse().expect("a repository"))
+    }
+
+    /// The index of `commit`, in which the lints find `finds`.
+    fn index(commit: &Sha, finds: &[Found]) -> Index {
+        Index::read(Case::written(commit, finds, "null").as_bytes()).expect("an index")
+    }
+
+    /// The same as it is written, by a compiler that read `files` alone; `null` where nobody asks.
+    fn written(commit: &Sha, finds: &[Found], files: &str) -> String {
+        let finds: Vec<String> = finds
             .iter()
-            .map(|Indexed { name, first, last, called_on }| {
-                let caller = called_on
-                    .map(|line| format!(r#"{{"by":0,"line":{line},"how":"Named"}}"#));
-                let entry = if *name == "main" { r#"["command","shop"]"# } else { "null" };
-                format!(
-                    r#"{{"name":"{name}","at":{{"file":"src/main.rs","line":{first}}},"first":{first},"last":{last},"is_type":false,"test":false,"entry":{entry},"tested":false,"callers":[{}]}}"#,
-                    caller.unwrap_or_default()
-                )
+            .map(|Found { lint, file, line, says }| {
+                format!(r#"{{"file":"{file}","line":{line},"lint":"{lint}","key":"{says}","says":"{says}"}}"#)
             })
             .collect();
-        let text = format!(
-            r#"{{"commit":"{}","items":[{}],"traits":[],"used":[""],"test_modules":[]}}"#,
-            self.base,
-            items.join(",")
-        );
-        let index = Index::read(text.as_bytes()).expect("an index");
-        let repo = REPO.parse().expect("a repository");
-        Shelf::of(&self.state(), &repo).keep(&index).expect("kept");
+        format!(
+            r#"{{"commit":"{commit}","items":[],"files":{files},
+                "lints":{{"finds":[{}],"stored":[],"copies":[],"uncalled":[]}}}}"#,
+            finds.join(",")
+        )
+    }
+
+    /// Keeps what the build of `head` finds.
+    fn built(&self, head: &Sha, finds: &[Found]) {
+        let index = Case::index(head, finds);
+        self.shelf().keep(&index, Some(&self.base)).expect("kept");
+    }
+
+    /// The linter with settings by which each lint of the change asks.
+    fn asks(&self) -> Linter {
+        let build = self.root().join("build");
+        fs::create_dir_all(&build).expect("a folder");
+        fs::write(build.join("lints.toml"), "").expect("the settings");
+        Linter {
+            build: Build::at(build),
+            ..self.linter()
+        }
     }
 
     fn linter(&self) -> Linter {
@@ -241,8 +270,13 @@ impl Case {
             repo: REPO.parse().expect("a repository"),
             base: self.base.clone(),
             head: head.clone(),
+            pr: Some(URL.parse().expect("a pull request")),
         };
-        linter.serve(ask).expect("the lint reads it")
+        let served = LintsServed {
+            linter: linter.clone(),
+            reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
+        };
+        served.serve(ask).expect("the lint reads it")
     }
 
     /// What it refuses by the settings.
@@ -270,65 +304,176 @@ impl Case {
     }
 }
 
-/// Breaks: look only below a `Cargo.toml` or `src` in the root; or compare with the base's own commit in place of nothing.
+/// Breaks: tell what the base has too, or what stands in a file that the change leaves alone.
 #[test]
-fn a_change_is_read_wherever_its_rust_lies() {
+fn a_change_is_told_what_the_build_of_its_head_finds() {
     let case = Case::new();
-    let text = "pub fn old(row: &Row) {}\npub fn next(row: &Row) {}\n";
-    let head = case.push("onchain/program/src/lib.rs", text);
-    let refused = case.refused(&case.says(&head)).expect("it is refused");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let beside = Found {
+        file: "onchain/program/src/lib.rs",
+        ..NEXT
+    };
+    case.built(&head, &[NEXT, beside]);
+    let linted = case.says(&head);
+    let refused = case.refused(&linted).expect("it is refused");
     assert!(
-        refused.starts_with("- onchain/program/src/lib.rs:2: fn next belongs on Row: "),
+        refused.starts_with("- onchain/program/src/next.rs:1: fn next belongs on Row"),
         "{refused}"
     );
     assert_eq!(refused.lines().count(), 1, "{refused}");
+    assert!(linted.unread.is_empty() && !linted.waits, "{linted:?}");
 }
 
-/// Breaks: read every file as Rust; or refuse for a file that does not read.
+/// Breaks: take a head without its build for one that brings nothing; end the wait at a failure that may pass, of the head or
+/// of the commit that its branch began from; keep why to itself; let a head that never compiles wait for ever, or one
+/// of a repository that nobody builds; or take the wait of a failure for the one of the first build.
 #[test]
-fn a_change_without_rust_says_nothing_and_a_file_that_does_not_read_refuses_nothing() {
+fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let waits = |said: &str, unbuilt: bool| {
+        let linted = case.says(&head);
+        let looked = linted.read.contains("free-function");
+        assert!(linted.waits && !looked, "{linted:?}");
+        assert_eq!(linted.unbuilt, unbuilt, "{linted:?}");
+        let unread = linted.unread().expect("a line");
+        assert!(unread.contains(said), "{unread}");
+    };
+    waits("the head waits for its build", true);
+    let not_now = || NoIndex::NotNow {
+        why: "the disk is full".to_owned(),
+        again: Timestamp::UNIX_EPOCH,
+    };
+    let base = Some(&case.base);
+    let shelf = case.shelf();
+    shelf.keep_none(&head, base, not_now()).expect("kept");
+    waits(
+        "not looked yet: the disk is full; the next try is at 1970-01-01T00:00:00Z",
+        false,
+    );
+    case.built(&head, &[NEXT]);
+    shelf.keep_none(&case.base, None, not_now()).expect("kept");
+    waits("the commit where the branch began: the disk is full", false);
+
+    let why = Why::Hindered("error: no `Row`, at next.rs:1:19".to_owned());
+    shelf
+        .keep_none(&head, base, NoIndex::Never(why))
+        .expect("kept");
+    let linted = case.says(&head);
+    assert!(
+        !linted.waits && linted.read.contains("free-function"),
+        "{linted:?}"
+    );
+    let unread = linted.unread().expect("a line");
+    assert!(unread.contains("no `Row`, at next.rs:1:19"), "{unread}");
+    assert_eq!(case.refused(&linted), None);
+
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) -> u8 {}\n");
+    let unread = MainBranch::Unread("it stands in no project".to_owned());
+    shelf.keep_main(&unread).expect("kept");
+    let linted = case.says(&head);
+    assert!(
+        !linted.waits && !linted.unbuilt,
+        "nobody builds it: {linted:?}"
+    );
+}
+
+/// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while
+/// the requests are not known.
+#[test]
+fn a_head_that_nobody_builds_does_not_wait() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let open = || case.open.0.lock().expect("the requests");
+    let known = open().clone().expect("the request");
+    let stranger_s = UnderReview {
+        ours: false,
+        ..known[0].clone()
+    };
+    for (requests, waits) in [
+        (Some(known), true),
+        (None, true),
+        (Some(vec![stranger_s]), false),
+        (Some(Vec::new()), false),
+    ] {
+        *open() = requests.clone();
+        let linted = case.says(&head);
+        assert_eq!(
+            (linted.waits, linted.unbuilt),
+            (waits, waits),
+            "{requests:?}: {linted:?}"
+        );
+        let unread = linted.unread().expect("a line");
+        assert_eq!(unread.contains("no open task links"), !waits, "{unread}");
+    }
+}
+
+/// Breaks: say nothing of a changed file that the compiler did not read; name one that is not there or was read; or refuse a
+/// place for new in a file that nobody read before the change.
+#[test]
+fn a_changed_file_that_the_compiler_did_not_read_is_named() {
+    let mut case = Case::new();
+    let lib = "onchain/program/src/lib.rs";
+    case.base = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    case.write("onchain/new.rs", "fn new() {}\n");
+    case.write(lib, "pub fn old(row: &Row) {}\n\n");
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n\n");
+    let keep = |commit: &Sha, finds: &[Found], files: &str| {
+        let index = Case::written(commit, finds, files);
+        let index = Index::read(index.as_bytes()).expect("an index");
+        let base = Some(&case.base);
+        case.shelf().keep(&index, base).expect("kept");
+    };
+    let both = format!(r#"["{lib}","{}"]"#, NEXT.file);
+    keep(&case.base, &[], &format!(r#"["{lib}"]"#));
+    keep(&head, &[NEXT], &both);
+    let linted = case.says(&head);
+    assert_eq!(case.refused(&linted), None, "it may have stood there");
+    let unread = linted.unread().expect("a line");
+    for (file, is_named) in [("onchain/new.rs", true), (NEXT.file, true), (lib, false)] {
+        assert_eq!(unread.contains(file), is_named, "{file}: {unread}");
+    }
+    keep(&case.base, &[], &both);
+    let linted = case.says(&head);
+    assert!(case.refused(&linted).is_some(), "it is new");
+}
+
+/// Break: have a change without Rust wait for a build.
+#[test]
+fn a_change_without_rust_says_nothing() {
     let case = Case::new();
     let linted = case.says(&case.push("README.md", "fn (\n"));
     assert!(
-        linted.finds.is_empty() && linted.unread.is_empty(),
+        linted.finds.is_empty() && linted.unread.is_empty() && !linted.waits,
         "{linted:?}"
     );
-    let linted = case.says(&case.push("onchain/new.rs", "fn (\n"));
-    assert_eq!(case.refused(&linted), None);
-    assert!(
-        linted
-            .unread()
-            .is_some_and(|unread| unread.contains("onchain/new.rs does not read")),
-        "{linted:?}"
-    );
+}
+
+/// A contract `name` with the lines that each other one has.
+fn contract(name: &str) -> String {
+    let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
+    format!(
+        "abstract contract {name} {{ function f() {{\n{}}} }}\n",
+        lines.collect::<String>()
+    )
 }
 
 /// Breaks: hand the lints the changed files alone; run them where nobody is asked; or leave out that they looked, and an answer to them ends.
 #[test]
 fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     let mut case = Case::new();
-    let block = |name: &str| {
-        let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
-        format!("const {name}: u8 = {{\n{}}};\n", lines.collect::<String>())
-    };
-    case.base = case.push("onchain/there.rs", &block("THERE"));
-    let head = case.push("onchain/here.rs", &block("HERE"));
+    case.base = case.push("onchain/there.sol", &contract("THERE"));
+    let head = case.push("onchain/here.sol", &contract("HERE"));
     assert_eq!(case.says(&head).finds, [], "nobody is asked");
 
-    let build = case.root().join("build");
-    fs::create_dir_all(&build).expect("a folder");
-    fs::write(build.join("lints.toml"), "").expect("the settings");
-    let asks = Linter {
-        build: Build::at(build),
-        ..case.linter()
-    };
+    let asks = case.asks();
     let linted = case.said_by(&asks, &head);
     let finds: Vec<String> = linted.finds.iter().map(ToString::to_string).collect();
     let [find] = finds.as_slice() else {
         panic!("one place: {linted:?}")
     };
     assert!(
-        find.starts_with("onchain/here.rs:") && find.contains("onchain/there.rs:"),
+        find.starts_with("onchain/here.sol:") && find.contains("onchain/there.sol:"),
         "{find}"
     );
     assert!(
@@ -345,25 +490,15 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
 #[test]
 fn a_file_whose_path_is_not_ascii_is_compared_with_the_change() {
     let mut case = Case::new();
-    let block = |name: &str| {
-        let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
-        format!("const {name}: u8 = {{\n{}}};\n", lines.collect::<String>())
-    };
-    case.base = case.push("onchain/café menu.rs", &block("THERE"));
-    let head = case.push("onchain/here.rs", &block("HERE"));
-    let build = case.root().join("build");
-    fs::create_dir_all(&build).expect("a folder");
-    fs::write(build.join("lints.toml"), "").expect("the settings");
-    let asks = Linter {
-        build: Build::at(build),
-        ..case.linter()
-    };
+    case.base = case.push("onchain/café menu.sol", &contract("THERE"));
+    let head = case.push("onchain/here.sol", &contract("HERE"));
+    let asks = case.asks();
     let linted = case.said_by(&asks, &head);
     let finds: Vec<String> = linted.finds.iter().map(ToString::to_string).collect();
     let [find] = finds.as_slice() else {
         panic!("one place: {linted:?}")
     };
-    assert!(find.contains("onchain/café menu.rs:"), "{find}");
+    assert!(find.contains("onchain/café menu.sol:"), "{find}");
 }
 
 /// A comparison with the repository that runs past its time is said, and counts as one that looked, as it would at each
@@ -371,15 +506,11 @@ fn a_file_whose_path_is_not_ascii_is_compared_with_the_change() {
 #[test]
 fn a_comparison_past_its_time_is_said_and_holds_no_approve() {
     let mut case = Case::new();
-    case.base = case.push("onchain/there.rs", "const THERE: u8 = 1;\n");
-    let head = case.push("onchain/here.rs", "const HERE: u8 = 2;\n");
-    let build = case.root().join("build");
-    fs::create_dir_all(&build).expect("a folder");
-    fs::write(build.join("lints.toml"), "").expect("the settings");
+    case.base = case.push("onchain/there.sol", "contract There {}\n");
+    let head = case.push("onchain/here.sol", "contract Here {}\n");
     let slow = Linter {
-        build: Build::at(build),
         reader: Reader(Arc::new(SlowOverTree::default())),
-        ..case.linter()
+        ..case.asks()
     };
     let linted = case.said_by(&slow, &head);
     let [unread] = linted.unread.as_slice() else {
@@ -403,18 +534,12 @@ fn a_comparison_past_its_time_is_said_and_holds_no_approve() {
 #[test]
 fn what_is_too_large_is_not_read_and_said() {
     let mut case = Case::new();
-    let build = case.root().join("build");
-    fs::create_dir_all(&build).expect("a folder");
-    fs::write(build.join("lints.toml"), "").expect("the settings");
-    let asks = Linter {
-        build: Build::at(build),
-        ..case.linter()
-    };
+    let asks = case.asks();
     let mebibyte = " ".repeat(1024 * 1024 - 1);
-    let long = format!("pub fn next(row: &Row) {{}}\n{mebibyte}");
-    let linted = case.said_by(&asks, &case.push("onchain/long.rs", &long));
+    let long = format!("contract Long {{}}\n{mebibyte}");
+    let linted = case.said_by(&asks, &case.push("onchain/long.sol", &long));
     assert_eq!(linted.finds, []);
-    let said = "onchain/long.rs was not read: it has over 1048576 bytes";
+    let said = "onchain/long.sol was not read: it has over 1048576 bytes";
     assert_eq!(linted.unread.first().map(String::as_str), Some(said));
 
     for number in 0..64 {
@@ -433,93 +558,17 @@ fn what_is_too_large_is_not_read_and_said() {
     assert!(!linted.read.is_empty(), "no approve waits for it");
 }
 
-/// Breaks: look in the files that the change touches alone; say nothing where no index can tell; or look where the
-/// settings ask nobody.
-#[test]
-fn a_change_that_takes_the_last_caller_is_asked_about_what_it_leaves() {
-    let mut case = Case::new();
-    case.write(
-        "src/main.rs",
-        "fn main() {\n    size();\n}\n\nfn size() {\n    1;\n}\n",
-    );
-    case.base = commit_id(&case.origin().commit_all("a program"));
-    case.indexed(&[
-        Indexed {
-            name: "main",
-            first: 1,
-            last: 3,
-            called_on: None,
-        },
-        Indexed {
-            name: "size",
-            first: 5,
-            last: 7,
-            called_on: Some(2),
-        },
-    ]);
-    let head = case.push(
-        "src/main.rs",
-        "fn main() {\n    2;\n    3;\n}\n\nfn size() {\n    1;\n}\n",
-    );
-    let linted = case.says(&head);
-    assert!(
-        linted.finds.is_empty() && !linted.read.contains("no-caller"),
-        "{linted:?}"
-    );
-    let settings = tempfile::tempdir().expect("a folder");
-    fs::write(settings.path().join("lints.toml"), "").expect("the settings");
-    case.build = Build::at(settings.path());
-    let linted = case.says(&head);
-    let [found] = linted.finds.as_slice() else {
-        panic!("one find: {linted:?}")
-    };
-    assert_eq!(
-        found.to_string(),
-        "src/main.rs:6: the change takes the last caller of `size` outside tests"
-    );
-    assert_eq!(
-        (found.lint.as_str(), found.find.key.as_str()),
-        ("no-caller", "size")
-    );
-    assert!(
-        linted.read.contains("no-caller") && linted.unread.is_empty(),
-        "{linted:?}"
-    );
-    assert_eq!(case.refused(&linted), None, "it only asks");
-
-    fs::remove_dir_all(case.state()).expect("the indexes go");
-    let linted = case.says(&head);
-    assert!(linted.finds.is_empty() && !linted.read.contains("no-caller"));
-    let unread = linted.unread().expect("a line");
-    assert!(unread.contains("no index of who calls whom"), "{unread}");
-    let shelf = Shelf::of(&case.state(), &REPO.parse().expect("a repository"));
-    let mut missing = Missing {
-        commit: None,
-        at: Timestamp::UNIX_EPOCH,
-        why: "it broke".to_owned(),
-        tried: None,
-        no_code: false,
-    };
-    shelf.keep_missing(&missing).expect("kept");
-    let unread = case.says(&head).unread().expect("a line");
-    assert!(unread.contains("no call paths: it broke"), "{unread}");
-    missing.no_code = true;
-    shelf.keep_missing(&missing).expect("kept");
-    let linted = case.says(&head);
-    assert!(
-        linted.unread.is_empty() && linted.read.contains("no-caller"),
-        "{linted:?}"
-    );
-}
-
 /// Breaks: leave the old name of a renamed file out.
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {
-    let case = Case::new();
-    fs::remove_file(case.origin().join("onchain/program/src/lib.rs"))
-        .expect("it was there");
-    let head = case.push("onchain/program/src/rows.rs", "pub fn old(row: &Row) {}\n");
-    assert_eq!(case.says(&head).finds, []);
+    let mut case = Case::new();
+    let chain = "if (k === 'a') go(1);\nif (k === 'b') go(2);\nif (k === 'c') go(3);\n";
+    case.base = case.push("site/old.ts", chain);
+    fs::remove_file(case.origin().join("site/old.ts")).expect("it was there");
+    let head = case.push("site/rows.ts", chain);
+    assert_eq!(case.said_by(&case.asks(), &head).finds, []);
+    let more = case.push("site/more.ts", &chain.replace('k', "kind"));
+    assert_eq!(case.said_by(&case.asks(), &more).finds.len(), 1);
 }
 
 /// Breaks: tell of a head at each pass; or tell somebody else than the author.
@@ -532,6 +581,12 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
         "no request is known yet"
     );
     let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
+    assert_eq!(
+        case.pass(&head),
+        (Vec::new(), true),
+        "it waits for its build"
+    );
+    case.built(&head, &[NEXT]);
     let (tells, unread) = case.pass(&head);
     let [tell] = tells.as_slice() else {
         panic!("one message: {tells:?}")
@@ -549,6 +604,7 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
         "onchain/program/src/next.rs",
         "impl Row { pub fn next(&self) {} }\n",
     );
+    case.built(&mended, &[]);
     assert_eq!(
         case.pass(&mended),
         (Vec::new(), false),
@@ -561,6 +617,7 @@ fn the_author_hears_once_of_each_head_that_adds_one() {
 fn a_head_that_can_not_be_read_is_read_later() {
     let mut case = Case::new();
     let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
+    case.built(&head, &[NEXT]);
     let origin = case.origin();
     let aside = case.root().join("aside");
     fs::rename(&origin, &aside).expect("it moves");

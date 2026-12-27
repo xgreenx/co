@@ -2,22 +2,35 @@
 //! that has cargo compile the code in a sandbox.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     ffi::OsStr,
-    fs,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
     io,
+    os::unix::fs::OpenOptionsExt as _,
     path::{
         Path,
         PathBuf,
     },
     slice,
+    sync::Mutex,
     time::{
         Duration,
         Instant,
     },
 };
 
-use co_callers::Index;
+use co_callers::{
+    CLIPPY,
+    Index,
+    STOP,
+};
 use co_core::{
     Build,
     Command,
@@ -29,6 +42,7 @@ use co_core::{
     Repo,
     Sha,
     System,
+    Whole as _,
 };
 use co_run::{
     Lane,
@@ -43,11 +57,24 @@ use co_sys::{
 };
 use co_watch::callersindex::{
     Compiles,
+    Pace,
+    Place,
     Unmade,
 };
+use flate2::read::GzDecoder;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
-use crate::NO;
+use crate::{
+    NO,
+    NOT_NOW,
+    cmd::callers::LOCK,
+};
 
+/// The clippy of ours that this program carries, packed by gzip; empty where its build was given none.
+pub const CARRIED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/co-clippy.gz"));
 /// How long one may take: cargo ends its own steps before.
 const LONGEST: Duration = Duration::from_secs(90 * 60);
 /// A GB, as the settings count it.
@@ -62,20 +89,43 @@ const BEHIND: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &["nice", "-n", "19"]
 };
+/// What starts a program that somebody waits for, behind those alone that a person has in front.
+const BESIDE: &[&str] = if cfg!(target_os = "macos") {
+    &["/usr/sbin/taskpolicy", "-c", "utility"]
+} else {
+    &["nice", "-n", "5"]
+};
+/// What copies a folder with the times of its files, each file's blocks shared with the first until one of them is
+/// written.
+const COPY: &[&str] = if cfg!(target_os = "macos") {
+    &["/bin/cp", "-Rcp"]
+} else {
+    &["cp", "-Rp", "--reflink=auto"]
+};
+/// How long that may take.
+const COPYING: Duration = Duration::from_secs(5 * 60);
+/// The folder of the main branch's build, beside those that bear a request's number.
+const MAIN: &str = "main";
 
-/// Compiles in a folder for each repository, which holds the build for its next commit.
+/// Compiles in a folder for the main branch of each repository and for each open request, which holds the build for the
+/// next commit there. A request's begins as a copy of main's, so that its first build compiles what it changes alone; a
+/// stranger's does so for each commit, and nothing of it stays.
 #[derive(Debug)]
 pub struct OwnCompiler {
     /// The folder of those.
     pub folder: PathBuf,
     /// This program.
     pub program: PathBuf,
+    /// The clippy that it carries, packed by gzip; empty where it has none, and then the one beside it serves.
+    pub clippy: &'static [u8],
     /// Whose queue goes first.
     pub home: Home,
     /// The settings, which say what stays free on the disk.
     pub build: Build,
     /// The environment of this program.
     pub env: Env,
+    /// Held while the clippy is laid down: two builds go on at a time.
+    pub laying: Mutex<()>,
 }
 
 impl Compiles for OwnCompiler {
@@ -96,45 +146,170 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade> {
-        let folder = self.folder.join(repo.to_string());
+    fn index(
+        &self,
+        repo: &Repo,
+        (place, pace): (Place, Pace),
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, Unmade> {
+        let of_repo = self.folder.join(repo.to_string());
+        let main = of_repo.join(MAIN);
+        let folder = match place {
+            Place::Main => main.clone(),
+            Place::Request(number)
+            | Place::Stranger(number)
+            | Place::StrangersBase(number) => of_repo.join(number.to_string()),
+        };
+        let starts = match pace {
+            Pace::AtLeisure => BEHIND,
+            Pace::Awaited => BESIDE,
+        };
         let give_back = || {
             if let Err(error) = self.give_back(&folder) {
                 tracing::warn!(%repo, %error, "what the build of an index left stays");
             }
         };
+        if matches!(place, Place::Stranger(_) | Place::StrangersBase(_)) {
+            let is_others = matches!(place, Place::Stranger(_));
+            let strangers = StrangerFolder {
+                folder: &folder,
+                head_follows: !is_others,
+            };
+            return strangers.build(commit, || {
+                self.has_room()?;
+                self.begin(&folder, &main)?;
+                self.make((&folder, starts), copy, (commit, is_others))
+            });
+        }
         // What the last build left may be what the disk lacks for this one.
         give_back();
         let made = self
-            .has_room(&folder)
-            .and_then(|()| self.make(&folder, copy, commit))
+            .has_room()
+            .and_then(|()| self.begin(&folder, &main))
+            .and_then(|()| self.make((&folder, starts), copy, (commit, false)))
             .unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
         give_back();
         made
     }
 
-    fn keep_only(&self, repos: &BTreeSet<Repo>) {
-        let let_go = || -> io::Result<()> {
-            for (name, folder) in self.left()? {
-                if !repos.iter().any(|repo| repo.to_string() == name) {
-                    fs::remove_dir_all(folder).if_there()?;
-                }
-            }
-            Ok(())
-        };
-        if let Err(error) = let_go() {
+    fn stop(&self, repo: &Repo, number: u64) {
+        let folder = self.folder.join(repo.to_string()).join(number.to_string());
+        if let Err(error) = File::create(folder.with_extension(STOP)) {
+            tracing::warn!(%repo, number, %error, "the build of a stranger's head goes on beside one of ours");
+        }
+    }
+
+    fn keep_only(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) {
+        if let Err(error) = self.let_go_but(open) {
             tracing::warn!(%error, "what the builds of repositories out of work left stays");
         }
     }
 }
 
+/// The folder of the builds of a stranger's request. What is known of it stands beside it, where no build may write.
+struct StrangerFolder<'f> {
+    folder: &'f Path,
+    /// Whether the build of the head follows this one, so that a stop which comes at the end of this one is for that.
+    head_follows: bool,
+}
+
+impl StrangerFolder<'_> {
+    /// The file that names the commit whose build was stopped there.
+    const STOPPED: &'static str = "stopped";
+
+    /// What `build` makes of `commit` there. It goes on from a build of this very commit that was stopped, and begins with no
+    /// folder else; one that was not stopped leaves none.
+    fn build(
+        &self,
+        commit: &Sha,
+        build: impl FnOnce() -> Result<Result<Index, Unmade>, Refusal>,
+    ) -> Result<Index, Unmade> {
+        let for_now =
+            |error: io::Error| Unmade::ForNow(self.folder.refused()(error).to_string());
+        let (stop, stopped) = (
+            self.folder.with_extension(STOP),
+            self.folder.with_extension(StrangerFolder::STOPPED),
+        );
+        if !stop.exists() {
+            let last = fs::read_to_string(&stopped).if_there().map_err(for_now)?;
+            if last.is_none_or(|last| last != commit.as_str()) {
+                self.folder
+                    .vacate()
+                    .map_err(|error| Unmade::ForNow(error.to_string()))?;
+            }
+            fs::remove_file(&stopped).if_there().map_err(for_now)?;
+            let made =
+                build().unwrap_or_else(|error| Err(Unmade::ForNow(error.to_string())));
+            if made.is_ok() || !stop.exists() {
+                self.leave();
+                return made;
+            }
+            fs::write(&stopped, commit.as_str()).map_err(for_now)?;
+        }
+        fs::remove_file(&stop).if_there().map_err(for_now)?;
+        Err(Unmade::Stopped)
+    }
+
+    /// Removes it, with what is known of it but a stop for the head that follows.
+    fn leave(&self) {
+        let gone = self.folder.vacate().map_err(|error| error.to_string());
+        let stop = (!self.head_follows).then_some(STOP);
+        let known = stop
+            .into_iter()
+            .chain([StrangerFolder::STOPPED])
+            .map(|ending| {
+                let file = self.folder.with_extension(ending);
+                fs::remove_file(&file)
+                    .if_there()
+                    .map_err(|error| error.to_string())
+            });
+        for error in known.map(|one| one.map(drop)).chain([gone.map(drop)]) {
+            if let Err(error) = error {
+                let folder = self.folder.display();
+                tracing::warn!(%folder, %error, "what the build of a stranger's head left stays until the next one");
+            }
+        }
+    }
+}
+
 impl OwnCompiler {
-    /// That a build may begin in `folder`, which it makes.
-    fn has_room(&self, folder: &Path) -> Result<(), Refusal> {
-        let failed =
-            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
-        fs::create_dir_all(folder).map_err(failed)?;
-        let (free, least) = (folder.free_space().map_err(failed)? / GB, self.least()?);
+    /// Removes the folder of each repository that `open` leaves out, and of each request that it leaves out of the others.
+    fn let_go_but(&self, open: &BTreeMap<Repo, BTreeSet<u64>>) -> io::Result<()> {
+        for (name, of_repo) in self.left()? {
+            let mut open = open.iter();
+            let Some((_, numbers)) = open.find(|(repo, _)| repo.to_string() == name)
+            else {
+                fs::remove_dir_all(of_repo).if_there()?;
+                continue;
+            };
+            let stays = |folder: &PathBuf| {
+                let place = folder.file_name().and_then(OsStr::to_str);
+                let is_open = |number| numbers.contains(&number);
+                place.is_some_and(|place| {
+                    place == MAIN || place.parse().is_ok_and(is_open)
+                })
+            };
+            for folder in Folders::of(&of_repo)?
+                .iter()
+                .filter(|folder| !stays(folder))
+            {
+                fs::remove_dir_all(folder).if_there()?;
+                fs::remove_file(folder.with_extension(StrangerFolder::STOPPED))
+                    .if_there()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// That a build may begin.
+    fn has_room(&self) -> Result<(), Refusal> {
+        let folder = &self.folder;
+        fs::create_dir_all(folder).map_err(folder.refused())?;
+        let (free, least) = (
+            folder.free_space().map_err(folder.refused())? / GB,
+            self.least()?,
+        );
         if free < least {
             return Err(Refusal::new(format!(
                 "{free} GB are free on the disk, and no build starts with fewer than {least}"
@@ -143,18 +318,43 @@ impl OwnCompiler {
         Ok(())
     }
 
-    /// The index of `commit`, or why the commit gives none; refused where something else stands in the way.
+    /// Makes `folder` where no build was yet: a copy of `main`, where there is one.
+    fn begin(&self, folder: &Path, main: &Path) -> Result<(), Refusal> {
+        if folder.exists() {
+            return Ok(());
+        }
+        let of_repo = folder.parent().unwrap_or(folder);
+        fs::create_dir_all(of_repo).map_err(of_repo.refused())?;
+        if folder == main || !main.exists() {
+            return fs::create_dir(folder).map_err(folder.refused());
+        }
+        // One that a daemon started before its end may still write there.
+        let lock = File::create(main.join(LOCK)).map_err(main.refused())?;
+        lock.lock().map_err(main.refused())?;
+        // Under another name until it is whole.
+        let half = folder.with_extension("half");
+        fs::remove_dir_all(&half)
+            .if_there()
+            .map_err(half.refused())?;
+        let words = COPY.iter().map(|word| (*word).to_owned());
+        let paths = [main, half.as_path()].map(|path| path.display().to_string());
+        let copy = Command::new(words.chain(paths), COPYING);
+        System::default().run(&copy)?.checked()?;
+        fs::rename(&half, folder).map_err(folder.refused())
+    }
+
+    /// The index of `commit`, which other people wrote where it says so, made in `folder` by a program that `starts`
+    /// starts, or why the commit gives none; refused where something else stands in the way.
     fn make(
         &self,
-        folder: &Path,
+        (folder, starts): (&Path, &[&str]),
         copy: &Path,
-        commit: &Sha,
+        (commit, is_others): (&Sha, bool),
     ) -> Result<Result<Index, Unmade>, Refusal> {
-        let failed =
-            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
+        let failed = |error: io::Error| folder.refused()(error);
         let began = Instant::now();
         let file = folder.join("index.json");
-        let words = BEHIND.iter().map(|word| (*word).to_owned()).chain([
+        let words = starts.iter().map(|word| (*word).to_owned()).chain([
             self.program.display().to_string(),
             "callers".to_owned(),
             "make".to_owned(),
@@ -162,7 +362,12 @@ impl OwnCompiler {
             commit.to_string(),
             file.display().to_string(),
         ]);
-        let command = Command::new(words, LONGEST).cwd(copy).env(self.env());
+        let words = words.chain(is_others.then(|| "--others".to_owned()));
+        let mut env = self.env();
+        if let Some(clippy) = self.lay_clippy()? {
+            env.0.entry(CLIPPY.into()).or_insert(clippy.into());
+        }
+        let command = Command::new(words, LONGEST).cwd(copy).env(env);
         let done = System::default().run(&command)?;
         let said = String::from_utf8_lossy(&done.stderr);
         for line in said
@@ -175,10 +380,18 @@ impl OwnCompiler {
             let why = String::from_utf8_lossy(&done.stdout).trim().to_owned();
             return Ok(Err(Unmade::ByCommit(why)));
         }
+        if done.code == Some(NOT_NOW.into()) {
+            let why = String::from_utf8_lossy(&done.stdout).trim().to_owned();
+            return Ok(Err(Unmade::ForNow(why)));
+        }
         if !done.succeeded() {
             // Its log may stand before what it says at its end.
             let last = said.lines().rfind(|line| !line.trim().is_empty());
             let why = last.unwrap_or("the build ended without a word");
+            if is_others {
+                // Another try may end this program the same way.
+                return Ok(Err(Unmade::ByCommit(why.to_owned())));
+            }
             return Err(Refusal::new(why.strip_prefix("co: ").unwrap_or(why)));
         }
         let index = Index::read(&fs::read(&file).map_err(failed)?)
@@ -187,6 +400,40 @@ impl OwnCompiler {
         let left = Size::of(slice::from_ref(&folder.to_path_buf())).map_err(failed)?;
         tracing::info!(copy = %copy.display(), %commit, took = ?began.elapsed(), left_mb = left / 1_000_000, "compiled an index of callers");
         Ok(Ok(index))
+    }
+
+    /// The clippy that this program carries, laid beside the folders of the builds, where no build may write; none where it
+    /// carries none. It stays for each later build, and those of other versions go.
+    fn lay_clippy(&self) -> Result<Option<PathBuf>, Refusal> {
+        if self.clippy.is_empty() {
+            return Ok(None);
+        }
+        let folder = &self.folder;
+        let laying = self.laying.lock().whole();
+        let named = "co-clippy-";
+        let digest = hex::encode(Sha256::digest(self.clippy));
+        let laid = folder.join(format!("{named}{digest}"));
+        if laid.exists() {
+            return Ok(Some(laid));
+        }
+        for entry in fs::read_dir(folder).map_err(folder.refused())? {
+            let entry = entry.map_err(folder.refused())?;
+            if entry.file_name().to_string_lossy().starts_with(named) {
+                fs::remove_file(entry.path()).map_err(folder.refused())?;
+            }
+        }
+        // Under another name until it is whole.
+        let half = laid.with_extension("half");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&half)
+            .map_err(half.refused())?;
+        io::copy(&mut GzDecoder::new(self.clippy), &mut file).map_err(half.refused())?;
+        fs::rename(&half, &laid).map_err(laid.refused())?;
+        drop(laying);
+        Ok(Some(laid))
     }
 
     /// This program's own with the folder where rustup puts cargo, which launchd leaves out. What the code starts gets one of
@@ -234,8 +481,7 @@ impl OwnCompiler {
         if !self.folder.exists() {
             return Ok(());
         }
-        let failed =
-            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
+        let failed = |error: io::Error| folder.refused()(error);
         if self.folder.free_space().map_err(failed)? / GB < self.least()? {
             for (_, folder) in self.left().map_err(failed)? {
                 fs::remove_dir_all(folder).if_there().map_err(failed)?;
@@ -248,6 +494,36 @@ impl OwnCompiler {
             }
         }
         Ok(())
+    }
+}
+
+/// A path at which something may fail.
+trait Refused {
+    /// The refusal that names it.
+    fn refused(&self) -> impl FnOnce(io::Error) -> Refusal;
+}
+
+impl Refused for Path {
+    fn refused(&self) -> impl FnOnce(io::Error) -> Refusal {
+        let path = self.display().to_string();
+        move |error| Refusal::new(format!("{path}: {error}"))
+    }
+}
+
+/// The folder of a build.
+trait Vacates {
+    /// Removes it once no build goes on in it: one that a daemon started before its end may.
+    fn vacate(&self) -> Result<(), Refusal>;
+}
+
+impl Vacates for Path {
+    fn vacate(&self) -> Result<(), Refusal> {
+        if !self.exists() {
+            return Ok(());
+        }
+        let lock = File::create(self.join(LOCK)).map_err(self.refused())?;
+        lock.lock().map_err(self.refused())?;
+        fs::remove_dir_all(self).map_err(self.refused())
     }
 }
 

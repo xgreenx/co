@@ -5,7 +5,9 @@ use std::path::Path;
 use co_callers::{
     Beside,
     Found,
+    Index,
     Place,
+    Read,
     TooManyNames,
     Use,
     Used,
@@ -19,11 +21,83 @@ use co_core::{
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
-use crate::code::write;
+use crate::{
+    code::write,
+    compiled::Program,
+};
+
+const PACKAGES: &str = "[workspace]\nmembers = [\"crates/shop\"]\nexclude = [\"clap\", \"derives\", \"serde\"]\nresolver \
+                        = \"3\"\n";
+const PACKAGE: &str = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nclap = { path = \
+                       \"../../clap\" }\nderives = { path = \"../../derives\" }\nserde = { path = \"../../serde\" }\n";
+/// The files of the program that a test may write, each a module.
+const LIBRARY: &str = "#[macro_use]
+extern crate derives;
+
+macro_rules! listed {
+    ($(pub enum $name:ident { $($body:tt)* })*) => {
+        $(#[derive(Subcommand)] pub enum $name { $($body)* })*
+    };
+}
+
+pub struct Size;
+
+mod args;
+mod day;
+mod more;
+mod night;
+mod rows;
+mod shelf;
+mod start;
+";
+const MODULES: [&str; 6] = ["day", "more", "night", "rows", "shelf", "start"];
+const CLAP: &str = "pub use derives::{Args, Parser, Subcommand, ValueEnum};
+pub trait Args {}
+pub trait Parser {}
+pub trait Subcommand {}
+pub trait ValueEnum {}
+";
+const DERIVES: &str = "use proc_macro::{TokenStream, TokenTree};
+
+fn derived(of: &str, item: TokenStream) -> TokenStream {
+    let mut words = item.into_iter().filter_map(|word| match word {
+        TokenTree::Ident(word) => Some(word.to_string()),
+        _ => None,
+    });
+    words.find(|word| word == \"struct\" || word == \"enum\");
+    let name = words.next().unwrap();
+    format!(\"#[automatically_derived] impl ::{of} for {name} {{}}\").parse().unwrap()
+}
+
+#[proc_macro_derive(Args, attributes(arg, command))]
+pub fn args(item: TokenStream) -> TokenStream {
+    derived(\"clap::Args\", item)
+}
+
+#[proc_macro_derive(Parser, attributes(arg, command))]
+pub fn parser(item: TokenStream) -> TokenStream {
+    derived(\"clap::Parser\", item)
+}
+
+#[proc_macro_derive(Subcommand, attributes(arg, command))]
+pub fn subcommand(item: TokenStream) -> TokenStream {
+    derived(\"clap::Subcommand\", item)
+}
+
+#[proc_macro_derive(ValueEnum, attributes(value))]
+pub fn value_enum(item: TokenStream) -> TokenStream {
+    derived(\"clap::ValueEnum\", item)
+}
+
+#[proc_macro_derive(Deserialize, attributes(serde))]
+pub fn deserialize(item: TokenStream) -> TokenStream {
+    derived(\"serde::Deserialize\", item)
+}
+";
 
 const ARGS: &str = "crates/shop/src/args.rs";
 const CODE: &str = r#"
-#[derive(Debug, clap::Parser)]
+#[derive(clap::Parser)]
 #[command(name = "shop")]
 pub struct Cli {
     #[command(subcommand)]
@@ -78,25 +152,54 @@ const SCRIPT: &str = "shop order send --parcel-size 3 --now noon \\\n  --ink red
 
 /// The program, and a repository beside it.
 struct Shop {
-    own: TempDir,
+    own: Program,
     beside: TempDir,
     base: Sha,
 }
 
 impl Shop {
     fn new() -> Shop {
-        let [own, beside] = [(); 2].map(|()| tempfile::tempdir().expect("a folder"));
-        for folder in [&own, &beside] {
-            folder.path().init("main");
-            write(folder.path(), "run.sh", SCRIPT);
+        let beside = tempfile::tempdir().expect("a folder");
+        beside.path().init("main");
+        let library = |name: &str, more: &str| {
+            format!(
+                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n{more}"
+            )
+        };
+        let own = Program::of(&[
+            ("Cargo.toml", PACKAGES),
+            ("crates/shop/Cargo.toml", PACKAGE),
+            ("crates/shop/src/lib.rs", LIBRARY),
+            (ARGS, CODE),
+            (
+                "clap/Cargo.toml",
+                &library(
+                    "clap",
+                    "[dependencies]\nderives = { path = \"../derives\" }\n",
+                ),
+            ),
+            ("clap/src/lib.rs", CLAP),
+            ("serde/Cargo.toml", &library("serde", "")),
+            ("serde/src/lib.rs", "pub trait Deserialize {}\n"),
+            (
+                "derives/Cargo.toml",
+                &library("derives", "[lib]\nproc-macro = true\n"),
+            ),
+            ("derives/src/lib.rs", DERIVES),
+        ])
+        .expect("the program");
+        for module in MODULES {
+            write(own.path(), &format!("crates/shop/src/{module}.rs"), "");
+        }
+        for folder in [own.path(), beside.path()] {
+            write(folder, "run.sh", SCRIPT);
             write(
-                folder.path(),
+                folder,
                 "shelf.toml",
                 "top-row = 1\nrow_below = 2\nclose = \"shop close-day\"\n",
             );
-            write(folder.path(), "past/1.md", SCRIPT);
+            write(folder, "past/1.md", SCRIPT);
         }
-        write(own.path(), ARGS, CODE);
         beside.path().commit_all("the scripts");
         let base = commit(own.path());
         Shop { own, beside, base }
@@ -132,7 +235,16 @@ impl Shop {
             beside: &[beside],
             past: &Globs::new(vec!["past/**".to_owned()]).expect("a pattern"),
         };
-        uses.found(&System::default()).expect("git answers")
+        let [before, after] = [&self.base, head].map(|commit| self.index(commit));
+        let read = Read::Compiled {
+            before: &before,
+            after: &after,
+        };
+        uses.found(read, &System::default()).expect("git answers")
+    }
+
+    fn index(&self, commit: &Sha) -> Index {
+        self.own.index_of(commit).expect("it compiles")
     }
 
     /// The same with the file `more.rs`, whose text the change puts from `old` to `new`, where `run.sh` holds `script`.
@@ -259,7 +371,7 @@ fn an_option_that_two_commands_have_and_a_command_go_by_the_command_s_words() {
 #[test]
 fn what_is_read_another_way_is_told_and_a_text_is_not() {
     let shop = Shop::new();
-    let altered = shop.told(&[("parcel_size: u32", "parcel_size: Size")]);
+    let altered = shop.told(&[("parcel_size: u32", "parcel_size: crate::Size")]);
     assert_eq!(altered, [both("--parcel-size altered", 1)]);
     let texts = [("The parcel.", "How large."), ("\"WHEN\"", "\"HOUR\"")];
     assert_eq!(shop.told(&texts), [""; 0]);
@@ -322,7 +434,7 @@ fn an_option_goes_from_one_of_two_types_that_have_one_name() {
             "{cli}    list: ListArgs,\n}}\n#[derive(Args)]\npub struct ListArgs {{\n    #[arg(long)]\n    {option}: bool,\n}}\n"
         )
     };
-    let [day, night] = ["day", "night"].map(|name| format!("crates/{name}/src/lib.rs"));
+    let [day, night] = ["day", "night"].map(|name| format!("crates/shop/src/{name}.rs"));
     write(shop.own.path(), &day, &of("day", "all_rows"));
     write(shop.own.path(), &night, &of("night", "all_rows"));
     write(
@@ -374,6 +486,9 @@ fn the_fields_of_a_variant_and_each_alias_are_names_too() {
     let of_all = rule.replace("rename_all =", "rename_all_fields =");
     let most = gone(&of_all, "max_steps", "most", "jq .max-steps x\n");
     assert_eq!(most, ["max-steps gone: run.sh:1"]);
+    let camel = of_all.replace("kebab-case", "camelCase");
+    let most = gone(&camel, "max_steps", "most", "jq .maxSteps x\n");
+    assert_eq!(most, ["maxSteps gone: run.sh:1"]);
 
     let field = "#[derive(Deserialize)]\nstruct Rule {\n    #[serde(alias = \"old_one\", alias = \"old_two\")]\n    \
                  new_one: u32,\n}\n";
@@ -403,6 +518,41 @@ fn a_type_with_another_name_keeps_its_fields() {
     );
 }
 
+/// Break: count the word of a variant whose commands stand in its place, for them or by itself.
+#[test]
+fn a_list_of_commands_may_stand_in_place_of_one() {
+    let old = "#[derive(Parser)]\n#[command(name = \"till\")]\nenum Till {\n    #[command(flatten)]\n    Night(Night),\n}\n\
+               #[derive(Subcommand)]\nenum Night {\n    ShutDown {\n        #[arg(long)]\n        dry_run: bool,\n    },\n}\n";
+    let script = "till shut-down --dry-run\ntill night\n";
+    assert_eq!(
+        Shop::told_of_more(old, &old.replace("dry_run", "trial"), script),
+        ["--dry-run gone: run.sh:1"]
+    );
+    assert_eq!(
+        Shop::told_of_more(old, &old.replace("Night(", "Late("), script),
+        [""; 0]
+    );
+}
+
+/// Break: take the type of another file, which the change leaves alone, for the one that it takes away.
+#[test]
+fn a_type_that_goes_is_not_the_one_of_its_name_elsewhere() {
+    let shop = Shop::new();
+    let at = CODE.find("#[derive(Deserialize)]").expect("the shelf");
+    write(shop.own.path(), "crates/shop/src/rows.rs", &CODE[at..]);
+    let base = commit(shop.own.path());
+    let shop = Shop { base, ..shop };
+    write(shop.own.path(), ARGS, &CODE[..at]);
+    let used = shop.found(&commit(shop.own.path()));
+    assert_eq!(
+        used.iter().map(Shop::line).collect::<Vec<_>>(),
+        [
+            both_set("row_below gone", 6, 2),
+            both_set("top-row gone", 5, 1)
+        ]
+    );
+}
+
 /// Breaks: tell a name that a module of tests alone declares; or pass over every module.
 #[test]
 fn a_module_of_tests_declares_no_name() {
@@ -418,18 +568,18 @@ fn a_module_of_tests_declares_no_name() {
 #[test]
 fn a_command_may_hold_a_type_of_its_own_name() {
     let shop = Shop::new();
-    let commands = "#[derive(Parser)]\n#[command(name = \"till\")]\nstruct Cli {\n    #[command(subcommand)]\n    command: \
+    let commands = "use crate::start;\n#[derive(Parser)]\n#[command(name = \"till\")]\nstruct Cli {\n    #[command(subcommand)]\n    command: \
                     Command,\n}\n#[derive(Subcommand)]\nenum Command {\n    Start(start::Command),\n    \
                     Again(Box<Command>),\n}\n";
     let start = "#[derive(Args)]\npub struct Command {\n    #[arg(long)]\n    dry_run: bool,\n}\n";
-    write(shop.own.path(), "crates/till/src/main.rs", commands);
-    write(shop.own.path(), "crates/till/src/start.rs", start);
+    write(shop.own.path(), "crates/shop/src/more.rs", commands);
+    write(shop.own.path(), "crates/shop/src/start.rs", start);
     write(shop.own.path(), "run.sh", "till start --dry-run\n");
     let base = commit(shop.own.path());
     let shop = Shop { base, ..shop };
     write(
         shop.own.path(),
-        "crates/till/src/start.rs",
+        "crates/shop/src/start.rs",
         &start.replace("dry_run", "trial"),
     );
     let used = shop.found(&commit(shop.own.path()));
@@ -472,7 +622,7 @@ fn commands_that_are_too_many_are_told_as_not_looked_for() {
         let shop = Shop::new();
         let code =
             |last: &str, name: &str| nested(deep, wide, last, count) + &field(name);
-        let file = "crates/till/src/main.rs";
+        let file = "crates/shop/src/more.rs";
         write(shop.own.path(), file, &code("Old", "row_below"));
         let base = commit(shop.own.path());
         let shop = Shop { base, ..shop };
@@ -503,7 +653,7 @@ fn options_of_too_many_commands_are_told_as_not_looked_for() {
          {{\n{options}}}\n"
     );
     let shop = Shop::new();
-    let file = "crates/till/src/main.rs";
+    let file = "crates/shop/src/more.rs";
     write(shop.own.path(), file, &code);
     let base = commit(shop.own.path());
     let shop = Shop { base, ..shop };

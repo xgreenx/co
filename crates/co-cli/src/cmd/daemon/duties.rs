@@ -53,6 +53,7 @@ mod stuck;
 mod toolless;
 mod train;
 mod unbegun;
+mod unbuilt;
 mod unjudged;
 mod weekly;
 
@@ -190,6 +191,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["lints"],
         start: |starting| starting.lints(),
+    },
+    Timed {
+        names: &["unbuilt"],
+        start: |starting| starting.unbuilt(),
     },
     Timed {
         names: &["lock-gaps"],

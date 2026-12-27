@@ -81,6 +81,8 @@ fn linted(functions: &[&str], from: usize) -> Outcome<Linted> {
         read: [lint.clone()].into(),
         finds: finds.collect(),
         unread: Vec::new(),
+        waits: false,
+        unbuilt: false,
     })
 }
 

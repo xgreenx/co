@@ -3,7 +3,8 @@
 
     licences.py <target triple>
 
-The crates are those cargo links into the program for that target, by Cargo.lock. For each it takes every licence file
+The crates are those cargo links for that target, by each Cargo.lock, into the program and into every clippy that it
+carries, whose sources clippy/fetch.sh brought before. For each it takes every licence file
 of its package and every comment in its sources that holds a copyright line, and the notices of Rust's own library from
 the toolchain. crates.toml holds the licences a crate may name and the crates without a licence file. Exits 1 when a
 crate names another licence, a text is missing or a line of crates.toml fits no crate.
@@ -121,18 +122,32 @@ def run(*command: str) -> str:
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
-def crates(target: str) -> list[Crate]:
-    """The crates of others inside the program."""
-    tree = run("cargo", "tree", "--locked", "-p", "co-cli", "-e", "normal,no-proc-macro", "--target", target,
+def linked(manifest: Path, package: str, target: str) -> list[Crate]:
+    """The crates of others inside what `package` of `manifest` builds."""
+    of = ("--locked", "--manifest-path", str(manifest))
+    tree = run("cargo", "tree", *of, "-p", package, "-e", "normal,no-proc-macro", "--target", target,
                "--prefix", "none", "--no-dedupe", "-f", "{p}")
-    linked = {tuple(line.split(" ")[:2]) for line in tree.splitlines() if line}
-    packages = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target))
-    found = [
+    names = {tuple(line.split(" ")[:2]) for line in tree.splitlines() if line}
+    packages = json.loads(run("cargo", "metadata", *of, "--format-version", "1", "--filter-platform", target))
+    return [
         Crate(p["name"], p["version"], p["license"] or "", p["repository"] or "", tuple(p["authors"]),
               Path(p["manifest_path"]).parent)
         for p in packages["packages"]
-        if p["source"] and (p["name"], "v" + p["version"]) in linked
+        if p["source"] and (p["name"], "v" + p["version"]) in names
     ]
+
+
+def crates(target: str) -> list[Crate]:
+    """The crates of others inside the program."""
+    root = HERE.parent
+    found = set(linked(root / "Cargo.toml", "co-cli", target))
+    for manifest in sorted(root.glob("clippy/*/Cargo.toml")):
+        found.update(linked(manifest, "co-clippy", target))
+        # Its own crates share the texts at its root.
+        folder = manifest.parent / "source/src/tools/clippy"
+        with (folder / "Cargo.toml").open("rb") as file:
+            clippy = tomllib.load(file)["package"]
+        found.add(Crate(clippy["name"], clippy["version"], clippy["license"], clippy["repository"], (), folder))
     return sorted(found, key=str)
 
 

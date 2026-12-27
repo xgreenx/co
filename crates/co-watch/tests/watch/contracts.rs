@@ -121,6 +121,7 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
             repo: REPO.parse().expect("a repository"),
             base: base.clone(),
             head: head.clone(),
+            pr: None,
         };
         let given = contracts.given(&change, &settings(rules))?;
         Ok(given.map(|given| given.read.linted))
@@ -181,6 +182,7 @@ fn no_compiler_starts_on_what_others_wrote_before_the_default_branch_holds_it() 
             repo: REPO.parse().expect("a repository"),
             base: base.clone(),
             head: head.clone(),
+            pr: None,
         };
         let given = contracts.given(&change, &rules);
         let given = given.expect("a clone that holds it");

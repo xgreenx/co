@@ -26,6 +26,12 @@ use std::{
 };
 
 use clap::Parser;
+use co_callers::{
+    Index,
+    NoIndex,
+    Shelf,
+    Why,
+};
 use co_cli::cmd::company::MergeArgs;
 use co_command::ghapp::handed::{
     Handed,
@@ -38,6 +44,7 @@ use co_core::{
     Build,
     ChangeName,
     Created,
+    Home,
     PrLinked,
     PrRow,
     PrSettled,
@@ -45,6 +52,7 @@ use co_core::{
     daemon::{
         Request,
         Route as _,
+        StoreId,
     },
 };
 use co_fixtures::{
@@ -174,7 +182,7 @@ struct Viewed<'a> {
 }
 
 /// A PR's author in it.
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 pub(crate) struct Author<'a> {
     pub(crate) login: &'a str,
     /// Whether it is an app.
@@ -888,8 +896,8 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
-/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the lint finds, or the
-/// App's has it.
+/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the build of its head finds,
+/// or the App's has it; or leave out that the build is still to come, or why there is none.
 #[test]
 fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
     let case = Case::new();
@@ -907,11 +915,39 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
         ran.out
     };
-    let found = "- a.rs:2: fn next belongs on Row";
-    let outside = read(Author {
+    let stranger = Author {
         login: "stranger",
         is_bot: false,
-    });
+    };
+    let early = read(stranger);
+    assert!(early.contains("once nothing of ours waits"), "{early}");
+    let id = StoreId::of(case.folder.root()).expect("the store");
+    let state = Home::at(case.home.path()).state_dir(&id);
+    let shelf = Shelf::of(&state, &pull(NEW).repo);
+    let why = Why::Hindered("error: the code does not compile here".to_owned());
+    let commit = head.parse().expect("a commit");
+    shelf
+        .keep_none(&commit, None, NoIndex::Never(why))
+        .expect("kept");
+    let unbuilt = read(stranger);
+    let why = "to post with your review:\n- the lints of Rust did not look: error: the code does not compile here";
+    assert!(unbuilt.contains(why), "{unbuilt}");
+    for (commit, finds) in [
+        (&base, ""),
+        (
+            &head,
+            r#"{"file":"a.rs","line":2,"lint":"free-function","key":"next","says":"fn next belongs on Row"}"#,
+        ),
+    ] {
+        let index = format!(
+            r#"{{"commit":"{commit}","items":[],
+                "lints":{{"finds":[{finds}],"stored":[],"copies":[],"uncalled":[]}}}}"#
+        );
+        let index = Index::read(index.as_bytes()).expect("an index");
+        shelf.keep(&index, None).expect("kept");
+    }
+    let outside = read(stranger);
+    let found = "- a.rs:2: fn next belongs on Row";
     assert!(outside.contains(found), "{outside}");
     let ours = read(Author {
         login: APP_LOGIN,
@@ -2142,7 +2178,8 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     );
 }
 
-/// Breaks: pass the lint by at `gh pr ready`; refuse for a file that alone does not read; or refuse where the daemon has
+/// Breaks: pass the lint by at `gh pr ready`; pass a head whose build is on its way; hold one whose build failed for a cause
+/// that may pass; refuse for a file that alone does not read; or refuse where the daemon has
 /// no word of it.
 #[test]
 fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
@@ -2166,7 +2203,19 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
                     says: "fn next belongs on Row".to_owned(),
                 },
             }],
+            waits: false,
+            unbuilt: false,
             unread: Vec::new(),
+        },
+        Linted {
+            waits: true,
+            unbuilt: true,
+            ..Linted::default()
+        },
+        Linted {
+            waits: true,
+            unread: vec!["the disk is full".to_owned()],
+            ..Linted::default()
         },
         Linted {
             unread: vec!["a/c.rs does not read".to_owned()],
@@ -2194,9 +2243,16 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     assert!(said.contains(held), "{said}");
     let said = ready();
     assert!(
-        !said.contains("stays a draft") && said.contains("no App token"),
+        said.contains("stays a draft: the lints of Rust have not looked"),
         "{said}"
     );
+    for passes in ["a build that failed for now", "a file that does not read"] {
+        let said = ready();
+        assert!(
+            !said.contains("stays a draft") && said.contains("no App token"),
+            "{passes}: {said}"
+        );
+    }
     let said = ready();
     assert!(
         said.contains("did not look at it") && said.contains("no App token"),

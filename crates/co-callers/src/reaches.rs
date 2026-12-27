@@ -29,11 +29,11 @@ pub struct Asked<'a> {
 pub enum Answer {
     /// The names it changes and who calls them.
     Reaches(Reaches),
-    /// There is no index of `base`, nor of a commit shortly before it.
+    /// There is no index of the change's head.
     NoIndex {
-        /// The commit whose index is missing.
-        base: Sha,
-        /// Why the newest commit has none either, where that is known.
+        /// The head.
+        head: Sha,
+        /// Why, where that is known; else it waits for its build.
         why: Option<Why>,
     },
 }
@@ -58,12 +58,10 @@ impl Source {
 /// The names a change changes and who calls them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaches {
-    /// The commit whose index served: the change's head, its base, or one before that.
+    /// The commit whose index served.
     pub index: Sha,
     /// Who made that index.
     pub source: Source,
-    /// How many commits the base holds that the index does not know: calls that they added are missing.
-    pub behind: u32,
     /// The changed names.
     pub changed: Vec<Changed>,
     /// What is missing from the index for this change, a sentence each.
@@ -195,20 +193,6 @@ pub struct Changed {
     pub above: usize,
     /// The shortest way up to each entry point, the shortest first; none where no entry point is known.
     pub ways: Vec<Way>,
-    /// Without a way: the name, its own or one above it, that is newer than the index and that no new line of the change's
-    /// files names, so that who calls it is not known.
-    pub open_end: Option<String>,
-}
-
-/// A function or a constant that nothing outside tests names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Uncalled {
-    /// Its name below its crate: `company::Company::busy`.
-    pub name: String,
-    /// Where it stands at the change's head.
-    pub at: Place,
-    /// Whether it was there before, and the change took its last caller; else the change adds it.
-    pub left: bool,
 }
 
 /// What names a changed name by itself.

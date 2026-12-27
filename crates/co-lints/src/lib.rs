@@ -11,24 +11,15 @@
 )]
 
 mod apart;
-mod asks;
-mod attributes;
 mod branches;
 mod change;
 mod copies;
 mod find;
-mod foreign;
-mod free;
 mod growth;
 mod lints;
-mod nested;
 mod project;
 mod script;
-mod since;
 mod solidity;
-mod standing;
-mod stored;
-mod taken;
 mod tree;
 mod untested;
 mod words;
@@ -51,10 +42,6 @@ pub use find::{
     LintName,
     Linted,
 };
-pub use free::{
-    Free,
-    NotRust,
-};
 pub use lints::{
     Finds,
     Lint,
@@ -73,11 +60,5 @@ pub use solidity::{
     Solidity,
     Switched,
     Texts,
-};
-pub use standing::{
-    Judged,
-    OnGitHub,
-    Standing,
-    Unread,
 };
 pub use tree::Tree;

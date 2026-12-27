@@ -351,8 +351,8 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 
 | What the project gets | Where it comes from |
 |---|---|
-| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left | nothing to set up |
-| **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch on its own machine, once the project stands in `projects.toml` and has an open pull request; a branch is answered by that index and its changed files |
+| **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left, and while the last commit waits for its first build | the same compile, by a clippy that `co` carries; the machine needs `rustup toolchain install 1.100.1 --profile minimal`, and the project nothing |
+| **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the daemon compiles the newest commit of the main branch and of each open pull request on its own machine, in a sandbox, once the project stands in `projects.toml`; a folder kept for each request makes the next commit compile only what it changed |
 | **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
@@ -362,8 +362,16 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 
 ```sh
 cargo +nightly-2026-08-10 fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
+clippy/check.sh 1.100.1 --locked --all-targets
 cargo test --locked
+```
+
+The second and some of the tests need our clippy, which `clippy/1.100.1` holds. It links the compiler itself and is built once for each change of it, in two to three minutes:
+
+```sh
+rustup component add --toolchain 1.100.1 rustc-dev llvm-tools
+clippy/fetch.sh 1.100.1
+(cd clippy/1.100.1 && cargo build --release --locked)
 ```
 
 The nightly is for the format alone, since `rustfmt.toml` has options that the stable one passes over: `rustup toolchain install nightly-2026-08-10 --profile minimal --component rustfmt` brings it. All else runs on the toolchain that `rust-toolchain.toml` names.
@@ -371,8 +379,6 @@ The nightly is for the format alone, since `rustfmt.toml` has options that the s
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` lets `git blame` pass over the commits that changed the format alone, as GitHub does by itself.
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
-
-`cargo run -p co-lints` fails for each free function whose first parameter is an object, an id included: make it a method of that type, or a trait's where the type is another crate's. It reads any repository that git knows, from its root. `free-functions.toml` names the functions that stood before the rule; `co-lints list` takes out those that are gone.
 
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`). The build server runs a `cargo test` so in each project that has this file.
 

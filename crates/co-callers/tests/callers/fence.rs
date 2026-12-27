@@ -23,6 +23,7 @@ use std::{
     process::Command,
     slice,
     sync::Mutex,
+    thread,
     time::{
         Duration,
         Instant,
@@ -34,7 +35,9 @@ use co_callers::{
     Build,
     CompileError,
     Compiled,
+    Compiler,
     Index,
+    STOP,
     Whose,
 };
 use co_core::{
@@ -121,6 +124,8 @@ impl Project {
             clone: self.clone.path(),
             folder: &self.kept()?,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            clippy: &crate::CLIPPY,
+            compiler: Compiler::SERVES,
             whose,
         };
         Ok(build.run(&commit.parse()?, runner))
@@ -172,12 +177,14 @@ impl Project {
             .transpose()?)
     }
 
-    /// Why its build gave nothing.
+    /// Why its build gave nothing, whatever ended it: no other try is worth its time.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
-        match self.compiled(bounds)? {
-            Ok(_) => Err("it compiled".into()),
-            Err(refused) => Ok(refused.to_string()),
-        }
+        let Err(refused) = self.compiled(bounds)? else {
+            return Err("it compiled".into());
+        };
+        let told = refused.to_string();
+        assert!(refused.lies_in_commit(), "{told}");
+        Ok(told)
     }
 
     /// That the process whose pid the project left in `name` is gone.
@@ -304,6 +311,8 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
         clone: &clone,
         folder: &kept,
         program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+        clippy: &crate::CLIPPY,
+        compiler: Compiler::SERVES,
         whose: Whose::Fenced(Bounds {
             time: Duration::from_secs(30 * 60),
             memory: Bytes(8 * Bytes::GB),
@@ -351,24 +360,96 @@ impl Noted {
     }
 }
 
+/// Runs what the system runs, on a machine that reaches the registry of crates or does not.
+struct Reaches(bool);
+
+impl CommandRunner for Reaches {
+    fn run(&self, command: &Told) -> Result<Done, RunError> {
+        match command.argv().first().is_some_and(|name| name == "curl") {
+            true => Ok(Done {
+                program: "curl".to_owned(),
+                code: Some(if self.0 { 0 } else { 6 }),
+                signal: None,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            }),
+            false => System::default().run(command),
+        }
+    }
+}
+
+/// Breaks: take a package that nobody can have for a network that fails, which is tried again and again; or a network that
+/// fails for a package.
+#[test]
+fn a_package_that_does_not_come_is_the_network_s_fault_where_that_fails() -> Outcome {
+    let manifest = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = \"=99.0.0\"\n";
+    let lock = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"99.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
+    let project = Project::of(&[("Cargo.toml", manifest), ("Cargo.lock", lock)])?;
+    let commit = project.clone.path().commit_all("the project");
+    let whose = Whose::Others(Bounds::default());
+    for (reaches, says) in [(true, "is not to be had"), (false, "has no network now")] {
+        let built = project.build_by(&commit, whose, &Reaches(reaches))?;
+        let refused = built.map(drop).expect_err("nobody has it");
+        assert!(refused.to_string().contains(says), "{refused}");
+        assert_eq!(refused.lies_in_commit(), reaches, "{refused}");
+    }
+    Ok(())
+}
+
+/// A project with one package that git serves.
+const GIT_MANIFEST: &str = "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = { git = \"https://github.com/rust-lang/cfg-if\", rev = \"e60fa1efeab0ec6e90c50d93ec526e1410459c23\" }\n";
+const GIT_LOCK: &str = "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/rust-lang/cfg-if?rev=e60fa1efeab0ec6e90c50d93ec526e1410459c23#e60fa1efeab0ec6e90c50d93ec526e1410459c23\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n";
+
 /// Break: leave the fetch without the service by which cargo's git checks the certificate of another machine.
 #[test]
 fn a_package_that_git_serves_is_fetched() -> Outcome {
     let project = Project::of(&[
-        (
-            "Cargo.toml",
-            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = { git = \"https://github.com/rust-lang/cfg-if\", rev = \"e60fa1efeab0ec6e90c50d93ec526e1410459c23\" }\n",
-        ),
-        (
-            "Cargo.lock",
-            "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/rust-lang/cfg-if?rev=e60fa1efeab0ec6e90c50d93ec526e1410459c23#e60fa1efeab0ec6e90c50d93ec526e1410459c23\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n",
-        ),
+        ("Cargo.toml", GIT_MANIFEST),
+        ("Cargo.lock", GIT_LOCK),
         (
             "src/lib.rs",
             "cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        pub fn told() {}\n    }\n}\n",
         ),
     ])?;
     project.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
+/// Breaks: keep a package that git serves from writing beside its own code, as some do; or let a build write to what the
+/// next fetch reads with a network, git's own copies and the packages of the registry.
+#[test]
+fn a_package_that_git_serves_writes_beside_its_code_alone() -> Outcome {
+    let build = r#"use std::{fs, path::Path};
+fn main() {
+    let store = std::env::var("CARGO_HOME").unwrap();
+    let git = Path::new(&store).join("git");
+    let first = |folder: &Path| fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let code = first(&first(&git.join("checkouts")));
+    fs::write(code.join("made.bin"), "made").unwrap();
+    assert!(fs::write(first(&git.join("db")).join("config"), "").is_err());
+    assert!(fs::write(git.join("made"), "").is_err());
+    assert!(fs::write(Path::new(&store).join("config.toml"), "").is_err());
+}
+"#;
+    let project = Project::of(&[
+        ("Cargo.toml", GIT_MANIFEST),
+        ("Cargo.lock", GIT_LOCK),
+        ("build.rs", build),
+    ])?;
+    project.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
+/// Breaks: hide the libraries of Homebrew, by which a build script finds OpenSSL; or show its settings and data too.
+#[test]
+fn the_libraries_of_homebrew_are_read_and_nothing_else_of_it() -> Outcome {
+    let build = r#"fn main() {
+    let reads = |folder: &str| std::fs::read_dir(format!("/opt/homebrew/{folder}")).is_ok();
+    assert!(reads("opt") && reads("Cellar"));
+    assert!(!reads("etc") && !reads("var"));
+}
+"#;
+    Project::of(&[("build.rs", build)])?.build(Whose::Fenced(Bounds::default()))??;
     Ok(())
 }
 
@@ -678,6 +759,23 @@ fn what_a_build_leaves_running_is_ended() -> Outcome {
     project.is_gone("pid")
 }
 
+/// Breaks: tell what the compiler says of other people's code, which their macros and build scripts write; or try it again.
+#[test]
+fn code_of_others_that_does_not_compile_is_told_in_our_words() -> Outcome {
+    for (file, text) in [
+        ("src/lib.rs", "compile_error!(\"their words\");"),
+        ("build.rs", "fn main() { panic!(\"their words\") }"),
+    ] {
+        let refused = Project::of(&[(file, text)])?.refused(Bounds::default())?;
+        assert!(
+            refused.contains("does not compile here"),
+            "{file}: {refused}"
+        );
+        assert!(!refused.contains("their words"), "{file}: {refused}");
+    }
+    Ok(())
+}
+
 /// Break: let the watch pass over the time.
 #[test]
 fn a_build_that_never_ends_is_ended() -> Outcome {
@@ -693,6 +791,33 @@ fn a_build_that_never_ends_is_ended() -> Outcome {
         "{:?}",
         began.elapsed()
     );
+    project.is_gone("pid")
+}
+
+/// Break: end the first process alone, or none before the time is over.
+#[test]
+fn a_build_that_is_told_to_stop_ends_with_all_it_started() -> Outcome {
+    let project = Project::of(&[("build.rs", &leaves_one("loop {}"))])?;
+    let (kept, began) = (project.kept()?, Instant::now());
+    let pid = kept.join("moment/pid");
+    let stop = kept.with_extension(STOP);
+    let refused = thread::scope(|scope| {
+        scope.spawn(|| {
+            // It is there once the build script runs; without one the build ends by its time.
+            while !pid.exists() && began.elapsed() < Duration::from_secs(120) {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "nothing tells what a program behind the fence writes"
+                )]
+                thread::sleep(Duration::from_millis(20));
+            }
+            fs::write(&stop, "").expect("written");
+        });
+        project.refused(Bounds::default())
+    });
+    fs::remove_file(&stop)?;
+    let refused = refused?;
+    assert!(refused.contains("it was stopped"), "{refused}");
     project.is_gone("pid")
 }
 
@@ -753,29 +878,6 @@ fn a_build_that_starts_program_after_program_is_ended() -> Outcome {
     let started: u32 = project.word("started")?.ok_or("none")?.parse()?;
     assert!(started < 300, "{started}");
     project.is_gone("pid")
-}
-
-/// Break: follow a link that the build left where a list belongs.
-#[test]
-fn a_link_in_the_place_of_a_list_is_not_read() -> Outcome {
-    let project = Project::of(&[(
-        "Cargo.toml",
-        "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )])?;
-    project.compiled(Bounds::default())??;
-    let lists = project.kept()?.join("lists");
-    let outside = tempfile::tempdir()?;
-    for list in fs::read_dir(&lists)? {
-        let list = list?.path();
-        let to = outside.path().join(list.file_name().ok_or("no name")?);
-        fs::rename(&list, &to)?;
-        symlink(&to, &list)?;
-    }
-    project.write("notes.md", "Nothing of the code changes.\n")?;
-    let refused = project.refused(Bounds::default())?;
-    assert!(refused.contains("no list"), "{refused}");
-    assert!(!lists.exists());
-    Ok(())
 }
 
 /// A folder of this user beside the build, with what `stand` takes away in a checkout.

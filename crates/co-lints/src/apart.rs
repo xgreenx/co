@@ -38,9 +38,7 @@ use crate::{
         Found,
         LintName,
     },
-    free::Free,
     lints::{
-        FREE_FUNCTION,
         Lint,
         OverTree,
     },
@@ -50,23 +48,15 @@ use crate::{
 /// A file's path, and its text before and after a change.
 type Texts = (String, Option<String>, Option<String>);
 
-/// How a Rust file's name ends.
-const RUST: &str = ".rs";
 /// How long one process may read.
 const READ: Duration = Duration::from_secs(30);
 
-/// What one file says on the two sides of a change; a side without the file has no functions.
+/// What the lints that read one file at a time say of one that a change touches.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sides {
-    /// The free functions before; none where that text does not read.
-    pub(crate) before: Option<Vec<Free>>,
-    /// Those after, or why that text does not read.
-    pub(crate) after: Result<Vec<Free>, String>,
-    /// What the lints that read one file at a time find in it.
-    #[serde(default)]
+    /// What they find in it.
     pub(crate) found: Vec<Found>,
     /// Why one of them can't read it.
-    #[serde(default)]
     pub(crate) unread: Option<String>,
 }
 
@@ -93,10 +83,10 @@ pub enum ReadError {
     #[error(transparent)]
     Run(#[from] RunError),
     /// The files were not handed over, or a line of the answer does not read.
-    #[error("the reader of Rust files: {0}")]
+    #[error("the reader of files: {0}")]
     Json(#[from] serde_json::Error),
     /// It ended well and told of fewer files than it was given.
-    #[error("the reader of Rust files told of {told} of {given} files")]
+    #[error("the reader of files told of {told} of {given} files")]
     Short {
         /// How many it told of.
         told: usize,
@@ -149,20 +139,10 @@ impl Sides {
             return output.flush();
         }
         let on = |lint: &&Lint| lints.contains(lint.name);
-        let functions = lints.contains(FREE_FUNCTION);
         for texts in &files {
             let edited = Edited::of(texts);
-            let free = |text: Option<&str>| {
-                text.filter(|_| functions && edited.path.ends_with(RUST))
-                    .map_or_else(|| Ok(Vec::new()), Free::of)
-            };
             let (found, unread) = Lint::in_file(Lint::ALL.iter().filter(on), &edited);
-            let sides = Sides {
-                before: free(edited.before).ok(),
-                after: free(edited.after).map_err(|error| error.to_string()),
-                found,
-                unread,
-            };
+            let sides = Sides { found, unread };
             serde_json::to_writer(&mut output, &sides)?;
             output.write_all(b"\n")?;
             output.flush()?;
@@ -245,9 +225,7 @@ impl Reader {
                 read.push(None);
             }
         }
-        Ok(Added {
-            read: lints,
-            ..Added::by(files.iter().map(|file| file.path).zip(read))
-        })
+        let paths = files.iter().map(|file| file.path);
+        Ok(Added::by(lints, paths.zip(read)))
     }
 }

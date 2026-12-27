@@ -1,0 +1,226 @@
+//! The facts of a repository's crates joined: what an indexer would write of the same code.
+
+use crate::scip::{
+    Document,
+    Occurrence,
+};
+use co_facts::{
+    Facts,
+    How,
+    Item,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    ops::RangeInclusive,
+};
+
+/// A program, library or test program of a package.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Target {
+    /// The package.
+    pub(crate) package: String,
+    /// The crate's name, as code writes it.
+    pub(crate) name: String,
+    /// Its first file, by its path in the repository.
+    pub(crate) root: String,
+    /// Whether other crates can name its items.
+    pub(crate) library: bool,
+}
+
+/// The names of each file, in the form of an indexer's.
+#[derive(Debug, Default)]
+pub(crate) struct Joined {
+    files: BTreeMap<String, BTreeSet<Name>>,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Name {
+    line: u32,
+    symbol: String,
+    defines: Option<(u32, u32)>,
+}
+
+/// The traits of clap by whose derives a command is known.
+const CLAP: [&str; 2] = ["Parser", "Subcommand"];
+
+/// The last name of a path.
+pub(crate) fn last(path: &str) -> &str {
+    // What the name is generic over stands behind it.
+    let path = path.strip_suffix('>').map_or(path, |path| {
+        let mut depth = 1_u32;
+        let opens = path.char_indices().rev().find(|(_, letter)| {
+            match letter {
+                '>' => depth += 1,
+                '<' => depth -= 1,
+                _ => {}
+            }
+            depth == 0
+        });
+        opens
+            .and_then(|(at, _)| path.get(..at))
+            .unwrap_or(path)
+            .trim_end_matches(':')
+    });
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+/// The crate that a path begins in: `<co_core::at::At as core::fmt::Display>::fmt` stands in the type's.
+pub(crate) fn crate_of(path: &str) -> &str {
+    let path = path.trim_start_matches(['<', '&', '[', '(']);
+    path.split("::").next().unwrap_or(path)
+}
+
+/// The crates of a repository and the symbols of their items.
+pub(crate) struct Crates<'c> {
+    /// The package of each crate of another repository, by the crate's name.
+    packages: &'c BTreeMap<String, String>,
+    /// The symbol of each item, by its path, of each crate.
+    own: Vec<HashMap<&'c str, String>>,
+    /// The same of the libraries, which every crate may name.
+    shared: HashMap<&'c str, String>,
+}
+
+impl<'c> Crates<'c> {
+    pub(crate) fn of(
+        crates: &'c BTreeMap<Target, Vec<Facts>>,
+        packages: &'c BTreeMap<String, String>,
+    ) -> Crates<'c> {
+        let own = crates.iter().map(|(target, compiled)| {
+            let items = compiled.iter().flat_map(|facts| {
+                facts
+                    .items
+                    .iter()
+                    .filter_map(|item| Some((facts.path(item.path)?, item)))
+            });
+            items
+                .map(|(path, item)| (path, target.symbol(item)))
+                .collect::<HashMap<_, _>>()
+        });
+        let own: Vec<_> = own.collect();
+        let libraries = crates
+            .iter()
+            .zip(&own)
+            .filter(|((target, _), _)| target.library);
+        let shared = libraries
+            .flat_map(|(_, items)| {
+                items.iter().map(|(path, symbol)| (*path, symbol.clone()))
+            })
+            .collect();
+        Crates {
+            packages,
+            own,
+            shared,
+        }
+    }
+
+    /// The symbol of what the crate `number` calls `path`; none for a type of another repository.
+    pub(crate) fn symbol(&self, number: usize, path: &str, how: How) -> Option<String> {
+        let own = self.own.get(number).and_then(|own| own.get(path));
+        if let Some(symbol) = own.or_else(|| self.shared.get(path)) {
+            return Some(symbol.clone());
+        }
+        let library = crate_of(path);
+        // Cargo names no package for the standard library.
+        let package = self.packages.get(library).map_or(library, String::as_str);
+        let called = matches!(how, How::Named | How::Trait);
+        called.then(|| format!("rust-analyzer cargo {package} . {}().", last(path)))
+    }
+}
+
+impl Target {
+    /// The symbol of `item`, in the form of [`crate::symbol::Symbol`].
+    pub(crate) fn symbol(&self, item: &Item) -> String {
+        format!(
+            "rust-analyzer cargo {} {} {}",
+            self.package, self.name, item.place
+        )
+    }
+}
+
+impl Joined {
+    /// The code of `crates`, each with what the compiler said of it: once, and once more with its own tests.
+    pub(crate) fn of(
+        crates: &BTreeMap<Target, Vec<Facts>>,
+        known: &Crates<'_>,
+    ) -> Joined {
+        let mut joined = Joined::default();
+        for (number, (target, compiled)) in crates.iter().enumerate() {
+            for facts in compiled {
+                for item in &facts.items {
+                    joined.take(known, (number, target), facts, item);
+                }
+            }
+        }
+        joined
+    }
+
+    fn take(
+        &mut self,
+        crates: &Crates<'_>,
+        (number, target): (usize, &Target),
+        facts: &Facts,
+        item: &Item,
+    ) {
+        let names = self.files.entry(item.file.clone()).or_default();
+        names.insert(Name {
+            line: item.line,
+            symbol: target.symbol(item),
+            defines: Some((item.first, item.last)),
+        });
+        names.extend(item.variants.iter().map(|variant| Name {
+            line: variant.line,
+            symbol: format!("{}{}#", target.symbol(item), variant.name),
+            defines: Some((variant.first, variant.last)),
+        }));
+        let derives = item.derives.iter().filter_map(|number| facts.path(*number));
+        for derived in derives.filter(|path| crate_of(path).starts_with("clap")) {
+            if CLAP.contains(&last(derived)) {
+                names.insert(Name {
+                    line: item.line,
+                    symbol: format!(
+                        "rust-analyzer cargo clap_derive . {}!",
+                        last(derived)
+                    ),
+                    defines: None,
+                });
+            }
+        }
+        for used in &item.uses {
+            let symbol = facts
+                .path(used.path)
+                .and_then(|path| crates.symbol(number, path, used.how));
+            names.extend(symbol.map(|symbol| Name {
+                // What stands in a macro's text has the place of the item that calls the macro.
+                line: match (item.first..=item.last).contains(&used.line) {
+                    true => used.line,
+                    false => item.line,
+                },
+                symbol,
+                defines: None,
+            }));
+        }
+    }
+
+    /// The names of each file, as an indexer's file gives them.
+    pub(crate) fn documents(&self) -> Vec<Document<'_>> {
+        let lines = |(first, last): (u32, u32)| -> RangeInclusive<u32> { first..=last };
+        let files = self.files.iter().map(|(file, names)| Document {
+            file,
+            names: names
+                .iter()
+                .map(|name| Occurrence {
+                    line: name.line,
+                    // The facts tell none.
+                    column: 0,
+                    symbol: &name.symbol,
+                    defines: name.defines.map(lines),
+                })
+                .collect(),
+        });
+        files.collect()
+    }
+}
