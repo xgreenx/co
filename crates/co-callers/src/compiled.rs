@@ -156,11 +156,11 @@ impl CompileError {
 }
 
 /// The way to other machines.
-pub(crate) struct Network;
+struct Network;
 
 impl Network {
     /// Whether this machine reaches the registry of crates by itself.
-    pub(crate) fn is_there(runner: &dyn CommandRunner) -> bool {
+    fn is_there(runner: &dyn CommandRunner) -> bool {
         let words = [
             "curl",
             "--silent",

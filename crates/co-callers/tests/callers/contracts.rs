@@ -64,8 +64,8 @@ const FILES: [(&str, &str); 6] = [
 struct Machine {
     /// The repositories by their addresses.
     serves: Vec<(&'static str, PathBuf)>,
-    /// Whether another machine answers.
-    alone: bool,
+    /// What git says where none has the address; as of one that needs a sign-in without it.
+    says: Option<&'static str>,
     /// The addresses that were fetched from.
     fetched: Mutex<Vec<String>>,
 }
@@ -73,18 +73,21 @@ struct Machine {
 impl CommandRunner for Machine {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let mut words = command.argv().to_vec();
-        if words[0] == "curl" {
-            let end = if self.alone { "false" } else { "true" };
-            return System::default().run(&command.clone().with_argv([end.to_owned()]));
-        }
         if let Some(at) = words.iter().position(|word| word == "--")
             && words.contains(&"fetch".to_owned())
         {
             let address = words[at + 1].clone();
             self.fetched.lock().expect("them").push(address.clone());
+            let Some((_, folder)) = self.serves.iter().find(|(one, _)| *one == address)
+            else {
+                let says = self.says.unwrap_or(
+                    "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+                );
+                let end = ["sh", "-c", "echo \"$0\" >&2; exit 128", says];
+                let end = command.clone().with_argv(end.map(str::to_owned));
+                return System::default().run(&end);
+            };
             // Git may go by https alone, so a folder is no address for it.
-            let serves = self.serves.iter().find(|(one, _)| *one == address);
-            let folder = serves.map_or("/nowhere".into(), |(_, folder)| folder.clone());
             words[at + 1] = folder.display().to_string();
             let words = ["env".to_owned(), "GIT_ALLOW_PROTOCOL=file".to_owned()]
                 .into_iter()
@@ -574,17 +577,28 @@ fn a_library_that_is_not_to_be_had_is_named() {
     }
 }
 
-/// Break: tell a machine without a network that the library is gone, for good.
+/// Breaks: take a refusal for now, or a machine without a network, for a library that is gone for good; or try again for
+/// good what never comes.
 #[test]
-fn without_a_network_the_index_waits() {
+fn where_github_gives_no_answer_now_the_index_waits() {
     let clone = Clone::new();
     let (head, _kit) = clone.commit_apart(KIT);
-    let machine = Machine {
-        alone: true,
+    let on = |says| Machine {
+        says: Some(says),
         ..Machine::default()
     };
-    let refused = clone.read_on(&machine, &head).expect_err("no index");
-    assert!(matches!(refused, NoPart::NoNetwork(_)), "{refused:?}");
+    for says in [
+        "fatal: unable to access 'https://github.com/ada/kit/': Could not resolve host: github.com",
+        "fatal: unable to access 'https://github.com/ada/kit/': The requested URL returned error: 429",
+        "fatal: unable to access 'https://github.com/ada/kit/': The requested URL returned error: 503",
+    ] {
+        let refused = clone.read_on(&on(says), &head).expect_err("no index");
+        assert!(matches!(refused, NoPart::NoNetwork(_)), "{refused:?}");
+    }
+    let gone = "fatal: remote error: upload-pack: not our ref 1111111111111111111111111111111111111111";
+    clone
+        .read_on(&on(gone), &head)
+        .expect("an index without it");
 }
 
 /// Breaks: let one project that does not read take the others along; or take a project among the tests for one.

@@ -4,7 +4,6 @@
 use crate::{
     Files,
     NoPart,
-    compiled::Network,
     fence::{
         Fence,
         May,
@@ -51,6 +50,14 @@ const MOST: usize = 48;
 const MOST_TEXT: u64 = 64 << 20;
 /// The file that names a repository's submodules.
 const MODULES: &str = ".gitmodules";
+/// What git says where another try gets no other answer: the repository is not there or asks for a sign-in, it lacks the
+/// commit, or it leads elsewhere.
+const FOR_GOOD: [&str; 4] = [
+    "could not read Username",
+    "not our ref",
+    "not found",
+    "returned error: 301",
+];
 /// How git lists a submodule: by its commit.
 const LINK: &str = "160000 commit ";
 
@@ -272,6 +279,8 @@ impl<'s> Store<'s> {
         let own = |env: Env| {
             let mut env = env.own_git();
             env.0.insert("GIT_ALLOW_PROTOCOL".into(), "https".into());
+            // Its sentences are read.
+            env.0.insert("LC_ALL".into(), "C".into());
             env
         };
         let Some(fence) = self.fence else {
@@ -314,15 +323,26 @@ impl<'s> Store<'s> {
             fs::remove_file(&lock).if_there().map_err(|error| {
                 NoPart::ForNow(format!("{}: {error}", lock.display()))
             })?;
-            let fetched = self.fetch(&module.commit, &address);
-            if !fetched.is_ok_and(|done| done.succeeded()) {
-                if !Network::is_there(self.runner) {
-                    return Err(NoPart::NoNetwork(
-                        "this machine has no network now, so the contracts' libraries were not fetched"
-                            .to_owned(),
-                    ));
+            let for_good = match self.fetch(&module.commit, &address) {
+                Ok(done) if done.succeeded() => None,
+                Ok(done) => {
+                    let said = done.said();
+                    Some(FOR_GOOD.iter().any(|sentence| said.contains(sentence)))
                 }
-                return Ok(Err(format!("{address} does not give it to everybody")));
+                // It passed a bound of the fence, and would again.
+                Err(RunError::Failed { .. }) => Some(true),
+                Err(_) => Some(false),
+            };
+            match for_good {
+                None => {}
+                Some(true) => {
+                    return Ok(Err(format!("{address} does not give it to everybody")));
+                }
+                Some(false) => {
+                    return Err(NoPart::NoNetwork(format!(
+                        "{address}, a library of the contracts, gave no answer now"
+                    )));
+                }
             }
         }
         Ok(Ok(Mount::of(&self.files(&module.commit), deep)?))
