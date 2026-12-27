@@ -71,7 +71,7 @@ use crate::{
 
 /// How often the main branch of each repository is looked at, and so the least time between two builds of one.
 const EVERY: Duration = Duration::from_secs(10 * 60);
-/// How long a commit that gave no index is left alone.
+/// How long a commit is left alone whose build did not begin.
 const AGAIN: Duration = Duration::from_secs(60 * 60);
 /// How long a build waits for the runs of the queue before it goes beside them.
 const WAITS: Duration = Duration::from_secs(60 * 60);
@@ -115,13 +115,24 @@ impl Reviewed for OpenRequests {
     }
 }
 
+/// Why a compiler made no index, in one sentence.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum Unmade {
+    /// The machine let no build begin.
+    #[error("{0}")]
+    NotBegun(String),
+    /// The build of this commit gives none.
+    #[error("{0}")]
+    Failed(String),
+}
+
 /// Makes the index of a commit on this machine.
 pub trait Compiles: Send {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
-    /// The index of `commit` of `repo`, which the repository at `copy` holds; else why there is none, in one sentence.
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String>;
+    /// The index of `commit` of `repo`, which the repository at `copy` holds; else why there is none.
+    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade>;
 
     /// Removes what the builds of each repository left that is none of `repos`.
     fn keep_only(&self, repos: &BTreeSet<Repo>);
@@ -185,6 +196,8 @@ pub struct CallersIndex<G> {
     pub reviewed: Arc<dyn Reviewed>,
     /// Makes the indexes, one at a time.
     pub compiler: Box<dyn Compiles>,
+    /// This program's version: another one tries again what gave no index.
+    pub version: String,
     /// What tells of a push.
     pub heard: IndexHeard,
     /// The main branch of each repository, as GitHub told it since the start.
@@ -350,7 +363,14 @@ impl<G: GitHub> CallersIndex<G> {
         }
         if projects.of_repo(repo).next().is_none() {
             self.looked.insert(repo.clone(), now);
-            return Ok(self.watched(repo).lacks(None, NOT_OURS, now)?);
+            let missing = Missing {
+                commit: None,
+                at: now,
+                why: NOT_OURS.to_owned(),
+                tried: None,
+                no_code: false,
+            };
+            return Ok(self.watched(repo).shelf().keep_missing(&missing)?);
         }
         let named = self.mains.get(repo);
         let main = match named.filter(|main| main.asked + NAMED > now) {
@@ -412,19 +432,28 @@ impl<G: GitHub> Watched<'_, G> {
         let newest = copy.base(main)?;
         let shelf = self.shelf();
         let gave_none = shelf.missing()?.is_some_and(|missing| {
-            missing.commit.as_ref() == Some(&newest) && missing.at + AGAIN > now
+            missing.commit.as_ref() == Some(&newest)
+                && match &missing.tried {
+                    Some(version) => *version == self.duty.version,
+                    None => missing.at + AGAIN > now,
+                }
         });
         if gave_none || shelf.holds(&newest)? {
             return Ok(None);
         }
-        match Workspaces::of(copy.git_dir(), &newest, &System::default()) {
-            Err(nothing @ (NoWorkspace::NoRust | NoWorkspace::NoLock)) => {
-                self.lacks(Some(&newest), &nothing.to_string(), now)?;
-                Ok(None)
-            }
+        let nothing = match Workspaces::of(copy.git_dir(), &newest, &System::default()) {
+            Err(nothing @ (NoWorkspace::NoRust | NoWorkspace::NoLock)) => nothing,
             // Where git gives no answer, the build says why.
-            Ok(_) | Err(NoWorkspace::Run(_)) => Ok(Some(newest)),
-        }
+            Ok(_) | Err(NoWorkspace::Run(_)) => return Ok(Some(newest)),
+        };
+        shelf.keep_missing(&Missing {
+            commit: Some(newest),
+            at: now,
+            why: nothing.to_string(),
+            tried: Some(self.duty.version.clone()),
+            no_code: matches!(nothing, NoWorkspace::NoRust),
+        })?;
+        Ok(None)
     }
 
     /// Makes the index of `commit` and keeps it, or why there is none: says whether there is one.
@@ -436,25 +465,18 @@ impl<G: GitHub> Watched<'_, G> {
                 Ok(true)
             }
             Err(why) => {
-                tracing::warn!(repo = %self.repo, %commit, why, "no index of callers");
-                self.lacks(Some(commit), &why, now)?;
+                tracing::warn!(repo = %self.repo, %commit, %why, "no index of callers");
+                self.shelf().keep_missing(&Missing {
+                    commit: Some(commit.clone()),
+                    at: now,
+                    why: why.to_string(),
+                    tried: matches!(why, Unmade::Failed(_))
+                        .then(|| self.duty.version.clone()),
+                    no_code: false,
+                })?;
                 Ok(false)
             }
         }
-    }
-
-    /// Keeps `why` there is no index of `commit`, or of any where it names none.
-    fn lacks(
-        &self,
-        commit: Option<&Sha>,
-        why: &str,
-        now: Timestamp,
-    ) -> Result<(), ShelfError> {
-        self.shelf().keep_missing(&Missing {
-            commit: commit.cloned(),
-            at: now,
-            why: why.to_owned(),
-        })
     }
 
     /// Keeps the traces of each request under review at its head, by the nearest index before it. One that gets none keeps

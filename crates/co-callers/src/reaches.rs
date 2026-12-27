@@ -1,5 +1,6 @@
 //! What a change reaches.
 
+use crate::Why;
 use co_core::Sha;
 use serde::{
     Deserialize,
@@ -33,7 +34,7 @@ pub enum Answer {
         /// The commit whose index is missing.
         base: Sha,
         /// Why the newest commit has none either, where that is known.
-        why: Option<String>,
+        why: Option<Why>,
     },
 }
 

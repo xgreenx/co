@@ -35,6 +35,11 @@ use serde::{
 };
 use std::{
     collections::BTreeMap,
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
     fs::{
         self,
         File,
@@ -85,6 +90,30 @@ pub struct Missing {
     pub at: Timestamp,
     /// Why, in one sentence.
     pub why: String,
+    /// The version of `co` whose try gave none; none where nobody tried.
+    #[serde(default)]
+    pub tried: Option<String>,
+    /// Whether the repository holds no code that an index is made of, which is no fault of it.
+    #[serde(default)]
+    pub no_code: bool,
+}
+
+/// Why a commit is followed by no index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The repository holds no code that an index is made of: nobody has to do anything.
+    NoCode,
+    /// What stands in the way, in one sentence.
+    Hindered(String),
+}
+
+impl Display for Why {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Why::NoCode => f.write_str("this repository holds no Rust code"),
+            Why::Hindered(why) => f.write_str(why),
+        }
+    }
 }
 
 /// The file of an index, in the order in which they were written.
@@ -176,11 +205,14 @@ impl Shelf {
 
     /// Why a commit is followed by none of these indexes: it is older than each, or the reason that there is none. None
     /// where nobody tried yet.
-    pub fn why(&self) -> Result<Option<String>, ShelfError> {
+    pub fn why(&self) -> Result<Option<Why>, ShelfError> {
         if !self.is_empty()? {
-            return Ok(Some(OLDER.to_owned()));
+            return Ok(Some(Why::Hindered(OLDER.to_owned())));
         }
-        Ok(self.missing()?.map(|missing| missing.why))
+        Ok(self.missing()?.map(|missing| match missing.no_code {
+            true => Why::NoCode,
+            false => Why::Hindered(missing.why),
+        }))
     }
 
     /// Keeps `index`, and lets go of those that are too old or take too much room.

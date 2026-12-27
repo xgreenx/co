@@ -82,6 +82,7 @@ pub use shelf::{
     Shelf,
     ShelfError,
     TraceShelf,
+    Why,
 };
 pub use texts::Files;
 pub use traces::{

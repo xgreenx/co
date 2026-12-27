@@ -12,6 +12,7 @@ use std::{
 use co_callers::{
     Answer,
     Index,
+    Missing,
     Shelf,
     TraceShelf,
     Traces,
@@ -46,6 +47,7 @@ use co_review::{
         Checkout,
     },
 };
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 use crate::done::Done;
@@ -135,6 +137,26 @@ impl World {
         Ok(Shelf::of(&self.state()?, &"acme/station".parse()?)
             .keep(&Index::read(index.as_bytes())?)?)
     }
+}
+
+/// Break: call it a fault that code in no language of the index has none.
+#[test]
+fn a_repository_without_rust_is_told_so() -> Outcome {
+    let world = World::new()?;
+    let missing = Missing {
+        commit: Some(world.base.parse()?),
+        at: Timestamp::UNIX_EPOCH,
+        why: "a reason".to_owned(),
+        tried: Some("1".to_owned()),
+        no_code: true,
+    };
+    Shelf::of(&world.state()?, &"acme/station".parse()?).keep_missing(&missing)?;
+    let told = world.co(&["of"])?;
+    assert_eq!(
+        told.stderr, "co: co callers: this repository holds no Rust code\n",
+        "{told}"
+    );
+    Ok(())
 }
 
 /// Breaks: keep an index by hand where another session reads it, or in the daemon's folder; or promise an index to a branch

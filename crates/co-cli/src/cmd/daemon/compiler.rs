@@ -41,7 +41,10 @@ use co_sys::{
     FreeSpace as _,
     Size,
 };
-use co_watch::callersindex::Compiles;
+use co_watch::callersindex::{
+    Compiles,
+    Unmade,
+};
 
 /// How long one may take: cargo ends its own steps before.
 const LONGEST: Duration = Duration::from_secs(90 * 60);
@@ -91,7 +94,7 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String> {
+    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, Unmade> {
         let folder = self.folder.join(repo.to_string());
         let give_back = || {
             if let Err(error) = self.give_back(&folder) {
@@ -100,9 +103,12 @@ impl Compiles for OwnCompiler {
         };
         // What the last build left may be what the disk lacks for this one.
         give_back();
-        let made = self
-            .make(&folder, copy, commit)
-            .map_err(|error| error.to_string());
+        let made = match self.has_room(&folder) {
+            Err(error) => Err(Unmade::NotBegun(error.to_string())),
+            Ok(()) => self
+                .make(&folder, copy, commit)
+                .map_err(|error| Unmade::Failed(error.to_string())),
+        };
         give_back();
         made
     }
@@ -123,7 +129,8 @@ impl Compiles for OwnCompiler {
 }
 
 impl OwnCompiler {
-    fn make(&self, folder: &Path, copy: &Path, commit: &Sha) -> Result<Index, Refusal> {
+    /// That a build may begin in `folder`, which is made.
+    fn has_room(&self, folder: &Path) -> Result<(), Refusal> {
         let failed =
             |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
         fs::create_dir_all(folder).map_err(failed)?;
@@ -133,6 +140,12 @@ impl OwnCompiler {
                 "{free} GB are free on the disk, and no build starts with fewer than {least}"
             )));
         }
+        Ok(())
+    }
+
+    fn make(&self, folder: &Path, copy: &Path, commit: &Sha) -> Result<Index, Refusal> {
+        let failed =
+            |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
         let began = Instant::now();
         let file = folder.join("index.json");
         let words = BEHIND.iter().map(|word| (*word).to_owned()).chain([

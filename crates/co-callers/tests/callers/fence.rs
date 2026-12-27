@@ -372,6 +372,39 @@ fn a_package_that_git_serves_is_fetched() -> Outcome {
     Ok(())
 }
 
+/// Break: tell what cargo tried, in place of what the package lacks. GitHub asks for a login to see what is not there.
+#[test]
+fn a_package_that_needs_a_key_is_told_by_its_name() -> Outcome {
+    for from in [
+        "https://github.com/rust-lang/there-is-no-such-package",
+        "ssh://git@github.com/rust-lang/cfg-if",
+    ] {
+        let commit = "e60fa1efeab0ec6e90c50d93ec526e1410459c23";
+        let project = Project::of(&[
+            (
+                "Cargo.toml",
+                &format!(
+                    "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlocked = {{ git = \"{from}\", rev = \"{commit}\" }}\n"
+                ),
+            ),
+            (
+                "Cargo.lock",
+                &format!(
+                    "version = 4\n\n[[package]]\nname = \"locked\"\nversion = \"1.0.0\"\nsource = \"git+{from}?rev={commit}#{commit}\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"locked\"]\n"
+                ),
+            ),
+        ])?;
+        let refused = project.build(Whose::Fenced(Bounds::default()))?.map(drop);
+        let refused = refused.expect_err("nobody here has a key");
+        assert_eq!(
+            refused.sentence(),
+            "error: the package `locked` needs a key, and builds here have none",
+            "{refused}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: hand the variables to the fetch, which has a network; take `.cargo` away with the variables that it sets; leave
 /// it there with its wrapper; let the outer file win; or read a path from elsewhere than the folder that holds `.cargo`.
 #[test]

@@ -15,11 +15,11 @@ use std::{
 #[derive(Debug, thiserror::Error)]
 pub enum NoWorkspace {
     /// None of its files is a `Cargo.toml`.
-    #[error("the repository holds no Rust code: no file of it is a `Cargo.toml`")]
+    #[error("this repository holds no Rust code")]
     NoRust,
     /// Its packages are pinned to no versions.
     #[error(
-        "the repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
+        "this repository holds a `Cargo.toml` and no `Cargo.lock` beside one: commit it"
     )]
     NoLock,
     /// Git gave no answer.

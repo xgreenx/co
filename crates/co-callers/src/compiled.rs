@@ -597,6 +597,15 @@ impl FirstError for RunError {
         let causes = lines
             .take_while(|line| !line.starts_with("error"))
             .collect::<Vec<_>>();
+        // What asks for a login says so, or goes by ssh, which needs one.
+        let needs_key = causes.iter().any(|line| {
+            line.contains("failed to authenticate") || line.contains("update ssh://")
+        });
+        if needs_key && let Some(package) = error.split('`').nth(1) {
+            return format!(
+                "error: the package `{package}` needs a key, and builds here have none"
+            );
+        }
         let last = causes.iter().rposition(|line| *line == "Caused by:");
         match last.and_then(|last| causes.get(last + 1)) {
             Some(cause) => format!("{error}: {}", cause.trim()),
