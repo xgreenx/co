@@ -101,11 +101,12 @@ const BEGINS: &str = r#"(version 1)
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
 "#;
 /// The way to other machines, by https alone. `localhost` is each address of this machine but for an IPv4 one written as
-/// IPv6, so nothing goes by IPv6. The two services look up a machine's name and judge its certificate.
+/// IPv6, so nothing goes by IPv6. The services look up a machine's name and judge its certificate, `SecurityServer` for the
+/// git inside cargo. That one opens a keychain too, whose file the fence lets nobody read.
 const OUTSIDE: &str = r#"(allow network-outbound (remote tcp4 "*:443"))
 (deny network-outbound (remote ip "localhost:*"))
 (allow network-outbound (literal "/private/var/run/mDNSResponder"))
-(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))
+(allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent") (global-name "com.apple.SecurityServer"))
 "#;
 
 /// Apple's compiler where it came with Xcode, by whatever version stands in the name.

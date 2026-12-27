@@ -351,6 +351,27 @@ impl Noted {
     }
 }
 
+/// Break: leave the fetch without the service by which cargo's git checks the certificate of another machine.
+#[test]
+fn a_package_that_git_serves_is_fetched() -> Outcome {
+    let project = Project::of(&[
+        (
+            "Cargo.toml",
+            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\ncfg-if = { git = \"https://github.com/rust-lang/cfg-if\", rev = \"e60fa1efeab0ec6e90c50d93ec526e1410459c23\" }\n",
+        ),
+        (
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"cfg-if\"\nversion = \"1.0.0\"\nsource = \"git+https://github.com/rust-lang/cfg-if?rev=e60fa1efeab0ec6e90c50d93ec526e1410459c23#e60fa1efeab0ec6e90c50d93ec526e1410459c23\"\n\n[[package]]\nname = \"theirs\"\nversion = \"0.1.0\"\ndependencies = [\"cfg-if\"]\n",
+        ),
+        (
+            "src/lib.rs",
+            "cfg_if::cfg_if! {\n    if #[cfg(unix)] {\n        pub fn told() {}\n    }\n}\n",
+        ),
+    ])?;
+    project.build(Whose::Fenced(Bounds::default()))??;
+    Ok(())
+}
+
 /// Breaks: hand the variables to the fetch, which has a network; take `.cargo` away with the variables that it sets; leave
 /// it there with its wrapper; let the outer file win; or read a path from elsewhere than the folder that holds `.cargo`.
 #[test]
