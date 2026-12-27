@@ -26,8 +26,8 @@ impl LargeRow<'_> {
         let designs = self.task.designs.iter().filter(of_row).map(|(pr, _)| pr);
         let is_open = |pr: &ChangeName| !self.task.settled.contains_key(pr);
         let furthest = designs
-            .filter(|pr| is_open(pr) || self.task.merged(pr))
-            .max_by_key(|pr| self.task.merged(pr));
+            .filter(|pr| is_open(pr) || self.task.merged(*pr))
+            .max_by_key(|pr| self.task.merged(*pr));
         match furthest {
             Some(pr) if is_open(pr) => format!("{pr} is its design, and is open"),
             Some(pr) => format!(
