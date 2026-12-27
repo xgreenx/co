@@ -2,11 +2,7 @@
 
 use crate::{
     Place,
-    index::{
-        How,
-        Item,
-    },
-    lines::crate_folder,
+    index::Item,
 };
 use co_facts::Find;
 use serde::{
@@ -30,22 +26,13 @@ pub(crate) struct Uncalled {
 
 impl Uncalled {
     /// Those among `items` that somebody has to name for them to run: none is a type, an entry point or a test's, and none
-    /// stands at one of the places `handed`, which others call. Of a crate that serves no program none is told: who uses
-    /// it stands elsewhere.
-    pub(crate) fn among(items: &[Item], handed: &HashSet<(&str, u32)>) -> Vec<Uncalled> {
-        let item = |number: u32| items.get(number as usize);
-        let mut serving: HashSet<&str> = HashSet::new();
-        for own in items {
-            let folder = crate_folder(&own.at.file);
-            let by_another = own.callers.iter().any(|call| {
-                call.how == How::Named
-                    && item(call.by)
-                        .is_some_and(|by| !by.test && crate_folder(&by.at.file) != folder)
-            });
-            if own.entry.is_some() || by_another {
-                serving.insert(folder);
-            }
-        }
+    /// stands at one of the places `handed`, which others call. None is told of a package that no program uses, by what
+    /// `served` says of each item: tests use it, or other projects.
+    pub(crate) fn among(
+        items: &[Item],
+        served: &[bool],
+        handed: &HashSet<(&str, u32)>,
+    ) -> Vec<Uncalled> {
         let uncalled = (0..).zip(items).filter(|(number, own)| {
             let name = own.name.rsplit("::").next().unwrap_or_default();
             !own.is_type
@@ -55,7 +42,7 @@ impl Uncalled {
                 && !["main", "_"].contains(&name)
                 && !own.is_called(*number, items)
                 && !handed.contains(&(own.at.file.as_str(), own.at.line))
-                && serving.contains(crate_folder(&own.at.file))
+                && served.get(*number as usize).is_some_and(|served| *served)
         });
         let mut uncalled: Vec<Uncalled> = uncalled
             .map(|(_, own)| Uncalled {

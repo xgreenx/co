@@ -246,6 +246,7 @@ impl Case {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         };
         let staff = vec![
             member(PEER, "dry-peer", "developer"),

@@ -25,6 +25,7 @@ use co_core::{
     PullRequestRef,
     QuestionId,
     RunRef,
+    SettingsStamp,
     WATCHER,
     Whole as _,
     WordId,
@@ -572,6 +573,9 @@ pub struct PostAsk {
     /// The workflow runs the tool call started.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub runs: BTreeSet<RunRef>,
+    /// The stamp of the settings its session runs with; none where they have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsStamp>,
 }
 
 /// What `msg.post` answers: the messages it posted, and how far into its log and the decisions log the daemon read,
