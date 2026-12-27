@@ -2437,12 +2437,16 @@ fn a_build_that_takes_too_long_is_cut_off_in_words() {
     assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
 }
 
-/// The daemon reads docs/org.md by a path that goes up from the settings. Breaks: ask git for that path as it is, and every
-/// merge restarts the daemon; or wait for a build where the daemon goes on.
+/// The daemon reads files of docs/ by paths that go up from the settings, and docs/org.md at each use. Breaks: ask git for
+/// such a path as it is, and every merge restarts the daemon; wait for a build where the daemon goes on; or take
+/// docs/org.md for one it read at its start.
 #[test]
 fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() {
     let checkout = Checkout::open();
-    checkout.reading(Job::Daemon, &["build/../docs/org.md"]);
+    checkout.reading(
+        Job::Daemon,
+        &["build/../docs/org.md", "build/../docs/start.md"],
+    );
     let docs = checkout.root.join("docs");
     fs::create_dir(&docs).expect("docs");
     let merge = |file: &str, text: &str| {
@@ -2451,6 +2455,7 @@ fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() 
         checkout.merged();
     };
     merge("org.md", "one");
+    merge("start.md", "one");
     checkout.update(&[("LOADED", "1")]);
     let kicks = checkout.kicks().len();
     let (begun, _) = checkout.indexes();
@@ -2462,6 +2467,10 @@ fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() 
     assert_eq!(checkout.kicks().len(), kicks);
 
     merge("org.md", "three");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks().len(), kicks);
+
+    merge("start.md", "three");
     checkout.update(&[("LOADED", "1")]);
     assert_eq!(checkout.kicks()[kicks..], [Job::Daemon.kickstart()]);
 }
