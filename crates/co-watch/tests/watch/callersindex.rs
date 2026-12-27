@@ -549,7 +549,11 @@ fn builds_are_kept_for_the_repositories_in_work_alone() {
     desk.settle(&head);
     let kept = || desk.compiler.0.lock().expect("it").kept.clone();
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    let known = mem::replace(&mut duty.reviewed, Arc::new(Unread));
+    // The daemon starts with no repository, and reads the requests of each later.
+    let known = mem::replace(&mut duty.reviewed, Arc::new(Open(Vec::new())));
+    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+    assert_eq!(kept(), None);
+    duty.reviewed = Arc::new(Unread);
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
     assert_eq!(kept(), None);
     duty.reviewed = known;

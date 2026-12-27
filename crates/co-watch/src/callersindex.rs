@@ -446,8 +446,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
                 Some((repo.clone(), numbers.collect()))
             })
             .collect();
-        // While the requests are not known, neither is what no build needs any more.
-        if let Some(open) = open {
+        // While the requests are not known, neither is what no build needs any more. After a start no repository is.
+        if let Some(open) = open.filter(|open| !open.is_empty()) {
             self.compiler.keep_only(&open);
         }
         let mut kept = self.fetch_beside(now);
