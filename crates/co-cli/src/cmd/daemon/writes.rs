@@ -89,7 +89,7 @@ impl Writes {
             Ok(asking) => asking,
             Err(why) => {
                 tracing::warn!(pid = caller.pid, %why, "co daemon: a write comes from no member");
-                return Applied::Nobody(why.to_string());
+                return Applied::Refused(why.to_string());
             }
         };
         let given = Given { asking, handed };

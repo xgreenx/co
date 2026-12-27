@@ -10,7 +10,10 @@ use std::{
     time::Duration,
 };
 
-use co_callers::Files;
+use co_callers::{
+    Files,
+    ORIGIN_HEAD,
+};
 use co_core::{
     Command,
     CommandRunner,
@@ -35,8 +38,6 @@ use super::LintAsk;
 /// How long git may take.
 const GIT: Duration = Duration::from_secs(60);
 
-/// The default branch of a clone's repository, as last fetched.
-const MAIN: &str = "refs/remotes/origin/HEAD";
 /// Whom git names as the committer of what GitHub merged.
 const GITHUB: &str = "noreply@github.com";
 
@@ -163,7 +164,7 @@ impl Contracts<'_> {
         {
             return Ok(Some("the clone's `origin` is not the request's repository"));
         }
-        if self.git(&["rev-parse", "--verify", MAIN]).is_err() {
+        if self.git(&["rev-parse", "--verify", ORIGIN_HEAD]).is_err() {
             return Ok(Some(
                 "the clone does not know the default branch: `git remote set-head origin --auto`",
             ));
@@ -173,7 +174,7 @@ impl Contracts<'_> {
             mail == own.trim()
                 || Login::of_address(mail).is_some_and(|login| login.opened_by_us())
         };
-        let missing = format!("{MAIN}..{}", change.head);
+        let missing = format!("{ORIGIN_HEAD}..{}", change.head);
         let commits = self.git(&["log", "--format=%ae %ce", &missing])?;
         let has_others = commits.lines().any(|line| {
             let (author, committer) = line.split_once(' ').unwrap_or((line, ""));

@@ -231,6 +231,9 @@ pub(super) const TYPED: &[Typed] = &[
         .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("manager", "staff hire --name dev-7 local_dev-7 developer").may(&[LOGS, STAMPS]),
+    typed("manager", "staff persona dev-7 --body-file -")
+        .given("You test first.")
+        .may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
     typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
@@ -327,6 +330,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "prs --json", &["prs.read"])
         .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks(
+        "developer",
+        "pr propose $PR --none busy",
+        &["designs.hand-in"],
+    ),
     asks(
         "developer",
         "self-merge try $PR",

@@ -19,6 +19,8 @@ mod change;
 mod commands;
 mod compiled;
 mod doors;
+mod fence;
+mod fenced;
 mod graph;
 mod index;
 mod join;
@@ -38,12 +40,21 @@ mod traces;
 mod uses;
 mod walk;
 
+/// The branch that origin calls its main one, as the clone was told.
+pub const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+
 pub use build::BuildError;
 pub use compiled::{
     Build,
     CompileError,
     Compiled,
+    Whose,
 };
+pub use fence::{
+    Bounds,
+    FenceError,
+};
+pub use fenced::FencedError;
 pub use index::Index;
 pub use names::NameKind;
 pub use reaches::{

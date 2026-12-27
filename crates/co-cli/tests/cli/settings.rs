@@ -59,6 +59,8 @@ use co_core::{
     Refusal,
     Sha,
     company::{
+        APP_LOGIN,
+        BOT_LOGIN,
         PROGRAM_REPOSITORY,
         Settings,
     },
@@ -71,7 +73,10 @@ use co_core::{
 };
 use co_fixtures::{
     Program as _,
-    github::Repo,
+    github::{
+        self,
+        Repo,
+    },
     staff::hired,
     store::{
         GitStore,
@@ -1346,6 +1351,39 @@ fn the_app_s_settings_beside_the_program_name_an_app() -> Outcome {
 
     assert!(git_settings()?);
     Ok(())
+}
+
+/// A company without GitHub's App, launchd jobs or a board leaves their tables out. Break: make any of the three a table
+/// that every file holds, and the program refuses to start.
+#[test]
+fn settings_without_the_app_launchd_or_the_board_serve_a_company() -> Outcome {
+    let mut short = settings("office");
+    for table in [
+        "[app]\nlogin = \"lin-app\"\nsince = 2026-01-01T00:00:00Z\n\n",
+        "[launchd]\nprefix = \"org.lin\"\n\n",
+        "[board]\naccounts = [\"lin\"]\nfixtures = []\n\n",
+    ] {
+        assert!(short.contains(table), "the settings hold {table}");
+        short = short.replace(table, "");
+    }
+
+    let ran = Installed::with(&short)?.hooks()?;
+
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let out = String::from_utf8(ran.stdout)?;
+    assert!(out.contains("$HOME/office/bin/co"), "{out}");
+    Ok(())
+}
+
+/// The tests' App is the sample's. Break: rename the App of the sample's settings alone.
+#[test]
+fn the_tests_app_is_the_one_the_sample_names() {
+    assert_eq!(APP_LOGIN.get(), Some(github::APP_LOGIN));
+    assert_eq!(BOT_LOGIN.get(), Some(github::BOT_LOGIN));
 }
 
 /// One that anyone downloaded, under the name they gave it, and one `co update` installed. Break: refuse the sample to a

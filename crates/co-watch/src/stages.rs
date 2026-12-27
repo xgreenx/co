@@ -24,6 +24,7 @@ use std::{
 use co_core::{
     At,
     Build,
+    ChangeName,
     Clock,
     OneLine as _,
     PrState,
@@ -187,7 +188,8 @@ pub(crate) trait OfRow {
 
 impl OfRow for Task {
     fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
-        self.prs_of(row).iter().filter(|pr| {
+        let shown = self.prs_of(row).iter().filter_map(ChangeName::pull_request);
+        shown.filter(|pr| {
             let settled = self.settled.get(*pr).map(|settled| settled.body.state);
             settled != Some(PrState::Closed)
         })
@@ -274,8 +276,8 @@ impl Moved for Task {
             let thread = self.thread(&(*pr).into());
             let said = thread.last().map(|entry| entry.event.at);
             let settled = self.settled.get(*pr).map(|settled| settled.at);
-            let joined = self.join_of(pr, row.id()).map(|join| join.at);
-            [said, settled, self.linked_at(pr).max(joined)]
+            let joined = self.join_of(*pr, row.id()).map(|join| join.at);
+            [said, settled, self.linked_at(*pr).max(joined)]
         });
         of_requests.flatten().chain(taken).max()
     }
@@ -432,7 +434,8 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         let merges: BTreeSet<PullRequestRef> = self.staff.read(|index, _| {
             let open = index.tasks().filter(|task| task.open());
             let linked =
-                open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(pr)));
+                open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(*pr)));
+            let linked = linked.filter_map(ChangeName::pull_request);
             linked
                 .filter(|pr| pr.repo.as_str() == PROGRAM_REPOSITORY)
                 .cloned()
@@ -515,7 +518,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             for row in waits.rows(&task.id).iter().filter(|row| row.unfinished()) {
                 let requests: Vec<&PullRequestRef> = task.requests_of(row.id()).collect();
                 let (done, going): (Vec<_>, Vec<_>) =
-                    requests.iter().partition(|pr| task.merged(pr));
+                    requests.iter().partition(|pr| task.merged(**pr));
                 merged.extend(done.into_iter().cloned());
                 open.extend(going.into_iter().cloned());
                 rows.push(OpenRow {

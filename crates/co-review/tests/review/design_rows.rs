@@ -124,7 +124,13 @@ impl Case {
         let at = (DESIGNS.to_owned(), file, commit_id(letters).to_string());
         self.github.texts.insert(at, text.to_owned());
         let url = pull(url);
-        self.desk.write_as("manager", PrSettled { url, state })
+        self.desk.write_as(
+            "manager",
+            PrSettled {
+                url: url.into(),
+                state,
+            },
+        )
     }
 
     fn splits(
@@ -243,7 +249,7 @@ fn a_design_s_row_with_the_name_of_another_changes_nothing() -> Outcome {
 fn a_row_with_open_work_is_not_split() -> Outcome {
     let case = Case::open(ROWS)?;
     let of_menu = PrRow {
-        url: pull(WORK),
+        url: pull(WORK).into(),
         row: "Menu".to_owned(),
         beside: Vec::new(),
     };
@@ -446,7 +452,7 @@ fn a_large_row_goes_to_nobody_before_it_is_split() -> Outcome {
 fn a_person_s_tag_of_a_design_stands_whatever_its_rows_name() -> Outcome {
     let desk = keys_audited()?;
     let by_person = PrTagged {
-        url: pull(DESIGN),
+        url: pull(DESIGN).into(),
         importance: "secrets".to_owned(),
         groups: vec![vec!["security-auditor".to_owned()]],
         holds: ScopePlaces::default(),

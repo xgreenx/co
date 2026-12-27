@@ -20,6 +20,7 @@ mod dayreader;
 mod deadline;
 mod deployedimage;
 mod deploys;
+mod designdrafts;
 mod diskspace;
 mod dockerkeep;
 mod dockertests;

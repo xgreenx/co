@@ -327,7 +327,7 @@ impl Case {
     fn links_row(&self, url: &str, row: &str) {
         self.log(linked(url));
         self.log(PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         });
@@ -335,7 +335,7 @@ impl Case {
 
     fn settles(&self, url: &str, state: PrState) {
         self.log(PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         });
     }
@@ -521,7 +521,10 @@ fn the_last_merge_of_a_row_opens_its_look_once() {
         "nobody is at rest, and its builder hears nothing"
     );
     let look = case.task().open_look("Menu").cloned().expect("a look");
-    assert_eq!(look.requests, BTreeSet::from([pull(URL), pull(OTHER)]));
+    assert_eq!(
+        look.requests,
+        BTreeSet::from([pull(URL).into(), pull(OTHER).into()])
+    );
     let events = case.task().events.len();
     case.told();
     assert_eq!(case.task().events.len(), events);
@@ -530,7 +533,7 @@ fn the_last_merge_of_a_row_opens_its_look_once() {
 /// Makes the request at `url` a design of its row.
 fn designs(url: &str) -> PrTagged {
     PrTagged {
-        url: pull(url),
+        url: pull(url).into(),
         importance: "design:architect".to_owned(),
         groups: vec![vec!["architect".to_owned()]],
         holds: ScopePlaces::default(),
@@ -744,7 +747,7 @@ fn a_row_with_more_to_come_stays_its_builders_for_a_day() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
         comes: "the printer".to_owned(),
     });
     for at in ["2026-12-17T10:20:00Z", "2026-12-18T10:05:00Z"] {
@@ -910,7 +913,7 @@ fn each_member_at_rest_gets_one_look_the_oldest_first() {
         clock.set(format!("2026-12-17T10:0{minute}:00Z").parse().unwrap());
         case.log(LookOpened {
             row: row.to_owned(),
-            requests: BTreeSet::from([pull(url)]),
+            requests: BTreeSet::from([pull(url).into()]),
         });
     }
     case.rest(&[("dev-2", "developer"), ("dev-3", "developer")]);
@@ -1036,7 +1039,7 @@ fn the_rows_of_one_builder_are_one_question() {
     clock.set("2026-12-17T10:06:00Z".parse().unwrap());
     case.log(LookLater {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
         comes: "the printer".to_owned(),
     });
     case.desk.at("2026-12-17T10:07:00Z");
@@ -1089,7 +1092,7 @@ fn whoever_has_a_look_hears_how_to_see_it_in_the_builders_words() {
     let mut case = Case::merged();
     case.steps(&["Write the page", "live: the page is seen"], 1);
     case.log(PrLook {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "Menu".to_owned(),
         how: "open /menu".to_owned(),
         shows: "both dishes".to_owned(),
@@ -1110,7 +1113,7 @@ fn a_row_that_stands_merged_is_done_once_and_its_look_is_given() {
     let mut case = Case::merged();
     case.log(LookOpened {
         row: "Menu".to_owned(),
-        requests: BTreeSet::from([pull(URL)]),
+        requests: BTreeSet::from([pull(URL).into()]),
     });
     let open = |case: &Case| {
         let plan = case.desk.store.plan(TASK).unwrap();
@@ -1140,7 +1143,7 @@ fn the_pass_that_ends_a_row_tells_its_builder_and_the_next_one_does_not() {
         if looked {
             case.log(LookOpened {
                 row: "Menu".to_owned(),
-                requests: BTreeSet::from([pull(URL)]),
+                requests: BTreeSet::from([pull(URL).into()]),
             });
         }
         let word = (PEER.to_owned(), "row Menu done.".to_owned());

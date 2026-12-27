@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 
 use co_core::RoleKey;
-use co_review::sets::Questions;
+use co_review::{
+    scope::HeadFiles,
+    sets::Questions,
+};
 
 use crate::{
     Arm,
@@ -55,7 +58,8 @@ impl Plan {
         for case in &self.cases {
             let texts = Code::texts(&case.code)?;
             let change: Vec<_> = texts.iter().map(Added::file).collect();
-            let words = questions.first_look(&role, &change);
+            // A case is code alone: no manifest tells of a library, so no scope of libraries holds.
+            let words = questions.first_look(&role, &change, &HeadFiles::new());
             if !words.is_empty() {
                 today.0.insert((arm.name.clone(), case.name.clone()), words);
             }

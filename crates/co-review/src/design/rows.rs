@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     Finished,
     MANAGER,
     PrState,
@@ -253,10 +254,13 @@ impl Company<'_> {
                 .as_ref()
                 .is_some_and(|designs| designs.repository == pr.repo)
         };
-        let merged = |pr: &&PullRequestRef| task.merged(pr) && is_there(pr);
+        let merged = |pr: &&PullRequestRef| task.merged(*pr) && is_there(pr);
         let pr = match request {
-            Some(pr) => task.prs.keys().filter(merged).find(|one| *one == pr),
-            None => task.merged_design(&of.row).filter(merged),
+            Some(pr) => task.linked_prs().filter(merged).find(|one| *one == pr),
+            None => {
+                let last = task.merged_design(&of.row);
+                last.and_then(ChangeName::pull_request).filter(merged)
+            }
         };
         let pr = pr.ok_or_else(|| {
             Refusal::new(format!("no merged design of {of} is linked to its task"))

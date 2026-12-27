@@ -4,7 +4,10 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeSet,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
     fmt::Display,
     fs::{
         self,
@@ -80,6 +83,7 @@ use co_session::{
     conversation::Reads,
     cuts,
     session::SessionId,
+    transcript::Transcript,
 };
 use co_staff::{
     doorbell::Doorbell,
@@ -107,6 +111,7 @@ use co_store::{
 };
 use co_sys::FileLock;
 use co_watch::{
+    calls::KnowsSizes,
     ring::{
         Cuts,
         Ports,
@@ -498,6 +503,27 @@ impl Machine {
         paths
     }
 
+    /// The tokens that the longest live conversation of `member` holds by `sessions`; none where none is known.
+    fn size(&self, member: &str, sessions: &Sessions) -> Option<u64> {
+        let conversations = sessions.conversations(member);
+        let ids = conversations.filter_map(|one| one.parse::<SessionId>().ok());
+        let sizes = ids.map(|conversation| {
+            let files = self.transcripts(&conversation).into_iter();
+            let read = files.filter_map(|path| {
+                Transcript::at(path.clone())
+                    .context()
+                    .inspect_err(|error| {
+                        tracing::warn!(path = %path.display(), %error, "co_cli::cmd::msg::ring: how long a conversation is was not read");
+                    })
+                    .ok()
+                    .flatten()
+            });
+            // One in which the model was not called yet is empty.
+            read.max().unwrap_or_default()
+        });
+        sizes.max()
+    }
+
     /// The first `cwd` the transcript at `path` records.
     fn first_cwd(path: &Path) -> io::Result<Option<String>> {
         for line in BufReader::new(File::open(path)?).lines() {
@@ -563,6 +589,21 @@ struct Unjudged;
 impl Cuts for Unjudged {
     fn cut(&self, _: &CompanySession) -> bool {
         true
+    }
+}
+
+impl KnowsSizes for Machine {
+    fn sizes(&self, members: &BTreeSet<&str>) -> HashMap<String, u64> {
+        let sessions = self
+            .records()
+            .inspect_err(|error| {
+                tracing::warn!(%error, "co_cli::cmd::msg::ring: no conversation's length is known");
+            })
+            .unwrap_or_default();
+        let sizes = members.iter().filter_map(|member| {
+            Some(((*member).to_owned(), self.size(member, &sessions)?))
+        });
+        sizes.collect()
     }
 }
 

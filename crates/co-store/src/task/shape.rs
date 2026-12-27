@@ -2,7 +2,8 @@
 
 use co_core::{
     At,
-    PullRequestRef,
+    ChangeName,
+    NamesChange,
     ShapeAsked,
     ShapeSettled,
 };
@@ -29,19 +30,24 @@ impl Task {
     }
 
     /// What was answered about the code of `pr`, for all of its rows. None where nobody asked, or no answer came in time.
-    pub fn shape_in_code(&self, pr: &PullRequestRef) -> Option<&ShapeTold> {
+    pub fn shape_in_code(&self, pr: &impl NamesChange) -> Option<&ShapeTold> {
         self.shapes.iter().rfind(|told| {
-            told.asked.pr.as_ref() == Some(pr) && told.asked.answer.is_some()
+            told.asked.pr.as_ref().is_some_and(|asked| pr.is(asked))
+                && told.asked.answer.is_some()
         })
     }
 
     /// What was answered about the code of `row` on another request than `pr`, the newest one.
-    pub fn shape_elsewhere(&self, row: &str, pr: &PullRequestRef) -> Option<&ShapeTold> {
+    pub fn shape_elsewhere(
+        &self,
+        row: &str,
+        pr: &impl NamesChange,
+    ) -> Option<&ShapeTold> {
         self.shapes.iter().rfind(|told| {
             let asked = &told.asked;
             asked.row == row
                 && asked.answer.is_some()
-                && asked.pr.as_ref().is_some_and(|other| other != pr)
+                && asked.pr.as_ref().is_some_and(|other| !pr.is(other))
         })
     }
 
@@ -74,7 +80,7 @@ impl Task {
 
 impl ShapeTold {
     /// Whether it is about `row` at the moment that `pr` gives.
-    fn is(&self, row: &str, pr: Option<&PullRequestRef>) -> bool {
+    fn is(&self, row: &str, pr: Option<&ChangeName>) -> bool {
         self.asked.row == row && self.asked.pr.as_ref() == pr
     }
 }

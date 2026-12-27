@@ -137,7 +137,7 @@ fn a_look_that_can_give_nothing_asks_github_nothing() -> Outcome {
     assert_eq!(unruled.looked()?, ByContent::default());
     let closed = Case::scoped()?;
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     closed.desk.write_as("local_lead", settled)?;

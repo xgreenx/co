@@ -495,13 +495,13 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let linked = |url: &str| PrLinked {
-        url: pull(url),
+        url: pull(url).into(),
         author: String::new(),
     };
     folder.append(&task, "manager", linked(URL), None)?;
     folder.append(&task, "manager", linked(FIRST), None)?;
     let merged = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     folder.append(&task, "manager", merged, None)?;
@@ -569,7 +569,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     }
     for url in [URL, FIRST] {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         folder.append(&task, "ada", linked, None)?;
@@ -598,7 +598,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let spec = "## Yard\n\n| name | feature | state |\n|---|---|---|\n| Gate | It opens. |  |\n| Bell | It rings. |  |\n";
     fs::write(folder.store.root().join(&task).join("spec.md"), spec)?;
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     folder.append(&task, "manager", settled, None)?;
@@ -787,14 +787,14 @@ fn the_table_prints_each_pr_as_the_store_recorded_it() -> Outcome {
     let open = "https://github.com/ada/company/pull/11";
     for url in [URL, FIRST, open] {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         folder.append(&task, "manager", linked, None)?;
     }
     for (url, state) in [(URL, PrState::Merged), (FIRST, PrState::Closed)] {
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         };
         folder.append(&task, "manager", settled, None)?;
@@ -820,14 +820,14 @@ fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
     let task = folder.create("Gate dry run")?;
     let spelt = "https://github.com/Ada/Company/pull/9";
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     folder.append(&task, "manager", linked, None)?;
     let log = folder.store.root().join(&task).join("events.jsonl");
     fs::write(&log, fs::read_to_string(&log)?.replace(URL, spelt))?;
     let closed = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Closed,
     };
     folder.append(&task, "manager", closed, None)?;
@@ -930,7 +930,7 @@ fn a_standing_member_holds_the_seats_of_its_position() -> Outcome {
     let task = folder.create("Gate dry run")?;
     folder.hire("rev-1", "reviewer")?;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     folder.append(&task, "author", linked, None)?;
@@ -953,7 +953,7 @@ fn a_standing_member_holds_no_seat_its_limits_keep_it_from() -> Outcome {
     folder.hire("rev-1", "reviewer")?;
     folder.hire("rev-2", "reviewer")?;
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     folder.append(&task, "author", linked, None)?;

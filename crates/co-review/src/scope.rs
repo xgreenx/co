@@ -1,7 +1,12 @@
 //! `scopes.toml`: what a change touches, such as SQL, a lock or a public item, told by its changed lines.
 
+mod library;
+
 use std::{
-    collections::HashSet,
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
     ops::Range,
 };
 
@@ -14,6 +19,9 @@ use co_core::{
 };
 use regex::Regex;
 use serde::Deserialize;
+
+pub use self::library::HeadFiles;
+use self::library::Packages;
 
 use crate::{
     lines::{
@@ -107,6 +115,9 @@ struct Scope {
     /// How many such lines a change must hold at least.
     #[serde(default)]
     lines: usize,
+    /// It holds for the source of a library that is published alone, as the nearest manifest with a `[package]` tells.
+    #[serde(default)]
+    library: bool,
 }
 
 /// Regular expressions of which one match is enough. One with a group `name` tells only what the other side of the
@@ -250,9 +261,32 @@ impl Scopes {
         self.scope.iter().any(|scope| scope.reads(path, &self.skip))
     }
 
+    /// The files beside a change of `paths` that tell whether one is the source of a library: the manifests and libraries
+    /// above each that a scope of libraries reads. Read with the change, they go to [`Scopes::scopes`].
+    pub fn telling<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p str>,
+    ) -> BTreeSet<String> {
+        let libraries: Vec<&Scope> =
+            self.scope.iter().filter(|scope| scope.library).collect();
+        let read = paths
+            .into_iter()
+            .filter(|path| libraries.iter().any(|scope| scope.reads(path, &self.skip)));
+        read.flat_map(Packages::telling).collect()
+    }
+
     /// The lines that put the change of `files` in a scope, in the settings' order. A scope compares only the lines it
-    /// reads: what moves in from anywhere else is new to it.
-    pub fn scopes(&self, files: &[ChangedFile<'_>]) -> Vec<Touched> {
+    /// reads: what moves in from anywhere else is new to it. A scope of libraries holds where `beside`, the texts of
+    /// [`Scopes::telling`], says that a line's file is one.
+    pub fn scopes(&self, files: &[ChangedFile<'_>], beside: &HeadFiles) -> Vec<Touched> {
+        let packages = Packages::of(beside);
+        let libraries: Vec<bool> = match self.scope.iter().any(|scope| scope.library) {
+            true => files
+                .iter()
+                .map(|file| packages.library(file.path))
+                .collect(),
+            false => Vec::new(),
+        };
         let lines = Line::all(files.iter().map(|file| file.patch));
         let texts: Vec<Sides<Vec<&str>>> = (0..)
             .zip(files)
@@ -289,8 +323,12 @@ impl Scopes {
                 .added
                 .told_by(&added, &removed)
                 .chain(scope.removed.told_by(&removed, &added));
+            let library = |line: &&Line<'_>| {
+                !scope.library || libraries.get(line.file).is_some_and(|library| *library)
+            };
             let told: Vec<&Line<'_>> = told
                 .filter(|line| !scope.unless.0.is_match(line.text))
+                .filter(library)
                 .collect();
             if told.len() >= scope.lines {
                 found.extend(told.into_iter().filter_map(|line| {

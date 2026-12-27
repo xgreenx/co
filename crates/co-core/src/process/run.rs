@@ -111,6 +111,40 @@ impl<'lock> Command<'lock> {
         }
     }
 
+    /// The switches of a git that runs none of the repository's hooks and takes neither its attributes nor its settings on
+    /// changed files, line ends, signatures and upkeep. A path is a path.
+    pub const STEADY: [&'static str; 18] = [
+        // The repository's own settings by which git takes a changed file for an unchanged one.
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.trustctime=true",
+        "-c",
+        "core.checkStat=default",
+        // What is committed is the file's own bytes, whatever attributes or line ends are set: the empty tree has none.
+        "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        "-c",
+        "core.attributesFile=/dev/null",
+        "-c",
+        "core.autocrlf=false",
+        // The clone's hooks would edit a write after its check, or wait for the lock it holds.
+        "-c",
+        "core.hooksPath=/dev/null",
+        // A signature asks a person for their key, and the write would hold the store until they answer.
+        "-c",
+        "commit.gpgsign=false",
+        // A path is that path, not a pattern.
+        "--literal-pathspecs",
+        // Upkeep is the publisher's: one that git starts by itself runs on in the background with the store lock.
+        "-c",
+        "maintenance.auto=false",
+    ];
+
+    /// git with `args` and the switches of [`Command::STEADY`], given up on past `deadline`.
+    pub fn steady_git(args: &[&str], deadline: Duration) -> Command<'lock> {
+        Command::git(Command::STEADY.iter().chain(args), deadline)
+    }
+
     /// git with `args`, given up on past `deadline`.
     pub fn git(
         args: impl IntoIterator<Item = impl AsRef<str>>,
@@ -170,7 +204,6 @@ impl<'lock> Command<'lock> {
     }
 
     /// The same command with `argv` in place of its own.
-    #[cfg(feature = "test-helpers")]
     pub fn with_argv(mut self, argv: impl IntoIterator<Item = String>) -> Command<'lock> {
         self.argv = argv.into_iter().collect();
         self

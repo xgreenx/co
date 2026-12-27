@@ -61,6 +61,16 @@ struct Defined<'s> {
     line: u32,
 }
 
+impl<'s> Defined<'s> {
+    /// Puts `own`, another place of the same name, in the place of a build script's: cargo builds a package's `build.rs` as
+    /// a program of its own, and an index names both one `main`.
+    fn give_way(&mut self, own: Defined<'s>) {
+        if is_build_script(self.file) && !is_build_script(own.file) {
+            *self = own;
+        }
+    }
+}
+
 /// The names of the code and where each stands.
 pub(crate) struct Code<'s> {
     pub(crate) texts: &'s Texts,
@@ -156,9 +166,15 @@ impl Index {
             .map(String::as_str)
             .filter(|file| file.ends_with(".rs") || *file == RULES);
         let texts = files.texts(code)?;
-        let rules = match texts.get(RULES) {
-            Some(rules) => toml::from_str(rules)?,
+        let mut unruled = None;
+        let rules = match texts.get(RULES).map(|rules| toml::from_str(rules)) {
             None => Rules::default(),
+            // The error quotes the file.
+            Some(Err(_)) if compiled.others => {
+                unruled = Some(format!("Its {RULES} does not read."));
+                Rules::default()
+            }
+            Some(rules) => rules?,
         };
         let crates = compiled.lists.iter().map(|(target, lists)| {
             let lists = lists.iter().filter_map(|list| List::read(list));
@@ -187,7 +203,11 @@ impl Index {
         index.gaps.extend(unread.map(|(folder, why)| {
             format!("The code below `{folder}` was not read: {why}.")
         }));
-        Ok(index)
+        index.gaps.extend(unruled);
+        Ok(match compiled.others {
+            true => index.cut(),
+            false => index,
+        })
     }
 
     fn build(
@@ -246,11 +266,13 @@ impl<'s> Code<'s> {
                     code.symbols.insert(name.symbol, symbol);
                 }
                 if let Some(lines) = &name.defines {
-                    code.defined.entry(name.symbol).or_insert(Defined {
+                    let own = Defined {
                         file: document.file,
                         lines: lines.clone(),
                         line: name.line,
-                    });
+                    };
+                    let known = code.defined.entry(name.symbol);
+                    known.or_insert_with(|| own.clone()).give_way(own);
                 }
             }
         }
@@ -482,6 +504,10 @@ impl<'c, 's> Items<'c, 's> {
                 .iter()
                 .filter_map(|name| {
                     let lines = name.defines.as_ref()?;
+                    let known = code.defined.get(name.symbol)?;
+                    if is_build_script(document.file) && !is_build_script(known.file) {
+                        return None;
+                    }
                     Some((
                         *lines.start(),
                         *lines.end(),
@@ -705,8 +731,7 @@ impl<'c, 's> Items<'c, 's> {
         let known = self.items.get(item as usize);
         self.symbol(item)
             .is_some_and(|symbol| symbol.shown() == "main")
-            && known
-                .is_some_and(|known| !known.test && !known.at.file.ends_with("build.rs"))
+            && known.is_some_and(|known| !known.test && !is_build_script(&known.at.file))
     }
 
     /// The functions outside the tests, each with its symbol.
@@ -885,9 +910,14 @@ impl<'c, 's> Items<'c, 's> {
 }
 
 /// The program that the file `file` of `package` belongs to, as cargo names it.
-fn program<'f>(file: &'f str, package: &'f str) -> &'f str {
+pub(crate) fn program<'f>(file: &'f str, package: &'f str) -> &'f str {
     let own = file
         .split_once("src/bin/")
         .and_then(|(_, rest)| rest.split(['/', '.']).next());
     own.unwrap_or(package)
+}
+
+/// Whether `file` is a package's build script, or a module of that name.
+fn is_build_script(file: &str) -> bool {
+    file == "build.rs" || file.ends_with("/build.rs")
 }

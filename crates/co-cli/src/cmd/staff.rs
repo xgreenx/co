@@ -139,7 +139,10 @@ use crate::{
     Context,
     cmd::{
         daemon::hearing::StoreHearing,
-        env_file::EnvFile,
+        env_file::{
+            EnvFile,
+            StartLine,
+        },
         hook::{
             lines::Lines,
             post::GAP,
@@ -238,6 +241,8 @@ pub enum StaffCommand {
     Hire(HireArgs),
     /// take a member off the staff (manager)
     Fire(FireArgs),
+    /// give a member another persona, which its card shows from its next start on (manager)
+    Persona(PersonaArgs),
     /// stop all work on the owner's words (manager)
     Hold(HoldArgs),
     /// let rows go on beside those that the standing stop lets go on, on the owner's words (manager)
@@ -267,7 +272,10 @@ impl CliCommand for StaffArgs {
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
             StaffArgs::Staff(
-                StaffCommand::Hire(_) | StaffCommand::Fire(_) | StaffCommand::Quiet(_),
+                StaffCommand::Hire(_)
+                | StaffCommand::Fire(_)
+                | StaffCommand::Persona(_)
+                | StaffCommand::Quiet(_),
             ) => QueueCheck::Forward,
             // The owner's hold and its lift run whatever waits in the manager's queue.
             StaffArgs::Staff(
@@ -343,9 +351,13 @@ impl CliCommand for StaffArgs {
                 if card.hook
                     && read.standing
                     && let Some(env_file) = EnvFile::of(company.env())
-                    && let Err(error) = env_file.append(EnvFile::NONOMATCH)
+                    && let Err(why) = company.starts(env_file, StartLine::Nonomatch)
                 {
-                    tracing::warn!(%error, "co staff card: the session's shell keeps zsh's nomatch");
+                    writeln!(
+                        ctx.out,
+                        "co staff card: zsh ends a command at a pattern that matches no file, so quote it: {why}"
+                    )
+                    .ok();
                 }
                 if card.hook
                     && let Some(conversation) = input.session_id
@@ -357,6 +369,9 @@ impl CliCommand for StaffArgs {
             }
             StaffArgs::Staff(StaffCommand::Hire(hire)) => hire.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Fire(fire)) => fire.run(ctx, &checked),
+            StaffArgs::Staff(StaffCommand::Persona(persona)) => {
+                persona.run(ctx, &checked)
+            }
             StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
                 let words = {
@@ -461,9 +476,10 @@ impl Company<'_> {
     }
 }
 
-/// The staff log's kind of a hire's line, and of a fire's.
+/// The staff log's kind of a hire's line, of a fire's and of a persona's.
 const HIRE: &str = "hire";
 const FIRE: &str = "fire";
+const PERSONA: &str = "persona";
 /// Who may change the staff log on the owner's words, and what a refusal says belongs to them.
 #[derive(Clone, Copy)]
 struct Seat {
@@ -641,6 +657,55 @@ impl FireArgs {
             Ok::<_, Refusal>(write.add_rows(&[fired], FIRE)?)
         })?;
         ctx.out.print(format!("{} left the staff\n", self.name))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co staff persona`: gives a member another persona.
+#[derive(Debug, Args)]
+pub struct PersonaArgs {
+    /// the member's name on the staff
+    pub name: String,
+    /// the whole new persona, in place of the one it has; - reads standard input
+    #[arg(long)]
+    pub body_file: BodyFile,
+}
+
+impl PersonaArgs {
+    /// Writes the persona to the staff log and prints it with the one it takes the place of. One that holds a
+    /// credential is refused, since the log is pushed.
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<StaffArgs>,
+    ) -> Result<ExitCode, Refusal> {
+        let name = &self.name;
+        let company = &ctx.company;
+        let store = company.store(checked)?;
+        company.managing(store, "a persona belongs")?;
+        let body = self.body_file.read()?;
+        let text = body.trim();
+        if text.is_empty() {
+            return Err(Refusal::new("the persona is empty"));
+        }
+        if let Some(found) = company.config()?.approvals.secret(text) {
+            return Err(Refusal::new(format!(
+                "the persona holds a credential ({found}); the staff log is pushed to the tasks branch."
+            )));
+        }
+        let before = store.write(|write| {
+            let roster = Roster::of(write)?;
+            let member = roster.on_staff(name)?;
+            write.add_rows(&[member.revised(text, company.now())], PERSONA)?;
+            Ok::<_, Refusal>(member.persona.clone())
+        })?;
+        let before = match before.as_str() {
+            "" => "none",
+            before => before,
+        };
+        ctx.out.print(format!(
+            "{name}'s persona was:\n{before}\n\nIt is now, and {name} reads it at its next start:\n{text}\n"
+        ))?;
         Ok(ExitCode::SUCCESS)
     }
 }
