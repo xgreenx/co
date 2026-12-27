@@ -7,7 +7,10 @@ use std::{
         Permissions,
     },
     io::Write as _,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::Path,
     process::Command,
     sync::Mutex,
@@ -111,6 +114,106 @@ fn what_builds_left_goes_with_the_work_on_a_repository_and_a_request() -> Outcom
     Ok(())
 }
 
+/// Break: let one folder that does not go keep those behind it.
+#[test]
+fn a_folder_that_does_not_go_keeps_no_other() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let compiler = compiler(world.path(), &["acme/station/7", "acme/station/8"])?;
+    let entries = fs::read_dir(compiler.folder.join("acme/station"))?;
+    let folders = entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [first, next] = folders.as_slice() else {
+        return Err("two folders".into());
+    };
+    fs::set_permissions(first, Permissions::from_mode(0o555))?;
+    compiler.keep_only(&[("acme/station".parse()?, [].into())].into());
+    fs::set_permissions(first, Permissions::from_mode(0o755))?;
+    assert!(first.exists(), "nothing in it may be removed");
+    assert!(!next.exists());
+    Ok(())
+}
+
+/// Breaks: build a folder at its own path, where cargo compiles each package again; leave it at the common one; or lose, or
+/// mix up, one whose daemon ended while it stood there.
+#[test]
+fn each_folder_of_a_repository_builds_at_one_path() -> Outcome {
+    let world = tempfile::tempdir()?;
+    let left = ["acme/station/main", "acme/station/7"];
+    let compiler = compiler(world.path(), &left)?;
+    for folder in left {
+        let of = folder.rsplit('/').next().unwrap_or(folder);
+        fs::write(compiler.folder.join(folder).join("target").join(of), "")?;
+    }
+    // In the place of the program that compiles: it tells where it builds and what it finds there.
+    let program = world.path().join("co");
+    fs::write(
+        &program,
+        "#!/bin/sh\necho $(basename \"$3\") $(ls \"$3/target\")\nexit 3\n",
+    )?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler
+    };
+    let commit = "a".repeat(40).parse()?;
+    let made = |place| -> Result<Unmade, Box<dyn Error>> {
+        let at = (place, Pace::Awaited);
+        let made = compiler.index(&"acme/station".parse()?, at, world.path(), &commit);
+        Ok(made.expect_err("no commit"))
+    };
+    let at = |finds: &str| Unmade::ByCommit(format!("building {finds}"));
+    assert_eq!(made(Place::Main)?, at("main"));
+    assert_eq!(made(Place::Request(7))?, at("7"));
+    // As a daemon leaves it that ends while 7 builds.
+    let station = compiler.folder.join("acme/station");
+    let begun = || -> Outcome {
+        symlink("7.stop", station.join("building.stop"))?;
+        Ok(fs::rename(station.join("7"), station.join("building"))?)
+    };
+    begun()?;
+    assert_eq!(made(Place::Main)?, at("main"));
+    assert_eq!(made(Place::Request(7))?, at("7"));
+    begun()?;
+    compiler.keep_only(&[("acme/station".parse()?, [7].into())].into());
+    let stands = ["main", "7", "building"].map(|name| station.join(name).exists());
+    assert_eq!(stands, [true, true, false]);
+    // As one leaves it that ends before the folder stands there.
+    symlink("7.stop", station.join("building.stop"))?;
+    assert_eq!(made(Place::Main)?, at("main"));
+    Ok(())
+}
+
+/// Break: let two builds of one repository go on at once, each at the common path.
+#[test]
+fn two_builds_of_a_repository_follow_each_other() -> Outcome {
+    let world = tempfile::tempdir()?;
+    // In the place of the program that compiles: a folder that is there already refuses the second.
+    let program = world.path().join("co");
+    let alone = world.path().join("alone");
+    let script = format!(
+        "#!/bin/sh\nmkdir {0} || exit 3\nsleep 0.2\nrmdir {0}\necho alone\nexit 3\n",
+        alone.display()
+    );
+    fs::write(&program, script)?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler(world.path(), &["acme/station/main"])?
+    };
+    let (repo, commit) = ("acme/station".parse()?, "a".repeat(40).parse()?);
+    let made =
+        |place| compiler.index(&repo, (place, Pace::Awaited), world.path(), &commit);
+    let (ours, theirs) = thread::scope(|scope| {
+        let theirs = scope.spawn(|| made(Place::Stranger(8)));
+        (made(Place::Request(7)), theirs.join())
+    });
+    let alone = Unmade::ByCommit("alone".to_owned());
+    assert_eq!(ours.expect_err("no commit"), alone);
+    assert_eq!(theirs.expect("it ended").expect_err("no commit"), alone);
+    Ok(())
+}
+
 /// Breaks: begin the build of a stranger's head anywhere but at main's; let it stay; or begin that of ours anew each time.
 #[test]
 fn a_stranger_s_build_begins_at_main_s_each_time() -> Outcome {
@@ -151,7 +254,7 @@ fn a_stranger_s_build_begins_at_main_s_each_time() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a build go on that is told to stop; tell it as one that failed; begin the same commit anew after it; or begin
+/// Breaks: let a build go on that is told to stop; remove its folder while it goes on; tell it as one that failed; begin the same commit anew after it; or begin
 /// a newer one, or one after a build that ended, in the folder that it left.
 #[test]
 fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
@@ -190,6 +293,8 @@ fn a_stopped_build_goes_on_for_the_same_commit_alone() -> Outcome {
         thread::scope(|scope| {
             scope.spawn(|| {
                 fs::read(&begun).expect("it began");
+                // A pass meanwhile leaves the folder where it builds.
+                compiler.keep_only(&[(repo.clone(), [8].into())].into());
                 compiler.stop(&repo, 8);
             });
             assert_eq!(made(digit)?, Unmade::Stopped);
@@ -219,7 +324,11 @@ fn what_a_stranger_s_head_is_compared_with_is_read_as_ours() -> Outcome {
     let world = tempfile::tempdir()?;
     // In the place of the program that compiles: it tells the folder and what is asked of it beside the commit.
     let program = world.path().join("co");
-    fs::write(&program, "#!/bin/sh\necho $(basename \"$3\") $6\nexit 3\n")?;
+    // The folder's own name is that of the file which stops its build.
+    fs::write(
+        &program,
+        "#!/bin/sh\necho $(basename \"$(readlink \"$3.stop\")\" .stop) $6\nexit 3\n",
+    )?;
     fs::set_permissions(&program, Permissions::from_mode(0o755))?;
     let compiler = OwnCompiler {
         program,
@@ -357,6 +466,83 @@ fn a_build_has_the_clippy_named_then_the_carried_one_then_the_one_beside() -> Ou
     Ok(())
 }
 
+/// Break: let a folder come to the common path while a program of the build before, whose daemon ended, still runs and may
+/// write there.
+#[cfg(target_os = "macos")]
+#[test]
+fn what_a_dead_daemon_s_build_left_running_is_ended_first() -> Outcome {
+    use std::os::unix::process::CommandExt as _;
+
+    use co_fixtures::github::Repo as _;
+
+    let world = tempfile::tempdir()?;
+    let clone = world.path().join("station");
+    fs::create_dir_all(clone.join("src"))?;
+    clone.init("main");
+    let package = "name = \"station\"\nversion = \"0.1.0\"\n";
+    let manifest = format!("[package]\n{package}edition = \"2024\"\n");
+    fs::write(clone.join("Cargo.toml"), manifest)?;
+    let lock = format!("version = 4\n\n[[package]]\n{package}");
+    fs::write(clone.join("Cargo.lock"), lock)?;
+    fs::write(clone.join("src/lib.rs"), "")?;
+    let left = ["acme/station/main", "acme/station/building"];
+    let compiler = compiler(world.path(), &left)?;
+    let station = compiler.folder.join("acme/station").canonicalize()?;
+    // A pipe with a name, where a build may write: whoever reads it waits until the script runs, or the build ended.
+    let begun = station.join("building/target/begun");
+    assert!(Command::new("mkfifo").arg(&begun).status()?.success());
+    let script = format!(
+        "fn main() {{\n    std::fs::write({begun:?}, std::process::id().to_string()).unwrap();\n    loop {{\n        std::thread::park();\n    }}\n}}\n"
+    );
+    fs::write(clone.join("build.rs"), script)?;
+    let commit = clone.commit_all("a build that never ends").parse()?;
+    // In the place of the program that compiles: the folder of main has nothing to do with the one that went on.
+    let program = world.path().join("co");
+    fs::write(&program, "#!/bin/sh\necho $(ls \"$3\")\nexit 3\n")?;
+    fs::set_permissions(&program, Permissions::from_mode(0o755))?;
+    let compiler = OwnCompiler {
+        program,
+        ..compiler
+    };
+    symlink("7.stop", station.join("building.stop"))?;
+    let clippy = option_env!("TESTED_CLIPPY").unwrap_or(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../clippy/1.100.1/target/release/co-clippy"
+    ));
+    let mut make = Command::new("/bin/sh")
+        .args(["-c", "\"$@\"; : > \"$0\""])
+        .arg(&begun)
+        .arg(env!("CARGO_BIN_EXE_co"))
+        .args(["callers", "make"])
+        .arg(station.join("building"))
+        .arg(format!("{commit}"))
+        .arg(world.path().join("index.json"))
+        .env("CO_CLIPPY", clippy)
+        .current_dir(&clone)
+        .process_group(0)
+        .spawn()?;
+    let pid = fs::read_to_string(&begun)?;
+    // The daemon's end takes this group along, and a build in the sandbox has one of its own.
+    let group = format!("-{}", make.id());
+    Command::new("/bin/kill").args(["-KILL", &group]).status()?;
+    make.wait()?;
+    assert!(!pid.is_empty(), "the build ended before its script ran");
+    let runs = || Command::new("kill").args(["-0", &pid]).status();
+    assert!(runs()?.success(), "its watch is dead, and it goes on");
+    let at = (Place::Main, Pace::Awaited);
+    let made = compiler.index(&"acme/station".parse()?, at, &clone, &commit);
+    assert_eq!(
+        made.expect_err("no commit"),
+        Unmade::ByCommit("target".to_owned())
+    );
+    assert!(!runs()?.success());
+    assert!(
+        station.join("7/moment").exists(),
+        "it has its own name again"
+    );
+    Ok(())
+}
+
 /// The daemon's own way, with the real compiler and by a link, as `co update` leaves one. Breaks: have cargo call the link,
 /// which the sandbox starts no program behind; have it call another program than this one; read the folder's
 /// files in place of the commit's; compile outside of the sandbox; hand a build script the
@@ -402,7 +588,7 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
     ));
     env.0.insert("CO_CLIPPY".into(), clippy.into());
     let link = world.path().join("co-current");
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_co"), &link)?;
+    symlink(env!("CARGO_BIN_EXE_co"), &link)?;
     let compiler = OwnCompiler {
         env,
         program: link,
