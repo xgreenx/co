@@ -95,6 +95,7 @@ use co_messages::{
             WAKE_HOLD,
         },
         reads::Reading,
+        stamps::Stamps,
         wait::{
             GRACE,
             Heard,
@@ -348,6 +349,7 @@ fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
         room,
         requests: BTreeSet::new(),
         runs: BTreeSet::new(),
+        settings: None,
     }
 }
 
@@ -431,6 +433,7 @@ impl Desk {
             begun: Arc::clone(&self.begun),
             decisions: Arc::new(self.decisions.clone()),
             starts: Arc::new(Untold),
+            stamps: Arc::new(Stamps::of(self.folder.path().join("settings.json"))),
             clock: Arc::new(StoppedAt(at)),
         }
     }
@@ -1141,6 +1144,7 @@ fn an_ask_naming_a_session_is_refused() {
             room: HookRoom::hook(),
             requests: BTreeSet::new(),
             runs: BTreeSet::new(),
+            settings: None,
         },
         session: "local_7d0c1f9e-5b2a-4c3d-8e4f-000000000000",
     };

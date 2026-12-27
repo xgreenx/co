@@ -36,6 +36,7 @@ use co_core::{
     Home,
     IfThere as _,
     Refusal,
+    SettingsStamp,
     company::Settings,
     pattern,
 };
@@ -64,10 +65,6 @@ use super::{
         FILE,
     },
     staff::StaffRoll,
-    stamp::{
-        Stamp,
-        VARIABLE,
-    },
 };
 use crate::{
     Cli,
@@ -418,13 +415,13 @@ impl Found {
 
     /// The stamp in the settings `text` is the one that fits it: by it a session with older settings is known.
     fn stamp(&mut self, text: &str) {
-        let fits = Stamp::of(text);
-        match Stamp::in_text(text) {
+        let (name, fits) = (SettingsStamp::VARIABLE, SettingsStamp::of(text));
+        match SettingsStamp::in_text(text) {
             None => self.told.push(format!(
-                "{SETTINGS}: `env` has no `{VARIABLE}`, so nobody sees which session runs with older settings"
+                "{SETTINGS}: `env` has no `{name}`, so nobody sees which session runs with older settings"
             )),
             Some(stamp) if stamp != fits => self.wrong.push(format!(
-                "{SETTINGS}: `{VARIABLE}` is \"{stamp}\" and has to be \"{fits}\": `co settings stamp` writes it"
+                "{SETTINGS}: `{name}` is \"{stamp}\" and has to be \"{fits}\": `co settings stamp` writes it"
             )),
             Some(_) => {}
         }

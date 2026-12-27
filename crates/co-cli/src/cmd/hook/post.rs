@@ -29,6 +29,7 @@ use co_core::{
     Refusal,
     Refuses,
     Replace as _,
+    SettingsStamp,
     ToolUseId,
     daemon::{
         Unanswered,
@@ -261,13 +262,16 @@ impl FromStr for Conversation {
     }
 }
 
-/// How the daemon's message log and the decisions log stood at a conversation's last ask: a call that finds both so
-/// asks nothing.
+/// How the daemon's message log and the decisions log stood at a conversation's last ask, and which settings its session
+/// ran with: a call that finds all three so asks nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Cursor {
     messages: Stand,
     /// None while there was no decision.
     decisions: Option<Stand>,
+    /// The stamp of the settings its session ran with; none where they had none.
+    #[serde(default)]
+    settings: Option<SettingsStamp>,
 }
 
 /// How a log stood.
@@ -310,14 +314,15 @@ impl Stand {
 }
 
 impl Cursor {
-    /// The logs `posted` names, as far as the daemon read them for its answer.
-    fn read(posted: &Posted) -> io::Result<Cursor> {
+    /// The logs `posted` names, as far as the daemon read them for its answer to `asked`.
+    fn read(posted: &Posted, asked: &PostAsk) -> io::Result<Cursor> {
         let decisions = posted.decisions.as_ref();
         Ok(Cursor {
             messages: Stand::read(&posted.log, posted.end)?,
             decisions: decisions
                 .map(|log| Stand::read(&log.file, log.end))
                 .transpose()?,
+            settings: asked.settings.clone(),
         })
     }
 
@@ -329,9 +334,11 @@ impl Cursor {
         serde_json::from_slice(&text).ok()
     }
 
-    /// Whether both logs stand as they stood.
-    fn holds(&self) -> bool {
-        self.messages.holds() && self.decisions.as_ref().is_none_or(Stand::holds)
+    /// Whether both logs stand as they stood, and the session runs with the settings of its last ask.
+    fn holds(&self, asked: &PostAsk) -> bool {
+        self.settings == asked.settings
+            && self.messages.holds()
+            && self.decisions.as_ref().is_none_or(Stand::holds)
     }
 
     /// Saves the cursor at `path`.
@@ -494,6 +501,7 @@ impl PostHook {
                     room,
                     requests,
                     runs: call.as_ref().map(ToolCall::started).unwrap_or_default(),
+                    settings: SettingsStamp::in_env(ctx.company.env()),
                 };
                 match self.post(ctx, &conversation, &home, &asked) {
                     Ok(shown) => {
@@ -537,9 +545,9 @@ impl PostHook {
     }
 
     /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
-    /// since it begins the member's asks about them, and so does one that started a workflow's run. The cursor saves the
-    /// lengths of both logs the daemon read for its answer, so a line appended since moves a log past it and the next
-    /// call asks again; so it does while the answer says to, which saves no cursor.
+    /// since it begins the member's asks about them, and so does one that started a workflow's run, or whose session took
+    /// other settings over. The cursor saves the lengths of both logs the daemon read for its answer, so a line appended
+    /// since moves a log past it and the next call asks again; so it does while the answer says to, which saves no cursor.
     fn post(
         &self,
         ctx: &Context<'_>,
@@ -550,7 +558,7 @@ impl PostHook {
         let saved = home.cache(CURSORS).join(&conversation.0);
         if asked.requests.is_empty()
             && asked.runs.is_empty()
-            && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds())
+            && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds(asked))
         {
             return Ok(Shown::default());
         }
@@ -560,7 +568,7 @@ impl PostHook {
             ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
         if !posted.pending
             && let Err(error) =
-                Cursor::read(&posted).and_then(|cursor| cursor.save(&saved))
+                Cursor::read(&posted, asked).and_then(|cursor| cursor.save(&saved))
         {
             writeln!(
                 io::stderr(),

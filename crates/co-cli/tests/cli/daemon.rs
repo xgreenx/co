@@ -89,6 +89,7 @@ use co_core::{
     PrSettled,
     PrState,
     Presence,
+    SettingsStamp,
     StaffList,
     StaffRow,
     SystemClock,
@@ -906,6 +907,7 @@ impl Asker {
                     room: HookRoom::hook(),
                     requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
+                    settings: None,
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE)
                     .unwrap_or_else(|e| panic!("msg.post: {e}"));
@@ -1890,6 +1892,7 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
 /// thread. A call with nothing new since asks the daemon nothing: with the daemon down it stays silent, where a
 /// conversation with no cursor says the daemon did not answer. Input that is no PostToolUse input, or names no plain
 /// conversation id, adds nothing and says why.
+/// A session whose settings have another stamp than at its last ask asks again.
 /// Break: save no cursor; with the daemon down the repeat call says the daemon did not answer.
 /// Break: print the text unquoted; the planted "Human:" line starts a line of its own.
 #[test]
@@ -1955,6 +1958,17 @@ fn the_post_hook_adds_a_line_sent_mid_turn_to_the_next_tool_result_once_quoted()
     silent(tool);
     serving.crash();
     silent(tool);
+    let changed = Ran::of(
+        lab.co("local_peer", tool, &["hook", "post"])
+            .env(SettingsStamp::VARIABLE, "0123456789abcdef"),
+    );
+    assert!(
+        changed
+            .err
+            .starts_with("co hook post: the daemon did not say what is new: "),
+        "{}",
+        changed.err
+    );
     let fresh = hook(r#"{"session_id": "9e2d-b4"}"#);
     assert_eq!((fresh.code, fresh.out.as_str()), (Some(0), ""));
     assert!(
@@ -2642,6 +2656,7 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
             unread: 0,
             woke: None,
             limits: Vec::new(),
+            older_settings: false,
         }]),
         since: None,
     };

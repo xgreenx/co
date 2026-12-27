@@ -10,7 +10,6 @@ pub mod head;
 pub mod kept;
 mod project;
 pub mod staff;
-pub mod stamp;
 
 use std::{
     collections::BTreeMap,
@@ -50,6 +49,7 @@ use co_core::{
     Refusal,
     Replace as _,
     SettingsReader,
+    SettingsStamp,
     System,
     company::claude_env,
 };
@@ -112,10 +112,6 @@ use self::{
     check::Found,
     project::RustProject,
     staff::StaffRoll,
-    stamp::{
-        Stamp,
-        VARIABLE,
-    },
 };
 use crate::{
     Checked,
@@ -234,10 +230,11 @@ impl Command for SettingsArgs {
                 Refusal::new(format!("co settings stamp: {}: {why}", file.display()))
             };
             let text = fs::read_to_string(&file).map_err(|e| refused(&e))?;
-            let stamp = Stamp::of(&text);
+            let stamp = SettingsStamp::of(&text);
             let stamped = stamp.put(&text).ok_or_else(|| {
                 refused(&format!(
-                    "its `env` has no place for the stamp: add `\"{VARIABLE}\": \"\"`"
+                    "its `env` has no place for the stamp: add `\"{}\": \"\"`",
+                    SettingsStamp::VARIABLE
                 ))
             })?;
             if stamped != text {
