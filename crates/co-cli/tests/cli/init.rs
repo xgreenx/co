@@ -109,7 +109,7 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
         String::from_utf8_lossy(&served.stderr)
     );
     assert!(String::from_utf8(served.stdout)?.contains("$HOME/office/bin/co"));
-    // The line `co init` prints for the first task, as a stranger types it.
+    // The line `co init` prints for the first task, as its owner types it.
     let said = String::from_utf8(made.stdout)?;
     let line = said
         .lines()
@@ -119,12 +119,12 @@ fn an_empty_folder_becomes_a_company_whose_program_serves_it() -> Outcome {
         .replace("\"<what it is for>\"", "\"What-it-is-for\"");
     assert!(line.contains("--repo this.computer/office"), "{line}");
     let args: Vec<&str> = line.split(' ').map(|arg| arg.trim_matches('"')).collect();
+    // Outside a Claude Code session the line names where to type it.
     let opened = home.run(&folder.join("bin/co"), &folder, &args)?;
+    let refused = String::from_utf8(opened.stderr)?;
     assert!(
-        opened.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&opened.stdout),
-        String::from_utf8_lossy(&opened.stderr)
+        !opened.status.success() && refused.contains("run inside a Claude Code session"),
+        "{refused}"
     );
     Ok(())
 }

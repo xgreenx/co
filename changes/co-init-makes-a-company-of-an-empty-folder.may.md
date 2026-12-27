@@ -3,3 +3,5 @@
   git leaves out. The owner's name and email come from git's `user.name` and `user.email`, the login from
   `github.user`; without a name or a login it writes nothing and says which `git config` to run. It commits and names
   the next two commands.
+- **`[store] writer` of `approvals.toml` may be left out:** the company's main checkout then writes its task store. The
+  sample names none.

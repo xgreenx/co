@@ -301,7 +301,8 @@ impl InitArgs {
         company.git(&["commit", "--quiet", "--message", "A company of its own"])?;
         Ok(format!(
             "A company stands in {}: its tables in build/, its program and settings in bin/.\n\
-             Next, in this folder: `bin/co daemon` in a terminal of its own, then its first task:\n\
+             Next, in this folder: `bin/co daemon` in a terminal of its own, then its first task, typed in a Claude Code\n\
+             session there:\n\
              bin/co task new \"<title>\" --repo {repository} --goal \"<what it is for>\"",
             company.0.display()
         ))
