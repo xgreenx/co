@@ -209,9 +209,12 @@ impl Reader for ScriptLints<'_> {
         }
         if !ended.succeeded() {
             let said = ended.said();
-            // `node` prints the place in the script before the error.
-            let mut lines = said.lines();
-            let why = lines.find(|line| line.contains("Error"));
+            // `node` prints the place in the script before the error, and what starts it says one line of its own.
+            let mut lines = said.lines().filter(|line| !line.trim().is_empty());
+            let why = lines
+                .clone()
+                .find(|line| line.contains("Error"))
+                .or_else(|| lines.next_back());
             let mut why = why.unwrap_or("`node` ended without a word").to_owned();
             if self.whose.is_others() {
                 why.cut();

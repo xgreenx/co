@@ -167,7 +167,7 @@ fn a_program_that_is_not_there_is_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell the place in the script in place of the error; take it for this machine's fault, so that each later look tries
+/// Breaks: tell the place in the script in place of the error; say nothing of an end without an error; take it for this machine's fault, so that each later look tries
 /// again; or keep the end by a signal as the commit's.
 #[test]
 fn a_script_that_fails_says_why() -> Outcome {
@@ -179,6 +179,9 @@ fn a_script_that_fails_says_why() -> Outcome {
         ),
         "{index}"
     );
+    let refused = "printf 'dyld: no library\\n' >&2; exit 1";
+    let index = Station::indexed(Place::with("7.1.2", refused)?.path())?;
+    assert!(index.contains("dyld: no library"), "{index}");
     let killed = Station::indexed(Place::with("7.1.2", "kill -9 $$")?.path());
     let why = killed.expect_err("no index").downcast::<NoPart>()?;
     assert!(matches!(*why, NoPart::ForNow(_)), "{why:?}");
