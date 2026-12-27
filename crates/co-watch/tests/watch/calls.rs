@@ -118,6 +118,7 @@ use co_watch::{
         Passed,
     },
     event::GitHubEvent,
+    headchecks::HeadChecks,
     hook::Kind as EventKind,
     prs::Hears as _,
     recalls::{
@@ -197,7 +198,13 @@ const READY: Told = Told {
     file: PLAIN,
 };
 
-/// The same while it is a draft.
+/// PR 9 at its first commit, ready, with its checks passed.
+const PASSED: Told = Told {
+    checks: Some(RollupState::Success),
+    ..READY
+};
+
+/// PR 9 at its first commit while it is a draft.
 pub(crate) const DRAFT: Told = Told {
     draft: true,
     ..READY
@@ -255,6 +262,8 @@ impl Seats {
     /// GitHub answers as `github` does from now on, and nothing it told before stands.
     fn reads(&mut self, github: Arc<FakeGitHub>) {
         self.duty.carry = self.desk.carry(&github);
+        let room = Arc::clone(&self.desk.room);
+        self.duty.checks = Arc::new(HeadChecks::of(Arc::clone(&github), room));
         self.duty.github = github;
     }
 
@@ -293,6 +302,7 @@ impl Seats {
             staff,
             store: Arc::clone(desk.store.reading()),
             sends: desk.duties.sends.clone(),
+            checks: Arc::new(HeadChecks::of(Arc::clone(&github), Arc::clone(&desk.room))),
             carry: desk.carry(&github),
             github,
             settings: configured(config, StaffLimits::default()),
@@ -1174,6 +1184,135 @@ fn a_seat_that_nobody_can_fill_is_the_leads_once() {
         0,
         "the word goes once somebody can fill the seat"
     );
+}
+
+/// Breaks: go by when the seat opened and not by its last call; ask at each pass; leave out whom `co` called or who takes
+/// such reviews; or let the ask stand once somebody reads.
+#[test]
+fn the_last_seat_that_nobody_takes_is_the_leads_once_until_a_take() {
+    let mut seats = Seats::of(PASSED);
+    seats.second("dry-second", Presence::Working);
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    assert_eq!(seats.called(), [FIRST]);
+    seats.desk.at("2026-12-17T10:08:00Z");
+    assert_eq!(seats.called(), [SECOND]);
+    seats.is(SECOND, "developer", Presence::Off);
+    seats.desk.hire(THIRD, "dry-third", "developer");
+    seats.is(THIRD, "developer", Presence::Off);
+    for at in ["2026-12-17T10:12:00Z", "2026-12-17T10:27:59Z"] {
+        seats.desk.at(at);
+        assert_eq!(seats.called(), [""; 0], "{at}");
+    }
+    let due = "2026-12-17T10:28:00Z";
+    let next = seats.duty.next(due.parse().unwrap());
+    assert_eq!(next, Some(due.parse().unwrap()));
+    seats.desk.at(due);
+    let told = seats.turn();
+    let [(to, text)] = told.as_slice() else {
+        panic!("{told:?}")
+    };
+    assert_eq!(to, LEAD);
+    let says = [
+        format!("{URL} lacks one review alone, as developer"),
+        "**Called:** dry-peer, dry-second.".to_owned(),
+        "**Takes such reviews now:** dry-peer.".to_owned(),
+    ];
+    for says in says {
+        assert!(text.contains(&says), "{says}: {text}");
+    }
+    seats.desk.at("2026-12-17T11:28:00Z");
+    assert_eq!(seats.called(), [""; 0]);
+    assert_eq!(seats.open(LEAD), 1);
+    seats.take(FIRST, Some(URL)).unwrap();
+    seats.called();
+    assert_eq!(seats.open(LEAD), 0);
+}
+
+/// Break: let the ask stand after the verdict.
+#[test]
+fn a_verdict_ends_the_leads_ask_about_the_last_seat() {
+    let mut seats = Seats::of(PASSED);
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    seats.called();
+    seats.desk.at("2026-12-17T10:25:00Z");
+    assert_eq!(seats.called(), [LEAD]);
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    assert_eq!(seats.called(), [""; 0]);
+    assert_eq!(seats.open(LEAD), 0);
+}
+
+/// Breaks: go on counting from the last commit's call, or let the ask about that one stand.
+#[test]
+fn a_new_commit_starts_the_last_seats_time_anew() {
+    let mut seats = Seats::of(PASSED);
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    seats.called();
+    seats.desk.at("2026-12-17T10:25:00Z");
+    assert_eq!(seats.called(), [LEAD]);
+    seats.github(Told {
+        sha: NEXT,
+        ..PASSED
+    });
+    let approves = Verdict {
+        name: name(LEAD),
+        sha: Some(commit_id(NEXT)),
+        ..verdict_of("team-lead", Decision::Approve)
+    };
+    seats.write(LEAD, approves);
+    assert_eq!(seats.called(), [""; 0]);
+    assert_eq!(seats.open(LEAD), 0);
+    seats.desk.at("2026-12-17T10:44:59Z");
+    assert_eq!(seats.called(), [""; 0]);
+    seats.desk.at("2026-12-17T10:45:00Z");
+    assert_eq!(seats.called(), [LEAD]);
+}
+
+/// Breaks: ask while a second seat is open, a check runs or failed, or the author has changes to answer.
+#[test]
+fn a_seat_that_is_not_all_a_request_lacks_is_no_ask_of_the_lead() {
+    let late = "2026-12-17T10:26:00Z";
+    let mut two = Seats::of(Told {
+        file: DESIGN,
+        ..PASSED
+    });
+    two.verdict(LEAD, "team-lead", Decision::Approve);
+    two.called();
+    two.desk.at(late);
+    assert_eq!(two.called(), [""; 0], "the architect's seat is open too");
+
+    let mut asked = Seats::of(PASSED);
+    asked.found(LEAD, "team-lead", Decision::Changes, vec![found()]);
+    asked.called();
+    asked.desk.at(late);
+    assert_eq!(asked.called(), [""; 0], "its author has to push");
+
+    for checks in [RollupState::Pending, RollupState::Failure] {
+        let mut seats = Seats::of(Told {
+            checks: Some(checks),
+            ..READY
+        });
+        seats.verdict(LEAD, "team-lead", Decision::Approve);
+        seats.called();
+        seats.desk.at(late);
+        assert_eq!(seats.called(), [""; 0], "{checks:?}");
+        let again = "2026-12-17T10:31:00Z".parse().unwrap();
+        assert_eq!(seats.duty.next(again), Some(again), "{checks:?}");
+        seats.github(PASSED);
+        assert_eq!(seats.called(), [LEAD], "{checks:?} until now");
+    }
+}
+
+/// Break: take a request without any check for one whose checks are not in.
+#[test]
+fn the_last_seat_of_a_request_without_checks_is_the_leads_too() {
+    let mut seats = Seats::of(Told {
+        checks: None,
+        ..READY
+    });
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    seats.called();
+    seats.desk.at("2026-12-17T10:25:00Z");
+    assert_eq!(seats.called(), [LEAD]);
 }
 
 /// Breaks: let who took a seat keep it for good; take it from who said that they read before their time; count a push for
