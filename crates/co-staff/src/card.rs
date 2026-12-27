@@ -1,6 +1,8 @@
 //! The card a standing member reads at start and after each compaction: its role card at main's head, its loop, and
 //! its persona when it has one.
 
+use std::path::PathBuf;
+
 use co_core::{
     Build,
     CompanyRoles,
@@ -21,6 +23,15 @@ use co_store::{
 
 /// How a Claude member gets its messages.
 const BROUGHT: &str = "Company messages come with their text, beside a prompt or with a tool result, and count as read";
+
+/// A role card at a commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    /// The commit, main's head.
+    pub pin: String,
+    /// Its file; none where this checkout does not serve that commit yet, which `co roles card` does.
+    pub file: Option<PathBuf>,
+}
 
 /// A standing member's card, with what the build's tables say of its role.
 #[derive(Clone, Debug)]
@@ -56,9 +67,9 @@ impl<'m> Card<'m> {
         self.templates.shown(part, values).unwrap_or_default()
     }
 
-    /// The card at `pin`, main's head, naming `co` as the command the member runs; a wake's loop has no wait, since
-    /// the wake ends with its turn.
-    pub fn text(&self, pin: &str, co: &str, in_wake: bool) -> String {
+    /// The card with the role card `pinned`, naming `co` as the command the member runs; a wake's loop has no wait,
+    /// since the wake ends with its turn.
+    pub fn text(&self, pinned: &Pinned, co: &str, in_wake: bool) -> String {
         let (part, act, step) = match self.briefed {
             true => (
                 Part::CONTRACTOR,
@@ -81,7 +92,7 @@ impl<'m> Card<'m> {
             ),
         };
         let (run, idle) = self.waits(co, &act, in_wake);
-        let read = self.read(pin, co);
+        let read = self.read(pinned, co);
         let role = called(&self.member.role).to_string();
         let skills = self.skills();
         let stop = self.part(Part::STOP, &[("co", co)]);
@@ -149,14 +160,20 @@ impl<'m> Card<'m> {
         }
     }
 
-    /// Step 1, which re-reads the role card at `pin`. Claude Code cuts a long command's output to a preview, so there
+    /// Step 1, which reads the role card `pinned`: by its file, or by the command that names it. Claude Code cuts a long
+    /// command's output to a preview, so there
     /// the member reads the file with the Read tool.
-    fn read(&self, pin: &str, co: &str) -> String {
+    fn read(&self, Pinned { pin, file }: &Pinned, co: &str) -> String {
         let how = match self.member.harness == CLAUDE {
             true => "in full with the Read tool, not `cat`,",
             false => "in full",
         };
+        let card = match file {
+            Some(file) => format!("`{}`", file.display()),
+            None => format!("the file that `{co} roles card` names"),
+        };
         let values = [
+            ("card", card.as_str()),
             ("co", co),
             ("pin", pin),
             ("name", &self.member.name),
