@@ -221,8 +221,8 @@ fn a_member_at_work_lists_since_when() -> Outcome {
     Ok(())
 }
 
-/// The table a member reads: name, role and state in columns, the unread count, a woken member's last wake, and what
-/// a member never takes.
+/// The table a member reads: name, role and state in columns, the unread count, a woken member's last wake, what a
+/// member never takes, and its rest.
 #[test]
 fn the_table_prints_a_member_a_line() -> Outcome {
     let staff = Staff::open()?;
@@ -235,7 +235,7 @@ fn the_table_prints_a_member_a_line() -> Outcome {
                 "dev-1                developer              down     2 unread, takes no reviews (a test)\n",
                 "kimi-1               developer              down     0 unread\n",
                 "rev-1                reviewer               headless 0 unread, woke {}\n",
-                "lead-1               team-lead              down     0 unread\n",
+                "lead-1               team-lead              down     0 unread, at rest since 2026-12-17T09:00:00+00:00 (a pause)\n",
             ),
             woke
         )
@@ -345,7 +345,7 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
         lines,
         [
             "dev-1                developer              off      0 unread, takes nothing (a test)",
-            "lead-1               team-lead              off      0 unread, takes nothing (a test)",
+            "lead-1               team-lead              off      0 unread, takes nothing (a test), at rest since 2026-12-17T09:00:00+00:00 (a pause)",
         ]
     );
     Ok(())
