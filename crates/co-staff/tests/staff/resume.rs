@@ -96,6 +96,7 @@ impl Fake {
             folder: dir.path().join("wakes"),
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
+            settings: None,
             servers: WakeServers::of(&Build::compiled()).expect("wake.toml reads"),
             env,
             deadline: WAKE_DEADLINE,
@@ -256,6 +257,8 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
         "m",
         "--output-format",
         "json",
+        "--setting-sources",
+        "user",
     ]
     .map(String::from)
     .into();
@@ -294,6 +297,36 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
         0,
         "a wake's output is its own account's alone"
     );
+}
+
+/// A wake reads the user's settings and the file it is given, none of the folder it starts in. Break: name no
+/// sources, or only for the staff's members, and the folder's own file holds too; or name a file that is not there, and
+/// claude ends at once.
+#[test]
+fn a_wake_is_given_its_settings_file_while_it_is_there() {
+    let given = |member: &str, file: Option<&str>| {
+        let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+        fs::write(fake.path("there.json"), "{}").expect("a settings file");
+        fake.resume.settings = file.map(|file| fake.path(file));
+        let ((answer, _), log) = Warnings::during(|| fake.wake(member));
+        assert_eq!(answer, Ok(Some("c-next".to_owned())), "{file:?}");
+        let argv = fake.argvs().remove(0);
+        let after = |flag: &str| {
+            let at = argv.iter().position(|arg| arg == flag)?;
+            argv.get(at + 1).cloned()
+        };
+        assert_eq!(after("--setting-sources").as_deref(), Some("user"));
+        let named = after("--settings").map(PathBuf::from);
+        let file =
+            named.map(|path| path.strip_prefix(fake.dir.path()).map(Path::to_owned));
+        (file, log.contains("the settings file is not there"))
+    };
+    let there = Some(Ok(PathBuf::from("there.json")));
+    for member in ["local_peer", "local_no_staff"] {
+        assert_eq!(given(member, Some("there.json")), (there.clone(), false));
+        assert_eq!(given(member, Some("gone.json")), (None, true));
+        assert_eq!(given(member, None), (None, false));
+    }
 }
 
 #[test]

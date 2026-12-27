@@ -179,6 +179,9 @@ pub struct Resume {
     pub home: Home,
     /// The build whose `roles.toml` sets the effort and the servers of each role.
     pub build: Build,
+    /// The settings file each wake is given beside the user's own; without one, or while it does not exist, a wake
+    /// starts with the user's alone.
+    pub settings: Option<PathBuf>,
     /// The tool servers each wake is handed.
     pub servers: WakeServers,
     /// The watcher's environment, of which a wake keeps [`KEPT`].
@@ -188,6 +191,25 @@ pub struct Resume {
 }
 
 impl Resume {
+    /// The settings a wake of any session reads: the user's and those of [`Resume::settings`], none of the folder it
+    /// starts in, whose copy may be older.
+    fn sources(&self, session: &str) -> Vec<OsString> {
+        let mut flags = ["--setting-sources", "user"].map(OsString::from).to_vec();
+        // Claude ends at once on a file that is not there.
+        match &self.settings {
+            Some(settings) if settings.is_file() => {
+                flags.extend([OsString::from("--settings"), settings.into()]);
+            }
+            Some(settings) => tracing::warn!(
+                member = session,
+                settings = %settings.display(),
+                "co_staff::wake::Resume: the settings file is not there: the user's settings alone hold"
+            ),
+            None => {}
+        }
+        flags
+    }
+
     /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
     /// staff does not hold.
     fn flags(
@@ -237,6 +259,7 @@ impl Resume {
             .chain(["--model", &self.model, "--output-format", "json"])
             .map(OsString::from)
             .collect();
+        argv.extend(self.sources(wake.member));
         argv.extend(flags);
         let thinking: Vec<OsString> = THINKING
             .iter()

@@ -133,6 +133,7 @@ use serde::Deserialize;
 use crate::{
     cmd::{
         counted::Counted,
+        hook::closed::SETTINGS,
         msg::ANSWER,
         update::Job,
     },
@@ -159,7 +160,9 @@ impl Ring {
             Job::Ring.begin(build);
         }
         let home = Home::of_env().map_err(|e| refused(&e))?;
-        let store = Arc::new(self.store(build)?);
+        let main = crate::Company::main_checkout_of(build);
+        let settings = main.as_ref().ok().map(|main| main.join(SETTINGS));
+        let store = Arc::new(self.store(build, main)?);
         let id = StoreId::of(store.root()).map_err(|e| refused(&e))?;
         let kind = match self.tasks {
             Some(_) => StoreKind::Copy(&home),
@@ -176,6 +179,7 @@ impl Ring {
             folder: Wakes::of(&home).0,
             home: home.clone(),
             build: build.clone(),
+            settings,
             servers,
             env: std::env::vars_os().collect(),
             deadline: WAKE_DEADLINE,
@@ -219,16 +223,19 @@ impl Ring {
         ringing.run()
     }
 
-    /// The store in `--tasks`, else the company's, from the main checkout `build` lies in.
-    fn store(&self, build: &Build) -> Result<Store, Refusal> {
+    /// The store in `--tasks`, else the company's, from `main`, the main checkout `build` lies in.
+    fn store(
+        &self,
+        build: &Build,
+        main: Result<PathBuf, Refusal>,
+    ) -> Result<Store, Refusal> {
         if let Some(tasks) = &self.tasks {
             return Ok(Store::folder(tasks.clone()));
         }
         crate::Company::serves_one()?;
         let config =
             Config::load(build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
-        let main = crate::Company::main_checkout_of(build)?;
-        Ok(Store::company(&main, &config.approvals, System::default()))
+        Ok(Store::company(&main?, &config.approvals, System::default()))
     }
 
     /// `home`'s ring lock, held until the returned lock goes.

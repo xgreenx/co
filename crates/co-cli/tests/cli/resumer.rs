@@ -91,6 +91,7 @@ impl Fake {
             folder: dir.root().join("wakes"),
             home: Home::at("/Users/someone"),
             build: Build::compiled(),
+            settings: None,
             servers: WakeServers::default(),
             env: vec![(OsString::from("PATH"), OsString::from(path))],
             deadline: WAKE_DEADLINE,
