@@ -486,6 +486,9 @@ fn the_fields_of_a_variant_and_each_alias_are_names_too() {
     let of_all = rule.replace("rename_all =", "rename_all_fields =");
     let most = gone(&of_all, "max_steps", "most", "jq .max-steps x\n");
     assert_eq!(most, ["max-steps gone: run.sh:1"]);
+    let camel = of_all.replace("kebab-case", "camelCase");
+    let most = gone(&camel, "max_steps", "most", "jq .maxSteps x\n");
+    assert_eq!(most, ["maxSteps gone: run.sh:1"]);
 
     let field = "#[derive(Deserialize)]\nstruct Rule {\n    #[serde(alias = \"old_one\", alias = \"old_two\")]\n    \
                  new_one: u32,\n}\n";
@@ -512,6 +515,41 @@ fn a_type_with_another_name_keeps_its_fields() {
     assert_eq!(
         Shop::told_of_more(old, &without, script),
         ["old_one gone: run.sh:2"]
+    );
+}
+
+/// Break: count the word of a variant whose commands stand in its place, for them or by itself.
+#[test]
+fn a_list_of_commands_may_stand_in_place_of_one() {
+    let old = "#[derive(Parser)]\n#[command(name = \"till\")]\nenum Till {\n    #[command(flatten)]\n    Night(Night),\n}\n\
+               #[derive(Subcommand)]\nenum Night {\n    ShutDown {\n        #[arg(long)]\n        dry_run: bool,\n    },\n}\n";
+    let script = "till shut-down --dry-run\ntill night\n";
+    assert_eq!(
+        Shop::told_of_more(old, &old.replace("dry_run", "trial"), script),
+        ["--dry-run gone: run.sh:1"]
+    );
+    assert_eq!(
+        Shop::told_of_more(old, &old.replace("Night(", "Late("), script),
+        [""; 0]
+    );
+}
+
+/// Break: take the type of another file, which the change leaves alone, for the one that it takes away.
+#[test]
+fn a_type_that_goes_is_not_the_one_of_its_name_elsewhere() {
+    let shop = Shop::new();
+    let at = CODE.find("#[derive(Deserialize)]").expect("the shelf");
+    write(shop.own.path(), "crates/shop/src/rows.rs", &CODE[at..]);
+    let base = commit(shop.own.path());
+    let shop = Shop { base, ..shop };
+    write(shop.own.path(), ARGS, &CODE[..at]);
+    let used = shop.found(&commit(shop.own.path()));
+    assert_eq!(
+        used.iter().map(Shop::line).collect::<Vec<_>>(),
+        [
+            both_set("row_below gone", 6, 2),
+            both_set("top-row gone", 5, 1)
+        ]
     );
 }
 
