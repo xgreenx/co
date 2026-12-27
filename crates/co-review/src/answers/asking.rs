@@ -474,7 +474,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let asked = match questions.owner_points() {
             Some(question) => {
                 let points = self.points_of(pr, &question.name)?;
-                AskedHere::pointed(asked, here, points)
+                AskedHere::placed(asked, here, &SetName::points(), points, true)
             }
             None => asked,
         };

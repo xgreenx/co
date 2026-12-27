@@ -35,7 +35,6 @@ use serde::{
 };
 
 use super::{
-    AskedHere,
     AskedLine,
     AskedPlace,
     AskedPoint,
@@ -137,43 +136,6 @@ trait Named {
 impl Named for FeatureName {
     fn named(&self, own: &str) -> String {
         format!("{}/{}", self.task(own), self.name)
-    }
-}
-
-impl AskedHere {
-    /// What a head is asked once `points`, those of the owner that its rows build now, stand among its places: `asked`,
-    /// else `here`, what it was asked before. A point stays where it was and takes its words as they are now; one no row
-    /// builds any more is asked no more. None where nothing is new.
-    pub(crate) fn pointed(
-        asked: Option<AskedHere>,
-        here: Option<&AskedHere>,
-        points: Vec<AskedPoint>,
-    ) -> Option<AskedHere> {
-        let is_new = asked.is_some();
-        // The answers that ended at this head ended with its first line; one given since stands.
-        let before = asked.or_else(|| {
-            here.map(|here| AskedHere {
-                lost: Vec::new(),
-                ..here.clone()
-            })
-        })?;
-        let mut points = points;
-        let mut kept = Vec::new();
-        for point in &before.points {
-            if point.set != SetName::points() {
-                kept.push(point.clone());
-                continue;
-            }
-            let same = |now: &AskedPoint| now.place.id() == point.place.id();
-            if let Some(at) = points.iter().position(same) {
-                kept.push(points.remove(at));
-            }
-        }
-        kept.extend(points);
-        (is_new || kept != before.points).then_some(AskedHere {
-            points: kept,
-            ..before
-        })
     }
 }
 

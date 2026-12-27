@@ -1209,21 +1209,6 @@ impl Task {
         self.pr_rows.get(pr).map_or_else(design, Vec::as_slice)
     }
 
-    /// The merged designs that the rows of `pr` came from, each once.
-    pub fn designs_behind(&self, pr: &impl NamesChange) -> Vec<&RowsDesigned> {
-        let mut behind: Vec<&RowsDesigned> = Vec::new();
-        for design in self
-            .work_in(pr)
-            .iter()
-            .filter_map(|row| self.designed.get(row))
-        {
-            if behind.iter().all(|one| one.url != design.url) {
-                behind.push(design);
-            }
-        }
-        behind
-    }
-
     /// Those of [`Task::rows_of`] whose work is in `pr`: none for a design.
     pub fn work_in(&self, pr: &impl NamesChange) -> &[String] {
         self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
