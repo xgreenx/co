@@ -1,5 +1,6 @@
 //! The drafts of a design: each member that a design calls hands in one of their own, or why they have none, before
-//! anybody sees another's. All go out in one message once the last is in, [`WITHIN`] after the call at the latest.
+//! anybody sees another's. All go out in one message once the last is in, [`WITHIN`] after the call at the latest, or
+//! after the end of a stop of the work or a hold of the request that came later.
 //!
 //! Each session runs as the same user of this machine, so that nobody reads the kept file rests on their honesty. What
 //! `co` holds is that it shows a draft to nobody before, and that nobody changes theirs after.
@@ -33,7 +34,11 @@ use co_messages::{
     answer::Answer,
     envelope::Asking,
     members::KeptStaff,
-    messages::record::Wake,
+    messages::{
+        record::Wake,
+        room::Room,
+    },
+    send::Secrets,
 };
 use co_store::{
     index::Index,
@@ -138,6 +143,14 @@ pub enum Handed {
     Nothing(DraftText),
 }
 
+impl Handed {
+    /// Its words.
+    fn text(&self) -> &str {
+        let (Handed::Draft(text) | Handed::Nothing(text)) = self;
+        &text.0
+    }
+}
+
 /// What one member handed in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
@@ -229,6 +242,11 @@ pub enum NotIn {
     /// The caller did already.
     #[error("yours for {0} is in, and nobody changes theirs")]
     Already(PullRequestRef),
+    /// Its text holds a credential, which is shown shortened.
+    #[error(
+        "the draft holds a credential ({0}): all who design read it, and `co` keeps it"
+    )]
+    Secret(String),
     /// The drafts went out.
     #[error(
         "the drafts of {0} went out at {1}: you say what yours holds in the review of the design"
@@ -246,6 +264,16 @@ pub struct DraftBox {
     board: CallBoard,
     /// Has the calls and the duty look again at each draft that came.
     news: CallNews,
+    /// What finds a credential in a draft, which refuses it.
+    secrets: Arc<dyn Secrets>,
+}
+
+/// Where the drafts of a design are.
+enum Drafts {
+    /// None goes out before this moment while one is missing.
+    Wait(Timestamp),
+    /// They go out.
+    Out(Sheet, Closed),
 }
 
 impl DraftBox {
@@ -258,6 +286,7 @@ impl DraftBox {
         staff: Arc<KeptStaff>,
         board: CallBoard,
         news: CallNews,
+        secrets: Arc<dyn Secrets>,
     ) -> Result<DraftBox, StateError> {
         let kept = StateFile::open_or_set_aside(path, |error| {
             tracing::error!(%error, "designdrafts: the drafts are set aside, and who wrote one is asked again");
@@ -267,6 +296,7 @@ impl DraftBox {
             staff,
             board,
             news,
+            secrets,
         })
     }
 
@@ -285,6 +315,9 @@ impl DraftBox {
         asking: &Asking,
         HandIn { pr, handed }: HandIn,
     ) -> Result<AreIn, Refusal> {
+        if let Some(found) = self.secrets.secret(handed.text()) {
+            return Err(NotIn::Secret(found).into());
+        }
         let by = asking.member.as_str();
         let called = self.staff.read(|index, roster| {
             let mut all = Called::all(index, roster).into_iter();
@@ -320,28 +353,27 @@ impl DraftBox {
         Ok(AreIn { have, of })
     }
 
-    /// The drafts of `design` if they go out: closed at `now` where all are in or its time is over, or closed before.
-    fn closed(
-        &self,
-        design: &Called,
-        now: Timestamp,
-    ) -> Result<Option<Sheet>, StateError> {
+    /// The drafts of `design`: they go out where all are in or its time is over at `now`, or where they were closed before.
+    fn closed(&self, design: &Called, now: Timestamp) -> Result<Drafts, StateError> {
         let mut kept = self.kept.lock().whole();
         let mut all = kept.state().clone();
         let sheet = all.entry(design.pr.clone()).or_default();
-        if sheet.closed.is_none() {
-            let missing = sheet.missing(&design.roles);
-            if !missing.is_empty() && now < design.ends() {
-                return Ok(None);
-            }
-            sheet.closed = Some(Closed {
-                at: now.into(),
-                missing,
-            });
+        if let Some(closed) = sheet.closed.clone() {
+            return Ok(Drafts::Out(sheet.clone(), closed));
         }
+        let missing = sheet.missing(&design.roles);
+        let ends = design.ends();
+        if !missing.is_empty() && now < ends {
+            return Ok(Drafts::Wait(ends));
+        }
+        let closed = Closed {
+            at: now.into(),
+            missing,
+        };
+        sheet.closed = Some(closed.clone());
         let sheet = sheet.clone();
         kept.save(&all)?;
-        Ok(Some(sheet))
+        Ok(Drafts::Out(sheet, closed))
     }
 }
 
@@ -364,7 +396,7 @@ struct Called {
     rows: Vec<String>,
     /// The roles that it calls.
     roles: Vec<String>,
-    /// Since when.
+    /// Since when they have their time: the call, or the end of a stop or a hold that came later.
     since: At,
     /// Who leads its task; none where nobody does.
     lead: Option<String>,
@@ -380,6 +412,11 @@ impl Called {
                 let Some(since) = task.design_called(pr) else {
                     continue;
                 };
+                let rows = task.rows_of(pr).to_vec();
+                let stops = roster.ended_holds.iter();
+                let ended = stops
+                    .filter(|stop| stop.holds_request(&task.id, &rows))
+                    .map(|stop| stop.ended);
                 let roles = task
                     .design_seats(pr)
                     .into_iter()
@@ -389,9 +426,9 @@ impl Called {
                 all.push(Called {
                     pr: pr.clone(),
                     task: task.id.clone(),
-                    rows: task.rows_of(pr).to_vec(),
+                    since: ended.fold(since, At::max),
+                    rows,
                     roles,
-                    since,
                     lead: task.standing_lead(roster).map(str::to_owned),
                 });
             }
@@ -511,6 +548,8 @@ impl fmt::Display for Sent<'_> {
 pub struct DesignDrafts {
     /// The drafts.
     pub drafts: Arc<DraftBox>,
+    /// Where the holds of the requests are kept.
+    pub room: Arc<Room>,
     /// When the next design's time is over, as the last pass found it.
     pub next: Option<Timestamp>,
 }
@@ -547,25 +586,32 @@ impl Duty for DesignDrafts {
                 .as_ref()
                 .is_some_and(|hold| hold.stops_reviews(&one.task, &one.rows, false))
         });
+        called.retain(|one| !told.0.contains(&one.pr.to_string()));
+        let holds: Vec<(bool, Option<At>)> = self.room.read(|mailroom| {
+            let of = |one: &Called| {
+                (
+                    !mailroom.pr_holds(&one.pr).is_empty(),
+                    mailroom.pr_let_go(&one.pr),
+                )
+            };
+            called.iter().map(of).collect()
+        });
         self.next = None;
         let mut tells = Vec::new();
-        for design in called {
-            let url = design.pr.to_string();
-            if told.0.contains(&url) {
-                continue;
-            }
-            let sheet = self.drafts.closed(&design, now)?;
-            match sheet
-                .as_ref()
-                .and_then(|sheet| Some((sheet, sheet.closed.as_ref()?)))
-            {
-                Some((sheet, closed)) => {
-                    tells.extend(design.tells(sheet, closed));
-                    told.0.insert(url);
+        for (mut design, (held, let_go)) in called.into_iter().zip(holds) {
+            design.since = let_go.map_or(design.since, |at| design.since.max(at));
+            let drafts = match held {
+                // Its end wakes nobody, and the time that starts then is not over before the next look.
+                true => Drafts::Wait(now + WITHIN),
+                false => self.drafts.closed(&design, now)?,
+            };
+            match drafts {
+                Drafts::Out(sheet, closed) => {
+                    tells.extend(design.tells(&sheet, &closed));
+                    told.0.insert(design.pr.to_string());
                 }
-                None => {
-                    let ends = design.ends();
-                    self.next = Some(self.next.map_or(ends, |next| next.min(ends)));
+                Drafts::Wait(until) => {
+                    self.next = Some(self.next.map_or(until, |next| next.min(until)));
                 }
             }
         }

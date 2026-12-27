@@ -7,7 +7,14 @@ use co_fixtures::tasks::{
     URL,
     pull,
 };
-use co_messages::answer::Answer;
+use co_messages::{
+    answer::Answer,
+    messages::record::{
+        PrHold,
+        PrUnhold,
+        Record,
+    },
+};
 use co_store::roster::Change;
 use co_watch::{
     calls::CallNews,
@@ -76,6 +83,7 @@ impl Seats {
         self.desk.at(now);
         let mut duty = DesignDrafts {
             drafts: Arc::clone(&self.duty.drafts),
+            room: Arc::clone(&self.desk.room),
             next: None,
         };
         let Passed::Told(ids) = self.desk.duties.turn(&mut duty) else {
@@ -85,6 +93,14 @@ impl Seats {
         let mut sent: Vec<_> = sent.map(|sent| (sent.to.join(" "), sent.text)).collect();
         sent.sort();
         sent
+    }
+
+    /// The architect's draft alone goes out, 30 minutes after [`LET_GO`] and not before.
+    fn goes_out_after_let_go(&self) {
+        assert_eq!(self.sent("2026-12-20T12:29:00Z"), []);
+        let sent = self.sent("2026-12-20T12:30:00Z");
+        let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
+        assert_eq!(to, [ARCHITECT, LEAD]);
     }
 
     /// The daemon starts anew over what it kept.
@@ -102,6 +118,8 @@ const CALLED: &str = "2026-12-20T10:00:00Z";
 const SOON: &str = "2026-12-20T10:05:00Z";
 const BEFORE_THE_END: &str = "2026-12-20T10:29:00Z";
 const AT_THE_END: &str = "2026-12-20T10:30:00Z";
+/// When a stop or a hold ends that began before the end.
+const LET_GO: &str = "2026-12-20T12:00:00Z";
 
 /// Breaks: take a draft from a member who has no seat of the design; take a second one, or one after the others went out;
 /// or answer with more than how many are in.
@@ -213,9 +231,10 @@ fn a_role_hands_in_one_draft_whoever_has_its_seat() {
     );
 }
 
-/// Breaks: send the drafts of a design whose row a stop holds; or lose them, and nobody hears once it ends.
+/// Breaks: send the drafts of a design whose row a stop holds; lose them, and nobody hears once it ends; or count the time
+/// of the stop, and the drafts are closed before anybody could hand one in.
 #[test]
-fn a_stop_of_its_row_keeps_the_drafts_until_it_ends() {
+fn a_stop_of_its_row_ends_before_its_time_begins() {
     let seats = Seats::designing(CALLED);
     seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
     let at = SOON.parse::<jiff::Timestamp>().unwrap().into();
@@ -229,16 +248,76 @@ fn a_stop_of_its_row_keeps_the_drafts_until_it_ends() {
     assert_eq!(seats.sent(AT_THE_END), []);
 
     let lifted = Change::Lifted {
-        at,
+        at: LET_GO.parse::<jiff::Timestamp>().unwrap().into(),
         entry: "u-2".into(),
         words: "go on".into(),
         stops: None,
     };
     seats.desk.roster(lifted, "staff lift");
-    let sent = seats.sent("2026-12-20T10:45:00Z");
+    seats.goes_out_after_let_go();
+}
 
-    let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
-    assert_eq!(to, [ARCHITECT, LEAD]);
+/// The same of a request that a member holds.
+#[test]
+fn a_hold_of_its_request_ends_before_its_time_begins() {
+    let seats = Seats::designing(CALLED);
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    let hold = PrHold {
+        pr: pull(URL),
+        by: LEAD.into(),
+        at: SOON.parse::<jiff::Timestamp>().unwrap().into(),
+        reason: "The goal is wrong.".into(),
+        finder: None,
+    };
+    seats.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
+    assert_eq!(seats.sent(AT_THE_END), []);
+
+    let end = PrUnhold {
+        pr: pull(URL),
+        holder: LEAD.into(),
+        finder: None,
+        yes: None,
+        by: LEAD.into(),
+        at: LET_GO.parse::<jiff::Timestamp>().unwrap().into(),
+    };
+    seats.desk.room.add(vec![Record::PrUnheld(end)]).unwrap();
+    seats.goes_out_after_let_go();
+}
+
+/// Break: keep a draft, or a reason for none, that holds a credential.
+#[test]
+fn a_draft_with_a_credential_is_refused() {
+    let seats = Seats::designing(CALLED);
+    let words = "The password is hunter2.";
+    let why = Handed::Nothing(words.to_owned().try_into().unwrap());
+    for handed in [draft(words), why] {
+        let refused = seats.hand_in(ARCHITECT, handed).unwrap_err();
+        assert!(refused.contains("holds a credential"), "{refused}");
+        assert!(!refused.contains("hunter2"), "{refused}");
+    }
+    assert_eq!(
+        seats.hand_in(ARCHITECT, draft(OURS)).unwrap(),
+        "1 of 2 are in"
+    );
+}
+
+/// Break: ask the lead for a second draft alone, and nobody writes a design whose drafts are all by others.
+#[test]
+fn the_lead_names_who_writes_where_no_architect_drafted() {
+    let mut seats = Seats::called_for(CALLED);
+    seats.calls_designer("team-lead");
+    seats.turn();
+    for (member, text) in [(FIRST, OURS), (LEAD, THEIRS)] {
+        seats.take(member, Some(URL)).unwrap();
+        seats.hand_in(member, draft(text)).unwrap();
+    }
+
+    let sent = seats.sent(AT_THE_END);
+
+    let asks = |(to, text): &&(String, String)| {
+        to == LEAD && text.contains("Who writes the design")
+    };
+    assert_eq!(sent.iter().filter(asks).count(), 1, "{sent:?}");
 }
 
 /// Breaks: count a reason as a draft, and nobody is asked who writes the design; or send the reason to nobody.

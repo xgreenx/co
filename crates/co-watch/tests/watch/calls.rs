@@ -272,6 +272,7 @@ impl Seats {
             Arc::clone(staff),
             board.clone(),
             news.clone(),
+            Arc::new(Password),
         )
         .unwrap()
     }
@@ -397,14 +398,19 @@ impl Seats {
     /// The request is the design of a row, which calls an architect and a developer.
     pub(crate) fn calls_designers(&self) {
         for role in ["architect", "developer"] {
-            let seat = PrTagged {
-                url: pull(URL).into(),
-                importance: format!("design:{role}"),
-                groups: vec![vec![role.to_owned()]],
-                holds: ScopePlaces::default(),
-            };
-            self.write(LEAD, seat);
+            self.calls_designer(role);
         }
+    }
+
+    /// The design calls `role` too.
+    pub(crate) fn calls_designer(&self, role: &str) {
+        let seat = PrTagged {
+            url: pull(URL).into(),
+            importance: format!("design:{role}"),
+            groups: vec![vec![role.to_owned()]],
+            holds: ScopePlaces::default(),
+        };
+        self.write(LEAD, seat);
     }
 
     /// What gives the seats.

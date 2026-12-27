@@ -293,6 +293,7 @@ impl<'d> Common<'d> {
             Arc::clone(&staff),
             board.clone(),
             calls.clone(),
+            Arc::new(daemon.settings.clone()),
         )?;
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),

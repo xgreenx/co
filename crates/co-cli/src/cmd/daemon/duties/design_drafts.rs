@@ -9,6 +9,11 @@ impl Starting<'_> {
     /// Starts [`DesignDrafts`].
     pub(crate) fn design_drafts(&mut self) -> Result<(), Refusal> {
         let drafts = Arc::clone(&self.common.drafts);
-        self.start(DesignDrafts { drafts, next: None })
+        let room = Arc::clone(&self.common.room);
+        self.start(DesignDrafts {
+            drafts,
+            room,
+            next: None,
+        })
     }
 }
