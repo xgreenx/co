@@ -2155,9 +2155,10 @@ fn a_point_holds_the_owners_words_as_he_said_them() -> Outcome {
     );
     assert_eq!(
         refused(&mut records, "Talk=make it slow"),
-        Err(format!(
+        Err(
             "\"make it slow\" for `Talk` is not in the owner's words: copy them as he said them"
-        ))
+                .to_owned()
+        )
     );
     assert_eq!(
         refused(&mut records, "Talk=Make it fast."),
