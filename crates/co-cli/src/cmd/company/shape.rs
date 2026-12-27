@@ -164,7 +164,19 @@ impl Command for ShapeArgs {
                                 pr.head_sha.short_sha()
                             )));
                         }
-                        github.pr_files(url)?
+                        let base = pr.base_sha.as_ref().ok_or_else(|| {
+                            Refusal::new(format!(
+                                "GitHub tells no base commit of {url}: ask again."
+                            ))
+                        })?;
+                        let change =
+                            github.whole_compare(&url.repo, base, &pr.head_sha)?;
+                        if change.files.is_empty() {
+                            return Err(Refusal::new(format!(
+                                "{url} changes nothing beside its base."
+                            )));
+                        }
+                        change.files
                     }
                 };
                 let looked = match (&words, &ask.code) {
