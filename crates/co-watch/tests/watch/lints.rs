@@ -72,6 +72,7 @@ use co_watch::{
         LintAsk,
         Linter,
         Lints,
+        LintsServed,
         LintsTold,
     },
 };
@@ -194,6 +195,7 @@ impl Case {
             head: head.clone(),
             base: TRUNK.to_owned(),
             ours: true,
+            opener: "us".into(),
             draft: false,
         }]);
         head
@@ -269,8 +271,13 @@ impl Case {
             repo: REPO.parse().expect("a repository"),
             base: self.base.clone(),
             head: head.clone(),
+            pr: Some(URL.parse().expect("a pull request")),
         };
-        linter.serve(ask).expect("the lint reads it")
+        let served = LintsServed {
+            linter: linter.clone(),
+            reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
+        };
+        served.serve(ask).expect("the lint reads it")
     }
 
     /// What it refuses by the settings.
@@ -370,6 +377,36 @@ fn a_head_waits_for_its_build_and_tells_why_it_has_none() {
         !linted.waits && !linted.unbuilt,
         "nobody builds it: {linted:?}"
     );
+}
+
+/// Breaks: let a request wait for a build that no pass makes: one that no task links, or a stranger's; or end the wait while
+/// the requests are not known.
+#[test]
+fn a_head_that_nobody_builds_does_not_wait() {
+    let case = Case::new();
+    let head = case.push(NEXT.file, "pub fn next(row: &Row) {}\n");
+    let open = || case.open.0.lock().expect("the requests");
+    let known = open().clone().expect("the request");
+    let stranger_s = UnderReview {
+        ours: false,
+        ..known[0].clone()
+    };
+    for (requests, waits) in [
+        (Some(known), true),
+        (None, true),
+        (Some(vec![stranger_s]), false),
+        (Some(Vec::new()), false),
+    ] {
+        *open() = requests.clone();
+        let linted = case.says(&head);
+        assert_eq!(
+            (linted.waits, linted.unbuilt),
+            (waits, waits),
+            "{requests:?}: {linted:?}"
+        );
+        let unread = linted.unread().expect("a line");
+        assert_eq!(unread.contains("no open task links"), !waits, "{unread}");
+    }
 }
 
 /// Breaks: say nothing of a changed file that the compiler did not read; name one that is not there or was read; or refuse a

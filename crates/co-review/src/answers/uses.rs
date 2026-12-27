@@ -27,6 +27,7 @@ impl fmt::Display for ToldUses {
             too_many,
             not_known,
             read,
+            unseen,
             unread,
         } = &self.found;
         if let Some(why) = not_known {
@@ -34,6 +35,13 @@ impl fmt::Display for ToldUses {
                 f,
                 "nobody can tell who uses the names of {}: {why}.",
                 FileNames(read)
+            )?;
+        }
+        if !unseen.is_empty() {
+            writeln!(
+                f,
+                "nobody can tell who uses the names of {}: no crate that was compiled holds them.",
+                FileNames(unseen)
             )?;
         }
         if !unread.is_empty() {

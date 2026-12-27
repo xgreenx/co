@@ -271,6 +271,7 @@ impl Desk {
             mains: BTreeMap::new(),
             looked: BTreeMap::new(),
             waits: BTreeMap::new(),
+            stranger_waits: None,
         }
     }
 
@@ -281,6 +282,7 @@ impl Desk {
             head: head.clone(),
             base: "trunk".to_owned(),
             ours: true,
+            opener: "us".into(),
             draft: false,
         }
     }
@@ -289,6 +291,7 @@ impl Desk {
     fn stranger_s(&self, head: &Sha) -> UnderReview {
         UnderReview {
             ours: false,
+            opener: "stranger".into(),
             ..self.request(head)
         }
     }
@@ -723,7 +726,7 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
         places,
         [
             (Place::Main, Pace::AtLeisure),
-            (Place::Stranger(7), Pace::Awaited)
+            (Place::Stranger(7), Pace::AtLeisure)
         ]
     );
     let shelf = desk.shelf();
@@ -731,6 +734,130 @@ fn a_stranger_s_head_is_built_as_other_people_s() {
         [&shelf, &shelf.stranger_s(7)].map(|one| one.holds(&head).expect("a look"));
     assert_eq!(kept, [false, true]);
     assert!(desk.traces().holds(&head).expect("a look"));
+}
+
+/// Breaks: build a stranger's draft; build two of theirs in one pass, or before ours; let one author have more than three
+/// builds in a day; count them in memory alone, or after the build; or never forget them.
+#[test]
+fn the_builds_of_strangers_come_last_and_are_counted() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let heads: Vec<Sha> = (2..9).map(|n| Desk::head(&origin, n)).collect();
+    let by = |author: &str, number: u64, draft: bool| {
+        let head = &heads[usize::try_from(number).expect("small")];
+        origin.run(&[
+            "update-ref",
+            &format!("refs/pull/{number}/head"),
+            head.as_str(),
+        ]);
+        UnderReview {
+            pr: format!("https://github.com/o/r/pull/{number}")
+                .parse()
+                .expect("a request"),
+            opener: author.into(),
+            draft,
+            ..desk.stranger_s(head)
+        }
+    };
+    let ours = UnderReview {
+        ours: true,
+        ..by("us", 6, false)
+    };
+    let open = vec![
+        by("ann", 0, true),
+        by("ann", 1, false),
+        by("ann", 2, false),
+        by("ann", 3, false),
+        by("ann", 4, false),
+        by("bob", 5, false),
+        ours,
+    ];
+    let mut built = 0;
+    let mut pass = |minutes: u64| {
+        // The daemon starts again before each.
+        let mut duty = desk.duty(FakeGitHub::new(), &[]);
+        duty.reviewed = Arc::new(Open(open.clone()));
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        let places = desk.compiler.0.lock().expect("it").places.clone();
+        let new = places[built..].iter().map(|(place, _)| *place).collect();
+        built = places.len();
+        new
+    };
+    let passes: Vec<Vec<Place>> = [0, 1, 2, 3, 4, 1439, 1440].map(&mut pass).into();
+    assert_eq!(
+        passes,
+        [
+            vec![Place::Main, Place::Request(6), Place::Stranger(1)],
+            vec![Place::Stranger(5)],
+            vec![Place::Stranger(2)],
+            vec![Place::Stranger(3)],
+            vec![],
+            vec![],
+            vec![Place::Stranger(4)],
+        ]
+    );
+}
+
+/// Ten people have a request each. Break: count each author alone.
+#[test]
+fn many_strangers_get_eight_builds_a_day_together() {
+    let desk = Desk::new();
+    let (origin, _) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let head = Desk::head(&origin, 2);
+    let open = (10..20_u64).map(|number| {
+        origin.run(&[
+            "update-ref",
+            &format!("refs/pull/{number}/head"),
+            head.as_str(),
+        ]);
+        UnderReview {
+            pr: format!("https://github.com/o/r/pull/{number}")
+                .parse()
+                .expect("a request"),
+            opener: format!("person-{number}").as_str().into(),
+            ..desk.stranger_s(&head)
+        }
+    });
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(open.collect()));
+    for minutes in 0..12 {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+    }
+    // The first is main's.
+    assert_eq!(desk.compiler.asked().len(), 1 + 8);
+}
+
+/// Breaks: build a stranger's head beside the runs of the queue; never while some go on; or try it again after a failure that may pass.
+#[test]
+fn a_stranger_s_head_waits_an_hour_for_the_queue() {
+    let desk = Desk::new();
+    let (origin, first) = desk.main_of("o/r");
+    desk.project(&["o/r"]);
+    let index = Index::read(Desk::index(&first, "").as_bytes()).expect("an index");
+    desk.shelf().keep(&index, None).expect("kept");
+    let head = Desk::head(&origin, 2);
+    desk.compiler.set(|given| {
+        given.busy = true;
+        given.refuses = Some("the disk is full".to_owned());
+        given.may_pass = true;
+    });
+    let mut duty = desk.duty(FakeGitHub::new(), &[]);
+    duty.reviewed = Arc::new(Open(vec![desk.stranger_s(&head)]));
+    for (minutes, asked) in [(0, 0), (59, 0), (60, 1), (61, 1)] {
+        duty.pass(&mut KeepsNothing, Desk::at(minutes))
+            .expect("a pass");
+        assert_eq!(desk.compiler.asked().len(), asked, "after {minutes}");
+    }
+    desk.compiler.set(|given| given.busy = false);
+    duty.pass(&mut KeepsNothing, Desk::at(3 * 24 * 60))
+        .expect("a pass");
+    assert_eq!(desk.compiler.asked().len(), 1, "it is tried once");
+    let why = desk.shelf().stranger_s(7).why(&head).expect("a look");
+    assert_eq!(why, Some(Why::Hindered("the disk is full".to_owned())));
 }
 
 /// The branch begins at a commit of another branch. Breaks: build that as one of main; or compare the head with nothing.
@@ -778,6 +905,7 @@ fn a_repository_that_does_not_come_keeps_no_other_back() {
         head: Desk::commit("b"),
         base: "trunk".to_owned(),
         ours: true,
+        opener: "us".into(),
         draft: false,
     };
     let mut duty = CallersIndex {

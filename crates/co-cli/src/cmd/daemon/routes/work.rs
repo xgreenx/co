@@ -20,6 +20,7 @@ use co_review::{
 };
 use co_watch::{
     alsochanged::AlsoChangedRoute,
+    callersindex::Reviewed,
     conflicts::given::{
         GivenRoute,
         Givens,
@@ -31,6 +32,7 @@ use co_watch::{
         ThroughRoute,
     },
     duty::Records,
+    lints::LintsServed,
     next::{
         NextRoute,
         Nexts,
@@ -170,7 +172,10 @@ impl Common<'_> {
                 self.crowd.clone(),
                 identify.clone(),
             )),
-            Arc::new(self.daemon.linter.clone()),
+            Arc::new(LintsServed {
+                linter: self.daemon.linter.clone(),
+                reviewed: Arc::clone(&self.standings) as Arc<dyn Reviewed>,
+            }),
             Arc::new(Served::<ApartRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),

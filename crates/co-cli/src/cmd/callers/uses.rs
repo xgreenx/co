@@ -120,6 +120,7 @@ impl UsesArgs {
             too_many,
             read,
             not_known,
+            unseen,
             unread,
         } = neighbours.uses(
             &shelf,
@@ -130,6 +131,7 @@ impl UsesArgs {
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
         let mut text = String::new();
         match &not_known {
+            _ if read.is_empty() && !unseen.is_empty() => {}
             _ if read.is_empty() => text.push_str(
                 "Read: nothing, since the change touches no Rust code but tests.\n",
             ),
@@ -148,6 +150,13 @@ impl UsesArgs {
                 );
             }
         }
+        if !unseen.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not read: {}. No crate that was compiled holds them, so co can't tell what uses their names.",
+                FileNames(&unseen)
+            );
+        }
         if !unread.is_empty() {
             let _ = writeln!(
                 text,
@@ -160,7 +169,11 @@ impl UsesArgs {
                 text,
                 "Not looked for: {names} of the change, which are too many."
             );
-        } else if used.is_empty() && !read.is_empty() && not_known.is_none() {
+        } else if used.is_empty()
+            && !read.is_empty()
+            && not_known.is_none()
+            && unseen.is_empty()
+        {
             text.push_str(
                 "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",
             );

@@ -302,7 +302,7 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
 }
 
 /// Breaks: tell of an altered name before one that is gone; leave out where it is used, or how many are not told; keep it
-/// back that no command is looked for; or tell the author again beside its answers.
+/// back that no command is looked for, or that the compiler never saw a file; or tell the author again beside its answers.
 #[test]
 fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     let case = Case::of_ways()?;
@@ -335,6 +335,12 @@ fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1\n";
     assert_eq!(case.follow(&fields, None)?, format!("{untold}{told}{foo}"));
     assert_eq!(case.follow(&names(Vec::new(), None), None)?, "");
+    let unseen = Names(Found {
+        unseen: vec!["tool/a.rs".to_owned()],
+        ..Found::default()
+    });
+    let untold = "nobody can tell who uses the names of \"tool/a.rs\": no crate that was compiled holds them.\n";
+    assert_eq!(case.follow(&unseen, None)?, untold);
     Ok(())
 }
 

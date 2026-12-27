@@ -532,6 +532,39 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     Ok(())
 }
 
+/// Breaks: tell a file that no compiler saw for read; say that nobody uses a name of the change all the same; or ask for the
+/// file on both sides, where one was added or went.
+#[test]
+fn a_file_that_the_compiler_never_saw_is_told_as_not_read() -> Outcome {
+    let world = World::new()?;
+    let clone = world.folder.path().join("station");
+    clone.run(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/acme-labs/indexer.git",
+    ]);
+    clone.run(&["update-ref", "refs/remotes/origin/main", &world.base]);
+    fs::write(clone.join("src/aside.rs"), "struct Aside;\n")?;
+    fs::write(clone.join("src/new.rs"), "struct New;\n")?;
+    let head = clone.commit_all("two files");
+    let shelf = Shelf::of(&world.state()?, &"acme-labs/indexer".parse()?);
+    for (commit, files) in [(&world.base, "[]"), (&head, r#"["src/new.rs"]"#)] {
+        let index =
+            format!(r#"{{"commit":"{commit}","items":[],"shapes":[],"files":{files}}}"#);
+        shelf.keep(&Index::read(index.as_bytes())?, None)?;
+    }
+    let told = world.co(&["uses"])?;
+    let read = "Read: the names in \"src/new.rs\", the Rust code that the change touches, tests aside.\n";
+    let unseen = "Not read: \"src/aside.rs\". No crate that was compiled holds them, so co can't tell what uses their names.\n";
+    assert!(
+        told.stdout.starts_with(&format!("{read}{unseen}")),
+        "{told}"
+    );
+    assert!(!told.stdout.contains("No script"), "{told}");
+    Ok(())
+}
+
 /// Breaks: count a change from `main` in a repository that calls its main branch otherwise; or go by the branch that the
 /// clone was told of once it is gone.
 #[test]

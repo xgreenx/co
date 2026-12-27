@@ -89,6 +89,8 @@ pub use self::contracts::{
 const EVERY: Duration = Duration::from_secs(60);
 /// What is said of the lints of Rust while a head waits for its build.
 const NOT_YET: &str = "the lints of Rust have not looked yet: the head waits for its build, which takes a minute or two";
+/// What is said of them where a head waits for a build that no pass makes.
+const NOBODY: &str = "no open task links the request, or it is a stranger's, so its head has no build that they wait for";
 /// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
 const MOST: u64 = 64 * 1024 * 1024;
 
@@ -143,12 +145,12 @@ pub enum LintError {
 }
 
 impl Linter {
-    /// What the lints say of the change of `repo` from where `head` left `base`.
+    /// What the lints say of the change of `repo` from where `head` left `base`, whose build is to come where it `is_built`.
     pub fn linted(
         &self,
         repo: &Repo,
-        base: &Sha,
-        head: &Sha,
+        (base, head): (&Sha, &Sha),
+        is_built: bool,
     ) -> Result<Linted, LintError> {
         let rules = LintRules::of(&self.build)?;
         self.copies
@@ -174,16 +176,21 @@ impl Linter {
                     head: head.clone(),
                 };
                 let shelf = Shelf::of(&self.state, repo);
-                Linter::in_rust((&shelf, &rules), &asked, &touched, &mut linted);
+                Linter::in_rust(
+                    (&shelf, &rules, is_built),
+                    &asked,
+                    &touched,
+                    &mut linted,
+                );
                 Ok(linted)
             })?
     }
 
     /// Adds to `linted` what `asked`, a change to the files `touched`, brings by the lints of Rust that run by `rules`: the
-    /// indexes on `shelf` tell. While its head waits for its build they have not looked; one that will never have an index
-    /// holds nothing up. A change without Rust brings nothing.
+    /// indexes on `shelf` tell. While its head waits for its build they have not looked; one that will never have an index, or
+    /// has none and is not built, holds nothing up. A change without Rust brings nothing.
     pub fn in_rust(
-        (shelf, rules): (&Shelf, &LintRules),
+        (shelf, rules, is_built): (&Shelf, &LintRules, bool),
         asked: &Asked<'_>,
         touched: &BTreeSet<&str>,
         linted: &mut Linted,
@@ -193,7 +200,12 @@ impl Linter {
         {
             return;
         }
-        let brought = shelf.brings(asked, touched, &System::default());
+        let brought = match shelf.brings(asked, touched, &System::default()) {
+            Ok(Brought::NotYet(None)) if !is_built => {
+                Ok(Brought::Never(NOBODY.to_owned()))
+            }
+            brought => brought,
+        };
         let finds = match brought {
             Ok(Brought::Looked { finds, unread }) => {
                 if !unread.is_empty() {
@@ -344,6 +356,9 @@ pub struct LintAsk {
     pub base: Sha,
     /// The request's head.
     pub head: Sha,
+    /// The request; none from a version that did not name it.
+    #[serde(default)]
+    pub pr: Option<PullRequestRef>,
 }
 
 impl LintAsk {
@@ -354,6 +369,7 @@ impl LintAsk {
             repo: pr.reference.repo.clone(),
             base,
             head: pr.head_sha.clone(),
+            pr: Some(pr.reference.clone()),
         })
     }
 }
@@ -368,12 +384,31 @@ impl Route for LintRoute {
     const WRITES: bool = false;
 }
 
-impl Serves for Linter {
+/// Answers [`LintRoute`].
+pub struct LintsServed {
+    /// Reads the change.
+    pub linter: Linter,
+    /// Tells the requests under review, whose heads are built.
+    pub reviewed: Arc<dyn Reviewed>,
+}
+
+impl LintsServed {
+    /// Whether the head of `pr` is built: it is under review and no stranger's. While that is not known it may be.
+    fn builds(&self, pr: &PullRequestRef) -> bool {
+        self.reviewed
+            .under_review(&pr.repo)
+            .is_none_or(|open| open.iter().any(|one| one.pr == *pr && one.ours))
+    }
+}
+
+impl Serves for LintsServed {
     type Route = LintRoute;
     type Error = LintError;
 
     fn serve(&self, ask: LintAsk) -> Result<Linted, LintError> {
-        self.linted(&ask.repo, &ask.base, &ask.head)
+        let is_built = ask.pr.as_ref().is_none_or(|pr| self.builds(pr));
+        self.linter
+            .linted(&ask.repo, (&ask.base, &ask.head), is_built)
     }
 }
 
@@ -445,9 +480,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
                 self.unread = true;
                 continue;
             };
-            let linted =
-                self.linter
-                    .linted(&request.pr.repo, &tips.base.tip, &request.head);
+            let linted = self.linter.linted(
+                &request.pr.repo,
+                (&tips.base.tip, &request.head),
+                true,
+            );
             let linted = match linted {
                 Ok(linted) if !linted.waits => linted,
                 Ok(_) => {

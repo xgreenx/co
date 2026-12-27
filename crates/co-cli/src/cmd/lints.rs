@@ -160,7 +160,7 @@ impl LintsHere for Whole {
                 base: start,
                 head,
             };
-            Linter::in_rust((shelf, rules), &asked, &touched, &mut linted);
+            Linter::in_rust((shelf, rules, true), &asked, &touched, &mut linted);
             Ok::<Linted, String>(linted)
         })();
         match read.map(|linted| linted.held(rules).to_string()) {

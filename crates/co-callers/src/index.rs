@@ -196,6 +196,11 @@ impl EachText for Vec<Given> {
 }
 
 impl Index {
+    /// Whether the compiler did not read `file`; not where the index does not tell.
+    pub(crate) fn lacks(&self, file: &str) -> bool {
+        self.files.as_ref().is_some_and(|read| !read.contains(file))
+    }
+
     /// The index with each name cut: other people wrote them, and members read them in a question.
     pub(crate) fn cut(mut self) -> Index {
         let cut = |mut name: String| {

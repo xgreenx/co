@@ -116,6 +116,8 @@ pub struct Found {
     pub read: Vec<String>,
     /// Why the names in those are not known, in a clause; none where they are.
     pub not_known: Option<String>,
+    /// The others of those, which the compiler saw neither before the change nor after it.
+    pub unseen: Vec<String>,
     /// The files of code in another language that the change touches, tests aside: what uses their names nobody can
     /// tell.
     pub unread: Vec<String>,
@@ -173,6 +175,7 @@ impl Found {
         too_many: Some(TooManyNames::All),
         read: Vec::new(),
         not_known: None,
+        unseen: Vec::new(),
         unread: Vec::new(),
     };
 }
@@ -266,8 +269,15 @@ impl Uses<'_> {
             runner,
         };
         let (changed, unread) = self.changed(own)?;
+        let (unseen, changed): (Vec<_>, Vec<_>) = match read {
+            Read::Compiled { before, after } => changed
+                .into_iter()
+                .partition(|file| before.lacks(file) && after.lacks(file)),
+            Read::Not(_) => (Vec::new(), changed),
+        };
         let files = |found: Found| Found {
             read: changed.clone(),
+            unseen,
             unread,
             ..found
         };
