@@ -47,6 +47,7 @@ mod next;
 mod notesources;
 mod notices;
 mod offers;
+mod oldsettings;
 mod openers;
 mod opening;
 mod overtime;

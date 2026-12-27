@@ -137,7 +137,9 @@ impl Index {
         let scripts = documents.iter().any(is_script);
         // An index without a file was read from code too.
         let others = !scripts || !documents.iter().all(is_script);
-        let mut index = Index::build(commit, documents, None, &texts, &rules);
+        let code = Code::of(documents, None, &texts);
+        let items = Items::of(&code).with_entries(&rules);
+        let mut index = Index::new(commit, items.items);
         let gaps = [
             (
                 scripts,
@@ -182,13 +184,11 @@ impl Index {
         let crates = Crates::of(&compiled.facts, &compiled.packages);
         let joined = Joined::of(&compiled.facts, &crates);
         let known = Known::of(compiled, &crates);
-        let mut index = Index::build(
-            commit,
-            joined.documents(),
-            Some(&known),
-            &Texts::default(),
-            &rules,
-        );
+        let texts = Texts::default();
+        let code = Code::of(joined.documents(), Some(&known), &texts);
+        let items = Items::of(&code).with_entries(&rules);
+        let served = items.served();
+        let mut index = Index::new(commit, items.items);
         index
             .items
             .extend(compiled.left_out().into_iter().map(|(item, test)| Item {
@@ -206,7 +206,7 @@ impl Index {
                 tested: false,
                 callers: Vec::new(),
             }));
-        index.lints = Some(Lints::of(&compiled.facts, &crates, &index.items));
+        index.lints = Some(Lints::of(&compiled.facts, &crates, &index.items, &served));
         index.outside = Some(compiled.outside.clone());
         index.shapes = Some(compiled.shapes());
         let files = compiled.facts.values().flatten();
@@ -243,18 +243,10 @@ impl Index {
         })
     }
 
-    fn build(
-        commit: Sha,
-        documents: Vec<Document<'_>>,
-        known: Option<&Known<'_>>,
-        texts: &Texts,
-        rules: &Rules,
-    ) -> Index {
-        let code = Code::of(documents, known, texts);
-        let items = Items::of(&code).with_entries(rules);
+    fn new(commit: Sha, items: Vec<Item>) -> Index {
         Index {
             commit,
-            items: items.items,
+            items,
             files: None,
             gaps: Vec::new(),
             unread: BTreeMap::new(),
@@ -468,6 +460,15 @@ impl<'s> Code<'s> {
 
 /// A type by its package and its bare name, as an `impl` tells it.
 type Type<'s> = (&'s str, &'s str);
+
+/// The packages that others use.
+#[derive(Default)]
+struct Uses<'s> {
+    /// Those that the code of each package uses outside its tests.
+    code: BTreeMap<&'s str, BTreeSet<&'s str>>,
+    /// Those that a test of another package uses.
+    tests: BTreeSet<&'s str>,
+}
 
 /// The items of an index in the making.
 pub(crate) struct Items<'c, 's> {
@@ -847,36 +848,60 @@ impl<'c, 's> Items<'c, 's> {
     /// The packages that hold a program of the repository, or that one of these uses, and those that others use in their
     /// tests alone.
     pub(crate) fn used_packages(&self) -> BTreeSet<&'s str> {
-        let package = |item: u32| self.symbol(item).map(|symbol| symbol.package);
-        let mut uses: BTreeMap<&str, BTreeSet<&'s str>> = BTreeMap::new();
-        let mut tests_use: BTreeSet<&'s str> = BTreeSet::new();
-        for (number, item) in self.numbers().zip(&self.items) {
-            for call in &item.callers {
-                if let (Some(of), Some(by)) = (package(number), package(call.by))
-                    && of != by
-                {
-                    match self.is_test(call.by) {
-                        true => tests_use.insert(of),
-                        false => uses.entry(by).or_default().insert(of),
-                    };
-                }
-            }
-        }
-        let programs = self.numbers().filter(|number| self.is_main(*number));
-        let mut open: Vec<&'s str> = programs.filter_map(package).collect();
-        let mut used = BTreeSet::new();
-        while let Some(package) = open.pop() {
-            if used.insert(package) {
-                open.extend(uses.get(package).into_iter().flatten());
-            }
-        }
-        let elsewhere: BTreeSet<&str> = uses.into_values().flatten().collect();
+        let uses = self.uses(|_| true);
+        let mut used = self.serving(&uses.code);
+        let elsewhere: BTreeSet<&str> = uses.code.into_values().flatten().collect();
         used.extend(
-            tests_use
+            uses.tests
                 .into_iter()
                 .filter(|package| !elsewhere.contains(package)),
         );
         used
+    }
+
+    /// Which items stand in a package that holds a program of the repository, or that one of these uses. A call by a trait
+    /// counts for none: it may mean another type, and so leads to the stand-ins of tests.
+    fn served(&self) -> Vec<bool> {
+        let serving = self.serving(&self.uses(|how| how != How::Trait).code);
+        let served = self.numbers().map(|number| {
+            self.symbol(number)
+                .is_some_and(|symbol| serving.contains(symbol.package))
+        });
+        served.collect()
+    }
+
+    /// The packages that hold a program, and those that they use by `uses`, themselves or through others.
+    fn serving(&self, uses: &BTreeMap<&'s str, BTreeSet<&'s str>>) -> BTreeSet<&'s str> {
+        let programs = self.numbers().filter(|number| self.is_main(*number));
+        let mut open: Vec<&'s str> = programs
+            .filter_map(|number| Some(self.symbol(number)?.package))
+            .collect();
+        let mut serving = BTreeSet::new();
+        while let Some(package) = open.pop() {
+            if serving.insert(package) {
+                open.extend(uses.get(package).into_iter().flatten());
+            }
+        }
+        serving
+    }
+
+    /// The packages that others use, by the calls whose form `counts`.
+    fn uses(&self, counts: impl Fn(How) -> bool) -> Uses<'s> {
+        let package = |item: u32| self.symbol(item).map(|symbol| symbol.package);
+        let mut uses = Uses::default();
+        for (number, item) in self.numbers().zip(&self.items) {
+            for call in item.callers.iter().filter(|call| counts(call.how)) {
+                if let (Some(of), Some(by)) = (package(number), package(call.by))
+                    && of != by
+                {
+                    match self.is_test(call.by) {
+                        true => uses.tests.insert(of),
+                        false => uses.code.entry(by).or_default().insert(of),
+                    };
+                }
+            }
+        }
+        uses
     }
 
     fn is_test(&self, item: u32) -> bool {

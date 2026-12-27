@@ -73,11 +73,13 @@ impl Index {
 }
 
 impl Lints {
-    /// Those of a repository's crates, whose joined `items` tell who calls each.
+    /// Those of a repository's crates, whose joined `items` tell who calls each and stand in the packages of a program where
+    /// `served` says so.
     pub(crate) fn of(
         crates: &BTreeMap<Target, Vec<Facts>>,
         known: &Crates<'_>,
         items: &[Item],
+        served: &[bool],
     ) -> Lints {
         let all = || crates.values().flatten();
         let handed: HashSet<(&str, u32)> = all()
@@ -108,7 +110,7 @@ impl Lints {
             finds,
             stored: stored.into_iter().cloned().collect(),
             copies: Copied::among(&runs.into_iter().collect::<Vec<_>>()),
-            uncalled: Uncalled::among(items, &handed),
+            uncalled: Uncalled::among(items, served, &handed),
         }
     }
 
