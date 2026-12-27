@@ -2439,6 +2439,35 @@ fn a_build_that_takes_too_long_is_cut_off_in_words() {
     assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
 }
 
+/// The daemon reads docs/org.md by a path that goes up from the settings. Breaks: ask git for that path as it is, and every
+/// merge restarts the daemon; or wait for a build where the daemon goes on.
+#[test]
+fn a_merge_that_changes_nothing_the_daemon_read_leaves_it_and_its_build_alone() {
+    let checkout = Checkout::open();
+    checkout.reading(Job::Daemon, &["build/../docs/org.md"]);
+    let docs = checkout.root.join("docs");
+    fs::create_dir(&docs).expect("docs");
+    let merge = |file: &str, text: &str| {
+        fs::write(docs.join(file), text).expect("a file");
+        checkout.root.commit_paths(&["docs"], text);
+        checkout.merged();
+    };
+    merge("org.md", "one");
+    checkout.update(&[("LOADED", "1")]);
+    let kicks = checkout.kicks().len();
+    let (begun, _) = checkout.indexes();
+
+    merge("flow.md", "two");
+    let ran = checkout.update(&[("LOADED", "1")]);
+    drop(begun);
+    assert_eq!(ran.out, "");
+    assert_eq!(checkout.kicks().len(), kicks);
+
+    merge("org.md", "three");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(checkout.kicks()[kicks..], [Job::Daemon.kickstart()]);
+}
+
 /// Break: take a job that launchd does not have for one that failed to restart.
 #[test]
 fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stands() {

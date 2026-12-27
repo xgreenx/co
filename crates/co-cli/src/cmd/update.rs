@@ -685,15 +685,13 @@ impl Update<'_> {
     ) -> Option<Found> {
         let held = |rev: &str, path: &Path| {
             let path = path.strip_prefix(&self.checkout).ok()?.to_str()?;
-            let done = self
-                .git(&["cat-file", "-e", &format!("{rev}:{path}")])
-                .ok()?;
+            // A path that begins with `./` may go up again, as that of docs/org.md beside the settings does.
+            let held = format!("{rev}:./{path}");
+            let done = self.git(&["cat-file", "-e", &held]).ok()?;
             if !done.succeeded() {
                 return Some(None);
             }
-            self.printed(&["show", &format!("{rev}:{path}")])
-                .ok()
-                .map(Some)
+            self.printed(&["show", &held]).ok().map(Some)
         };
         match source {
             Source::Main => held(ORIGIN_MAIN, path).map(|text| found.of(text)),
