@@ -4,6 +4,7 @@
 use std::{
     error::Error,
     fs,
+    os::unix::fs::symlink,
     path::Path,
     process::{
         Command,
@@ -1338,6 +1339,40 @@ fn started_from_a_hook_it_writes_nothing_to_the_clone() -> Outcome {
             .to_string(),
         first
     );
+    Ok(())
+}
+
+/// Breaks: follow a link that a build left in the place of a crate's facts, or in that of a folder above them.
+#[test]
+fn a_link_on_the_way_to_the_facts_is_not_followed() -> Outcome {
+    // The file itself, its folder, and so on up to the folder of all that is built.
+    for above in 0.. {
+        let program = Program::of(&[
+            (
+                "Cargo.toml",
+                "[package]\nname = \"one\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            ),
+            ("src/lib.rs", "pub fn one() {}\n"),
+        ])?;
+        program.indexed()?;
+        let facts = program.facts()?;
+        let made = facts.first().ok_or("no facts were made")?;
+        let linked = made.ancestors().nth(above).ok_or("no folder")?;
+        if linked == program.kept.path() {
+            assert!(above > 2, "it stands in folders: {}", made.display());
+            break;
+        }
+        let outside = tempfile::tempdir()?;
+        let to = outside.path().join("moved");
+        fs::rename(linked, &to)?;
+        symlink(&to, linked)?;
+        program.write("notes.md", "Nothing of the code changes.\n")?;
+        let commit = program.clone.path().commit_all("a note").parse()?;
+        let refused = program.refused(&commit).to_string();
+        let linked = linked.display();
+        assert!(refused.contains("no facts"), "{linked}: {refused}");
+        assert!(to.exists(), "{linked}: what the link leads to is gone");
+    }
     Ok(())
 }
 

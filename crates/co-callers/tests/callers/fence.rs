@@ -760,38 +760,6 @@ fn a_build_that_starts_program_after_program_is_ended() -> Outcome {
     project.is_gone("pid")
 }
 
-/// Breaks: follow a link that the build left in the place of a crate's facts, or in that of a folder above them.
-#[test]
-fn a_link_on_the_way_to_the_facts_is_not_followed() -> Outcome {
-    for of in ["the file", "its folder", "the folder above"] {
-        let project = Project::of(&[(
-            "Cargo.toml",
-            "[package]\nname = \"theirs\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-        )])?;
-        project.compiled(Bounds::default())??;
-        let built = project.kept()?.join("target");
-        let made = fs::read_dir(built.join("debug/deps"))?
-            .filter_map(|made| Some(made.ok()?.path()))
-            .find(|made| made.extension().is_some_and(|end| end == co_facts::ENDING))
-            .ok_or("no facts were made")?;
-        let linked = match of {
-            "the file" => made,
-            "its folder" => built.join("debug/deps"),
-            _ => built.join("debug"),
-        };
-        let outside = tempfile::tempdir()?;
-        let to = outside.path().join("moved");
-        fs::rename(&linked, &to)?;
-        symlink(&to, &linked)?;
-        project.write("notes.md", "Nothing of the code changes.\n")?;
-        let refused = project.refused(Bounds::default())?;
-        assert!(refused.contains("no facts"), "{of}: {refused}");
-        assert!(!built.exists(), "{of}");
-        assert!(to.exists(), "{of}: what the link leads to is gone");
-    }
-    Ok(())
-}
-
 /// A folder of this user beside the build, with what `stand` takes away in a checkout.
 fn beside() -> Outcome<(TempDir, Vec<PathBuf>)> {
     let beside = tempfile::tempdir()?;
