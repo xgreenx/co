@@ -518,7 +518,7 @@ impl RealGh<'_> {
     }
 
     /// Why a member's call that opens a pull request with `text` does not run: it has a place that a lint
-    /// refuses, or its repository has as many ready or finished as it may have, and it goes into the nearest one. It runs
+    /// refuses, or its repository has as many ready as it may have, and it goes into the nearest one. It runs
     /// where that does not read, which standard error says.
     fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
         self.crowded(opening, text).unwrap_or_else(|why| {

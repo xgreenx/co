@@ -597,7 +597,7 @@ pub(crate) struct Places<'p> {
     pub(crate) most: usize,
     /// How many points the rows of one request have together, where several changes go into it.
     pub(crate) most_points: u32,
-    /// Those that are ready, or finished drafts.
+    /// Those that are ready.
     pub(crate) done: &'p [&'p OpenPull],
     pub(crate) now: Timestamp,
 }
@@ -619,9 +619,9 @@ impl Taken {
 }
 
 impl Places<'_> {
-    /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
-    /// for a while, whoever joins the line before it, and among the others whoever waits longer goes first. One that goes
-    /// into the request of another in line takes none. What mends the red main branch waits for the ready ones alone.
+    /// What takes them before the change `own` on `branch`: a draft has none, but whoever in `line` heard of one keeps
+    /// it for a while, whoever joins the line before it, and among the others whoever waits longer goes first. One that goes
+    /// into the request of another in line takes none.
     fn taken(
         &self,
         line: &[Finished],
@@ -629,7 +629,6 @@ impl Places<'_> {
         branch: Option<&str>,
     ) -> Taken {
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
-        let all = line;
         let line = line.iter().filter(|one| {
             one.repo == *self.repo
                 && (!one.follows() || is_own(one))
@@ -645,14 +644,8 @@ impl Places<'_> {
         let first = |(place, one): &(usize, &&Finished)| {
             !is_own(one) && (one.told.is_some() || !called && *place < at)
         };
-        let waits =
-            |pr: &PullRequestRef| all.iter().any(|one| one.own.as_ref() == Some(pr));
-        let mends = line.get(at).is_some_and(|one| one.mends.is_some());
-        let takes = |one: &&&OpenPull| {
-            Some(&one.pr) != own && !waits(&one.pr) && !(mends && one.draft)
-        };
         Taken {
-            done: self.done.iter().filter(takes).count(),
+            done: self.done.iter().filter(|one| Some(&one.pr) != own).count(),
             ahead: line.iter().enumerate().filter(first).count(),
         }
     }

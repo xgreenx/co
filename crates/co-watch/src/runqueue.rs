@@ -16,6 +16,7 @@ use co_github::{
     GitHubError,
     JobAttempt,
     RunEvent,
+    RunStatus,
 };
 use co_run::{
     Ci,
@@ -178,10 +179,11 @@ impl Said {
             return Ok(Said::Unseen);
         };
         for run in github.head_runs(repo, commit)? {
+            let completed = run.status == RunStatus::Completed;
             let attempts = github.job_attempts(repo, run.id)?;
             // Of the jobs that stand in for one another the last that had a machine ran the tests.
             let listing = hosted.jobs.iter().filter_map(|name| {
-                let tries = attempts.iter().filter(|job| job.name == *name);
+                let tries = attempts.iter().filter(|job| job.is(name));
                 tries.max_by_key(|job| job.attempt)
             });
             let run = RunRef {
@@ -192,11 +194,15 @@ impl Said {
             if let Some(tests) = listing.iter().rfind(|job| job.machine) {
                 return Said::listed(run, &[tests], &named, github);
             }
-            if listing.iter().any(|job| job.conclusion.is_none()) {
-                return Ok(Said::Going(run));
-            }
             if !listing.is_empty() {
-                return Ok(Said::Silent(run));
+                // Between two tries no job is under way, and GitHub does not list the next one yet.
+                let over =
+                    completed && listing.iter().all(|job| job.conclusion.is_some());
+                return Ok(if over {
+                    Said::Silent(run)
+                } else {
+                    Said::Going(run)
+                });
             }
         }
         Ok(Said::Unseen)

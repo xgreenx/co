@@ -202,6 +202,14 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
             r#"{{"v":1,"kind":"began","at":"{AT}","session":"local_{key}","conversation":"0b2f4c1e-0000-4000-8000-000000000001","empty":true}}"#
         )
     };
+    let rest = |by: &str| {
+        format!(
+            r#"{{"v":1,"kind":"rest","at":"{AT}","name":"dev-x","by":"{by}","why":"Its plan is used up."}}"#
+        )
+    };
+    let called = |by: &str| {
+        format!(r#"{{"v":1,"kind":"rest-end","at":"{AT}","name":"dev-x","by":"{by}"}}"#)
+    };
     let lines = [
         ("developer", "notes", moved("local_developer"), true),
         ("developer", "notes", moved("aud-9"), false),
@@ -217,6 +225,14 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         ("manager", "decisions", corrected, true),
         ("developer", "staff", hired.clone(), false),
         ("manager", "staff", hired, true),
+        ("team-lead", "staff", rest("team-lead"), true),
+        ("team-lead", "staff", called("team-lead"), true),
+        ("manager", "staff", rest("manager"), true),
+        ("manager", "staff", called("manager"), true),
+        ("team-lead", "staff", rest("aud-9"), false),
+        ("team-lead", "staff", called("aud-9"), false),
+        ("developer", "staff", rest("developer"), false),
+        ("developer", "staff", called("developer"), false),
         ("developer", "staff", began("developer"), true),
         ("developer", "staff", began("manager"), false),
         ("manager", "messages", again("manager"), false),

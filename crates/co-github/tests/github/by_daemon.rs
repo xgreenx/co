@@ -363,7 +363,6 @@ fn full() -> FakeGitHub {
             lines: 5,
             files: vec!["src/a.rs".to_owned()],
             commits: Vec::new(),
-            passed: Some(at()),
         }],
     );
     let place = ("acme/r".to_owned(), "a.md".to_owned(), HEAD.to_owned());
