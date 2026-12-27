@@ -10,6 +10,7 @@ use co_core::{
     At,
     DecisionId,
     MemberName,
+    PointId,
     PullRequestRef,
     QuestionId,
     REVIEWER,
@@ -24,7 +25,6 @@ use co_core::{
     },
 };
 use co_ledger::decisions::{
-    PointId,
     RowName,
     RowNameError,
 };

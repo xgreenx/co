@@ -36,6 +36,7 @@ mod lenient;
 mod okapi;
 mod orbit;
 mod pattern;
+mod point;
 mod pr_state;
 mod process;
 mod realpath;
@@ -209,6 +210,13 @@ pub use lenient::{
 };
 pub use okapi::Okapi;
 pub use orbit::Orbit;
+pub use point::{
+    Elsewhere,
+    Instead,
+    PointAnswer,
+    PointId,
+    PointIdError,
+};
 pub use pr_state::{
     PrState,
     PrStateError,
