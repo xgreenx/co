@@ -113,6 +113,7 @@ use co_messages::{
         Change,
         ChangeRoute,
         Reply,
+        Whom,
     },
     send::Sending,
     word::{
@@ -2249,6 +2250,7 @@ fn a_point_built_otherwise_is_asked_of_the_owner_with_what_was_said()
         proposed: "The menu stands on a screen.".to_owned(),
         why: "The printer is late.".to_owned(),
         request: Some(URL.parse()?),
+        told: vec![Whom::Role("architect".to_owned())],
     };
     let asks = |change: &Change| {
         Desk::ask::<ChangeRoute, _>(office.kitchen.questioning.clone(), DEVELOPER, change)

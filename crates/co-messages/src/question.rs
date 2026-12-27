@@ -211,6 +211,8 @@ pub struct Change {
     pub why: String,
     /// The request that builds it; none before any code.
     pub request: Option<PullRequestRef>,
+    /// Who hears his answer beside the asker and the task's lead.
+    pub told: Vec<Whom>,
 }
 
 /// Where a question is now.

@@ -57,6 +57,7 @@ use co_review::{
         Callers,
         GivenAnswers,
         NoCallers,
+        ToldAuthor,
         Weighed,
     },
     findings::Findings,
@@ -279,7 +280,7 @@ const REFUSING: Entry = Entry {
     ..SILENT
 };
 /// The author's answers for the first call.
-const ANSWERS: [Entry; 2] = [
+pub(crate) const ANSWERS: [Entry; 2] = [
     Entry {
         shown: Some("src/net.rs:3"),
         ..SILENT
@@ -290,7 +291,7 @@ const ANSWERS: [Entry; 2] = [
     },
 ];
 /// The reviewer's judgements of them.
-const HELD: [Entry; 2] = [
+pub(crate) const HELD: [Entry; 2] = [
     Entry {
         held: Some(true),
         ..SILENT
@@ -542,6 +543,16 @@ impl Case {
         answers: Option<&[Entry]>,
         all: bool,
     ) -> Outcome<String> {
+        Ok(self.author_told(key, answers, all)?.text)
+    }
+
+    /// All that it tells `key`.
+    pub(crate) fn author_told(
+        &self,
+        key: &str,
+        answers: Option<&[Entry]>,
+        all: bool,
+    ) -> Outcome<ToldAuthor> {
         let answers = answers
             .map(|answers| serde_json::to_string(&List { answers }))
             .transpose()?;
@@ -553,11 +564,12 @@ impl Case {
             callers: &NoCallers,
             linted: self.linted.as_ref(),
         };
-        Ok(self
-            .desk
-            .co(key)
-            .ask_author(&self.github, at, self.desk.answering(given.as_ref()), all)?
-            .text)
+        Ok(self.desk.co(key).ask_author(
+            &self.github,
+            at,
+            self.desk.answering(given.as_ref()),
+            all,
+        )?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.

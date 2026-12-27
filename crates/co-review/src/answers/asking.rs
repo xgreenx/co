@@ -69,9 +69,11 @@ use super::{
     RowBody,
     SetName,
     Standing,
+    StillAsks,
     ToldUses,
     Waiting,
     bonded::Sides,
+    changed::Put,
     given::Says,
     pointed::TaskPlan,
     traces::Reached,
@@ -125,6 +127,8 @@ pub struct ToldAuthor {
     pub text: String,
     /// The points of the owner that these answers say were changed, each with the new question that asks him.
     pub changed: Vec<ChangedPoint>,
+    /// The questions to him that no answer stands behind any more.
+    pub left: BTreeSet<StillAsks>,
 }
 
 /// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
@@ -682,7 +686,7 @@ impl Company<'_, Store> {
             }
             asked => asked?,
         };
-        let mut changed = Vec::new();
+        let mut put = Put::default();
         if let Some(Answering {
             answers: given,
             owner,
@@ -743,7 +747,7 @@ impl Company<'_, Store> {
             let stricter = given.stricter.as_ref();
             let stricter = stricter.map(|named| head.stricter(named)).transpose()?;
             // Asked last: the owner hears of no answer that is refused.
-            changed = self.put_to_owner(at, &head, owner, &mut answers)?;
+            put = self.put_to_owner(at, &head, owner, &mut answers)?;
             if let Some(stricter) = stricter {
                 self.log(at, stricter, "stricter")?;
             }
@@ -763,7 +767,8 @@ impl Company<'_, Store> {
         };
         Ok(ToldAuthor {
             text: asked.to_string(),
-            changed,
+            changed: put.changed,
+            left: put.left,
         })
     }
 

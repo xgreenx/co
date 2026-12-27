@@ -744,6 +744,9 @@ impl Post<'_, '_> {
         told: &ToldAuthor,
     ) -> Result<(), Refusal> {
         self.out.print(&told.text)?;
+        for left in &told.left {
+            self.out.print(format_args!("{left}\n"))?;
+        }
         if told.changed.is_empty() {
             return Ok(());
         }

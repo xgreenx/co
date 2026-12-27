@@ -112,6 +112,11 @@ impl OwnerPoint {
         Ok(number?)
     }
 
+    /// The owner's words that it answers.
+    pub(crate) fn words(&self) -> &str {
+        &self.said
+    }
+
     /// Its feature, `T-0001/Talk`.
     pub(crate) fn feature(&self) -> &str {
         &self.known.id.text
@@ -243,14 +248,16 @@ impl OwnerPoint {
 
 /// Who judges the answers about the points of a request of a task.
 pub(crate) trait PointJudge {
-    /// The role that judges the answers about points of `pr`, a merge of which needs a review of each of `groups` and of
-    /// those its tags ask for: the task's lead, or an architect where the lead wrote a row of `pr`, by the last split of
-    /// the plan that names it, or builds `pr`. Where that role has no seat, none.
+    /// The role that judges the answers about points of `pr`: the task's lead, or an architect where the lead wrote a row of
+    /// `pr`, by the last split of the plan that names it, or builds `pr`.
+    fn points_role(&self, pr: &PullRequestRef) -> &'static str;
+
+    /// That role where it has a seat: a merge of `pr` needs a review of each of `groups` and of those its tags ask for.
     fn point_judge(&self, pr: &PullRequestRef, groups: &[Group]) -> Option<&'static str>;
 }
 
 impl PointJudge for Task {
-    fn point_judge(&self, pr: &PullRequestRef, groups: &[Group]) -> Option<&'static str> {
+    fn points_role(&self, pr: &PullRequestRef) -> &'static str {
         let task = self;
         let lead = task.lead(&BTreeSet::new());
         let builds = lead.is_some() && task.prs.get(pr).map(String::as_str) == lead;
@@ -263,11 +270,15 @@ impl PointJudge for Task {
         };
         let wrote =
             lead.is_some() && task.rows_of(pr).iter().any(|row| writer(row) == lead);
-        let role = match builds || wrote {
+        match builds || wrote {
             true => ARCHITECT,
             false => TEAM_LEAD,
-        };
-        let mut seats = groups.iter().chain(task.tagged_groups(pr));
+        }
+    }
+
+    fn point_judge(&self, pr: &PullRequestRef, groups: &[Group]) -> Option<&'static str> {
+        let role = self.points_role(pr);
+        let mut seats = groups.iter().chain(self.tagged_groups(pr));
         let seated = seats.any(|group| group.iter().any(|one| one == role));
         seated.then_some(role)
     }

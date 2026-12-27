@@ -86,6 +86,7 @@ pub use changed::{
     Answering,
     AsksOwner,
     ChangedPoint,
+    StillAsks,
 };
 pub(crate) use given::Entry;
 pub use given::{
@@ -819,6 +820,20 @@ impl AnswerLog {
             }
             _ => None,
         })
+    }
+
+    /// Each question that put an answer to `question`, at any head, to the owner.
+    fn asked_about<'a>(
+        &'a self,
+        question: &'a Question,
+    ) -> impl Iterator<Item = QuestionId> + 'a {
+        let given = self.0.iter().filter_map(|row| match &row.body {
+            RowBody::Answered { answers } => Some(answers),
+            _ => None,
+        });
+        given
+            .flatten()
+            .filter_map(move |answer| answer.asked.filter(|_| answer.to == *question))
     }
 
     /// What the change was found to ask at `sha`; none where nobody asked there yet.
