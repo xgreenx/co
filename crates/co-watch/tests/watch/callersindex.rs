@@ -1164,17 +1164,26 @@ fn requests_due_together_come_from_each_repository_in_turn() {
 #[test]
 fn a_request_that_comes_during_a_build_goes_before_the_next_main_branch() {
     let two = Two::new();
+    let theirs = UnderReview {
+        ours: false,
+        draft: true,
+        ..two.ours.clone()
+    };
+    let comes = UnderReview {
+        ours: true,
+        draft: false,
+        ..two.draft.clone()
+    };
     let mut duty = two.desk.duty(FakeGitHub::new(), &[]);
-    let open = Open(vec![two.draft.clone(), two.ours.clone()]);
     duty.reviewed = Arc::new(Comes {
-        open,
+        open: Open(vec![theirs, comes.clone()]),
         compiler: two.desk.compiler.clone(),
     });
     duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
-    let repos: Vec<_> = two.asked().into_iter().map(|(repo, _)| repo).collect();
-    assert_eq!(repos, ["a/b", "p/q", "p/q"]);
-    let places = two.desk.compiler.0.lock().expect("it").places.clone();
-    assert_eq!(places[1], (Place::Main, Pace::Awaited), "for the request");
+    let commits: Vec<_> = two.asked().into_iter().map(|(_, commit)| commit).collect();
+    let [first, second] = &two.mains;
+    let made = [first, &comes.head, second].map(|commit| commit.to_string());
+    assert_eq!(commits, made);
 }
 
 /// Breaks: begin after a restart with the build that it cut; or forget the order while the requests are not known yet.
