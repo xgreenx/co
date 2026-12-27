@@ -565,7 +565,7 @@ impl RealGh<'_> {
                 }
                 if linted.is_some_and(|linted| linted.is_unlooked(&rules)) {
                     return Ok(Some(format!(
-                        "{} stays a draft: the lints of Rust have not looked at its last commit yet, whose build is on \
+                        "{} stays a draft: the compiler's lints have not looked at its last commit yet, whose build is on \
                          its way. Send the command again in a minute or two; it goes through once they have looked, or \
                          once the build gives them nothing to look at",
                         own.reference

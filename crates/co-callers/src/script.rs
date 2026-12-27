@@ -24,6 +24,12 @@ pub(crate) fn is_script(file: &str) -> bool {
     )
 }
 
+/// Whether the script `file` holds code: one of declarations alone says what stands elsewhere.
+pub(crate) fn holds_code(file: &str) -> bool {
+    let declares = [".d.ts", ".d.mts", ".d.cts"];
+    is_script(file) && !declares.iter().any(|ending| file.ends_with(ending))
+}
+
 /// The lines of `text`, from 1, that bring names in: nothing runs there.
 pub(crate) fn imports(text: &str) -> BTreeSet<u32> {
     let line = |at: usize| {

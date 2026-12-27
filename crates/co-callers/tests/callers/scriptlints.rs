@@ -1,0 +1,186 @@
+//! What a change brings by the lints that the compiler of TypeScript reads scripts for. A program of the test's own stands in
+//! the place of `node`: it writes the facts that the test gives it.
+
+use crate::{
+    compiled::Outcome,
+    readers::Station,
+};
+use co_callers::{
+    Find,
+    Index,
+    NoPart,
+};
+use std::{
+    collections::BTreeSet,
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    slice::from_ref,
+};
+use tempfile::TempDir;
+
+/// What the script writes, as its own test proves.
+const TOLD: &str = include_str!("../../script/told.json");
+
+/// The programs that read scripts, in a folder of their own.
+struct Place(TempDir);
+
+impl Place {
+    /// With the version `version` of `typescript`, and a `node` that runs the lines `does`.
+    fn with(version: &str, does: &str) -> Outcome<Place> {
+        let place = tempfile::tempdir()?;
+        let package = place.path().join("node_modules/typescript");
+        fs::create_dir_all(&package)?;
+        fs::write(
+            package.join("package.json"),
+            format!("{{\"version\": \"{version}\"}}"),
+        )?;
+        let node = place.path().join("node");
+        fs::write(&node, format!("#!/bin/sh\n{does}\n"))?;
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755))?;
+        Ok(Place(place))
+    }
+
+    /// Whose `node` writes `facts`, and keeps what it was given.
+    fn that_writes(facts: &str) -> Outcome<Place> {
+        let place = Place::with("7.1.2", "")?;
+        let folder = place.0.path();
+        fs::write(folder.join("facts"), facts)?;
+        let (from, given) = (folder.join("facts"), folder.join("given"));
+        let does = format!(
+            "#!/bin/sh\ncat > '{}'\ncp '{}' \"$4\"\n",
+            given.display(),
+            from.display()
+        );
+        fs::write(folder.join("node"), does)?;
+        Ok(place)
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+/// A place that a lint asks about, as the script writes it.
+fn place(file: &str, line: u32, lint: &str, of: &[&str], size: Option<u32>) -> String {
+    let of: Vec<String> = of.iter().map(|name| format!("\"{name}\"")).collect();
+    let size = size.map_or_else(String::new, |size| format!("\"size\":{size},"));
+    format!(
+        "{{\"file\":\"{file}\",\"line\":{line},\"lint\":\"{lint}\",\"of\":[{}],{size}\"says\":\"{lint}\"}}",
+        of.join(",")
+    )
+}
+
+/// The index of a page of the scripts `a.ts` and `b.ts`, of which the script tells `places`.
+fn index(places: &[String]) -> Outcome<Index> {
+    let facts = format!("{{\"finds\":[{}],\"unread\":[]}}", places.join(","));
+    let station =
+        Station::of(&[("package.json", "{}"), ("a.ts", "1\n"), ("b.ts", "2\n")])?;
+    Ok(station.linted(Place::that_writes(&facts)?.path())?)
+}
+
+/// What a change of `a.ts` brings where the script told `before` without it and tells `after` with it: the place and the key of
+/// each.
+fn brings(before: &[String], after: &[String]) -> Outcome<Vec<String>> {
+    let touched = BTreeSet::from(["a.ts"]);
+    let finds = index(after)?.brings(&index(before)?, &touched);
+    let told = |find: &Find| format!("{}:{} {}", find.file, find.line, find.key);
+    Ok(finds.expect("both have lints").iter().map(told).collect())
+}
+
+/// Breaks: read another form than the script writes; hand it other paths than the commit's; or lose the size in the key.
+#[test]
+fn what_the_script_tells_is_found_in_the_change() -> Outcome {
+    let station = Station::of(&[("package.json", "{}"), ("page.ts", "1\n")])?;
+    let place = Place::that_writes(TOLD)?;
+    let after = station.linted(place.path())?;
+    assert_eq!(
+        fs::read_to_string(place.path().join("given"))?,
+        "[\"package.json\",\"page.ts\"]"
+    );
+    let finds = after.brings(&index(&[])?, &BTreeSet::from(["page.ts"]));
+    let finds = finds.expect("both have lints");
+    let told: Vec<_> = finds
+        .iter()
+        .map(|find| (find.lint.as_str(), find.line, find.key.as_str()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("branches-on-one-value", 2, "kind:3"),
+            ("unused-code", 6, "spare")
+        ]
+    );
+    Ok(())
+}
+
+/// Breaks: ask about what stood before, wherever its line went; about a chain that lost a branch; or not about one that grew,
+/// or about a short new one beside a long one that stood.
+#[test]
+fn only_what_a_change_adds_or_makes_worse_is_asked_about() -> Outcome {
+    let chain =
+        |line, size| place("a.ts", line, "branches-on-one-value", &["kind"], Some(size));
+    assert_eq!(brings(&[chain(3, 4)], &[chain(9, 4)])?, [""; 0]);
+    assert_eq!(brings(&[chain(3, 4)], &[chain(3, 3)])?, [""; 0]);
+    assert_eq!(brings(&[chain(3, 4)], &[chain(3, 5)])?, ["a.ts:3 kind:5"]);
+    let both = [chain(3, 3), chain(9, 4)];
+    assert_eq!(brings(&[chain(3, 4)], &both)?, ["a.ts:3 kind:3"]);
+    let twice = [chain(3, 3), chain(9, 3)];
+    assert_eq!(brings(&[], &twice)?, ["a.ts:3 kind:3", "a.ts:9 kind:3 2"]);
+    let flags = |of: &[&str]| place("a.ts", 1, "flags-for-one-state", of, None);
+    let (two, three) = (flags(&["open", "shut"]), flags(&["shut", "late", "open"]));
+    assert_eq!(brings(from_ref(&three), from_ref(&two))?, [""; 0]);
+    assert_eq!(brings(&[two], &[three])?, ["a.ts:1 shut late open"]);
+    Ok(())
+}
+
+/// Breaks: ask about a place in a file that the change leaves alone; take one that moved for a new one; or miss a name whose
+/// last use went from another file.
+#[test]
+fn a_change_answers_for_other_files_where_it_takes_a_last_use() -> Outcome {
+    let of = |file, lint| place(file, 1, lint, &["lamp"], None);
+    assert_eq!(brings(&[], &[of("b.ts", "loop-in-loop")])?, [""; 0]);
+    assert_eq!(brings(&[], &[of("b.ts", "unused-code")])?, ["b.ts:1 lamp"]);
+    let moved = brings(&[of("b.ts", "loop-in-loop")], &[of("a.ts", "loop-in-loop")])?;
+    assert_eq!(moved, [""; 0]);
+    Ok(())
+}
+
+/// Breaks: read by a compiler whose answers the script does not know; or take what this machine lacks for the commit's fault.
+#[test]
+fn a_program_that_is_not_there_is_named() -> Outcome {
+    let refused = |place: &Path| -> Outcome<NoPart> {
+        let station = Station::of(&[("package.json", "{}"), ("page.ts", "1\n")])?;
+        Ok(station.linted(place).expect_err("no index"))
+    };
+    let older = Place::with("7.1.1", "")?;
+    let why = refused(older.path())?;
+    assert!(
+        matches!(&why, NoPart::NotInstalled(why) if why.contains("`typescript` 7.1.2 is not there") && why.contains("7.1.1")),
+        "{why:?}"
+    );
+    let why = refused(crate::NOWHERE.as_ref())?;
+    assert!(
+        matches!(&why, NoPart::NotInstalled(why) if why.contains("/nowhere/node is not there")),
+        "{why:?}"
+    );
+    Ok(())
+}
+
+/// Breaks: tell the place in the script in place of the error; take it for this machine's fault, so that each later look tries
+/// again; or keep the end by a signal as the commit's.
+#[test]
+fn a_script_that_fails_says_why() -> Outcome {
+    let fails = "printf 'scripts.mjs:7\\n  const x\\nTypeError: no tree\\n' >&2; exit 1";
+    let index = Station::indexed(Place::with("7.1.2", fails)?.path())?;
+    assert!(
+        index.contains(
+            "\"The lints did not read the JavaScript and TypeScript\":\"TypeError: no tree\""
+        ),
+        "{index}"
+    );
+    let killed = Station::indexed(Place::with("7.1.2", "kill -9 $$")?.path());
+    let why = killed.expect_err("no index").downcast::<NoPart>()?;
+    assert!(matches!(*why, NoPart::ForNow(_)), "{why:?}");
+    Ok(())
+}

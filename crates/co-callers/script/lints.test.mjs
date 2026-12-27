@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+
+const here = import.meta.dirname
+const typescript = path.join(process.env.CO_TYPESCRIPT ?? here, 'node_modules/typescript')
+
+/** What the script writes of a project of `files`, by their paths. */
+const told = (files) => {
+  const folder = realpathSync(mkdtempSync(path.join(tmpdir(), 'lints-')))
+  try {
+    const project = path.join(folder, 'project')
+    for (const [file, text] of Object.entries(files)) {
+      const at = path.join(project, file)
+      mkdirSync(path.dirname(at), { recursive: true })
+      writeFileSync(at, text)
+    }
+    const facts = path.join(folder, 'facts.json')
+    execFileSync(process.execPath, [path.join(here, '../src/lints/scripts.mjs'), typescript, project, facts], { input: JSON.stringify(Object.keys(files)) })
+    return JSON.parse(readFileSync(facts, 'utf8'))
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
+}
+/** The finds of `lint`, a line each. */
+const finds = (lint, files) =>
+  told(files)
+    .finds.filter((one) => one.lint === lint)
+    .map((one) => `${one.file}:${one.line} ${one.says}`)
+const branches = (text) => finds('branches-on-one-value', { 'a.ts': text })
+const flags = (text) => finds('flags-for-one-state', { 'a.tsx': text })
+const loops = (text) => finds('loop-in-loop', { 'a.ts': text })
+const requests = (text) => finds('ask-in-loop', { 'a.ts': text })
+const unused = (files) => finds('unused-code', files)
+
+// Break: write another form than the one that the index reads.
+test('the facts have the form that the index reads', () => {
+  const page = "export const line = (kind: 'a' | 'b' | 'c' | 'd') => {\n  if (kind === 'a') return 1\n  if (kind === 'b') return 2\n  if (kind === 'c') return 3\n}\nconst spare = 1\n"
+  assert.deepEqual(told({ 'page.ts': page, 'notes.md': '' }), JSON.parse(readFileSync(path.join(here, 'told.json'), 'utf8')))
+})
+
+// Breaks: count two as a chain; or read one of the three forms not at all.
+test('three branches on one value are named in each form', () => {
+  const kinds = "declare const go: (n: number) => void\ndeclare const k: 'a' | 'b' | 'c' | 'd'\n"
+  assert.deepEqual(branches(`${kinds}if (k === 'a') go(1)\nelse if (k === 'b') go(2)\nelse if (k === 'c') go(3)\n`), ['a.ts:3 3 branches on `k`, and none for `d`'])
+  assert.deepEqual(branches(`${kinds}if (k === 'a') go(1)\n// the next\nif (k === 'b' || k === 'c') go(2)\nif (k === 'd') go(3)\n`), ['a.ts:3 3 branches on `k`'])
+  assert.deepEqual(branches(`${kinds}go(k === 'a' ? 1 : k === 'b' ? 2 : k === 'c' ? 3 : 4)\n`), ['a.ts:3 3 branches on `k`, and none for `d`'])
+  assert.deepEqual(branches(`${kinds}if (k === 'a') go(1)\nelse if (k === 'b') go(2)\nelse go(3)\n`), [])
+})
+
+// Breaks: take branches on several values for one chain, a comparison with another name for one with a value, or branches
+// that something stands between.
+test('branches that no table could say are left alone', () => {
+  const names = 'declare const go: (n: number) => void\ndeclare let a: number, b: number, c: number, x: number\n'
+  for (const text of [
+    'if (a === 1) go(1)\nelse if (b === 2) go(2)\nelse if (c === 3) go(3)\n',
+    'if (a === x) go(1)\nif (a === b) go(2)\nif (a === c) go(3)\n',
+    'if (a === 1) go(1)\nif (a === 2) go(2)\na = x\nif (a === 3) go(3)\n',
+    'if (a === 1 && b) go(1)\nif (a === 2) go(2)\nif (a === 3) go(3)\n',
+  ])
+    assert.deepEqual(branches(names + text), [], text)
+})
+
+// Break: give nothing of a file with a mistake in it.
+test('a file with a mistake gives the rest', () => {
+  assert.deepEqual(branches('const = ;\ndeclare const k: number\nif (k === 1) k\nif (k === 2) k\nif (k === 3) k\n'), ['a.ts:3 3 branches on `k`'])
+})
+
+// Breaks: ask about flags of two objects, or about one flag asked twice; miss those of an object, of a function, or of React's state without its types.
+test('flags that one chain asks for stand for one state', () => {
+  assert.deepEqual(flags("export const shown = (account: { first: boolean; open: boolean }) => (account.first ? 'first' : account.open ? 'open' : 'hidden')\n"), [
+    'a.tsx:1 `account.first`, `account.open` are asked one after the other',
+  ])
+  const why = "export const why = (codes: number[], status?: number) => {\n  let late = false\n  let poor = false\n  for (const code of codes) {\n    late ||= code === 1\n    poor ||= code === 2\n  }\n  return late ? 'late' : status ? `http-${status}` : poor ? 'poor' : 'other'\n}\n"
+  assert.deepEqual(flags(why), ['a.tsx:8 `late`, `poor` are asked one after the other'])
+  const state = "import { useState } from 'react'\nexport function Card() {\n  const [loading, setLoading] = useState(false)\n  const [failed, setFailed] = useState(false)\n  const fail = () => {\n    setLoading(false)\n    setFailed(true)\n  }\n  return <p onClick={fail}>{loading && 'wait'}{failed && 'again'}</p>\n}\n"
+  assert.deepEqual(flags(state), ['a.tsx:6 `loading`, `failed` are set against each other and shown side by side'])
+  const two = 'export const both = (a: { on: boolean; off: boolean }, b: { up: boolean }) =>'
+  for (const chain of ['a.on ? 1 : b.up ? 2 : 3', 'a.on || b.up ? 1 : a.off ? 2 : 3', 'a.on ? 1 : !a.on && b.up ? 2 : 3', 'a.on ? 1 : !a.on ? 2 : 3'])
+    assert.deepEqual(flags(`${two} (${chain})\n`), [], chain)
+})
+
+// Breaks: ask about flags that one condition joins, each a thing of its own, or about names worked out of others.
+test('flags that one condition joins are left alone', () => {
+  assert.deepEqual(flags('export const rests = (page: { calm: boolean; shown: boolean; near: boolean }) => {\n  if (page.calm || !page.shown || !page.near) return true\n  return false\n}\n'), [])
+  assert.deepEqual(flags('export const plain = (query: { gets: boolean; held: boolean }) => !query.gets && !query.held\n'), [])
+  assert.deepEqual(flags("export const size = (n: number) => {\n  const small = n < 1\n  const large = n > 9\n  return small ? 's' : large ? 'l' : 'm'\n}\n"), [])
+})
+
+// Breaks: miss a method's loop, or a search in one; or ask about the loop over what each item holds, or one that runs beside.
+test('a loop over the same data in its own loop is found', () => {
+  const list = 'declare const runs: { at: number; of: number[] }[]\ndeclare const others: number[]\n'
+  assert.deepEqual(loops(`${list}export const last = runs.filter((run) => !runs.some((later) => later.at > run.at))\n`), ['a.ts:3 `runs` is gone through once for each of its own items'])
+  assert.deepEqual(loops(`${list}for (const one of others) if (others.indexOf(one) > 0) one\n`), ['a.ts:3 `others` is gone through once for each of its own items'])
+  assert.deepEqual(loops(`${list}for (const run of runs) for (const one of run.of) others.map((other) => other + one)\nruns.map((run) => run.at)\n`), [])
+})
+
+// Breaks: follow no function to the request; tell each request of one loop by itself; or ask about those that run side by side.
+test('a request in a loop is found through the functions that send it', () => {
+  const load = 'const load = async (id: number) => (await fetch(`/r/${id}`)).json()\nconst read = (id: number) => load(id)\n'
+  assert.deepEqual(requests(`${load}export const all = async (ids: number[]) => {\n  for (const id of ids) {\n    await read(id)\n    await load(id)\n  }\n}\n`), [
+    'a.ts:5 `read`, `load` run once for each item and reach `fetch`',
+  ])
+  assert.deepEqual(requests("export const all = async (ids: number[]) => {\n  for (const id of ids) await fetch(`/r/${id}`)\n}\n"), ['a.ts:2 `fetch` runs once for each item'])
+  assert.deepEqual(requests(`${load}export const all = (ids: number[]) => Promise.all(ids.map((id) => read(id)))\n`), [])
+})
+
+// Breaks: name what is imported, what a file gives that nothing here loads, or a function that its own file uses.
+test('what nobody uses is named', () => {
+  const main = "import { used } from './lib.js'\nexport const main = used()\n"
+  const lib = 'export function used() { return own() }\nexport const own = () => 1\nexport function left() { return left }\nexport type Shape = { a: 1 }\n'
+  assert.deepEqual(unused({ 'main.ts': main, 'lib.ts': lib }), ['lib.ts:3 nobody uses `left`', 'lib.ts:4 nobody uses `Shape`'])
+})
+
+// Breaks, each in turn: miss an import under another name, one of all names, one that a call makes late and takes apart, a
+// module that is handed on whole, a file that a text names, one that gives on what another holds, one that a package hands
+// out, or one that a page of another language loads.
+test('each way to use a name counts', () => {
+  const files = {
+    'main.ts':
+      "import { a as b } from './a'\nimport * as all from './all'\nimport * as whole from './whole'\nimport { deep } from './given'\nconst taken = async () => {\n  const { two } = await import('./late')\n  return two\n}\nexport default [b, all.one, { whole }, deep, taken, () => import('./page'), new URL('beside.js', import.meta.url)]\n",
+    'a.ts': 'export const a = 1\n',
+    'all.ts': 'export const one = 1\n',
+    'whole.ts': 'export const three = 1\n',
+    'late.ts': 'export const two = 1\n',
+    'page.ts': 'export default function Page() {}\n',
+    'beside.js': 'export const beside = 1\n',
+    'given.ts': "export { deep } from './deep'\n",
+    'deep.ts': 'const deep = 1\nexport { deep }\n',
+    'package.json': '{ "exports": { ".": { "default": "./dist/index.js" } } }',
+    'src/index.ts': 'export const given = 1\n',
+    'src/index.test.ts': "import './index'\nimport '../said'\n",
+    'said.ts': 'export const said = 1\n',
+    'page.astro': "---\nimport { said } from './said'\n---\n",
+  }
+  assert.deepEqual(unused(files), [])
+  assert.deepEqual(unused({ ...files, 'all.ts': 'export const one = 1\nexport const more = 1\n' }), ['all.ts:2 nobody uses `more`'])
+})
+
+// Break: take a file that the project's own settings name by an alias for one that nobody loads.
+test('an alias of a folder leads to its file', () => {
+  const files = {
+    'tsconfig.json': '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }',
+    'main.ts': "import { used } from '@/used'\nused()\n",
+    'src/used.ts': 'export const used = () => 1\nexport const left = 1\n',
+  }
+  assert.deepEqual(unused(files), ['src/used.ts:2 nobody uses `left`'])
+})
+
+// Break: ask about what a program wrote, whose lines nobody reads.
+test('a packed file is left alone', () => {
+  assert.deepEqual(told({ 'a.js': `const spare = 1;${'spare;'.repeat(200)}\nconst left = 1` }).finds, [])
+})

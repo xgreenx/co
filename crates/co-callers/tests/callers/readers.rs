@@ -115,13 +115,13 @@ fn page() -> Vec<u8> {
 }
 
 /// A repository and the folder of its build.
-struct Station {
+pub(crate) struct Station {
     code: TempDir,
     kept: TempDir,
 }
 
 impl Station {
-    fn of(files: &[(&str, &str)]) -> Outcome<Station> {
+    pub(crate) fn of(files: &[(&str, &str)]) -> Outcome<Station> {
         let station = Station {
             code: tempfile::tempdir()?,
             kept: tempfile::tempdir()?,
@@ -157,13 +157,43 @@ impl Station {
 
     /// What all readers find in `commit`.
     fn read(&self, commit: &Sha, machine: &Machine) -> Result<Index, NoPart> {
+        self.read_by(commit, machine, (&CLIPPY, crate::NOWHERE.as_ref()))
+    }
+
+    /// What the lints find in the scripts as they are now, by the programs in `typescript`, without the indexer of scripts.
+    pub(crate) fn linted(&self, typescript: &Path) -> Result<Index, NoPart> {
+        self.scripts(&Machine::without(&["scip-typescript"]), typescript)
+    }
+
+    /// The index of a page, written, with the lints by the programs in `typescript`.
+    pub(crate) fn indexed(typescript: &Path) -> Outcome<String> {
+        let page = Station::of(&[("package.json", "{}"), ("page/page.js", PAGE)])?;
+        let machine = Machine::that_writes(vec![Some(self::page())]);
+        Ok(String::from_utf8(
+            page.scripts(&machine, typescript)?.written()?,
+        )?)
+    }
+
+    /// What is read of scripts, which needs no clippy.
+    fn scripts(&self, machine: &Machine, typescript: &Path) -> Result<Index, NoPart> {
+        let commit = self.commit().expect("a commit");
+        self.read_by(&commit, machine, (crate::NOWHERE.as_ref(), typescript))
+    }
+
+    fn read_by(
+        &self,
+        commit: &Sha,
+        machine: &Machine,
+        (clippy, typescript): (&Path, &Path),
+    ) -> Result<Index, NoPart> {
         let kept = self.kept.path().canonicalize().expect("a folder");
         let build = Build {
             clone: self.code.path(),
             folder: &kept,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
-            clippy: &CLIPPY,
+            clippy,
             compiler: Compiler::SERVES,
+            typescript,
             whose: Whose::Ours,
         };
         Readers::of(build).index(commit, machine)

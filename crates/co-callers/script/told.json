@@ -1,0 +1,20 @@
+{
+  "finds": [
+    {
+      "file": "page.ts",
+      "line": 2,
+      "lint": "branches-on-one-value",
+      "of": ["kind"],
+      "size": 3,
+      "says": "3 branches on `kind`, and none for `d`"
+    },
+    {
+      "file": "page.ts",
+      "line": 6,
+      "lint": "unused-code",
+      "of": ["spare"],
+      "says": "nobody uses `spare`"
+    }
+  ],
+  "unread": []
+}

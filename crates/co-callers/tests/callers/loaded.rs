@@ -278,11 +278,7 @@ fn what_an_element_hears_is_an_entry_point() {
     let up = "src::shell.tsx::Panel < src::shell.tsx::Shell < src::main.tsx";
     let shell = "Handler effect in src::shell.tsx::Shell, untested: src::shell.tsx::Panel < src::shell.tsx::Shell";
     let all = [PANEL.to_owned(), shell.to_owned(), format!("{LOAD}{up}")];
-    for (old, new) in [
-        ("=> 1;", "=> 9;"),
-        ("=> 2;", "=> 9;"),
-        ("=> 3;", "=> 9;"),
-    ] {
+    for (old, new) in [("=> 1;", "=> 9;"), ("=> 2;", "=> 9;"), ("=> 3;", "=> 9;")] {
         assert_eq!(ways("src/shell.tsx", old, new), all, "{old}");
     }
     let told = ways("src/shell.tsx", "=> 4;", "=> 9;");

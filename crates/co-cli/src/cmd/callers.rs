@@ -38,6 +38,7 @@ use co_callers::{
     ORIGIN_HEAD,
     Reaches,
     Readers,
+    ScriptPrograms,
     Shelf,
     Source,
     Step,
@@ -411,6 +412,7 @@ impl MakeArgs {
             program: &program,
             clippy: &clippy,
             compiler: Compiler::SERVES,
+            typescript: &ScriptPrograms::place(ctx.company.home()?.path()),
             whose: match self.others {
                 true => Whose::Others(Bounds::default()),
                 false => Whose::Fenced(Bounds::default()),

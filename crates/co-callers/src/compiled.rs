@@ -353,6 +353,8 @@ pub struct Build<'b> {
     pub clippy: &'b Path,
     /// The compiler that it is of.
     pub compiler: Compiler,
+    /// The folder of the programs that read scripts, as [`crate::ScriptPrograms::place`] tells it.
+    pub typescript: &'b Path,
     /// Whose code the clone holds.
     pub whose: Whose,
 }

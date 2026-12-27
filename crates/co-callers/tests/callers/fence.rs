@@ -126,6 +126,7 @@ impl Project {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            typescript: crate::NOWHERE.as_ref(),
             whose,
         };
         Ok(build.run(&commit.parse()?, runner))
@@ -313,6 +314,7 @@ fn this_repository_compiles_in_the_fence() -> Outcome {
         program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
         clippy: &crate::CLIPPY,
         compiler: Compiler::SERVES,
+        typescript: crate::NOWHERE.as_ref(),
         whose: Whose::Fenced(Bounds {
             time: Duration::from_secs(30 * 60),
             memory: Bytes(8 * Bytes::GB),

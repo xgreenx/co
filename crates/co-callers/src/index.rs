@@ -48,7 +48,7 @@ pub struct Index {
     /// None where nothing was compiled.
     #[serde(default)]
     pub(crate) outside: Option<BTreeMap<String, String>>,
-    /// What the lints find in its Rust code; none where nothing was compiled.
+    /// What the lints find in its code; none where no compiler read any.
     #[serde(default)]
     pub(crate) lints: Option<Lints>,
     /// The types whose names clap or serde reads; none where nothing was compiled.
@@ -232,6 +232,21 @@ impl Index {
     /// The commit it tells of.
     pub fn commit(&self) -> &Sha {
         &self.commit
+    }
+
+    /// Of `commit`, what the `lints` find alone.
+    pub(crate) fn of_lints(commit: Sha, lints: Lints) -> Index {
+        Index {
+            commit,
+            items: Vec::new(),
+            files: None,
+            gaps: Vec::new(),
+            unread: BTreeMap::new(),
+            outside: None,
+            lints: Some(lints),
+            shapes: None,
+            source: Source::default(),
+        }
     }
 
     /// Takes in `part`, what the reader of another language found in the same commit.

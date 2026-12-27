@@ -594,6 +594,7 @@ impl Program {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            typescript: crate::NOWHERE.as_ref(),
             whose: Whose::Ours,
         }
     }
@@ -1632,6 +1633,7 @@ fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
             clippy: &crate::CLIPPY,
             compiler: Compiler::SERVES,
+            typescript: crate::NOWHERE.as_ref(),
             whose: whose(Bounds::default()),
         };
         let refused = build.run(&commit, &NoSandbox).map(drop);

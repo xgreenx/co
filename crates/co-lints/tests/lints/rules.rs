@@ -16,7 +16,6 @@ use co_lints::{
     LintName,
     LintRules,
     Linted,
-    OverTree,
 };
 
 fn rules(text: &str) -> Result<LintRules, String> {
@@ -37,7 +36,7 @@ fn each_lint_has_a_name_of_its_own() {
             lint.name
         );
         assert!(
-            lint.in_rust || !lint.reads.is_empty(),
+            !lint.compiled.is_empty() || !lint.reads.is_empty(),
             "{} reads no file",
             lint.name
         );
@@ -71,7 +70,7 @@ fn the_settings_say_what_a_lint_does() {
         !off.ask()
             && off.by_text().is_empty()
             && !off.read("a.ts")
-            && off.in_rust().next().is_none()
+            && off.compiled().next().is_none()
     );
 
     let nobody = rules("asked = false\n[lint.free-function]\nmode = \"ask\"\n");
@@ -100,7 +99,7 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
         question: "Why?",
         starts: LintMode::Told,
         reads,
-        in_rust: false,
+        compiled: &[],
         finds: Finds::InFile(finds),
     };
     let lints = [
@@ -122,37 +121,36 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
     assert_eq!(unread.as_deref(), Some("line 1: no code"));
 }
 
-/// Breaks: look for unused code where nobody said what starts there, and all of it is called unused; say nothing of that; or
-/// take the word of another repository, or at another lint.
+/// Breaks: take scripts for code that no compiler reads, or Rust for scripts; or hand a lint declarations of Solidity.
 #[test]
-fn unused_code_is_looked_for_where_the_settings_name_what_starts() {
-    let entries = "[lint.unused-code.entries]\n\"acme/site\" = [\"src/main.ts\"]\n";
-    let named = rules(entries).expect("they read");
-    let over =
-        |repo: &str| named.over_tree(&repo.parse().expect("a repository"), &["src/a.ts"]);
-    let runs =
-        |over: &OverTree| over.lints.iter().any(|lint| lint.as_str() == "unused-code");
-    let site = over("acme/site");
-    assert!(runs(&site) && site.lacks.is_empty());
-    assert!(
-        site.entries
-            .is_some_and(|entries| entries.holds("src/main.ts"))
-    );
-    let other = over("acme/other");
-    assert!(!runs(&other) && !other.lints.is_empty());
-    let lacks = other.lacks.values().next().expect("it says so");
-    assert!(lacks.contains("acme/other"), "{lacks}");
-
-    let odd = rules(&entries.replace("unused-code", "copied-block"));
-    assert!(odd.expect_err("another lint").contains("copied-block"));
+fn a_compiler_reads_rust_and_scripts_for_the_lints() {
+    let reads = |path: &str| -> Vec<&str> {
+        let lints = Lint::ALL.iter().filter(|lint| lint.reads_compiled(path));
+        lints.map(|lint| lint.name).collect()
+    };
+    let scripts = [
+        "branches-on-one-value",
+        "flags-for-one-state",
+        "loop-in-loop",
+        "unused-code",
+        "ask-in-loop",
+    ];
+    for path in ["src/a.ts", "page/b.tsx", "tool.mjs", "old.cjs"] {
+        assert_eq!(reads(path), scripts, "{path}");
+        assert!(Lint::is_compiled(path), "{path}");
+    }
+    let rust = reads("src/a.rs");
+    assert!(rust.contains(&"ask-in-loop") && !rust.contains(&"unused-code"));
+    for path in ["Gate.sol", "notes.md"] {
+        assert!(!Lint::is_compiled(path), "{path}");
+    }
 }
 
 /// Breaks: read a whole repository for a lint that is off, or for a change of files that no such lint reads.
 #[test]
 fn a_repository_is_read_for_the_lints_that_run_over_it() {
-    let repo = "acme/r".parse().expect("a repository");
     let names = |rules: &LintRules, path: &str| {
-        let lints = rules.over_tree(&repo, &[path]).lints.into_iter();
+        let lints = rules.over_tree(&[path]).lints.into_iter();
         lints
             .map(|lint| lint.as_str().to_owned())
             .collect::<Vec<_>>()

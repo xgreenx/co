@@ -7,6 +7,7 @@ use crate::{
     Files,
     Index,
     Why,
+    lints::ScriptLints,
     typescript::TypeScript,
     workspaces::{
         NoWorkspace,
@@ -89,6 +90,7 @@ impl Reader for Build<'_> {
 pub struct Readers<'r> {
     rust: Build<'r>,
     scripts: TypeScript<'r>,
+    lints: ScriptLints<'r>,
 }
 
 impl<'r> Readers<'r> {
@@ -98,7 +100,16 @@ impl<'r> Readers<'r> {
             folder: rust.folder,
             whose: rust.whose,
         };
-        Readers { rust, scripts }
+        let lints = ScriptLints {
+            folder: rust.folder,
+            place: rust.typescript,
+            whose: rust.whose,
+        };
+        Readers {
+            rust,
+            scripts,
+            lints,
+        }
     }
 
     /// Why no reader finds anything to read at `commit` of the repository at `clone`; none where one does. Where git gives no
@@ -140,13 +151,17 @@ impl<'r> Readers<'r> {
             runner,
         };
         let paths = at.paths()?;
-        let each: [(&str, &dyn Reader); 2] = [
-            ("Rust", &self.rust),
-            ("JavaScript and TypeScript", &self.scripts),
+        let each: [(&str, &dyn Reader); 3] = [
+            ("The Rust was not read", &self.rust),
+            ("The JavaScript and TypeScript was not read", &self.scripts),
+            (
+                "The lints did not read the JavaScript and TypeScript",
+                &self.lints,
+            ),
         ];
         let mut whole: Option<Index> = None;
         let mut missing = Vec::new();
-        for (language, reader) in each {
+        for (without, reader) in each {
             if !reader.reads(&paths) {
                 continue;
             }
@@ -156,7 +171,7 @@ impl<'r> Readers<'r> {
                     None => whole = Some(part),
                 },
                 Err(why @ (NoPart::InCommit(_) | NoPart::NotInstalled(_))) => {
-                    missing.push((language, why));
+                    missing.push((without, why));
                 }
                 Err(why) => return Err(why),
             }
@@ -164,11 +179,10 @@ impl<'r> Readers<'r> {
         let Some(mut whole) = whole else {
             return Err(NoPart::of(missing));
         };
-        for (language, why) in missing {
-            let what = format!("The {language} was not read");
+        for (what, why) in missing {
             whole.gaps.push(format!("{what}: {why}."));
             if let NoPart::InCommit(why) = why {
-                whole.unread.insert(what, why);
+                whole.unread.insert(what.to_owned(), why);
             }
         }
         Ok(match self.rust.whose.is_others() {
