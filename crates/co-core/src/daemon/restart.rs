@@ -30,7 +30,7 @@ pub struct Restart {
 }
 
 /// How long a call waits without a word for a daemon to bind: a restart takes about as long.
-const SILENT: Duration = Duration::from_secs(3);
+pub const SILENT: Duration = Duration::from_secs(3);
 
 impl Restart {
     /// Watches `folder` from now, for `within` at most.
