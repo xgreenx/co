@@ -246,6 +246,60 @@ pub fn {long}() -> u8 {{
     Ok(())
 }
 
+/// Breaks: take `.cargo` away with the variables that it sets; let the outer file win; or read a path from elsewhere than
+/// the folder that holds `.cargo`.
+#[test]
+fn the_variables_that_the_project_sets_reach_its_build() -> Outcome {
+    let project = Project::of(&[
+        (
+            "in/Cargo.toml",
+            "[package]\nname = \"inner\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
+        ),
+        ("in/Cargo.lock", INNER),
+        ("in/named.txt", "its \"own\" text"),
+        (
+            "in/src/lib.rs",
+            "pub const TOLD: &str = include_str!(env!(\"TOLD\"));\nconst _: () = assert!(env!(\"SIZE\").len() == 3);\npub const OUTER: &str = env!(\"OUTER\");\n",
+        ),
+        (
+            "in/.cargo/config.toml",
+            "[env]\nTOLD = { value = \"named.txt\", relative = true }\nSIZE = 'a\"b'\n",
+        ),
+        (
+            ".cargo/config.toml",
+            "[env]\nSIZE = \"longer\"\nOUTER = { value = \"x\" }\n",
+        ),
+    ])?;
+    let commit = project.clone.path().commit_all("the project");
+    for whose in [Whose::Fenced, Whose::Others] {
+        let compiled = project.build_at(&commit, whose(Bounds::default()))??;
+        let runner = System::default();
+        let clone = project.clone.path();
+        let index = Index::of_compiled(clone, commit.parse()?, &compiled, &runner)?;
+        let index = String::from_utf8(index.written()?)?;
+        assert!(!index.contains("was not read"), "{index}");
+    }
+    Ok(())
+}
+
+/// Break: read the settings behind a link.
+#[test]
+fn the_variables_of_this_users_settings_stay_away() -> Outcome {
+    let project = Project::of(&[(
+        "src/lib.rs",
+        "const _: () = assert!(option_env!(\"LENT\").is_none());\n",
+    )])?;
+    let own = tempfile::tempdir()?;
+    fs::write(own.path().join("config.toml"), "[env]\nLENT = \"secret\"\n")?;
+    symlink(own.path(), project.clone.path().join(".cargo"))?;
+    project.compiled(Bounds::default())??;
+    assert!(own.path().join("config.toml").exists());
+    Ok(())
+}
+
+/// The lock file of a package without a dependency.
+const INNER: &str = "version = 4\n\n[[package]]\nname = \"inner\"\nversion = \"0.1.0\"\n";
+
 /// A program that leaves a word where it starts.
 const LEAVES: &str = "#!/bin/sh\necho started >> \"$TMPDIR/started\"\nexit 1\n";
 
