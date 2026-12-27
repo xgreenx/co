@@ -403,13 +403,10 @@ fn an_item_lists_no_request_of_its_button_that_the_page_may_not_show() {
     let items = [approves(1, shown), approves(2, HIDDEN)].map(Record::from);
     let waits = page.waits_with(items.into(), None);
     let listed = waits.items.iter().map(|item| {
-        let requests = item.requests.iter().map(|one| one.pr.to_string());
+        let requests = item.requests.iter().map(|one| one.pr.number);
         (item.n, requests.collect::<Vec<_>>())
     });
-    assert_eq!(
-        listed.collect::<Vec<_>>(),
-        [(1, vec![shown.to_owned()]), (2, Vec::new())]
-    );
+    assert_eq!(listed.collect::<Vec<_>>(), [(1, vec![9]), (2, Vec::new())]);
 }
 
 /// Breaks: leave out what an answer ends, or what that one kept for the owner; say of every answer that it does.
