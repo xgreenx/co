@@ -823,14 +823,17 @@ impl Pair {
         pair
     }
 
-    /// Two turns in a row of the duty that `duty` makes ask for what its line says.
+    /// Two turns in a row of the duty that `duty` makes ask for what its line says. A daemon keeps what it read, so each
+    /// duty has one that starts anew: what another one read before would count for nothing.
     #[track_caller]
-    fn hold<D: Duty>(&self, duty: impl Fn(&Company) -> D) {
-        let [few, many] = self
-            .0
-            .each_ref()
-            .map(|company| company.turns(duty(company)));
+    fn hold<D: Duty>(self, duty: impl Fn(&Company) -> D) -> Pair {
+        let pair = self.0.map(|Company { desk, github }| Company {
+            desk: desk.anew(),
+            github,
+        });
+        let [few, many] = pair.each_ref().map(|company| company.turns(duty(company)));
         line(D::NAME).holds_costs(&few, &many);
+        Pair(pair)
     }
 }
 
@@ -897,33 +900,33 @@ fn the_authorless_duty_asks_for_all_requests_at_once() {
 /// Breaks, each in turn: have one of them read a task again, or the store though nothing changed.
 #[test]
 fn a_duty_over_open_requests_reads_an_unchanged_store_once() {
-    let pair = Pair::open();
-    pair.hold(|company| company.desk.leadless());
-    pair.hold(Company::left_rows);
-    pair.hold(Company::reminders);
+    Pair::open()
+        .hold(|company| company.desk.leadless())
+        .hold(Company::left_rows)
+        .hold(Company::reminders);
 }
 
 /// Breaks, each in turn: ask for each request's head by a call of its own; read a task twice, or the store though nothing
 /// changed; or ask of a request or a release that no row names.
 #[test]
 fn a_duty_over_approved_requests_asks_once_for_all_of_them() {
-    let pair = Pair::approved();
-    pair.hold(Company::approved);
-    pair.hold(Company::calls);
-    pair.hold(Company::overtime);
-    pair.hold(Company::openers);
-    pair.hold(Company::published);
-    pair.hold(Company::runs_over);
-    pair.hold(Company::still_needed);
-    pair.hold(Company::resolved);
-    pair.hold(Company::rowfree);
-    pair.hold(Company::gripes);
-    pair.hold(Company::unjudged);
-    pair.hold(Company::unbegun);
-    pair.hold(Company::store_link);
-    pair.hold(Company::run_ends);
-    pair.hold(Company::left_approvals);
-    pair.hold(Company::weekly);
-    pair.hold(Company::crowded);
-    pair.hold(Company::offers);
+    Pair::approved()
+        .hold(Company::approved)
+        .hold(Company::calls)
+        .hold(Company::overtime)
+        .hold(Company::openers)
+        .hold(Company::published)
+        .hold(Company::runs_over)
+        .hold(Company::still_needed)
+        .hold(Company::resolved)
+        .hold(Company::rowfree)
+        .hold(Company::gripes)
+        .hold(Company::unjudged)
+        .hold(Company::unbegun)
+        .hold(Company::store_link)
+        .hold(Company::run_ends)
+        .hold(Company::left_approvals)
+        .hold(Company::weekly)
+        .hold(Company::crowded)
+        .hold(Company::offers);
 }
